@@ -236,3 +236,22 @@
     inset: -14px;
   }
 }
+
+/* Native controls (select dropdowns, scrollbars, date pickers) follow the theme. Without this the
+   browser draws <option> lists and scrollbars light even in the dark theme. */
+:root {
+  color-scheme: light;
+}
+.dark {
+  color-scheme: dark;
+}
+select option {
+  background-color: var(--popover);
+  color: var(--popover-foreground);
+}
+
+/* Thin, quiet scrollbars that only show a thumb, no track or arrows. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--muted-foreground) 35%, transparent) transparent;
+}
