@@ -684,15 +684,17 @@ pub fn get_thread_messages(
     conn: &Connection,
     target_message_id: &str,
 ) -> Result<Vec<CachedMessage>, String> {
-    // Escape % and _ characters in the message_id to prevent LIKE injection.
-    let escaped_target = target_message_id.replace("%", "\\%").replace("_", "\\_");
-    let like_pattern = format!("%{}%", escaped_target);
+    // Every column here is indexed. Messages whose References name the target
+    // are found through thread_id (the first id in References, see
+    // compute_thread_id): a `references_header LIKE '%id%'` scan read the whole
+    // table, about half a second per id on a 100k-message cache, and
+    // get_full_thread runs one query per id in the thread.
     let sql = format!(
         "SELECT {MSG_SELECT_COLS}
          FROM messages
          WHERE message_id = ?1
             OR in_reply_to = ?1
-            OR references_header LIKE ?2 ESCAPE '\\'
+            OR thread_id = ?1
          ORDER BY date_epoch ASC"
     );
 
@@ -701,7 +703,7 @@ pub fn get_thread_messages(
         .map_err(|e| format!("Failed to prepare get_thread_messages: {e}"))?;
 
     let rows = stmt
-        .query_map(params![target_message_id, like_pattern], |row| {
+        .query_map(params![target_message_id], |row| {
             row_to_cached_message(row)
         })
         .map_err(|e| format!("Failed to query thread messages: {e}"))?;
