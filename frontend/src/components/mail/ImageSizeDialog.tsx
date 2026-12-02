@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
@@ -44,13 +43,18 @@ export function ImageSizeDialog({ file, info, onChoose }: ImageSizeDialogProps) 
     };
   }, [file]);
 
+  // Caught first (window, capture phase) and stopped, so Esc and Enter do not
+  // also reach the compose dialog (Esc would close it).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" && e.key !== "Enter") return;
+      e.preventDefault();
+      e.stopPropagation();
       if (e.key === "Escape") onChoose(null, false);
-      if (e.key === "Enter") onChoose(choice, remember);
+      else onChoose(choice, remember);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [choice, remember, onChoose]);
 
   const options: { id: ImageSize; label: string; dims: ImageInfo }[] = [
@@ -58,7 +62,9 @@ export function ImageSizeDialog({ file, info, onChoose }: ImageSizeDialogProps) 
     { id: "original", label: "Original", dims: info },
   ];
 
-  return createPortal(
+  // Rendered inside the compose dialog (not portalled to <body>): a click
+  // outside the compose dialog closes it, and that included this one.
+  return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-4" onClick={() => onChoose(null, false)}>
       <div
         role="dialog"
@@ -112,7 +118,6 @@ export function ImageSizeDialog({ file, info, onChoose }: ImageSizeDialogProps) 
           </Button>
         </div>
       </div>
-    </div>,
-    document.body,
+    </div>
   );
 }
