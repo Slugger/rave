@@ -12,6 +12,7 @@ import {
   getEventColorClasses,
   formatTime,
   formatDateISO,
+  isoWeek,
 } from "./calendarUtils";
 import { EventListPopover, type EventListPopoverState } from "./EventListPopover";
 import { FEATURES } from "@/lib/features";
@@ -26,12 +27,14 @@ import type { CalendarEvent } from "@/types/calendar";
 
 type MonthViewProps = {
   weekStartsOn: number;
+  /** Show the ISO week number in each row (top right of its first day). */
+  showWeekNumbers?: boolean;
   timeFormat: string;
   /** Sticker catalog - only passed when FEATURES.stickers is true. */
   stickerCatalog?: StickerDef[];
 };
 
-export function MonthView({ weekStartsOn, timeFormat, stickerCatalog = [] }: MonthViewProps) {
+export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, stickerCatalog = [] }: MonthViewProps) {
   const selectedDate = useCalendarStore((s) => s.selectedDate);
   const setDate = useCalendarStore((s) => s.setDate);
   const setViewMode = useCalendarStore((s) => s.setViewMode);
@@ -164,6 +167,14 @@ export function MonthView({ weekStartsOn, timeFormat, stickerCatalog = [] }: Mon
               >
                 {day.getDate()}
               </button>
+              {showWeekNumbers && idx % 7 === 0 && (
+                <span
+                  className="pointer-events-none absolute right-1 top-1.5 text-[10px] font-medium text-muted-foreground"
+                  title={`Week ${isoWeek(day)}`}
+                >
+                  w{isoWeek(day)}
+                </span>
+              )}
               {FEATURES.stickers && stickersByDate?.get(formatDateISO(day)) && (
                 <StickerCell
                   stickerId={stickersByDate.get(formatDateISO(day))!.sticker_id}

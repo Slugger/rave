@@ -8,6 +8,41 @@ import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { getEventColorClasses } from "@/components/calendar/calendarUtils";
 import { cn } from "@/lib/utils";
+import { useCalendarSettings, useUpdateCalendarSettings } from "@/hooks/useCalendar";
+
+/** Two-way choice in the style of the other settings pages. */
+function Choice<T extends string | number | boolean>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T | undefined;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between rounded-lg border border-border p-4">
+      <div className="text-sm font-medium">{label}</div>
+      <div className="flex rounded-lg border border-border bg-muted/50 p-0.5">
+        {options.map((o) => (
+          <button
+            key={String(o.value)}
+            type="button"
+            onClick={() => onChange(o.value)}
+            className={cn(
+              "rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+              value === o.value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 interface GoogleCalendarItem {
   calendar_id: string;
@@ -62,6 +97,9 @@ export function CalendarSettings() {
     };
   }, [refetch]);
 
+  const { data: calSettings } = useCalendarSettings();
+  const updateCalSettings = useUpdateCalendarSettings();
+
   const refreshAll = () => {
     queryClient.invalidateQueries({ queryKey: ["google-calendars"] });
     queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
@@ -103,6 +141,29 @@ export function CalendarSettings() {
           e.g. a private and a work account; a meeting seen through both is shown once.
         </p>
       </div>
+
+      <div className="space-y-3">
+        <Choice
+          label="Week starts on"
+          value={calSettings?.week_starts_on}
+          options={[
+            { value: 1, label: "Monday" },
+            { value: 0, label: "Sunday" },
+          ]}
+          onChange={(v) => updateCalSettings.mutate({ week_starts_on: v })}
+        />
+        <Choice
+          label="Week numbers"
+          value={calSettings?.show_week_numbers ?? true}
+          options={[
+            { value: true, label: "Show" },
+            { value: false, label: "Hide" },
+          ]}
+          onChange={(v) => updateCalSettings.mutate({ show_week_numbers: v })}
+        />
+      </div>
+
+      <h3 className="pt-2 text-sm font-semibold">Google accounts</h3>
 
       {!isLoading && data && !data.configured && (
         <div className="rounded-lg border border-border p-4 text-sm text-muted-foreground">

@@ -15,6 +15,7 @@ import {
   isToday,
   formatTime,
   getEventColorClasses,
+  isoWeek,
 } from "./calendarUtils";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { EventListPopover, type EventListPopoverState } from "./EventListPopover";
@@ -25,10 +26,11 @@ import type { CalendarEvent } from "@/types/calendar";
 
 type WeekViewProps = {
   weekStartsOn: number;
+  showWeekNumbers?: boolean;
   timeFormat: string;
 };
 
-export function WeekView({ weekStartsOn, timeFormat }: WeekViewProps) {
+export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat }: WeekViewProps) {
   const selectedDate = useCalendarStore((s) => s.selectedDate);
   const setDate = useCalendarStore((s) => s.setDate);
   const selectEvent = useCalendarStore((s) => s.selectEvent);
@@ -125,7 +127,9 @@ export function WeekView({ weekStartsOn, timeFormat }: WeekViewProps) {
         className="grid border-b border-border"
         style={{ gridTemplateColumns: `60px repeat(${days.length}, 1fr)` }}
       >
-        <div className="border-r border-border" />
+        <div className="flex items-center justify-center border-r border-border text-[11px] font-medium text-muted-foreground">
+          {showWeekNumbers && days.length > 0 && `w${isoWeek(days[0])}`}
+        </div>
         {days.map((day, i) => (
           <button
             key={i}

@@ -106,6 +106,8 @@ pub struct CalendarSettings {
     pub caldav_username: String,
     pub caldav_enabled: bool,
     pub updated_at: String,
+    /// Show ISO week numbers in the month and week views.
+    pub show_week_numbers: bool,
 }
 
 /// Fields for updating calendar settings. All optional.
@@ -123,6 +125,8 @@ pub struct UpdateCalendarSettings {
     pub caldav_username: Option<String>,
     pub caldav_password: Option<String>,
     pub caldav_enabled: Option<bool>,
+    #[serde(default)]
+    pub show_week_numbers: Option<bool>,
 }
 
 /// A meeting template record.
@@ -186,6 +190,7 @@ fn row_to_settings(row: &rusqlite::Row<'_>) -> rusqlite::Result<CalendarSettings
         caldav_username: row.get(9)?,
         caldav_enabled: caldav_enabled_int != 0,
         updated_at: row.get(11)?,
+        show_week_numbers: row.get::<_, i64>(12)? != 0,
     })
 }
 
@@ -506,7 +511,7 @@ pub fn find_event_by_source_uid(
 
 const SETTINGS_SELECT_COLS: &str = "default_view, week_starts_on, working_hours_start, \
     working_hours_end, time_format, zoom_link, teams_link, meet_link, caldav_url, \
-    caldav_username, caldav_enabled, updated_at";
+    caldav_username, caldav_enabled, updated_at, show_week_numbers";
 
 /// Get calendar settings, inserting a default row if none exists.
 pub fn get_calendar_settings(conn: &Connection) -> Result<CalendarSettings, String> {
@@ -564,6 +569,12 @@ pub fn update_calendar_settings(
     if let Some(v) = data.week_starts_on {
         sets.push(format!("week_starts_on = ?{idx}"));
         values.push(Box::new(v));
+        idx += 1;
+    }
+
+    if let Some(v) = data.show_week_numbers {
+        sets.push(format!("show_week_numbers = ?{idx}"));
+        values.push(Box::new(v as i32));
         idx += 1;
     }
 
@@ -854,6 +865,7 @@ mod tests {
             caldav_url: None,
             caldav_username: None,
             caldav_password: None,
+            show_week_numbers: None,
             caldav_enabled: None,
         };
 

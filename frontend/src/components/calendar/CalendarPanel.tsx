@@ -29,6 +29,7 @@ export function CalendarPanel() {
   const { goPrev, goNext } = useCalendarNavigation();
 
   const weekStartsOn = settings?.week_starts_on ?? 0;
+  const showWeekNumbers = settings?.show_week_numbers ?? true;
   const timeFormat = settings?.time_format ?? "auto";
 
   // Load the sticker catalog once at panel level (not per view-switch).
@@ -138,7 +139,7 @@ export function CalendarPanel() {
               exit={panelTransition.exit}
               className="flex min-h-0 min-w-0 flex-1"
             >
-              <MonthView weekStartsOn={weekStartsOn} timeFormat={timeFormat} stickerCatalog={stickerCatalog} />
+              <MonthView weekStartsOn={weekStartsOn} showWeekNumbers={showWeekNumbers} timeFormat={timeFormat} stickerCatalog={stickerCatalog} />
             </AnimatedDiv>
           )}
           {viewMode === "week" && (
@@ -151,7 +152,7 @@ export function CalendarPanel() {
               exit={panelTransition.exit}
               className="flex min-h-0 min-w-0 flex-1"
             >
-              <WeekView weekStartsOn={weekStartsOn} timeFormat={timeFormat} />
+              <WeekView weekStartsOn={weekStartsOn} showWeekNumbers={showWeekNumbers} timeFormat={timeFormat} />
             </AnimatedDiv>
           )}
           {viewMode === "day" && (

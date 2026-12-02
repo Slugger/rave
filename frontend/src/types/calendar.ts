@@ -53,6 +53,7 @@ export type UpdateEventRequest = {
 export type CalendarSettings = {
   default_view: string;
   week_starts_on: number;
+  show_week_numbers?: boolean;
   working_hours_start: string;
   working_hours_end: string;
   time_format: string;
