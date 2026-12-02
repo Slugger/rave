@@ -1029,11 +1029,27 @@ pub async fn move_message_handler(
     let to_folder = cipher.decrypt(&body.to_folder)?;
     let creds = build_creds(&session, &config)?;
 
+    // The Message-ID lets us find the message again in the destination, where it
+    // gets a new UID; the client needs that UID to undo the move.
+    let message_id = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
+        let from_folder = from_folder.clone();
+        let uid = body.uid;
+        move |conn| Ok(db::messages::get_single_message(conn, &from_folder, uid)?.and_then(|m| m.message_id))
+    })
+    .await
+    .ok()
+    .flatten();
+
     // Move on IMAP server.
     imap_client
         .move_message(&creds, &from_folder, body.uid, &to_folder)
         .await
         .map_err(|e| AppError::ServiceUnavailable(format!("IMAP error: {e}")))?;
+
+    let new_uid = match message_id.as_deref().filter(|m| !m.is_empty()) {
+        Some(mid) => imap_client.find_uid_by_message_id(&creds, &to_folder, mid).await.ok().flatten(),
+        None => None,
+    };
 
     remove_from_search_index(&search_engine, &session.user_hash, &from_folder, vec![body.uid]).await;
 
@@ -1066,7 +1082,7 @@ pub async fn move_message_handler(
     .await
     .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
 
-    Ok(Json(serde_json::json!({ "status": "ok" })).into_response())
+    Ok(Json(serde_json::json!({ "status": "ok", "new_uid": new_uid })).into_response())
 }
 
 /// `POST /api/messages/move/bulk`

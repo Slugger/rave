@@ -105,7 +105,9 @@ export function useMoveMessage() {
       toFolder: string;
       uid: number;
     }) =>
-      apiPost("/messages/move", {
+      // new_uid: the message's UID in the destination (null if it could not be found),
+      // used to undo the move.
+      apiPost<{ status: string; new_uid?: number | null }>("/messages/move", {
         from_folder: resolveFolderId(queryClient, fromFolder),
         to_folder: resolveFolderId(queryClient, toFolder),
         uid,

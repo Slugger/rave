@@ -218,61 +218,70 @@ export function MessageActionBar() {
     });
   };
 
+  /**
+   * Move right away (so you can go through mail quickly) and offer Undo, which
+   * moves the message back using its new UID in the destination.
+   */
+  const moveWithUndo = (toFolder: string, label: string) => {
+    if (!data) return;
+    const uid = data.uid;
+    const folder = activeFolder;
+    moveMessage.mutate(
+      { fromFolder: folder, toFolder, uid },
+      {
+        onSettled: () => setActionFeedback(null),
+        onSuccess: (res) => {
+          const newUid = res?.new_uid;
+          toast(label, {
+            duration: 5000,
+            action: newUid
+              ? {
+                  label: "Undo",
+                  onClick: () =>
+                    moveMessage.mutate(
+                      { fromFolder: toFolder, toFolder: folder, uid: newUid },
+                      { onError: (e) => toast.error(`Undo failed: ${e.message}`) },
+                    ),
+                }
+              : undefined,
+          });
+        },
+        onError: (e) => toast.error(`Failed: ${e.message}`),
+      },
+    );
+  };
+
   const handleDelete = () => {
     if (!data) return;
     setActionFeedback("delete");
-    const isPermanent = activeFolder === "Trash";
-    const label = isPermanent ? "Permanently deleted" : "Moved to trash";
+    if (activeFolder !== "Trash") {
+      moveWithUndo("Trash", "Moved to trash");
+      return;
+    }
+    // Deleting from Trash is permanent, so it still waits a moment for Undo.
     const uid = data.uid;
     const folder = activeFolder;
     let cancelled = false;
-
-    toast(label, {
+    toast("Permanently deleted", {
       duration: 5000,
       action: {
         label: "Undo",
         onClick: () => { cancelled = true; setActionFeedback(null); },
       },
     });
-
     setTimeout(() => {
       if (cancelled) return;
-      if (isPermanent) {
-        deleteMessage.mutate(
-          { folder, uid },
-          { onSettled: () => setActionFeedback(null) },
-        );
-      } else {
-        moveMessage.mutate(
-          { fromFolder: folder, toFolder: "Trash", uid },
-          { onSettled: () => setActionFeedback(null) },
-        );
-      }
+      deleteMessage.mutate(
+        { folder, uid },
+        { onSettled: () => setActionFeedback(null) },
+      );
     }, 5000);
   };
 
   const handleArchive = () => {
     if (!data) return;
     setActionFeedback("archive");
-    const uid = data.uid;
-    const folder = activeFolder;
-    let cancelled = false;
-
-    toast("Archived", {
-      duration: 5000,
-      action: {
-        label: "Undo",
-        onClick: () => { cancelled = true; setActionFeedback(null); },
-      },
-    });
-
-    setTimeout(() => {
-      if (cancelled) return;
-      moveMessage.mutate(
-        { fromFolder: folder, toFolder: "Archive", uid },
-        { onSettled: () => setActionFeedback(null) },
-      );
-    }, 5000);
+    moveWithUndo("Archive", "Archived");
   };
 
   const handleJunk = () => {
