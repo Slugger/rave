@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useEditor, EditorContent } from "@tiptap/react";
+import { useEditor, useEditorState, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
 import Image from "@tiptap/extension-image";
@@ -32,6 +32,26 @@ import {
   type ImageInfo,
   type ImageSize,
 } from "@/lib/imageResize";
+
+/**
+ * Images with a display width (25/50/100 % of the message), written as an
+ * inline style that mail clients understand; height follows.
+ */
+const SizedImage = Image.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      width: {
+        default: null,
+        parseHTML: (el: HTMLElement) => el.style.width || el.getAttribute("width") || null,
+        renderHTML: (attrs: { width?: string | null }) =>
+          attrs.width ? { style: `width: ${attrs.width}; max-width: 100%; height: auto;` } : {},
+      },
+    };
+  },
+});
+
+const IMAGE_WIDTHS = ["25%", "50%", "100%"] as const;
 
 interface RichTextEditorProps {
   content: string;
@@ -147,7 +167,7 @@ export function RichTextEditor({
           class: "text-primary underline",
         },
       }),
-      Image.configure({
+      SizedImage.configure({
         inline: true,
         allowBase64: true,
       }),
@@ -219,6 +239,13 @@ export function RichTextEditor({
     }
   }, [editor]);
 
+  // Whether an image is selected, and its width (for the size buttons).
+  const imageSelection = useEditorState({
+    editor,
+    selector: ({ editor: e }) =>
+      e ? { active: e.isActive("image"), width: (e.getAttributes("image").width as string | null) ?? null } : null,
+  });
+
   /** Upload an image (from the button, a paste or a drop) and insert it at the cursor. */
   const insertImageFile = useCallback(
     async (file: File) => {
@@ -250,7 +277,7 @@ export function RichTextEditor({
   return (
     <div className={cn("flex flex-col", className)}>
       {/* Toolbar */}
-      <div className={cn("flex items-center gap-0.5 border-b border-border/50 px-3", compact ? "py-1" : "py-1.5")}>
+      <div className={cn("flex items-center gap-0.5 overflow-x-auto border-b border-border/50 px-3 [scrollbar-width:none]", compact ? "py-1" : "py-1.5")}>
         <ToolbarButton
           onClick={() => editor.chain().focus().toggleBold().run()}
           active={editor.isActive("bold")}
@@ -325,6 +352,28 @@ export function RichTextEditor({
         >
           <Redo className="size-4" />
         </ToolbarButton>
+
+        {/* Selected image: display width (click the active one again for its own size) */}
+        {imageSelection?.active && (
+          <div className="ml-2 flex items-center gap-0.5 border-l border-border/50 pl-2">
+            {IMAGE_WIDTHS.map((w) => (
+              <ToolbarButton
+                key={w}
+                title={`Image width ${w}`}
+                active={imageSelection.width === w}
+                onClick={() =>
+                  editor
+                    .chain()
+                    .focus()
+                    .updateAttributes("image", { width: imageSelection.width === w ? null : w })
+                    .run()
+                }
+              >
+                <span className="px-0.5 text-[11px] font-medium">{w}</span>
+              </ToolbarButton>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Hidden file input for image upload */}
