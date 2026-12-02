@@ -241,6 +241,50 @@ pub async fn reorder_filters_handler(
     Ok(rules_response(rules, &config))
 }
 
+/// Name of the Sieve rule that holds senders marked "always junk".
+const JUNK_SENDERS_RULE: &str = "Spam senders";
+
+#[derive(Deserialize)]
+pub struct JunkSenderBody {
+    pub address: String,
+    /// true: always file mail from this sender as junk; false: stop doing so.
+    pub blocked: bool,
+}
+
+/// `POST /api/filters/junk-sender`
+///
+/// Server-side Sieve mode: add or remove `address` in the "Spam senders" rule, which
+/// files mail from its senders into the Junk folder and is kept first in the script.
+pub async fn junk_sender_handler(
+    Extension(session): Extension<SessionState>,
+    Extension(config): Extension<Arc<AppConfig>>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    Json(body): Json<JunkSenderBody>,
+) -> Result<Response, AppError> {
+    if !server_mode(&config) {
+        return Err(AppError::BadRequest("Blocking senders needs server-side Sieve (SIEVE_SCRIPT)".to_string()));
+    }
+    let junk_folder = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
+        Ok(db::folders::find_folder_by_attribute(conn, "\\Junk").ok().flatten())
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| "Spam".to_string());
+
+    let mut s = open_script(&config, &session).await?;
+    let changed = s
+        .script
+        .set_sender_blocked(JUNK_SENDERS_RULE, &body.address, &junk_folder, body.blocked)
+        .map_err(AppError::BadRequest)?;
+    if changed {
+        save_script(s).await?;
+    } else {
+        s.close().await;
+    }
+    Ok(Json(serde_json::json!({ "changed": changed, "rule": JUNK_SENDERS_RULE })).into_response())
+}
+
 /// `POST /api/filters/apply`
 ///
 /// Runs all enabled filter rules against every message currently cached in INBOX.

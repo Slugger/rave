@@ -496,6 +496,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/filters", get(filters::list_filters_handler).post(filters::create_filter_handler))
         .route("/filters/reorder", put(filters::reorder_filters_handler))
         .route("/filters/apply", post(filters::apply_filters_handler))
+        .route("/filters/junk-sender", post(filters::junk_sender_handler))
         .route("/filters/{id}", put(filters::update_filter_handler).delete(filters::delete_filter_handler))
         .route("/settings/vacation", get(vacation::get_vacation_handler).put(vacation::update_vacation_handler))
         .route("/quota", get(quota::get_quota))

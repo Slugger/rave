@@ -208,6 +208,73 @@ impl Script {
         Ok(())
     }
 
+    /// Add (`blocked`) or remove a sender in the rule `rule_name`, which files mail from
+    /// its senders into `folder` and stops. The rule is created when needed and kept
+    /// first, so it wins over other rules; it is deleted when its last sender goes.
+    /// Returns whether the script changed.
+    pub fn set_sender_blocked(&mut self, rule_name: &str, address: &str, folder: &str, blocked: bool) -> Result<bool, String> {
+        let address = address.trim().to_lowercase();
+        if address.is_empty() || !address.contains('@') {
+            return Err("Not an e-mail address".into());
+        }
+        let existing = self.rules().into_iter().find(|r| r.name == rule_name);
+        if existing.as_ref().is_some_and(|r| r.raw.is_some()) {
+            return Err(format!("The rule \"{rule_name}\" is no longer a plain sender list; edit it in the filter settings"));
+        }
+        let is_addr = |c: &FilterCondition| c.field == "from" && c.op == "equals" && c.value.eq_ignore_ascii_case(&address);
+
+        let mut changed = true;
+        let id = match (existing, blocked) {
+            (None, false) => return Ok(false),
+            (Some(r), false) => {
+                if !r.conditions.iter().any(is_addr) {
+                    return Ok(false);
+                }
+                let conditions: Vec<FilterCondition> = r.conditions.into_iter().filter(|c| !is_addr(c)).collect();
+                if conditions.is_empty() {
+                    self.delete(&r.id)?;
+                } else {
+                    let data = RuleData { enabled: r.enabled, match_mode: "any".into(), conditions, actions: r.actions, stop_processing: r.stop_processing };
+                    self.update(&r.id, RuleEdit::Structured { name: r.name, data })?;
+                }
+                return Ok(true);
+            }
+            (Some(r), true) => {
+                if r.conditions.iter().any(is_addr) {
+                    changed = false;
+                    r.id
+                } else {
+                    let mut conditions = r.conditions;
+                    conditions.push(FilterCondition { field: "from".into(), op: "equals".into(), value: address.clone() });
+                    let data = RuleData { enabled: r.enabled, match_mode: "any".into(), conditions, actions: r.actions, stop_processing: r.stop_processing };
+                    self.update(&r.id, RuleEdit::Structured { name: r.name, data })?;
+                    // update() may have inserted a require first; find the rule again.
+                    self.rules().into_iter().find(|x| x.name == rule_name).map(|x| x.id).ok_or("rule vanished")?
+                }
+            }
+            (None, true) => self.add(RuleEdit::Structured {
+                name: rule_name.to_string(),
+                data: RuleData {
+                    enabled: true,
+                    match_mode: "any".into(),
+                    conditions: vec![FilterCondition { field: "from".into(), op: "equals".into(), value: address.clone() }],
+                    actions: vec![FilterAction { action_type: "move".into(), action_value: Some(folder.to_string()) }],
+                    stop_processing: true,
+                },
+            })?,
+        };
+
+        // Keep the rule first.
+        let mut ids: Vec<String> = self.rules().into_iter().map(|r| r.id).collect();
+        if ids.first() != Some(&id) {
+            ids.retain(|x| *x != id);
+            ids.insert(0, id);
+            self.reorder(&ids)?;
+            changed = true;
+        }
+        Ok(changed)
+    }
+
     /// Make sure the `require` covers what the structured rules use.
     fn ensure_requires(&mut self) {
         let mut needed: Vec<&str> = Vec::new();
@@ -1086,6 +1153,31 @@ if header :contains "subject" "x" {
         s.update(&id, RuleEdit::Raw { name: "Ny".into(), text: "if true {\n    keep;\n}".into() }).unwrap();
         assert!(!s.to_text().replace("\r\n", "").contains('\n'));
         assert_eq!(Script::parse(&s.to_text()).rules().len(), 2);
+    }
+
+    #[test]
+    fn blocking_senders_keeps_one_rule_first() {
+        let mut s = Script::parse(ROUNDCUBE);
+        assert!(s.set_sender_blocked("Spam senders", "Bad@Spam.example", "Spam", true).unwrap());
+        assert!(s.set_sender_blocked("Spam senders", "worse@spam.example", "Spam", true).unwrap());
+        assert!(!s.set_sender_blocked("Spam senders", "bad@spam.example", "Spam", true).unwrap(), "already blocked");
+        let rules = s.rules();
+        assert_eq!(rules[0].name, "Spam senders");
+        assert_eq!(rules[0].conditions.len(), 2);
+        assert_eq!(rules[0].match_mode, "any");
+        assert!(rules[0].stop_processing);
+        let out = s.to_text();
+        assert!(out.contains("address :is \"from\" \"bad@spam.example\""), "{out}");
+        assert!(out.find("Spam senders").unwrap() < out.find("Receipts").unwrap_or(usize::MAX), "first");
+        assert_eq!(Script::parse(&out).rules().len(), 5);
+
+        // Unblocking removes the address, and the rule with its last address.
+        assert!(s.set_sender_blocked("Spam senders", "bad@spam.example", "Spam", false).unwrap());
+        assert_eq!(s.rules()[0].conditions.len(), 1);
+        assert!(s.set_sender_blocked("Spam senders", "worse@spam.example", "Spam", false).unwrap());
+        assert!(s.rules().iter().all(|r| r.name != "Spam senders"));
+        assert!(!s.set_sender_blocked("Spam senders", "worse@spam.example", "Spam", false).unwrap());
+        assert!(s.set_sender_blocked("Spam senders", "not-an-address", "Spam", true).is_err());
     }
 
     #[test]

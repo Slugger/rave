@@ -49,6 +49,7 @@ import type { Identity } from "@/types/identity";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { openPrintWindow } from "@/lib/print-email";
+import { useJunkSender } from "@/hooks/useFilters";
 
 /** Find the identity whose email matches one of the To/CC addresses. */
 function findMatchingIdentity(
@@ -79,6 +80,7 @@ export function MessageActionBar() {
   const moveMessage = useMoveMessage();
   const deleteMessage = useDeleteMessage();
   const reportSpam = useReportSpam();
+  const junkSender = useJunkSender();
   const reportHam = useReportHam();
 
   const { data } = useMessage(activeFolder, selectedMessageUid ?? 0);
@@ -288,15 +290,40 @@ export function MessageActionBar() {
     if (!data) return;
     const uid = data.uid;
     const folder = activeFolder;
+    const sender = data.from_address;
     reportSpam.mutate({ folder, uid });
     moveMessage.mutate({ fromFolder: folder, toFolder: "Spam", uid });
+    toast("Moved to Spam", {
+      duration: 8000,
+      action: sender
+        ? {
+            label: `Always junk from ${sender}`,
+            onClick: () =>
+              junkSender.mutate(
+                { address: sender, blocked: true },
+                {
+                  onSuccess: () => toast.success(`Mail from ${sender} will go to Spam`),
+                  onError: (e) => toast.error(`Could not add the sender: ${e.message}`),
+                },
+              ),
+          }
+        : undefined,
+    });
   };
 
   const handleNotJunk = () => {
     if (!data) return;
     const uid = data.uid;
+    const sender = data.from_address;
     reportHam.mutate({ folder: "Spam", uid });
     moveMessage.mutate({ fromFolder: "Spam", toFolder: "INBOX", uid });
+    // Stop filing this sender as junk if they were blocked (no-op otherwise).
+    if (sender) {
+      junkSender.mutate(
+        { address: sender, blocked: false },
+        { onSuccess: (r) => { if (r.changed) toast(`Mail from ${sender} is no longer sent to Spam`); } },
+      );
+    }
   };
 
   const handleToggleStar = () => {

@@ -66,3 +66,18 @@ export function useApplyFilters() {
     mutationFn: () => apiPost<ApplyFiltersResponse>("/filters/apply", {}),
   });
 }
+
+/**
+ * Server-side Sieve mode: add (`blocked`) or remove a sender in the "Spam senders"
+ * rule, which files their mail as junk and is kept first in the script.
+ */
+export function useJunkSender() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { address: string; blocked: boolean }) =>
+      apiPost<{ changed: boolean; rule: string }>("/filters/junk-sender", body),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["filters"] });
+    },
+  });
+}
