@@ -54,6 +54,8 @@ export interface AnimationModeState {
 export interface UiState {
   activeFolder: string;
   selectedMessageUid: number | null;
+  /** The selected message was opened automatically (newest on folder open), not by the user. */
+  selectedAutoOpened: boolean;
   sidebarWidth: number;
   messageListWidth: number;
   readingPaneVisible: boolean;
@@ -84,6 +86,8 @@ export interface UiState {
   setActiveTag: (tagId: string | null) => void;
   setActiveFolder: (folder: string) => void;
   selectMessage: (uid: number | null) => void;
+  /** Show a message without the user picking it; it is not marked read until they do. */
+  autoOpenMessage: (uid: number) => void;
   setSidebarWidth: (width: number) => void;
   setMessageListWidth: (width: number) => void;
   setReadingPaneVisible: (visible: boolean) => void;
@@ -117,6 +121,7 @@ const initial = loadSettings();
 export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set) => ({
   activeFolder: "INBOX",
   selectedMessageUid: null,
+  selectedAutoOpened: false,
   sidebarWidth: initial.sidebarWidth,
   messageListWidth: initial.messageListWidth,
   readingPaneVisible: true,
@@ -145,7 +150,8 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
     set({ activeTagId: tagId, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
   setActiveFolder: (folder) =>
     set({ activeFolder: folder, activeTagId: null, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
-  selectMessage: (uid) => set({ selectedMessageUid: uid, mobilePanelView: uid !== null ? "reading" : "list", readingShowHeaders: false }),
+  selectMessage: (uid) => set({ selectedMessageUid: uid, selectedAutoOpened: false, mobilePanelView: uid !== null ? "reading" : "list", readingShowHeaders: false }),
+  autoOpenMessage: (uid) => set({ selectedMessageUid: uid, selectedAutoOpened: true, readingShowHeaders: false }),
   setSidebarWidth: (width) => {
     saveSettings({ sidebarWidth: width });
     set({ sidebarWidth: width });

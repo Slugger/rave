@@ -274,6 +274,7 @@ export function ReadingPane() {
   const mobilePanelView = useUiStore((s) => s.mobilePanelView);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const isMobile = useIsMobile();
+  const selectedAutoOpened = useUiStore((s) => s.selectedAutoOpened);
   const activeAccountId = useAuthStore((s) => s.activeAccountId);
   const [headerMode, setHeaderMode] = useState<HeaderMode>("details");
   const bodyMode = useUiStore((s) => s.readingBodyMode);
@@ -344,6 +345,8 @@ export function ReadingPane() {
   // flag changes (e.g. starring) do not restart the timer.
   useEffect(() => {
     if (isMobile && mobilePanelView !== "reading") return;
+    // A message opened automatically on folder open stays unread until the user picks it.
+    if (selectedAutoOpened) return;
     const current = dataRef.current;
     if (!current || current.flags.includes("\\Seen")) return;
 
@@ -357,7 +360,7 @@ export function ReadingPane() {
       });
     }, 1500);
     return () => clearTimeout(timer);
-  }, [data?.uid, data?.folder_name, mobilePanelView, isMobile]);
+  }, [data?.uid, data?.folder_name, mobilePanelView, isMobile, selectedAutoOpened]);
 
   // No message selected
   if (selectedMessageUid === null) {

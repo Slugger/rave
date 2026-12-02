@@ -13,6 +13,7 @@ import { createFadeSlideVariants, type MotionVariants } from "@/lib/motion/varia
 import type { AnimationMode } from "@/lib/motion/config";
 import { ANIMATION_MODES } from "@/lib/motion/config";
 import { useUiStore } from "@/stores/useUiStore";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { MessageListItem } from "./MessageListItem";
 import { formatFolderName } from "./FolderTree";
@@ -121,6 +122,24 @@ export function MessageList() {
     ? (tagQuery.data?.total_count ?? 0)
     : (data?.pages[0]?.total_count ?? 0);
   const isSyncing = data?.pages[0]?.syncing ?? false;
+
+  // Opening a folder shows its newest message, like a desktop client. Only once per
+  // folder visit (closing the message keeps the pane empty), not on phones (it would
+  // leave the list), and not in Drafts (a draft opens in the composer). The message
+  // stays unread until the user picks it.
+  const isMobile = useIsMobile();
+  const autoOpenMessage = useUiStore((s) => s.autoOpenMessage);
+  const autoOpenedFor = useRef<string | null>(null);
+  const newestUid = messages[0]?.uid;
+  useEffect(() => {
+    if (isTagView || isMobile || newestUid === undefined) return;
+    if (autoOpenedFor.current === activeFolder) return;
+    autoOpenedFor.current = activeFolder;
+    const { selectedMessageUid: current, readingPaneVisible, bulkSelectMode: bulk } = useUiStore.getState();
+    if (current !== null || !readingPaneVisible || bulk) return;
+    if (/(^|[/.])drafts?$/i.test(activeFolder)) return;
+    autoOpenMessage(newestUid);
+  }, [activeFolder, newestUid, isTagView, isMobile, autoOpenMessage]);
 
   // Resolve tag name for header display.
   const activeTagName = tagsData?.tags.find((t) => t.id === activeTagId)?.name;
