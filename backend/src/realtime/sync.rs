@@ -153,8 +153,14 @@ pub(crate) async fn run_sync(ctx: SyncCtx<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// Batch size for deep indexing per sync cycle.
-const DEEP_INDEX_BATCH: u32 = 10;
+/// Batch size for one deep-index query.
+const DEEP_INDEX_BATCH: u32 = 50;
+
+/// How long one sync cycle may spend on deep indexing. Batches are fetched
+/// until this runs out, so a large mailbox is indexed in hours rather than
+/// days, while the cycle still finishes well inside `SYNC_CYCLE_TIMEOUT_SECS`
+/// and before the next 30 s poke.
+const DEEP_INDEX_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// If the `deep_index` preference is enabled, fetch bodies for messages that
 /// don't have a cached body yet, cache them, and re-index with body text.
@@ -165,48 +171,76 @@ async fn index_message_bodies(
     search_engine: &SearchEngine,
     db_pool_manager: &db::pool::DbPoolManager,
 ) -> Result<(), String> {
-    enum PreCheck {
-        DeepIndexDisabled,
-        Unindexed(Vec<(String, u32)>),
-    }
-
-    let pre_check = db::pool::with_user_db(db_pool_manager, user_hash, |conn| {
-        // Check if deep_index is enabled.
-        let prefs = db::display_preferences::get_preferences(conn)?;
-        if !prefs.deep_index {
-            return Ok(PreCheck::DeepIndexDisabled);
-        }
-
-        Ok(PreCheck::Unindexed(db::messages::get_unindexed_messages(conn, DEEP_INDEX_BATCH)?))
+    let enabled = db::pool::with_user_db(db_pool_manager, user_hash, |conn| {
+        Ok(db::display_preferences::get_preferences(conn)?.deep_index)
     })
     .await
     .map_err(|e| format!("DB error: {e}"))?;
-
-    let unindexed = match pre_check {
-        PreCheck::DeepIndexDisabled => return Ok(()),
-        PreCheck::Unindexed(u) => u,
-    };
-
-    if unindexed.is_empty() {
+    if !enabled {
         return Ok(());
     }
 
-    tracing::debug!(count = unindexed.len(), "Deep indexing message bodies");
+    let started = std::time::Instant::now();
+    // Messages whose body could not be fetched in this run stay uncached; skip
+    // past them with an offset so they don't block everything behind them.
+    let mut failed: u32 = 0;
+    let mut indexed: usize = 0;
+    let mut user_index: Option<UserIndex> = None;
 
-    let user_index = search_engine
-        .open_user_index(user_hash)
-        .map_err(|e| format!("Search index error: {e}"))?;
-
-    for (folder, uid) in &unindexed {
-        if UserIndex::is_excluded_folder(folder) {
-            continue;
+    while started.elapsed() < DEEP_INDEX_BUDGET {
+        let unindexed = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+            db::messages::get_unindexed_messages(conn, DEEP_INDEX_BATCH, failed)
+        })
+        .await
+        .map_err(|e| format!("DB error: {e}"))?;
+        if unindexed.is_empty() {
+            break;
         }
+        if user_index.is_none() {
+            user_index = Some(
+                search_engine
+                    .open_user_index(user_hash)
+                    .map_err(|e| format!("Search index error: {e}"))?,
+            );
+        }
+        let user_index = user_index.as_ref().expect("opened above");
 
+        for (folder, uid) in &unindexed {
+            if started.elapsed() >= DEEP_INDEX_BUDGET {
+                break;
+            }
+            if index_one_body(user_hash, creds, imap_client, user_index, db_pool_manager, folder, *uid).await? {
+                indexed += 1;
+            } else {
+                failed += 1;
+            }
+        }
+    }
+
+    if indexed > 0 || failed > 0 {
+        tracing::info!(indexed, failed, elapsed_ms = started.elapsed().as_millis() as u64, "Deep index cycle");
+    }
+    Ok(())
+}
+
+/// Fetch, cache and index one message body. `Ok(false)` when the body could
+/// not be fetched (the message stays uncached and is retried in a later cycle).
+async fn index_one_body(
+    user_hash: &str,
+    creds: &ImapCredentials,
+    imap_client: &dyn ImapClient,
+    user_index: &UserIndex,
+    db_pool_manager: &db::pool::DbPoolManager,
+    folder: &String,
+    uid: u32,
+) -> Result<bool, String> {
+    let uid = &uid;
+    {
         let body = match imap_client.fetch_body(creds, folder, *uid).await {
             Ok(b) => b,
             Err(e) => {
                 tracing::debug!(folder = %folder, uid = uid, error = %e, "Deep index: failed to fetch body");
-                continue;
+                return Ok(false);
             }
         };
 
@@ -256,8 +290,7 @@ async fn index_message_bodies(
         }
     }
 
-    tracing::debug!(count = unindexed.len(), "Deep index batch complete");
-    Ok(())
+    Ok(true)
 }
 
 /// Fetch headers for UIDs >= `from_uid`, upsert them into the cache, and
