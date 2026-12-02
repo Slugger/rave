@@ -26,6 +26,7 @@ import { FolderContextMenu } from "@/components/mail/FolderContextMenu";
 import { FolderRowMenu } from "@/components/mail/FolderRowMenu";
 import { CreateFolderDialog } from "@/components/mail/CreateFolderDialog";
 import { AccountSwitcher } from "@/components/accounts/AccountSwitcher";
+import { useAuthStore } from "@/stores/useAuthStore";
 import { cn } from "@/lib/utils";
 import { decodeImapUtf7, encodeImapUtf7 } from "@/lib/imapUtf7";
 import { TagSection } from "@/components/mail/TagSection";
@@ -642,6 +643,7 @@ function saveCollapsedFolders(names: Set<string>): void {
 // ---------------------------------------------------------------------------
 
 export function FolderTree() {
+  const accountCount = useAuthStore((s) => s.accounts.length);
   const { data, isLoading, isError, refetch } = useFolders();
   const { data: quota } = useQuota();
   const setViewMode = useUiStore((s) => s.setViewMode);
@@ -672,10 +674,12 @@ export function FolderTree() {
 
   return (
     <div className="flex h-full flex-col">
-      {/* Account switcher */}
-      <div className="border-b border-sidebar-border p-2">
-        <AccountSwitcher />
-      </div>
+      {/* Account switcher (only with several accounts; otherwise no empty bar) */}
+      {accountCount > 1 && (
+        <div className="border-b border-sidebar-border p-2">
+          <AccountSwitcher />
+        </div>
+      )}
 
       {/* Folder list */}
       <nav className="flex-1 overflow-y-auto">
