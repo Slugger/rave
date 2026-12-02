@@ -137,8 +137,26 @@ struct WorkerDeps {
     db_pool_manager: Arc<db::pool::DbPoolManager>,
 }
 
+/// Each running worker's bell, so long work inside a sync cycle (the deep
+/// indexer) can notice that new mail is waiting and hand over early.
+static BELLS: std::sync::LazyLock<DashMap<String, Arc<Notify>>> = std::sync::LazyLock::new(DashMap::new);
+
+/// True if this user's worker has been rung since the cycle began. The wake-up
+/// is consumed and rung again, so the worker runs the next cycle at once.
+pub(crate) fn wake_pending(user_hash: &str) -> bool {
+    use futures::FutureExt;
+    let Some(bell) = BELLS.get(user_hash).map(|b| b.clone()) else { return false };
+    if bell.notified().now_or_never().is_some() {
+        bell.notify_one();
+        true
+    } else {
+        false
+    }
+}
+
 async fn worker_loop(user_hash: String, shared_creds: Arc<RwLock<ImapCredentials>>, deps: WorkerDeps, bell: Arc<Notify>) {
     let WorkerDeps { config, imap_client, event_bus, search_engine, smtp_client, transport, db_pool_manager } = deps;
+    BELLS.insert(user_hash.clone(), bell.clone());
     loop {
         tokio::select! {
             _ = bell.notified() => {}

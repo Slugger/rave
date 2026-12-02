@@ -219,6 +219,12 @@ async fn index_message_bodies(
             if started.elapsed() >= DEEP_INDEX_BUDGET {
                 break;
             }
+            // New mail is waiting (IDLE/NOTIFY rang the worker): stop here so
+            // the next cycle fetches it now; indexing resumes after that.
+            if crate::realtime::worker::wake_pending(user_hash) {
+                tracing::debug!("Deep index: yielding to new mail");
+                return Ok(recent_previews);
+            }
             match index_one_body(user_hash, creds, imap_client, user_index, db_pool_manager, folder, *uid).await? {
                 Some(date_epoch) => {
                     indexed += 1;
