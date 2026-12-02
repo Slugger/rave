@@ -8,6 +8,7 @@ import { useFolders } from "@/hooks/useFolders";
 import { useTags } from "@/hooks/useTags";
 import type { FilterRule, FilterCondition, FilterAction, CreateFilterRule } from "@/types/filter";
 import { cn } from "@/lib/utils";
+import { decodeImapUtf7 } from "@/lib/imapUtf7";
 
 // ---------------------------------------------------------------------------
 // Label maps
@@ -236,7 +237,7 @@ function ActionRow({
         >
           <option value="">Select folder...</option>
           {folders.map((f) => (
-            <option key={f} value={f}>{f}</option>
+            <option key={f} value={f}>{decodeImapUtf7(f)}</option>
           ))}
         </select>
       )}

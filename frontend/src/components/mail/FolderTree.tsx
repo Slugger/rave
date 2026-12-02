@@ -27,6 +27,7 @@ import { FolderRowMenu } from "@/components/mail/FolderRowMenu";
 import { CreateFolderDialog } from "@/components/mail/CreateFolderDialog";
 import { AccountSwitcher } from "@/components/accounts/AccountSwitcher";
 import { cn } from "@/lib/utils";
+import { decodeImapUtf7, encodeImapUtf7 } from "@/lib/imapUtf7";
 import { TagSection } from "@/components/mail/TagSection";
 import { OutboxFolderRow } from "@/components/shared/OutboxFolderRow";
 import type { Folder as FolderType } from "@/types/folder";
@@ -45,7 +46,7 @@ export function formatFolderName(name: string): string {
   if (lower === "junk" || lower === "spam" || lower === "[gmail]/spam") return "Spam";
   if (lower === "archive" || lower === "[gmail]/all mail") return "Archive";
   if (lower === "starred" || lower === "flagged") return "Starred";
-  return name;
+  return decodeImapUtf7(name);
 }
 
 /** Returns true when the folder name refers to the Drafts mailbox. */
@@ -109,7 +110,7 @@ function buildFolderTree(folders: FolderType[]): TreeNode[] {
   const nodeMap = new Map<string, TreeNode>();
   for (const folder of folders) {
     const parts = folder.name.split(delimiter);
-    const displayName = parts[parts.length - 1];
+    const displayName = decodeImapUtf7(parts[parts.length - 1]);
     const parentPath =
       parts.length > 1 ? parts.slice(0, -1).join(delimiter) + delimiter : "";
     nodeMap.set(folder.name, {
@@ -215,7 +216,7 @@ function InlineRenameInput({
     // Don't re-fire while a request is already in flight (guards against onBlur retrigger).
     if (renameFolder.isPending) return;
     renameFolder.mutate(
-      { name: currentName, newName: parentPath + trimmed },
+      { name: currentName, newName: parentPath + encodeImapUtf7(trimmed) },
       {
         onSuccess: () => onDone(),
         onError: () => {

@@ -6,6 +6,7 @@ import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { ArrowDown, ArrowUp, Loader2, Paperclip, SearchX } from "lucide-react";
 import { Chip } from "@/components/ui/Chip";
 import { cn } from "@/lib/utils";
+import { decodeImapUtf7 } from "@/lib/imapUtf7";
 import { useUiStore } from "@/stores/useUiStore";
 import { useSearch } from "@/hooks/useSearch";
 import {
@@ -105,7 +106,7 @@ function SearchResultRow({
           {sender}
         </span>
         <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-          {result.folder_name}
+          {decodeImapUtf7(result.folder_name)}
         </span>
         <span className={cn("shrink-0 text-xs", isFlagged ? "text-primary" : "text-muted-foreground")}>
           {formattedDate}

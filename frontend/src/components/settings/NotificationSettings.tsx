@@ -12,6 +12,7 @@ import { useQuietHours } from "@/hooks/useQuietHours";
 import { useFolders } from "@/hooks/useFolders";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { decodeImapUtf7 } from "@/lib/imapUtf7";
 
 function Toggle({
   label,
@@ -171,7 +172,7 @@ export function NotificationSettings() {
                     </svg>
                   )}
                 </span>
-                {folder.name}
+                {decodeImapUtf7(folder.name)}
               </button>
             );
           })}
