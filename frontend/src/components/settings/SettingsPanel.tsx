@@ -15,9 +15,10 @@ import { FiltersSettings } from "./FiltersSettings";
 import { SecuritySettings } from "./SecuritySettings";
 import { PgpSettings } from "./PgpSettings";
 import { AccountSettings } from "./AccountSettings";
+import { CalendarSettings } from "./CalendarSettings";
 import { useServerCapability } from "@/hooks/usePgp";
 
-type Tab = "display" | "notifications" | "identities" | "vacation" | "filters" | "security" | "account" | "pgp";
+type Tab = "display" | "notifications" | "identities" | "vacation" | "filters" | "calendars" | "security" | "account" | "pgp";
 
 const BASE_TABS: { id: Tab; label: string }[] = [
   { id: "display", label: "Display" },
@@ -25,6 +26,7 @@ const BASE_TABS: { id: Tab; label: string }[] = [
   { id: "identities", label: "Identities" },
   { id: "vacation", label: "Vacation" },
   { id: "filters", label: "Filters" },
+  { id: "calendars", label: "Calendars" },
   { id: "security", label: "Security" },
   { id: "account", label: "Account" },
 ];
@@ -101,6 +103,7 @@ export function SettingsPanel() {
             {activeTab === "notifications" && <NotificationSettings />}
             {activeTab === "identities" && <IdentitySettings />}
             {activeTab === "account" && <AccountSettings />}
+            {activeTab === "calendars" && <CalendarSettings />}
             {activeTab === "vacation" && <VacationSettings />}
             {activeTab === "filters" && <FiltersSettings />}
             {activeTab === "security" && <SecuritySettings />}

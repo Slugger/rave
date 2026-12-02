@@ -199,15 +199,17 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                   </div>
                 )}
 
-                {event!.source !== "manual" && (
+                {event!.source === "google" ? (
+                  <div className="text-xs text-muted-foreground">From Google Calendar (change it there)</div>
+                ) : event!.source !== "manual" && (
                   <div className="text-xs text-muted-foreground">
                     Source: {event!.source}
                   </div>
                 )}
               </div>
 
-              {/* Actions */}
-              <div className="mt-4 flex justify-end gap-2">
+              {/* Actions (Google events are read-only here for now) */}
+              {event!.source !== "google" && <div className="mt-4 flex justify-end gap-2">
                 <Button variant="outline" size="sm" onClick={handleEdit} className="gap-1.5">
                   <Pencil className="size-3.5" />
                   Edit
@@ -252,7 +254,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                     )}
                   </AnimatePresence>
                 </div>
-              </div>
+              </div>}
             </div>
           </AnimatedDiv>
         </div>

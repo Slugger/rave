@@ -104,6 +104,17 @@ pub struct AppConfig {
     #[serde(default)]
     pub session_persist: bool,
 
+    /// Google OAuth client for calendars (see the README). All three must be
+    /// set to offer "Connect Google account".
+    #[serde(default)]
+    pub google_client_id: Option<String>,
+    #[serde(default)]
+    pub google_client_secret: Option<String>,
+    /// e.g. `https://mail.example.com/api/calendar/google/callback`; must be
+    /// listed as an authorized redirect URI of the OAuth client.
+    #[serde(default)]
+    pub google_redirect_uri: Option<String>,
+
     /// Contact for Web Push services (VAPID `sub`): a `mailto:` or `https:` URL.
     #[serde(default = "default_push_subject")]
     pub push_subject: String,

@@ -113,6 +113,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
     Arc::clone(&db_pool_manager).spawn_eviction_sweep();
 
+    // Google calendars, when an OAuth client is configured.
+    if let Err(e) = calendar::google::init(&config) {
+        tracing::warn!(error = %e, "Google calendars disabled");
+    }
+
     // Web Push: notifications while Rav is not open.
     if let Err(e) = web_push::init(&config.data_dir, config.push_subject.clone(), Arc::clone(&db_pool_manager)) {
         tracing::warn!(error = %e, "Web Push disabled");

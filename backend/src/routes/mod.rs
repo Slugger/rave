@@ -23,6 +23,7 @@ pub mod quota;
 pub mod search;
 pub mod pgp;
 pub mod push;
+pub mod google_calendar;
 pub mod send;
 pub mod spam;
 pub mod tags;
@@ -484,6 +485,11 @@ pub fn create_router(svc: AppServices) -> Router {
                 .put(calendar::update_event)
                 .delete(calendar::delete_event),
         )
+        .route("/calendar/google", get(google_calendar::list))
+        .route("/calendar/google/connect", get(google_calendar::connect))
+        .route("/calendar/google/calendars", put(google_calendar::select))
+        .route("/calendar/google/sync", post(google_calendar::sync_now))
+        .route("/calendar/google/accounts/{id}", delete(google_calendar::disconnect))
         .route(
             "/calendar/settings",
             get(calendar::get_calendar_settings)
@@ -544,6 +550,8 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/health", get(health::health_check))
         // Signed, cookie-less (see routes/image_proxy.rs); 404 unless IMAGE_PROXY_ENABLED.
         .route("/img/{user}/{exp}/{sig}/{u}", get(image_proxy::serve))
+        // Google returns the browser here after login; the user comes from the signed state.
+        .route("/calendar/google/callback", get(google_calendar::callback))
         .nest("/auth", auth_router)
         .merge(ws_route)
         .merge(protected_data)

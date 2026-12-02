@@ -54,10 +54,23 @@ pub async fn list_events(
     Query(params): Query<ListEventsParams>,
 ) -> Result<Response, AppError> {
     let events = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-        db::calendar::list_events(conn, &params.start, &params.end)
+        let mut events = db::calendar::list_events(conn, &params.start, &params.end)?;
+        // Google calendars' events, minus meetings already in Rav's own calendar.
+        let own: std::collections::HashSet<String> =
+            events.iter().filter_map(|e| e.source_uid.as_ref().map(|u| format!("{u}|{}", e.start_time))).collect();
+        let google = crate::calendar::google::events_in_range(conn, &params.start, &params.end).unwrap_or_default();
+        events.extend(google.into_iter().filter(|g| {
+            g.source_uid.as_ref().is_none_or(|u| !own.contains(&format!("{u}|{}", g.start_time)))
+        }));
+        Ok(events)
     })
     .await
     .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
+
+    // Fetch changes from Google in the background (at most once a minute).
+    if let Some(g) = crate::calendar::google::global() {
+        g.sync_soon(Arc::clone(&db_pool_manager), &session.user_hash);
+    }
 
     Ok(Json(serde_json::json!({ "events": events })).into_response())
 }
@@ -72,7 +85,13 @@ pub async fn get_event(
 ) -> Result<Response, AppError> {
     let event = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
         let id = id.clone();
-        move |conn| db::calendar::get_event(conn, &id)
+        move |conn| {
+            if id.starts_with("google:") {
+                crate::calendar::google::get_event(conn, &id)
+            } else {
+                db::calendar::get_event(conn, &id)
+            }
+        }
     })
     .await
     .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;

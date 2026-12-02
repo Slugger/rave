@@ -1,0 +1,769 @@
+//! Google calendars: connect Google accounts (OAuth 2.0), list their calendars
+//! and keep the events of the selected ones in the user's database.
+//!
+//! - Each installation uses its own OAuth client (`GOOGLE_CLIENT_ID`,
+//!   `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`). Several Google accounts
+//!   can be connected per user (e.g. a private and a work account).
+//! - Refresh tokens are stored AES-256-GCM encrypted with a server key in
+//!   `data_dir/google_token.key`; access tokens are renewed when they expire.
+//! - Events are synced incrementally with Google's sync tokens, recurring
+//!   events expanded to instances (`singleEvents`), from a year back. Rav
+//!   asks Google for changes (no push channel), so it needs no public address.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::{Aes256Gcm, Key, Nonce};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use base64::Engine;
+use rand::RngCore;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+use crate::db;
+
+const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
+const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+const API: &str = "https://www.googleapis.com/calendar/v3";
+const SCOPE: &str = "openid email https://www.googleapis.com/auth/calendar";
+/// An OAuth `state` is valid this long (the user logs in at Google meanwhile).
+const STATE_TTL_SECS: i64 = 15 * 60;
+/// Calendars are refreshed at most this often per user (on demand).
+const SYNC_INTERVAL_SECS: i64 = 60;
+/// How far back the first sync of a calendar reaches.
+const HISTORY_DAYS: i64 = 365;
+
+pub struct GoogleCalendar {
+    client_id: String,
+    client_secret: String,
+    redirect_uri: String,
+    cipher: Aes256Gcm,
+    http: reqwest::Client,
+    /// Last sync start per user (unix seconds).
+    last_sync: Mutex<HashMap<String, i64>>,
+}
+
+static GLOBAL: OnceLock<Arc<GoogleCalendar>> = OnceLock::new();
+
+/// Set up Google calendars when the OAuth client is configured.
+pub fn init(config: &crate::config::AppConfig) -> Result<(), String> {
+    let (Some(id), Some(secret), Some(redirect)) = (
+        config.google_client_id.clone().filter(|s| !s.is_empty()),
+        config.google_client_secret.clone().filter(|s| !s.is_empty()),
+        config.google_redirect_uri.clone().filter(|s| !s.is_empty()),
+    ) else {
+        return Ok(());
+    };
+    let key = crate::link_proxy::load_or_create_key_file(&config.data_dir, "google_token.key")?;
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("Google HTTP client: {e}"))?;
+    let _ = GLOBAL.set(Arc::new(GoogleCalendar {
+        client_id: id,
+        client_secret: secret,
+        redirect_uri: redirect,
+        cipher: Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key)),
+        http,
+        last_sync: Mutex::new(HashMap::new()),
+    }));
+    Ok(())
+}
+
+pub fn global() -> Option<&'static Arc<GoogleCalendar>> {
+    GLOBAL.get()
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+// ---------------------------------------------------------------------------
+// Encryption of tokens and OAuth state
+// ---------------------------------------------------------------------------
+
+impl GoogleCalendar {
+    fn seal(&self, plain: &[u8]) -> Vec<u8> {
+        let mut nonce = [0u8; 12];
+        rand::rng().fill_bytes(&mut nonce);
+        let mut out = nonce.to_vec();
+        out.extend(self.cipher.encrypt(Nonce::from_slice(&nonce), plain).expect("AES-GCM encrypt"));
+        out
+    }
+
+    fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        if sealed.len() < 12 {
+            return None;
+        }
+        let (nonce, ct) = sealed.split_at(12);
+        self.cipher.decrypt(Nonce::from_slice(nonce), ct).ok()
+    }
+
+    /// Google's login page for connecting an account to this user.
+    pub fn auth_url(&self, user_hash: &str) -> String {
+        let state = B64.encode(self.seal(format!("{user_hash}|{}", now() + STATE_TTL_SECS).as_bytes()));
+        let q = [
+            ("client_id", self.client_id.as_str()),
+            ("redirect_uri", self.redirect_uri.as_str()),
+            ("response_type", "code"),
+            ("scope", SCOPE),
+            ("access_type", "offline"),
+            // Always ask, so Google hands out a refresh token again on reconnect.
+            ("prompt", "consent select_account"),
+            ("include_granted_scopes", "true"),
+            ("state", state.as_str()),
+        ];
+        let query: Vec<String> = q.iter().map(|(k, v)| format!("{k}={}", urlencoding(v))).collect();
+        format!("{AUTH_URL}?{}", query.join("&"))
+    }
+
+    /// The user an OAuth `state` was issued for, if it is genuine and recent.
+    pub fn verify_state(&self, state: &str) -> Option<String> {
+        let plain = String::from_utf8(self.open(&B64.decode(state).ok()?)?).ok()?;
+        let (user_hash, exp) = plain.split_once('|')?;
+        (exp.parse::<i64>().ok()? >= now()).then(|| user_hash.to_string())
+    }
+}
+
+fn urlencoding(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Google API types
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: String,
+    expires_in: i64,
+    refresh_token: Option<String>,
+    id_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CalendarListEntry {
+    id: String,
+    summary: Option<String>,
+    summary_override: Option<String>,
+    background_color: Option<String>,
+    access_role: Option<String>,
+    primary: Option<bool>,
+    selected: Option<bool>,
+    deleted: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CalendarList {
+    items: Option<Vec<CalendarListEntry>>,
+    next_page_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EventTime {
+    date: Option<String>,
+    date_time: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Person {
+    email: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Event {
+    id: String,
+    status: Option<String>,
+    #[serde(rename = "iCalUID")]
+    ical_uid: Option<String>,
+    summary: Option<String>,
+    description: Option<String>,
+    location: Option<String>,
+    start: Option<EventTime>,
+    end: Option<EventTime>,
+    html_link: Option<String>,
+    hangout_link: Option<String>,
+    organizer: Option<Person>,
+    attendees: Option<Vec<Person>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EventList {
+    items: Option<Vec<Event>>,
+    next_page_token: Option<String>,
+    next_sync_token: Option<String>,
+}
+
+/// An event time as stored: UTC RFC 3339 for timed events, the date for all-day ones.
+fn stored_time(t: &EventTime) -> Option<(String, bool)> {
+    if let Some(dt) = &t.date_time {
+        let parsed = chrono::DateTime::parse_from_rfc3339(dt).ok()?;
+        return Some((parsed.with_timezone(&chrono::Utc).format("%Y-%m-%dT%H:%M:%SZ").to_string(), false));
+    }
+    t.date.clone().map(|d| (d, true))
+}
+
+/// The email in a Google ID token (a JWT straight from Google's token endpoint over TLS).
+fn id_token_email(id_token: &str) -> Option<String> {
+    let payload = id_token.split('.').nth(1)?;
+    let json: serde_json::Value = serde_json::from_slice(&B64.decode(payload.trim_end_matches('=')).ok()?).ok()?;
+    json.get("email")?.as_str().map(str::to_string)
+}
+
+// ---------------------------------------------------------------------------
+// Accounts, tokens and sync
+// ---------------------------------------------------------------------------
+
+/// A connected account as the settings page shows it.
+#[derive(Serialize)]
+pub struct AccountView {
+    pub id: i64,
+    pub email: String,
+    pub calendars: Vec<CalendarView>,
+}
+
+#[derive(Serialize)]
+pub struct CalendarView {
+    pub calendar_id: String,
+    pub summary: String,
+    pub color: Option<String>,
+    pub access_role: String,
+    pub primary: bool,
+    pub selected: bool,
+}
+
+pub fn list_accounts(conn: &Connection) -> Result<Vec<AccountView>, String> {
+    let mut accounts: Vec<AccountView> = conn
+        .prepare("SELECT id, email FROM google_accounts ORDER BY id")
+        .and_then(|mut st| {
+            st.query_map([], |r| Ok(AccountView { id: r.get(0)?, email: r.get(1)?, calendars: Vec::new() }))?
+                .collect()
+        })
+        .map_err(|e| e.to_string())?;
+    for a in &mut accounts {
+        a.calendars = conn
+            .prepare(
+                "SELECT calendar_id, summary, color, access_role, is_primary, selected FROM google_calendars
+                 WHERE account_id = ?1 ORDER BY is_primary DESC, summary",
+            )
+            .and_then(|mut st| {
+                st.query_map([a.id], |r| {
+                    Ok(CalendarView {
+                        calendar_id: r.get(0)?,
+                        summary: r.get(1)?,
+                        color: r.get(2)?,
+                        access_role: r.get(3)?,
+                        primary: r.get::<_, i64>(4)? != 0,
+                        selected: r.get::<_, i64>(5)? != 0,
+                    })
+                })?
+                .collect()
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(accounts)
+}
+
+pub fn set_selected(conn: &Connection, account_id: i64, calendar_id: &str, selected: bool) -> Result<(), String> {
+    conn.execute(
+        "UPDATE google_calendars SET selected = ?3, sync_token = CASE WHEN ?3 = 0 THEN NULL ELSE sync_token END
+         WHERE account_id = ?1 AND calendar_id = ?2",
+        params![account_id, calendar_id, selected as i64],
+    )
+    .map_err(|e| e.to_string())?;
+    if !selected {
+        conn.execute("DELETE FROM google_events WHERE account_id = ?1 AND calendar_id = ?2", params![account_id, calendar_id])
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+impl GoogleCalendar {
+    /// Finish connecting: trade the login code for tokens and store the account.
+    pub async fn connect(&self, pool: &db::pool::DbPoolManager, user_hash: &str, code: &str) -> Result<String, String> {
+        let tokens: TokenResponse = self
+            .http
+            .post(TOKEN_URL)
+            .form(&[
+                ("code", code),
+                ("client_id", &self.client_id),
+                ("client_secret", &self.client_secret),
+                ("redirect_uri", &self.redirect_uri),
+                ("grant_type", "authorization_code"),
+            ])
+            .send()
+            .await
+            .map_err(|e| format!("Google token request: {e}"))?
+            .error_for_status()
+            .map_err(|e| format!("Google refused the login: {e}"))?
+            .json()
+            .await
+            .map_err(|e| format!("Google token response: {e}"))?;
+        let email = tokens.id_token.as_deref().and_then(id_token_email).ok_or("Google sent no account address")?;
+        let refresh = tokens
+            .refresh_token
+            .clone()
+            .ok_or("Google sent no refresh token; remove Rav's access in the Google account and connect again")?;
+        let sealed = self.seal(refresh.as_bytes());
+        let expires = now() + tokens.expires_in - 60;
+        let email2 = email.clone();
+        db::pool::with_user_db(pool, user_hash, move |conn| {
+            conn.execute(
+                "INSERT INTO google_accounts (email, refresh_token_enc, access_token, access_expires) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(email) DO UPDATE SET refresh_token_enc = ?2, access_token = ?3, access_expires = ?4",
+                params![email2, sealed, tokens.access_token, expires],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .await?;
+        Ok(email)
+    }
+
+    /// Forget an account (and ask Google to drop Rav's access).
+    pub async fn disconnect(&self, pool: &db::pool::DbPoolManager, user_hash: &str, account_id: i64) -> Result<(), String> {
+        let sealed: Option<Vec<u8>> = db::pool::with_user_db(pool, user_hash, move |conn| {
+            let sealed = conn
+                .query_row("SELECT refresh_token_enc FROM google_accounts WHERE id = ?1", [account_id], |r| r.get(0))
+                .optional()
+                .map_err(|e| e.to_string())?;
+            conn.execute("DELETE FROM google_events WHERE account_id = ?1", [account_id]).map_err(|e| e.to_string())?;
+            conn.execute("DELETE FROM google_calendars WHERE account_id = ?1", [account_id]).map_err(|e| e.to_string())?;
+            conn.execute("DELETE FROM google_accounts WHERE id = ?1", [account_id]).map_err(|e| e.to_string())?;
+            Ok(sealed)
+        })
+        .await?;
+        if let Some(token) = sealed.and_then(|s| self.open(&s)).and_then(|t| String::from_utf8(t).ok()) {
+            let _ = self.http.post("https://oauth2.googleapis.com/revoke").form(&[("token", token)]).send().await;
+        }
+        Ok(())
+    }
+
+    /// A valid access token for an account, renewed if it has expired.
+    async fn access_token(&self, pool: &db::pool::DbPoolManager, user_hash: &str, account_id: i64) -> Result<String, String> {
+        let (sealed, access, expires): (Vec<u8>, Option<String>, i64) = db::pool::with_user_db(pool, user_hash, move |conn| {
+            conn.query_row(
+                "SELECT refresh_token_enc, access_token, access_expires FROM google_accounts WHERE id = ?1",
+                [account_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .map_err(|e| e.to_string())
+        })
+        .await?;
+        if let Some(a) = access.filter(|_| expires > now()) {
+            return Ok(a);
+        }
+        let refresh = self.open(&sealed).and_then(|t| String::from_utf8(t).ok()).ok_or("Stored Google token unreadable")?;
+        let tokens: TokenResponse = self
+            .http
+            .post(TOKEN_URL)
+            .form(&[
+                ("client_id", self.client_id.as_str()),
+                ("client_secret", self.client_secret.as_str()),
+                ("refresh_token", refresh.as_str()),
+                ("grant_type", "refresh_token"),
+            ])
+            .send()
+            .await
+            .map_err(|e| format!("Google token refresh: {e}"))?
+            .error_for_status()
+            .map_err(|e| format!("Google token refresh refused (reconnect the account): {e}"))?
+            .json()
+            .await
+            .map_err(|e| format!("Google token refresh response: {e}"))?;
+        let token = tokens.access_token.clone();
+        let expires = now() + tokens.expires_in - 60;
+        db::pool::with_user_db(pool, user_hash, move |conn| {
+            conn.execute(
+                "UPDATE google_accounts SET access_token = ?2, access_expires = ?3 WHERE id = ?1",
+                params![account_id, tokens.access_token, expires],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .await?;
+        Ok(token)
+    }
+
+    /// Sync in the background unless that was done within the last minute.
+    pub fn sync_soon(self: &Arc<Self>, pool: Arc<db::pool::DbPoolManager>, user_hash: &str) {
+        {
+            let mut last = self.last_sync.lock().unwrap_or_else(|e| e.into_inner());
+            let t = now();
+            if last.get(user_hash).is_some_and(|&s| t - s < SYNC_INTERVAL_SECS) {
+                return;
+            }
+            last.insert(user_hash.to_string(), t);
+        }
+        let this = Arc::clone(self);
+        let user_hash = user_hash.to_string();
+        tokio::spawn(async move {
+            if let Err(e) = this.sync_user(&pool, &user_hash).await {
+                tracing::warn!(error = %e, "Google calendar sync failed");
+            }
+        });
+    }
+
+    /// Refresh every connected account's calendar list and selected calendars' events.
+    pub async fn sync_user(&self, pool: &db::pool::DbPoolManager, user_hash: &str) -> Result<(), String> {
+        let accounts: Vec<i64> = db::pool::with_user_db(pool, user_hash, |conn| {
+            conn.prepare("SELECT id FROM google_accounts")
+                .and_then(|mut st| st.query_map([], |r| r.get(0))?.collect())
+                .map_err(|e| e.to_string())
+        })
+        .await?;
+        for account_id in accounts {
+            if let Err(e) = self.sync_account(pool, user_hash, account_id).await {
+                tracing::warn!(account_id, error = %e, "Google account sync failed");
+            }
+        }
+        Ok(())
+    }
+
+    async fn sync_account(&self, pool: &db::pool::DbPoolManager, user_hash: &str, account_id: i64) -> Result<(), String> {
+        let token = self.access_token(pool, user_hash, account_id).await?;
+
+        // The calendar list (new calendars are shown if they are shown in Google).
+        let mut entries = Vec::new();
+        let mut page: Option<String> = None;
+        loop {
+            let mut req = self.http.get(format!("{API}/users/me/calendarList")).bearer_auth(&token).query(&[("maxResults", "250")]);
+            if let Some(p) = &page {
+                req = req.query(&[("pageToken", p)]);
+            }
+            let list: CalendarList = req
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .error_for_status()
+                .map_err(|e| e.to_string())?
+                .json()
+                .await
+                .map_err(|e| e.to_string())?;
+            entries.extend(list.items.unwrap_or_default());
+            page = list.next_page_token;
+            if page.is_none() {
+                break;
+            }
+        }
+        let selected: Vec<(String, Option<String>)> = db::pool::with_user_db(pool, user_hash, move |conn| {
+            let ids: Vec<String> = entries.iter().filter(|c| c.deleted != Some(true)).map(|c| c.id.clone()).collect();
+            for c in entries.iter().filter(|c| c.deleted != Some(true)) {
+                let summary = c.summary_override.clone().or(c.summary.clone()).unwrap_or_else(|| c.id.clone());
+                conn.execute(
+                    "INSERT INTO google_calendars (account_id, calendar_id, summary, color, access_role, is_primary, selected)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT(account_id, calendar_id) DO UPDATE SET summary = ?3, color = ?4, access_role = ?5, is_primary = ?6",
+                    params![
+                        account_id,
+                        c.id,
+                        summary,
+                        c.background_color,
+                        c.access_role.clone().unwrap_or_else(|| "reader".into()),
+                        c.primary.unwrap_or(false) as i64,
+                        (c.primary.unwrap_or(false) || c.selected.unwrap_or(false)) as i64
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            // Calendars gone from the account.
+            let existing: Vec<String> = conn
+                .prepare("SELECT calendar_id FROM google_calendars WHERE account_id = ?1")
+                .and_then(|mut st| st.query_map([account_id], |r| r.get(0))?.collect())
+                .map_err(|e| e.to_string())?;
+            for gone in existing.iter().filter(|id| !ids.contains(id)) {
+                conn.execute("DELETE FROM google_events WHERE account_id = ?1 AND calendar_id = ?2", params![account_id, gone])
+                    .map_err(|e| e.to_string())?;
+                conn.execute("DELETE FROM google_calendars WHERE account_id = ?1 AND calendar_id = ?2", params![account_id, gone])
+                    .map_err(|e| e.to_string())?;
+            }
+            conn.prepare("SELECT calendar_id, sync_token FROM google_calendars WHERE account_id = ?1 AND selected = 1")
+                .and_then(|mut st| st.query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+                .map_err(|e| e.to_string())
+        })
+        .await?;
+
+        for (calendar_id, sync_token) in selected {
+            if let Err(e) = self.sync_calendar(pool, user_hash, account_id, &token, &calendar_id, sync_token).await {
+                tracing::warn!(calendar = %calendar_id, error = %e, "Google calendar sync failed");
+            }
+        }
+        Ok(())
+    }
+
+    async fn sync_calendar(
+        &self,
+        pool: &db::pool::DbPoolManager,
+        user_hash: &str,
+        account_id: i64,
+        token: &str,
+        calendar_id: &str,
+        sync_token: Option<String>,
+    ) -> Result<(), String> {
+        let full = sync_token.is_none();
+        let mut events: Vec<Event> = Vec::new();
+        let mut page: Option<String> = None;
+        let next_sync = loop {
+            let url = format!("{API}/calendars/{}/events", urlencoding(calendar_id));
+            let mut req = self.http.get(&url).bearer_auth(token).query(&[("singleEvents", "true"), ("maxResults", "2500")]);
+            match &sync_token {
+                Some(t) => req = req.query(&[("syncToken", t.as_str())]),
+                None => {
+                    let from = (chrono::Utc::now() - chrono::Duration::days(HISTORY_DAYS)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
+                    req = req.query(&[("timeMin", from.as_str())]);
+                }
+            }
+            if let Some(p) = &page {
+                req = req.query(&[("pageToken", p)]);
+            }
+            let resp = req.send().await.map_err(|e| e.to_string())?;
+            if resp.status() == reqwest::StatusCode::GONE {
+                // The sync token expired: start over with a full sync next time.
+                let cal = calendar_id.to_string();
+                db::pool::with_user_db(pool, user_hash, move |conn| {
+                    conn.execute(
+                        "UPDATE google_calendars SET sync_token = NULL WHERE account_id = ?1 AND calendar_id = ?2",
+                        params![account_id, cal],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    Ok(())
+                })
+                .await?;
+                return Ok(());
+            }
+            let list: EventList = resp.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+            events.extend(list.items.unwrap_or_default());
+            page = list.next_page_token;
+            if page.is_none() {
+                break list.next_sync_token;
+            }
+        };
+
+        let cal = calendar_id.to_string();
+        db::pool::with_user_db(pool, user_hash, move |conn| {
+            let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+            if full {
+                tx.execute("DELETE FROM google_events WHERE account_id = ?1 AND calendar_id = ?2", params![account_id, cal])
+                    .map_err(|e| e.to_string())?;
+            }
+            for e in &events {
+                if e.status.as_deref() == Some("cancelled") {
+                    tx.execute(
+                        "DELETE FROM google_events WHERE account_id = ?1 AND calendar_id = ?2 AND event_id = ?3",
+                        params![account_id, cal, e.id],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    continue;
+                }
+                let (Some((start, all_day)), Some((end, _))) =
+                    (e.start.as_ref().and_then(stored_time), e.end.as_ref().and_then(stored_time))
+                else {
+                    continue;
+                };
+                let attendees: Vec<String> = e.attendees.iter().flatten().filter_map(|p| p.email.clone()).collect();
+                tx.execute(
+                    "INSERT OR REPLACE INTO google_events
+                     (account_id, calendar_id, event_id, ical_uid, summary, description, location, start_time, end_time,
+                      all_day, status, organizer, attendees, html_link, meeting_url)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                    params![
+                        account_id,
+                        cal,
+                        e.id,
+                        e.ical_uid,
+                        e.summary.clone().unwrap_or_default(),
+                        e.description.clone().unwrap_or_default(),
+                        e.location.clone().unwrap_or_default(),
+                        start,
+                        end,
+                        all_day as i64,
+                        e.status.clone().unwrap_or_else(|| "confirmed".into()),
+                        e.organizer.as_ref().and_then(|o| o.email.clone()).unwrap_or_default(),
+                        serde_json::to_string(&attendees).unwrap_or_else(|_| "[]".into()),
+                        e.html_link,
+                        e.hangout_link,
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            tx.execute(
+                "UPDATE google_calendars SET sync_token = ?3, synced_at = ?4 WHERE account_id = ?1 AND calendar_id = ?2",
+                params![account_id, cal, next_sync, now()],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())
+        })
+        .await
+    }
+}
+
+/// Rav's event colours (Tailwind 500 shades) and the nearest one to a Google calendar colour.
+const PALETTE: [(&str, (i32, i32, i32)); 8] = [
+    ("blue", (0x3b, 0x82, 0xf6)),
+    ("red", (0xef, 0x44, 0x44)),
+    ("green", (0x22, 0xc5, 0x5e)),
+    ("yellow", (0xea, 0xb3, 0x08)),
+    ("purple", (0xa8, 0x55, 0xf7)),
+    ("pink", (0xec, 0x48, 0x99)),
+    ("orange", (0xf9, 0x73, 0x16)),
+    ("teal", (0x14, 0xb8, 0xa6)),
+];
+
+fn nearest_color(hex: &str) -> &'static str {
+    let h = hex.trim_start_matches('#');
+    if h.len() != 6 {
+        return "blue";
+    }
+    let (Ok(r), Ok(g), Ok(b)) = (
+        i32::from_str_radix(h.get(0..2).unwrap_or("0"), 16),
+        i32::from_str_radix(h.get(2..4).unwrap_or("0"), 16),
+        i32::from_str_radix(h.get(4..6).unwrap_or("0"), 16),
+    ) else {
+        return "blue";
+    };
+    PALETTE
+        .iter()
+        .min_by_key(|(_, (pr, pg, pb))| (r - pr).pow(2) + (g - pg).pow(2) + (b - pb).pow(2))
+        .map_or("blue", |(name, _)| name)
+}
+
+/// One Google event by the id `events_in_range` gives it (`google:<account>:<event>`).
+pub fn get_event(conn: &Connection, id: &str) -> Result<Option<db::calendar::CalendarEvent>, String> {
+    let Some(rest) = id.strip_prefix("google:") else { return Ok(None) };
+    let Some((account, event_id)) = rest.split_once(':') else { return Ok(None) };
+    let Ok(account_id) = account.parse::<i64>() else { return Ok(None) };
+    let start: Option<(String, String)> = conn
+        .query_row(
+            "SELECT start_time, end_time FROM google_events WHERE account_id = ?1 AND event_id = ?2",
+            params![account_id, event_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((s, e)) = start else { return Ok(None) };
+    // Reuse the range query (and its mapping) for exactly this event.
+    let end_bound = format!("{e}~");
+    Ok(events_in_range(conn, &s, &end_bound)?.into_iter().find(|ev| ev.id == id))
+}
+
+/// Events of the selected Google calendars overlapping `[start, end)`, as
+/// calendar events. The same meeting seen through two accounts (or a calendar
+/// shared from one to the other) is listed once.
+pub fn events_in_range(conn: &Connection, start: &str, end: &str) -> Result<Vec<db::calendar::CalendarEvent>, String> {
+    let mut st = conn
+        .prepare(
+            "SELECT e.account_id, e.calendar_id, e.event_id, e.ical_uid, e.summary, e.description, e.location,
+                    e.start_time, e.end_time, e.all_day, e.status, e.organizer, e.attendees, e.html_link, e.meeting_url,
+                    c.color, c.access_role, c.is_primary
+             FROM google_events e
+             JOIN google_calendars c ON c.account_id = e.account_id AND c.calendar_id = e.calendar_id
+             WHERE c.selected = 1 AND e.start_time < ?2 AND e.end_time > ?1
+             ORDER BY c.is_primary DESC, c.access_role = 'owner' DESC, e.start_time",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = st
+        .query_map(params![start, end], |r| {
+            let account_id: i64 = r.get(0)?;
+            let event_id: String = r.get(2)?;
+            let ical_uid: Option<String> = r.get(3)?;
+            let start_time: String = r.get(7)?;
+            Ok((
+                ical_uid.clone().map(|u| format!("{u}|{start_time}")),
+                db::calendar::CalendarEvent {
+                    id: format!("google:{account_id}:{event_id}"),
+                    title: r.get::<_, String>(4).map(|s| if s.is_empty() { "(No title)".to_string() } else { s })?,
+                    description: r.get(5)?,
+                    location: r.get(6)?,
+                    start_time,
+                    end_time: r.get(8)?,
+                    all_day: r.get::<_, i64>(9)? != 0,
+                    recurrence_rule: None,
+                    attendees: r.get(12)?,
+                    organizer: r.get(11)?,
+                    status: r.get(10)?,
+                    source: "google".to_string(),
+                    source_uid: ical_uid,
+                    source_message_uid: None,
+                    source_message_folder: None,
+                    meeting_url: r.get(14)?,
+                    color: r.get::<_, Option<String>>(15)?.map(|hex| nearest_color(&hex).to_string()),
+                    reminder_minutes: None,
+                    created_at: String::new(),
+                    updated_at: String::new(),
+                },
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for row in rows {
+        let (key, event) = row.map_err(|e| e.to_string())?;
+        if let Some(k) = key
+            && !seen.insert(k)
+        {
+            continue;
+        }
+        out.push(event);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn google_colours_map_to_the_nearest_palette_colour() {
+        assert_eq!(nearest_color("#039be5"), "blue"); // Google "Peacock"
+        assert_eq!(nearest_color("#d50000"), "red"); // "Tomato"
+        assert_eq!(nearest_color("#33b679"), "green"); // "Sage"
+        assert_eq!(nearest_color("bad"), "blue");
+    }
+
+    #[test]
+    fn event_times_are_stored_in_utc_or_as_dates() {
+        let t = EventTime { date: None, date_time: Some("2026-12-03T09:30:00+01:00".into()) };
+        assert_eq!(stored_time(&t), Some(("2026-12-03T08:30:00Z".to_string(), false)));
+        let d = EventTime { date: Some("2026-12-24".into()), date_time: None };
+        assert_eq!(stored_time(&d), Some(("2026-12-24".to_string(), true)));
+    }
+
+    #[test]
+    fn reads_the_email_from_an_id_token() {
+        let payload = B64.encode(br#"{"email":"henrik@example.se","sub":"1"}"#);
+        assert_eq!(id_token_email(&format!("x.{payload}.y")).as_deref(), Some("henrik@example.se"));
+    }
+
+    #[test]
+    fn oauth_state_round_trips_and_expires() {
+        let g = GoogleCalendar {
+            client_id: "id".into(),
+            client_secret: "s".into(),
+            redirect_uri: "https://m.example/cb".into(),
+            cipher: Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&[7u8; 32])),
+            http: reqwest::Client::new(),
+            last_sync: Mutex::new(HashMap::new()),
+        };
+        let url = g.auth_url("userhash1");
+        let state = url.split("state=").nth(1).unwrap();
+        assert_eq!(g.verify_state(state).as_deref(), Some("userhash1"));
+        let old = B64.encode(g.seal(b"userhash1|1"));
+        assert_eq!(g.verify_state(&old), None);
+        assert_eq!(g.verify_state("garbage"), None);
+    }
+}

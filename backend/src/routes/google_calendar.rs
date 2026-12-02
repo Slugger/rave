@@ -1,0 +1,126 @@
+//! Google calendar accounts (see `crate::calendar::google`).
+//!
+//! - `GET  /api/calendar/google`                 accounts and their calendars
+//! - `GET  /api/calendar/google/connect`         Google's login URL
+//! - `GET  /api/calendar/google/callback`        where Google returns the browser (no session header)
+//! - `PUT  /api/calendar/google/calendars`       show or hide a calendar
+//! - `POST /api/calendar/google/sync`            sync now
+//! - `DELETE /api/calendar/google/accounts/{id}` disconnect an account
+
+use std::sync::Arc;
+
+use axum::extract::{Path, Query};
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use serde::Deserialize;
+
+use crate::auth::session::SessionState;
+use crate::calendar::google;
+use crate::db;
+use crate::error::AppError;
+
+fn service() -> Result<&'static Arc<google::GoogleCalendar>, AppError> {
+    google::global().ok_or_else(|| AppError::ServiceUnavailable("Google calendars are not set up on this server".to_string()))
+}
+
+pub async fn list(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+) -> Result<Response, AppError> {
+    let configured = google::global().is_some();
+    let accounts = db::pool::with_user_db(&pool, &session.user_hash, google::list_accounts)
+        .await
+        .map_err(AppError::InternalError)?;
+    Ok(Json(serde_json::json!({ "configured": configured, "accounts": accounts })).into_response())
+}
+
+pub async fn connect(Extension(session): Extension<SessionState>) -> Result<Response, AppError> {
+    Ok(Json(serde_json::json!({ "url": service()?.auth_url(&session.user_hash) })).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct CallbackQuery {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+}
+
+/// Google sends the browser here after login. The user comes from the signed
+/// `state` (this request carries no session header); the page then returns
+/// to Settings → Calendars with the outcome in the hash.
+pub async fn callback(
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Extension(config): Extension<Arc<crate::config::AppConfig>>,
+    Query(q): Query<CallbackQuery>,
+) -> Response {
+    let base = config.base_path.clone().unwrap_or_default();
+    let back = |status: &str| {
+        (
+            axum::http::StatusCode::SEE_OTHER,
+            [(header::LOCATION, format!("{base}/mail?google={status}#/settings/calendars"))],
+        )
+            .into_response()
+    };
+    let Ok(svc) = service() else { return back("unavailable") };
+    if q.error.is_some() {
+        return back("cancelled");
+    }
+    let (Some(code), Some(state)) = (q.code, q.state) else { return back("failed") };
+    let Some(user_hash) = svc.verify_state(&state) else { return back("expired") };
+    match svc.connect(&pool, &user_hash, &code).await {
+        Ok(email) => {
+            tracing::info!(account = %email, "Google account connected");
+            let svc = Arc::clone(svc);
+            tokio::spawn(async move {
+                if let Err(e) = svc.sync_user(&pool, &user_hash).await {
+                    tracing::warn!(error = %e, "First Google calendar sync failed");
+                }
+            });
+            back("connected")
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "Connecting Google account failed");
+            back("failed")
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SelectBody {
+    account_id: i64,
+    calendar_id: String,
+    selected: bool,
+}
+
+pub async fn select(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Json(b): Json<SelectBody>,
+) -> Result<Response, AppError> {
+    db::pool::with_user_db(&pool, &session.user_hash, move |conn| google::set_selected(conn, b.account_id, &b.calendar_id, b.selected))
+        .await
+        .map_err(AppError::InternalError)?;
+    if b.selected {
+        let svc = service()?;
+        svc.sync_user(&pool, &session.user_hash).await.map_err(AppError::ServiceUnavailable)?;
+    }
+    Ok(Json(serde_json::json!({ "status": "ok" })).into_response())
+}
+
+pub async fn sync_now(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+) -> Result<Response, AppError> {
+    service()?.sync_user(&pool, &session.user_hash).await.map_err(AppError::ServiceUnavailable)?;
+    Ok(Json(serde_json::json!({ "status": "ok" })).into_response())
+}
+
+pub async fn disconnect(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Path(id): Path<i64>,
+) -> Result<Response, AppError> {
+    service()?.disconnect(&pool, &session.user_hash, id).await.map_err(AppError::InternalError)?;
+    Ok(Json(serde_json::json!({ "status": "ok" })).into_response())
+}

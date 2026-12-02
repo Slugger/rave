@@ -20,6 +20,8 @@ export function useCalendarEvents(start: string, end: string) {
         `/calendar/events?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
       ),
     enabled: !!start && !!end,
+    // Google calendars are synced in the background on each fetch (at most once a minute).
+    refetchInterval: 60_000,
   });
 }
 

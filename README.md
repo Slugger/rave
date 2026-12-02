@@ -75,6 +75,23 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   the account switcher only appears with more than one account, and the side rail is reduced to the
   views, theme and Settings.
 
+*Calendars*
+
+- **Meeting invitations**: an invitation (`text/calendar`, iMIP) shows as a card above the message with
+  *Accept / Maybe / Decline*; the answer goes to the organizer as a `METHOD:REPLY` from the invited
+  identity, so Google Calendar, Outlook and Apple Calendar record it.
+- **Google calendars** (`GOOGLE_*`): connect one or more Google accounts under Settings → Calendars and
+  pick which calendars to show. Events are synced incrementally (sync tokens, recurring events expanded)
+  and shown read-only next to Rav's own; a meeting seen through two accounts is shown once. Refresh
+  tokens are stored encrypted. Rav only calls Google, so it needs no public address.
+
+  Google requires each installation to have its own OAuth client: in Google Cloud Console create a
+  project, enable the *Google Calendar API*, configure the OAuth consent screen (External, scope
+  `.../auth/calendar`) and **publish** it (unpublished apps lose access after 7 days; an unverified
+  app shows a warning on consent, which is fine for your own server), then create an OAuth client of
+  type *Web application* with the redirect URI above. Google Workspace accounts may need the admin to
+  trust the client under Security → API controls.
+
 *Fixes*
 
 - Indexing fetched bodies with `BODY[]` and so marked every indexed message read on the server; it
@@ -99,6 +116,9 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 | `IMAGE_PREFETCH_DAYS` | `14` | Prefetch images of messages newer than this when they are synced. |
 | `SESSION_PERSIST` | `false` | Keep sessions across restarts (encrypted under `DATA_DIR/sessions`). |
 | `PUSH_SUBJECT` | project URL | Contact sent to push services with each push (a `mailto:` or `https:` URL). |
+| `GOOGLE_CLIENT_ID` | none | OAuth client for Google calendars (all three `GOOGLE_*` must be set). |
+| `GOOGLE_CLIENT_SECRET` | none | Its secret. |
+| `GOOGLE_REDIRECT_URI` | none | `https://<your host>/api/calendar/google/callback`; must be an authorized redirect URI of the client. |
 
 There is no published image for this fork yet; build it with `docker build -t rav .`.
 
