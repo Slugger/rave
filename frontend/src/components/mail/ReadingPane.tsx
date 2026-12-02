@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "@/lib/utils";
 import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import { AnimatePresence } from "framer-motion";
 import {
@@ -276,7 +277,10 @@ export function ReadingPane() {
   const isMobile = useIsMobile();
   const selectedAutoOpened = useUiStore((s) => s.selectedAutoOpened);
   const activeAccountId = useAuthStore((s) => s.activeAccountId);
-  const [headerMode, setHeaderMode] = useState<HeaderMode>("details");
+  // Phones start with the one-line summary: screen space is scarce.
+  const [headerMode, setHeaderMode] = useState<HeaderMode>(() =>
+    typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches ? "summary" : "details",
+  );
   const bodyMode = useUiStore((s) => s.readingBodyMode);
   const showHeaders = useUiStore((s) => s.readingShowHeaders);
   const toggleBodyMode = useUiStore((s) => s.toggleReadingBodyMode);
@@ -402,32 +406,71 @@ export function ReadingPane() {
   const remoteAllowed = allowedRemoteUids.has(messageKey);
   const showRemoteBanner = !remoteAllowed && hasRemoteResources(data.html);
 
+  const cycleEmailTheme = () => {
+    setEmailThemeState((prev) => {
+      const baseUid = data.uid;
+      const current = prev.uid === baseUid ? prev.theme : "auto";
+      const next = current === "auto" ? "light" : current === "light" ? "dark" : "auto";
+      return { uid: baseUid, theme: next };
+    });
+  };
+
+  const iconButton =
+    "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70";
+  const mobileHeaderControls = (
+    <div className="flex shrink-0 items-center md:hidden">
+      <button
+        type="button"
+        aria-label={headerMode === "details" ? "Collapse header" : "Expand header"}
+        onClick={() => setHeaderMode(headerMode === "details" ? "summary" : "details")}
+        className={iconButton}
+      >
+        {headerMode === "details" ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+      </button>
+      <button
+        type="button"
+        aria-label={emailTheme === "auto" ? "Auto theme" : emailTheme === "light" ? "Light mode" : "Dark mode"}
+        onClick={cycleEmailTheme}
+        className={cn(iconButton, emailTheme !== "auto" && "text-primary")}
+      >
+        {emailTheme === "auto" && <Monitor className="size-4" />}
+        {emailTheme === "light" && <Sun className="size-4" />}
+        {emailTheme === "dark" && <Moon className="size-4" />}
+      </button>
+    </div>
+  );
+
   const paneContent = (
     <div
       className="flex h-full w-full flex-col overflow-hidden"
     >
       {/* Header area */}
-      <div className="shrink-0 space-y-1 overflow-x-hidden border-b border-border p-4">
+      <div className="shrink-0 space-y-1 overflow-x-hidden border-b border-border px-4 py-3 md:p-4">
         <h2 className="text-lg font-bold leading-tight line-clamp-2 break-words [overflow-wrap:anywhere]">{data.subject}</h2>
 
         {headerMode === "summary" ? (
-          <div className="text-sm text-foreground">
-            From{" "}
-            <AddressChip
-              address={data.from_address}
-              name={data.from_name || null}
-            />
-            {" "}
-            on {humanizeDate(data.date)}
-          </div>
-        ) : (
-          <>
-            <div className="text-sm text-foreground">
-              <span className="font-medium text-muted-foreground">From: </span>
+          <div className="flex items-center gap-1 text-sm text-foreground">
+            <div className="min-w-0 flex-1 truncate">
+              <span className="md:inline hidden">From </span>
               <AddressChip
                 address={data.from_address}
                 name={data.from_name || null}
               />
+              <span className="text-muted-foreground"> · {humanizeDate(data.date)}</span>
+            </div>
+            {mobileHeaderControls}
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center gap-1 text-sm text-foreground">
+              <div className="min-w-0 flex-1">
+                <span className="font-medium text-muted-foreground">From: </span>
+                <AddressChip
+                  address={data.from_address}
+                  name={data.from_name || null}
+                />
+              </div>
+              {mobileHeaderControls}
             </div>
 
             <div className="text-sm text-foreground">
@@ -448,8 +491,8 @@ export function ReadingPane() {
           </>
         )}
 
-        {/* View toggle buttons */}
-        <div className="flex gap-1 pt-1">
+        {/* View toggle buttons (phones: icons on the From line instead) */}
+        <div className="hidden gap-1 pt-1 md:flex">
           {/* Details / Summary toggle */}
           <button
             type="button"
@@ -501,18 +544,7 @@ export function ReadingPane() {
           {/* Email Theme toggle */}
           <button
             type="button"
-            onClick={() => {
-              setEmailThemeState((prev) => {
-                const baseUid = data.uid;
-                const current = prev.uid === baseUid ? prev.theme : "auto";
-                const next = current === "auto" ? "light" : current === "light" ? "dark" : "auto";
-
-                return {
-                  uid: baseUid,
-                  theme: next,
-                };
-              });
-            }}
+            onClick={cycleEmailTheme}
             className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs transition-colors ${
               emailTheme !== "auto"
                 ? "bg-primary text-primary-foreground"

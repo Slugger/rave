@@ -160,8 +160,9 @@ function ReadingHeader() {
       >
         <ChevronLeft className="size-5" />
       </button>
-      <span className="flex-1 truncate text-sm font-semibold">
-        {data?.subject ?? ""}
+      {/* The subject is right below, so the bar names the folder instead */}
+      <span className="flex-1 truncate text-sm text-muted-foreground">
+        {formatFolderName(activeFolder)}
       </span>
       <button
         type="button"

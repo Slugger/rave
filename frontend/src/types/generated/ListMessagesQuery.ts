@@ -3,4 +3,9 @@
 /**
  * Query parameters for `GET /api/folders/:folder/messages`.
  */
-export type ListMessagesQuery = { page: number, per_page: number, };
+export type ListMessagesQuery = { page: number, per_page: number, 
+/**
+ * Check the server now, even if the folder was checked recently
+ * (pull-to-refresh, the Refresh button).
+ */
+refresh: boolean, };
