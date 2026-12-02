@@ -17,6 +17,9 @@ use crate::imap_utf7;
 pub struct Script {
     segments: Vec<Segment>,
     trailing: String,
+    /// Line ending of the script ("\r\n" when it has any, as Roundcube writes);
+    /// generated text uses it so the file never mixes line endings.
+    eol: &'static str,
 }
 
 #[derive(Debug, Clone)]
@@ -72,7 +75,14 @@ impl Script {
                 Segment { leading, text, kind }
             })
             .collect();
-        Script { segments, trailing }
+        let eol = if src.contains("\r\n") { "\r\n" } else { "\n" };
+        Script { segments, trailing, eol }
+    }
+
+    /// Convert generated/typed text (LF) to the script's line ending.
+    fn eol_text(&self, text: &str) -> String {
+        let lf = text.replace("\r\n", "\n");
+        if self.eol == "\n" { lf } else { lf.replace('\n', self.eol) }
     }
 
     pub fn to_text(&self) -> String {
@@ -124,8 +134,9 @@ impl Script {
 
     /// Append a rule; returns its id.
     pub fn add(&mut self, edit: RuleEdit) -> Result<String, String> {
-        let sep = if self.segments.is_empty() && self.trailing.trim().is_empty() { "" } else { "\n" };
-        self.segments.push(Segment { leading: format!("{sep}\n"), text: String::new(), kind: Kind::Raw });
+        let eol = self.eol;
+        let sep = if self.segments.is_empty() && self.trailing.trim().is_empty() { "" } else { eol };
+        self.segments.push(Segment { leading: format!("{sep}{eol}"), text: String::new(), kind: Kind::Raw });
         let i = self.segments.len() - 1;
         if let Err(e) = self.apply_edit(i, edit) {
             self.segments.pop();
@@ -150,17 +161,18 @@ impl Script {
     fn apply_edit(&mut self, i: usize, edit: RuleEdit) -> Result<(), String> {
         let (name, text, kind) = match edit {
             RuleEdit::Structured { name, data } => {
-                let text = generate_rule(&data)?;
+                let text = self.eol_text(&generate_rule(&data)?);
                 (name, text, Kind::Rule(data))
             }
             RuleEdit::Raw { name, text } => {
-                let text = text.trim().to_string();
+                let text = self.eol_text(text.trim());
                 let kind = classify(&text);
                 (name, text, kind)
             }
         };
+        let eol = self.eol;
         let seg = &mut self.segments[i];
-        seg.leading = set_rule_name(&seg.leading, &name);
+        seg.leading = set_rule_name(&seg.leading, &name, eol);
         seg.text = text;
         seg.kind = kind;
         self.ensure_requires();
@@ -230,10 +242,11 @@ impl Script {
             seg.text = text;
             seg.kind = Kind::Require(all);
         } else {
+            let eol = self.eol;
             if let Some(first) = self.segments.first_mut()
-                && !first.leading.starts_with('\n')
+                && !first.leading.starts_with(['\n', '\r'])
             {
-                first.leading = format!("\n{}", first.leading);
+                first.leading = format!("{eol}{}", first.leading);
             }
             self.segments.insert(0, Segment { leading: String::new(), text, kind: Kind::Require(all) });
         }
@@ -251,19 +264,21 @@ fn rule_name(leading: &str) -> Option<String> {
     })
 }
 
-fn set_rule_name(leading: &str, name: &str) -> String {
+fn set_rule_name(leading: &str, name: &str, eol: &str) -> String {
     let line = format!("# rule:[{}]", name.replace(['\n', '\r', ']'], " "));
     if rule_name(leading).is_some() {
         let mut lines: Vec<String> = leading.split('\n').map(str::to_string).collect();
         if let Some(pos) = lines.iter().rposition(|l| l.trim().starts_with("# rule:[")) {
-            lines[pos] = line;
+            // Keep the line's own ending (a CR before the split LF).
+            let cr = if lines[pos].ends_with('\r') { "\r" } else { "" };
+            lines[pos] = format!("{line}{cr}");
         }
         lines.join("\n")
     } else {
         // Keep the separation before the command, then name it.
         let trimmed = leading.trim_end_matches([' ', '\t']);
-        let base = if trimmed.is_empty() { String::new() } else if trimmed.ends_with('\n') { trimmed.to_string() } else { format!("{trimmed}\n") };
-        format!("{base}{line}\n")
+        let base = if trimmed.is_empty() || trimmed.ends_with('\n') { trimmed.to_string() } else { format!("{trimmed}{eol}") };
+        format!("{base}{line}{eol}")
     }
 }
 
@@ -1052,6 +1067,25 @@ if header :contains "subject" "x" {
         let data = RuleData { enabled: true, match_mode: "all".into(), conditions: vec![], actions: r.actions.clone(), stop_processing: true };
         s.update(&r.id.clone(), RuleEdit::Structured { name: r.name.clone(), data }).unwrap();
         assert!(s.to_text().contains("if true\n{\n    fileinto \"INBOX\";\n    stop;\n}"));
+    }
+
+    #[test]
+    fn crlf_scripts_stay_crlf_and_names_keep_their_line() {
+        let src = "require [\"fileinto\"];\r\n\r\n# rule:[Monitoring]\r\nif anyof (\r\n    address :is \"from\" \"root@backup.example.org\",\r\n    header :contains \"subject\" \"Disk alert\"\r\n) {\r\n    fileinto \"Monitoring\";\r\n    stop;\r\n}\r\n";
+        let mut s = Script::parse(src);
+        assert_eq!(s.to_text(), src);
+        let r = s.rules()[0].clone();
+        let mut conditions = r.conditions.clone();
+        conditions.push(FilterCondition { field: "from".into(), op: "contains".into(), value: "nas@example.org".into() });
+        let data = RuleData { enabled: true, match_mode: r.match_mode.clone(), conditions, actions: r.actions.clone(), stop_processing: true };
+        s.update(&r.id, RuleEdit::Structured { name: r.name.clone(), data }).unwrap();
+        let out = s.to_text();
+        assert!(!out.replace("\r\n", "").contains('\n'), "no bare LF: {out:?}");
+        assert!(out.contains("# rule:[Monitoring]\r\nif anyof (\r\n"));
+        let id = s.add(RuleEdit::Structured { name: "Ny".into(), data: RuleData { enabled: true, match_mode: "all".into(), conditions: vec![], actions: r.actions.clone(), stop_processing: false } }).unwrap();
+        s.update(&id, RuleEdit::Raw { name: "Ny".into(), text: "if true {\n    keep;\n}".into() }).unwrap();
+        assert!(!s.to_text().replace("\r\n", "").contains('\n'));
+        assert_eq!(Script::parse(&s.to_text()).rules().len(), 2);
     }
 
     #[test]
