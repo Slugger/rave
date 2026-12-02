@@ -1051,7 +1051,7 @@ if header :contains "subject" "x" {
         assert_eq!(r.actions[0].action_value.as_deref(), Some("INBOX"), "matches the IMAP folder list");
         let data = RuleData { enabled: true, match_mode: "all".into(), conditions: vec![], actions: r.actions.clone(), stop_processing: true };
         s.update(&r.id.clone(), RuleEdit::Structured { name: r.name.clone(), data }).unwrap();
-        assert!(s.to_text().contains("if true\n{\n    fileinto \"Inbox\";\n    stop;\n}"));
+        assert!(s.to_text().contains("if true\n{\n    fileinto \"INBOX\";\n    stop;\n}"));
     }
 
     #[test]
