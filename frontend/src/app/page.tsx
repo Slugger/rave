@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { mailUrlKeepingView } from "@/lib/urlState";
+import { applyViewFromHash } from "@/hooks/useUrlSync";
 import { useRouter } from "next/navigation";
 import {
   Card,
@@ -155,7 +157,8 @@ export default function Home() {
       .then((data) => {
         if (!cancelled) {
           if (data.accounts.length > 0) {
-            router.replace("/mail");
+            applyViewFromHash();
+            router.replace(mailUrlKeepingView());
           } else {
             setChecking(false);
           }
@@ -230,7 +233,8 @@ export default function Home() {
       setAccounts(accountsData.accounts);
       setActiveAccount(response.account.id);
       queryClient.clear();
-      router.push("/mail");
+      applyViewFromHash();
+      router.push(mailUrlKeepingView());
     } catch {
       setStep("password");
       setLoading(false);
@@ -272,7 +276,8 @@ export default function Home() {
       setAccounts(accountsData.accounts);
       setActiveAccount(success.account.id);
       queryClient.clear();
-      router.push("/mail");
+      applyViewFromHash();
+      router.push(mailUrlKeepingView());
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "An unexpected error occurred",

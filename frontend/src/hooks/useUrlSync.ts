@@ -15,6 +15,16 @@ function currentView(s: UiState): UrlView {
   };
 }
 
+/**
+ * Apply the view in the current URL hash to the store, if it holds one. The start page
+ * calls this before redirecting to /mail: the store survives the client-side redirect,
+ * so the view is right even before the new URL (with its hash) is in place.
+ */
+export function applyViewFromHash(): void {
+  const v = hashToView(window.location.hash);
+  if (v) applyView(v);
+}
+
 /** Put the store into the state described by the URL. */
 function applyView(v: UrlView) {
   const s = useUiStore.getState();
@@ -61,7 +71,8 @@ export function useUrlSync() {
       }
     };
 
-    // Restore the view in the URL on load, then make the URL reflect the state.
+    // Restore the view in the URL on load (the start page may already have applied it
+    // to the store before redirecting here), then make the URL reflect the state.
     fromUrl();
     window.history.replaceState(window.history.state, "", viewToHash(currentView(useUiStore.getState())));
 

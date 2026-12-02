@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { fetchAccounts } from "@/lib/api";
+import { loginUrlKeepingView } from "@/lib/urlState";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { ComposeDialog } from "@/components/mail/ComposeDialog";
 
@@ -27,12 +28,12 @@ export default function AuthLayout({
             setAccounts(data.accounts);
             setAuthenticated(true);
           } else {
-            router.replace("/");
+            router.replace(loginUrlKeepingView());
           }
         }
       })
       .catch(() => {
-        if (!cancelled) router.replace("/");
+        if (!cancelled) router.replace(loginUrlKeepingView());
       });
     return () => {
       cancelled = true;

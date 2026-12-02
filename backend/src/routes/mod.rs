@@ -547,8 +547,15 @@ pub fn create_router(svc: AppServices) -> Router {
     let index_path = Path::new(&config.static_dir).join("index.html");
     let static_service = ServeDir::new(&config.static_dir).fallback(ServeFile::new(index_path));
 
+    // The mail app is exported as mail.html next to a mail/ directory, so ServeDir would
+    // redirect /mail to /mail/ and then fall back to the start page, which redirects to
+    // /mail again on the client; serve the page itself so a reload keeps the URL (and the
+    // view in its hash) as it is.
+    let mail_page = Path::new(&config.static_dir).join("mail.html");
     let inner = Router::new()
         .nest("/api", api_router)
+        .route_service("/mail", ServeFile::new(&mail_page))
+        .route_service("/mail/", ServeFile::new(&mail_page))
         .fallback_service(static_service);
 
     // If BASE_PATH is set (e.g. "/rav"), nest the entire app under that prefix.

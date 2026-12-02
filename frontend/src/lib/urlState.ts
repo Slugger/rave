@@ -85,3 +85,19 @@ export function hashToView(hash: string): UrlView | null {
       return null;
   }
 }
+
+/**
+ * The mail app's URL, keeping a view hash from the current address. The server answers
+ * any unknown path (including /mail on a reload) with the start page, which redirects
+ * here; without this the hash, and with it the open view, would be lost.
+ */
+export function mailUrlKeepingView(): string {
+  const hash = typeof window !== "undefined" ? window.location.hash : "";
+  return hashToView(hash) ? `/mail${hash}` : "/mail";
+}
+
+/** The start (login) page's URL, keeping a view hash to come back to after sign-in. */
+export function loginUrlKeepingView(): string {
+  const hash = typeof window !== "undefined" ? window.location.hash : "";
+  return hashToView(hash) ? `/${hash}` : "/";
+}
