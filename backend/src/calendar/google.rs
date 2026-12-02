@@ -178,9 +178,92 @@ struct EventTime {
     date_time: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 struct Person {
     email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    response_status: Option<String>,
+    #[serde(default, rename = "self", skip_serializing_if = "Option::is_none")]
+    is_self: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    organizer: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    optional: Option<bool>,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct EntryPoint {
+    entry_point_type: Option<String>,
+    uri: Option<String>,
+    label: Option<String>,
+    pin: Option<String>,
+    access_code: Option<String>,
+    passcode: Option<String>,
+    meeting_code: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConferenceSolution {
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConferenceData {
+    entry_points: Option<Vec<EntryPoint>>,
+    conference_solution: Option<ConferenceSolution>,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct EventAttachment {
+    file_url: Option<String>,
+    title: Option<String>,
+    mime_type: Option<String>,
+    icon_link: Option<String>,
+}
+
+/// What the event detail shows about a meeting's conference.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Conference {
+    pub name: Option<String>,
+    pub entry_points: Vec<ConferenceEntry>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ConferenceEntry {
+    /// video, phone, sip or more
+    pub kind: String,
+    pub uri: String,
+    pub label: Option<String>,
+    /// PIN or access code to give when calling in.
+    pub pin: Option<String>,
+}
+
+impl ConferenceData {
+    fn simplify(&self) -> Conference {
+        Conference {
+            name: self.conference_solution.as_ref().and_then(|s| s.name.clone()),
+            entry_points: self
+                .entry_points
+                .iter()
+                .flatten()
+                .filter_map(|e| {
+                    Some(ConferenceEntry {
+                        kind: e.entry_point_type.clone().unwrap_or_else(|| "more".into()),
+                        uri: e.uri.clone()?,
+                        label: e.label.clone().or(e.meeting_code.clone()),
+                        pin: e.pin.clone().or(e.access_code.clone()).or(e.passcode.clone()),
+                    })
+                })
+                .collect(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -199,6 +282,8 @@ struct Event {
     hangout_link: Option<String>,
     organizer: Option<Person>,
     attendees: Option<Vec<Person>>,
+    conference_data: Option<ConferenceData>,
+    attachments: Option<Vec<EventAttachment>>,
 }
 
 #[derive(Deserialize)]
@@ -770,6 +855,150 @@ impl GoogleCalendar {
     }
 }
 
+#[derive(Serialize)]
+pub struct Guest {
+    pub email: String,
+    pub name: Option<String>,
+    /// accepted, tentative, declined or needsAction
+    pub response: String,
+    pub is_self: bool,
+    pub organizer: bool,
+    pub optional: bool,
+}
+
+#[derive(Serialize)]
+pub struct AttachmentLink {
+    pub url: String,
+    pub title: String,
+    pub mime_type: Option<String>,
+    pub icon: Option<String>,
+}
+
+/// What the event detail shows beyond the event itself.
+#[derive(Serialize)]
+pub struct EventDetails {
+    pub html_link: Option<String>,
+    pub conference: Option<Conference>,
+    pub guests: Vec<Guest>,
+    pub attachments: Vec<AttachmentLink>,
+    /// Your answer, when you are a guest (not the organizer).
+    pub my_response: Option<String>,
+    pub ical_uid: Option<String>,
+    pub summary: String,
+}
+
+/// html_link, conference, guests, attachments, ical_uid, summary
+type DetailsRow = (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, String);
+
+pub fn event_details(conn: &Connection, id: &str) -> Result<Option<EventDetails>, String> {
+    let Some((account_id, event_id)) = parse_id(id) else { return Ok(None) };
+    let row: Option<DetailsRow> = conn
+        .query_row(
+            "SELECT html_link, conference, guests, attachments, ical_uid, summary FROM google_events
+             WHERE account_id = ?1 AND event_id = ?2",
+            params![account_id, event_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((html_link, conference, guests, attachments, ical_uid, summary)) = row else { return Ok(None) };
+    let people: Vec<Person> = guests.as_deref().and_then(|g| serde_json::from_str(g).ok()).unwrap_or_default();
+    let guests: Vec<Guest> = people
+        .iter()
+        .filter_map(|p| {
+            Some(Guest {
+                email: p.email.clone()?,
+                name: p.display_name.clone(),
+                response: p.response_status.clone().unwrap_or_else(|| "needsAction".into()),
+                is_self: p.is_self == Some(true),
+                organizer: p.organizer == Some(true),
+                optional: p.optional == Some(true),
+            })
+        })
+        .collect();
+    let my_response = guests.iter().find(|g| g.is_self && !g.organizer).map(|g| g.response.clone());
+    let attachments: Vec<EventAttachment> = attachments.as_deref().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+    Ok(Some(EventDetails {
+        html_link,
+        conference: conference.as_deref().and_then(|c| serde_json::from_str(c).ok()),
+        guests,
+        attachments: attachments
+            .into_iter()
+            .filter_map(|a| {
+                Some(AttachmentLink {
+                    url: a.file_url?,
+                    title: a.title.unwrap_or_else(|| "Attachment".into()),
+                    mime_type: a.mime_type,
+                    icon: a.icon_link,
+                })
+            })
+            .collect(),
+        my_response,
+        ical_uid,
+        summary,
+    }))
+}
+
+impl GoogleCalendar {
+    /// Answer an invitation as the calendar's own attendee (accepted,
+    /// tentative or declined). Google tells the organizer.
+    pub async fn respond(
+        &self,
+        pool: &db::pool::DbPoolManager,
+        user_hash: &str,
+        account_id: i64,
+        event_id: &str,
+        response: &str,
+    ) -> Result<(), String> {
+        if !matches!(response, "accepted" | "tentative" | "declined") {
+            return Err("Unknown response".to_string());
+        }
+        let calendar_id = Self::event_calendar(pool, user_hash, account_id, event_id).await?;
+        let token = self.access_token(pool, user_hash, account_id).await?;
+        let url = format!("{API}/calendars/{}/events/{}", urlencoding(&calendar_id), urlencoding(event_id));
+        // The current guest list: a patch replaces it, so send it whole with
+        // only your own answer changed.
+        let current: serde_json::Value = self
+            .http
+            .get(&url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut attendees = current.get("attendees").and_then(|a| a.as_array()).cloned().unwrap_or_default();
+        let mut found = false;
+        for a in &mut attendees {
+            if a.get("self").and_then(|v| v.as_bool()) == Some(true) {
+                a["responseStatus"] = serde_json::Value::String(response.to_string());
+                found = true;
+            }
+        }
+        if !found {
+            return Err("You are not a guest of this event".to_string());
+        }
+        let ev: Event = self
+            .http
+            .patch(&url)
+            .bearer_auth(&token)
+            .query(&[("sendUpdates", "all")])
+            .json(&serde_json::json!({ "attendees": attendees }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| format!("Google refused the answer: {e}"))?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        self.store(pool, user_hash, account_id, &calendar_id, ev).await.map(|_| ())
+    }
+}
+
 /// Split a Rav id of a Google event (`google:<account>:<event>`).
 pub fn parse_id(id: &str) -> Option<(i64, String)> {
     let (account, event) = id.strip_prefix("google:")?.split_once(':')?;
@@ -787,8 +1016,8 @@ fn store_event(conn: &Connection, account_id: i64, cal: &str, e: &Event) -> Resu
     conn.execute(
         "INSERT OR REPLACE INTO google_events
          (account_id, calendar_id, event_id, ical_uid, summary, description, location, start_time, end_time,
-          all_day, status, organizer, attendees, html_link, meeting_url)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+          all_day, status, organizer, attendees, html_link, meeting_url, conference, guests, attachments)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             account_id,
             cal,
@@ -805,6 +1034,9 @@ fn store_event(conn: &Connection, account_id: i64, cal: &str, e: &Event) -> Resu
             serde_json::to_string(&attendees).unwrap_or_else(|_| "[]".into()),
             e.html_link,
             e.hangout_link,
+            e.conference_data.as_ref().and_then(|c| serde_json::to_string(&c.simplify()).ok()),
+            e.attendees.as_ref().and_then(|a| serde_json::to_string(a).ok()),
+            e.attachments.as_ref().and_then(|a| serde_json::to_string(a).ok()),
         ],
     )
     .map_err(|e| e.to_string())?;

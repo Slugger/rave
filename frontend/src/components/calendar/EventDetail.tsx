@@ -19,6 +19,7 @@ import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { useCalendarEvent, useDeleteEvent } from "@/hooks/useCalendar";
 import { formatTime, getEventColorClasses } from "./calendarUtils";
+import { GoogleEventExtras } from "./GoogleEventExtras";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { cn } from "@/lib/utils";
@@ -161,7 +162,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                   </div>
                 )}
 
-                {event!.meeting_url && (
+                {event!.meeting_url && !event!.source.startsWith("google") && (
                   <div className="flex items-center gap-2 text-sm">
                     <Video className="size-4 shrink-0 text-muted-foreground" />
                     <a
@@ -176,7 +177,11 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                   </div>
                 )}
 
-                {attendees.length > 0 && (
+                {event!.source.startsWith("google") && (
+                  <GoogleEventExtras id={event!.id} onClose={() => selectEvent(null)} />
+                )}
+
+                {attendees.length > 0 && !event!.source.startsWith("google") && (
                   <div className="flex items-start gap-2 text-sm text-foreground">
                     <Users className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                     <div className="space-y-0.5">

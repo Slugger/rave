@@ -423,3 +423,112 @@ pub async fn delete_meeting_template(
         )))
     }
 }
+
+/// `GET /api/calendar/events/{id}/details` — for a Google event: conference
+/// (phone numbers, PIN), guests with their answers, attachments, the link to
+/// it in Google Calendar, and the mail that carried its invitation.
+pub async fn event_details(
+    Extension(session): Extension<SessionState>,
+    services: crate::routes::AppServices,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    let pool = services.db_pool_manager.clone();
+    let details = db::pool::with_user_db(&pool, &session.user_hash, {
+        let id = id.clone();
+        move |conn| crate::calendar::google::event_details(conn, &id)
+    })
+    .await
+    .map_err(AppError::InternalError)?
+    .ok_or_else(|| AppError::NotFound(format!("Event '{id}' not found")))?;
+
+    let invitation = match details.ical_uid.clone() {
+        Some(ical) => find_invitation(&services, &session, &ical, &details.summary).await,
+        None => None,
+    };
+    let mut json = serde_json::to_value(&details).map_err(|e| AppError::InternalError(e.to_string()))?;
+    json["invitation"] = match invitation {
+        Some((folder, uid)) => serde_json::json!({ "folder": folder, "uid": uid }),
+        None => serde_json::Value::Null,
+    };
+    Ok(Json(json).into_response())
+}
+
+/// The mail with this invitation: known from caching, or else looked for among
+/// recent mail with the event's title in the subject (fetching at most a few).
+async fn find_invitation(
+    services: &crate::routes::AppServices,
+    session: &SessionState,
+    ical: &str,
+    summary: &str,
+) -> Option<(String, u32)> {
+    let pool = services.db_pool_manager.clone();
+    let known = {
+        let ical = ical.to_string();
+        db::pool::with_user_db(&pool, &session.user_hash, move |conn| crate::calendar::invite::find_invite_message(conn, &ical))
+            .await
+            .ok()
+            .flatten()
+    };
+    if known.is_some() || summary.trim().is_empty() {
+        return known;
+    }
+    let candidates: Vec<(String, u32)> = {
+        let pattern = format!("%{}%", summary.replace(['%', '_'], ""));
+        db::pool::with_user_db(&pool, &session.user_hash, move |conn| {
+            conn.prepare(
+                "SELECT folder, uid FROM messages
+                 WHERE subject LIKE ?1 AND has_attachments = 1
+                   AND lower(folder) NOT IN ('trash', 'spam', 'junk')
+                 ORDER BY date_epoch DESC LIMIT 5",
+            )
+            .and_then(|mut st| st.query_map([pattern], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+            .map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap_or_default()
+    };
+    let imap_host = services.config.imap_host.clone()?;
+    let creds = crate::imap::client::ImapCredentials {
+        host: imap_host,
+        port: services.config.imap_port,
+        tls: services.config.tls_enabled,
+        email: session.email.clone(),
+        password: session.password.clone(),
+    };
+    for (folder, uid) in candidates {
+        let Ok(body) = services.imap_client.fetch_body(&creds, &folder, uid).await else { continue };
+        let Some(found) = crate::calendar::invite::invite_uid(&body) else { continue };
+        let (f, u, fu) = (folder.clone(), uid, found.clone());
+        let _ = db::pool::with_user_db(&pool, &session.user_hash, move |conn| {
+            crate::calendar::invite::record_invite_message(conn, &f, u, &fu)
+        })
+        .await;
+        if found == ical {
+            return Some((folder, uid));
+        }
+    }
+    None
+}
+
+#[derive(serde::Deserialize)]
+pub struct RespondBody {
+    /// accepted, tentative or declined
+    pub response: String,
+}
+
+/// `POST /api/calendar/events/{id}/respond` — answer a Google event's invitation.
+pub async fn respond(
+    Extension(session): Extension<SessionState>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    Path(id): Path<String>,
+    Json(body): Json<RespondBody>,
+) -> Result<Response, AppError> {
+    let (account_id, event_id) =
+        crate::calendar::google::parse_id(&id).ok_or_else(|| AppError::BadRequest("Only Google events can be answered here".to_string()))?;
+    let g = crate::calendar::google::global()
+        .ok_or_else(|| AppError::ServiceUnavailable("Google calendars are not set up".to_string()))?;
+    g.respond(&db_pool_manager, &session.user_hash, account_id, &event_id, &body.response)
+        .await
+        .map_err(AppError::BadRequest)?;
+    Ok(Json(serde_json::json!({ "status": "ok", "response": body.response })).into_response())
+}

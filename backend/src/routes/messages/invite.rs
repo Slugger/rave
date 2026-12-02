@@ -9,24 +9,12 @@ use serde::{Deserialize, Serialize};
 
 use super::{build_creds, cipher_for};
 use crate::auth::session::SessionState;
-use crate::calendar::invite::{build_reply, parse_invite, Invite, PartStat};
+use crate::calendar::invite::{build_reply, calendar_text, parse_invite, Invite, PartStat};
 use crate::db;
 use crate::error::AppError;
 use crate::folder_cipher::FolderId;
-use crate::imap::types::ImapMessageBody;
 use crate::routes::send::{perform_send, SendCredentials, SendJob};
 use crate::routes::AppServices;
-
-/// The iCalendar text of a message: its `text/calendar` part or `.ics` attachment.
-fn calendar_text(body: &ImapMessageBody) -> Option<String> {
-    let part = body.attachments.iter().find(|a| {
-        let ct = a.content_type.to_ascii_lowercase();
-        ct.starts_with("text/calendar")
-            || ct.starts_with("application/ics")
-            || a.filename.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".ics"))
-    })?;
-    String::from_utf8(part.data.clone()).ok()
-}
 
 /// Which attendee is you: one of your identities (or your login) in the attendee list.
 fn my_attendee<'a>(invite: &'a Invite, mine: &[String]) -> Option<&'a crate::calendar::invite::InviteAttendee> {

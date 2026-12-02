@@ -302,6 +302,7 @@ async fn index_one_body(
             let prepared = crate::routes::messages::prepare_body_for_cache(&body);
             let att_json = prepared.attachments_json;
             let detected_theme = prepared.email_theme;
+            let invite_uid = prepared.invite_uid;
 
             let folder = folder.clone();
             let text_html = prepared.html;
@@ -309,6 +310,9 @@ async fn index_one_body(
             let raw_headers = body.raw_headers.clone();
             let uid = *uid;
             db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+                if let Some(ref ical) = invite_uid {
+                    let _ = crate::calendar::invite::record_invite_message(conn, &folder, uid, ical);
+                }
                 db::messages::cache_message_body(conn, &folder, uid, CacheMessageBodyParams { html: text_html.as_deref(), text: text_plain.as_deref(), attachments_json: att_json.as_deref(), raw_headers: Some(&raw_headers), email_theme: detected_theme })
             })
             .await

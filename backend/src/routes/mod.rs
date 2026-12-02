@@ -485,6 +485,8 @@ pub fn create_router(svc: AppServices) -> Router {
                 .put(calendar::update_event)
                 .delete(calendar::delete_event),
         )
+        .route("/calendar/events/{id}/details", get(calendar::event_details))
+        .route("/calendar/events/{id}/respond", post(calendar::respond))
         .route("/calendar/google", get(google_calendar::list))
         .route("/calendar/google/connect", get(google_calendar::connect))
         .route("/calendar/google/calendars", put(google_calendar::select))

@@ -128,6 +128,47 @@ fn unescape(s: &str) -> String {
     out
 }
 
+/// The iCalendar text of a message: its `text/calendar` part or `.ics` attachment.
+pub fn calendar_text(body: &crate::imap::types::ImapMessageBody) -> Option<String> {
+    let part = body.attachments.iter().find(|a| {
+        let ct = a.content_type.to_ascii_lowercase();
+        ct.starts_with("text/calendar")
+            || ct.starts_with("application/ics")
+            || a.filename.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".ics"))
+    })?;
+    String::from_utf8(part.data.clone()).ok()
+}
+
+/// The event UID of the invitation a message carries, if any.
+pub fn invite_uid(body: &crate::imap::types::ImapMessageBody) -> Option<String> {
+    parse_invite(&calendar_text(body)?).map(|i| i.uid)
+}
+
+/// Remember that a cached message carries the invitation `ical_uid`.
+pub fn record_invite_message(conn: &rusqlite::Connection, folder: &str, uid: u32, ical_uid: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT OR IGNORE INTO invite_messages (ical_uid, message_id)
+         SELECT ?1, message_id FROM messages WHERE folder = ?2 AND uid = ?3 AND message_id IS NOT NULL",
+        rusqlite::params![ical_uid, folder, uid],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Where the newest mail with this invitation is now (folder, UID), trash and spam left out.
+pub fn find_invite_message(conn: &rusqlite::Connection, ical_uid: &str) -> Result<Option<(String, u32)>, String> {
+    use rusqlite::OptionalExtension;
+    conn.query_row(
+        "SELECT m.folder, m.uid FROM invite_messages i JOIN messages m ON m.message_id = i.message_id
+         WHERE i.ical_uid = ?1 AND lower(m.folder) NOT IN ('trash', 'spam', 'junk')
+         ORDER BY m.date_epoch DESC LIMIT 1",
+        [ical_uid],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
 /// Read the invitation in an iCalendar text, if it holds an event.
 pub fn parse_invite(ics: &str) -> Option<Invite> {
     let (cal, event) = parse(ics)?;

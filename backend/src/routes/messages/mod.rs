@@ -626,7 +626,7 @@ pub async fn get_message(
                 }
             };
 
-            let PreparedBody { html: resolved_html, attachments: attachment_meta, attachments_json: att_json, email_theme: detected_theme } =
+            let PreparedBody { html: resolved_html, attachments: attachment_meta, attachments_json: att_json, email_theme: detected_theme, invite_uid } =
                 prepare_body_for_cache(&body);
 
             {
@@ -635,6 +635,9 @@ pub async fn get_message(
                 let text_plain = body.text_plain.clone();
                 let raw_headers = body.raw_headers.clone();
                 db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+                    if let Some(ref ical) = invite_uid {
+                        let _ = crate::calendar::invite::record_invite_message(conn, &folder, uid, ical);
+                    }
                     db::messages::cache_message_body(conn, &folder, uid, CacheMessageBodyParams { html: resolved_html.as_deref(), text: text_plain.as_deref(), attachments_json: att_json.as_deref(), raw_headers: Some(&raw_headers), email_theme: detected_theme })
                 })
                 .await
@@ -1140,6 +1143,8 @@ pub(crate) struct PreparedBody {
     pub(crate) attachments: Vec<AttachmentMeta>,
     pub(crate) attachments_json: Option<String>,
     pub(crate) email_theme: Option<i32>,
+    /// UID of the meeting invitation the message carries, if any.
+    pub(crate) invite_uid: Option<String>,
 }
 
 /// Prepare a fetched body for the cache and the client. Used both when a message
@@ -1184,7 +1189,8 @@ pub(crate) fn prepare_body_for_cache(body: &crate::imap::client::ImapMessageBody
         .and_then(|h| email_theme::detect_email_theme(h))
         .map(|t| t.as_i32());
 
-    PreparedBody { html, attachments, attachments_json, email_theme }
+    let invite_uid = crate::calendar::invite::invite_uid(body);
+    PreparedBody { html, attachments, attachments_json, email_theme, invite_uid }
 }
 
 /// The media type to present an attachment as.

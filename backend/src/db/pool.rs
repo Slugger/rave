@@ -193,6 +193,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (32, include_str!("../../migrations/V032__messages_folder_flags_index.sql")),
     (33, include_str!("../../migrations/V033__google_calendar.sql")),
     (34, include_str!("../../migrations/V034__calendar_week_numbers.sql")),
+    (35, include_str!("../../migrations/V035__google_event_details.sql")),
 ];
 
 #[cfg(test)]

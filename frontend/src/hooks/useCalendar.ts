@@ -154,3 +154,46 @@ export function useGoogleCalendars() {
     staleTime: 60_000,
   });
 }
+
+/** Extra details of a Google event (see `GET /calendar/events/{id}/details`). */
+export interface GoogleEventDetails {
+  html_link: string | null;
+  conference: {
+    name: string | null;
+    entry_points: { kind: string; uri: string; label: string | null; pin: string | null }[];
+  } | null;
+  guests: {
+    email: string;
+    name: string | null;
+    response: string;
+    is_self: boolean;
+    organizer: boolean;
+    optional: boolean;
+  }[];
+  attachments: { url: string; title: string; mime_type: string | null; icon: string | null }[];
+  my_response: string | null;
+  ical_uid: string | null;
+  summary: string;
+  invitation: { folder: string; uid: number } | null;
+}
+
+export function useGoogleEventDetails(id: string | null) {
+  return useQuery({
+    queryKey: ["calendar-event-details", id],
+    queryFn: () => apiGet<GoogleEventDetails>(`/calendar/events/${encodeURIComponent(id!)}/details`),
+    enabled: !!id && id.startsWith("google:"),
+    staleTime: 30_000,
+  });
+}
+
+export function useRespondEvent() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, response }: { id: string; response: "accepted" | "tentative" | "declined" }) =>
+      apiPost(`/calendar/events/${encodeURIComponent(id)}/respond`, { response }),
+    onSuccess: (_, { id }) => {
+      queryClient.invalidateQueries({ queryKey: ["calendar-event-details", id] });
+      queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+    },
+  });
+}
