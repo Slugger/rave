@@ -51,10 +51,9 @@ export async function refreshFolder(queryClient: QueryClient, folder: string): P
   await apiGet<MessagesResponse>(
     `/folders/${encodeURIComponent(resolveFolderId(queryClient, folder))}/messages?page=0&per_page=1&refresh=true`,
   );
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: ["messages", folder] }),
-    queryClient.invalidateQueries({ queryKey: ["folders"] }),
-  ]);
+  // Wait for the list only; the folder counts update in the background.
+  void queryClient.invalidateQueries({ queryKey: ["folders"] });
+  await queryClient.invalidateQueries({ queryKey: ["messages", folder] });
 }
 
 /** `refreshFolder` bound to this app's query client. */

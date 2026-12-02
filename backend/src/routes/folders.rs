@@ -48,12 +48,28 @@ const FOLDER_LIST_TTL_SECS: u32 = 30;
 /// Lists all IMAP folders for the authenticated user, syncing the result
 /// into the per-user SQLite cache.  If the cache was refreshed within
 /// `FOLDER_LIST_TTL_SECS` seconds, IMAP is skipped entirely.
+/// Query for `GET /api/folders`.
+#[derive(serde::Deserialize)]
+pub struct ListFoldersQuery {
+    /// Include each folder's newest threads (`recent_messages`). They seed the
+    /// client's lists on first load and are costly on a large cache (a window
+    /// query over every folder), so later refreshes leave them out.
+    #[serde(default = "default_true")]
+    previews: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 pub async fn list_folders(
     Extension(session): Extension<SessionState>,
     Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    axum::extract::Query(query): axum::extract::Query<ListFoldersQuery>,
 ) -> Result<Response, AppError> {
+    let want_previews = query.previews;
     // If the folder cache was updated recently, skip the IMAP round-trip.
     let cache_fresh = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
         db::folders::is_folder_cache_fresh(conn, FOLDER_LIST_TTL_SECS)
@@ -114,7 +130,7 @@ pub async fn list_folders(
         tags_map: std::collections::HashMap<(u32, String), Vec<db::tags::MessageTag>>,
     }
 
-    let FoldersPage { cached, folder_previews, tags_map } = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
+    let FoldersPage { cached, folder_previews, tags_map } = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         // Refresh unread counts from cached messages — but skip folders whose
         // messages cache has been invalidated (messages_updated_at IS NULL).
         // Those folders have a manually adjusted unread_count (via adjust_unread_count)
@@ -133,7 +149,11 @@ pub async fn list_folders(
         // Fetch threaded message previews for every folder, then batch-fetch their tags.
         let mut folder_previews: Vec<(String, Vec<db::messages::ThreadedMessage>)> = Vec::new();
         for f in &cached {
-            let previews = db::messages::get_threaded_messages(conn, &f.name, 0, FOLDER_PREVIEW_LIMIT)?;
+            let previews = if want_previews {
+                db::messages::get_threaded_messages(conn, &f.name, 0, FOLDER_PREVIEW_LIMIT)?
+            } else {
+                Vec::new()
+            };
             folder_previews.push((f.name.clone(), previews));
         }
 

@@ -10,13 +10,21 @@ import type { MessagesResponse } from "@/types/message";
 
 const PREVIEW_PER_PAGE = 20;
 
+/**
+ * Folder previews (each folder's newest threads) only fill the message lists
+ * on the first load; asking for them on every refresh cost the server over a
+ * second on a large mailbox.
+ */
+let previewsLoaded = false;
+
 export function useFolders() {
   const queryClient = useQueryClient();
   const { status } = useWsStatus();
   return useQuery({
     queryKey: ["folders"],
     queryFn: async () => {
-      const data = await apiGet<FoldersResponse>("/folders");
+      const data = await apiGet<FoldersResponse>(previewsLoaded ? "/folders?previews=false" : "/folders");
+      previewsLoaded = true;
       // Seed each folder's message cache with the preview data so clicking a
       // folder shows content immediately without a separate round trip.
       for (const folder of data.folders) {
