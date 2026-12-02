@@ -40,6 +40,8 @@ export interface DraftResumeParams {
   quotedHtml?: string | null;
   /** Reconstructed quoted plain text from the original message, if available. */
   quotedText?: string | null;
+  /** Where the draft was opened from (its row in the Drafts list), to update that row on save. */
+  source?: { folder: string; uid: number } | null;
 }
 
 export interface ComposeAttachment {
@@ -53,6 +55,8 @@ export interface ComposeAttachment {
 
 interface ComposeState {
   isOpen: boolean;
+  /** Drafts-list row the open draft came from (see DraftResumeParams.source). */
+  draftSource: { folder: string; uid: number } | null;
   /** Tracks whether this is a new message, reply, or forward - used for dialog title. */
   mode: "new" | "reply" | "forward";
   to: string;
@@ -174,6 +178,7 @@ export function bodyHasContent(body: string, signatureHtml: string, isHtml = tru
 }
 
 const initialState = {
+  draftSource: null as { folder: string; uid: number } | null,
   isOpen: false,
   mode: "new" as "new" | "reply" | "forward",
   to: "",
@@ -238,6 +243,7 @@ export const useComposeStore = create<ComposeState>((set) => ({
     set({
       ...initialState,
       isOpen: true,
+      draftSource: params.source ?? null,
       draftId: params.id,
       to: params.to,
       cc: params.cc,

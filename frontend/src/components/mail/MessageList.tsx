@@ -237,6 +237,7 @@ export function MessageList() {
         inline: (local?.body ?? detail.html ?? "").includes(`/attachments/${a.id}/content`),
       })),
       isHtml: local?.isHtml ?? !!detail.html,
+      source: { folder: detail.folder_name, uid: detail.uid },
       quotedHtml: orig && hasOrigHtml
         ? buildReplyQuoteHtml(orig.html!, orig.from_address, orig.date)
         : null,

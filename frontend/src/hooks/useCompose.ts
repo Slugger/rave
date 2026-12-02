@@ -149,6 +149,7 @@ export function useRetryOutbox() {
 }
 
 export function useUploadAttachment() {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({
       draftId,
@@ -166,10 +167,13 @@ export function useUploadAttachment() {
         formData,
       );
     },
+    // Reopening the draft must fetch its attachment list again, not reuse an old one.
+    onSuccess: (_, { draftId }) => queryClient.removeQueries({ queryKey: ["draft-attachments", draftId] }),
   });
 }
 
 export function useDeleteAttachment() {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({
       draftId,
@@ -181,6 +185,7 @@ export function useDeleteAttachment() {
       apiDelete<DeleteAttachmentResponse>(
         `/drafts/${draftId}/attachments/${attachmentId}`,
       ),
+    onSuccess: (_, { draftId }) => queryClient.removeQueries({ queryKey: ["draft-attachments", draftId] }),
   });
 }
 

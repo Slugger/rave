@@ -1,5 +1,7 @@
 "use client";
 
+import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import type { MessagesResponse } from "@/types/message";
 import { forgetDraft, rememberDraft } from "@/lib/recentDrafts";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -112,6 +114,7 @@ export function ComposeDialog() {
   const [showPgpPassphraseModal, setShowPgpPassphraseModal] = useState(false);
   const [pgpSending, setPgpSending] = useState(false);
   const saveDraftMutation = useSaveDraft();
+  const queryClient = useQueryClient();
   const uploadMutation = useUploadAttachment();
   const deleteMutation = useDeleteAttachment();
   const deleteDraftMutation = useDeleteDraft();
@@ -220,6 +223,23 @@ export function ComposeDialog() {
       // Reopening right after closing shows this, not the version the server
       // is still replacing.
       rememberDraft(currentDraftId, { to, cc, bcc, subject, body, isHtml });
+      // Show the new subject and text in the Drafts list at once; the server
+      // replaces the draft (under a new UID) a moment later and the list reloads.
+      const source = useComposeStore.getState().draftSource;
+      if (source) {
+        const preview = (isHtml ? stripHtml(body) : body).replace(/\s+/g, " ").trim().slice(0, 200);
+        queryClient.setQueryData<InfiniteData<MessagesResponse>>(["messages", source.folder], (old) =>
+          old
+            ? {
+                ...old,
+                pages: old.pages.map((page) => ({
+                  ...page,
+                  messages: page.messages.map((m) => (m.uid === source.uid ? { ...m, subject, snippet: preview } : m)),
+                })),
+              }
+            : old,
+        );
+      }
       saveDraftMutation.mutate(
         {
           uuid: currentDraftId,
@@ -256,6 +276,7 @@ export function ComposeDialog() {
       inReplyTo,
       references,
       saveDraftMutation,
+      queryClient,
     ]
   );
 
