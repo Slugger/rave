@@ -6,6 +6,8 @@ use base64::Engine;
 use dashmap::DashMap;
 use rand::RngCore;
 
+use crate::auth::session_persist::{PersistedSession, SessionPersist};
+
 pub type SessionId = String;
 pub type BrowserId = String;
 pub type AccountId = String;
@@ -73,7 +75,14 @@ pub struct SessionStore {
     account_to_session: Arc<DashMap<AccountId, SessionId>>,
     account_to_browser: Arc<DashMap<AccountId, BrowserId>>,
     timeout: Duration,
+    /// Encrypted on-disk copies of sessions (SESSION_PERSIST), see session_persist.rs.
+    persist: Option<Arc<SessionPersist>>,
+    /// When each persisted session's file was last touched (throttles disk writes).
+    persist_touched: Arc<DashMap<SessionId, Instant>>,
 }
+
+/// Persisted sessions record activity on disk at most this often.
+const PERSIST_TOUCH_INTERVAL: Duration = Duration::from_secs(300);
 
 impl SessionStore {
     pub fn new(timeout: Duration) -> Self {
@@ -83,7 +92,92 @@ impl SessionStore {
             account_to_session: Arc::new(DashMap::new()),
             account_to_browser: Arc::new(DashMap::new()),
             timeout,
+            persist: None,
+            persist_touched: Arc::new(DashMap::new()),
         }
+    }
+
+    /// Whether sessions are persisted (restore attempts are pointless otherwise).
+    pub fn persists(&self) -> bool {
+        self.persist.is_some()
+    }
+
+    /// Keep encrypted copies of sessions on disk so they survive a restart.
+    pub fn with_persistence(mut self, persist: SessionPersist) -> Self {
+        persist.prune(self.timeout);
+        self.persist = Some(Arc::new(persist));
+        self
+    }
+
+    fn persist_save(&self, token: &str, browser_id: &str, s: &AccountSession) {
+        if let Some(p) = &self.persist {
+            p.save(
+                token,
+                &PersistedSession {
+                    browser_id: browser_id.to_string(),
+                    account_id: s.account_id.clone(),
+                    email: s.email.clone(),
+                    password: s.password.clone(),
+                    user_hash: s.user_hash.clone(),
+                    imap_host: s.imap_host.clone(),
+                    imap_port: s.imap_port,
+                    imap_tls: s.imap_tls,
+                    smtp_host: s.smtp_host.clone(),
+                    smtp_port: s.smtp_port,
+                    smtp_tls: s.smtp_tls,
+                },
+            );
+            self.persist_touched.insert(token.to_string(), Instant::now());
+        }
+    }
+
+    fn persist_delete(&self, token: &str) {
+        if let Some(p) = &self.persist {
+            p.delete(token);
+            self.persist_touched.remove(token);
+        }
+    }
+
+    /// Bring back a persisted session after a restart, when its browser presents
+    /// the browser id and the session token (both from cookies). Returns true when
+    /// the account is (now) in memory.
+    pub fn restore(&self, browser_id: &str, account_id: &str, token: &str) -> bool {
+        if self.account_to_session.contains_key(account_id) {
+            return true;
+        }
+        let Some(p) = &self.persist else { return false };
+        let Some(saved) = p.load(token, self.timeout) else { return false };
+        if saved.browser_id != browser_id || saved.account_id != account_id {
+            return false;
+        }
+
+        let session = AccountSession {
+            account_id: saved.account_id.clone(),
+            email: saved.email,
+            password: saved.password,
+            user_hash: saved.user_hash,
+            imap_host: saved.imap_host,
+            imap_port: saved.imap_port,
+            imap_tls: saved.imap_tls,
+            smtp_host: saved.smtp_host,
+            smtp_port: saved.smtp_port,
+            smtp_tls: saved.smtp_tls,
+            last_accessed: Instant::now(),
+            timeout_override: None,
+            folder_key: derive_folder_key(token),
+        };
+        self.sessions.insert(token.to_string(), session);
+        self.account_to_session.insert(account_id.to_string(), token.to_string());
+        self.account_to_browser.insert(account_id.to_string(), browser_id.to_string());
+        let mut accounts = self.browsers.entry(browser_id.to_string()).or_default();
+        if !accounts.iter().any(|a| a == account_id) {
+            accounts.push(account_id.to_string());
+        }
+        drop(accounts);
+        p.touch(token);
+        self.persist_touched.insert(token.to_string(), Instant::now());
+        tracing::info!("Restored a persisted session");
+        true
     }
 
     pub fn generate_token() -> SessionId {
@@ -134,6 +228,7 @@ impl SessionStore {
             folder_key: derive_folder_key(&token),
         };
 
+        self.persist_save(&token, browser_id, &session);
         self.sessions.insert(token.clone(), session);
         self.account_to_session
             .insert(account_id.clone(), token.clone());
@@ -179,6 +274,11 @@ impl SessionStore {
             && let Some(mut session) = self.sessions.get_mut(&session_id)
         {
             session.password = new_password.to_string();
+            let snapshot = session.clone();
+            drop(session);
+            if let Some(browser_id) = self.account_to_browser.get(account_id).map(|b| b.value().clone()) {
+                self.persist_save(&session_id, &browser_id, &snapshot);
+            }
         }
 
         others.iter().filter(|id| self.remove_account(id)).count()
@@ -219,6 +319,7 @@ impl SessionStore {
                     .insert(removed_account_id, session_id);
                 std::panic::resume_unwind(payload);
             }
+            self.persist_delete(&session_id);
 
             // Use reverse index for O(1) browser lookup instead of iterating.
             if let Some((_, browser_id)) = self.account_to_browser.remove(account_id)
@@ -243,6 +344,7 @@ impl SessionStore {
                 self.account_to_browser.remove(&account_id);
                 if let Some((_, session_id)) = self.account_to_session.remove(&account_id) {
                     self.sessions.remove(&session_id);
+                    self.persist_delete(&session_id);
                 }
             }
         }
@@ -286,10 +388,24 @@ impl SessionStore {
             drop(entry);
             self.sessions.remove(token);
             self.evict_account(&account_id);
+            self.persist_delete(token);
             return None;
         }
         entry.last_accessed = now;
-        Some(entry.clone())
+        let session = entry.clone();
+        drop(entry);
+
+        if let Some(p) = &self.persist {
+            let due = self
+                .persist_touched
+                .get(token)
+                .is_none_or(|t| now.duration_since(*t) > PERSIST_TOUCH_INTERVAL);
+            if due {
+                p.touch(token);
+                self.persist_touched.insert(token.to_string(), now);
+            }
+        }
+        Some(session)
     }
 
     #[allow(dead_code)]
@@ -318,17 +434,22 @@ impl SessionStore {
 
         // Collect expired account IDs while retaining live sessions.
         let mut expired_accounts = Vec::new();
-        self.sessions.retain(|_, state| {
+        let mut expired_tokens = Vec::new();
+        self.sessions.retain(|token, state| {
             let effective_timeout = state.timeout_override.unwrap_or(self.timeout);
             let alive = now.duration_since(state.last_accessed) <= effective_timeout;
             if !alive {
                 expired_accounts.push(state.account_id.clone());
+                expired_tokens.push(token.clone());
             }
             alive
         });
 
         for account_id in &expired_accounts {
             self.evict_account(account_id);
+        }
+        for token in &expired_tokens {
+            self.persist_delete(token);
         }
     }
 
@@ -975,5 +1096,47 @@ mod tests {
         assert!(store.get(&phone_token).is_none());
         assert!(store.get_account_session(&phone, &phone_account, &phone_token).is_none());
         assert_eq!(store.get(&other_token).unwrap().password, "theirs");
+    }
+}
+
+#[cfg(test)]
+mod persist_tests {
+    use std::time::Duration;
+
+    use super::{ServerEndpoint, SessionStore};
+    use crate::auth::session_persist::SessionPersist;
+
+    fn endpoint(host: &str) -> ServerEndpoint {
+        ServerEndpoint { host: host.to_string(), port: 993, tls: true }
+    }
+
+    #[test]
+    fn sessions_survive_a_restart_only_for_their_own_browser() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(Duration::from_secs(3600))
+            .with_persistence(SessionPersist::new(dir.path()).unwrap());
+        let browser = store.create_browser();
+        let (token, account) = store.add_account_to_browser(
+            &browser, "u@example.com".into(), "pw".into(), "hash".into(), endpoint("imap"), endpoint("smtp"),
+        );
+
+        // "Restart": a fresh store on the same directory.
+        let restarted = SessionStore::new(Duration::from_secs(3600))
+            .with_persistence(SessionPersist::new(dir.path()).unwrap());
+        assert!(restarted.get_account_session(&browser, &account, &token).is_none());
+        assert!(!restarted.restore("other-browser", &account, &token));
+        assert!(!restarted.restore(&browser, &account, "wrong-token"));
+        assert!(restarted.restore(&browser, &account, &token));
+
+        let s = restarted.get_account_session(&browser, &account, &token).unwrap();
+        assert_eq!(s.password, "pw");
+        assert_eq!(restarted.get_browser_accounts(&browser).len(), 1);
+        assert!(restarted.check_consistency().is_empty());
+
+        // Signing out removes the file: a later restart cannot bring it back.
+        assert!(restarted.remove_account(&account));
+        let again = SessionStore::new(Duration::from_secs(3600))
+            .with_persistence(SessionPersist::new(dir.path()).unwrap());
+        assert!(!again.restore(&browser, &account, &token));
     }
 }

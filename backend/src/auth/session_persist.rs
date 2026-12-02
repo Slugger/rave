@@ -1,0 +1,195 @@
+//! Optional on-disk persistence for sessions, so users stay signed in across a
+//! server restart or redeploy (SESSION_PERSIST=true).
+//!
+//! A session holds the mailbox password (it is needed for every IMAP command), so it
+//! must never sit on disk readable. Each session is stored as one file:
+//!   - named after SHA-256 of the session token, so the token itself is not on disk;
+//!   - AES-256-GCM encrypted with a key derived from the token.
+//!
+//! The token only exists in the user's HttpOnly cookie. A copy of the data directory
+//! alone therefore reveals nothing; a session is restored only when its browser
+//! presents the cookie again. The file mtime is the last-access time and is checked
+//! against the session timeout on restore.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::{Aes256Gcm, Key, Nonce};
+use rand::RngCore;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+#[derive(Serialize, Deserialize)]
+pub struct PersistedSession {
+    pub browser_id: String,
+    pub account_id: String,
+    pub email: String,
+    pub password: String,
+    pub user_hash: String,
+    pub imap_host: String,
+    pub imap_port: u16,
+    pub imap_tls: bool,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub smtp_tls: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionPersist {
+    dir: PathBuf,
+}
+
+impl SessionPersist {
+    pub fn new(dir: impl Into<PathBuf>) -> Result<Self, String> {
+        let dir = dir.into();
+        std::fs::create_dir_all(&dir).map_err(|e| format!("session dir {}: {e}", dir.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+        Ok(Self { dir })
+    }
+
+    fn path(&self, token: &str) -> PathBuf {
+        let mut h = Sha256::new();
+        h.update(b"rav-session-file\n");
+        h.update(token.as_bytes());
+        let name: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        self.dir.join(name)
+    }
+
+    fn cipher(token: &str) -> Aes256Gcm {
+        use hmac::{KeyInit as _, Mac, SimpleHmac};
+        let mut mac = SimpleHmac::<Sha256>::new_from_slice(token.as_bytes()).expect("HMAC accepts any key length");
+        mac.update(b"session-store");
+        let key_bytes = mac.finalize().into_bytes();
+        Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key_bytes))
+    }
+
+    pub fn save(&self, token: &str, session: &PersistedSession) {
+        let Ok(plain) = serde_json::to_vec(session) else { return };
+        let mut nonce = [0u8; 12];
+        rand::rng().fill_bytes(&mut nonce);
+        let Ok(sealed) = Self::cipher(token).encrypt(Nonce::from_slice(&nonce), plain.as_slice()) else { return };
+        let mut out = nonce.to_vec();
+        out.extend_from_slice(&sealed);
+
+        let path = self.path(token);
+        let tmp = path.with_extension("tmp");
+        if write_private(&tmp, &out).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+
+    /// Decrypt the session for `token`, unless it was idle longer than `timeout`
+    /// (then the file is removed).
+    pub fn load(&self, token: &str, timeout: Duration) -> Option<PersistedSession> {
+        let path = self.path(token);
+        let idle = std::fs::metadata(&path).ok()?.modified().ok()?.elapsed().unwrap_or_default();
+        if idle > timeout {
+            let _ = std::fs::remove_file(&path);
+            return None;
+        }
+        let data = std::fs::read(&path).ok()?;
+        if data.len() < 12 {
+            return None;
+        }
+        let (nonce, sealed) = data.split_at(12);
+        let plain = Self::cipher(token).decrypt(Nonce::from_slice(nonce), sealed).ok()?;
+        serde_json::from_slice(&plain).ok()
+    }
+
+    /// Record activity (the file mtime is the last-access time).
+    pub fn touch(&self, token: &str) {
+        if let Ok(f) = std::fs::OpenOptions::new().append(true).open(self.path(token)) {
+            let _ = f.set_modified(std::time::SystemTime::now());
+        }
+    }
+
+    pub fn delete(&self, token: &str) {
+        let _ = std::fs::remove_file(self.path(token));
+    }
+
+    /// Remove files of sessions idle longer than `timeout` (never restored).
+    pub fn prune(&self, timeout: Duration) {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
+        for e in entries.flatten() {
+            let old = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|m| m.elapsed().ok())
+                .is_some_and(|idle| idle > timeout);
+            if old {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)?.write_all(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> PersistedSession {
+        PersistedSession {
+            browser_id: "b".into(),
+            account_id: "a".into(),
+            email: "u@example.com".into(),
+            password: "secret".into(),
+            user_hash: "h".into(),
+            imap_host: "imap".into(),
+            imap_port: 993,
+            imap_tls: true,
+            smtp_host: "smtp".into(),
+            smtp_port: 587,
+            smtp_tls: true,
+        }
+    }
+
+    #[test]
+    fn round_trips_only_with_the_token_and_keeps_secrets_off_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = SessionPersist::new(dir.path()).unwrap();
+        p.save("token-1", &sample());
+
+        let loaded = p.load("token-1", Duration::from_secs(60)).unwrap();
+        assert_eq!(loaded.password, "secret");
+        assert!(p.load("token-2", Duration::from_secs(60)).is_none());
+
+        for e in std::fs::read_dir(dir.path()).unwrap().flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            assert!(!name.contains("token-1"));
+            let bytes = std::fs::read(e.path()).unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains("secret"));
+            assert!(!String::from_utf8_lossy(&bytes).contains("u@example.com"));
+        }
+
+        p.delete("token-1");
+        assert!(p.load("token-1", Duration::from_secs(60)).is_none());
+    }
+
+    #[test]
+    fn expired_sessions_are_not_restored() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = SessionPersist::new(dir.path()).unwrap();
+        p.save("t", &sample());
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(p.load("t", Duration::from_millis(1)).is_none());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+}

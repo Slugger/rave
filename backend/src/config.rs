@@ -99,6 +99,11 @@ pub struct AppConfig {
     #[serde(default)]
     pub image_proxy_enabled: bool,
 
+    /// Keep sessions across restarts: each session is stored encrypted with a key
+    /// derived from its token (only in the user's cookie), under data_dir/sessions.
+    #[serde(default)]
+    pub session_persist: bool,
+
     /// Prefetch images only for messages newer than this many days.
     #[serde(default = "default_image_prefetch_days")]
     pub image_prefetch_days: u32,

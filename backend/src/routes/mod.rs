@@ -537,7 +537,9 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/img/{user}/{exp}/{sig}/{u}", get(image_proxy::serve))
         .nest("/auth", auth_router)
         .merge(ws_route)
-        .merge(protected_data);
+        .merge(protected_data)
+        // Outermost: bring back persisted sessions before any route looks them up.
+        .layer(middleware::from_fn(crate::auth::middleware::restore_sessions));
 
     #[cfg(feature = "stickers")]
     let api_router = api_router.merge(sticker_routes);

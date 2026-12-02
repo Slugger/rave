@@ -132,6 +132,7 @@ mod tests {
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
+            session_persist: false,
             image_prefetch_days: 14,
             pgp_enabled: true,
             webauthn_rp_id: None,

@@ -58,6 +58,38 @@ fn extract_cookie_value(req: &Request, cookie_name: &str) -> Option<String> {
     None
 }
 
+/// All `rav_session_<account_id>=<token>` cookies as `(account_id, token)`.
+fn extract_all_session_cookies(req: &Request) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for value in req.headers().get_all("cookie") {
+        let Ok(header_str) = value.to_str() else { continue };
+        for segment in header_str.split(';') {
+            if let Some(rest) = segment.trim().strip_prefix("rav_session_")
+                && let Some((account_id, token)) = rest.split_once('=')
+                && !account_id.is_empty()
+                && !token.trim().is_empty()
+            {
+                out.push((account_id.to_string(), token.trim().to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// Restore persisted sessions (SESSION_PERSIST) after a restart from the browser's
+/// cookies, before any route looks the session up. No-op when nothing is missing.
+pub async fn restore_sessions(req: Request, next: Next) -> Response {
+    if let Some(store) = req.extensions().get::<Arc<SessionStore>>().cloned()
+        && store.persists()
+        && let Some(browser_id) = extract_cookie_value(&req, BROWSER_COOKIE)
+    {
+        for (account_id, token) in extract_all_session_cookies(&req) {
+            store.restore(&browser_id, &account_id, &token);
+        }
+    }
+    next.run(req).await
+}
+
 fn extract_session_cookie(req: &Request, account_id: &str) -> Option<String> {
     let cookie_name = format!("rav_session_{}", account_id);
     extract_cookie_value(req, &cookie_name)

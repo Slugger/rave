@@ -56,10 +56,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    // Create the in-memory session store with the configured timeout.
-    let store = Arc::new(SessionStore::new(Duration::from_secs(
-        config.session_timeout_hours * 3600,
-    )));
+    // Create the in-memory session store with the configured timeout, optionally
+    // backed by encrypted files so sessions survive a restart.
+    let mut session_store = SessionStore::new(Duration::from_secs(config.session_timeout_hours * 3600));
+    if config.session_persist {
+        let dir = std::path::Path::new(&config.data_dir).join("sessions");
+        session_store = session_store.with_persistence(crate::auth::session_persist::SessionPersist::new(dir)?);
+        tracing::info!("Session persistence enabled");
+    }
+    let store = Arc::new(session_store);
 
     // Spawn a background task that periodically purges expired sessions.
     {
