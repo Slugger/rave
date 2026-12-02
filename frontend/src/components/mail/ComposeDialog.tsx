@@ -282,6 +282,30 @@ export function ComposeDialog() {
   // shows the undo toast. The server owns the actual send timing - undo
   // deletes the queued entry - so a closed tab or crashed browser can no
   // longer silently drop a send the way the old client setTimeout did.
+  /**
+   * Images placed in the text that are no longer in it: delete them from the
+   * draft, or they would be sent as attachments. Done on save-and-close and
+   * before sending (not while typing, so Undo can still bring an image back).
+   */
+  const pruneRemovedInlineImages = useCallback(async () => {
+    const state = useComposeStore.getState();
+    const id = state.draftId;
+    if (!id) return;
+    const html = state.body;
+    const orphans = state.attachments.filter((a) => a.inline && !html.includes(`/attachments/${a.id}/content`));
+    await Promise.all(
+      orphans.map(
+        (a) =>
+          new Promise<void>((resolve) =>
+            deleteMutation.mutate(
+              { draftId: id, attachmentId: a.id },
+              { onSuccess: () => { useComposeStore.getState().removeAttachment(a.id); resolve(); }, onError: () => resolve() },
+            ),
+          ),
+      ),
+    );
+  }, [deleteMutation]);
+
   // Compose fields aren't cleared until the undo window passes, so
   // clicking Undo reopens the dialog with the original content intact.
   const doSend = useCallback((pgpParams?: PgpSendRequest | null) => {
@@ -299,7 +323,8 @@ export function ComposeDialog() {
       plainText = body + (quotedText ? "\n" + quotedText : "");
       sendHtml = null;
     }
-    enqueueMutation.mutate(
+    // Removed inline images must not go along as attachments.
+    void pruneRemovedInlineImages().then(() => enqueueMutation.mutate(
       {
         to,
         cc,
@@ -347,8 +372,9 @@ export function ComposeDialog() {
           toast.error(`Failed to queue send: ${error.message}`);
         },
       }
-    );
+    ));
   }, [
+    pruneRemovedInlineImages,
     to,
     cc,
     bcc,
@@ -497,8 +523,9 @@ export function ComposeDialog() {
     if (hasContent() && computeHash() !== lastSavedHashRef.current) {
       saveDraft(true);
     }
+    void pruneRemovedInlineImages();
     closeCompose();
-  }, [hasContent, saveDraft, closeCompose, computeHash]);
+  }, [hasContent, saveDraft, closeCompose, computeHash, pruneRemovedInlineImages]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -577,6 +604,7 @@ export function ComposeDialog() {
                     filename: att.filename,
                     contentType: att.content_type,
                     size: att.size,
+                    inline: true,
                   },
                 ]);
                 // Return a preview URL that the browser can render.
@@ -1007,9 +1035,10 @@ export function ComposeDialog() {
             )}
 
             {/* Attachments */}
-            {attachments.length > 0 && (
+            {/* Images placed in the text are shown there, not as attachments. */}
+            {attachments.some((a) => !a.inline) && (
               <div className="flex max-h-24 flex-wrap gap-2 overflow-y-auto border-b border-border px-4 py-2">
-                {attachments.map((att) => (
+                {attachments.filter((a) => !a.inline).map((att) => (
                   <div
                     key={att.id}
                     className="flex items-center gap-1.5 rounded-md border border-border bg-accent/50 px-2 py-1 text-xs"

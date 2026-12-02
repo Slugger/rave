@@ -47,6 +47,8 @@ export interface ComposeAttachment {
   filename: string;
   contentType: string;
   size: number;
+  /** An image placed in the message text (not listed as an attachment). */
+  inline?: boolean;
 }
 
 interface ComposeState {

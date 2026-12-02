@@ -233,6 +233,8 @@ export function MessageList() {
         filename: a.filename,
         contentType: a.content_type,
         size: a.size,
+        // Shown in the draft's text: an inline image, not a listed attachment.
+        inline: (local?.body ?? detail.html ?? "").includes(`/attachments/${a.id}/content`),
       })),
       isHtml: local?.isHtml ?? !!detail.html,
       quotedHtml: orig && hasOrigHtml
