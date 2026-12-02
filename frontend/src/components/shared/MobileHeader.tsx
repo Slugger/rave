@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { ChevronLeft, Menu, Reply, MoreHorizontal, Trash2, Archive, Forward, Type, FileCode } from "lucide-react";
+import { ChevronLeft, Menu, Reply, MoreHorizontal, Trash2, Archive, Forward, Type, FileCode, Search } from "lucide-react";
+import { SearchBar } from "@/components/mail/SearchBar";
 import { useUiStore } from "@/stores/useUiStore";
 import { useMobileNav } from "@/hooks/useMobileNav";
-import { useMessage, useDeleteMessage, useMoveMessage } from "@/hooks/useMessages";
+import { useMessage, useMessages as useFolderMessages, useDeleteMessage, useMoveMessage } from "@/hooks/useMessages";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { formatFolderName } from "@/components/mail/FolderTree";
 import {
@@ -24,23 +25,49 @@ type MobileHeaderProps = {
   panel: "list" | "reading";
 };
 
+/** Folder title with message count and a search button that opens the search field in its place. */
 function ListHeader() {
   const { goBack } = useMobileNav();
   const activeFolder = useUiStore((s) => s.activeFolder);
+  const searchOpen = useUiStore((s) => s.mobileSearchOpen || s.searchActive);
+  const setSearchOpen = useUiStore((s) => s.setMobileSearchOpen);
+  const clearSearch = useUiStore((s) => s.clearSearch);
+  const { data } = useFolderMessages(activeFolder);
+  const total = data?.pages[0]?.total_count;
+
+  const buttonClass =
+    "flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground";
+
+  if (searchOpen) {
+    return (
+      <div className="md:hidden flex shrink-0 items-center gap-1 border-b border-border bg-background px-2 py-1.5">
+        <button
+          type="button"
+          aria-label="Close search"
+          onClick={() => { clearSearch(); setSearchOpen(false); }}
+          className={buttonClass}
+        >
+          <ChevronLeft className="size-5" />
+        </button>
+        <SearchBar embedded autoFocus />
+      </div>
+    );
+  }
 
   return (
     <div className="md:hidden flex shrink-0 items-center gap-2 border-b border-border bg-background px-2 py-2">
-      <button
-        type="button"
-        aria-label="Open folders"
-        onClick={goBack}
-        className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground"
-      >
+      <button type="button" aria-label="Open folders" onClick={goBack} className={buttonClass}>
         <Menu className="size-5" />
       </button>
-      <span className="flex-1 truncate text-sm font-semibold">
+      <span className="min-w-0 flex-1 truncate text-sm font-semibold">
         {formatFolderName(activeFolder)}
+        {total !== undefined && (
+          <span className="ml-2 text-xs font-normal text-muted-foreground">{total}</span>
+        )}
       </span>
+      <button type="button" aria-label="Search" onClick={() => setSearchOpen(true)} className={buttonClass}>
+        <Search className="size-5" />
+      </button>
     </div>
   );
 }

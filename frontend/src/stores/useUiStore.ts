@@ -77,6 +77,8 @@ export interface UiState {
   effectiveAnimationMode: AnimationMode;
   searchSortOrder: "date_desc" | "date_asc";
   searchResultCount: number | null;
+  /** Phones: the search field is open in place of the folder title. */
+  mobileSearchOpen: boolean;
   mobilePanelView: "sidebar" | "list" | "reading";
   /** Whether to render the message body as plain text instead of HTML. Persists across messages. */
   readingBodyMode: "html" | "plain";
@@ -95,6 +97,7 @@ export interface UiState {
   setTheme: (theme: ThemeMode) => void;
   setSearchQuery: (query: string) => void;
   setSearchActive: (active: boolean) => void;
+  setMobileSearchOpen: (open: boolean) => void;
   clearSearch: () => void;
   setViewMode: (mode: "mail" | "contacts" | "settings" | "calendar") => void;
   setSettingsTab: (tab: string) => void;
@@ -142,6 +145,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   effectiveAnimationMode: DEFAULT_EFFECTIVE_ANIMATION_MODE,
   searchSortOrder: "date_desc",
   searchResultCount: null,
+  mobileSearchOpen: false,
   mobilePanelView: "list",
   readingBodyMode: "html",
   readingShowHeaders: false,
@@ -165,6 +169,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   setTheme: (theme) => set({ theme }),
   setSearchQuery: (query) => set({ searchQuery: query }),
   setSearchActive: (active) => set({ searchActive: active }),
+  setMobileSearchOpen: (open) => set({ mobileSearchOpen: open }),
   clearSearch: () => set({ searchQuery: "", searchActive: false, searchResultCount: null }),
   setViewMode: (mode) => set({ viewMode: mode }),
   setSettingsTab: (tab) => set({ settingsTab: tab }),

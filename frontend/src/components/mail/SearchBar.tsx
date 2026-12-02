@@ -27,7 +27,11 @@ const SEARCH_TIPS = [
   { operator: "-operator:", example: "-from:newsletter@", desc: "Exclude — negate any operator with -" },
 ];
 
-export function SearchBar() {
+/**
+ * `embedded`: inside the phone header (no own border or padding).
+ * `autoFocus`: focus the field when shown (the phone search button opens it).
+ */
+export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: boolean; autoFocus?: boolean } = {}) {
   const searchQuery = useUiStore((s) => s.searchQuery);
   const searchActive = useUiStore((s) => s.searchActive);
   const setSearchQuery = useUiStore((s) => s.setSearchQuery);
@@ -212,9 +216,13 @@ export function SearchBar() {
     }
   }, [searchActive, searchQuery]);
 
+  useEffect(() => {
+    if (autoFocus) inputRef.current?.focus();
+  }, [autoFocus]);
+
   return (
-    <div className="flex shrink-0 flex-col border-b border-border">
-      <div className="flex items-center gap-2 px-3 py-1.5">
+    <div className={embedded ? "flex min-w-0 flex-1 flex-col" : "flex shrink-0 flex-col border-b border-border"}>
+      <div className={embedded ? "flex items-center gap-2" : "flex items-center gap-2 px-3 py-1.5"}>
         <div className="relative flex flex-1 items-center">
           <Search className="pointer-events-none absolute left-2 size-4 text-muted-foreground" />
           <input

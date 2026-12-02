@@ -385,8 +385,8 @@ export function MessageList() {
 
   return (
     <div className="flex h-full flex-col">
-      {/* Header bar */}
-      <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2">
+      {/* Header bar (phones show the folder name and count in the top bar instead) */}
+      <div className="hidden shrink-0 items-center justify-between border-b border-border px-4 py-2 md:flex">
         <div className="flex items-center gap-2">
           {/* Select all checkbox */}
           {!isLoading && !isError && (
