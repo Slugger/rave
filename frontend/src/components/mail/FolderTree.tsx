@@ -614,6 +614,30 @@ function MailboxSpace({
 }
 
 // ---------------------------------------------------------------------------
+// Collapsed folders, remembered per browser
+// ---------------------------------------------------------------------------
+
+const COLLAPSED_FOLDERS_KEY = "rav-collapsed-folders";
+
+function loadCollapsedFolders(): Set<string> {
+  try {
+    const raw = typeof window !== "undefined" ? window.localStorage.getItem(COLLAPSED_FOLDERS_KEY) : null;
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveCollapsedFolders(names: Set<string>): void {
+  try {
+    window.localStorage.setItem(COLLAPSED_FOLDERS_KEY, JSON.stringify([...names]));
+  } catch {
+    // Private mode or storage disabled: the tree just starts expanded next time.
+  }
+}
+
+// ---------------------------------------------------------------------------
 // FolderTree (root component)
 // ---------------------------------------------------------------------------
 
@@ -624,7 +648,8 @@ export function FolderTree() {
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   // Set of folder names that are currently collapsed.  Empty = all expanded.
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  // Kept in localStorage so the tree looks the same after a reload.
+  const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsedFolders);
 
   const toggleCollapsed = useCallback((name: string) => {
     setCollapsed((prev) => {
@@ -634,6 +659,7 @@ export function FolderTree() {
       } else {
         next.add(name);
       }
+      saveCollapsedFolders(next);
       return next;
     });
   }, []);
