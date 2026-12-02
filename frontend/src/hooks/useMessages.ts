@@ -14,6 +14,7 @@ import { apiGet, apiPatch, apiPost, apiDelete } from "@/lib/api";
 import { useWsStatus } from "@/lib/ws-context";
 import { useUiStore } from "@/stores/useUiStore";
 import { resolveFolderId } from "@/lib/folders";
+import { useFolders } from "@/hooks/useFolders";
 import type { MessagesResponse, MessageDetail, MessageHeader } from "@/types/message";
 import type { BulkMessageOpResponse } from "@/types/generated/BulkMessageOpResponse";
 
@@ -22,6 +23,9 @@ const PER_PAGE = 50;
 export function useMessages(folder: string) {
   const queryClient = useQueryClient();
   const { status } = useWsStatus();
+  // Folder ids come from the folder list; asking before it has loaded (right
+  // after a reload) would fail and flash an error.
+  const foldersLoaded = !!useFolders().data;
   return useInfiniteQuery({
     queryKey: ["messages", folder],
     queryFn: ({ pageParam = 0 }) =>
@@ -33,7 +37,7 @@ export function useMessages(folder: string) {
       const fetched = (lastPage.page + 1) * lastPage.per_page;
       return fetched < lastPage.total_count ? lastPage.page + 1 : undefined;
     },
-    enabled: !!folder,
+    enabled: !!folder && foldersLoaded,
     refetchInterval: status === "connected" ? false : 60_000,
     placeholderData: keepPreviousData,
   });
@@ -61,13 +65,14 @@ export function useRefreshFolder(): (folder: string) => Promise<void> {
 
 export function useMessage(folder: string, uid: number) {
   const queryClient = useQueryClient();
+  const foldersLoaded = !!useFolders().data;
   return useQuery({
     queryKey: ["message", folder, uid],
     queryFn: () =>
       apiGet<MessageDetail>(
         `/messages/${encodeURIComponent(resolveFolderId(queryClient, folder))}/${uid}`,
       ),
-    enabled: !!folder && uid > 0,
+    enabled: !!folder && uid > 0 && foldersLoaded,
     retry: (failureCount, error) => {
       // Don't retry "not found" — the message was deleted from IMAP.
       if (error instanceof Error && error.message.includes("not found")) return false;
