@@ -29,24 +29,68 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 
 **Added in this fork:**
 
+*Server side*
+
 - **Server-side Sieve as the source of truth** (`SIEVE_SCRIPT`): the filter editor reads and writes
   the Sieve script on the server over ManageSieve, so rules made in Roundcube, Thunderbird or by hand
   show up in Rav and survive. Unchanged rules keep their exact text (an untouched script round-trips
   byte for byte, CRLF included); Roundcube's `# rule:[name]` and `if false #` conventions are used;
   anything the editor cannot show is kept and edited as Sieve text. New "domain contains/is"
   conditions (`address :domain`). ManageSieve now uses STARTTLS.
+- **"Always junk from this sender"**: after *Mark as Junk* the confirmation offers to block the
+  sender. Blocked senders go into a "Spam senders" Sieve rule that is kept first in the script;
+  *Not Junk* takes the sender out again.
 - **Privacy image proxy** (`IMAGE_PROXY_ENABLED`): remote images load through the server, so senders
   never see the reader's IP, browser or cookies; tracking pixels are removed; images of new mail are
   prefetched on sync (like Apple Mail Privacy Protection), so opening a message reveals nothing.
+  Remote stylesheets and web fonts (e.g. Google Fonts) are dropped, as Gmail does.
+- **Web Push** (`PUSH_SUBJECT`): notifications for new mail also while Rav is closed, on the desktop
+  and on phones. VAPID keys are generated on first start; payloads are encrypted for the browser
+  (RFC 8291), so the push service only carries ciphertext. Pushes cover INBOX (after filtering) and
+  the other folders picked under Settings → Notifications; a click opens the message.
+- **Message list previews**: the first line of each message, taken when bodies are cached (quoted
+  text and signatures left out), and filled in for already cached mail. HTML-only mail is now
+  full-text indexed as well.
 - **Sessions survive restarts** (`SESSION_PERSIST`): stored encrypted with a key derived from the
   session cookie, which never touches the disk.
+- **Pages are served `no-cache`** and hashed assets as immutable, and an open app notices a new
+  deploy: it reloads in the background (not while a message is being written) or offers *Reload*.
+
+*In the app*
+
+- **Installable app**: web app manifest, icons and a service worker, so Chrome and Android install
+  Rav as an app with its own window. The unread count is shown in the tab title, on the favicon and,
+  where the platform supports it, on the app icon; the window title names the open folder and the
+  owner (the default identity's name).
+- **Phone layout**: rows with letter avatars and three lines (sender, subject, preview); pull down to
+  check the folder on the server; the folder tree as a drawer over the list; search behind a button
+  in the top bar; a one-line reading header; 44 px touch targets; a tapped message is marked read at
+  once. The bottom tab bar only appears when it has more than one tab.
+- **Faster triage**: *Trash* and *Archive* move the message at once and *Undo* moves it back; read
+  state and flags change in the list immediately. On the desktop, opening a folder shows its newest
+  message without marking it read.
 - **The view is in the URL**: a reload keeps the open folder, message, search or settings tab, and the
   browser's Back/Forward move between views.
-- **Fixes**: full-text indexing no longer stalls behind trash/spam and runs on a time budget
-  (hours instead of days for a large archive); vCard import of grouped properties (`ITEM1.EMAIL`, as
-  written by Thunderbird and Apple Contacts); non-ASCII folder names (IMAP modified UTF-7) shown
-  decoded; Message-ID in the sender's domain; dark native controls and thin scrollbars; collapsed
-  folders are remembered.
+- **Settings → Account** holds the account list, *Add account*, *Sign out* and the keyboard shortcuts;
+  the account switcher only appears with more than one account, and the side rail is reduced to the
+  views, theme and Settings.
+
+*Fixes*
+
+- Indexing fetched bodies with `BODY[]` and so marked every indexed message read on the server; it
+  uses `BODY.PEEK[]` now.
+- The deep indexer cached raw attachment data (gigabytes on a large archive) and left `cid:` images
+  unresolved, so inline images and the attachment list were missing; it now caches what opening a
+  message does, and such cache rows are refetched.
+- Images shown in the body are not listed again as attachments, and embedded images no longer count
+  towards the length at which a message is clipped.
+- Full-text indexing no longer stalls behind trash/spam and runs on a time budget (hours instead of
+  days for a large archive).
+- New mail in folders other than the open one shows up in its list; a reload no longer flashes
+  "No messages" or a load error.
+- vCard import of grouped properties (`ITEM1.EMAIL`, as written by Thunderbird and Apple Contacts);
+  non-ASCII folder names (IMAP modified UTF-7) shown decoded; Message-ID in the sender's domain;
+  dark native controls and thin scrollbars; collapsed folders are remembered.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -54,6 +98,7 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 | `IMAGE_PROXY_ENABLED` | `false` | Load remote images through the privacy proxy and drop tracking pixels. |
 | `IMAGE_PREFETCH_DAYS` | `14` | Prefetch images of messages newer than this when they are synced. |
 | `SESSION_PERSIST` | `false` | Keep sessions across restarts (encrypted under `DATA_DIR/sessions`). |
+| `PUSH_SUBJECT` | project URL | Contact sent to push services with each push (a `mailto:` or `https:` URL). |
 
 There is no published image for this fork yet; build it with `docker build -t rav .`.
 
