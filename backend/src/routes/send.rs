@@ -40,6 +40,8 @@ pub(crate) struct SendJob {
     pub draft_id: Option<String>,
     pub from_identity_id: Option<i64>,
     pub pgp: Option<PgpSendParams>,
+    /// iCalendar part (see `SendableMessage::calendar`).
+    pub calendar: Option<String>,
 }
 
 /// Convert a client-supplied `PgpSendRequest` into the internal `PgpSendParams`,
@@ -134,6 +136,7 @@ pub(crate) async fn perform_send(
         attachments,
         auto_submitted: false,
         pgp: job.pgp,
+        calendar: job.calendar,
     };
 
     // Send via SMTP.
@@ -293,6 +296,7 @@ pub async fn send_message_handler(
         draft_id,
         from_identity_id: req.from_identity_id,
         pgp,
+        calendar: None,
     };
 
     let message_id = perform_send(&config, &transport, &smtp_client, &imap_client, &db_pool_manager, &creds, job).await?;
@@ -529,6 +533,11 @@ fn build_rfc822_bytes(message: &SendableMessage, message_id: &str) -> Result<Vec
                 .content_type(ContentType::TEXT_PLAIN)
                 .body(message.text_body.clone()),
         )
+    };
+
+    let body_part = match &message.calendar {
+        Some(ics) => body_part.singlepart(crate::smtp::client::calendar_part(ics)),
+        None => body_part,
     };
 
     let email = if file_atts.is_empty() {

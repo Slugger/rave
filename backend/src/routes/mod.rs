@@ -343,6 +343,10 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/messages/{folder}/{uid}/report-ham", post(spam::report_ham_handler))
         .route("/messages/{folder}/{uid}", get(messages::get_message))
         .route(
+            "/messages/{folder}/{uid}/invite",
+            get(messages::invite::get_invite).post(messages::invite::reply_invite),
+        )
+        .route(
             "/messages/{folder}/{uid}/flags",
             patch(messages::update_flags),
         )

@@ -83,6 +83,9 @@ pub struct SendableMessage {
     pub auto_submitted: bool,
     /// If set, wrap outbound message in PGP/MIME.
     pub pgp: Option<PgpSendParams>,
+    /// iCalendar object sent as a `text/calendar` part (iMIP), e.g. a
+    /// `METHOD:REPLY` answering a meeting invitation.
+    pub calendar: Option<String>,
 }
 
 /// A single file attachment to include in an outgoing message.

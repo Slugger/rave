@@ -265,6 +265,7 @@ async fn process_entry(entry: &OutboxEntry, creds: &SendCredentials, deps: &Outb
         draft_id: entry.draft_id.clone(),
         from_identity_id: entry.from_identity_id,
         pgp,
+        calendar: None,
     };
 
     match send::perform_send(config, transport, smtp_client, imap_client, db_pool_manager, creds, job).await {

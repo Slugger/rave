@@ -110,6 +110,7 @@ mod tests {
             attachments: vec![],
             auto_submitted: false,
             pgp: None,
+            calendar: None,
         }
     }
 
@@ -143,6 +144,7 @@ mod tests {
             }],
             auto_submitted: false,
             pgp: None,
+            calendar: None,
         };
 
         let result = mock.send_message(&test_creds(), &msg).await;

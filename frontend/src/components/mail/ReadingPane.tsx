@@ -1,5 +1,6 @@
 "use client";
 
+import { InviteCard } from "./InviteCard";
 import { cn } from "@/lib/utils";
 import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import { AnimatePresence } from "framer-motion";
@@ -629,6 +630,11 @@ export function ReadingPane() {
           <ThreadView thread={visibleThread} currentUid={data.uid} currentFolder={data.folder_name} />
         ) : null;
       })()}
+
+      {/* Meeting invitation: answer it here */}
+      {data.attachments.some(
+        (a) => /^(text\/calendar|application\/ics)/i.test(a.content_type) || /\.ics$/i.test(a.filename ?? ""),
+      ) && <InviteCard folder={data.folder_name} uid={data.uid} />}
 
       {/* Remote resources banner */}
       {showRemoteBanner && (

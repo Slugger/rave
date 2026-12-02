@@ -36,6 +36,19 @@ pub trait SmtpClient: Send + Sync {
 
 /// Domain for a generated Message-ID: the sender's domain, or the SMTP host when the
 /// sender has none (should not happen for a parsed mailbox, but never emit `<...@>`).
+/// The `text/calendar` part for an iCalendar object, with `method=` from its METHOD.
+pub(crate) fn calendar_part(ics: &str) -> lettre::message::SinglePart {
+    let method = ics
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("METHOD:"))
+        .unwrap_or("PUBLISH")
+        .trim()
+        .to_string();
+    let ct = lettre::message::header::ContentType::parse(&format!("text/calendar; charset=UTF-8; method={method}"))
+        .unwrap_or(lettre::message::header::ContentType::TEXT_PLAIN);
+    lettre::message::SinglePart::builder().content_type(ct).body(ics.to_string())
+}
+
 fn message_id_domain<'a>(from_domain: &'a str, smtp_host: &'a str) -> &'a str {
     if from_domain.is_empty() { smtp_host } else { from_domain }
 }
@@ -313,6 +326,13 @@ impl SmtpClient for RealSmtpClient {
                     .content_type(ContentType::TEXT_PLAIN)
                     .body(message.text_body.clone()),
             )
+        };
+
+        // A calendar object (iMIP) is one more alternative of the body, with its
+        // METHOD repeated in the content type, as calendar programs expect.
+        let body_part = match &message.calendar {
+            Some(ics) => body_part.singlepart(calendar_part(ics)),
+            None => body_part,
         };
 
         // Build the final email — wrap in mixed multipart if there are file attachments.

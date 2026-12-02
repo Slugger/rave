@@ -428,6 +428,7 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
                                 attachments: vec![],
                                 auto_submitted: true,
                                 pgp: None,
+                                calendar: None,
                             };
                             if let Err(e) = smtp_client.send_message(&smtp_creds, &reply).await {
                                 tracing::warn!(
@@ -600,6 +601,7 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
                                     attachments: vec![],
                                     auto_submitted: false,
                                     pgp: None,
+                                    calendar: None,
                                 };
                                 if let Err(e) = smtp_client.send_message(&smtp_creds, &fwd).await {
                                     tracing::warn!(error = %e, uid = msg.uid, to = %forward_to, "filter forward failed");

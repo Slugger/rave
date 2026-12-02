@@ -459,6 +459,7 @@ pub async fn apply_filters_handler(
                                 attachments: vec![],
                                 auto_submitted: false,
                                 pgp: None,
+                                calendar: None,
                             };
                             if let Err(e) = smtp_client.send_message(smtp_creds, &fwd).await {
                                 errors.push(format!("uid {} forward: {e}", msg.uid));
