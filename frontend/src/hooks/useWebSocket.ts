@@ -63,7 +63,10 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
       if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
       flushTimerRef.current = setTimeout(() => {
         for (const k of pendingInvalidationsRef.current) {
-          queryClient.invalidateQueries({ queryKey: k === "folders" ? ["folders"] : ["messages", k] });
+          // "*" = a folder changed but the event did not say which: every message list
+          // is stale (only the visible one refetches right away).
+          const queryKey = k === "folders" ? ["folders"] : k === "*" ? ["messages"] : ["messages", k];
+          queryClient.invalidateQueries({ queryKey });
         }
         pendingInvalidationsRef.current.clear();
         flushTimerRef.current = null;
@@ -133,9 +136,8 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
               scheduleInvalidation("folders");
               break;
             case "FolderUpdated":
-              if (mailEvent.data?.folder) {
-                scheduleInvalidation(mailEvent.data.folder);
-              }
+              // The background sync sends this without a folder when any folder changed.
+              scheduleInvalidation(mailEvent.data?.folder ?? "*");
               scheduleInvalidation("folders");
               break;
             case "OutboxStateChanged":
