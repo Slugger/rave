@@ -280,19 +280,24 @@ fn build_payload(folder: &str, count: u32, sender: Option<&str>, subject: Option
     };
     let subject = subject.filter(|s| !s.is_empty()).unwrap_or("(no subject)");
     let enc_folder = urlencoding_component(folder);
+    // Sender and subject go in the title: on Linux, Chrome puts the site's
+    // address in front of the body text, which leaves little room there.
     let (title, body, hash) = if count > 1 {
-        let body = match sender {
-            Some(s) => format!("{s}: {subject}"),
+        let latest = match sender {
+            Some(s) => format!("{s} – {subject}"),
             None => subject.to_string(),
         };
-        (format!("{count} new emails in {folder_label}"), body, format!("#/mail/{enc_folder}"))
+        (format!("{count} new emails in {folder_label}"), latest, format!("#/mail/{enc_folder}"))
     } else {
-        let title = sender.map_or_else(|| format!("New email in {folder_label}"), str::to_string);
+        let title = match sender {
+            Some(s) => format!("{s} – {subject}"),
+            None => subject.to_string(),
+        };
         let hash = match uid {
             Some(uid) => format!("#/mail/{enc_folder}/{uid}"),
             None => format!("#/mail/{enc_folder}"),
         };
-        (title, subject.to_string(), hash)
+        (title, folder_label, hash)
     };
     Payload { title, body, tag: format!("rav-{folder}"), hash }
 }
@@ -398,10 +403,10 @@ mod tests {
     #[test]
     fn payload_names_sender_and_subject() {
         let p = build_payload("INBOX", 1, Some("Clas Ohlson"), Some("Jul"), Some(42));
-        assert_eq!((p.title.as_str(), p.body.as_str(), p.hash.as_str()), ("Clas Ohlson", "Jul", "#/mail/INBOX/42"));
+        assert_eq!((p.title.as_str(), p.body.as_str(), p.hash.as_str()), ("Clas Ohlson – Jul", "Inbox", "#/mail/INBOX/42"));
         let p = build_payload("K&APY-p", 3, Some("A"), Some("S"), Some(1));
         assert_eq!(p.title, "3 new emails in Köp");
-        assert_eq!(p.body, "A: S");
+        assert_eq!(p.body, "A – S");
         assert_eq!(p.hash, "#/mail/K%26APY-p");
     }
 }

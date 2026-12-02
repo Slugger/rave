@@ -76,9 +76,11 @@ export function useNotifications() {
       const folderLabel = formatFolderName(folder);
 
       // What matters first: who wrote and what about. Several at once: how many, where.
-      const title =
-        count > 1 ? `${count} new emails in ${folderLabel}` : (sender ?? `New email in ${folderLabel}`);
-      const body = count > 1 && sender ? `${sender}: ${subject}` : subject;
+      // Sender and subject in the title: on Linux, Chrome puts the site's address
+      // in front of the body text, which leaves little room there.
+      const latest = sender ? `${sender} – ${subject}` : subject;
+      const title = count > 1 ? `${count} new emails in ${folderLabel}` : latest;
+      const body = count > 1 ? latest : folderLabel;
 
       const open = () => {
         window.focus();
