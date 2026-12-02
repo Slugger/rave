@@ -65,6 +65,8 @@ export function useNotifications() {
       const isNew =
         event.type === "NewMail" || (event.type === "FolderStateChanged" && folder !== "INBOX");
       if (!isNew || !prefs?.enabled) return;
+      // Spam and trash never notify, even when picked under Notifications.
+      if (/(^|[/.])(spam|junk|trash|bin)$/i.test(folder)) return;
       if ((event.data?.count ?? 0) > 20) return;
       if (!prefs.folders.includes(folder)) return;
 

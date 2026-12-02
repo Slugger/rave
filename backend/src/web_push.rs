@@ -167,7 +167,7 @@ impl WebPush {
             }
             _ => return,
         };
-        if count == 0 || count > MAX_PUSH_COUNT {
+        if count == 0 || count > MAX_PUSH_COUNT || is_junk_or_trash(&folder) {
             return;
         }
         let this = Arc::clone(self);
@@ -271,6 +271,12 @@ enum SendError {
     /// The subscription no longer exists.
     Gone,
     Other(String),
+}
+
+/// Spam and trash never notify, even when picked under Notifications.
+fn is_junk_or_trash(folder: &str) -> bool {
+    let leaf = folder.rsplit(['/', '.']).next().unwrap_or(folder).to_ascii_lowercase();
+    matches!(leaf.as_str(), "spam" | "junk" | "trash" | "bin" | "deleted items" | "deleted messages")
 }
 
 fn build_payload(folder: &str, count: u32, sender: Option<&str>, subject: Option<&str>, uid: Option<u32>) -> Payload {
@@ -398,6 +404,15 @@ mod tests {
         let secret = SecretKey::from_slice(&as_private).unwrap();
         let out = encrypt_with(&ua_public, &auth, plaintext, &secret, &salt).unwrap();
         assert_eq!(B64.encode(&out), B64.encode(&expected));
+    }
+
+    #[test]
+    fn spam_and_trash_never_notify() {
+        assert!(is_junk_or_trash("Spam"));
+        assert!(is_junk_or_trash("[Gmail]/Trash"));
+        assert!(is_junk_or_trash("INBOX.Junk"));
+        assert!(!is_junk_or_trash("INBOX"));
+        assert!(!is_junk_or_trash("Nyhetsbrev"));
     }
 
     #[test]
