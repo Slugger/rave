@@ -628,7 +628,8 @@ export function ReadingPane() {
       )}
 
       {/* Body area — fills remaining space */}
-      <div className="min-h-0 flex-1" key={data.uid}>
+      {/* Scrolls plain-text bodies; HTML bodies fill it and scroll themselves. */}
+      <div className="min-h-0 flex-1 overflow-y-auto" key={data.uid}>
         {showHeaders ? (
           <pre className="h-full overflow-auto whitespace-pre-wrap break-words p-4 text-xs leading-relaxed text-foreground">
             {data.raw_headers || "No headers available"}

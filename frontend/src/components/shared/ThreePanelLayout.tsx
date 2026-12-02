@@ -192,7 +192,8 @@ export function ThreePanelLayout({
           className="flex flex-col"
         >
           <MobileHeader panel="list" />
-          <div className="flex-1 min-h-0 overflow-y-auto">{showSearchResults ? <SearchResults /> : messageList}</div>
+          {/* The list and search results scroll themselves; a scrolling wrapper here gave a second scrollbar. */}
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{showSearchResults ? <SearchResults /> : messageList}</div>
         </div>
 
         <div
@@ -201,7 +202,7 @@ export function ThreePanelLayout({
           className="flex flex-col"
         >
           <MobileHeader panel="reading" />
-          <div className="flex-1 min-h-0 overflow-y-auto">{readingPane}</div>
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{readingPane}</div>
         </div>
 
         {/* Tap outside the drawer to close it */}
