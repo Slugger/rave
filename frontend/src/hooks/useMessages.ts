@@ -112,6 +112,34 @@ export function useUpdateFlags() {
         flags,
         add,
       }),
+    // Show read/unread (and other flags) in the list at once, not after the
+    // server answered: going back to the list right after reading a message
+    // otherwise still showed it unread for a moment.
+    onMutate: ({ folder, uid, flags, add }) => {
+      queryClient.setQueryData<InfiniteData<MessagesResponse>>(["messages", folder], (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            messages: page.messages.map((m) => {
+              if (m.uid !== uid) return m;
+              const current = m.flags.split(/[ ,]+/).filter(Boolean);
+              const next = add
+                ? [...current, ...flags.filter((f) => !current.includes(f))]
+                : current.filter((f) => !flags.includes(f));
+              let unread = m.unread_count;
+              if (flags.includes("\\Seen")) {
+                const wasSeen = current.includes("\\Seen");
+                if (add && !wasSeen) unread = Math.max(0, unread - 1);
+                if (!add && wasSeen) unread = unread + 1;
+              }
+              return { ...m, flags: next.join(","), unread_count: unread };
+            }),
+          })),
+        };
+      });
+    },
     onSuccess: (_, { folder, uid }) => {
       queryClient.invalidateQueries({ queryKey: ["messages", folder] });
       queryClient.invalidateQueries({ queryKey: ["message", folder, uid] });

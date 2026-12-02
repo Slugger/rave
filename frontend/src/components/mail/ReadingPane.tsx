@@ -343,7 +343,9 @@ export function ReadingPane() {
     }
   }, [data?.uid, data?.html, data?.text]);
 
-  // Auto-mark unread messages as read after a 1.5s dwell timer.
+  // Auto-mark unread messages as read after a 1.5s dwell timer (so stepping
+  // through the list with the keyboard does not mark everything read). On
+  // phones a message is opened by tapping it, so it is marked read at once.
   // On mobile, only start the timer when the reading pane is visible.
   // All mutable values (data, mutate fn, folder) are accessed via refs so that
   // flag changes (e.g. starring) do not restart the timer.
@@ -362,7 +364,7 @@ export function ReadingPane() {
         flags: ["\\Seen"],
         add: true,
       });
-    }, 1500);
+    }, isMobile ? 0 : 1500);
     return () => clearTimeout(timer);
   }, [data?.uid, data?.folder_name, mobilePanelView, isMobile, selectedAutoOpened]);
 
