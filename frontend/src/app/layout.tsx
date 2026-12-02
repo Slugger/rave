@@ -18,7 +18,14 @@ export const metadata: Metadata = {
   title: "Rav",
   description: "A modern email client built with Rust and Next.js",
   manifest: "/manifest.webmanifest",
-  icons: { apple: "/apple-touch-icon.png" },
+  // New URLs (not /favicon.ico) so browsers drop the old cached icon.
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: "/apple-touch-icon.png",
+  },
   appleWebApp: { capable: true, title: "Mail", statusBarStyle: "black-translucent" },
 };
 

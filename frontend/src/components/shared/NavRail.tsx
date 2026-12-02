@@ -126,7 +126,8 @@ export function NavRail() {
       <div className="relative hidden md:flex h-full w-14 flex-col items-center border-r border-border bg-sidebar py-3">
         {/* Logo */}
         <div className="mb-4 flex size-10 items-center justify-center">
-          <span className="text-lg font-bold text-primary">r.</span>
+          {/* eslint-disable-next-line @next/next/no-img-element -- static export, plain SVG */}
+          <img src="/icon.svg" alt="Rav" className="size-8" />
         </div>
 
         {/* Top actions */}
