@@ -223,7 +223,7 @@ export function ThreePanelLayout({
             top: 0,
             bottom: 0,
             left: 0,
-            width: "min(80vw, 300px)",
+            width: "min(72vw, 260px)",
             transform: `translateX(${drawerOpen ? 0 : -100}%)`,
             transition: slide,
             willChange: "transform",
