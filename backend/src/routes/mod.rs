@@ -561,7 +561,8 @@ pub fn create_router(svc: AppServices) -> Router {
         .nest("/api", api_router)
         .route_service("/mail", ServeFile::new(&mail_page))
         .route_service("/mail/", ServeFile::new(&mail_page))
-        .fallback_service(static_service);
+        .fallback_service(static_service)
+        .layer(middleware::from_fn(static_cache_headers));
 
     // If BASE_PATH is set (e.g. "/rav"), nest the entire app under that prefix.
     let router = match config.base_path.as_deref() {
@@ -600,6 +601,27 @@ pub fn create_router(svc: AppServices) -> Router {
 
 #[cfg(test)]
 mod tests;
+
+/// Cache rules for the web app's files. Hashed build output under `/_next/static/`
+/// never changes, so browsers may keep it for good; everything else (the pages,
+/// sw.js, the manifest, icons) must be revalidated, or a browser guesses a cache
+/// lifetime from Last-Modified and keeps running an old version after a deploy.
+async fn static_cache_headers(req: axum::extract::Request, next: middleware::Next) -> axum::response::Response {
+    let path = req.uri().path().to_string();
+    let mut resp = next.run(req).await;
+    if path.contains("/api/") || resp.headers().contains_key(axum::http::header::CACHE_CONTROL) {
+        return resp;
+    }
+    let value = if path.contains("/_next/static/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    resp.headers_mut()
+        .insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static(value));
+    resp
+}
+
 
 #[cfg(test)]
 mod extractor_tests {
@@ -706,3 +728,4 @@ mod extractor_tests {
         assert!(parse_trusted_proxies("  ,  ,  ").is_empty());
     }
 }
+

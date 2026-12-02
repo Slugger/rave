@@ -1,5 +1,6 @@
 "use client";
 
+import { useAppUpdate } from "@/hooks/useAppUpdate";
 import { useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ThreePanelLayout } from "@/components/shared/ThreePanelLayout";
@@ -33,6 +34,7 @@ export default function MailPage() {
   const bottomTabs = useBottomTabs();
   useKeyboardShortcuts();
   useDocumentTitle();
+  useAppUpdate();
   useUrlSync();
   useMobileNav();
   const { showBanner, requestPermission, dismissBanner, handleEvent } = useNotifications();
