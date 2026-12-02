@@ -653,7 +653,12 @@ fn parse_actions(toks: &[Tok]) -> Option<(Vec<FilterAction>, bool)> {
             }
         };
         match cmd.as_str() {
-            "fileinto" => actions.push(FilterAction { action_type: "move".into(), action_value: Some(imap_utf7::encode(&one_str(&args)?)) }),
+            "fileinto" => {
+                let folder = one_str(&args)?;
+                // INBOX is case-insensitive in IMAP; the folder list calls it "INBOX".
+                let folder = if folder.eq_ignore_ascii_case("inbox") { "INBOX".to_string() } else { imap_utf7::encode(&folder) };
+                actions.push(FilterAction { action_type: "move".into(), action_value: Some(folder) });
+            }
             "addflag" | "setflag" => {
                 let [Arg::Strs(flags)] = args.as_slice() else { return None };
                 for f in flags {
@@ -1043,6 +1048,7 @@ if header :contains "subject" "x" {
         let r = &s.rules()[0];
         assert!(r.raw.is_none());
         assert!(r.conditions.is_empty());
+        assert_eq!(r.actions[0].action_value.as_deref(), Some("INBOX"), "matches the IMAP folder list");
         let data = RuleData { enabled: true, match_mode: "all".into(), conditions: vec![], actions: r.actions.clone(), stop_processing: true };
         s.update(&r.id.clone(), RuleEdit::Structured { name: r.name.clone(), data }).unwrap();
         assert!(s.to_text().contains("if true\n{\n    fileinto \"Inbox\";\n    stop;\n}"));
