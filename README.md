@@ -51,8 +51,13 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 - **Message list previews**: the first line of each message, taken when bodies are cached (quoted
   text and signatures left out), and filled in for already cached mail. HTML-only mail is now
   full-text indexed as well.
+- **New mail in every folder at once**: when the server offers IMAP NOTIFY (RFC 5465, e.g. Dovecot),
+  the IDLE connection also hears about new mail in all other folders, so mail that server-side filters
+  file straight into a folder appears within seconds instead of at the next 30-second check. The deep
+  indexer yields to waiting new mail.
 - **Sessions survive restarts** (`SESSION_PERSIST`): stored encrypted with a key derived from the
-  session cookie, which never touches the disk.
+  session cookie, which never touches the disk. Database migrations also run when a user's database
+  is first opened, so a new one does not wait for the next login.
 - **Pages are served `no-cache`** and hashed assets as immutable, and an open app notices a new
   deploy: it reloads in the background (not while a message is being written) or offers *Reload*.
 
@@ -71,6 +76,12 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   message without marking it read.
 - **The view is in the URL**: a reload keeps the open folder, message, search or settings tab, and the
   browser's Back/Forward move between views.
+- **Images in messages**: large images (from the image button, paste or drag and drop) ask for a
+  size (Small / Medium / Large / Original, with the real file sizes) and are shrunk in the browser,
+  which also drops location and camera data; the choice can be remembered. A selected image gets
+  25 / 50 / 100 % width buttons. Pasted images are sent as inline attachments, not data URIs.
+- **Conversations as a tree**: the thread shows replies under what they answer, including your own
+  replies from Sent (marked *You*); it stays open while you move between its messages.
 - **Settings → Account** holds the account list, *Add account*, *Sign out* and the keyboard shortcuts;
   the account switcher only appears with more than one account, and the side rail is reduced to the
   views, theme and Settings.
@@ -80,10 +91,17 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 - **Meeting invitations**: an invitation (`text/calendar`, iMIP) shows as a card above the message with
   *Accept / Maybe / Decline*; the answer goes to the organizer as a `METHOD:REPLY` from the invited
   identity, so Google Calendar, Outlook and Apple Calendar record it.
+  Google Calendar's own Yes/No/Maybe buttons inside such a mail (which only lead to Google) are hidden.
 - **Google calendars** (`GOOGLE_*`): connect one or more Google accounts under Settings → Calendars and
-  pick which calendars to show. Events are synced incrementally (sync tokens, recurring events expanded)
-  and shown read-only next to Rav's own; a meeting seen through two accounts is shown once. Refresh
-  tokens are stored encrypted. Rav only calls Google, so it needs no public address.
+  pick which calendars to show. Events are synced incrementally (sync tokens, recurring events
+  expanded) and shown next to Rav's own; a meeting seen through two accounts is shown once. New
+  events can be created in any writable Google calendar, and Google events edited or deleted (guests
+  get Google's invitations). The event detail shows how to join (Meet, phone numbers with PIN), the
+  guests and their answers, attachments, links to Google Calendar and to the invitation mail, and
+  *Yes / Maybe / No* for your own answer. Refresh tokens are stored encrypted. Rav only calls
+  Google, so it needs no public address.
+- **Calendar view**: the week can start on Monday, ISO week numbers can be shown, and event colours
+  are tinted for readable titles.
 
   Google requires each installation to have its own OAuth client: in Google Cloud Console create a
   project, enable the *Google Calendar API*, configure the OAuth consent screen (External, scope
@@ -101,6 +119,15 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   message does, and such cache rows are refetched.
 - Images shown in the body are not listed again as attachments, and embedded images no longer count
   towards the length at which a message is clipped.
+- Opening a message in a long thread took seconds on a large cache: the thread lookup scanned
+  `references_header` with `LIKE '%id%'` once per message id; it now uses the indexed `thread_id`.
+- The folder list recounted unread mail and built thread previews for every folder on each request
+  (about 2 s on a 127k-message cache); previews are only sent on the first load and the counts use an
+  index.
+- Adaptive dark-mode emails took the first background in their dark CSS for the whole message (a
+  Google Calendar invitation turned light blue); only page or wrapper rules count now.
+- Drafts: reopening a draft right after closing shows the latest edit, the Drafts list updates at
+  once and opens the new copy, and images removed from the text are not sent as attachments.
 - Full-text indexing no longer stalls behind trash/spam and runs on a time budget (hours instead of
   days for a large archive).
 - New mail in folders other than the open one shows up in its list; a reload no longer flashes
