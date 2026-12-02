@@ -67,6 +67,8 @@ mod tests {
             allow_custom_mail_servers: true,
             rspamd_url: None,
             link_proxy_enabled: false,
+            image_proxy_enabled: false,
+            image_prefetch_days: 14,
             webauthn_rp_id: None,
             webauthn_rp_origin: None,
             trusted_proxies: String::new(),

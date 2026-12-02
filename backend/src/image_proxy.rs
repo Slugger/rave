@@ -1,0 +1,532 @@
+//! Privacy image proxy for remote images in mail (like Gmail's image proxy, plus
+//! Apple Mail Privacy Protection style prefetching).
+//!
+//! - `rewrite_html` points every remote `<img src>`, `background=` attribute and CSS
+//!   `url(...)` at `/api/img/...` on this server, and removes tracking pixels
+//!   (1x1/hidden images and well-known open-tracking URLs) altogether.
+//! - The proxy fetches the image itself: the sender never sees the reader's IP,
+//!   browser, cookies or referrer. Images are cached per user on disk.
+//! - `prefetch` fetches a new message's images when it is synced, before it is read.
+//!   The sender then sees every message "opened" on arrival, which tells it nothing
+//!   about whether or when it was actually read.
+//!
+//! Proxy URLs are HMAC-signed over (url, user, expiry) with the same scheme as the
+//! link proxy, so the server only fetches URLs it put into a message itself. They
+//! carry no session cookie: the mail iframe is sandboxed (opaque origin), so the
+//! browser would not send a SameSite cookie with the image request anyway.
+//!
+//! Outbound requests go through `net_guard::PrivateFilterResolver` and refuse IP
+//! literals in non-public ranges, so mail cannot make the server reach the LAN.
+
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use regex::Regex;
+use sha2::{Digest, Sha256};
+use tokio::sync::Semaphore;
+
+use crate::link_proxy::{load_or_create_key_file, sign_parts};
+use crate::net_guard::{is_non_public_ip, PrivateFilterResolver};
+
+/// Largest image the proxy fetches.
+const MAX_BYTES: usize = 10 * 1024 * 1024;
+/// Signed proxy URLs stay valid this long after the message was rendered.
+const EXPIRY_SECS: i64 = 30 * 24 * 3600;
+const MAX_REDIRECTS: usize = 3;
+/// A failed fetch is not retried for this long (avoids hammering dead trackers/hosts).
+const NEGATIVE_TTL: Duration = Duration::from_secs(24 * 3600);
+/// At most this many images are prefetched per message.
+const MAX_PREFETCH_PER_MESSAGE: usize = 40;
+/// A common desktop browser UA: a distinctive one would identify this proxy.
+const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
+
+pub struct ImageProxy {
+    secret: Vec<u8>,
+    data_dir: PathBuf,
+    client: reqwest::Client,
+    /// Only messages newer than this many days are prefetched on sync.
+    pub prefetch_days: u32,
+    prefetch_slots: Arc<Semaphore>,
+}
+
+static GLOBAL: OnceLock<Arc<ImageProxy>> = OnceLock::new();
+
+/// Make the proxy available to the HTTP route and the sync worker.
+pub fn install(proxy: Arc<ImageProxy>) {
+    let _ = GLOBAL.set(proxy);
+}
+
+/// The proxy, when IMAGE_PROXY_ENABLED is set.
+pub fn global() -> Option<&'static Arc<ImageProxy>> {
+    GLOBAL.get()
+}
+
+#[derive(Debug)]
+pub enum FetchError {
+    NotAllowed(String),
+    Failed(String),
+}
+
+impl std::fmt::Display for FetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FetchError::NotAllowed(m) => write!(f, "not allowed: {m}"),
+            FetchError::Failed(m) => write!(f, "failed: {m}"),
+        }
+    }
+}
+
+/// Result of rewriting one message's HTML.
+pub struct Rewritten {
+    pub html: String,
+    /// Remote image URLs that now go through the proxy (deduplicated, in order).
+    pub urls: Vec<String>,
+    /// Number of tracking images removed.
+    pub trackers_removed: usize,
+}
+
+impl ImageProxy {
+    pub fn new(data_dir: &str, prefetch_days: u32) -> Result<Self, String> {
+        let secret = load_or_create_key_file(data_dir, "image_proxy.key")?;
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(15))
+            .connect_timeout(Duration::from_secs(5))
+            .dns_resolver(Arc::new(PrivateFilterResolver))
+            .user_agent(USER_AGENT)
+            .build()
+            .map_err(|e| format!("image proxy HTTP client: {e}"))?;
+        Ok(Self {
+            secret,
+            data_dir: PathBuf::from(data_dir),
+            client,
+            prefetch_days,
+            prefetch_slots: Arc::new(Semaphore::new(4)),
+        })
+    }
+
+    pub fn secret(&self) -> &[u8] {
+        &self.secret
+    }
+
+    /// Rewrite remote images in `html` to signed proxy URLs under `{base}/api/img/`
+    /// and drop tracking pixels.
+    pub fn rewrite_html(&self, html: &str, user_hash: &str, base: &str) -> Rewritten {
+        let exp = now_secs() as i64 + EXPIRY_SECS;
+        rewrite_html_with(html, |url| {
+            let (u, s) = sign_parts(&self.secret, url, user_hash, exp);
+            format!("{base}/api/img/{user_hash}/{exp}/{s}/{u}")
+        })
+    }
+
+    /// Fetch the message's images into the cache in the background (see module docs).
+    pub fn prefetch(self: &Arc<Self>, user_hash: &str, html: &str) {
+        let urls = rewrite_html_with(html, |u| u.to_string()).urls;
+        if urls.is_empty() {
+            return;
+        }
+        let this = Arc::clone(self);
+        let user_hash = user_hash.to_string();
+        tokio::spawn(async move {
+            for url in urls.into_iter().take(MAX_PREFETCH_PER_MESSAGE) {
+                let Ok(_permit) = this.prefetch_slots.acquire().await else { return };
+                if let Err(e) = this.get(&user_hash, &url).await {
+                    tracing::debug!(url = %url, error = %e, "Image prefetch failed");
+                }
+            }
+        });
+    }
+
+    /// The image for `url`, from the cache or fetched (and cached) now.
+    pub async fn get(&self, user_hash: &str, url: &str) -> Result<(Vec<u8>, String), FetchError> {
+        if !is_safe_user_hash(user_hash) {
+            return Err(FetchError::NotAllowed("bad user".into()));
+        }
+        let (data_path, ct_path, err_path) = self.cache_paths(user_hash, url);
+
+        if let (Ok(bytes), Ok(ct)) = (tokio::fs::read(&data_path).await, tokio::fs::read_to_string(&ct_path).await) {
+            touch(&data_path);
+            return Ok((bytes, ct));
+        }
+        if let Ok(meta) = tokio::fs::metadata(&err_path).await {
+            let fresh = meta.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|age| age < NEGATIVE_TTL);
+            if fresh {
+                return Err(FetchError::Failed("recently failed".into()));
+            }
+        }
+
+        match self.fetch(url).await {
+            Ok((bytes, ct)) => {
+                if let Some(dir) = data_path.parent() {
+                    let _ = tokio::fs::create_dir_all(dir).await;
+                }
+                let tmp = data_path.with_extension("tmp");
+                if tokio::fs::write(&tmp, &bytes).await.is_ok()
+                    && tokio::fs::write(&ct_path, &ct).await.is_ok()
+                {
+                    let _ = tokio::fs::rename(&tmp, &data_path).await;
+                }
+                let _ = tokio::fs::remove_file(&err_path).await;
+                Ok((bytes, ct))
+            }
+            Err(e) => {
+                if let Some(dir) = err_path.parent() {
+                    let _ = tokio::fs::create_dir_all(dir).await;
+                }
+                let _ = tokio::fs::write(&err_path, e.to_string()).await;
+                Err(e)
+            }
+        }
+    }
+
+    fn cache_paths(&self, user_hash: &str, url: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let digest = Sha256::digest(url.as_bytes());
+        let key: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        let dir = self.data_dir.join(user_hash).join("imgcache").join(&key[..2]);
+        (dir.join(&key), dir.join(format!("{key}.ct")), dir.join(format!("{key}.err")))
+    }
+
+    async fn fetch(&self, url: &str) -> Result<(Vec<u8>, String), FetchError> {
+        let mut current = url::Url::parse(url).map_err(|e| FetchError::NotAllowed(e.to_string()))?;
+        for _ in 0..=MAX_REDIRECTS {
+            check_target(&current)?;
+            let resp = self
+                .client
+                .get(current.clone())
+                .header(reqwest::header::ACCEPT, "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8")
+                .send()
+                .await
+                .map_err(|e| FetchError::Failed(e.to_string()))?;
+
+            if resp.status().is_redirection() {
+                let location = resp
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(|| FetchError::Failed("redirect without Location".into()))?;
+                current = current.join(location).map_err(|e| FetchError::Failed(e.to_string()))?;
+                continue;
+            }
+            if !resp.status().is_success() {
+                return Err(FetchError::Failed(format!("HTTP {}", resp.status())));
+            }
+
+            let ct = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if !ct.starts_with("image/") {
+                return Err(FetchError::NotAllowed(format!("not an image: {ct}")));
+            }
+            if resp.content_length().is_some_and(|n| n as usize > MAX_BYTES) {
+                return Err(FetchError::NotAllowed("too large".into()));
+            }
+
+            let mut resp = resp;
+            let mut bytes = Vec::new();
+            while let Some(chunk) = resp.chunk().await.map_err(|e| FetchError::Failed(e.to_string()))? {
+                if bytes.len() + chunk.len() > MAX_BYTES {
+                    return Err(FetchError::NotAllowed("too large".into()));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            return Ok((bytes, ct));
+        }
+        Err(FetchError::Failed("too many redirects".into()))
+    }
+
+    /// Delete cached images not used for `max_age` (run periodically).
+    pub async fn prune(&self, max_age: Duration) {
+        let base = self.data_dir.clone();
+        let _ = tokio::task::spawn_blocking(move || prune_dir(&base, max_age)).await;
+    }
+}
+
+fn prune_dir(data_dir: &std::path::Path, max_age: Duration) {
+    let Ok(users) = std::fs::read_dir(data_dir) else { return };
+    for user in users.flatten() {
+        let Ok(shards) = std::fs::read_dir(user.path().join("imgcache")) else { continue };
+        for shard in shards.flatten() {
+            let Ok(files) = std::fs::read_dir(shard.path()) else { continue };
+            for f in files.flatten() {
+                let old = f
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|m| m.elapsed().ok())
+                    .is_some_and(|age| age > max_age);
+                if old {
+                    let _ = std::fs::remove_file(f.path());
+                }
+            }
+        }
+    }
+}
+
+/// Refresh the mtime of a cache hit so pruning keeps images that are still viewed.
+fn touch(path: &std::path::Path) {
+    if let Ok(f) = std::fs::OpenOptions::new().append(true).open(path) {
+        let _ = f.set_modified(SystemTime::now());
+    }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+fn is_safe_user_hash(h: &str) -> bool {
+    !h.is_empty() && h.len() <= 128 && h.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// Only http(s), and no IP literal outside public ranges (hostnames are checked by
+/// the resolver at connect time).
+fn check_target(url: &url::Url) -> Result<(), FetchError> {
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return Err(FetchError::NotAllowed(format!("scheme {}", url.scheme())));
+    }
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) if is_non_public_ip(ip.into()) => Err(FetchError::NotAllowed("private address".into())),
+        Some(url::Host::Ipv6(ip)) if is_non_public_ip(ip.into()) => Err(FetchError::NotAllowed("private address".into())),
+        Some(_) => Ok(()),
+        None => Err(FetchError::NotAllowed("no host".into())),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// HTML rewriting
+// ---------------------------------------------------------------------------
+
+static IMG_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<img\b[^>]*>"#).unwrap());
+static SRC_ATTR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?is)(\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>"']+))"#).unwrap());
+static SRCSET_ATTR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?is)\s(?:data-)?srcset\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>"']+)"#).unwrap());
+static BACKGROUND_ATTR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?is)(\sbackground\s*=\s*)(?:"([^"]*)"|'([^']*)')"#).unwrap());
+static CSS_URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)url\(\s*(?:&quot;|&#34;|["'])?\s*((?:https?:)?//[^"'()\s]+?)\s*(?:&quot;|&#34;|["'])?\s*\)"#).unwrap()
+});
+static DIM_ATTR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)\s(width|height)\s*=\s*["']?\s*(\d+)"#).unwrap());
+static DIM_STYLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)(?:^|[\s;"'])(width|height)\s*:\s*(\d+)(?:\.\d+)?\s*(?:px)?\s*(?:;|"|'|!|$)"#).unwrap());
+static STYLE_ATTR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?is)\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap());
+
+/// URL fragments used by mail services for open-tracking pixels.
+const TRACKER_PATTERNS: &[&str] = &[
+    "/track/open",
+    "/trk/open",
+    "/open.gif",
+    "/open.php",
+    "/open.aspx",
+    "/open?",
+    "/o.gif",
+    "/wf/open",
+    "/ss/o/",
+    "/e/o/",
+    "/email/open",
+    "/openrate",
+    "/imp?",
+    "/beacon",
+    "/pixel.",
+    "/pixel?",
+    "/pixel/",
+    "tracking.gif",
+    "/t.gif",
+    "list-manage.com/track/",
+    "mandrillapp.com/track/",
+    "sparkpostmail.com/q/",
+    "mailtrack.io",
+    "emltrk.com",
+    "google-analytics.com",
+    "doubleclick.net",
+];
+
+/// Normalize an attribute value to an absolute http(s) URL, or None if it is not remote.
+fn remote_url(raw: &str) -> Option<String> {
+    let v = raw
+        .trim()
+        .replace("&amp;", "&")
+        .replace("&#38;", "&")
+        .replace("&#x26;", "&")
+        .replace("&quot;", "\"");
+    let lower = v.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        Some(v)
+    } else if v.starts_with("//") {
+        Some(format!("https:{v}"))
+    } else {
+        None
+    }
+}
+
+fn is_hidden_style(style: &str) -> bool {
+    let s: String = style.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
+    s.contains("display:none")
+        || s.contains("visibility:hidden")
+        || s.contains("max-height:0;")
+        || s.ends_with("max-height:0")
+        || s.contains("opacity:0;")
+        || s.ends_with("opacity:0")
+}
+
+/// Whether an `<img>` tag is an open-tracking pixel.
+fn is_tracker(tag: &str, url: &str) -> bool {
+    let lower_url = url.to_ascii_lowercase();
+    if TRACKER_PATTERNS.iter().any(|p| lower_url.contains(p)) {
+        return true;
+    }
+    let style = STYLE_ATTR
+        .captures(tag)
+        .and_then(|c| c.get(1).or(c.get(2)))
+        .map(|m| m.as_str())
+        .unwrap_or("");
+    if is_hidden_style(style) {
+        return true;
+    }
+    let mut width = None;
+    let mut height = None;
+    for caps in DIM_ATTR.captures_iter(tag).chain(DIM_STYLE.captures_iter(style)) {
+        let value: u32 = caps[2].parse().unwrap_or(u32::MAX);
+        if caps[1].eq_ignore_ascii_case("width") {
+            width = Some(width.map_or(value, |w: u32| w.min(value)));
+        } else {
+            height = Some(height.map_or(value, |h: u32| h.min(value)));
+        }
+    }
+    matches!((width, height), (Some(w), Some(h)) if w <= 3 && h <= 3) || width == Some(0) || height == Some(0)
+}
+
+fn remember(u: &str, urls: &mut Vec<String>) {
+    if !urls.iter().any(|x| x == u) {
+        urls.push(u.to_string());
+    }
+}
+
+/// Rewrite remote image references with `proxy(url)`; trackers are removed.
+fn rewrite_html_with(html: &str, proxy: impl Fn(&str) -> String) -> Rewritten {
+    let mut urls: Vec<String> = Vec::new();
+    let mut trackers_removed = 0;
+
+    // <img> tags
+    let html = IMG_TAG.replace_all(html, |caps: &regex::Captures| {
+        let tag = &caps[0];
+        let Some(src) = SRC_ATTR.captures(tag) else { return tag.to_string() };
+        let raw = src.get(2).or(src.get(3)).or(src.get(4)).map(|m| m.as_str()).unwrap_or("");
+        let Some(url) = remote_url(raw) else { return tag.to_string() };
+        if is_tracker(tag, &url) {
+            trackers_removed += 1;
+            return String::new();
+        }
+        remember(&url, &mut urls);
+        let proxied = proxy(&url);
+        let tag = SRC_ATTR.replace(tag, |c: &regex::Captures| format!("{}\"{}\"", &c[1], proxied));
+        SRCSET_ATTR.replace_all(&tag, "").into_owned()
+    });
+
+    // background="..." on tables/cells
+    let html = BACKGROUND_ATTR.replace_all(&html, |caps: &regex::Captures| {
+        let raw = caps.get(2).or(caps.get(3)).map(|m| m.as_str()).unwrap_or("");
+        match remote_url(raw) {
+            Some(url) => {
+                remember(&url, &mut urls);
+                format!("{}\"{}\"", &caps[1], proxy(&url))
+            }
+            None => caps[0].to_string(),
+        }
+    });
+
+    // CSS url(...) in <style> blocks and style attributes
+    let html = CSS_URL.replace_all(&html, |caps: &regex::Captures| match remote_url(&caps[1]) {
+        Some(url) => {
+            remember(&url, &mut urls);
+            format!("url({})", proxy(&url))
+        }
+        None => caps[0].to_string(),
+    });
+
+    Rewritten { html: html.into_owned(), urls, trackers_removed }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rw(html: &str) -> Rewritten {
+        rewrite_html_with(html, |u| format!("/p?{u}"))
+    }
+
+    #[test]
+    fn proxies_remote_images_and_keeps_inline_ones() {
+        let r = rw(r#"<img src="https://cdn.example.com/logo.png" alt="Logo"><img src="cid:abc"><img src="data:image/png;base64,AA==">"#);
+        assert_eq!(r.urls, vec!["https://cdn.example.com/logo.png"]);
+        assert!(r.html.contains(r#"src="/p?https://cdn.example.com/logo.png""#));
+        assert!(r.html.contains(r#"src="cid:abc""#));
+        assert!(r.html.contains("data:image/png"));
+    }
+
+    #[test]
+    fn decodes_entities_and_protocol_relative_urls() {
+        let r = rw(r#"<img src='//img.example.com/a.jpg?x=1&amp;y=2'>"#);
+        assert_eq!(r.urls, vec!["https://img.example.com/a.jpg?x=1&y=2"]);
+    }
+
+    #[test]
+    fn removes_tracking_pixels() {
+        let r = rw(concat!(
+            r#"<img src="https://t.example.com/x.gif" width="1" height="1">"#,
+            r#"<img src="https://e.example.com/x.png" style="display: none">"#,
+            r#"<img src="https://u123.list-manage.com/track/open.php?u=1">"#,
+            r#"<img src="https://sg.example.com/wf/open?upn=abc" width="600">"#,
+            r#"<img src="https://cdn.example.com/hero.jpg" width="600" height="300">"#,
+        ));
+        assert_eq!(r.trackers_removed, 4);
+        assert_eq!(r.urls, vec!["https://cdn.example.com/hero.jpg"]);
+        assert!(!r.html.contains("t.example.com"));
+    }
+
+    #[test]
+    fn keeps_thin_spacers_that_are_not_pixels() {
+        let r = rw(r#"<img src="https://cdn.example.com/line.gif" width="600" height="1">"#);
+        assert_eq!(r.trackers_removed, 0);
+        assert_eq!(r.urls.len(), 1);
+    }
+
+    #[test]
+    fn drops_srcset_and_rewrites_backgrounds_and_css() {
+        let r = rw(concat!(
+            r#"<img src="https://cdn.example.com/a.png" srcset="https://cdn.example.com/a@2x.png 2x">"#,
+            r#"<td background="https://cdn.example.com/bg.jpg">"#,
+            r#"<div style="background-image: url('https://cdn.example.com/c.jpg')">"#,
+            r#"<style>.x{background:url(https://cdn.example.com/d.jpg)}</style>"#,
+        ));
+        assert!(!r.html.contains("srcset"));
+        assert!(r.html.contains(r#"background="/p?https://cdn.example.com/bg.jpg""#));
+        assert!(r.html.contains("url(/p?https://cdn.example.com/c.jpg)"));
+        assert!(r.html.contains("url(/p?https://cdn.example.com/d.jpg)"));
+        assert_eq!(r.urls.len(), 4);
+    }
+
+    #[test]
+    fn refuses_private_targets() {
+        for u in ["http://127.0.0.1/a.png", "http://192.168.1.1/a.png", "http://[::1]/a.png", "ftp://example.com/a.png"] {
+            assert!(check_target(&url::Url::parse(u).unwrap()).is_err(), "{u}");
+        }
+        assert!(check_target(&url::Url::parse("https://cdn.example.com/a.png").unwrap()).is_ok());
+    }
+
+    #[test]
+    fn user_hash_must_be_plain() {
+        assert!(is_safe_user_hash("156b3451d54e8f66"));
+        assert!(!is_safe_user_hash("../etc"));
+        assert!(!is_safe_user_hash(""));
+    }
+}

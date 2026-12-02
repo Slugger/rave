@@ -131,6 +131,8 @@ mod tests {
             allow_custom_mail_servers: false,
             rspamd_url: None,
             link_proxy_enabled: false,
+            image_proxy_enabled: false,
+            image_prefetch_days: 14,
             pgp_enabled: true,
             webauthn_rp_id: None,
             webauthn_rp_origin: None,

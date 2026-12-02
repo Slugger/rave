@@ -16,6 +16,13 @@ interface EmailRendererProps {
 const MAX_SAFE_CHARACTERS = 150000;
 
 /**
+ * Origin allowed for images in the sandboxed mail iframe: the server's privacy image
+ * proxy (/api/img/...), which the backend points remote images at when it is enabled.
+ * The iframe has an opaque origin, so 'self' would not match; name the origin itself.
+ */
+const imageProxyOrigin = typeof window !== "undefined" ? window.location.origin : "";
+
+/**
  * Strip remote resource URLs from HTML, keeping data: and cid: URIs intact.
  * Returns the cleaned HTML and whether any remote resources were found.
  */
@@ -436,7 +443,7 @@ export function EmailRenderer({
 <html class="${shouldInvert ? 'invert' : ''}">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: cid: ${blockRemoteResources ? '' : 'https: http:'}; media-src data:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: cid: ${imageProxyOrigin} ${blockRemoteResources ? '' : 'https: http:'}; media-src data:;" />
   <meta name="color-scheme" content="${iframeColorScheme}" />
   <!-- Don't leak the webmail origin to remote hosts; some CDNs (e.g. LinkedIn) reject foreign referers -->
   <meta name="referrer" content="no-referrer" />

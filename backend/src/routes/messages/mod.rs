@@ -765,6 +765,20 @@ pub async fn get_message(
     let is_encrypted = pgp_status
         .as_ref()
         .is_some_and(|s| s.kind == PgpStatusKind::Encrypted);
+    // Remote images go through the privacy image proxy (and tracking pixels are
+    // dropped) when it is enabled; also done at response time, like links.
+    let body_html = match (body_html, crate::image_proxy::global()) {
+        (Some(html), Some(proxy)) if !is_encrypted => {
+            let base = config.base_path.as_deref().unwrap_or("");
+            let rewritten = proxy.rewrite_html(&html, &session.user_hash, base);
+            if rewritten.trackers_removed > 0 {
+                tracing::debug!(uid = msg.uid, trackers = rewritten.trackers_removed, "Removed tracking pixels");
+            }
+            Some(rewritten.html)
+        }
+        (html, _) => html,
+    };
+
     const LINK_PROXY_MAX_CHARS: usize = 200_000;
     let body_html = match (body_html, link_proxy) {
         (Some(html), Some(Extension(secret))) if !is_encrypted => {

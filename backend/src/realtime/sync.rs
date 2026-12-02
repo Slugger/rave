@@ -264,29 +264,41 @@ async fn index_one_body(
             .map_err(|e| format!("DB error: {e}"))?;
         }
 
-        // Re-index with body text.
-        if let Some(ref text) = body.text_plain {
-            let msg = db::pool::with_user_db(db_pool_manager, user_hash, {
-                let folder = folder.clone();
-                let uid = *uid;
-                move |conn| db::messages::get_single_message(conn, &folder, uid)
-            })
-            .await
-            .map_err(|e| format!("DB error: {e}"))?;
-            if let Some(msg) = msg {
-                let indexable = IndexableMessage {
-                    uid: msg.uid,
-                    folder: msg.folder,
-                    subject: msg.subject,
-                    from_address: msg.from_address,
-                    from_name: msg.from_name,
-                    to_addresses: msg.to_addresses,
-                    body_text: text.clone(),
-                    date_epoch: msg.date_epoch,
-                    has_attachments: msg.has_attachments,
-                };
-                let _ = user_index.index_message(&indexable);
+        let msg = db::pool::with_user_db(db_pool_manager, user_hash, {
+            let folder = folder.clone();
+            let uid = *uid;
+            move |conn| db::messages::get_single_message(conn, &folder, uid)
+        })
+        .await
+        .map_err(|e| format!("DB error: {e}"))?;
+
+        // Prefetch remote images of recent mail through the image proxy, so that
+        // opening the message later sends nothing to the sender.
+        if let (Some(proxy), Some(html), Some(m)) = (crate::image_proxy::global(), body.text_html.as_deref(), msg.as_ref()) {
+            let max_age = i64::from(proxy.prefetch_days) * 24 * 3600;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            if m.date_epoch > 0 && now - m.date_epoch <= max_age {
+                proxy.prefetch(user_hash, html);
             }
+        }
+
+        // Re-index with body text.
+        if let (Some(text), Some(msg)) = (body.text_plain.as_ref(), msg) {
+            let indexable = IndexableMessage {
+                uid: msg.uid,
+                folder: msg.folder,
+                subject: msg.subject,
+                from_address: msg.from_address,
+                from_name: msg.from_name,
+                to_addresses: msg.to_addresses,
+                body_text: text.clone(),
+                date_epoch: msg.date_epoch,
+                has_attachments: msg.has_attachments,
+            };
+            let _ = user_index.index_message(&indexable);
         }
     }
 

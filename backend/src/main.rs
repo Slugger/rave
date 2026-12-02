@@ -6,10 +6,12 @@ mod error;
 mod db;
 mod email_theme;
 mod folder_cipher;
+mod image_proxy;
 mod imap;
 mod link_proxy;
 mod mail_transport;
 mod mfa;
+mod net_guard;
 mod sieve;
 mod smtp;
 mod auth;
@@ -135,6 +137,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+
+    // Privacy image proxy (remote images in mail), with a daily prune of images
+    // nobody has looked at for 60 days.
+    if config.image_proxy_enabled {
+        let proxy = Arc::new(image_proxy::ImageProxy::new(&config.data_dir, config.image_prefetch_days)?);
+        image_proxy::install(Arc::clone(&proxy));
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(24 * 3600));
+            loop {
+                interval.tick().await;
+                proxy.prune(Duration::from_secs(60 * 24 * 3600)).await;
+            }
+        });
+        tracing::info!(prefetch_days = config.image_prefetch_days, "Image proxy enabled");
+    }
 
     // Build the passkey service (disabled when RP_ID / RP_ORIGIN are not set).
     let passkey_service = Arc::new(PasskeyService::from_config(&config)?);

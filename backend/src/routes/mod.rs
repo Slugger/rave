@@ -14,6 +14,7 @@ pub mod folder_mgmt;
 pub mod folders;
 pub mod health;
 pub mod identities;
+pub mod image_proxy;
 pub mod link_proxy;
 pub mod messages;
 pub mod notification_preferences;
@@ -532,6 +533,8 @@ pub fn create_router(svc: AppServices) -> Router {
 
     let api_router = Router::new()
         .route("/health", get(health::health_check))
+        // Signed, cookie-less (see routes/image_proxy.rs); 404 unless IMAGE_PROXY_ENABLED.
+        .route("/img/{user}/{exp}/{sig}/{u}", get(image_proxy::serve))
         .nest("/auth", auth_router)
         .merge(ws_route)
         .merge(protected_data);

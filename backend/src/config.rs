@@ -92,6 +92,17 @@ pub struct AppConfig {
     #[serde(default)]
     pub link_proxy_enabled: bool,
 
+    /// Load remote images in mail through a privacy proxy on this server (the sender
+    /// never sees the reader's IP or browser), remove tracking pixels, and prefetch
+    /// new messages' images on sync so opening a message reveals nothing.
+    /// Signing key in data_dir/image_proxy.key (auto-generated).
+    #[serde(default)]
+    pub image_proxy_enabled: bool,
+
+    /// Prefetch images only for messages newer than this many days.
+    #[serde(default = "default_image_prefetch_days")]
+    pub image_prefetch_days: u32,
+
     /// WebAuthn relying party ID (e.g. "box.example.com").
     /// Required for passkey enrollment and authentication. When unset, passkey routes
     /// return 503.
@@ -159,6 +170,10 @@ pub struct AppConfig {
 
 fn default_pgp_enabled() -> bool {
     true
+}
+
+fn default_image_prefetch_days() -> u32 {
+    14
 }
 
 fn default_sieve_port() -> u16 {

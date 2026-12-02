@@ -29,15 +29,21 @@ const TAG_BYTES: usize = 16;
 /// Generate or load the 32-byte proxy secret from `{data_dir}/link_proxy.key`.
 /// Creates and persists the file on first run.
 pub fn load_or_create_secret(data_dir: &str) -> Result<Vec<u8>, String> {
-    let path = std::path::Path::new(data_dir).join("link_proxy.key");
+    load_or_create_key_file(data_dir, "link_proxy.key")
+}
+
+/// Generate or load a 32-byte signing secret from `{data_dir}/{file_name}`.
+/// Creates and persists the file on first run.
+pub fn load_or_create_key_file(data_dir: &str, file_name: &str) -> Result<Vec<u8>, String> {
+    let path = std::path::Path::new(data_dir).join(file_name);
 
     if path.exists() {
         let hex = std::fs::read_to_string(&path)
-            .map_err(|e| format!("Failed to read link_proxy.key: {e}"))?;
+            .map_err(|e| format!("Failed to read {file_name}: {e}"))?;
         let bytes = decode_hex(hex.trim())
-            .map_err(|e| format!("link_proxy.key is corrupt: {e}"))?;
+            .map_err(|e| format!("{file_name} is corrupt: {e}"))?;
         if bytes.len() != 32 {
-            return Err("link_proxy.key must be 32 bytes (64 hex chars)".into());
+            return Err(format!("{file_name} must be 32 bytes (64 hex chars)"));
         }
         return Ok(bytes);
     }
@@ -46,8 +52,8 @@ pub fn load_or_create_secret(data_dir: &str) -> Result<Vec<u8>, String> {
     rand::rng().fill_bytes(secret.as_mut_slice());
     let hex = encode_hex(&secret);
     std::fs::write(&path, &hex)
-        .map_err(|e| format!("Failed to write link_proxy.key: {e}"))?;
-    tracing::info!("Generated new link proxy signing key at {}", path.display());
+        .map_err(|e| format!("Failed to write {file_name}: {e}"))?;
+    tracing::info!("Generated new signing key at {}", path.display());
     Ok(secret.to_vec())
 }
 
@@ -83,9 +89,16 @@ pub fn rewrite_html_links(html: &str, secret: &[u8], user_hash: &str, base: &str
 /// Build the HMAC-signed query string for a single URL.
 /// Returns `u=<b64url>&exp=<exp>&s=<hex_tag>`.
 pub fn sign_url(secret: &[u8], url: &str, user_hash: &str, exp: i64) -> String {
+    let (u, s) = sign_parts(secret, url, user_hash, exp);
+    format!("u={u}&exp={exp}&s={s}")
+}
+
+/// The signed parts for one URL: `(base64url(url), hex_tag)`, for callers that put
+/// them in a path instead of a query string. Verify with [`verify`].
+pub fn sign_parts(secret: &[u8], url: &str, user_hash: &str, exp: i64) -> (String, String) {
     let tag = compute_mac(secret, url, user_hash, exp);
     let u = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(url.as_bytes());
-    format!("u={u}&exp={exp}&s={}", encode_hex(&tag))
+    (u, encode_hex(&tag))
 }
 
 /// Verify the query params from /api/v1/link. Returns the destination URL on success.
