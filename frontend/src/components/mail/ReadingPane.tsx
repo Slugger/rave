@@ -569,6 +569,10 @@ export function ReadingPane() {
           {data.attachments.map((att, i) => {
             // Images shown in the body are not listed again (as in Gmail).
             if (att.inline) return null;
+            // A nameless part with the same size as a named one is the same
+            // content twice (calendar invitations carry the invite both as a
+            // text/calendar body part and as invite.ics).
+            if (!att.filename && data.attachments.some((o) => o !== att && o.filename && o.size === att.size)) return null;
             const Icon = attachmentIcon(att.content_type ?? "");
             return (
               <button
