@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_VIEW, hashToView, viewToHash } from "../urlState";
+
+describe("urlState", () => {
+  it("round-trips mail views, including folder paths and searches", () => {
+    const views = [
+      { ...DEFAULT_VIEW },
+      { ...DEFAULT_VIEW, folder: "Old/Work/Projects", uid: 4711 },
+      { ...DEFAULT_VIEW, folder: "K&APY-p", uid: 12, query: "invoice from the bank" },
+      { ...DEFAULT_VIEW, tagId: "tag-1", uid: 3 },
+    ];
+    for (const v of views) {
+      expect(hashToView(viewToHash(v))).toEqual(v);
+    }
+    expect(viewToHash({ ...DEFAULT_VIEW, folder: "Old/Jobb", uid: 5 })).toBe("#/mail/Old%2FJobb/5");
+  });
+
+  it("round-trips the other views", () => {
+    expect(hashToView(viewToHash({ ...DEFAULT_VIEW, viewMode: "settings", settingsTab: "filters" }))?.settingsTab).toBe("filters");
+    expect(hashToView("#/contacts")?.viewMode).toBe("contacts");
+    expect(hashToView("#/calendar")?.viewMode).toBe("calendar");
+  });
+
+  it("ignores hashes that are not views", () => {
+    expect(hashToView("")).toBeNull();
+    expect(hashToView("#section-2")).toBeNull();
+    expect(hashToView("#/mail")).toBeNull();
+    expect(hashToView("#/mail/%E0%A4%A")).toBeNull();
+    expect(hashToView("#/unknown/x")).toBeNull();
+  });
+
+  it("drops a non-numeric uid", () => {
+    expect(hashToView("#/mail/INBOX/abc")?.uid).toBeNull();
+  });
+});

@@ -25,12 +25,14 @@ import { CommandPalette } from "@/components/shared/CommandPalette";
 import { PreferencesLoader } from "@/components/PreferencesLoader";
 import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { useUrlSync } from "@/hooks/useUrlSync";
 
 export default function MailPage() {
   const viewMode = useUiStore((s: UiState) => s.viewMode);
   const effectiveAnimationMode = useUiStore((s: UiState) => s.effectiveAnimationMode);
   useKeyboardShortcuts();
   useDocumentTitle();
+  useUrlSync();
   useMobileNav();
   const { showBanner, requestPermission, dismissBanner, handleEvent } = useNotifications();
   const { status: wsStatus, failCount: wsFailCount } = useWebSocket(handleEvent);

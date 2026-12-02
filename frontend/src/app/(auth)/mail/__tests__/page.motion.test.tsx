@@ -16,6 +16,10 @@ vi.mock("@/hooks/useKeyboardShortcuts", () => ({
   useKeyboardShortcuts: vi.fn(),
 }));
 
+vi.mock("@/hooks/useUrlSync", () => ({
+  useUrlSync: vi.fn(),
+}));
+
 vi.mock("@/hooks/useFolders", () => ({
   useFolders: () => ({ data: { folders: [] }, status: "success" }),
 }));

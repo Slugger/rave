@@ -1,0 +1,87 @@
+/**
+ * The navigable part of the UI state, mirrored in the URL hash so a reload keeps the
+ * open folder, message, search or settings tab, and the browser's Back/Forward work.
+ *
+ *   #/mail/<folder>[/<uid>][?q=<search>]
+ *   #/tag/<tagId>[/<uid>][?q=<search>]
+ *   #/settings/<tab>
+ *   #/contacts
+ *   #/calendar
+ *
+ * Folder names are the raw IMAP names, URI-encoded (a "/" in a path becomes %2F).
+ */
+
+export type ViewMode = "mail" | "contacts" | "settings" | "calendar";
+
+export interface UrlView {
+  viewMode: ViewMode;
+  folder: string;
+  tagId: string | null;
+  uid: number | null;
+  query: string | null;
+  settingsTab: string | null;
+}
+
+export const DEFAULT_VIEW: UrlView = {
+  viewMode: "mail",
+  folder: "INBOX",
+  tagId: null,
+  uid: null,
+  query: null,
+  settingsTab: null,
+};
+
+export function viewToHash(v: UrlView): string {
+  switch (v.viewMode) {
+    case "settings":
+      return v.settingsTab ? `#/settings/${encodeURIComponent(v.settingsTab)}` : "#/settings";
+    case "contacts":
+      return "#/contacts";
+    case "calendar":
+      return "#/calendar";
+    default: {
+      let h = v.tagId ? `#/tag/${encodeURIComponent(v.tagId)}` : `#/mail/${encodeURIComponent(v.folder)}`;
+      if (v.uid !== null) h += `/${v.uid}`;
+      if (v.query) h += `?q=${encodeURIComponent(v.query)}`;
+      return h;
+    }
+  }
+}
+
+/** Parse a hash; null when it is not one of ours (then the current view is kept). */
+export function hashToView(hash: string): UrlView | null {
+  const raw = hash.replace(/^#/, "");
+  if (!raw.startsWith("/")) return null;
+  const [path, search = ""] = raw.slice(1).split("?", 2);
+  const parts = path.split("/").filter(Boolean);
+  let decoded: string[];
+  try {
+    decoded = parts.map(decodeURIComponent);
+  } catch {
+    return null;
+  }
+  const query = new URLSearchParams(search).get("q");
+
+  switch (decoded[0]) {
+    case "settings":
+      return { ...DEFAULT_VIEW, viewMode: "settings", settingsTab: decoded[1] ?? null };
+    case "contacts":
+      return { ...DEFAULT_VIEW, viewMode: "contacts" };
+    case "calendar":
+      return { ...DEFAULT_VIEW, viewMode: "calendar" };
+    case "mail":
+    case "tag": {
+      if (!decoded[1]) return null;
+      const uid = decoded[2] !== undefined && /^\d+$/.test(decoded[2]) ? Number(decoded[2]) : null;
+      return {
+        ...DEFAULT_VIEW,
+        folder: decoded[0] === "mail" ? decoded[1] : DEFAULT_VIEW.folder,
+        tagId: decoded[0] === "tag" ? decoded[1] : null,
+        uid,
+        query: query || null,
+      };
+    }
+    default:
+      return null;
+  }
+}

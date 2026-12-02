@@ -62,6 +62,8 @@ export interface UiState {
   searchQuery: string;
   searchActive: boolean;
   viewMode: "mail" | "contacts" | "settings" | "calendar";
+  /** Active tab of the settings view (mirrored in the URL). */
+  settingsTab: string;
   selectedMessageUids: number[];
   bulkSelectMode: boolean;
   activeTagId: string | null;
@@ -91,6 +93,7 @@ export interface UiState {
   setSearchActive: (active: boolean) => void;
   clearSearch: () => void;
   setViewMode: (mode: "mail" | "contacts" | "settings" | "calendar") => void;
+  setSettingsTab: (tab: string) => void;
   toggleBulkSelect: (uid: number) => void;
   selectAllMessages: (uids: number[]) => void;
   clearBulkSelection: () => void;
@@ -122,6 +125,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   searchQuery: "",
   searchActive: false,
   viewMode: "mail",
+  settingsTab: "display",
   selectedMessageUids: [],
   bulkSelectMode: false,
   activeTagId: null,
@@ -157,6 +161,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   setSearchActive: (active) => set({ searchActive: active }),
   clearSearch: () => set({ searchQuery: "", searchActive: false, searchResultCount: null }),
   setViewMode: (mode) => set({ viewMode: mode }),
+  setSettingsTab: (tab) => set({ settingsTab: tab }),
   toggleBulkSelect: (uid) =>
     set((state) => {
       const exists = state.selectedMessageUids.includes(uid);

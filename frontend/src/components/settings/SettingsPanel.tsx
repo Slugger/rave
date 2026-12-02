@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -31,9 +30,12 @@ const BASE_TABS: { id: Tab; label: string }[] = [
 export function SettingsPanel() {
   const setViewMode = useUiStore((s) => s.setViewMode);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
-  const [activeTab, setActiveTab] = useState<Tab>("display");
+  const storedTab = useUiStore((s) => s.settingsTab);
+  const setActiveTab = useUiStore((s) => s.setSettingsTab);
   const pgpEnabled = useServerCapability("pgp");
   const TABS = pgpEnabled ? [...BASE_TABS, { id: "pgp" as Tab, label: "PGP Keys" }] : BASE_TABS;
+  // A tab from the URL that does not exist (e.g. pgp when disabled) falls back to the first.
+  const activeTab: Tab = TABS.some((t) => t.id === storedTab) ? (storedTab as Tab) : "display";
 
   const shouldAnimate = effectiveAnimationMode !== "off";
   const tokens = getMotionTokens(effectiveAnimationMode);

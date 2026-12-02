@@ -1,0 +1,96 @@
+"use client";
+
+import { useEffect } from "react";
+import { useUiStore, type UiState } from "@/stores/useUiStore";
+import { hashToView, viewToHash, type UrlView } from "@/lib/urlState";
+
+function currentView(s: UiState): UrlView {
+  return {
+    viewMode: s.viewMode,
+    folder: s.activeFolder,
+    tagId: s.activeTagId,
+    uid: s.selectedMessageUid,
+    query: s.searchActive && s.searchQuery ? s.searchQuery : null,
+    settingsTab: s.settingsTab,
+  };
+}
+
+/** Put the store into the state described by the URL. */
+function applyView(v: UrlView) {
+  const s = useUiStore.getState();
+  if (v.viewMode !== s.viewMode) s.setViewMode(v.viewMode);
+  if (v.viewMode === "settings") {
+    if (v.settingsTab && v.settingsTab !== s.settingsTab) s.setSettingsTab(v.settingsTab);
+    return;
+  }
+  if (v.viewMode !== "mail") return;
+
+  // Changing folder/tag clears the selection, so only do it when it differs.
+  if (v.tagId) {
+    if (v.tagId !== s.activeTagId) s.setActiveTag(v.tagId);
+  } else if (v.folder !== s.activeFolder || s.activeTagId) {
+    s.setActiveFolder(v.folder);
+  }
+  if (v.query) {
+    if (v.query !== s.searchQuery || !s.searchActive) {
+      s.setSearchQuery(v.query);
+      s.setSearchActive(true);
+    }
+  } else if (s.searchActive) {
+    s.clearSearch();
+  }
+  if (useUiStore.getState().selectedMessageUid !== v.uid) s.selectMessage(v.uid);
+}
+
+/**
+ * Mirror the open view (folder, message, search, settings tab, ...) in the URL hash:
+ * a reload restores it, and Back/Forward move between views. Mount once.
+ */
+export function useUrlSync() {
+  useEffect(() => {
+    let applying = false;
+
+    const fromUrl = () => {
+      const v = hashToView(window.location.hash);
+      if (!v) return;
+      applying = true;
+      try {
+        applyView(v);
+      } finally {
+        applying = false;
+      }
+    };
+
+    // Restore the view in the URL on load, then make the URL reflect the state.
+    fromUrl();
+    window.history.replaceState(window.history.state, "", viewToHash(currentView(useUiStore.getState())));
+
+    const unsubscribe = useUiStore.subscribe((state, prev) => {
+      if (applying) return;
+      const next = viewToHash(currentView(state));
+      if (next === window.location.hash) return;
+      const before = currentView(prev);
+      const after = currentView(state);
+      // Typing a search refines the current entry; anything else is a new step.
+      const onlySearch =
+        before.viewMode === after.viewMode &&
+        before.folder === after.folder &&
+        before.tagId === after.tagId &&
+        before.uid === after.uid &&
+        before.settingsTab === after.settingsTab &&
+        before.query !== null &&
+        after.query !== null;
+      if (onlySearch) {
+        window.history.replaceState(window.history.state, "", next);
+      } else {
+        window.history.pushState(window.history.state, "", next);
+      }
+    });
+
+    window.addEventListener("popstate", fromUrl);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("popstate", fromUrl);
+    };
+  }, []);
+}
