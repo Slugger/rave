@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, type MouseEvent } from "react";
-import { useRouter } from "next/navigation";
 import {
   Mail,
   PenSquare,
@@ -10,11 +9,8 @@ import {
   Settings,
   Moon,
   Sun,
-  Keyboard,
-  LogOut,
 } from "lucide-react";
 import { Tooltip } from "radix-ui";
-import { apiPost } from "@/lib/api";
 import { runThemeSpreadTransition } from "@/lib/motion/theme-spread";
 import { cn } from "@/lib/utils";
 import { useComposeStore } from "@/stores/useComposeStore";
@@ -22,7 +18,6 @@ import { useUiStore } from "@/stores/useUiStore";
 import { useUpdateDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { ConnectionStatus } from "@/components/shared/ConnectionStatus";
 import { useWsStatus } from "@/lib/ws-context";
-import { useQueryClient } from "@tanstack/react-query";
 
 type NavButtonClickEvent = MouseEvent<Element>;
 
@@ -89,8 +84,6 @@ const THEME_STORAGE_KEY = "rav-theme";
 
 export function NavRail() {
   const { status: wsStatus, failCount: wsFailCount } = useWsStatus();
-  const router = useRouter();
-  const queryClient = useQueryClient();
   const viewMode = useUiStore((s) => s.viewMode);
   const setViewMode = useUiStore((s) => s.setViewMode);
   const setTheme = useUiStore((s) => s.setTheme);
@@ -111,15 +104,6 @@ export function NavRail() {
     updatePrefs.mutate({ theme: next });
   }, [effectiveAnimationMode, resolvedTheme, setTheme, updatePrefs]);
 
-  const handleLogout = useCallback(async () => {
-    try {
-      await apiPost("/auth/logout", {});
-    } catch {
-      // Even if the API call fails, redirect to login
-    }
-    queryClient.clear();
-    router.replace("/");
-  }, [router, queryClient]);
 
   return (
     <Tooltip.Provider delayDuration={400}>
@@ -175,12 +159,6 @@ export function NavRail() {
             active={viewMode === "calendar"}
             onClick={() => setViewMode(viewMode === "calendar" ? "mail" : "calendar")}
           />
-          <NavButton
-            icon={<Settings className="size-5" />}
-            label="Settings"
-            active={viewMode === "settings"}
-            onClick={() => setViewMode(viewMode === "settings" ? "mail" : "settings")}
-          />
         </div>
 
         {/* Spacer */}
@@ -201,15 +179,12 @@ export function NavRail() {
             label={resolvedTheme === "dark" ? "Light mode" : "Dark mode"}
             onClick={toggleTheme}
           />
+          {/* Keyboard shortcuts and sign-out live under Settings → Account. */}
           <NavButton
-            icon={<Keyboard className="size-5" />}
-            label="Keyboard shortcuts"
-            onClick={() => useUiStore.getState().setShortcutsOpen(true)}
-          />
-          <NavButton
-            icon={<LogOut className="size-5" />}
-            label="Logout"
-            onClick={handleLogout}
+            icon={<Settings className="size-5" />}
+            label="Settings"
+            active={viewMode === "settings"}
+            onClick={() => setViewMode(viewMode === "settings" ? "mail" : "settings")}
           />
         </div>
 

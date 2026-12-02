@@ -20,6 +20,10 @@ vi.mock("@/hooks/useUrlSync", () => ({
   useUrlSync: vi.fn(),
 }));
 
+vi.mock("@/hooks/useIdentities", () => ({
+  useIdentities: () => ({ data: [] }),
+}));
+
 vi.mock("@/hooks/useFolders", () => ({
   useFolders: () => ({ data: { folders: [] }, status: "success" }),
 }));
@@ -47,6 +51,7 @@ vi.mock("@/components/shared/NavRail", () => ({
 
 vi.mock("@/components/mail/FolderTree", () => ({
   FolderTree: vi.fn(() => <div data-testid="folder-tree" />),
+  formatFolderName: (name: string) => name,
 }));
 
 vi.mock("@/components/mail/MessageList", () => ({

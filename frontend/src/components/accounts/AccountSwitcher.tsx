@@ -60,7 +60,9 @@ export function AccountSwitcher() {
     }
   }, [isOpen]);
 
-  if (accounts.length === 0) {
+  // With a single account there is nothing to switch between; adding one and
+  // signing out are under Settings → Account.
+  if (accounts.length <= 1) {
     return null;
   }
 

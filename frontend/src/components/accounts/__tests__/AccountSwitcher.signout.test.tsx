@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
@@ -62,15 +62,10 @@ describe("AccountSwitcher sign out", () => {
     mockApiPost.mockClear();
   });
 
-  it("offers sign out with a single account", async () => {
+  it("is not shown with a single account (sign-out is under Settings → Account)", () => {
     mockAuthState.accounts = [admin];
-    render(<AccountSwitcher />);
-
-    fireEvent.click(screen.getByRole("button", { name: /admin@example.com/i }));
-    expect(screen.queryByText("Sign out all accounts")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-
-    await waitFor(() => expect(mockApiPost).toHaveBeenCalledWith("/auth/logout", {}));
+    const { container } = render(<AccountSwitcher />);
+    expect(container.innerHTML).toBe("");
   });
 
   it("offers sign out of all accounts with several accounts", () => {
