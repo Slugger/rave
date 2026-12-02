@@ -1,5 +1,6 @@
 mod client;
 mod generator;
+pub mod script;
 
 pub use generator::is_sieve_capable;
 
@@ -8,11 +9,79 @@ use std::sync::Arc;
 use crate::config::AppConfig;
 use crate::db::filters::FilterRule;
 
+use client::{SieveConn, SieveTarget};
+use script::Script;
+
+fn target(config: &AppConfig) -> Option<SieveTarget> {
+    Some(SieveTarget {
+        host: config.sieve_host.clone()?,
+        port: config.sieve_port,
+        ca_cert_path: config.tls_ca_cert_path.clone(),
+    })
+}
+
+/// Whether filters live in a server-side Sieve script (SIEVE_HOST + SIEVE_SCRIPT)
+/// instead of Rav's database.
+pub fn server_mode(config: &AppConfig) -> bool {
+    config.sieve_host.is_some() && config.sieve_script.is_some()
+}
+
 /// Push all rules to ManageSieve if sieve_host is configured. Best-effort: logs on failure.
+/// (Database mode only; in server mode the script itself is edited.)
 pub async fn push_filters(config: &Arc<AppConfig>, email: &str, password: &str, rules: &[FilterRule]) {
-    let Some(ref host) = config.sieve_host else { return; };
+    if server_mode(config) {
+        return;
+    }
+    let Some(target) = target(config) else { return };
     let script = generator::generate_sieve_script(rules);
-    if let Err(e) = client::push_script(host, config.sieve_port, email, password, "rav-filters", &script).await {
+    if let Err(e) = client::push_script(&target, email, password, "rav-filters", &script).await {
         tracing::warn!(error = %e, "ManageSieve push failed - filters will apply via IDLE only");
+    }
+}
+
+/// An open server-side script: edit it with `script`, then `save`.
+pub struct ServerScript {
+    conn: SieveConn,
+    name: String,
+    /// The script did not exist (or none was active): create and activate it on save.
+    activate: bool,
+    pub script: Script,
+}
+
+impl ServerScript {
+    /// Read the configured script. SIEVE_SCRIPT is a script name, or "active" for
+    /// whichever script is active (falling back to "rav-filters" when none is).
+    pub async fn open(config: &AppConfig, email: &str, password: &str) -> Result<Self, String> {
+        let target = target(config).ok_or("ManageSieve is not configured")?;
+        let wanted = config.sieve_script.clone().ok_or("SIEVE_SCRIPT is not set")?;
+        let mut conn = SieveConn::connect(&target, email, password).await?;
+        let scripts = conn.list_scripts().await?;
+        let follow_active = wanted.eq_ignore_ascii_case("active");
+        let name = if follow_active {
+            scripts.iter().find(|(_, active)| *active).map(|(n, _)| n.clone()).unwrap_or_else(|| "rav-filters".to_string())
+        } else {
+            wanted
+        };
+        let exists = scripts.iter().any(|(n, _)| *n == name);
+        let text = if exists { conn.get_script(&name).await? } else { String::new() };
+        // Activate only a script Rav creates. A named existing script is left as it
+        // is: it may be run another way (e.g. sieve-filter on a file) on purpose.
+        let activate = !exists && (follow_active || !scripts.iter().any(|(_, active)| *active));
+        Ok(Self { conn, name, activate, script: Script::parse(&text) })
+    }
+
+    /// Write the script back. The server validates it; a rejection is returned as-is.
+    pub async fn save(mut self) -> Result<(), String> {
+        let text = self.script.to_text();
+        self.conn.put_script(&self.name, &text).await?;
+        if self.activate {
+            self.conn.set_active(&self.name).await?;
+        }
+        self.conn.logout().await;
+        Ok(())
+    }
+
+    pub async fn close(self) {
+        self.conn.logout().await;
     }
 }

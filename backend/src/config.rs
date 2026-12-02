@@ -142,6 +142,13 @@ pub struct AppConfig {
     #[serde(default = "default_sieve_port")]
     pub sieve_port: u16,
 
+    /// Edit a server-side Sieve script as the filter rules instead of keeping them in
+    /// SQLite: a script name, or "active" for the active script. Needs SIEVE_HOST.
+    /// Rules are read from and written back to the script (untouched rules keep their
+    /// exact text), so other Sieve editors can be used alongside Rav.
+    #[serde(default)]
+    pub sieve_script: Option<String>,
+
     /// Max concurrent SQLite connections held per user in the connection pool.
     #[serde(default = "default_db_pool_max_connections_per_user")]
     pub db_pool_max_connections_per_user: u32,

@@ -12,7 +12,7 @@ export type FilterCondition = {
    * Size field: greater_than | less_than
    * Boolean fields: ignored
    */
-  op: "contains" | "not_contains" | "equals" | "not_equals" | "starts_with" | "ends_with" | "matches_regex" | "greater_than" | "less_than";
+  op: "contains" | "not_contains" | "equals" | "not_equals" | "starts_with" | "ends_with" | "matches_regex" | "greater_than" | "less_than" | "domain_contains" | "domain_equals";
   /** Value to match. Empty for boolean fields. Bytes for size field. */
   value: string;
 };
@@ -46,6 +46,11 @@ export type FilterRule = {
   stop_processing: boolean;
   created_at: string;
   updated_at: string;
+  /**
+   * Server-side Sieve mode: the rule's Sieve text when the editor cannot represent it.
+   * Such a rule is edited as text; conditions/actions are empty.
+   */
+  raw?: string;
 };
 
 /** Body for POST /api/filters. */
@@ -57,6 +62,8 @@ export type CreateFilterRule = {
   match_mode?: "all" | "any";
   actions: FilterAction[];
   stop_processing?: boolean;
+  /** Server-side Sieve mode: store this Sieve text as the rule instead. */
+  raw?: string;
 };
 
 /** Body for PUT /api/filters/{id}. All fields optional. */
@@ -68,6 +75,8 @@ export type UpdateFilterRule = {
   match_mode?: "all" | "any";
   actions?: FilterAction[];
   stop_processing?: boolean;
+  /** Server-side Sieve mode: replace the rule with this Sieve text. */
+  raw?: string;
 };
 
 /** Body for PUT /api/filters/reorder. */
@@ -79,6 +88,8 @@ export type ReorderFiltersBody = {
 /** Response shape for GET /api/filters and PUT /api/filters/reorder. */
 export type FiltersResponse = {
   rules: FilterRule[];
+  /** "sieve": the rules are a Sieve script on the mail server (SIEVE_SCRIPT). */
+  source?: "sieve" | "local";
 };
 
 /** Response shape for POST /api/filters/apply. */

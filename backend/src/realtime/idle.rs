@@ -440,7 +440,9 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
 
     let sieve_active = config.sieve_host.is_some();
 
-    if !rules.is_empty() {
+    // With a server-side script as the source of truth the server filters new mail;
+    // applying rules here too would act on it twice.
+    if !rules.is_empty() && !crate::sieve::server_mode(config) {
     'msg: for msg in &new_messages {
         let matched = db::pool::with_user_db(db_pool_manager, user_hash, {
             let ctx = OwnedMessageContext {

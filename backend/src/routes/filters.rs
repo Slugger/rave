@@ -8,8 +8,10 @@ use serde::Deserialize;
 use crate::auth::session::SessionState;
 use crate::config::AppConfig;
 use crate::db;
-use crate::db::filters::{CreateFilterRule, MessageContext, UpdateFilterRule};
+use crate::db::filters::{CreateFilterRule, FilterRule, MessageContext, UpdateFilterRule};
 use crate::error::AppError;
+use crate::sieve::script::{RuleData, RuleEdit};
+use crate::sieve::{ServerScript, server_mode};
 use crate::imap::client::{ImapClient, ImapCredentials};
 use crate::mail_transport::MailTransport;
 use crate::smtp::client::{SendableMessage, SmtpClient, SmtpCredentials};
@@ -42,17 +44,57 @@ fn push_sieve_async(config: &Arc<AppConfig>, session: &SessionState, rules: Vec<
     });
 }
 
+/// Create body: the rule fields, or (server-side Sieve mode) raw Sieve text.
+#[derive(Deserialize)]
+pub struct CreateBody {
+    #[serde(flatten)]
+    rule: CreateFilterRule,
+    #[serde(default)]
+    raw: Option<String>,
+}
+
+/// Update body: changed rule fields, or (server-side Sieve mode) raw Sieve text.
+#[derive(Deserialize)]
+pub struct UpdateBody {
+    #[serde(flatten)]
+    rule: UpdateFilterRule,
+    #[serde(default)]
+    raw: Option<String>,
+}
+
+async fn open_script(config: &AppConfig, session: &SessionState) -> Result<ServerScript, AppError> {
+    ServerScript::open(config, &session.email, &session.password)
+        .await
+        .map_err(|e| AppError::ServiceUnavailable(format!("Could not read the Sieve script: {e}")))
+}
+
+/// Write the script back; the server's validation message is shown to the user.
+async fn save_script(s: ServerScript) -> Result<(), AppError> {
+    s.save().await.map_err(|e| AppError::BadRequest(format!("The server rejected the filters: {e}")))
+}
+
+fn rules_response(rules: Vec<FilterRule>, config: &AppConfig) -> Response {
+    Json(serde_json::json!({ "rules": rules, "source": if server_mode(config) { "sieve" } else { "local" } })).into_response()
+}
+
 /// `GET /api/filters`
 pub async fn list_filters_handler(
     Extension(session): Extension<SessionState>,
+    Extension(config): Extension<Arc<AppConfig>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
 ) -> Result<Response, AppError> {
+    if server_mode(&config) {
+        let s = open_script(&config, &session).await?;
+        let rules = s.script.rules();
+        s.close().await;
+        return Ok(rules_response(rules, &config));
+    }
     let rules = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
         db::filters::list_filters(conn)
     })
     .await
     .map_err(AppError::InternalError)?;
-    Ok(Json(serde_json::json!({ "rules": rules })).into_response())
+    Ok(rules_response(rules, &config))
 }
 
 /// `POST /api/filters`
@@ -60,8 +102,28 @@ pub async fn create_filter_handler(
     Extension(session): Extension<SessionState>,
     Extension(config): Extension<Arc<AppConfig>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
-    Json(body): Json<CreateFilterRule>,
+    Json(CreateBody { rule: body, raw }): Json<CreateBody>,
 ) -> Result<Response, AppError> {
+    if server_mode(&config) {
+        let edit = match raw {
+            Some(text) => RuleEdit::Raw { name: body.name, text },
+            None => RuleEdit::Structured {
+                name: body.name,
+                data: RuleData {
+                    enabled: body.enabled,
+                    match_mode: body.match_mode,
+                    conditions: body.conditions,
+                    actions: body.actions,
+                    stop_processing: body.stop_processing,
+                },
+            },
+        };
+        let mut s = open_script(&config, &session).await?;
+        let id = s.script.add(edit).map_err(AppError::BadRequest)?;
+        let rule = s.script.rules().into_iter().find(|r| r.id == id);
+        save_script(s).await?;
+        return Ok(Json(rule).into_response());
+    }
     let (rule, rules) = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         let rule = db::filters::create_filter(conn, &body)?;
         let rules = db::filters::list_filters(conn).unwrap_or_default();
@@ -79,8 +141,37 @@ pub async fn update_filter_handler(
     Extension(config): Extension<Arc<AppConfig>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<String>,
-    Json(body): Json<UpdateFilterRule>,
+    Json(UpdateBody { rule: body, raw }): Json<UpdateBody>,
 ) -> Result<Response, AppError> {
+    if server_mode(&config) {
+        let mut s = open_script(&config, &session).await?;
+        let current = s
+            .script
+            .rules()
+            .into_iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| AppError::NotFound("Filter rule not found".to_string()))?;
+        let name = body.name.unwrap_or(current.name);
+        let edit = match (raw, current.raw) {
+            (Some(text), _) => RuleEdit::Raw { name, text },
+            // A raw rule renamed or toggled without new text: keep its text.
+            (None, Some(text)) if body.conditions.is_none() && body.actions.is_none() => RuleEdit::Raw { name, text },
+            _ => RuleEdit::Structured {
+                name,
+                data: RuleData {
+                    enabled: body.enabled.unwrap_or(current.enabled),
+                    match_mode: body.match_mode.unwrap_or(current.match_mode),
+                    conditions: body.conditions.unwrap_or(current.conditions),
+                    actions: body.actions.unwrap_or(current.actions),
+                    stop_processing: body.stop_processing.unwrap_or(current.stop_processing),
+                },
+            },
+        };
+        s.script.update(&id, edit).map_err(AppError::BadRequest)?;
+        let rule = s.script.rules().into_iter().find(|r| r.id == id);
+        save_script(s).await?;
+        return Ok(Json(rule).into_response());
+    }
     let (rule, rules) = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         let rule = db::filters::update_filter(conn, &id, &body)?;
         let rules = db::filters::list_filters(conn).unwrap_or_default();
@@ -100,6 +191,12 @@ pub async fn delete_filter_handler(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {
+    if server_mode(&config) {
+        let mut s = open_script(&config, &session).await?;
+        s.script.delete(&id).map_err(AppError::NotFound)?;
+        save_script(s).await?;
+        return Ok(Json(serde_json::json!({ "status": "ok" })).into_response());
+    }
     let (deleted, rules) = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         let deleted = db::filters::delete_filter(conn, &id)?;
         let rules = db::filters::list_filters(conn).unwrap_or_default();
@@ -127,6 +224,13 @@ pub async fn reorder_filters_handler(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Json(body): Json<ReorderBody>,
 ) -> Result<Response, AppError> {
+    if server_mode(&config) {
+        let mut s = open_script(&config, &session).await?;
+        s.script.reorder(&body.ids).map_err(AppError::BadRequest)?;
+        let rules = s.script.rules();
+        save_script(s).await?;
+        return Ok(rules_response(rules, &config));
+    }
     let rules = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         db::filters::reorder_filters(conn, &body.ids)?;
         db::filters::list_filters(conn)
@@ -134,7 +238,7 @@ pub async fn reorder_filters_handler(
     .await
     .map_err(AppError::InternalError)?;
     push_sieve_async(&config, &session, rules.clone());
-    Ok(Json(serde_json::json!({ "rules": rules })).into_response())
+    Ok(rules_response(rules, &config))
 }
 
 /// `POST /api/filters/apply`
@@ -179,6 +283,15 @@ pub async fn apply_filters_handler(
         })
     };
 
+    let server_rules: Option<Vec<FilterRule>> = if server_mode(&config) {
+        let s = open_script(&config, &session).await?;
+        let rules = s.script.rules();
+        s.close().await;
+        Some(rules)
+    } else {
+        None
+    };
+
     let mut applied = 0u32;
     let mut errors: Vec<String> = Vec::new();
 
@@ -193,8 +306,9 @@ pub async fn apply_filters_handler(
             has_attachments: msg.has_attachments,
             is_reply: msg.in_reply_to.is_some(),
         };
+        let server_rules = server_rules.clone();
         let matched = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-            db::filters::matching_rules(conn, &MessageContext {
+            let ctx = MessageContext {
                 from_address: &owned_ctx.from_address,
                 to_addresses: &owned_ctx.to_addresses,
                 cc_addresses: &owned_ctx.cc_addresses,
@@ -203,7 +317,11 @@ pub async fn apply_filters_handler(
                 size: owned_ctx.size,
                 has_attachments: owned_ctx.has_attachments,
                 is_reply: owned_ctx.is_reply,
-            })
+            };
+            match server_rules {
+                Some(rules) => Ok(db::filters::matching_rules_in(rules, &ctx)),
+                None => db::filters::matching_rules(conn, &ctx),
+            }
         })
         .await;
         let matched = match matched {

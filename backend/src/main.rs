@@ -8,6 +8,7 @@ mod email_theme;
 mod folder_cipher;
 mod image_proxy;
 mod imap;
+mod imap_utf7;
 mod link_proxy;
 mod mail_transport;
 mod mfa;

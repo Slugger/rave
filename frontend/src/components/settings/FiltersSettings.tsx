@@ -35,6 +35,8 @@ const OP_LABELS: Record<string, string> = {
   matches_regex: "matches regex",
   greater_than: "is greater than",
   less_than: "is less than",
+  domain_contains: "domain contains",
+  domain_equals: "domain is",
 };
 
 const ACTION_LABELS: Record<string, string> = {
@@ -50,6 +52,8 @@ const ACTION_LABELS: Record<string, string> = {
 const BOOLEAN_FIELDS = new Set(["has_attachment", "is_reply"]);
 // Fields that use numeric ops only
 const NUMERIC_FIELDS = new Set(["size"]);
+// Address fields (domain ops apply)
+const ADDRESS_FIELDS = new Set(["from", "to", "cc"]);
 
 // ---------------------------------------------------------------------------
 // Size value helpers (store bytes, display in KB/MB)
@@ -76,10 +80,13 @@ function ConditionRow({
   condition,
   onChange,
   onRemove,
+  sieveMode,
 }: {
   condition: FilterCondition;
   onChange: (c: FilterCondition) => void;
   onRemove: () => void;
+  /** Server-side Sieve: only what Sieve can test on headers is offered. */
+  sieveMode: boolean;
 }) {
   const isBoolean = BOOLEAN_FIELDS.has(condition.field);
   const isNumeric = NUMERIC_FIELDS.has(condition.field);
@@ -107,7 +114,7 @@ function ConditionRow({
         <option value="to">To</option>
         <option value="cc">CC</option>
         <option value="subject">Subject</option>
-        <option value="body">Body (preview)</option>
+        {!sieveMode && <option value="body">Body (preview)</option>}
         <option value="has_attachment">Has attachment</option>
         <option value="is_reply">Is a reply</option>
         <option value="size">Size</option>
@@ -126,7 +133,9 @@ function ConditionRow({
           <option value="not_equals">does not equal</option>
           <option value="starts_with">starts with</option>
           <option value="ends_with">ends with</option>
-          <option value="matches_regex">matches regex</option>
+          {ADDRESS_FIELDS.has(condition.field) && <option value="domain_contains">domain contains</option>}
+          {ADDRESS_FIELDS.has(condition.field) && <option value="domain_equals">domain is</option>}
+          {!sieveMode && <option value="matches_regex">matches regex</option>}
         </select>
       )}
 
@@ -204,6 +213,7 @@ function ActionRow({
   onChange,
   onRemove,
   canRemove,
+  sieveMode,
 }: {
   action: FilterAction;
   folders: string[];
@@ -211,6 +221,8 @@ function ActionRow({
   onChange: (a: FilterAction) => void;
   onRemove: () => void;
   canRemove: boolean;
+  /** Server-side Sieve has no Rav tags. */
+  sieveMode: boolean;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -225,7 +237,7 @@ function ActionRow({
         <option value="mark_read">Mark as read</option>
         <option value="mark_starred">Mark as starred</option>
         <option value="delete">Delete</option>
-        <option value="tag">Tag with</option>
+        {!sieveMode && <option value="tag">Tag with</option>}
         <option value="forward">Forward to</option>
       </select>
 
@@ -290,11 +302,13 @@ function FilterRuleDialog({
   folders,
   tags,
   onClose,
+  sieveMode,
 }: {
   mode: DialogMode;
   folders: string[];
   tags: { id: string; name: string }[];
   onClose: () => void;
+  sieveMode: boolean;
 }) {
   const createFilter = useCreateFilter();
   const updateFilter = useUpdateFilter();
@@ -309,8 +323,10 @@ function FilterRuleDialog({
     initial?.conditions ?? [{ field: "from", op: "contains", value: "" }],
   );
   const [actions, setActions] = useState<FilterAction[]>(
-    initial?.actions ?? [{ action_type: "move", action_value: null }],
+    initial?.actions?.length ? initial.actions : [{ action_type: "move", action_value: null }],
   );
+  // A rule kept as Sieve text (server-side Sieve mode) is edited as text.
+  const [rawText, setRawText] = useState<string | null>(initial?.raw ?? null);
 
   const addCondition = () =>
     setConditions((p) => [...p, { field: "from", op: "contains", value: "" }]);
@@ -332,7 +348,22 @@ function FilterRuleDialog({
 
   const handleSave = () => {
     if (!name.trim()) { toast.error("Rule name is required"); return; }
-    if (conditions.length === 0) { toast.error("At least one condition is required"); return; }
+    if (rawText !== null) {
+      if (!rawText.trim()) { toast.error("The Sieve text is empty"); return; }
+      const data = { name, raw: rawText };
+      const opts = {
+        onSuccess: () => { toast.success("Filter rule saved"); onClose(); },
+        onError: (e: Error) => toast.error(`Failed: ${e.message}`),
+      };
+      if (mode.type === "create") {
+        createFilter.mutate({ ...data, conditions: [], actions: [] }, opts);
+      } else {
+        updateFilter.mutate({ id: mode.rule.id, data }, opts);
+      }
+      return;
+    }
+    // In Sieve mode a rule without conditions applies to every message (`if true`).
+    if (conditions.length === 0 && !sieveMode) { toast.error("At least one condition is required"); return; }
     for (const action of actions) {
       if ((action.action_type === "move" || action.action_type === "tag") && !action.action_value) {
         toast.error(`${ACTION_LABELS[action.action_type]} requires a selection`);
@@ -385,8 +416,35 @@ function FilterRuleDialog({
               placeholder="Rule name"
               className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
             />
+            {sieveMode && mode.type === "create" && (
+              <label className="mt-2 flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={rawText !== null}
+                  onChange={(e) => setRawText(e.target.checked ? "if header :contains \"subject\" \"\" {\n    keep;\n}" : null)}
+                  className="rounded border-border"
+                />
+                Write the rule as Sieve text
+              </label>
+            )}
           </div>
 
+          {rawText !== null ? (
+            <div>
+              <label className="block text-sm font-medium mb-1" htmlFor="rule-raw">Sieve</label>
+              <textarea
+                id="rule-raw"
+                value={rawText}
+                onChange={(e) => setRawText(e.target.value)}
+                rows={10}
+                spellCheck={false}
+                className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-primary/50"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                This rule uses Sieve features the editor cannot show, so it is edited as text. The mail server checks it when you save.
+              </p>
+            </div>
+          ) : (<>
           {/* Conditions */}
           <div>
             <div className="flex items-center justify-between mb-2">
@@ -418,8 +476,11 @@ function FilterRuleDialog({
             </div>
             <div className="space-y-2">
               {conditions.map((c, i) => (
-                <ConditionRow key={i} condition={c} onChange={(u) => updateCondition(i, u)} onRemove={() => removeCondition(i)} />
+                <ConditionRow key={i} condition={c} sieveMode={sieveMode} onChange={(u) => updateCondition(i, u)} onRemove={() => removeCondition(i)} />
               ))}
+              {conditions.length === 0 && (
+                <p className="text-xs text-muted-foreground">No conditions: the rule applies to every message.</p>
+              )}
             </div>
           </div>
 
@@ -433,11 +494,12 @@ function FilterRuleDialog({
             </div>
             <div className="space-y-2">
               {actions.map((a, i) => (
-                <ActionRow key={i} action={a} folders={folders} tags={tags}
+                <ActionRow key={i} action={a} folders={folders} tags={tags} sieveMode={sieveMode}
                   onChange={(u) => updateAction(i, u)} onRemove={() => removeAction(i)} canRemove={actions.length > 1} />
               ))}
             </div>
           </div>
+          </>)}
 
           {/* Options */}
           <div className="space-y-2">
@@ -476,6 +538,13 @@ function FilterRuleDialog({
 // ---------------------------------------------------------------------------
 
 function ruleDescription(rule: FilterRule): string {
+  if (rule.raw !== undefined) {
+    const first = rule.raw.split("\n").find((l) => l.trim() && !l.trim().startsWith("#")) ?? "";
+    return `Sieve: ${first.trim()}`;
+  }
+  if (rule.conditions.length === 0) {
+    return `Every message -> ${actionsDescription(rule)}`;
+  }
   const sep = rule.match_mode === "any" ? " OR " : " AND ";
   const conds = rule.conditions.map((c) => {
     if (c.field === "has_attachment") return "has attachment";
@@ -488,12 +557,15 @@ function ruleDescription(rule: FilterRule): string {
     return `${FIELD_LABELS[c.field] ?? c.field} ${OP_LABELS[c.op] ?? c.op} "${c.value}"`;
   }).join(sep);
 
-  const actionStr = rule.actions.map((a) => {
-    const label = ACTION_LABELS[a.action_type] ?? a.action_type;
-    return a.action_value ? `${label} ${a.action_value}` : label;
-  }).join(", ");
+  return `${conds} -> ${actionsDescription(rule)}`;
+}
 
-  return `${conds} -> ${actionStr}`;
+function actionsDescription(rule: FilterRule): string {
+  return rule.actions.map((a) => {
+    const label = ACTION_LABELS[a.action_type] ?? a.action_type;
+    const value = a.action_type === "move" && a.action_value ? decodeImapUtf7(a.action_value) : a.action_value;
+    return value ? `${label} ${value}` : label;
+  }).join(", ");
 }
 
 // ---------------------------------------------------------------------------
@@ -562,6 +634,7 @@ export function FiltersSettings() {
   }
 
   const rules = data?.rules ?? [];
+  const sieveMode = data?.source === "sieve";
 
   return (
     <div className="max-w-2xl space-y-6">
@@ -571,6 +644,11 @@ export function FiltersSettings() {
           <p className="mt-0.5 text-sm text-muted-foreground">
             Automatically act on incoming messages based on conditions.
           </p>
+          {sieveMode && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Stored in the Sieve script on your mail server, which filters new mail. Changes made there with other Sieve editors show up here.
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {rules.length > 0 && (
@@ -633,7 +711,9 @@ export function FiltersSettings() {
                 type="checkbox"
                 checked={rule.enabled}
                 onChange={() => handleToggleEnabled(rule)}
-                className="rounded border-border"
+                disabled={rule.raw !== undefined}
+                title={rule.raw !== undefined ? "Edit the Sieve text to change this rule" : undefined}
+                className="rounded border-border disabled:opacity-40"
                 aria-label={`${rule.enabled ? "Disable" : "Enable"} rule ${rule.name}`}
               />
 
@@ -669,7 +749,7 @@ export function FiltersSettings() {
       )}
 
       {dialogMode && (
-        <FilterRuleDialog mode={dialogMode} folders={folders} tags={tags} onClose={() => setDialogMode(null)} />
+        <FilterRuleDialog mode={dialogMode} folders={folders} tags={tags} sieveMode={sieveMode} onClose={() => setDialogMode(null)} />
       )}
     </div>
   );

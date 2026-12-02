@@ -1,0 +1,1060 @@
+//! A server-side Sieve script as the source of truth for filter rules.
+//!
+//! The script is split into its top-level commands with their exact text, so writing
+//! it back without edits reproduces it byte for byte. Each `if` command that the rule
+//! editor can represent becomes a rule; anything else (other extensions, elsif/else,
+//! vacation, ...) is a "raw" rule shown and edited as Sieve text. Only rules that are
+//! changed are regenerated; untouched ones keep their original text.
+//!
+//! Rule names use the Roundcube convention (`# rule:[name]` before the command) and
+//! disabled rules its `if false # <test>` form, so scripts stay interchangeable with
+//! Roundcube's managesieve plugin.
+
+use crate::db::filters::{FilterAction, FilterCondition, FilterRule};
+use crate::imap_utf7;
+
+#[derive(Debug, Clone)]
+pub struct Script {
+    segments: Vec<Segment>,
+    trailing: String,
+}
+
+#[derive(Debug, Clone)]
+struct Segment {
+    /// Whitespace and comments before the command (holds `# rule:[name]`).
+    leading: String,
+    /// The command itself, exactly as written.
+    text: String,
+    kind: Kind,
+}
+
+#[derive(Debug, Clone)]
+enum Kind {
+    Require(Vec<String>),
+    Rule(RuleData),
+    Raw,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuleData {
+    pub enabled: bool,
+    pub match_mode: String,
+    pub conditions: Vec<FilterCondition>,
+    pub actions: Vec<FilterAction>,
+    pub stop_processing: bool,
+}
+
+impl PartialEq for FilterCondition {
+    fn eq(&self, o: &Self) -> bool {
+        self.field == o.field && self.op == o.op && self.value == o.value
+    }
+}
+
+impl PartialEq for FilterAction {
+    fn eq(&self, o: &Self) -> bool {
+        self.action_type == o.action_type && self.action_value == o.action_value
+    }
+}
+
+/// A change to one rule from the editor.
+pub enum RuleEdit {
+    Structured { name: String, data: RuleData },
+    Raw { name: String, text: String },
+}
+
+impl Script {
+    pub fn parse(src: &str) -> Script {
+        let (cmds, trailing) = split_commands(src);
+        let segments = cmds
+            .into_iter()
+            .map(|(leading, text)| {
+                let kind = classify(&text);
+                Segment { leading, text, kind }
+            })
+            .collect();
+        Script { segments, trailing }
+    }
+
+    pub fn to_text(&self) -> String {
+        let mut out = String::new();
+        for s in &self.segments {
+            out.push_str(&s.leading);
+            out.push_str(&s.text);
+        }
+        out.push_str(&self.trailing);
+        out
+    }
+
+    /// The script's rules for the editor; ids are `s<segment index>`.
+    pub fn rules(&self) -> Vec<FilterRule> {
+        let mut out = Vec::new();
+        for (i, s) in self.segments.iter().enumerate() {
+            let (name, raw, data) = match &s.kind {
+                Kind::Require(_) => continue,
+                Kind::Rule(d) => (rule_name(&s.leading), None, d.clone()),
+                Kind::Raw => (
+                    rule_name(&s.leading),
+                    Some(s.text.clone()),
+                    RuleData { enabled: true, match_mode: "all".into(), conditions: vec![], actions: vec![], stop_processing: false },
+                ),
+            };
+            out.push(FilterRule {
+                id: format!("s{i}"),
+                name: name.unwrap_or_else(|| default_name(&s.text)),
+                enabled: data.enabled,
+                priority: out.len() as i64,
+                conditions: data.conditions,
+                match_mode: data.match_mode,
+                actions: data.actions,
+                stop_processing: data.stop_processing,
+                created_at: String::new(),
+                updated_at: String::new(),
+                raw,
+            });
+        }
+        out
+    }
+
+    fn index(&self, id: &str) -> Result<usize, String> {
+        id.strip_prefix('s')
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|&i| i < self.segments.len() && !matches!(self.segments[i].kind, Kind::Require(_)))
+            .ok_or_else(|| "Filter rule not found".to_string())
+    }
+
+    /// Append a rule; returns its id.
+    pub fn add(&mut self, edit: RuleEdit) -> Result<String, String> {
+        let sep = if self.segments.is_empty() && self.trailing.trim().is_empty() { "" } else { "\n" };
+        self.segments.push(Segment { leading: format!("{sep}\n"), text: String::new(), kind: Kind::Raw });
+        let i = self.segments.len() - 1;
+        if let Err(e) = self.apply_edit(i, edit) {
+            self.segments.pop();
+            return Err(e);
+        }
+        // A `require` may have been inserted first; the new rule is still the last one.
+        Ok(format!("s{}", self.segments.len() - 1))
+    }
+
+    pub fn update(&mut self, id: &str, edit: RuleEdit) -> Result<(), String> {
+        let i = self.index(id)?;
+        // Untouched rules keep their exact text.
+        if let (RuleEdit::Structured { name, data }, Kind::Rule(old)) = (&edit, &self.segments[i].kind)
+            && old == data
+            && rule_name(&self.segments[i].leading).as_deref() == Some(name.as_str())
+        {
+            return Ok(());
+        }
+        self.apply_edit(i, edit)
+    }
+
+    fn apply_edit(&mut self, i: usize, edit: RuleEdit) -> Result<(), String> {
+        let (name, text, kind) = match edit {
+            RuleEdit::Structured { name, data } => {
+                let text = generate_rule(&data)?;
+                (name, text, Kind::Rule(data))
+            }
+            RuleEdit::Raw { name, text } => {
+                let text = text.trim().to_string();
+                let kind = classify(&text);
+                (name, text, kind)
+            }
+        };
+        let seg = &mut self.segments[i];
+        seg.leading = set_rule_name(&seg.leading, &name);
+        seg.text = text;
+        seg.kind = kind;
+        self.ensure_requires();
+        Ok(())
+    }
+
+    pub fn delete(&mut self, id: &str) -> Result<(), String> {
+        let i = self.index(id)?;
+        self.segments.remove(i);
+        Ok(())
+    }
+
+    /// Put the rules in the given id order (requires stay first).
+    pub fn reorder(&mut self, ids: &[String]) -> Result<(), String> {
+        let mut order = Vec::new();
+        for id in ids {
+            let i = self.index(id)?;
+            if !order.contains(&i) {
+                order.push(i);
+            }
+        }
+        let rule_idx: Vec<usize> = (0..self.segments.len()).filter(|&i| !matches!(self.segments[i].kind, Kind::Require(_))).collect();
+        for i in &rule_idx {
+            if !order.contains(i) {
+                order.push(*i);
+            }
+        }
+        let mut new: Vec<Segment> = self.segments.iter().filter(|s| matches!(s.kind, Kind::Require(_))).cloned().collect();
+        for i in order {
+            new.push(self.segments[i].clone());
+        }
+        self.segments = new;
+        Ok(())
+    }
+
+    /// Make sure the `require` covers what the structured rules use.
+    fn ensure_requires(&mut self) {
+        let mut needed: Vec<&str> = Vec::new();
+        for s in &self.segments {
+            if let Kind::Rule(d) = &s.kind {
+                for a in &d.actions {
+                    let ext = match a.action_type.as_str() {
+                        "move" => "fileinto",
+                        "mark_read" | "mark_starred" => "imap4flags",
+                        _ => continue,
+                    };
+                    if !needed.contains(&ext) {
+                        needed.push(ext);
+                    }
+                }
+            }
+        }
+        let existing: Vec<String> = self
+            .segments
+            .iter()
+            .filter_map(|s| if let Kind::Require(r) = &s.kind { Some(r.clone()) } else { None })
+            .flatten()
+            .collect();
+        let missing: Vec<&str> = needed.into_iter().filter(|n| !existing.iter().any(|e| e == n)).collect();
+        if missing.is_empty() {
+            return;
+        }
+        let mut all = existing.clone();
+        all.extend(missing.iter().map(|s| s.to_string()));
+        let text = format!("require [{}];", all.iter().map(|e| format!("\"{e}\"")).collect::<Vec<_>>().join(", "));
+        if let Some(seg) = self.segments.iter_mut().find(|s| matches!(s.kind, Kind::Require(_))) {
+            seg.text = text;
+            seg.kind = Kind::Require(all);
+        } else {
+            if let Some(first) = self.segments.first_mut()
+                && !first.leading.starts_with('\n')
+            {
+                first.leading = format!("\n{}", first.leading);
+            }
+            self.segments.insert(0, Segment { leading: String::new(), text, kind: Kind::Require(all) });
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rule names (Roundcube convention)
+// ---------------------------------------------------------------------------
+
+fn rule_name(leading: &str) -> Option<String> {
+    leading.lines().rev().find_map(|l| {
+        let l = l.trim();
+        l.strip_prefix("# rule:[").and_then(|r| r.strip_suffix(']')).map(|n| n.to_string())
+    })
+}
+
+fn set_rule_name(leading: &str, name: &str) -> String {
+    let line = format!("# rule:[{}]", name.replace(['\n', '\r', ']'], " "));
+    if rule_name(leading).is_some() {
+        let mut lines: Vec<String> = leading.split('\n').map(str::to_string).collect();
+        if let Some(pos) = lines.iter().rposition(|l| l.trim().starts_with("# rule:[")) {
+            lines[pos] = line;
+        }
+        lines.join("\n")
+    } else {
+        // Keep the separation before the command, then name it.
+        let trimmed = leading.trim_end_matches([' ', '\t']);
+        let base = if trimmed.is_empty() { String::new() } else if trimmed.ends_with('\n') { trimmed.to_string() } else { format!("{trimmed}\n") };
+        format!("{base}{line}\n")
+    }
+}
+
+fn default_name(text: &str) -> String {
+    let first = text.lines().next().unwrap_or("").trim();
+    let short: String = first.chars().take(40).collect();
+    if short.is_empty() { "Sieve".to_string() } else { short }
+}
+
+// ---------------------------------------------------------------------------
+// Splitting into top-level commands
+// ---------------------------------------------------------------------------
+
+/// Skip one string, comment or `text:` block starting at `i`; returns the index after
+/// it, or None when nothing to skip starts there.
+fn skip_lexeme(b: &[u8], i: usize) -> Option<usize> {
+    match b[i] {
+        b'"' => {
+            let mut j = i + 1;
+            while j < b.len() {
+                match b[j] {
+                    b'\\' => j += 2,
+                    b'"' => return Some(j + 1),
+                    _ => j += 1,
+                }
+            }
+            Some(b.len())
+        }
+        b'#' => Some(b[i..].iter().position(|&c| c == b'\n').map_or(b.len(), |p| i + p + 1)),
+        b'/' if b.get(i + 1) == Some(&b'*') => {
+            Some(find(b, i + 2, b"*/").map_or(b.len(), |p| p + 2))
+        }
+        b't' | b'T' if starts_with_ci(&b[i..], b"text:") && (i == 0 || !is_ident(b[i - 1])) => {
+            // Multi-line string: up to a line holding only ".".
+            let mut j = b[i..].iter().position(|&c| c == b'\n').map_or(b.len(), |p| i + p + 1);
+            while j < b.len() {
+                let end = b[j..].iter().position(|&c| c == b'\n').map_or(b.len(), |p| j + p);
+                let line = &b[j..end];
+                let line = line.strip_suffix(b"\r").unwrap_or(line);
+                if line == b"." {
+                    return Some((end + 1).min(b.len()));
+                }
+                j = end + 1;
+            }
+            Some(b.len())
+        }
+        _ => None,
+    }
+}
+
+fn find(b: &[u8], from: usize, pat: &[u8]) -> Option<usize> {
+    (from..b.len().saturating_sub(pat.len() - 1)).find(|&k| &b[k..k + pat.len()] == pat)
+}
+
+fn starts_with_ci(b: &[u8], pat: &[u8]) -> bool {
+    b.len() >= pat.len() && b[..pat.len()].eq_ignore_ascii_case(pat)
+}
+
+fn is_ident(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// Index of the next significant byte at or after `i` (skipping whitespace/comments).
+fn skip_space(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() {
+        if b[i].is_ascii_whitespace() {
+            i += 1;
+        } else if (b[i] == b'#' || (b[i] == b'/' && b.get(i + 1) == Some(&b'*'))) && let Some(j) = skip_lexeme(b, i) {
+            i = j;
+        } else {
+            break;
+        }
+    }
+    i
+}
+
+/// `(leading, command)` pairs and the trailing text.
+fn split_commands(src: &str) -> (Vec<(String, String)>, String) {
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let mut pos = 0;
+    loop {
+        let start = skip_space(b, pos);
+        if start >= b.len() {
+            return (out, src[pos..].to_string());
+        }
+        let mut i = start;
+        let mut depth: i32 = 0;
+        let end = loop {
+            if i >= b.len() {
+                break b.len();
+            }
+            if let Some(j) = skip_lexeme(b, i) {
+                i = j;
+                continue;
+            }
+            match b[i] {
+                b'{' | b'(' | b'[' => depth += 1,
+                b')' | b']' => depth -= 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth <= 0 {
+                        let next = skip_space(b, i + 1);
+                        let word: Vec<u8> = b[next..].iter().take_while(|&&c| is_ident(c)).copied().collect();
+                        if !(word.eq_ignore_ascii_case(b"elsif") || word.eq_ignore_ascii_case(b"else")) {
+                            break i + 1;
+                        }
+                    }
+                }
+                b';' if depth <= 0 => break i + 1,
+                _ => {}
+            }
+            i += 1;
+        };
+        out.push((src[pos..start].to_string(), src[start..end].to_string()));
+        pos = end;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Recognising rules
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+enum Tok {
+    Ident(String),
+    Tag(String),
+    Str(String),
+    Num(u64),
+    Open(char),
+    Close(char),
+    Comma,
+    Semi,
+}
+
+fn tokenize(src: &str) -> Option<Vec<Tok>> {
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c.is_ascii_whitespace() {
+            i += 1;
+        } else if c == b'#' || (c == b'/' && b.get(i + 1) == Some(&b'*')) {
+            i = skip_lexeme(b, i)?;
+        } else if c == b'"' {
+            let end = skip_lexeme(b, i)?;
+            let inner = &src[i + 1..end.saturating_sub(1).max(i + 1)];
+            let mut s = String::new();
+            let mut chars = inner.chars();
+            while let Some(ch) = chars.next() {
+                if ch == '\\' {
+                    if let Some(n) = chars.next() {
+                        s.push(n);
+                    }
+                } else {
+                    s.push(ch);
+                }
+            }
+            out.push(Tok::Str(s));
+            i = end;
+        } else if starts_with_ci(&b[i..], b"text:") {
+            return None; // multi-line strings: leave the rule raw
+        } else if c == b':' {
+            let j = i + 1 + b[i + 1..].iter().take_while(|&&c| is_ident(c)).count();
+            out.push(Tok::Tag(src[i..j].to_ascii_lowercase()));
+            i = j;
+        } else if c.is_ascii_digit() {
+            let j = i + b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+            let mut n: u64 = src[i..j].parse().ok()?;
+            let mut k = j;
+            match b.get(j).map(|c| c.to_ascii_uppercase()) {
+                Some(b'K') => { n *= 1024; k += 1; }
+                Some(b'M') => { n *= 1024 * 1024; k += 1; }
+                Some(b'G') => { n *= 1024 * 1024 * 1024; k += 1; }
+                _ => {}
+            }
+            out.push(Tok::Num(n));
+            i = k;
+        } else if is_ident(c) {
+            let j = i + b[i..].iter().take_while(|&&c| is_ident(c) || c == b'.').count();
+            out.push(Tok::Ident(src[i..j].to_ascii_lowercase()));
+            i = j;
+        } else {
+            out.push(match c {
+                b'(' | b'[' | b'{' => Tok::Open(c as char),
+                b')' | b']' | b'}' => Tok::Close(c as char),
+                b',' => Tok::Comma,
+                b';' => Tok::Semi,
+                _ => return None,
+            });
+            i += 1;
+        }
+    }
+    Some(out)
+}
+
+#[derive(Debug)]
+enum Arg {
+    Tag(String),
+    Strs(Vec<String>),
+    Num(u64),
+}
+
+#[derive(Debug)]
+enum Test {
+    AnyOf(Vec<Test>),
+    AllOf(Vec<Test>),
+    Not(Box<Test>),
+    Simple(String, Vec<Arg>),
+}
+
+struct P {
+    t: Vec<Tok>,
+    i: usize,
+}
+
+impl P {
+    fn peek(&self) -> Option<&Tok> {
+        self.t.get(self.i)
+    }
+    fn next(&mut self) -> Option<Tok> {
+        let t = self.t.get(self.i).cloned();
+        self.i += 1;
+        t
+    }
+    fn eat(&mut self, t: &Tok) -> Option<()> {
+        (self.next()? == *t).then_some(())
+    }
+
+    fn test(&mut self) -> Option<Test> {
+        let Tok::Ident(name) = self.next()? else { return None };
+        match name.as_str() {
+            "anyof" | "allof" => {
+                self.eat(&Tok::Open('('))?;
+                let mut list = vec![self.test()?];
+                while self.peek() == Some(&Tok::Comma) {
+                    self.next();
+                    list.push(self.test()?);
+                }
+                self.eat(&Tok::Close(')'))?;
+                Some(if name == "anyof" { Test::AnyOf(list) } else { Test::AllOf(list) })
+            }
+            "not" => Some(Test::Not(Box::new(self.test()?))),
+            _ => Some(Test::Simple(name, self.args()?)),
+        }
+    }
+
+    fn args(&mut self) -> Option<Vec<Arg>> {
+        let mut args = Vec::new();
+        loop {
+            match self.peek() {
+                Some(Tok::Tag(_)) => {
+                    let Some(Tok::Tag(t)) = self.next() else { unreachable!() };
+                    args.push(Arg::Tag(t));
+                }
+                Some(Tok::Str(_)) => {
+                    let Some(Tok::Str(s)) = self.next() else { unreachable!() };
+                    args.push(Arg::Strs(vec![s]));
+                }
+                Some(Tok::Num(_)) => {
+                    let Some(Tok::Num(n)) = self.next() else { unreachable!() };
+                    args.push(Arg::Num(n));
+                }
+                Some(Tok::Open('[')) => {
+                    self.next();
+                    let mut list = Vec::new();
+                    loop {
+                        match self.next()? {
+                            Tok::Str(s) => list.push(s),
+                            _ => return None,
+                        }
+                        match self.next()? {
+                            Tok::Comma => continue,
+                            Tok::Close(']') => break,
+                            _ => return None,
+                        }
+                    }
+                    args.push(Arg::Strs(list));
+                }
+                _ => return Some(args),
+            }
+        }
+    }
+}
+
+/// Recognise an editable rule in one command; None leaves it raw.
+fn classify(text: &str) -> Kind {
+    let trimmed = text.trim_start();
+    if trimmed.to_ascii_lowercase().starts_with("require") {
+        let list = tokenize(text)
+            .map(|t| t.into_iter().filter_map(|t| if let Tok::Str(s) = t { Some(s) } else { None }).collect())
+            .unwrap_or_default();
+        return Kind::Require(list);
+    }
+    match parse_rule(text) {
+        Some(d) => Kind::Rule(d),
+        None => Kind::Raw,
+    }
+}
+
+fn parse_rule(text: &str) -> Option<RuleData> {
+    // Roundcube's disabled form: `if false # <test>` with the block on the next lines.
+    let (enabled, test_src, body_src) = {
+        let first_end = text.find('\n').unwrap_or(text.len());
+        let first = &text[..first_end];
+        let lower = first.trim_start().to_ascii_lowercase();
+        if lower.starts_with("if false") && let Some(hash) = first.find('#') {
+            (false, first[hash + 1..].to_string(), text[first_end..].to_string())
+        } else {
+            (true, String::new(), String::new())
+        }
+    };
+
+    let (test, body) = if enabled {
+        let toks = tokenize(text)?;
+        let mut p = P { t: toks, i: 0 };
+        if p.next()? != Tok::Ident("if".into()) {
+            return None;
+        }
+        let test = p.test()?;
+        let body: Vec<Tok> = p.t[p.i..].to_vec();
+        (test, body)
+    } else {
+        let mut p = P { t: tokenize(&test_src)?, i: 0 };
+        let test = p.test()?;
+        if p.i != p.t.len() {
+            return None;
+        }
+        (test, tokenize(&body_src)?)
+    };
+
+    // Block: { command; ... }
+    if body.first() != Some(&Tok::Open('{')) || body.last() != Some(&Tok::Close('}')) {
+        return None;
+    }
+    let inner = &body[1..body.len() - 1];
+    let (actions, stop) = parse_actions(inner)?;
+
+    let (match_mode, conditions) = match test {
+        Test::AnyOf(list) => {
+            let mut conds = Vec::new();
+            for t in &list {
+                conds.extend(test_conditions(t, true)?);
+            }
+            ("any", conds)
+        }
+        Test::AllOf(list) => {
+            let mut conds = Vec::new();
+            for t in &list {
+                let c = test_conditions(t, false)?;
+                if c.len() != 1 {
+                    return None;
+                }
+                conds.extend(c);
+            }
+            ("all", conds)
+        }
+        // `if true`: every message (a rule without conditions).
+        Test::Simple(name, args) if name == "true" && args.is_empty() => ("all", Vec::new()),
+        t => {
+            let conds = test_conditions(&t, true)?;
+            (if conds.len() > 1 { "any" } else { "all" }, conds)
+        }
+    };
+    if actions.is_empty() {
+        return None;
+    }
+    Some(RuleData { enabled, match_mode: match_mode.into(), conditions, actions, stop_processing: stop })
+}
+
+fn parse_actions(toks: &[Tok]) -> Option<(Vec<FilterAction>, bool)> {
+    let mut actions = Vec::new();
+    let mut stop = false;
+    let mut p = P { t: toks.to_vec(), i: 0 };
+    while p.peek().is_some() {
+        if stop {
+            return None; // anything after stop: leave raw
+        }
+        let Tok::Ident(cmd) = p.next()? else { return None };
+        let args = p.args()?;
+        p.eat(&Tok::Semi)?;
+        let one_str = |args: &[Arg]| -> Option<String> {
+            match args {
+                [Arg::Strs(v)] if v.len() == 1 => Some(v[0].clone()),
+                _ => None,
+            }
+        };
+        match cmd.as_str() {
+            "fileinto" => actions.push(FilterAction { action_type: "move".into(), action_value: Some(imap_utf7::encode(&one_str(&args)?)) }),
+            "addflag" | "setflag" => {
+                let [Arg::Strs(flags)] = args.as_slice() else { return None };
+                for f in flags {
+                    let t = match f.to_ascii_lowercase().as_str() {
+                        "\\seen" => "mark_read",
+                        "\\flagged" => "mark_starred",
+                        _ => return None,
+                    };
+                    actions.push(FilterAction { action_type: t.into(), action_value: None });
+                }
+            }
+            "discard" if args.is_empty() => actions.push(FilterAction { action_type: "delete".into(), action_value: None }),
+            "redirect" => actions.push(FilterAction { action_type: "forward".into(), action_value: Some(one_str(&args)?) }),
+            "stop" if args.is_empty() => stop = true,
+            _ => return None,
+        }
+    }
+    Some((actions, stop))
+}
+
+fn field_of(header: &str) -> Option<&'static str> {
+    match header.to_ascii_lowercase().as_str() {
+        "subject" => Some("subject"),
+        "from" => Some("from"),
+        "to" => Some("to"),
+        "cc" => Some("cc"),
+        _ => None,
+    }
+}
+
+/// `:matches` patterns the editor can show: `*x*`, `x*`, `*x` without other wildcards.
+fn glob_op(pattern: &str) -> Option<(&'static str, String)> {
+    let starts = pattern.starts_with('*');
+    let ends = pattern.ends_with('*') && pattern.len() > 1;
+    let core = pattern.trim_start_matches('*').trim_end_matches('*');
+    if core.is_empty() || core.contains(['*', '?']) {
+        return None;
+    }
+    let op = match (starts, ends) {
+        (true, true) => "contains",
+        (false, true) => "starts_with",
+        (true, false) => "ends_with",
+        (false, false) => "equals",
+    };
+    Some((op, core.to_string()))
+}
+
+/// Conditions for one test. `allow_list`: several keys become several (ORed) conditions.
+fn test_conditions(t: &Test, allow_list: bool) -> Option<Vec<FilterCondition>> {
+    let (negated, t) = match t {
+        Test::Not(inner) => (true, inner.as_ref()),
+        other => (false, other),
+    };
+    let Test::Simple(name, args) = t else { return None };
+    let tags: Vec<&str> = args.iter().filter_map(|a| if let Arg::Tag(t) = a { Some(t.as_str()) } else { None }).collect();
+    let strs: Vec<&Vec<String>> = args.iter().filter_map(|a| if let Arg::Strs(s) = a { Some(s) } else { None }).collect();
+    let nums: Vec<u64> = args.iter().filter_map(|a| if let Arg::Num(n) = a { Some(*n) } else { None }).collect();
+    let cond = |field: &str, op: &str, value: String| FilterCondition { field: field.into(), op: op.into(), value };
+
+    match name.as_str() {
+        "header" | "address" => {
+            let [headers, keys] = strs.as_slice() else { return None };
+            let [header] = headers.as_slice() else { return None };
+            let field = field_of(header)?;
+            let mut part = "all";
+            let mut mtype = ":is";
+            for tag in &tags {
+                match *tag {
+                    ":all" | ":domain" if name == "address" => part = if *tag == ":domain" { "domain" } else { "all" },
+                    ":contains" | ":is" | ":matches" => mtype = tag,
+                    _ => return None,
+                }
+            }
+            if keys.len() > 1 && (!allow_list || negated) {
+                return None;
+            }
+            let mut out = Vec::new();
+            for key in keys.iter() {
+                let (op, value) = match (part, mtype) {
+                    ("domain", ":contains") => ("domain_contains", key.clone()),
+                    ("domain", ":is") => ("domain_equals", key.clone()),
+                    ("domain", _) => return None,
+                    (_, ":contains") => ("contains", key.clone()),
+                    (_, ":is") => ("equals", key.clone()),
+                    (_, _) => glob_op(key)?,
+                };
+                let op = match (negated, op) {
+                    (false, op) => op,
+                    (true, "contains") => "not_contains",
+                    (true, "equals") => "not_equals",
+                    _ => return None,
+                };
+                out.push(cond(field, op, value));
+            }
+            Some(out)
+        }
+        "exists" if !negated => {
+            let [headers] = strs.as_slice() else { return None };
+            (headers.len() == 1 && headers[0].eq_ignore_ascii_case("in-reply-to")).then(|| vec![cond("is_reply", "contains", String::new())])
+        }
+        "size" if !negated => {
+            let [n] = nums.as_slice() else { return None };
+            let op = match tags.as_slice() {
+                [":over"] => "greater_than",
+                [":under"] => "less_than",
+                _ => return None,
+            };
+            Some(vec![cond("size", op, n.to_string())])
+        }
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Generating rules
+// ---------------------------------------------------------------------------
+
+fn q(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn glob(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('*', "\\*").replace('?', "\\?")
+}
+
+fn condition_sieve(c: &FilterCondition) -> Result<String, String> {
+    let v = &c.value;
+    let test = match c.field.as_str() {
+        "is_reply" => return Ok("exists \"In-Reply-To\"".into()),
+        "has_attachment" => return Ok("header :contains \"Content-Type\" \"multipart/mixed\"".into()),
+        "size" => {
+            let n: u64 = v.trim().parse().map_err(|_| format!("Size must be a number of bytes: {v}"))?;
+            return match c.op.as_str() {
+                "greater_than" => Ok(format!("size :over {n}")),
+                "less_than" => Ok(format!("size :under {n}")),
+                op => Err(format!("Unsupported size comparison: {op}")),
+            };
+        }
+        "subject" | "from" | "to" | "cc" => {
+            let field = c.field.as_str();
+            let kind = if field == "subject" { "header" } else { "address" };
+            match c.op.as_str() {
+                "contains" => format!("{kind} :contains {} {}", q(field), q(v)),
+                "not_contains" => format!("not {kind} :contains {} {}", q(field), q(v)),
+                "equals" => format!("{kind} :is {} {}", q(field), q(v)),
+                "not_equals" => format!("not {kind} :is {} {}", q(field), q(v)),
+                "starts_with" => format!("{kind} :matches {} {}", q(field), q(&format!("{}*", glob(v)))),
+                "ends_with" => format!("{kind} :matches {} {}", q(field), q(&format!("*{}", glob(v)))),
+                "domain_contains" if kind == "address" => format!("address :domain :contains {} {}", q(field), q(v)),
+                "domain_equals" if kind == "address" => format!("address :domain :is {} {}", q(field), q(v)),
+                op => return Err(format!("\"{op}\" on {field} cannot be written as Sieve")),
+            }
+        }
+        f => return Err(format!("Conditions on \"{f}\" cannot be written as Sieve (server-side filters only see headers)")),
+    };
+    Ok(test)
+}
+
+fn generate_rule(d: &RuleData) -> Result<String, String> {
+    if d.actions.is_empty() {
+        return Err("A rule needs at least one action".into());
+    }
+    let conds = d.conditions.iter().map(condition_sieve).collect::<Result<Vec<_>, _>>()?;
+    let joiner = if d.match_mode == "any" { "anyof" } else { "allof" };
+
+    let mut body = String::new();
+    for a in &d.actions {
+        let line = match a.action_type.as_str() {
+            "move" => {
+                let folder = a.action_value.as_deref().filter(|f| !f.is_empty()).ok_or("Move needs a folder")?;
+                format!("fileinto {};", q(&imap_utf7::decode(folder)))
+            }
+            "mark_read" => "addflag \"\\\\Seen\";".into(),
+            "mark_starred" => "addflag \"\\\\Flagged\";".into(),
+            "delete" => "discard;".into(),
+            "forward" => {
+                let to = a.action_value.as_deref().filter(|f| !f.is_empty()).ok_or("Forward needs an address")?;
+                format!("redirect {};", q(to))
+            }
+            t => return Err(format!("The \"{t}\" action cannot be written as Sieve")),
+        };
+        body.push_str("    ");
+        body.push_str(&line);
+        body.push('\n');
+    }
+    if d.stop_processing {
+        body.push_str("    stop;\n");
+    }
+
+    let test = if conds.is_empty() {
+        "true".to_string()
+    } else if conds.len() == 1 && d.enabled {
+        conds[0].clone()
+    } else if d.enabled {
+        format!("{joiner} (\n    {}\n)", conds.join(",\n    "))
+    } else if conds.len() == 1 {
+        conds[0].clone()
+    } else {
+        format!("{joiner} ({})", conds.join(", "))
+    };
+
+    Ok(if d.enabled {
+        format!("if {test}\n{{\n{body}}}")
+    } else {
+        format!("if false # {test}\n{{\n{body}}}")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROUNDCUBE: &str = r#"require ["fileinto"];
+
+# rule:[Flytta till Receipts]
+if anyof (
+    header :contains "subject" "Scanned document",
+    header :contains "subject" "Receipts"
+) {
+    fileinto "Receipts";
+    stop;
+}
+
+# rule:[Flytta till Receipts Bank]
+if allof (
+    header :contains "subject" "Your invoice",
+    address :is "from" "no-reply@bank.example"
+) {
+  fileinto "Receipts";
+   stop;
+}
+
+# rule:[Flytta till Köp]
+if anyof (
+    address :domain :contains "from" "shop.example",
+    header :matches "subject" "*amazon*"
+) {
+    fileinto "Köp";
+    stop;
+}
+
+# rule:[Semester]
+if header :contains "subject" "x" {
+    vacation :days 1 "Borta";
+}
+"#;
+
+    #[test]
+    fn untouched_script_round_trips_exactly() {
+        let s = Script::parse(ROUNDCUBE);
+        assert_eq!(s.to_text(), ROUNDCUBE);
+    }
+
+    #[test]
+    fn recognises_rules_names_and_raw_blocks() {
+        let rules = Script::parse(ROUNDCUBE).rules();
+        assert_eq!(rules.len(), 4);
+        assert_eq!(rules[0].name, "Flytta till Receipts");
+        assert_eq!(rules[0].match_mode, "any");
+        assert_eq!(rules[0].conditions.len(), 2);
+        assert!(rules[0].stop_processing);
+        assert_eq!(rules[1].match_mode, "all");
+        assert_eq!(rules[1].conditions[1].op, "equals");
+        assert_eq!(rules[2].conditions[0].op, "domain_contains");
+        assert_eq!(rules[2].conditions[1].op, "contains");
+        assert_eq!(rules[2].conditions[1].value, "amazon");
+        assert_eq!(rules[2].actions[0].action_value.as_deref(), Some("K&APY-p"));
+        assert!(rules[3].raw.is_some(), "vacation stays raw");
+        assert_eq!(rules[3].name, "Semester");
+    }
+
+    #[test]
+    fn editing_one_rule_leaves_the_others_byte_identical() {
+        let mut s = Script::parse(ROUNDCUBE);
+        let rules = s.rules();
+        let mut data = RuleData {
+            enabled: rules[0].enabled,
+            match_mode: rules[0].match_mode.clone(),
+            conditions: rules[0].conditions.clone(),
+            actions: rules[0].actions.clone(),
+            stop_processing: rules[0].stop_processing,
+        };
+        // Same content: nothing changes.
+        s.update(&rules[0].id, RuleEdit::Structured { name: rules[0].name.clone(), data: data.clone() }).unwrap();
+        assert_eq!(s.to_text(), ROUNDCUBE);
+
+        data.conditions.push(FilterCondition { field: "subject".into(), op: "contains".into(), value: "Kvitto".into() });
+        s.update(&rules[0].id, RuleEdit::Structured { name: "Receipts".into(), data }).unwrap();
+        let out = s.to_text();
+        assert!(out.contains("# rule:[Receipts]\nif anyof (\n    header :contains \"subject\" \"Scanned document\",\n    header :contains \"subject\" \"Receipts\",\n    header :contains \"subject\" \"Kvitto\"\n)\n{\n    fileinto \"Receipts\";\n    stop;\n}"));
+        // The other rules are untouched, including their odd indentation.
+        assert!(out.contains("  fileinto \"Receipts\";\n   stop;"));
+        assert!(out.contains("fileinto \"Köp\";"));
+        // And the result parses back to the same rule.
+        let again = Script::parse(&out).rules();
+        assert_eq!(again[0].conditions.len(), 3);
+        assert_eq!(again[0].name, "Receipts");
+    }
+
+    #[test]
+    fn disabled_rules_use_the_roundcube_form() {
+        let mut s = Script::parse("require [\"fileinto\"];\n");
+        let id = s
+            .add(RuleEdit::Structured {
+                name: "Av".into(),
+                data: RuleData {
+                    enabled: false,
+                    match_mode: "any".into(),
+                    conditions: vec![
+                        FilterCondition { field: "from".into(), op: "contains".into(), value: "a@b".into() },
+                        FilterCondition { field: "from".into(), op: "domain_contains".into(), value: "c.se".into() },
+                    ],
+                    actions: vec![FilterAction { action_type: "move".into(), action_value: Some("K&APY-p".into()) }],
+                    stop_processing: true,
+                },
+            })
+            .unwrap();
+        let out = s.to_text();
+        assert!(out.contains("# rule:[Av]\nif false # anyof (address :contains \"from\" \"a@b\", address :domain :contains \"from\" \"c.se\")\n{\n    fileinto \"Köp\";\n    stop;\n}"), "{out}");
+        let rules = Script::parse(&out).rules();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].id, id);
+        assert!(!rules[0].enabled);
+        assert_eq!(rules[0].conditions.len(), 2);
+    }
+
+    #[test]
+    fn adds_missing_requires_and_handles_empty_scripts() {
+        let mut s = Script::parse("");
+        s.add(RuleEdit::Structured {
+            name: "Läst".into(),
+            data: RuleData {
+                enabled: true,
+                match_mode: "all".into(),
+                conditions: vec![FilterCondition { field: "subject".into(), op: "starts_with".into(), value: "[spam*".into() }],
+                actions: vec![
+                    FilterAction { action_type: "mark_read".into(), action_value: None },
+                    FilterAction { action_type: "move".into(), action_value: Some("Spam".into()) },
+                ],
+                stop_processing: false,
+            },
+        })
+        .unwrap();
+        let out = s.to_text();
+        assert!(out.starts_with("require [\"imap4flags\", \"fileinto\"];") || out.starts_with("require [\"fileinto\", \"imap4flags\"];"), "{out}");
+        assert!(out.contains(r#"header :matches "subject" "[spam\\**""#), "{out}");
+        let rules = Script::parse(&out).rules();
+        assert_eq!(rules.len(), 1);
+    }
+
+    #[test]
+    fn reorder_and_delete() {
+        let mut s = Script::parse(ROUNDCUBE);
+        let ids: Vec<String> = s.rules().iter().map(|r| r.id.clone()).collect();
+        s.reorder(&[ids[2].clone(), ids[0].clone(), ids[1].clone(), ids[3].clone()]).unwrap();
+        let names: Vec<String> = s.rules().iter().map(|r| r.name.clone()).collect();
+        assert_eq!(names, ["Flytta till Köp", "Flytta till Receipts", "Flytta till Receipts Bank", "Semester"]);
+        assert!(s.to_text().starts_with("require [\"fileinto\"];"));
+        let first = s.rules()[0].id.clone();
+        s.delete(&first).unwrap();
+        assert_eq!(s.rules().len(), 3);
+        assert!(!s.to_text().contains("shop.example"));
+    }
+
+    #[test]
+    fn unsupported_conditions_are_rejected_not_dropped() {
+        let mut s = Script::parse("");
+        let err = s
+            .add(RuleEdit::Structured {
+                name: "Body".into(),
+                data: RuleData {
+                    enabled: true,
+                    match_mode: "all".into(),
+                    conditions: vec![FilterCondition { field: "body".into(), op: "contains".into(), value: "x".into() }],
+                    actions: vec![FilterAction { action_type: "delete".into(), action_value: None }],
+                    stop_processing: false,
+                },
+            })
+            .unwrap_err();
+        assert!(err.contains("body"));
+    }
+
+    #[test]
+    fn if_true_is_a_rule_for_every_message() {
+        let src = "require [\"fileinto\"];\n\n# rule:[Flytta till Inbox]\nif true {\n    fileinto \"Inbox\";\n}\n";
+        let mut s = Script::parse(src);
+        let r = &s.rules()[0];
+        assert!(r.raw.is_none());
+        assert!(r.conditions.is_empty());
+        let data = RuleData { enabled: true, match_mode: "all".into(), conditions: vec![], actions: r.actions.clone(), stop_processing: true };
+        s.update(&r.id.clone(), RuleEdit::Structured { name: r.name.clone(), data }).unwrap();
+        assert!(s.to_text().contains("if true\n{\n    fileinto \"Inbox\";\n    stop;\n}"));
+    }
+
+    #[test]
+    fn raw_edits_are_kept_verbatim() {
+        let mut s = Script::parse(ROUNDCUBE);
+        let id = s.rules()[3].id.clone();
+        s.update(&id, RuleEdit::Raw { name: "Semester 2".into(), text: "if true { keep; }".into() }).unwrap();
+        let out = s.to_text();
+        assert!(out.contains("# rule:[Semester 2]\nif true { keep; }"));
+        assert!(Script::parse(&out).rules()[3].raw.is_some());
+    }
+}

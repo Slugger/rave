@@ -49,6 +49,11 @@ pub struct FilterRule {
     pub stop_processing: bool,
     pub created_at: String,
     pub updated_at: String,
+    /// Server-side Sieve mode only: the rule's Sieve text when it uses features the
+    /// rule editor cannot represent. Such rules are shown and edited as text, kept
+    /// unchanged otherwise, and never evaluated locally.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -134,6 +139,7 @@ fn parse_rule(row: &rusqlite::Row<'_>) -> rusqlite::Result<FilterRule> {
         stop_processing: stop_processing_int != 0,
         created_at: row.get(7)?,
         updated_at: row.get(8)?,
+        raw: None,
     })
 }
 
@@ -282,11 +288,16 @@ pub fn reorder_filters(conn: &Connection, ordered_ids: &[String]) -> Result<(), 
 
 /// Evaluate all enabled filter rules against a message. Returns matching rules in priority order.
 pub fn matching_rules(conn: &Connection, ctx: &MessageContext<'_>) -> Result<Vec<FilterRule>, String> {
-    let rules = list_filters(conn)?;
+    Ok(matching_rules_in(list_filters(conn)?, ctx))
+}
+
+/// Evaluate the given rules (e.g. read from a server-side Sieve script) against a message.
+/// Rules that are only kept as raw Sieve are skipped.
+pub fn matching_rules_in(rules: Vec<FilterRule>, ctx: &MessageContext<'_>) -> Vec<FilterRule> {
     let mut matched = Vec::new();
 
     for rule in rules {
-        if !rule.enabled {
+        if !rule.enabled || rule.raw.is_some() {
             continue;
         }
         if rule.conditions.is_empty() {
@@ -302,7 +313,7 @@ pub fn matching_rules(conn: &Connection, ctx: &MessageContext<'_>) -> Result<Vec
         }
     }
 
-    Ok(matched)
+    matched
 }
 
 fn eval_condition(cond: &FilterCondition, ctx: &MessageContext<'_>) -> bool {
@@ -337,8 +348,18 @@ fn string_matches(haystack: &str, op: &str, needle: &str) -> bool {
         "starts_with" => h.starts_with(&n),
         "ends_with" => h.ends_with(&n),
         "matches_regex" => Regex::new(needle).map(|re| re.is_match(haystack)).unwrap_or(false),
+        // Domain part of any address in the field (Sieve `address :domain`).
+        "domain_contains" => address_domains(&h).any(|d| d.contains(&n)),
+        "domain_equals" => address_domains(&h).any(|d| d == n),
         _ => false,
     }
+}
+
+/// Domains of the e-mail addresses in a header value (lowercased input).
+fn address_domains(h: &str) -> impl Iterator<Item = &str> {
+    h.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '<' | '>' | '"' | '[' | ']'))
+        .filter_map(|tok| tok.rsplit_once('@').map(|(_, d)| d.trim_end_matches(['.', ')'])))
+        .filter(|d| !d.is_empty())
 }
 
 fn validate_actions(actions: &[FilterAction]) -> Result<(), String> {
