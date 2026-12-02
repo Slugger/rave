@@ -303,6 +303,14 @@ fn check_target(url: &url::Url) -> Result<(), FetchError> {
 // HTML rewriting
 // ---------------------------------------------------------------------------
 
+/// `<link>` tags that load something remote (web fonts, stylesheets, preconnect).
+static REMOTE_LINK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?is)<link\b[^>]*\bhref\s*=\s*["']?(?:https?:)?//[^>]*>"#).expect("valid regex")
+});
+/// CSS `@import` of a remote stylesheet.
+static REMOTE_IMPORT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)@import\s+(?:url\()?\s*["']?(?:https?:)?//[^;]*;"#).expect("valid regex")
+});
 static IMG_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<img\b[^>]*>"#).unwrap());
 static SRC_ATTR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?is)(\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>"']+))"#).unwrap());
@@ -416,8 +424,15 @@ fn rewrite_html_with(html: &str, proxy: impl Fn(&str) -> String) -> Rewritten {
     let mut urls: Vec<String> = Vec::new();
     let mut trackers_removed = 0;
 
+    // Remote stylesheets and web fonts (e.g. Google Fonts) are dropped, as Gmail
+    // does: they would load from the sender's side on every open, and the mail
+    // falls back to ordinary fonts. Before the url() pass, which would otherwise
+    // point an @import at the image proxy.
+    let html = REMOTE_LINK.replace_all(html, "");
+    let html = REMOTE_IMPORT.replace_all(&html, "");
+
     // <img> tags
-    let html = IMG_TAG.replace_all(html, |caps: &regex::Captures| {
+    let html = IMG_TAG.replace_all(&html, |caps: &regex::Captures| {
         let tag = &caps[0];
         let Some(src) = SRC_ATTR.captures(tag) else { return tag.to_string() };
         let raw = src.get(2).or(src.get(3)).or(src.get(4)).map(|m| m.as_str()).unwrap_or("");
@@ -462,6 +477,16 @@ mod tests {
 
     fn rw(html: &str) -> Rewritten {
         rewrite_html_with(html, |u| format!("/p?{u}"))
+    }
+
+    #[test]
+    fn drops_remote_fonts_and_stylesheets() {
+        let r = rw(r#"<head><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Roboto&display=swap"><style>@import url('https://x.test/a.css'); p{color:red}</style></head><a href="https://example.com">x</a>"#);
+        assert!(!r.html.contains("googleapis"), "{}", r.html);
+        assert!(!r.html.contains("x.test"));
+        assert!(r.html.contains("p{color:red}"));
+        assert!(r.html.contains(r#"<a href="https://example.com">"#));
     }
 
     #[test]
