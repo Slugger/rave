@@ -260,3 +260,13 @@ select option {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--muted-foreground) 35%, transparent) transparent;
 }
+
+/* Composer: show which image is selected (click it, then Delete removes it). */
+.ProseMirror img {
+  cursor: pointer;
+  border-radius: 2px;
+}
+.ProseMirror img.ProseMirror-selectednode {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
