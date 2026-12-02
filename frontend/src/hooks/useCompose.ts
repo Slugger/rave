@@ -186,6 +186,7 @@ export function useDeleteAttachment() {
 
 /** Save draft body to IMAP via POST /drafts/{uuid}. The UUID travels in the path, not the body. */
 export function useSaveDraft() {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (params: SaveDraftParams) =>
       apiPost<SaveDraftResponse>(`/drafts/${params.uuid}`, {
@@ -198,6 +199,12 @@ export function useSaveDraft() {
         in_reply_to: params.inReplyTo,
         references: params.references,
       }),
+    // The saved draft replaces the old one on the server under a new UID;
+    // refresh the lists so Drafts shows (and opens) the new copy.
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["messages"] });
+      queryClient.invalidateQueries({ queryKey: ["folders"] });
+    },
   });
 }
 

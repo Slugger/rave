@@ -1,5 +1,6 @@
 "use client";
 
+import { recallDraft } from "@/lib/recentDrafts";
 import { useRef, useCallback, useEffect, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnimatePresence } from "framer-motion";
@@ -215,14 +216,16 @@ export function MessageList() {
 
     const orig = originalMessage.data ?? null;
     const hasOrigHtml = !!(orig?.html && orig.html.trim());
+    // Saved in this tab moments ago: newer than what the server returned.
+    const local = recallDraft(uuid);
 
     openDraft({
       id: uuid,
-      to: detail.to_addresses.map((a) => a.address).join(", "),
-      cc: detail.cc_addresses.map((a) => a.address).join(", "),
-      bcc: extractHeader(detail.raw_headers, "Bcc") ?? "",
-      subject: detail.subject,
-      body: detail.html ?? detail.text ?? "",
+      to: local?.to ?? detail.to_addresses.map((a) => a.address).join(", "),
+      cc: local?.cc ?? detail.cc_addresses.map((a) => a.address).join(", "),
+      bcc: local?.bcc ?? extractHeader(detail.raw_headers, "Bcc") ?? "",
+      subject: local?.subject ?? detail.subject,
+      body: local?.body ?? detail.html ?? detail.text ?? "",
       inReplyTo: extractHeader(detail.raw_headers, "In-Reply-To") || null,
       references: extractHeader(detail.raw_headers, "References") || null,
       attachments: (draftAttachments.data?.attachments ?? []).map((a) => ({
@@ -231,7 +234,7 @@ export function MessageList() {
         contentType: a.content_type,
         size: a.size,
       })),
-      isHtml: !!detail.html,
+      isHtml: local?.isHtml ?? !!detail.html,
       quotedHtml: orig && hasOrigHtml
         ? buildReplyQuoteHtml(orig.html!, orig.from_address, orig.date)
         : null,

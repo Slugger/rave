@@ -1,5 +1,6 @@
 "use client";
 
+import { forgetDraft, rememberDraft } from "@/lib/recentDrafts";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
@@ -216,6 +217,9 @@ export function ComposeDialog() {
       // from the original message (via in_reply_to) when the draft is reopened.
       const draftHtmlBody = isHtml ? body : null;
       const draftTextBody = isHtml ? stripHtml(body) : body;
+      // Reopening right after closing shows this, not the version the server
+      // is still replacing.
+      rememberDraft(currentDraftId, { to, cc, bcc, subject, body, isHtml });
       saveDraftMutation.mutate(
         {
           uuid: currentDraftId,
@@ -480,6 +484,7 @@ export function ComposeDialog() {
   const confirmDiscard = useCallback(() => {
     setShowDiscardAlert(false);
     if (draftId) {
+      forgetDraft(draftId);
       deleteDraftMutation.mutate(draftId);
     }
     reset();
