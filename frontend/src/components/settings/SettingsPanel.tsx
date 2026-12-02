@@ -44,7 +44,7 @@ export function SettingsPanel() {
   const contentVariants = createFadeSlideVariants(effectiveAnimationMode, "y");
 
   return (
-    <div className="flex flex-1 flex-col overflow-hidden">
+    <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <div className="border-b border-border px-4 md:px-6">
         <div className="flex items-center gap-2 py-2 md:py-4">
           <button
@@ -57,7 +57,7 @@ export function SettingsPanel() {
           </button>
           <h1 className="text-lg font-semibold">Settings</h1>
         </div>
-        <div className="flex gap-1" role="tablist">
+        <div className="-mx-1 flex gap-1 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist">
           {TABS.map((tab) => (
             <button
               key={tab.id}
@@ -66,7 +66,7 @@ export function SettingsPanel() {
               aria-selected={activeTab === tab.id}
               onClick={() => setActiveTab(tab.id)}
               className={cn(
-                "relative px-3 py-2 text-sm font-medium transition-colors",
+                "relative shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium transition-colors",
                 activeTab === tab.id
                   ? "text-foreground"
                   : "text-muted-foreground hover:text-foreground",
