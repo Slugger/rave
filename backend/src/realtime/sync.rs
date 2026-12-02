@@ -4,7 +4,6 @@ use crate::db;
 #[cfg(test)]
 use crate::db::folders::UpsertFolderParams;
 use crate::db::messages::{CacheMessageBodyParams, UpsertMessageParams};
-use crate::email_theme;
 use crate::imap::client::{ImapClient, ImapCredentials};
 use crate::imap::types::ImapMessageHeader;
 use crate::realtime::events::{EventBus, MailEvent};
@@ -244,16 +243,14 @@ async fn index_one_body(
             }
         };
 
-        // Cache the body in the DB.
+        // Cache the body in the DB, in the same form as when a message is opened.
         {
-            let att_json = serde_json::to_string(&body.attachments).ok();
-            let detected_theme = body.text_html
-                .as_ref()
-                .and_then(|h| email_theme::detect_email_theme(h))
-                .map(|t| t.as_i32());
+            let prepared = crate::routes::messages::prepare_body_for_cache(&body);
+            let att_json = prepared.attachments_json;
+            let detected_theme = prepared.email_theme;
 
             let folder = folder.clone();
-            let text_html = body.text_html.clone();
+            let text_html = prepared.html;
             let text_plain = body.text_plain.clone();
             let raw_headers = body.raw_headers.clone();
             let uid = *uid;
