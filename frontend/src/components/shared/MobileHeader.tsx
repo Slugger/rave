@@ -36,18 +36,18 @@ function ListHeader() {
   const total = data?.pages[0]?.total_count;
 
   const buttonClass =
-    "flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground";
+    "flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground";
 
   if (searchOpen) {
     return (
-      <div className="md:hidden flex shrink-0 items-center gap-1 border-b border-border bg-background px-2 py-1.5">
+      <div className="md:hidden flex shrink-0 items-center gap-1 border-b border-border bg-background px-1 py-1">
         <button
           type="button"
           aria-label="Close search"
           onClick={() => { clearSearch(); setSearchOpen(false); }}
           className={buttonClass}
         >
-          <ChevronLeft className="size-5" />
+          <ChevronLeft className="size-6" />
         </button>
         <SearchBar embedded autoFocus />
       </div>
@@ -55,18 +55,18 @@ function ListHeader() {
   }
 
   return (
-    <div className="md:hidden flex shrink-0 items-center gap-2 border-b border-border bg-background px-2 py-2">
+    <div className="md:hidden flex shrink-0 items-center gap-2 border-b border-border bg-background px-1 py-1">
       <button type="button" aria-label="Open folders" onClick={goBack} className={buttonClass}>
-        <Menu className="size-5" />
+        <Menu className="size-6" />
       </button>
-      <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+      <span className="min-w-0 flex-1 truncate text-base font-semibold">
         {formatFolderName(activeFolder)}
         {total !== undefined && (
           <span className="ml-2 text-xs font-normal text-muted-foreground">{total}</span>
         )}
       </span>
       <button type="button" aria-label="Search" onClick={() => setSearchOpen(true)} className={buttonClass}>
-        <Search className="size-5" />
+        <Search className="size-6" />
       </button>
     </div>
   );
@@ -151,14 +151,14 @@ function ReadingHeader() {
   const isTrash = activeFolder === "Trash";
 
   return (
-    <div className="md:hidden flex shrink-0 items-center gap-1 border-b border-border bg-background px-2 py-2">
+    <div className="md:hidden flex shrink-0 items-center gap-1 border-b border-border bg-background px-1 py-1">
       <button
         type="button"
         aria-label="Back"
         onClick={goBack}
-        className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground"
+        className="flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground"
       >
-        <ChevronLeft className="size-5" />
+        <ChevronLeft className="size-6" />
       </button>
       {/* The subject is right below, so the bar names the folder instead */}
       <span className="flex-1 truncate text-sm text-muted-foreground">
@@ -169,11 +169,11 @@ function ReadingHeader() {
         aria-label="Reply"
         onClick={handleReply}
         className={cn(
-          "flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground",
+          "flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground",
           !data && "opacity-40 pointer-events-none",
         )}
       >
-        <Reply className="size-4" />
+        <Reply className="size-5" />
       </button>
 
       {/* More actions menu */}
@@ -182,13 +182,13 @@ function ReadingHeader() {
           type="button"
           aria-label="More actions"
           onClick={() => setMenuOpen((o) => !o)}
-          className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground"
+          className="flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground"
         >
-          <MoreHorizontal className="size-4" />
+          <MoreHorizontal className="size-5" />
         </button>
 
         {menuOpen && (
-          <div className="absolute right-0 top-9 z-50 min-w-[160px] rounded-md border border-border bg-popover py-1 shadow-md">
+          <div className="absolute right-0 top-12 z-50 min-w-[160px] rounded-md border border-border bg-popover py-1 shadow-md">
             <button
               type="button"
               onClick={handleArchive}
