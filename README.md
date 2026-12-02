@@ -17,6 +17,46 @@ Not a mail platform - just a clean, modern webmail UI.
 
 ---
 
+## About this fork
+
+This is a fork of [naust-mail/rav](https://github.com/naust-mail/rav) (itself a fork of
+[c0h1b4/oxi](https://github.com/c0h1b4/oxi)), used daily against a Dovecot server with a large
+(100k+ message) archive. It combines fixes that were waiting upstream with new features.
+
+**Included from others:** the bug fixes from [heraldb](https://github.com/heraldb/rav)'s deployment
+branch (search index, sync, sessions, UI and ports of oxi fixes), and two security fixes from
+[roniahmadi](https://github.com/roniahmadi/rav) (print XSS, draft path traversal).
+
+**Added in this fork:**
+
+- **Server-side Sieve as the source of truth** (`SIEVE_SCRIPT`): the filter editor reads and writes
+  the Sieve script on the server over ManageSieve, so rules made in Roundcube, Thunderbird or by hand
+  show up in Rav and survive. Unchanged rules keep their exact text (an untouched script round-trips
+  byte for byte, CRLF included); Roundcube's `# rule:[name]` and `if false #` conventions are used;
+  anything the editor cannot show is kept and edited as Sieve text. New "domain contains/is"
+  conditions (`address :domain`). ManageSieve now uses STARTTLS.
+- **Privacy image proxy** (`IMAGE_PROXY_ENABLED`): remote images load through the server, so senders
+  never see the reader's IP, browser or cookies; tracking pixels are removed; images of new mail are
+  prefetched on sync (like Apple Mail Privacy Protection), so opening a message reveals nothing.
+- **Sessions survive restarts** (`SESSION_PERSIST`): stored encrypted with a key derived from the
+  session cookie, which never touches the disk.
+- **The view is in the URL**: a reload keeps the open folder, message, search or settings tab, and the
+  browser's Back/Forward move between views.
+- **Fixes**: full-text indexing no longer stalls behind trash/spam and runs on a time budget
+  (hours instead of days for a large archive); vCard import of grouped properties (`ITEM1.EMAIL`, as
+  written by Thunderbird and Apple Contacts); non-ASCII folder names (IMAP modified UTF-7) shown
+  decoded; Message-ID in the sender's domain; dark native controls and thin scrollbars; collapsed
+  folders are remembered.
+
+| Variable | Default | Description |
+|---|---|---|
+| `SIEVE_SCRIPT` | none | Edit this server-side script as the filter rules (a name, or `active`). Needs `SIEVE_HOST`. Without it, rules stay in SQLite as upstream. |
+| `IMAGE_PROXY_ENABLED` | `false` | Load remote images through the privacy proxy and drop tracking pixels. |
+| `IMAGE_PREFETCH_DAYS` | `14` | Prefetch images of messages newer than this when they are synced. |
+| `SESSION_PERSIST` | `false` | Keep sessions across restarts (encrypted under `DATA_DIR/sessions`). |
+
+There is no published image for this fork yet; build it with `docker build -t rav .`.
+
 <!-- Add a screenshot here: ![Rav screenshot](assets/screenshot.png) -->
 
 ## Features
