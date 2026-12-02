@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback } from "react";
+import { getImageSizePref, setImageSizePref, type ImageSize } from "@/lib/imageResize";
+import { useCallback, useState } from "react";
 import { Code2, FileText, Loader2, Monitor, Moon, Search, Sun } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -57,6 +58,7 @@ function SegmentedControl<T extends string>({
 
 export function DisplaySettings() {
   const { data: prefs, isLoading } = useDisplayPreferences();
+  const [imageSize, setImageSize] = useState<ImageSize | "ask">(() => getImageSizePref());
   const updatePrefs = useUpdateDisplayPreferences();
   const setDensity = useUiStore((s) => s.setDensity);
   const setTheme = useUiStore((s) => s.setTheme);
@@ -223,6 +225,22 @@ export function DisplaySettings() {
               { onError: (e) => toast.error(`Failed to update: ${e.message}`) },
             )
           }
+        />
+        <SegmentedControl
+          label="Inserted images"
+          description="Size of large images put in a message (this device)"
+          value={imageSize}
+          options={[
+            { value: "ask", label: "Ask" },
+            { value: "small", label: "S" },
+            { value: "medium", label: "M" },
+            { value: "large", label: "L" },
+            { value: "original", label: "Original" },
+          ]}
+          onChange={(v) => {
+            setImageSizePref(v);
+            setImageSize(v);
+          }}
         />
       </div>
 

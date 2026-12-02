@@ -20,6 +20,18 @@ import {
   Redo,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ImageSizeDialog } from "./ImageSizeDialog";
+import {
+  IMAGE_SIZES,
+  canResize,
+  getImageSizePref,
+  imageInfo,
+  needsAsking,
+  resizeImage,
+  setImageSizePref,
+  type ImageInfo,
+  type ImageSize,
+} from "@/lib/imageResize";
 
 interface RichTextEditorProps {
   content: string;
@@ -72,6 +84,54 @@ export function RichTextEditor({
 }: RichTextEditorProps) {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const [isReady, setIsReady] = useState(false);
+  const [sizePrompt, setSizePrompt] = useState<{
+    file: File;
+    info: ImageInfo;
+    resolve: (size: ImageSize | null, remember: boolean) => void;
+  } | null>(null);
+
+  /** The file to upload: as is, shrunk to the remembered size, or as chosen in the dialog. */
+  const prepareImage = useCallback(async (file: File): Promise<File | null> => {
+    if (!canResize(file)) return file;
+    let info: ImageInfo;
+    try {
+      info = await imageInfo(file);
+    } catch {
+      return file;
+    }
+    if (!needsAsking(file, info)) return file;
+    let size: ImageSize | "ask" = getImageSizePref();
+    if (size === "ask") {
+      const picked = await new Promise<{ size: ImageSize | null; remember: boolean }>((resolve) =>
+        setSizePrompt({ file, info, resolve: (s, remember) => resolve({ size: s, remember }) }),
+      );
+      setSizePrompt(null);
+      if (!picked.size) return null;
+      if (picked.remember) setImageSizePref(picked.size);
+      size = picked.size;
+    }
+    if (size === "original") return file;
+    const target = IMAGE_SIZES.find((s) => s.id === size)!;
+    return resizeImage(file, target.maxSide);
+  }, []);
+
+  // The editor's paste/drop handlers are set up once; they call the latest
+  // insertImageFile (defined below, once the editor exists).
+  const insertImageRef = useRef<(file: File) => Promise<void>>(async () => {});
+  const canUploadRef = useRef(!!onImageUpload);
+  useEffect(() => {
+    canUploadRef.current = !!onImageUpload;
+  }, [onImageUpload]);
+
+  /** Image files from a paste or drop go through the upload (and size choice), not into the HTML as data. */
+  const takeImageFiles = (files: FileList | undefined | null): boolean => {
+    const images = Array.from(files ?? []).filter((f) => f.type.startsWith("image/"));
+    if (images.length === 0 || !canUploadRef.current) return false;
+    void (async () => {
+      for (const f of images) await insertImageRef.current(f);
+    })();
+    return true;
+  };
 
   const editor = useEditor({
     immediatelyRender: true,
@@ -102,6 +162,16 @@ export function RichTextEditor({
       onChange(editor.getHTML());
     },
     editorProps: {
+      handlePaste: (_view, event) => {
+        if (!takeImageFiles(event.clipboardData?.files)) return false;
+        event.preventDefault();
+        return true;
+      },
+      handleDrop: (_view, event) => {
+        if (!takeImageFiles((event as DragEvent).dataTransfer?.files)) return false;
+        event.preventDefault();
+        return true;
+      },
       attributes: {
         class:
           `prose prose-sm dark:prose-invert max-w-none ${compact ? "min-h-[100px]" : "min-h-[200px]"} outline-none px-4 py-3`,
@@ -149,19 +219,30 @@ export function RichTextEditor({
     }
   }, [editor]);
 
+  /** Upload an image (from the button, a paste or a drop) and insert it at the cursor. */
+  const insertImageFile = useCallback(
+    async (file: File) => {
+      if (!onImageUpload) return;
+      const prepared = await prepareImage(file);
+      if (!prepared) return;
+      const url = await onImageUpload(prepared);
+      if (url && editor && !editor.isDestroyed) {
+        editor.chain().focus().setImage({ src: url }).run();
+      }
+    },
+    [editor, onImageUpload, prepareImage],
+  );
+  useEffect(() => {
+    insertImageRef.current = insertImageFile;
+  }, [insertImageFile]);
+
   const handleImageSelected = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
-      if (!file || !editor || !onImageUpload) return;
-
-      const cidUrl = await onImageUpload(file);
-      if (cidUrl) {
-        editor.chain().focus().setImage({ src: cidUrl }).run();
-      }
-
       e.target.value = "";
+      if (file) await insertImageFile(file);
     },
-    [editor, onImageUpload],
+    [insertImageFile],
   );
 
   if (!editor) return null;
@@ -255,6 +336,10 @@ export function RichTextEditor({
           className="hidden"
           onChange={handleImageSelected}
         />
+      )}
+
+      {sizePrompt && (
+        <ImageSizeDialog file={sizePrompt.file} info={sizePrompt.info} onChoose={sizePrompt.resolve} />
       )}
 
       {/* Editor */}
