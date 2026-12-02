@@ -5,48 +5,17 @@ use std::time::Duration;
 use axum::extract::{Path, Query};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::session::SessionState;
 use crate::config::AppConfig;
 use crate::db;
 use crate::error::AppError;
+use crate::net_guard::PrivateFilterResolver;
 
 // ---------------------------------------------------------------------------
 // WKD-specific HTTP client: no redirects, short timeout, private-IP filter
 // ---------------------------------------------------------------------------
-
-/// Custom DNS resolver that rejects any name resolving to a non-public IP,
-/// closing the DNS-rebinding TOCTOU gap. The check runs inside reqwest's own
-/// connection setup - the same lookup drives both validation and the socket
-/// connect, so no second independent lookup can be substituted.
-struct PrivateFilterResolver;
-
-impl Resolve for PrivateFilterResolver {
-    fn resolve(&self, name: Name) -> Resolving {
-        let hostname = name.as_str().to_owned();
-        Box::pin(async move {
-            let addrs = tokio::net::lookup_host(format!("{hostname}:0")).await?;
-            let mut out: Vec<std::net::SocketAddr> = Vec::new();
-            for addr in addrs {
-                if is_non_public_ip(addr.ip()) {
-                    return Err(format!(
-                        "WKD domain resolves to non-public IP: {}",
-                        addr.ip()
-                    )
-                    .into());
-                }
-                out.push(addr);
-            }
-            if out.is_empty() {
-                return Err("Domain does not resolve".into());
-            }
-            let addrs: Addrs = Box::new(out.into_iter());
-            Ok(addrs)
-        })
-    }
-}
 
 static WKD_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
@@ -60,28 +29,6 @@ fn wkd_client() -> &'static reqwest::Client {
             .build()
             .expect("WKD HTTP client should build")
     })
-}
-
-/// Returns true for IPs that must never be the target of an outbound WKD request.
-fn is_non_public_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            // IPv4-mapped addresses like ::ffff:127.0.0.1 are handled in the V6 arm.
-            v4.is_loopback() || v4.is_private() || v4.is_link_local()
-                || v4.is_unspecified() || v4.is_broadcast()
-        }
-        IpAddr::V6(v6) => {
-            // Unwrap IPv4-mapped (::ffff:x.x.x.x) and classify as IPv4.
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return v4.is_loopback() || v4.is_private() || v4.is_link_local()
-                    || v4.is_unspecified() || v4.is_broadcast();
-            }
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00  // ULA fc00::/7
-                || (v6.segments()[0] & 0xffc0) == 0xfe80  // link-local fe80::/10
-        }
-    }
 }
 
 /// Validate the format of a WKD target domain before making any request.
@@ -380,6 +327,7 @@ pub async fn wkd_lookup(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net_guard::is_non_public_ip;
 
     // Each z-base-32 character encodes 5 bits. 5 bytes = 40 bits = 8 chars exactly.
     // All-zero bytes → index 0 in alphabet → 'y' repeated.
