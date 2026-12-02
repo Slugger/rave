@@ -22,6 +22,10 @@ export type CalendarEvent = {
 
 /** Body for POST /events. */
 export type CreateEventRequest = {
+  /** Create in this Google calendar instead of Rav's own. */
+  google?: { account_id: number; calendar_id: string };
+  /** IANA zone of local times (for Google). */
+  time_zone?: string;
   title: string;
   description?: string;
   location?: string;
@@ -36,6 +40,7 @@ export type CreateEventRequest = {
 
 /** Body for PATCH /events/:id. */
 export type UpdateEventRequest = {
+  time_zone?: string;
   title?: string;
   description?: string;
   location?: string;

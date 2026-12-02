@@ -37,6 +37,7 @@ vi.mock("@/stores/useUiStore", () => ({
 }));
 
 vi.mock("@/hooks/useCalendar", () => ({
+  useGoogleCalendars: () => ({ data: undefined }),
   useCalendarEvent: () => ({ data: null }),
   useCreateEvent: () => ({ isPending: false, mutate: vi.fn() }),
   useUpdateEvent: () => ({ isPending: false, mutate: vi.fn() }),

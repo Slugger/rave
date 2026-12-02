@@ -129,3 +129,28 @@ export function useDeleteMeetingTemplate() {
     },
   });
 }
+
+/** Google accounts and their calendars (Settings → Calendars). */
+export interface GoogleCalendarsResponse {
+  configured: boolean;
+  accounts: {
+    id: number;
+    email: string;
+    calendars: {
+      calendar_id: string;
+      summary: string;
+      color: string | null;
+      access_role: string;
+      primary: boolean;
+      selected: boolean;
+    }[];
+  }[];
+}
+
+export function useGoogleCalendars() {
+  return useQuery({
+    queryKey: ["google-calendars"],
+    queryFn: () => apiGet<GoogleCalendarsResponse>("/calendar/google"),
+    staleTime: 60_000,
+  });
+}

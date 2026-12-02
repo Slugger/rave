@@ -570,36 +570,7 @@ impl GoogleCalendar {
                     .map_err(|e| e.to_string())?;
                     continue;
                 }
-                let (Some((start, all_day)), Some((end, _))) =
-                    (e.start.as_ref().and_then(stored_time), e.end.as_ref().and_then(stored_time))
-                else {
-                    continue;
-                };
-                let attendees: Vec<String> = e.attendees.iter().flatten().filter_map(|p| p.email.clone()).collect();
-                tx.execute(
-                    "INSERT OR REPLACE INTO google_events
-                     (account_id, calendar_id, event_id, ical_uid, summary, description, location, start_time, end_time,
-                      all_day, status, organizer, attendees, html_link, meeting_url)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-                    params![
-                        account_id,
-                        cal,
-                        e.id,
-                        e.ical_uid,
-                        e.summary.clone().unwrap_or_default(),
-                        e.description.clone().unwrap_or_default(),
-                        e.location.clone().unwrap_or_default(),
-                        start,
-                        end,
-                        all_day as i64,
-                        e.status.clone().unwrap_or_else(|| "confirmed".into()),
-                        e.organizer.as_ref().and_then(|o| o.email.clone()).unwrap_or_default(),
-                        serde_json::to_string(&attendees).unwrap_or_else(|_| "[]".into()),
-                        e.html_link,
-                        e.hangout_link,
-                    ],
-                )
-                .map_err(|e| e.to_string())?;
+                store_event(&tx, account_id, &cal, e)?;
             }
             tx.execute(
                 "UPDATE google_calendars SET sync_token = ?3, synced_at = ?4 WHERE account_id = ?1 AND calendar_id = ?2",
@@ -610,6 +581,234 @@ impl GoogleCalendar {
         })
         .await
     }
+}
+
+/// An event as Rav's form gives it (local times without a zone, attendees as
+/// addresses), to create or replace a Google event with.
+pub struct EventInput {
+    pub title: String,
+    pub description: String,
+    pub location: String,
+    /// `YYYY-MM-DDTHH:MM:SS` (local, see `time_zone`), or with `Z`/offset.
+    pub start_time: String,
+    pub end_time: String,
+    pub all_day: bool,
+    pub attendees: Vec<String>,
+    /// IANA zone of local times, e.g. Europe/Stockholm (the browser's).
+    pub time_zone: Option<String>,
+}
+
+/// A Google start/end: a date for all-day events (the end is the day after
+/// the last day), a date-time with its zone otherwise.
+fn google_time(value: &str, all_day: bool, is_end: bool, tz: Option<&str>) -> serde_json::Value {
+    if all_day {
+        let date = value.get(0..10).unwrap_or(value);
+        let date = if is_end {
+            chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+                .ok()
+                .and_then(|d| d.succ_opt())
+                .map_or(date.to_string(), |d| d.format("%Y-%m-%d").to_string())
+        } else {
+            date.to_string()
+        };
+        return serde_json::json!({ "date": date });
+    }
+    let has_zone = value.ends_with('Z') || value.get(19..).is_some_and(|rest| rest.contains('+') || rest.contains('-'));
+    let mut dt = value.to_string();
+    if dt.len() == 16 {
+        dt.push_str(":00");
+    }
+    if has_zone {
+        serde_json::json!({ "dateTime": dt })
+    } else {
+        serde_json::json!({ "dateTime": dt, "timeZone": tz.unwrap_or("UTC") })
+    }
+}
+
+fn event_body(input: &EventInput) -> serde_json::Value {
+    let tz = input.time_zone.as_deref();
+    serde_json::json!({
+        "summary": input.title,
+        "description": input.description,
+        "location": input.location,
+        "start": google_time(&input.start_time, input.all_day, false, tz),
+        "end": google_time(&input.end_time, input.all_day, true, tz),
+        "attendees": input.attendees.iter().map(|a| serde_json::json!({ "email": a })).collect::<Vec<_>>(),
+    })
+}
+
+/// Guests get Google's invitation (and later updates) only when there are any.
+fn send_updates(input: &EventInput) -> &'static str {
+    if input.attendees.is_empty() { "none" } else { "all" }
+}
+
+fn writable(role: &str) -> bool {
+    role == "owner" || role == "writer"
+}
+
+impl GoogleCalendar {
+    async fn calendar_role(pool: &db::pool::DbPoolManager, user_hash: &str, account_id: i64, calendar_id: &str) -> Result<String, String> {
+        let cal = calendar_id.to_string();
+        db::pool::with_user_db(pool, user_hash, move |conn| {
+            conn.query_row(
+                "SELECT access_role FROM google_calendars WHERE account_id = ?1 AND calendar_id = ?2",
+                params![account_id, cal],
+                |r| r.get(0),
+            )
+            .map_err(|_| "Unknown calendar".to_string())
+        })
+        .await
+    }
+
+    async fn event_calendar(pool: &db::pool::DbPoolManager, user_hash: &str, account_id: i64, event_id: &str) -> Result<String, String> {
+        let ev = event_id.to_string();
+        db::pool::with_user_db(pool, user_hash, move |conn| {
+            conn.query_row(
+                "SELECT calendar_id FROM google_events WHERE account_id = ?1 AND event_id = ?2",
+                params![account_id, ev],
+                |r| r.get(0),
+            )
+            .map_err(|_| "Unknown event".to_string())
+        })
+        .await
+    }
+
+    async fn store(&self, pool: &db::pool::DbPoolManager, user_hash: &str, account_id: i64, calendar_id: &str, ev: Event) -> Result<String, String> {
+        let cal = calendar_id.to_string();
+        let id = format!("google:{account_id}:{}", ev.id);
+        db::pool::with_user_db(pool, user_hash, move |conn| store_event(conn, account_id, &cal, &ev)).await?;
+        Ok(id)
+    }
+
+    /// Create an event in a Google calendar. Returns its Rav id.
+    pub async fn create_event(
+        &self,
+        pool: &db::pool::DbPoolManager,
+        user_hash: &str,
+        account_id: i64,
+        calendar_id: &str,
+        input: &EventInput,
+    ) -> Result<String, String> {
+        if !writable(&Self::calendar_role(pool, user_hash, account_id, calendar_id).await?) {
+            return Err("This calendar is read-only".to_string());
+        }
+        let token = self.access_token(pool, user_hash, account_id).await?;
+        let ev: Event = self
+            .http
+            .post(format!("{API}/calendars/{}/events", urlencoding(calendar_id)))
+            .bearer_auth(&token)
+            .query(&[("sendUpdates", send_updates(input))])
+            .json(&event_body(input))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| format!("Google refused the event: {e}"))?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        self.store(pool, user_hash, account_id, calendar_id, ev).await
+    }
+
+    /// Replace a Google event's details (one instance, for a recurring event).
+    pub async fn update_event(
+        &self,
+        pool: &db::pool::DbPoolManager,
+        user_hash: &str,
+        account_id: i64,
+        event_id: &str,
+        input: &EventInput,
+    ) -> Result<String, String> {
+        let calendar_id = Self::event_calendar(pool, user_hash, account_id, event_id).await?;
+        if !writable(&Self::calendar_role(pool, user_hash, account_id, &calendar_id).await?) {
+            return Err("This calendar is read-only".to_string());
+        }
+        let token = self.access_token(pool, user_hash, account_id).await?;
+        let ev: Event = self
+            .http
+            .patch(format!("{API}/calendars/{}/events/{}", urlencoding(&calendar_id), urlencoding(event_id)))
+            .bearer_auth(&token)
+            .query(&[("sendUpdates", send_updates(input))])
+            .json(&event_body(input))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| format!("Google refused the change: {e}"))?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        self.store(pool, user_hash, account_id, &calendar_id, ev).await
+    }
+
+    /// Delete a Google event (one instance, for a recurring event).
+    pub async fn delete_event(&self, pool: &db::pool::DbPoolManager, user_hash: &str, account_id: i64, event_id: &str) -> Result<(), String> {
+        let calendar_id = Self::event_calendar(pool, user_hash, account_id, event_id).await?;
+        if !writable(&Self::calendar_role(pool, user_hash, account_id, &calendar_id).await?) {
+            return Err("This calendar is read-only".to_string());
+        }
+        let token = self.access_token(pool, user_hash, account_id).await?;
+        let resp = self
+            .http
+            .delete(format!("{API}/calendars/{}/events/{}", urlencoding(&calendar_id), urlencoding(event_id)))
+            .bearer_auth(&token)
+            .query(&[("sendUpdates", "all")])
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        // Already gone at Google is fine.
+        if !resp.status().is_success() && resp.status() != reqwest::StatusCode::GONE && resp.status() != reqwest::StatusCode::NOT_FOUND {
+            return Err(format!("Google refused the deletion: {}", resp.status()));
+        }
+        let ev = event_id.to_string();
+        db::pool::with_user_db(pool, user_hash, move |conn| {
+            conn.execute("DELETE FROM google_events WHERE account_id = ?1 AND event_id = ?2", params![account_id, ev])
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .await
+    }
+}
+
+/// Split a Rav id of a Google event (`google:<account>:<event>`).
+pub fn parse_id(id: &str) -> Option<(i64, String)> {
+    let (account, event) = id.strip_prefix("google:")?.split_once(':')?;
+    Some((account.parse().ok()?, event.to_string()))
+}
+
+/// Store (or replace) one Google event in the local copy.
+fn store_event(conn: &Connection, account_id: i64, cal: &str, e: &Event) -> Result<(), String> {
+    let (Some((start, all_day)), Some((end, _))) =
+        (e.start.as_ref().and_then(stored_time), e.end.as_ref().and_then(stored_time))
+    else {
+        return Ok(());
+    };
+    let attendees: Vec<String> = e.attendees.iter().flatten().filter_map(|p| p.email.clone()).collect();
+    conn.execute(
+        "INSERT OR REPLACE INTO google_events
+         (account_id, calendar_id, event_id, ical_uid, summary, description, location, start_time, end_time,
+          all_day, status, organizer, attendees, html_link, meeting_url)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        params![
+            account_id,
+            cal,
+            e.id,
+            e.ical_uid,
+            e.summary.clone().unwrap_or_default(),
+            e.description.clone().unwrap_or_default(),
+            e.location.clone().unwrap_or_default(),
+            start,
+            end,
+            all_day as i64,
+            e.status.clone().unwrap_or_else(|| "confirmed".into()),
+            e.organizer.as_ref().and_then(|o| o.email.clone()).unwrap_or_default(),
+            serde_json::to_string(&attendees).unwrap_or_else(|_| "[]".into()),
+            e.html_link,
+            e.hangout_link,
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Times as Rav's calendar expects them. Google gives an all-day event's end as
@@ -712,7 +911,7 @@ pub fn events_in_range(conn: &Connection, start: &str, end: &str) -> Result<Vec<
                     attendees: r.get(12)?,
                     organizer: r.get(11)?,
                     status: r.get(10)?,
-                    source: "google".to_string(),
+                    source: if writable(&r.get::<_, String>(16)?) { "google" } else { "google-readonly" }.to_string(),
                     source_uid: ical_uid,
                     source_message_uid: None,
                     source_message_folder: None,
@@ -742,6 +941,20 @@ pub fn events_in_range(conn: &Connection, start: &str, end: &str) -> Result<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn form_times_become_google_times() {
+        let tz = Some("Europe/Stockholm");
+        assert_eq!(
+            google_time("2026-12-03T09:30:00", false, false, tz),
+            serde_json::json!({ "dateTime": "2026-12-03T09:30:00", "timeZone": "Europe/Stockholm" })
+        );
+        assert_eq!(google_time("2026-12-03T08:30:00Z", false, true, tz), serde_json::json!({ "dateTime": "2026-12-03T08:30:00Z" }));
+        // Rav's all-day end is the last day; Google's is the day after.
+        assert_eq!(google_time("2026-12-24T23:59:59", true, true, tz), serde_json::json!({ "date": "2026-12-25" }));
+        assert_eq!(google_time("2026-12-24T00:00:00", true, false, tz), serde_json::json!({ "date": "2026-12-24" }));
+        assert_eq!(parse_id("google:2:abc_123"), Some((2, "abc_123".to_string())));
+    }
 
     #[test]
     fn all_day_events_end_on_their_last_day() {

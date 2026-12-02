@@ -199,8 +199,10 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                   </div>
                 )}
 
-                {event!.source === "google" ? (
-                  <div className="text-xs text-muted-foreground">From Google Calendar (change it there)</div>
+                {event!.source === "google" || event!.source === "google-readonly" ? (
+                  <div className="text-xs text-muted-foreground">
+                    {event!.source === "google" ? "In Google Calendar" : "From a read-only Google calendar"}
+                  </div>
                 ) : event!.source !== "manual" && (
                   <div className="text-xs text-muted-foreground">
                     Source: {event!.source}
@@ -209,7 +211,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
               </div>
 
               {/* Actions (Google events are read-only here for now) */}
-              {event!.source !== "google" && <div className="mt-4 flex justify-end gap-2">
+              {event!.source !== "google-readonly" && <div className="mt-4 flex justify-end gap-2">
                 <Button variant="outline" size="sm" onClick={handleEdit} className="gap-1.5">
                   <Pencil className="size-3.5" />
                   Edit

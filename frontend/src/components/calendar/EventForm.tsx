@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useUiStore } from "@/stores/useUiStore";
-import {
+import { useGoogleCalendars,
   useCreateEvent,
   useUpdateEvent,
   useCalendarEvent,
@@ -23,6 +23,8 @@ import {
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { cn } from "@/lib/utils";
+const TARGET_KEY = "rav-calendar-target";
+const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** Which optional fields are currently visible. */
 type OptionalFields = {
@@ -88,6 +90,25 @@ export function EventForm() {
   const isPending = createEvent.isPending || updateEvent.isPending;
 
   const [form, setForm] = useState<FormState>(FORM_DEFAULTS);
+  // Which calendar a new event goes into: "" (Rav) or "<account>|<calendar id>".
+  const [target, setTarget] = useState<string>(() => {
+    try {
+      return localStorage.getItem(TARGET_KEY) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const { data: google } = useGoogleCalendars();
+  const writableCalendars = useMemo(
+    () =>
+      (google?.accounts ?? []).flatMap((a) =>
+        a.calendars
+          .filter((c) => c.selected && (c.access_role === "owner" || c.access_role === "writer"))
+          .map((c) => ({ key: `${a.id}|${c.calendar_id}`, label: c.summary, account: a.email })),
+      ),
+    [google],
+  );
+  const targetValid = target === "" || writableCalendars.some((c) => c.key === target);
 
   const showField = (field: keyof OptionalFields) =>
     setForm((f) => ({ ...f, visible: { ...f.visible, [field]: true } }));
@@ -184,6 +205,7 @@ export function EventForm() {
         updateEvent.mutate(
           {
             id: editingEventId,
+            time_zone: browserTimeZone(),
             title: title.trim(),
             description: description.trim(),
             location: location.trim(),
@@ -198,8 +220,17 @@ export function EventForm() {
           { onSuccess: () => closeEventForm() },
         );
       } else {
+        const chosen = targetValid ? target : "";
+        try {
+          localStorage.setItem(TARGET_KEY, chosen);
+        } catch {
+          // Not remembered; the default is Rav's calendar.
+        }
+        const [accountId, ...calParts] = chosen.split("|");
         createEvent.mutate(
           {
+            google: chosen ? { account_id: Number(accountId), calendar_id: calParts.join("|") } : undefined,
+            time_zone: browserTimeZone(),
             title: title.trim(),
             description: description.trim(),
             location: location.trim(),
@@ -215,7 +246,7 @@ export function EventForm() {
         );
       }
     },
-    [form, isEditing, editingEventId, createEvent, updateEvent, closeEventForm],
+    [form, isEditing, editingEventId, createEvent, updateEvent, closeEventForm, target, targetValid],
   );
 
   const addButtons = [
@@ -271,6 +302,34 @@ export function EventForm() {
                 maxLength={256}
                 aria-label="Event title"
               />
+
+              {/* Calendar (new events only; an event stays in its calendar) */}
+              {!isEditing && writableCalendars.length > 0 && (
+                <label className="flex items-center gap-2 text-sm">
+                  <span className="text-muted-foreground">Calendar</span>
+                  <select
+                    value={targetValid ? target : ""}
+                    onChange={(e) => setTarget(e.target.value)}
+                    className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1.5 text-sm"
+                  >
+                    <option value="">Rav (this server)</option>
+                    {Object.entries(
+                      writableCalendars.reduce<Record<string, typeof writableCalendars>>((acc, c) => {
+                        (acc[c.account] ??= []).push(c);
+                        return acc;
+                      }, {}),
+                    ).map(([account, cals]) => (
+                      <optgroup key={account} label={account}>
+                        {cals.map((c) => (
+                          <option key={c.key} value={c.key}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </label>
+              )}
 
               {/* All day + Color */}
               <div className="flex items-center gap-3">
