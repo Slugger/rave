@@ -299,7 +299,9 @@ export function ReadingPane() {
   const queryClient = useQueryClient();
   const selectMessage = useUiStore((s) => s.selectMessage);
 
-  const { data, isLoading, isError, error, refetch } = useMessage(
+  // isPending, not isLoading: after a reload the query waits (disabled) for the
+  // folder list, and isLoading is false then, which showed "Failed to load message".
+  const { data, isPending: isLoading, isError, error, refetch } = useMessage(
     activeFolder,
     selectedMessageUid ?? 0
   );
