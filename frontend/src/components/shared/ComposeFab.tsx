@@ -4,6 +4,7 @@ import { PenSquare } from "lucide-react";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { useComposeStore } from "@/stores/useComposeStore";
+import { useUiStore } from "@/stores/useUiStore";
 import { useBottomTabs } from "./BottomTabBar";
 
 export function ComposeFab() {
@@ -11,8 +12,11 @@ export function ComposeFab() {
   const { data: prefs } = useDisplayPreferences();
   const openCompose = useComposeStore((s) => s.openCompose);
   const hasTabBar = useBottomTabs().length > 1;
+  const drawerOpen = useUiStore((s) => s.mobilePanelView === "sidebar");
 
   if (!isMobile) return null;
+  // Hidden while the folder drawer is open (it would sit on top of it).
+  if (drawerOpen) return null;
   if (prefs?.mobile_compose === "tab") return null;
 
   return (
