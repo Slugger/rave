@@ -295,9 +295,10 @@ export function MessageActionBar() {
     moveMessage.mutate({ fromFolder: folder, toFolder: "Spam", uid });
     toast("Moved to Spam", {
       duration: 8000,
+      description: sender ? `From ${sender}` : undefined,
       action: sender
         ? {
-            label: `Always junk from ${sender}`,
+            label: "Always junk sender",
             onClick: () =>
               junkSender.mutate(
                 { address: sender, blocked: true },
