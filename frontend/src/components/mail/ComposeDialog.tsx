@@ -1,5 +1,6 @@
 "use client";
 
+import { useAuthStore } from "@/stores/useAuthStore";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 import { AnimatePresence, motion } from "framer-motion";
@@ -287,7 +288,7 @@ export function ComposeDialog() {
       plainText = stripHtml(body) + (quotedText ? "\n" + quotedText : "");
       // Convert preview URLs back to cid: references for the email MIME body
       sendHtml = fullHtml.replace(
-        /\/api\/drafts\/[^/]+\/attachments\/([^/]+)\/content/g,
+        /(?:https?:\/\/[^/"']+)?(?:\/[^"'\s]*)?\/api\/drafts\/[^/]+\/attachments\/([^/?"']+)\/content(?:\?[^"'\s)]*)?/g,
         (_match, attId) => `cid:${attId}`
       );
     } else {
@@ -575,8 +576,13 @@ export function ComposeDialog() {
                 ]);
                 // Return a preview URL that the browser can render.
                 // The send flow converts these back to cid: references.
+                // An <img> cannot send the active-account header, so the account
+                // goes in the query (as for attachment previews); without it the
+                // image request was refused and the picture showed broken.
+                const accountId = useAuthStore.getState().activeAccountId;
                 resolve(
-                  `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/api/drafts/${currentDraftId}/attachments/${att.id}/content`
+                  `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/api/drafts/${currentDraftId}/attachments/${att.id}/content` +
+                    (accountId ? `?account_id=${encodeURIComponent(accountId)}` : "")
                 );
               } else {
                 resolve(null);
