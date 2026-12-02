@@ -107,7 +107,9 @@ export function MessageList() {
   // Select the right data source based on whether a tag filter is active.
   const isTagView = !!activeTagId;
   const data = isTagView ? undefined : folderQuery.data;
-  const isLoading = isTagView ? tagQuery.isLoading : folderQuery.isLoading;
+  // isPending, not isLoading: the folder query waits (disabled) for the folder list after a
+  // reload, and isLoading is false then, which showed "No messages" for a moment.
+  const isLoading = isTagView ? tagQuery.isLoading : folderQuery.isPending;
   const isFetching = isTagView ? tagQuery.isFetching : folderQuery.isFetching;
   const isError = isTagView ? tagQuery.isError : folderQuery.isError;
   const refetch = isTagView ? tagQuery.refetch : folderQuery.refetch;
