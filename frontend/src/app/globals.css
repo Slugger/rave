@@ -130,6 +130,11 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* No browser pull-to-refresh (it reloads the whole app); the message list has its own. */
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
   body {
     @apply bg-background text-foreground;
   }

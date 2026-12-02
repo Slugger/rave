@@ -132,8 +132,9 @@ pub async fn list_messages(
     // since the IMAP round-trip below can't happen while holding a connection.
     let initial = {
         let folder = folder.clone();
+        let refresh = query.refresh;
         db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-            let folder_fresh = db::folders::is_folder_fresh(conn, &folder, FOLDER_MESSAGES_TTL_SECS)?;
+            let folder_fresh = !refresh && db::folders::is_folder_fresh(conn, &folder, FOLDER_MESSAGES_TTL_SECS)?;
             if folder_fresh {
                 return Ok(InitialFolderCheck {
                     folder_fresh: true,

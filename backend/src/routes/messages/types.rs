@@ -20,6 +20,10 @@ pub(crate) struct ListMessagesQuery {
     pub(crate) page: u32,
     #[serde(default = "default_per_page")]
     pub(crate) per_page: u32,
+    /// Check the server now, even if the folder was checked recently
+    /// (pull-to-refresh, the Refresh button).
+    #[serde(default)]
+    pub(crate) refresh: bool,
 }
 
 /// Request body for `PATCH /api/messages/:folder/:uid/flags`.

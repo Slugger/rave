@@ -5,7 +5,8 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnimatePresence } from "framer-motion";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { PenLine, PanelRight, Inbox, Tag, RefreshCw } from "lucide-react";
-import { useMessages, useMessage, useMessageByMessageId } from "@/hooks/useMessages";
+import { useMessages, useMessage, useMessageByMessageId, useRefreshFolder } from "@/hooks/useMessages";
+import { usePullToRefresh } from "@/hooks/usePullToRefresh";
 import { useTags, useTagMessages } from "@/hooks/useTags";
 import { useGetDraftAttachments } from "@/hooks/useCompose";
 import { extractHeader, buildReplyQuoteHtml, buildReplyQuoteText } from "@/lib/email-utils";
@@ -132,7 +133,9 @@ export function MessageList() {
   const autoOpenedFor = useRef<string | null>(null);
   const newestUid = messages[0]?.uid;
   useEffect(() => {
-    if (isTagView || isMobile || newestUid === undefined) return;
+    // useIsMobile is false during the first render, so ask the browser directly.
+    const phone = isMobile || window.matchMedia("(max-width: 767px)").matches;
+    if (isTagView || phone || newestUid === undefined) return;
     if (autoOpenedFor.current === activeFolder) return;
     autoOpenedFor.current = activeFolder;
     const { selectedMessageUid: current, readingPaneVisible, bulkSelectMode: bulk } = useUiStore.getState();
@@ -243,6 +246,12 @@ export function MessageList() {
   ]);
 
   const parentRef = useRef<HTMLDivElement>(null);
+  const refreshFolder = useRefreshFolder();
+  const { pull, refreshing, ready } = usePullToRefresh(
+    parentRef,
+    () => (isTagView ? refetch() : refreshFolder(activeFolder)),
+    isMobile && !isLoading && !isError && messages.length > 0,
+  );
   const rowHeight = density === "compact" ? 36 : isMobile ? 84 : 64;
   const prevSelectedUidRef = useRef<number | null>(null);
 
@@ -420,7 +429,7 @@ export function MessageList() {
           <button
             type="button"
             aria-label="Refresh"
-            onClick={() => refetch()}
+            onClick={() => (isTagView ? refetch() : refreshFolder(activeFolder))}
             disabled={isFetching}
             className="hidden md:flex size-6 items-center justify-center rounded transition-colors hover:bg-accent disabled:opacity-50"
           >
@@ -481,11 +490,21 @@ export function MessageList() {
         </div>
       )}
 
+      {/* Pull-to-refresh indicator (phones) */}
+      {(pull > 0 || refreshing) && (
+        <div className="flex shrink-0 items-end justify-center overflow-hidden" style={{ height: pull }}>
+          <RefreshCw
+            className={cn("mb-2 size-5 text-muted-foreground", (ready || refreshing) && "text-primary", refreshing && "animate-spin")}
+            style={refreshing ? undefined : { transform: `rotate(${pull * 4}deg)` }}
+          />
+        </div>
+      )}
+
       {/* Scrollable virtualized message list */}
       {!isLoading && !isError && messages.length > 0 && (
         <div
           ref={parentRef}
-          className="flex-1 overflow-y-auto"
+          className="flex-1 overflow-y-auto overscroll-y-contain"
           onMouseMove={keyboardNav ? () => useUiStore.getState().setKeyboardNav(false) : undefined}
         >
           <div

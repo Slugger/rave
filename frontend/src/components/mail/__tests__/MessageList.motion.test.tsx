@@ -118,6 +118,7 @@ vi.mock("@/hooks/useMessages", async () => {
     useMessage: () => ({ data: null, isPending: false }),
     useMessageByMessageId: () => ({ data: undefined, isPending: false }),
     useUpdateFlags: () => ({ mutate: mockUpdateFlags }),
+    useRefreshFolder: () => vi.fn(),
   };
 });
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { useCallback } from "react";
+
 import {
   useQuery,
   useInfiniteQuery,
@@ -7,7 +9,7 @@ import {
   useQueryClient,
   keepPreviousData,
 } from "@tanstack/react-query";
-import type { InfiniteData } from "@tanstack/react-query";
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { apiGet, apiPatch, apiPost, apiDelete } from "@/lib/api";
 import { useWsStatus } from "@/lib/ws-context";
 import { useUiStore } from "@/stores/useUiStore";
@@ -35,6 +37,26 @@ export function useMessages(folder: string) {
     refetchInterval: status === "connected" ? false : 60_000,
     placeholderData: keepPreviousData,
   });
+}
+
+/**
+ * Ask the server to check a folder now (not only when its cache is old), then
+ * reload the list. New mail the check finds also arrives over the WebSocket.
+ */
+export async function refreshFolder(queryClient: QueryClient, folder: string): Promise<void> {
+  await apiGet<MessagesResponse>(
+    `/folders/${encodeURIComponent(resolveFolderId(queryClient, folder))}/messages?page=0&per_page=1&refresh=true`,
+  );
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["messages", folder] }),
+    queryClient.invalidateQueries({ queryKey: ["folders"] }),
+  ]);
+}
+
+/** `refreshFolder` bound to this app's query client. */
+export function useRefreshFolder(): (folder: string) => Promise<void> {
+  const queryClient = useQueryClient();
+  return useCallback((folder: string) => refreshFolder(queryClient, folder), [queryClient]);
 }
 
 export function useMessage(folder: string, uid: number) {

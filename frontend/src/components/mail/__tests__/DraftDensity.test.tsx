@@ -101,6 +101,7 @@ const mockMessageDetail = {
 };
 
 vi.mock("@/hooks/useMessages", () => ({
+  useRefreshFolder: () => vi.fn(),
   useMessages: () => ({
     data: { pages: [{ messages: [draftMessage], total_count: 1, syncing: false }] },
     isLoading: false,
