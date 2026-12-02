@@ -46,6 +46,9 @@ ipnet = "2"
 ts-rs = { version = "12.0.1", optional = true }
 r2d2 = "0.8.10"
 r2d2_sqlite = { version = "0.27", features = ["bundled"] }
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+hkdf = "0.12"
+sha2_10 = { package = "sha2", version = "0.10" }
 
 [features]
 default = ["stickers"]

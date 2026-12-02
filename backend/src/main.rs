@@ -20,6 +20,7 @@ mod realtime;
 mod routes;
 mod search;
 mod snippet;
+mod web_push;
 #[cfg(test)]
 mod test_support;
 
@@ -111,6 +112,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.db_pool_max_users,
     ));
     Arc::clone(&db_pool_manager).spawn_eviction_sweep();
+
+    // Web Push: notifications while Rav is not open.
+    if let Err(e) = web_push::init(&config.data_dir, config.push_subject.clone(), Arc::clone(&db_pool_manager)) {
+        tracing::warn!(error = %e, "Web Push disabled");
+    }
 
     // Create the real-time event bus and IDLE manager.
     let event_bus = Arc::new(realtime::events::EventBus::new());

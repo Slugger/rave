@@ -70,6 +70,7 @@ mod tests {
             image_proxy_enabled: false,
             session_persist: false,
             image_prefetch_days: 14,
+            push_subject: String::new(),
             webauthn_rp_id: None,
             webauthn_rp_origin: None,
             trusted_proxies: String::new(),

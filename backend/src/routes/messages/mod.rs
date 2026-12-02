@@ -1153,6 +1153,9 @@ pub(crate) fn prepare_body_for_cache(body: &crate::imap::client::ImapMessageBody
             content_type: attachment_content_type(&a.content_type, a.filename.as_deref(), &a.data),
             size: a.size,
             content_id: a.content_id.clone(),
+            inline: a.content_id.as_ref().is_some_and(|cid| {
+                body.text_html.as_deref().is_some_and(|h| h.contains(&format!("cid:{cid}")))
+            }),
         })
         .collect();
 
@@ -1429,6 +1432,7 @@ mod attachment_content_type_tests {
         let back: Vec<super::AttachmentMeta> = serde_json::from_str(&json).unwrap();
         assert_eq!(back[0].id, "0");
         assert_eq!(back[0].content_id.as_deref(), Some("ii_abc"));
+        assert!(back[0].inline);
     }
 
     use super::attachment_content_type;

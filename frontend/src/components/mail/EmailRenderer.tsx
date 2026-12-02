@@ -224,9 +224,13 @@ export function EmailRenderer({
     if (!html) return null;
 
     // We ensure that nothing is more than the cap to avoid performance issues with extremely large emails.
-    let clipped = html;
-    if (html.length > MAX_SAFE_CHARACTERS) {
-      let roughSlice = html.slice(0, MAX_SAFE_CHARACTERS - 1000);
+    // Embedded images (data: URIs, e.g. a cid: screenshot inlined by the server) do not
+    // count: they are set aside while measuring and cutting, and put back afterwards.
+    const dataUris: string[] = [];
+    const measured = html.replace(/data:[\w.+-]+\/[\w.+-]+;base64,[A-Za-z0-9+/=\s]+/g, (m) => `__RAV_DATA_${dataUris.push(m) - 1}__`);
+    let clipped = measured;
+    if (measured.length > MAX_SAFE_CHARACTERS) {
+      let roughSlice = measured.slice(0, MAX_SAFE_CHARACTERS - 1000);
 
       const lastCleanBreak = Math.max(roughSlice.lastIndexOf('\n'), roughSlice.lastIndexOf('>'));
       if (lastCleanBreak > 0) {
@@ -235,6 +239,7 @@ export function EmailRenderer({
 
       clipped = roughSlice + `<div style="padding: 16px; margin: 12px; text-align: center; background: #fff3cd; color: #856404; font-family: sans-serif; border-radius: 6px;"><strong>[Message clipped due to length]</strong></div>`;
     }
+    clipped = clipped.replace(/__RAV_DATA_(\d+)__/g, (_m, i: string) => dataUris[Number(i)] ?? "");
 
     const processedHtml = blockRemoteResources ? stripRemoteResources(clipped) : { cleaned: clipped, hasRemote: false };
     const displayHtml = processedHtml.cleaned;

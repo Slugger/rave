@@ -22,6 +22,7 @@ pub mod outbox;
 pub mod quota;
 pub mod search;
 pub mod pgp;
+pub mod push;
 pub mod send;
 pub mod spam;
 pub mod tags;
@@ -497,6 +498,9 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/filters/reorder", put(filters::reorder_filters_handler))
         .route("/filters/apply", post(filters::apply_filters_handler))
         .route("/filters/junk-sender", post(filters::junk_sender_handler))
+        .route("/push/key", get(push::key_handler))
+        .route("/push/subscribe", post(push::subscribe_handler))
+        .route("/push/unsubscribe", post(push::unsubscribe_handler))
         .route("/filters/{id}", put(filters::update_filter_handler).delete(filters::delete_filter_handler))
         .route("/settings/vacation", get(vacation::get_vacation_handler).put(vacation::update_vacation_handler))
         .route("/quota", get(quota::get_quota))

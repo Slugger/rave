@@ -528,9 +528,11 @@ export function ReadingPane() {
       </div>
 
       {/* Attachment bar */}
-      {data.attachments.length > 0 && (
+      {data.attachments.some((a) => !a.inline) && (
         <div className="flex shrink-0 gap-2 overflow-x-auto border-b border-border px-4 py-2">
           {data.attachments.map((att, i) => {
+            // Images shown in the body are not listed again (as in Gmail).
+            if (att.inline) return null;
             const Icon = attachmentIcon(att.content_type ?? "");
             return (
               <button

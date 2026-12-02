@@ -218,4 +218,8 @@ pub(crate) struct AttachmentMeta {
     pub(crate) content_type: String,
     pub(crate) size: usize,
     pub(crate) content_id: Option<String>,
+    /// Shown in the body (an image its HTML refers to by `cid:`), so not listed
+    /// as an attachment.
+    #[serde(default)]
+    pub(crate) inline: bool,
 }

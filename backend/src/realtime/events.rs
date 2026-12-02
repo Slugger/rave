@@ -18,6 +18,9 @@ pub enum MailEvent {
         count: u32,
         latest_sender: Option<String>,
         latest_subject: Option<String>,
+        /// UID of the latest new message, so a notification can open it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        latest_uid: Option<u32>,
     },
     /// New mail actually landed in INBOX for the user to see, after
     /// filter rules and the vacation responder have run. Only covers
@@ -90,6 +93,9 @@ impl EventBus {
     /// Publish an event to all connected clients for a user.
     /// No-op if no one is listening.
     pub async fn publish(&self, user_hash: &str, event: MailEvent) {
+        if let Some(push) = crate::web_push::global() {
+            push.on_event(user_hash, &event);
+        }
         let channels = self.channels.read().await;
         if let Some(tx) = channels.get(user_hash) {
             // Ignore error (no receivers connected).
@@ -131,6 +137,7 @@ mod tests {
             count: 1,
             latest_sender: Some("alice@example.com".to_string()),
             latest_subject: Some("Hello".to_string()),
+            latest_uid: Some(1),
         }).await;
 
         let event: MailEvent = rx.recv().await.unwrap();

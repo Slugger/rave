@@ -104,6 +104,10 @@ pub struct AppConfig {
     #[serde(default)]
     pub session_persist: bool,
 
+    /// Contact for Web Push services (VAPID `sub`): a `mailto:` or `https:` URL.
+    #[serde(default = "default_push_subject")]
+    pub push_subject: String,
+
     /// Prefetch images only for messages newer than this many days.
     #[serde(default = "default_image_prefetch_days")]
     pub image_prefetch_days: u32,
@@ -182,6 +186,10 @@ pub struct AppConfig {
 
 fn default_pgp_enabled() -> bool {
     true
+}
+
+fn default_push_subject() -> String {
+    "https://github.com/henrikekblad/rav".to_string()
 }
 
 fn default_image_prefetch_days() -> u32 {

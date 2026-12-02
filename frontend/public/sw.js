@@ -3,6 +3,31 @@
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
+// Web Push from the server: new mail while Rav is closed or in the background.
+// Not shown when a Rav window is in front: that window shows its own toast.
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = {};
+  }
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      if (windows.some((c) => c.focused && c.visibilityState === "visible")) return;
+      await self.registration.showNotification(data.title || "New email", {
+        body: data.body || "",
+        tag: data.tag || "rav",
+        renotify: true,
+        icon: "/icon-192.png",
+        badge: "/icon-badge.png",
+        data: { hash: data.hash || "" },
+      });
+    })(),
+  );
+});
+
 // A notification click opens the message: in an open Rav window if there is one,
 // otherwise in a new one.
 self.addEventListener("notificationclick", (event) => {

@@ -3,4 +3,9 @@
 /**
  * Attachment metadata (without the binary data).
  */
-export type AttachmentMeta = { id: string, filename: string | null, content_type: string, size: number, content_id: string | null, };
+export type AttachmentMeta = { id: string, filename: string | null, content_type: string, size: number, content_id: string | null, 
+/**
+ * Shown in the body (an image its HTML refers to by `cid:`), so not listed
+ * as an attachment.
+ */
+inline: boolean, };

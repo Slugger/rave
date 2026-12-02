@@ -416,13 +416,13 @@ async fn fetch_and_store_new(
     from_uid: u32,
     search_engine: &SearchEngine,
     db_pool_manager: &db::pool::DbPoolManager,
-) -> (u32, Option<String>, Option<String>) {
+) -> (u32, Option<String>, Option<String>, Option<u32>) {
     let uid_range = format!("{from_uid}:*");
     let headers = match imap_client.fetch_headers(creds, folder_name, &uid_range).await {
         Ok(h) => h,
         Err(e) => {
             tracing::warn!(folder = %folder_name, error = %e, "Failed to fetch new message headers");
-            return (0, None, None);
+            return (0, None, None, None);
         }
     };
 
@@ -430,7 +430,7 @@ async fn fetch_and_store_new(
     // from_uid (per RFC 3501 when the range's upper bound doesn't exist).
     let headers: Vec<_> = headers.into_iter().filter(|h| h.uid >= from_uid).collect();
     if headers.is_empty() {
-        return (0, None, None);
+        return (0, None, None, None);
     }
 
     let upsert_result = db::pool::with_user_db(db_pool_manager, user_hash, {
@@ -445,7 +445,7 @@ async fn fetch_and_store_new(
 
     if let Err(e) = upsert_result {
         tracing::warn!(error = %e, "Failed to open DB for new message upsert");
-        return (0, None, None);
+        return (0, None, None, None);
     }
 
     index_headers(search_engine, user_hash, folder_name, &headers);
@@ -457,7 +457,7 @@ async fn fetch_and_store_new(
         .map(|a| a.name.clone().unwrap_or_else(|| a.address.clone()));
     let latest_subject = latest.subject.clone();
 
-    (headers.len() as u32, latest_sender, latest_subject)
+    (headers.len() as u32, latest_sender, latest_subject, Some(latest.uid))
 }
 
 /// UIDs requested per FETCH while backfilling.
@@ -729,7 +729,7 @@ async fn sync_condstore(
     .map_err(|e| format!("DB error: {e}"))?;
 
     if status.uid_next > max_cached_uid + 1 {
-        let (new_count, latest_sender, latest_subject) = fetch_and_store_new(
+        let (new_count, latest_sender, latest_subject, latest_uid) = fetch_and_store_new(
             user_hash, creds, imap_client, folder_name, max_cached_uid + 1, search_engine, db_pool_manager,
         ).await;
 
@@ -747,6 +747,7 @@ async fn sync_condstore(
                     count: new_count,
                     latest_sender,
                     latest_subject,
+                    latest_uid,
                 },
             )
             .await;
@@ -880,7 +881,7 @@ async fn sync_full(
     // Detect new messages (present on server, absent from cache).
     let has_new = imap_map.keys().any(|uid| *uid > max_cached_uid);
     if has_new {
-        let (new_count, latest_sender, latest_subject) = fetch_and_store_new(
+        let (new_count, latest_sender, latest_subject, latest_uid) = fetch_and_store_new(
             user_hash, creds, imap_client, folder_name, max_cached_uid + 1, search_engine, db_pool_manager,
         ).await;
 
@@ -899,6 +900,7 @@ async fn sync_full(
                         count: new_count,
                         latest_sender,
                         latest_subject,
+                        latest_uid,
                     },
                 )
                 .await;

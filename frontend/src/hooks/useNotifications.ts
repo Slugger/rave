@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { formatFolderName } from "@/components/mail/FolderTree";
 import { DEFAULT_VIEW, viewToHash } from "@/lib/urlState";
+import { apiGet, apiPost } from "@/lib/api";
 import { useNotificationPreferences } from "./useNotificationPreferences";
 import { useQuietHours, isQuietTime } from "./useQuietHours";
 import type { MailEvent } from "./useWebSocket";
@@ -24,6 +25,18 @@ export function useNotifications() {
   const { prefs: quietHours } = useQuietHours();
 
   const showBanner = permission === "default" && !bannerDismissed;
+
+  // With permission, subscribe this browser to Web Push so new mail is announced
+  // while Rav is closed. The server then sends the OS notifications.
+  const [pushActive, setPushActive] = useState(false);
+  useEffect(() => {
+    if (permission !== "granted" || !prefs?.enabled) return;
+    let cancelled = false;
+    subscribeToPush()
+      .then((ok) => { if (!cancelled) setPushActive(ok); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [permission, prefs?.enabled]);
 
   const requestPermission = useCallback(async () => {
     if (!("Notification" in window)) return;
@@ -46,11 +59,13 @@ export function useNotifications() {
 
   const handleEvent = useCallback(
     (event: MailEvent) => {
-      if (event.type !== "NewMail") return;
-      if (!prefs?.enabled) return;
-
+      // INBOX after filtering (NewMail), other folders when new mail lands there.
       const folder = event.data?.folder;
       if (!folder) return;
+      const isNew =
+        event.type === "NewMail" || (event.type === "FolderStateChanged" && folder !== "INBOX");
+      if (!isNew || !prefs?.enabled) return;
+      if ((event.data?.count ?? 0) > 20) return;
       if (!prefs.folders.includes(folder)) return;
 
       const count = event.data?.count ?? 0;
@@ -72,7 +87,8 @@ export function useNotifications() {
 
       if (document.hidden || !document.hasFocus()) {
         // Tab is hidden or window is unfocused — show OS notification unless in quiet hours.
-        if (permission === "granted" && !isQuietTime(quietHours)) {
+        // With Web Push the service worker shows it (also when the app is closed).
+        if (permission === "granted" && !pushActive && !isQuietTime(quietHours)) {
           void showSystemNotification(title, {
             body,
             tag: `rav-${folder}`,
@@ -89,7 +105,7 @@ export function useNotifications() {
         });
       }
     },
-    [permission, prefs, quietHours],
+    [permission, prefs, quietHours, pushActive],
   );
 
   return {
@@ -121,4 +137,32 @@ async function showSystemNotification(
     onClick();
     notification.close();
   };
+}
+
+function urlBase64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
+  const padded = (b64 + "===".slice((b64.length + 3) % 4)).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(padded);
+  const out = new Uint8Array(new ArrayBuffer(raw.length));
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+/** Subscribe this browser to Web Push and register it with the server. */
+async function subscribeToPush(): Promise<boolean> {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return false;
+  const reg = await navigator.serviceWorker.ready;
+  const { key } = await apiGet<{ key: string }>("/push/key");
+  const serverKey = urlBase64ToBytes(key);
+  let sub = await reg.pushManager.getSubscription();
+  // A subscription made for another server key cannot be used: replace it.
+  const current = sub?.options.applicationServerKey;
+  if (sub && current && new Uint8Array(current).toString() !== serverKey.toString()) {
+    await sub.unsubscribe();
+    sub = null;
+  }
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey });
+  }
+  await apiPost("/push/subscribe", sub.toJSON() as Record<string, unknown>);
+  return true;
 }
