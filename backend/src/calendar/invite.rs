@@ -169,6 +169,58 @@ pub fn find_invite_message(conn: &rusqlite::Connection, ical_uid: &str) -> Resul
     .map_err(|e| e.to_string())
 }
 
+/// Remove Google Calendar's own Yes/No/Maybe buttons (and their "Reply for
+/// <address>" label) from an invitation mail's HTML. They only link to Google;
+/// Rav's invitation card above the message answers directly instead.
+pub fn strip_google_rsvp(html: &str) -> String {
+    let Some(first) = html.find("schema.org/RsvpAction") else { return html.to_string() };
+    let last = html.rfind("schema.org/RsvpAction").unwrap_or(first);
+    // The innermost table holding all the buttons.
+    let mut start = html[..first].rfind("<table").unwrap_or(first);
+    let end = loop {
+        let Some(end) = closing_table(html, start) else { return html.to_string() };
+        if end >= last {
+            break end;
+        }
+        match html[..start].rfind("<table") {
+            Some(outer) => start = outer,
+            None => return html.to_string(),
+        }
+    };
+    let mut out = String::with_capacity(html.len());
+    out.push_str(&html[..start]);
+    out.push_str(&html[end..]);
+    static LABEL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)>(\s|&nbsp;)*Reply for(\s|&nbsp;)*(<[^>]*>(\s|&nbsp;)*)*[^<\s]+@[^<\s]+").expect("valid regex")
+    });
+    LABEL.replace(&out, ">").into_owned()
+}
+
+/// Index just past the `</table>` closing the table that opens at `start`.
+fn closing_table(html: &str, start: usize) -> Option<usize> {
+    let lower = html.to_ascii_lowercase();
+    let mut depth = 0usize;
+    let mut i = start;
+    loop {
+        let open = lower[i..].find("<table").map(|p| p + i);
+        let close = lower[i..].find("</table").map(|p| p + i)?;
+        match open {
+            Some(o) if o < close => {
+                depth += 1;
+                i = o + 6;
+            }
+            _ => {
+                depth = depth.checked_sub(1)?;
+                let end = lower[close..].find('>')? + close + 1;
+                if depth == 0 {
+                    return Some(end);
+                }
+                i = end;
+            }
+        }
+    }
+}
+
 /// Read the invitation in an iCalendar text, if it holds an event.
 pub fn parse_invite(ics: &str) -> Option<Invite> {
     let (cal, event) = parse(ics)?;
@@ -281,6 +333,17 @@ mod tests {
     use super::*;
 
     const GOOGLE_INVITE: &str = "BEGIN:VCALENDAR\r\nPRODID:-//Google Inc//Google Calendar 70.9054//EN\r\nVERSION:2.0\r\nCALSCALE:GREGORIAN\r\nMETHOD:REQUEST\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/Stockholm\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nDTSTART;TZID=Europe/Stockholm:20261203T093000\r\nDTEND;TZID=Europe/Stockholm:20261203T103000\r\nDTSTAMP:20261202T120000Z\r\nORGANIZER;CN=Olle Organisatör:mailto:olle@example.se\r\nUID:abc123@google.com\r\nATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;CN=henrik@example.se;X-NUM-GUESTS=0:mailto:henrik@example.se\r\nATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;RSVP=TRUE;CN=Olle Organisatör;X-NUM-GUESTS=0:mailto:olle@example.se\r\nSEQUENCE:0\r\nSUMMARY:Planeringsmöte\\, vecka 49\r\nLOCATION:Kontoret\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    #[test]
+    fn strips_googles_reply_buttons() {
+        let html = r#"<p>When: Thu</p><div>Reply for <span>henrik@example.se</span></div><table><tr><td><span itemprop="potentialaction" itemscope itemtype="http://schema.org/RsvpAction"><a href="https://calendar.google.com/x?action=RESPOND&rst=1"><table><tr><td>Yes</td></tr></table></a></span></td><td><span itemtype="http://schema.org/RsvpAction"><a href="y"><table><tr><td>No</td></tr></table></a></span></td></tr></table><p>Invitation from Google Calendar</p>"#;
+        let out = strip_google_rsvp(html);
+        assert!(!out.contains("RESPOND"), "{out}");
+        assert!(!out.contains(">Yes<") && !out.contains(">No<"));
+        assert!(!out.contains("Reply for"));
+        assert!(out.contains("When: Thu") && out.contains("Invitation from Google Calendar"));
+        assert_eq!(strip_google_rsvp("<p>plain</p>"), "<p>plain</p>");
+    }
 
     #[test]
     fn reads_an_invitation() {

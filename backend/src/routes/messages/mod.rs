@@ -739,6 +739,14 @@ pub async fn get_message(
         .is_some_and(|s| s.kind == PgpStatusKind::Encrypted);
     // Remote images go through the privacy image proxy (and tracking pixels are
     // dropped) when it is enabled; also done at response time, like links.
+    // An invitation is answered with Rav's card above the message; Google's
+    // own reply buttons in the mail only lead to Google, so leave them out.
+    let is_invitation = attachments.iter().any(|a| {
+        a.content_type.to_ascii_lowercase().starts_with("text/calendar")
+            || a.filename.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".ics"))
+    });
+    let body_html = if is_invitation { body_html.map(|h| crate::calendar::invite::strip_google_rsvp(&h)) } else { body_html };
+
     let body_html = match (body_html, crate::image_proxy::global()) {
         (Some(html), Some(proxy)) if !is_encrypted => {
             let base = config.base_path.as_deref().unwrap_or("");
