@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ThreePanelLayout } from "@/components/shared/ThreePanelLayout";
 import { NavRail } from "@/components/shared/NavRail";
-import { BottomTabBar } from "@/components/shared/BottomTabBar";
+import { BottomTabBar, useBottomTabs } from "@/components/shared/BottomTabBar";
 import { ComposeFab } from "@/components/shared/ComposeFab";
 import { FolderTree } from "@/components/mail/FolderTree";
 import { MessageList } from "@/components/mail/MessageList";
@@ -30,6 +30,7 @@ import { useUrlSync } from "@/hooks/useUrlSync";
 export default function MailPage() {
   const viewMode = useUiStore((s: UiState) => s.viewMode);
   const effectiveAnimationMode = useUiStore((s: UiState) => s.effectiveAnimationMode);
+  const bottomTabs = useBottomTabs();
   useKeyboardShortcuts();
   useDocumentTitle();
   useUrlSync();
@@ -73,12 +74,15 @@ export default function MailPage() {
     );
   }
 
+  const tabBarPadding =
+    bottomTabs.length > 1 ? "pb-[calc(env(safe-area-inset-bottom)+56px)] md:pb-0" : "pb-[env(safe-area-inset-bottom)] md:pb-0";
+
   const content = shouldAnimateViews ? (
     <AnimatePresence mode="sync" initial={false}>
       <motion.div
         key={viewMode}
         data-testid={`mail-view-transition-${viewMode}`}
-        className="absolute inset-0 pb-[calc(env(safe-area-inset-bottom)+56px)] md:pb-0"
+        className={`absolute inset-0 ${tabBarPadding}`}
         initial={{ opacity: 0, x: 6 }}
         animate={{ opacity: 1, x: 0, transition: { duration: 0.18, ease: [0.2, 0, 0, 1] as const } }}
         exit={{ opacity: 0, x: -4, transition: { duration: 0.12, ease: [0.2, 0, 0, 1] as const } }}
@@ -87,7 +91,7 @@ export default function MailPage() {
       </motion.div>
     </AnimatePresence>
   ) : (
-    <div data-testid={`mail-view-static-${viewMode}`} className="h-full min-h-0 pb-[calc(env(safe-area-inset-bottom)+56px)] md:pb-0">
+    <div data-testid={`mail-view-static-${viewMode}`} className={`h-full min-h-0 ${tabBarPadding}`}>
       {viewContent}
     </div>
   );

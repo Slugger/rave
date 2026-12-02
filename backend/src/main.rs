@@ -19,6 +19,7 @@ mod auth;
 mod realtime;
 mod routes;
 mod search;
+mod snippet;
 #[cfg(test)]
 mod test_support;
 

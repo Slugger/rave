@@ -145,8 +145,10 @@ pub(crate) async fn run_sync(ctx: SyncCtx<'_>) -> Result<(), String> {
     }
 
     // ── Deep index phase: fetch & index bodies if enabled ────────────
-    if let Err(e) = index_message_bodies(user_hash, creds, imap_client, search_engine, db_pool_manager).await {
-        tracing::debug!(error = %e, "Deep index phase skipped or failed");
+    match index_message_bodies(user_hash, creds, imap_client, search_engine, db_pool_manager).await {
+        Ok(true) => event_bus.publish(user_hash, MailEvent::FolderUpdated { folder: None }).await,
+        Ok(false) => {}
+        Err(e) => tracing::debug!(error = %e, "Deep index phase skipped or failed"),
     }
 
     Ok(())
@@ -163,20 +165,21 @@ const DEEP_INDEX_BUDGET: std::time::Duration = std::time::Duration::from_secs(20
 
 /// If the `deep_index` preference is enabled, fetch bodies for messages that
 /// don't have a cached body yet, cache them, and re-index with body text.
+/// True when list previews of recent mail changed (open lists should refresh).
 async fn index_message_bodies(
     user_hash: &str,
     creds: &ImapCredentials,
     imap_client: &dyn ImapClient,
     search_engine: &SearchEngine,
     db_pool_manager: &db::pool::DbPoolManager,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let enabled = db::pool::with_user_db(db_pool_manager, user_hash, |conn| {
         Ok(db::display_preferences::get_preferences(conn)?.deep_index)
     })
     .await
     .map_err(|e| format!("DB error: {e}"))?;
     if !enabled {
-        return Ok(());
+        return Ok(false);
     }
 
     let started = std::time::Instant::now();
@@ -185,6 +188,14 @@ async fn index_message_bodies(
     let mut failed: u32 = 0;
     let mut indexed: usize = 0;
     let mut user_index: Option<UserIndex> = None;
+    // New mail gets its list preview here, seconds after it arrived; open lists
+    // are told to refresh so it shows up. Not for the old archive being worked
+    // through, which would refresh every list on every cycle.
+    let recent_since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+        - RECENT_PREVIEW_SECS;
+    let mut recent_previews = false;
 
     while started.elapsed() < DEEP_INDEX_BUDGET {
         let unindexed = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
@@ -208,10 +219,14 @@ async fn index_message_bodies(
             if started.elapsed() >= DEEP_INDEX_BUDGET {
                 break;
             }
-            if index_one_body(user_hash, creds, imap_client, user_index, db_pool_manager, folder, *uid).await? {
-                indexed += 1;
-            } else {
-                failed += 1;
+            match index_one_body(user_hash, creds, imap_client, user_index, db_pool_manager, folder, *uid).await? {
+                Some(date_epoch) => {
+                    indexed += 1;
+                    if date_epoch >= recent_since {
+                        recent_previews = true;
+                    }
+                }
+                None => failed += 1,
             }
         }
     }
@@ -219,11 +234,44 @@ async fn index_message_bodies(
     if indexed > 0 || failed > 0 {
         tracing::info!(indexed, failed, elapsed_ms = started.elapsed().as_millis() as u64, "Deep index cycle");
     }
-    Ok(())
+
+    let backfilled = backfill_snippets(user_hash, db_pool_manager).await?;
+    Ok(recent_previews || backfilled)
 }
 
-/// Fetch, cache and index one message body. `Ok(false)` when the body could
-/// not be fetched (the message stays uncached and is retried in a later cycle).
+/// Mail at most this old gets its preview pushed to open lists at once.
+const RECENT_PREVIEW_SECS: i64 = 2 * 24 * 3600;
+
+/// Where each user's preview backfill has got to (rowid). In memory: after a
+/// restart it starts over, which only rereads rows that still have no preview.
+static SNIPPET_BACKFILL: std::sync::LazyLock<std::sync::Mutex<HashMap<String, i64>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Give bodies cached before previews existed a preview, a batch per cycle.
+/// True when any were set.
+async fn backfill_snippets(user_hash: &str, db_pool_manager: &db::pool::DbPoolManager) -> Result<bool, String> {
+    let after = SNIPPET_BACKFILL.lock().map_or(0, |m| m.get(user_hash).copied().unwrap_or(0));
+    if after == i64::MAX {
+        return Ok(false);
+    }
+    let (last, updated) = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+        db::messages::backfill_snippets(conn, after, 2000)
+    })
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
+    if let Ok(mut m) = SNIPPET_BACKFILL.lock() {
+        // Nothing past `after`: done until the next restart.
+        m.insert(user_hash.to_string(), if last == after { i64::MAX } else { last });
+    }
+    if updated > 0 {
+        tracing::info!(updated, "List previews filled in");
+    }
+    Ok(updated > 0)
+}
+
+/// Fetch, cache and index one message body. Returns the message date, or
+/// `Ok(None)` when the body could not be fetched (the message stays uncached
+/// and is retried in a later cycle).
 async fn index_one_body(
     user_hash: &str,
     creds: &ImapCredentials,
@@ -232,14 +280,14 @@ async fn index_one_body(
     db_pool_manager: &db::pool::DbPoolManager,
     folder: &String,
     uid: u32,
-) -> Result<bool, String> {
+) -> Result<Option<i64>, String> {
     let uid = &uid;
-    {
+    let date_epoch = {
         let body = match imap_client.fetch_body(creds, folder, *uid).await {
             Ok(b) => b,
             Err(e) => {
                 tracing::debug!(folder = %folder, uid = uid, error = %e, "Deep index: failed to fetch body");
-                return Ok(false);
+                return Ok(None);
             }
         };
 
@@ -282,8 +330,11 @@ async fn index_one_body(
             }
         }
 
-        // Re-index with body text.
-        if let (Some(text), Some(msg)) = (body.text_plain.as_ref(), msg) {
+        let date_epoch = msg.as_ref().map_or(0, |m| m.date_epoch);
+
+        // Re-index with body text (HTML-only mail made plain).
+        let text = crate::snippet::body_text(body.text_plain.as_deref(), body.text_html.as_deref());
+        if let (false, Some(msg)) = (text.is_empty(), msg) {
             let indexable = IndexableMessage {
                 uid: msg.uid,
                 folder: msg.folder,
@@ -291,15 +342,16 @@ async fn index_one_body(
                 from_address: msg.from_address,
                 from_name: msg.from_name,
                 to_addresses: msg.to_addresses,
-                body_text: text.clone(),
+                body_text: text,
                 date_epoch: msg.date_epoch,
                 has_attachments: msg.has_attachments,
             };
             let _ = user_index.index_message(&indexable);
         }
-    }
+        date_epoch
+    };
 
-    Ok(true)
+    Ok(Some(date_epoch))
 }
 
 /// Fetch headers for UIDs >= `from_uid`, upsert them into the cache, and

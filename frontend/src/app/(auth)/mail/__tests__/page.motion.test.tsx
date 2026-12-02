@@ -87,6 +87,7 @@ vi.mock("@/components/PreferencesLoader", () => ({
 
 vi.mock("@/components/shared/BottomTabBar", () => ({
   BottomTabBar: vi.fn(() => <div data-testid="bottom-tab-bar" />),
+  useBottomTabs: vi.fn(() => ["mail"]),
 }));
 
 vi.mock("@/components/shared/ComposeFab", () => ({

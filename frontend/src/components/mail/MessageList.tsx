@@ -243,7 +243,7 @@ export function MessageList() {
   ]);
 
   const parentRef = useRef<HTMLDivElement>(null);
-  const rowHeight = density === "compact" ? 36 : 64;
+  const rowHeight = density === "compact" ? 36 : isMobile ? 84 : 64;
   const prevSelectedUidRef = useRef<number | null>(null);
 
   // eslint-disable-next-line react-hooks/incompatible-library -- useVirtualizer is designed for this usage
@@ -546,6 +546,7 @@ export function MessageList() {
                           handleClick(message.uid, e);
                         }
                       }}
+                      mobile={isMobile}
                       bulkSelectMode={bulkSelectMode}
                       isBulkSelected={selectedMessageUids.includes(message.uid)}
                       onBulkToggle={toggleBulkSelect}

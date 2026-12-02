@@ -404,12 +404,13 @@ pub fn cache_message_body(
     uid: u32,
     p: CacheMessageBodyParams,
 ) -> Result<(), String> {
+    let snippet = crate::snippet::make_snippet(p.text, p.html);
     conn.execute(
         "UPDATE messages
          SET body_html = ?1, body_text = ?2, body_cached = 1,
-             attachments_json = ?3, raw_headers = ?4, email_theme = ?5
+             attachments_json = ?3, raw_headers = ?4, email_theme = ?5, snippet = ?8
          WHERE folder = ?6 AND uid = ?7",
-        params![p.html, p.text, p.attachments_json, p.raw_headers, p.email_theme, folder, uid],
+        params![p.html, p.text, p.attachments_json, p.raw_headers, p.email_theme, folder, uid, snippet],
     )
     .map_err(|e| format!("Failed to cache message body: {e}"))?;
     Ok(())
@@ -436,6 +437,38 @@ pub struct CachedBody {
     pub attachments_json: Option<String>,
     pub raw_headers: Option<String>,
     pub email_theme: Option<i32>,
+}
+
+/// Fill in the preview of up to `limit` cached messages that have none, walking
+/// the table by rowid from `after_rowid`. Returns the last rowid looked at (pass
+/// it back next time; unchanged means done) and how many previews were set.
+/// Messages with an empty body keep an empty preview and are not revisited.
+pub fn backfill_snippets(conn: &Connection, after_rowid: i64, limit: u32) -> Result<(i64, usize), String> {
+    let rows: Vec<(i64, Option<String>, Option<String>)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT rowid, body_text, body_html FROM messages
+                 WHERE rowid > ?1 AND body_cached = 1 AND snippet = ''
+                 ORDER BY rowid LIMIT ?2",
+            )
+            .map_err(|e| format!("Failed to prepare backfill_snippets: {e}"))?;
+        stmt.query_map(params![after_rowid, limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(|e| format!("Failed to query backfill_snippets: {e}"))?
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("Failed to read backfill_snippets row: {e}"))?
+    };
+    let mut last = after_rowid;
+    let mut updated = 0;
+    for (rowid, text, html) in rows {
+        last = rowid;
+        let snippet = crate::snippet::make_snippet(text.as_deref(), html.as_deref());
+        if !snippet.is_empty() {
+            conn.execute("UPDATE messages SET snippet = ?1 WHERE rowid = ?2", params![snippet, rowid])
+                .map_err(|e| format!("Failed to set snippet: {e}"))?;
+            updated += 1;
+        }
+    }
+    Ok((last, updated))
 }
 
 /// Return the cached body if `body_cached = 1`, otherwise `None`.

@@ -9,6 +9,7 @@ import { createScaleFadeVariants } from "@/lib/motion/variants";
 import type { AnimationMode } from "@/lib/motion/config";
 import type { MessageTag } from "@/types/tag";
 import type { MessageHeader } from "@/types/message";
+import { avatarColor, avatarInitial } from "@/lib/avatar";
 
 function TagDots({ tags }: { tags: MessageTag[] | undefined }) {
   if (!tags?.length) return null;
@@ -36,6 +37,8 @@ interface MessageListItemProps {
   onBulkToggle: (uid: number) => void;
   suppressHover?: boolean;
   effectiveAnimationMode: AnimationMode;
+  /** Phone layout: letter avatar and three lines (sender, subject, preview). */
+  mobile?: boolean;
 }
 
 function formatDate(dateStr: string): string {
@@ -102,6 +105,7 @@ export const MessageListItem = memo(function MessageListItem({
   onBulkToggle,
   suppressHover,
   effectiveAnimationMode,
+  mobile = false,
 }: MessageListItemProps) {
   const isUnread = message.unread_count > 0;
   const isFlagged = message.flags.includes("\\Flagged");
@@ -281,6 +285,96 @@ export const MessageListItem = memo(function MessageListItem({
         exit={selectionVariants.exit}
       >
         {compactRow}
+      </motion.div>
+    );
+  }
+
+  // Phone layout: avatar, then sender / subject / preview.
+  if (mobile) {
+    const mobileRow = (
+      <div
+        role="row"
+        aria-selected={isSelected}
+        tabIndex={0}
+        onClick={onClick}
+        className={cn(
+          "flex h-[84px] cursor-pointer items-start gap-3 border-b border-border px-3 py-2.5 outline-none transition-colors",
+          !suppressHover && "active:bg-accent/70",
+          isSelected && "bg-primary/10",
+        )}
+      >
+        {/* Avatar: tap to select for bulk actions */}
+        <button
+          type="button"
+          aria-label={isBulkSelected ? "Deselect" : "Select"}
+          onClick={(e) => { e.stopPropagation(); onBulkToggle(message.uid); }}
+          className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-full text-base font-medium text-white"
+          style={{ backgroundColor: isBulkSelected ? "var(--primary)" : avatarColor(message.from_address || sender) }}
+        >
+          {isBulkSelected ? (
+            <svg className="size-5" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2.5 6l2.5 2.5 4.5-5" />
+            </svg>
+          ) : (
+            avatarInitial(message.from_name, message.from_address)
+          )}
+        </button>
+
+        <div className="min-w-0 flex-1">
+          {/* Sender, attachment, unread dot, date */}
+          <div className="flex items-center gap-1.5">
+            <span className={cn("min-w-0 flex-1 truncate text-[15px]", isUnread ? "font-semibold text-foreground" : "text-foreground/90")}>
+              {sender}
+            </span>
+            {isThread && (
+              <span className="shrink-0 rounded-full bg-muted px-1.5 text-[10px] font-medium text-muted-foreground">
+                {message.thread_count}
+              </span>
+            )}
+            {message.has_attachments && <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />}
+            {isUnread && (
+              <button type="button" aria-label="Mark as read" onClick={toggleRead} className="flex size-4 shrink-0 items-center justify-center">
+                <span className="size-2 rounded-full bg-primary" />
+              </button>
+            )}
+            <span className={cn("shrink-0 text-xs", isUnread ? "font-medium text-primary" : "text-muted-foreground")}>
+              {formattedDate}
+            </span>
+          </div>
+
+          {/* Subject, tags, star */}
+          <div className="flex items-center gap-1.5">
+            <span className={cn("min-w-0 flex-1 truncate text-sm", isUnread ? "font-medium text-foreground" : "text-foreground/80", isFlagged && "text-primary")}>
+              {message.subject || "(no subject)"}
+            </span>
+            <TagDots tags={message.tags} />
+            {message.reaction && <span className="shrink-0 text-sm leading-none">{message.reaction}</span>}
+            <button
+              type="button"
+              aria-label={isFlagged ? "Unstar" : "Star"}
+              onClick={toggleStar}
+              className="flex size-5 shrink-0 items-center justify-center"
+            >
+              <Star className={cn("size-4", isFlagged ? "fill-primary text-primary" : "text-muted-foreground/40")} />
+            </button>
+          </div>
+
+          {/* Preview */}
+          <p className="truncate text-[13px] text-muted-foreground">{message.snippet || "\u00a0"}</p>
+        </div>
+      </div>
+    );
+
+    if (!shouldAnimateSelection) return mobileRow;
+    return (
+      <motion.div
+        data-testid="message-list-item-selection-transition"
+        data-motion-props={serializedSelectionVariants}
+        initial={selectionVariants.initial}
+        animate={selectionVariants.animate}
+        exit={selectionVariants.exit}
+      >
+        {mobileRow}
       </motion.div>
     );
   }

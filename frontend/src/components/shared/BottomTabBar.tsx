@@ -33,18 +33,14 @@ function tabLabel(tab: string) {
   }
 }
 
-export function BottomTabBar() {
+/**
+ * The tabs the mobile bar shows: Mail first, then the optional ones in a fixed order.
+ * With Mail alone the bar has nothing to switch between and is not shown.
+ */
+export function useBottomTabs(): string[] {
   const { data: prefs } = useDisplayPreferences();
-  const viewMode = useUiStore((s) => s.viewMode);
-  const setViewMode = useUiStore((s) => s.setViewMode);
-  const setSearchActive = useUiStore((s) => s.setSearchActive);
-  const { navigateTo } = useMobileNav();
-  const openCompose = useComposeStore((s) => s.openCompose);
-
   const enabledTabs = parseMobileNavTabs(prefs?.mobile_nav_tabs);
   const mobileCompose = prefs?.mobile_compose ?? "fab";
-
-  // Build visible tabs: Mail first, then optional tabs in fixed order, Compose only if tab style
   const visibleTabs: string[] = ["mail"];
   for (const tab of OPTIONAL_TAB_ORDER) {
     if (tab === "compose") {
@@ -53,6 +49,17 @@ export function BottomTabBar() {
       visibleTabs.push(tab);
     }
   }
+  return visibleTabs;
+}
+
+export function BottomTabBar() {
+  const viewMode = useUiStore((s) => s.viewMode);
+  const setViewMode = useUiStore((s) => s.setViewMode);
+  const setSearchActive = useUiStore((s) => s.setSearchActive);
+  const { navigateTo } = useMobileNav();
+  const openCompose = useComposeStore((s) => s.openCompose);
+
+  const visibleTabs = useBottomTabs();
 
   const handleTab = (tab: string) => {
     switch (tab) {
@@ -84,6 +91,8 @@ export function BottomTabBar() {
     // search and compose are never highlighted as active destinations
     return false;
   };
+
+  if (visibleTabs.length < 2) return null;
 
   return (
     <nav
