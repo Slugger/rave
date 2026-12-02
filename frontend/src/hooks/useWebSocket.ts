@@ -12,6 +12,8 @@ export interface MailEvent {
     folder?: string;
     count?: number;
     latest_sender?: string;
+    latest_from_name?: string;
+    latest_uid?: number;
     latest_subject?: string;
     id?: string;
     state?: string;

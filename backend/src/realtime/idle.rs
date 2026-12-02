@@ -615,6 +615,8 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
                     count: survivors.len() as u32,
                     latest_sender: Some(latest.from_address.clone()).filter(|s| !s.is_empty()),
                     latest_subject: Some(latest.subject.clone()),
+                    latest_from_name: Some(latest.from_name.clone()).filter(|s| !s.is_empty()),
+                    latest_uid: Some(latest.uid),
                 },
             )
             .await;

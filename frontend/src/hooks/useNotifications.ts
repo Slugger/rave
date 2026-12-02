@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { useAuthStore } from "@/stores/useAuthStore";
-import { useUiStore } from "@/stores/useUiStore";
+import { formatFolderName } from "@/components/mail/FolderTree";
+import { DEFAULT_VIEW, viewToHash } from "@/lib/urlState";
 import { useNotificationPreferences } from "./useNotificationPreferences";
 import { useQuietHours, isQuietTime } from "./useQuietHours";
 import type { MailEvent } from "./useWebSocket";
@@ -22,8 +22,6 @@ export function useNotifications() {
 
   const { data: prefs } = useNotificationPreferences();
   const { prefs: quietHours } = useQuietHours();
-  const activeAccount = useAuthStore((s) => s.activeAccount());
-  const setActiveFolder = useUiStore((s) => s.setActiveFolder);
 
   const showBanner = permission === "default" && !bannerDismissed;
 
@@ -56,58 +54,42 @@ export function useNotifications() {
       if (!prefs.folders.includes(folder)) return;
 
       const count = event.data?.count ?? 0;
-      const sender = event.data?.latest_sender;
-      const subject = event.data?.latest_subject;
+      const address = event.data?.latest_sender;
+      const sender = event.data?.latest_from_name || address;
+      const subject = event.data?.latest_subject || "(no subject)";
+      const uid = event.data?.latest_uid ?? null;
+      const folderLabel = formatFolderName(folder);
 
-      // Title: user's own email (the mailbox) or fallback.
-      const title = activeAccount?.email ?? "New email";
+      // What matters first: who wrote and what about. Several at once: how many, where.
+      const title =
+        count > 1 ? `${count} new emails in ${folderLabel}` : (sender ?? `New email in ${folderLabel}`);
+      const body = count > 1 && sender ? `${sender}: ${subject}` : subject;
 
-      // Body lines: sender + subject when available.
-      const bodyLines: string[] = [];
-      if (count > 1) {
-        bodyLines.push(`${count} new emails`);
-        if (sender) bodyLines.push(`Email from: ${sender}`);
-        if (subject) bodyLines.push(`Subject: ${subject}`);
-      } else {
-        if (sender) bodyLines.push(`Email from: ${sender}`);
-        if (subject) bodyLines.push(`Subject: ${subject}`);
-        if (bodyLines.length === 0) bodyLines.push("New message received");
-      }
-      const body = bodyLines.join("\n");
+      const open = () => {
+        window.focus();
+        window.location.hash = viewToHash({ ...DEFAULT_VIEW, folder, uid: count > 1 ? null : uid });
+      };
 
       if (document.hidden || !document.hasFocus()) {
         // Tab is hidden or window is unfocused — show OS notification unless in quiet hours.
         if (permission === "granted" && !isQuietTime(quietHours)) {
-          const notification = new Notification(title, {
+          void showSystemNotification(title, {
             body,
             tag: `rav-${folder}`,
-            icon: "/notification-icon.svg",
-          });
-
-          notification.onclick = () => {
-            window.focus();
-            setActiveFolder(folder);
-            notification.close();
-          };
+            icon: "/icon-192.png",
+            badge: "/icon-192.png",
+            data: { hash: viewToHash({ ...DEFAULT_VIEW, folder, uid: count > 1 ? null : uid }) },
+          }, open);
         }
       } else {
         // Tab is visible and focused — show in-app toast.
-        const toastTitle = sender ? `Email from: ${sender}` : "New email";
-        const toastDesc = subject
-          ? `Subject: ${subject}`
-          : count > 1
-            ? `${count} new emails`
-            : undefined;
-        toast(toastTitle, {
-          description: toastDesc,
-          action: {
-            label: "View",
-            onClick: () => setActiveFolder(folder),
-          },
+        toast(title, {
+          description: body,
+          action: { label: "View", onClick: open },
         });
       }
     },
-    [permission, prefs, quietHours, activeAccount, setActiveFolder],
+    [permission, prefs, quietHours],
   );
 
   return {
@@ -116,5 +98,27 @@ export function useNotifications() {
     requestPermission,
     dismissBanner,
     handleEvent,
+  };
+}
+
+/**
+ * Show an OS notification. Through the service worker when there is one: that is the
+ * only way on Android (and in the installed app), and a click there is handled by
+ * sw.js. Otherwise with the page-level Notification API.
+ */
+async function showSystemNotification(
+  title: string,
+  options: NotificationOptions & { badge?: string },
+  onClick: () => void,
+): Promise<void> {
+  const reg = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
+  if (reg) {
+    await reg.showNotification(title, options);
+    return;
+  }
+  const notification = new Notification(title, options);
+  notification.onclick = () => {
+    onClick();
+    notification.close();
   };
 }

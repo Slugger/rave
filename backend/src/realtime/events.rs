@@ -28,6 +28,12 @@ pub enum MailEvent {
         count: u32,
         latest_sender: Option<String>,
         latest_subject: Option<String>,
+        /// Display name of the latest sender, when the message has one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        latest_from_name: Option<String>,
+        /// UID of the latest message, so a notification click can open it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        latest_uid: Option<u32>,
     },
     /// Flags changed on messages in a folder.
     FlagsChanged { folder: String },

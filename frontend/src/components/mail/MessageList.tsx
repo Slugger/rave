@@ -16,7 +16,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { MessageListItem } from "./MessageListItem";
-import { formatFolderName } from "./FolderTree";
+import { formatFolderName, isDraftsFolder } from "./FolderTree";
 import { BulkActionBar } from "./BulkActionBar";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -137,7 +137,7 @@ export function MessageList() {
     autoOpenedFor.current = activeFolder;
     const { selectedMessageUid: current, readingPaneVisible, bulkSelectMode: bulk } = useUiStore.getState();
     if (current !== null || !readingPaneVisible || bulk) return;
-    if (/(^|[/.])drafts?$/i.test(activeFolder)) return;
+    if (isDraftsFolder(activeFolder)) return;
     autoOpenMessage(newestUid);
   }, [activeFolder, newestUid, isTagView, isMobile, autoOpenMessage]);
 

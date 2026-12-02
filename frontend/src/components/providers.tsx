@@ -27,11 +27,29 @@ function ThemeInitializer() {
   return null;
 }
 
+/** Registers sw.js and opens the message a notification click asks for. */
+function ServiceWorkerRegistrar() {
+  useEffect(() => {
+    if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+    const onMessage = (e: MessageEvent) => {
+      if (e.data?.type === "rav-open" && typeof e.data.hash === "string" && e.data.hash) {
+        window.location.hash = e.data.hash;
+      }
+    };
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onMessage);
+  }, []);
+
+  return null;
+}
+
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(() => makeQueryClient());
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeInitializer />
+      <ServiceWorkerRegistrar />
       <LazyMotion features={domAnimation}>
         <MotionProvider>{children}</MotionProvider>
       </LazyMotion>
