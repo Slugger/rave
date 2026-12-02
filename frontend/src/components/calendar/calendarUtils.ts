@@ -2,16 +2,20 @@
  * Calendar utility functions for date manipulation and formatting.
  */
 
-/** Preset event colors. */
+/**
+ * Preset event colors: a tinted background with a coloured edge and dark (or,
+ * in dark mode, light) text, so titles stay readable. `dot` is the full colour
+ * for swatches and accents.
+ */
 export const EVENT_COLORS = [
-  { name: "Blue", value: "blue", bg: "bg-blue-500", text: "text-white" },
-  { name: "Red", value: "red", bg: "bg-red-500", text: "text-white" },
-  { name: "Green", value: "green", bg: "bg-green-500", text: "text-white" },
-  { name: "Yellow", value: "yellow", bg: "bg-yellow-500", text: "text-white" },
-  { name: "Purple", value: "purple", bg: "bg-purple-500", text: "text-white" },
-  { name: "Pink", value: "pink", bg: "bg-pink-500", text: "text-white" },
-  { name: "Orange", value: "orange", bg: "bg-orange-500", text: "text-white" },
-  { name: "Teal", value: "teal", bg: "bg-teal-500", text: "text-white" },
+  { name: "Blue", value: "blue", bg: "bg-blue-500/20 border-l-[3px] border-blue-500", text: "text-blue-900 dark:text-blue-100", dot: "bg-blue-500" },
+  { name: "Red", value: "red", bg: "bg-red-500/20 border-l-[3px] border-red-500", text: "text-red-900 dark:text-red-100", dot: "bg-red-500" },
+  { name: "Green", value: "green", bg: "bg-green-500/20 border-l-[3px] border-green-500", text: "text-green-900 dark:text-green-100", dot: "bg-green-500" },
+  { name: "Yellow", value: "yellow", bg: "bg-yellow-500/20 border-l-[3px] border-yellow-500", text: "text-yellow-900 dark:text-yellow-100", dot: "bg-yellow-500" },
+  { name: "Purple", value: "purple", bg: "bg-purple-500/20 border-l-[3px] border-purple-500", text: "text-purple-900 dark:text-purple-100", dot: "bg-purple-500" },
+  { name: "Pink", value: "pink", bg: "bg-pink-500/20 border-l-[3px] border-pink-500", text: "text-pink-900 dark:text-pink-100", dot: "bg-pink-500" },
+  { name: "Orange", value: "orange", bg: "bg-orange-500/20 border-l-[3px] border-orange-500", text: "text-orange-900 dark:text-orange-100", dot: "bg-orange-500" },
+  { name: "Teal", value: "teal", bg: "bg-teal-500/20 border-l-[3px] border-teal-500", text: "text-teal-900 dark:text-teal-100", dot: "bg-teal-500" },
 ] as const;
 
 /** Reminder options in minutes. */
@@ -28,11 +32,10 @@ export const REMINDER_OPTIONS = [
 export function getEventColorClasses(color: string | null): {
   bg: string;
   text: string;
+  dot: string;
 } {
-  const found = EVENT_COLORS.find((c) => c.value === color);
-  return found
-    ? { bg: found.bg, text: found.text }
-    : { bg: "bg-blue-500", text: "text-white" };
+  const found = EVENT_COLORS.find((c) => c.value === color) ?? EVENT_COLORS[0];
+  return { bg: found.bg, text: found.text, dot: found.dot };
 }
 
 /** Get days in a month grid (including padding days from prev/next months). */

@@ -128,7 +128,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
             className="relative z-10 w-full max-w-md rounded-lg border border-border bg-background shadow-xl"
           >
             {/* Color bar */}
-            <div className={cn("h-2 rounded-t-lg", colors?.bg)} />
+            <div className={cn("h-2 rounded-t-lg", colors?.dot)} />
 
             <div className="p-5">
               {/* Header */}

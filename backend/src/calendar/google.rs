@@ -612,6 +612,21 @@ impl GoogleCalendar {
     }
 }
 
+/// Times as Rav's calendar expects them. Google gives an all-day event's end as
+/// the day after its last day; Rav's own all-day events run from 00:00 on the
+/// first day to 23:59:59 on the last, so they would spill into the next day.
+fn shown_times(start: String, end: String, all_day: bool) -> (String, String) {
+    if !all_day {
+        return (start, end);
+    }
+    let last = chrono::NaiveDate::parse_from_str(&end, "%Y-%m-%d")
+        .ok()
+        .and_then(|d| d.pred_opt())
+        .map_or(end.clone(), |d| d.format("%Y-%m-%d").to_string());
+    let last = if last < start { start.clone() } else { last };
+    (format!("{start}T00:00:00"), format!("{last}T23:59:59"))
+}
+
 /// Rav's event colours (Tailwind 500 shades) and the nearest one to a Google calendar colour.
 const PALETTE: [(&str, (i32, i32, i32)); 8] = [
     ("blue", (0x3b, 0x82, 0xf6)),
@@ -681,7 +696,8 @@ pub fn events_in_range(conn: &Connection, start: &str, end: &str) -> Result<Vec<
             let account_id: i64 = r.get(0)?;
             let event_id: String = r.get(2)?;
             let ical_uid: Option<String> = r.get(3)?;
-            let start_time: String = r.get(7)?;
+            let all_day = r.get::<_, i64>(9)? != 0;
+            let (start_time, end_time) = shown_times(r.get(7)?, r.get(8)?, all_day);
             Ok((
                 ical_uid.clone().map(|u| format!("{u}|{start_time}")),
                 db::calendar::CalendarEvent {
@@ -690,8 +706,8 @@ pub fn events_in_range(conn: &Connection, start: &str, end: &str) -> Result<Vec<
                     description: r.get(5)?,
                     location: r.get(6)?,
                     start_time,
-                    end_time: r.get(8)?,
-                    all_day: r.get::<_, i64>(9)? != 0,
+                    end_time,
+                    all_day,
                     recurrence_rule: None,
                     attendees: r.get(12)?,
                     organizer: r.get(11)?,
@@ -726,6 +742,20 @@ pub fn events_in_range(conn: &Connection, start: &str, end: &str) -> Result<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_day_events_end_on_their_last_day() {
+        assert_eq!(
+            shown_times("2026-12-24".into(), "2026-12-25".into(), true),
+            ("2026-12-24T00:00:00".to_string(), "2026-12-24T23:59:59".to_string())
+        );
+        assert_eq!(
+            shown_times("2026-12-04".into(), "2026-12-06".into(), true),
+            ("2026-12-04T00:00:00".to_string(), "2026-12-05T23:59:59".to_string())
+        );
+        let timed = ("2026-12-03T08:30:00Z".to_string(), "2026-12-03T09:30:00Z".to_string());
+        assert_eq!(shown_times(timed.0.clone(), timed.1.clone(), false), timed);
+    }
 
     #[test]
     fn google_colours_map_to_the_nearest_palette_colour() {

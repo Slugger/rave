@@ -290,7 +290,7 @@ export function EventForm() {
                       onClick={() => setForm((f) => ({ ...f, color: c.value }))}
                       className={cn(
                         "size-5 rounded-full transition-all",
-                        c.bg,
+                        c.dot,
                         form.color === c.value
                           ? "ring-2 ring-foreground ring-offset-2 ring-offset-background"
                           : "opacity-50 hover:opacity-100",
