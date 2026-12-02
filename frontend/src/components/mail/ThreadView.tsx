@@ -1,14 +1,54 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { ChevronDown, ChevronRight, ChevronUp, Paperclip } from "lucide-react";
+import { useState, useRef, useEffect, useMemo } from "react";
+import { ChevronDown, ChevronRight, Paperclip } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
 import type { ThreadMessage } from "@/types/message";
+import { useIdentities } from "@/hooks/useIdentities";
+import { useAuthStore } from "@/stores/useAuthStore";
+import { formatFolderName } from "./FolderTree";
 
 interface ThreadViewProps {
   thread: ThreadMessage[];
   currentUid: number;
+  /** Folder of the open message (thread members can live in other folders, e.g. Sent). */
+  currentFolder?: string;
+}
+
+const EXPANDED_KEY = "rav-thread-expanded";
+/** Deeper replies are not indented further, so narrow panes keep room for text. */
+const MAX_DEPTH = 4;
+
+/**
+ * Order a thread as a reply tree: each message follows the one it answers
+ * (In-Reply-To), siblings by date. Returns each message with its depth.
+ */
+function replyTree(thread: ThreadMessage[]): { msg: ThreadMessage; depth: number }[] {
+  const byId = new Map<string, ThreadMessage>();
+  for (const m of thread) if (m.message_id) byId.set(m.message_id, m);
+  const children = new Map<ThreadMessage | null, ThreadMessage[]>();
+  for (const m of thread) {
+    const parent = m.in_reply_to && m.in_reply_to !== m.message_id ? byId.get(m.in_reply_to) ?? null : null;
+    const list = children.get(parent) ?? [];
+    list.push(m);
+    children.set(parent, list);
+  }
+  const byDate = (a: ThreadMessage, b: ThreadMessage) => new Date(a.date).getTime() - new Date(b.date).getTime();
+  const out: { msg: ThreadMessage; depth: number }[] = [];
+  const seen = new Set<ThreadMessage>();
+  const walk = (parent: ThreadMessage | null, depth: number) => {
+    for (const m of (children.get(parent) ?? []).sort(byDate)) {
+      if (seen.has(m)) continue;
+      seen.add(m);
+      out.push({ msg: m, depth });
+      walk(m, depth + 1);
+    }
+  };
+  walk(null, 0);
+  // Anything left (a reply cycle) goes at the end, unindented.
+  for (const m of thread) if (!seen.has(m)) out.push({ msg: m, depth: 0 });
+  return out;
 }
 
 /** Deterministic color palette for initials avatars. */
@@ -61,22 +101,27 @@ function formatThreadDate(dateStr: string): string {
   });
 }
 
-export function ThreadView({ thread, currentUid }: ThreadViewProps) {
+export function ThreadView({ thread, currentUid, currentFolder }: ThreadViewProps) {
   const selectMessage = useUiStore((s) => s.selectMessage);
+  const setActiveFolder = useUiStore((s) => s.setActiveFolder);
+  const { data: identities } = useIdentities();
+  const accountEmail = useAuthStore((s) => s.activeAccount()?.email);
+  const myAddresses = useMemo(() => {
+    const set = new Set<string>((identities ?? []).map((i) => i.email.toLowerCase()));
+    if (accountEmail) set.add(accountEmail.toLowerCase());
+    return set;
+  }, [identities, accountEmail]);
+  const tree = useMemo(() => replyTree(thread), [thread]);
+  const isCurrentMsg = (m: ThreadMessage) =>
+    m.uid === currentUid && (!currentFolder || m.folder_name === currentFolder);
+
+  /** Open a thread message, switching folder when it lives elsewhere (e.g. a reply in Sent). */
+  const openMessage = (m: ThreadMessage) => {
+    if (currentFolder && m.folder_name !== currentFolder) setActiveFolder(m.folder_name);
+    selectMessage(m.uid);
+  };
   const scrollRef = useRef<HTMLDivElement>(null);
   const currentRef = useRef<HTMLButtonElement>(null);
-
-  // Track which UIDs are expanded — current message is expanded by default.
-  const [expandedUids, setExpandedUids] = useState<Set<number>>(
-    () => new Set([currentUid]),
-  );
-
-  // Keep expanded set in sync when currentUid changes from outside.
-  // We do this lazily inside render — safe because we only call setState
-  // when the value actually diverges.
-  if (!expandedUids.has(currentUid)) {
-    setExpandedUids(new Set([currentUid]));
-  }
 
   // Auto-scroll to the current message when the thread loads.
   useEffect(() => {
@@ -85,53 +130,59 @@ export function ThreadView({ thread, currentUid }: ThreadViewProps) {
     });
   }, [currentUid]);
 
-  function toggleExpand(uid: number) {
-    setExpandedUids((prev) => {
-      const next = new Set(prev);
-      if (next.has(uid)) {
-        next.delete(uid);
-      } else {
-        next.add(uid);
+
+  // Remembered: the pane is rebuilt for each message, and jumping between the
+  // messages of a thread should not fold the list away each time.
+  const [threadExpanded, setThreadExpandedState] = useState(() => {
+    try {
+      return localStorage.getItem(EXPANDED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setThreadExpanded = (update: (v: boolean) => boolean) =>
+    setThreadExpandedState((v) => {
+      const next = update(v);
+      try {
+        localStorage.setItem(EXPANDED_KEY, next ? "1" : "0");
+      } catch {
+        // Storage unavailable: still toggles for this message.
       }
       return next;
     });
-  }
-
-  const [threadExpanded, setThreadExpanded] = useState(false);
 
   // Determine the "main" subject so we can hide it on cards that share it.
   const mainSubject = thread[0]?.subject ?? "";
 
   return (
     <div className="shrink-0 border-b border-border">
-      {/* Conversation header */}
-      <div className="flex items-center gap-2 border-b border-border px-4 py-2">
+      {/* Conversation header: the whole bar folds the list in and out */}
+      <button
+        type="button"
+        onClick={() => setThreadExpanded((v) => !v)}
+        aria-expanded={threadExpanded}
+        className="flex w-full items-center gap-2 border-b border-border px-4 py-2 text-left hover:bg-accent/50 active:bg-accent/70"
+      >
         <span className="text-xs font-medium text-muted-foreground">
           Conversation
         </span>
         <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-[11px] font-semibold text-muted-foreground">
           {thread.length}
         </span>
-        <button
-          type="button"
-          onClick={() => setThreadExpanded((v) => !v)}
-          className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground"
-          aria-label={threadExpanded ? "Collapse conversation" : "Expand conversation"}
-        >
-          {threadExpanded ? (
-            <ChevronDown className="size-4" />
-          ) : (
-            <ChevronRight className="size-4" />
-          )}
-        </button>
-      </div>
+        <span className="ml-auto text-muted-foreground">
+          {threadExpanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+        </span>
+      </button>
 
       {/* Message cards — scrollable with a max height */}
       {threadExpanded && <div ref={scrollRef} className="flex max-h-60 flex-col gap-px overflow-y-auto bg-border">
-        {thread.map((msg) => {
-          const isExpanded = expandedUids.has(msg.uid);
-          const isCurrent = msg.uid === currentUid;
-          const sender = msg.from_name || msg.from_address;
+        {tree.map(({ msg, depth }) => {
+          const isCurrent = isCurrentMsg(msg);
+          // The open message shows its card in full; the others are one line.
+          const isExpanded = isCurrent;
+          const isMine = myAddresses.has(msg.from_address.toLowerCase());
+          const sender = isMine ? "You" : msg.from_name || msg.from_address;
+          const otherFolder = currentFolder && msg.folder_name !== currentFolder ? formatFolderName(msg.folder_name) : null;
           const initials = getInitials(msg.from_name, msg.from_address);
           const color = avatarColor(msg.from_address);
 
@@ -146,28 +197,30 @@ export function ThreadView({ thread, currentUid }: ThreadViewProps) {
               ref={isCurrent ? currentRef : undefined}
               type="button"
               onClick={() => {
-                if (!isExpanded) {
-                  // Expand and navigate to this message.
-                  toggleExpand(msg.uid);
-                  if (!isCurrent) selectMessage(msg.uid);
-                } else {
-                  // Already expanded — toggle collapse (but don't collapse current).
-                  toggleExpand(msg.uid);
-                }
+                // Any other message: open it (the list stays expanded).
+                if (!isCurrent) openMessage(msg);
               }}
+              style={{ paddingLeft: `${16 + Math.min(depth, MAX_DEPTH) * 16}px` }}
               className={cn(
-                "flex w-full gap-3 bg-background px-4 text-left transition-colors",
+                "relative flex w-full gap-3 bg-background pr-4 text-left transition-colors",
                 isExpanded ? "py-3" : "py-2",
                 isCurrent && "bg-accent/50",
                 !isExpanded && "cursor-pointer hover:bg-accent/50 active:bg-accent/70",
               )}
             >
+              {depth > 0 && (
+                <span
+                  aria-hidden
+                  className="absolute inset-y-0 w-px bg-border"
+                  style={{ left: `${8 + Math.min(depth, MAX_DEPTH) * 16}px` }}
+                />
+              )}
               {/* Avatar */}
               <div
                 className={cn(
                   "flex shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-white",
                   isExpanded ? "size-8" : "size-6",
-                  color,
+                  isMine ? "bg-primary" : color,
                 )}
               >
                 {initials}
@@ -183,6 +236,9 @@ export function ThreadView({ thread, currentUid }: ThreadViewProps) {
                         <span className="text-sm font-semibold text-foreground">
                           {sender}
                         </span>
+                        {otherFolder && (
+                          <span className="ml-1.5 rounded bg-muted px-1 text-[10px] text-muted-foreground">{otherFolder}</span>
+                        )}
                         {msg.from_name && (
                           <span className="ml-1.5 text-xs text-muted-foreground">
                             &lt;{msg.from_address}&gt;
@@ -193,7 +249,6 @@ export function ThreadView({ thread, currentUid }: ThreadViewProps) {
                         <span className="text-xs text-muted-foreground">
                           {formatThreadDate(msg.date)}
                         </span>
-                        <ChevronUp className="size-3.5 text-muted-foreground" />
                       </div>
                     </div>
 
@@ -230,6 +285,9 @@ export function ThreadView({ thread, currentUid }: ThreadViewProps) {
                       <span className="font-medium text-foreground">
                         {sender}
                       </span>
+                      {otherFolder && (
+                        <span className="ml-1.5 rounded bg-muted px-1 text-[10px] text-muted-foreground">{otherFolder}</span>
+                      )}
                       {msg.snippet && (
                         <span className="text-muted-foreground">
                           {" "}&mdash; {msg.snippet}
@@ -243,7 +301,6 @@ export function ThreadView({ thread, currentUid }: ThreadViewProps) {
                       <span className="text-xs text-muted-foreground">
                         {formatThreadDate(msg.date)}
                       </span>
-                      <ChevronDown className="size-3.5 text-muted-foreground" />
                     </div>
                   </div>
                 )}

@@ -2020,7 +2020,20 @@
         assert!(indexed, "a freshly fetched body must be indexed");
 
         // Opening it again serves the cached body and must not index again.
-        test_search_engine(&data_path).open_user_index(&user_hash).unwrap().delete_message(42, "INBOX").unwrap();
+        // The background indexing task may still hold the index writer for a moment.
+        let mut deleted = false;
+        for _ in 0..100 {
+            if test_search_engine(&data_path)
+                .open_user_index(&user_hash)
+                .and_then(|index| index.delete_message(42, "INBOX"))
+                .is_ok()
+            {
+                deleted = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(deleted, "could not take the index writer");
         let response = app.oneshot(get(format!("/api/messages/{inbox_id}/42"))).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;

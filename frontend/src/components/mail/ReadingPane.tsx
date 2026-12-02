@@ -603,11 +603,26 @@ export function ReadingPane() {
 
       {/* Thread view — only shown when there are multiple messages in the thread */}
       {data.thread && data.thread.length > 1 && (() => {
-        const visibleThread = data.thread.filter(
-          (m) => m.folder_name === activeFolder || m.uid === data.uid,
-        );
+        // Every folder except trash and spam, so replies in Sent show too; a
+        // message stored in two folders is listed once (this folder's copy first).
+        const skip = /(^|[/.])(trash|spam|junk)$/i;
+        const seen = new Set<string>();
+        const visibleThread = [...data.thread]
+          .sort((x, y) => Number(y.folder_name === activeFolder) - Number(x.folder_name === activeFolder))
+          .filter((m) => {
+            if (m.uid === data.uid && m.folder_name === data.folder_name) {
+              if (m.message_id) seen.add(m.message_id);
+              return true;
+            }
+            if (skip.test(m.folder_name)) return false;
+            if (m.message_id) {
+              if (seen.has(m.message_id)) return false;
+              seen.add(m.message_id);
+            }
+            return true;
+          });
         return visibleThread.length > 1 ? (
-          <ThreadView thread={visibleThread} currentUid={data.uid} />
+          <ThreadView thread={visibleThread} currentUid={data.uid} currentFolder={data.folder_name} />
         ) : null;
       })()}
 
