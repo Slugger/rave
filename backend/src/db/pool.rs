@@ -84,6 +84,7 @@ impl DbPoolManager {
         let dir = Path::new(&self.data_dir).join(user_hash);
         fs::create_dir_all(&dir).map_err(|e| format!("Failed to create db dir: {e}"))?;
         let db_path = dir.join("db.sqlite");
+        let existed = db_path.exists();
 
         let manager = SqliteConnectionManager::file(&db_path);
         let pool = Pool::builder()
@@ -91,6 +92,19 @@ impl DbPoolManager {
             .connection_customizer(Box::new(PragmaCustomizer))
             .build(manager)
             .map_err(|e| format!("Failed to build connection pool: {e}"))?;
+
+        // An existing database may predate migrations added since the user's
+        // last login; new ones are provisioned (and migrated) at login.
+        if existed {
+            match pool.get() {
+                Ok(mut conn) => {
+                    if let Err(e) = crate::auth::user_data::run_user_migrations(&mut conn) {
+                        tracing::warn!(error = %e, "Migrating user database failed");
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e, "Could not open user database for migrations"),
+            }
+        }
 
         pools.insert(
             user_hash.to_string(),
@@ -176,6 +190,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (29, include_str!("../../migrations/V029__filter_rules_v2.sql")),
     (30, include_str!("../../migrations/V030__draft_staging.sql")),
     (31, include_str!("../../migrations/V031__outbox.sql")),
+    (32, include_str!("../../migrations/V032__messages_folder_flags_index.sql")),
 ];
 
 #[cfg(test)]

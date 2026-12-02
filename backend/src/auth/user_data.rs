@@ -54,11 +54,19 @@ pub fn provision_user_data(data_dir: &str, user_hash: &str) -> Result<PathBuf, S
     conn.execute_batch("PRAGMA foreign_keys=ON;")
         .map_err(|e| format!("failed to enable foreign keys: {e}"))?;
 
-    embedded::migrations::runner()
-        .run(&mut conn)
-        .map_err(|e| format!("failed to run migrations: {e}"))?;
+    run_user_migrations(&mut conn)?;
 
     Ok(user_dir)
+}
+
+/// Bring a user database up to the current schema. Run at login and when a
+/// database is first opened by this process, so a deploy with a new migration
+/// applies it without waiting for the next login (sessions survive restarts).
+pub fn run_user_migrations(conn: &mut Connection) -> Result<(), String> {
+    embedded::migrations::runner()
+        .run(conn)
+        .map(|_| ())
+        .map_err(|e| format!("failed to run migrations: {e}"))
 }
 
 #[cfg(test)]
