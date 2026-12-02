@@ -253,7 +253,10 @@ export function ComposeDialog() {
           references: references,
         },
         {
-          onSuccess: () => {
+          onSuccess: (res) => {
+            // The saved copy has a new UID: later saves update that list row.
+            const src = useComposeStore.getState().draftSource;
+            if (src && res?.uid) useComposeStore.setState({ draftSource: { folder: src.folder, uid: res.uid } });
             lastSavedHashRef.current = hash;
             setLastSavedHash(hash);
             setDraftSaved(true);

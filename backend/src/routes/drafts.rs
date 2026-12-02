@@ -88,6 +88,9 @@ pub struct SaveDraftRequest {
 #[derive(Debug, Serialize)]
 struct SaveDraftResponse {
     status: String,
+    /// UID of the saved copy in the Drafts folder (None if the append failed).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    uid: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -171,7 +174,7 @@ async fn save_draft_locked(
     uuid: String,
     req: SaveDraftRequest,
 ) -> Result<Response, AppError> {
-    let AppServices { config, imap_client, event_bus, db_pool_manager, .. } = services;
+    let AppServices { config, imap_client, event_bus, db_pool_manager, search_engine, .. } = services;
     let Some(imap_host) = config.imap_host.as_deref() else {
         return Err(AppError::InternalError("IMAP not configured".to_string()));
     };
@@ -227,9 +230,28 @@ async fn save_draft_locked(
         }
     };
 
+    // Put the new copy in the local cache now (and drop the expunged one), so the
+    // Drafts list shows and opens it at once instead of keeping the old UID
+    // until the next sync: clicking that row found nothing.
+    let new_headers = match new_uid {
+        Some(uid) => imap_client
+            .fetch_headers(&imap_creds, &drafts_folder, &format!("{uid}:{uid}"))
+            .await
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+
     let _ = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
         let drafts_folder = drafts_folder.clone();
+        let search_engine = search_engine.clone();
+        let user_hash = session.user_hash.clone();
         move |conn| {
+            if let Some(old_uid) = existing_uid {
+                let _ = db::messages::delete_message(conn, &drafts_folder, old_uid);
+            }
+            let cached_new = !new_headers.is_empty()
+                && crate::routes::messages::upsert_and_index_headers(conn, &drafts_folder, &new_headers, &search_engine, &user_hash).is_ok();
+
             // Store the mapping so the next save can expunge the right UID.
             // reply_message_id is passed only on first save (COALESCE in the upsert preserves it).
             let reply_mid = req.in_reply_to.as_deref();
@@ -241,7 +263,7 @@ async fn save_draft_locked(
             // If this is a new draft (no prior IMAP copy) and the append succeeded,
             // add 1 because the new message isn't in the local cache yet.
             let thread_count = db::messages::count_threads(conn, &drafts_folder).unwrap_or(0);
-            let adjusted = if existing_uid.is_none() && new_uid.is_some() {
+            let adjusted = if existing_uid.is_none() && new_uid.is_some() && !cached_new {
                 thread_count + 1
             } else {
                 thread_count
@@ -257,7 +279,7 @@ async fn save_draft_locked(
 
     event_bus.publish(&session.user_hash, MailEvent::FolderUpdated { folder: Some(drafts_folder) }).await;
 
-    Ok(Json(SaveDraftResponse { status: "saved".to_string() }).into_response())
+    Ok(Json(SaveDraftResponse { status: "saved".to_string(), uid: new_uid }).into_response())
 }
 
 /// `DELETE /api/drafts/{uuid}` — Discard a draft: expunge from IMAP and delete staging.

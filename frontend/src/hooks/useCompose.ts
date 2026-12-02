@@ -72,6 +72,8 @@ type SaveDraftParams = {
 
 type SaveDraftResponse = {
   status: string;
+  /** UID of the saved copy in the Drafts folder. */
+  uid?: number;
 };
 
 /** One staged attachment for a draft, as returned by the backend. */

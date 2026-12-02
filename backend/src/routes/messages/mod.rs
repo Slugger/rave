@@ -368,7 +368,7 @@ pub async fn list_messages(
 // ---------------------------------------------------------------------------
 
 /// Upsert fetched headers into the database and index them for search.
-fn upsert_and_index_headers(
+pub(crate) fn upsert_and_index_headers(
     conn: &rusqlite::Connection,
     folder: &str,
     headers: &[crate::imap::types::ImapMessageHeader],
