@@ -170,35 +170,25 @@ export function ThreePanelLayout({
     return () => clearTimeout(t);
   }, [mobilePanelView, motionTokens.duration.normal]);
 
-  // Mobile branch: three full-width panels sliding via CSS translateX
+  // Mobile branch: list and reading pane slide sideways; the folder tree is a
+  // drawer over the list, only as wide as it needs, closed by tapping outside.
   if (isMobile) {
-    const PANEL_ORDER = ["sidebar", "list", "reading"] as const;
-
-    function panelStyle(panel: "sidebar" | "list" | "reading"): React.CSSProperties {
-      const active = PANEL_ORDER.indexOf(mobilePanelView);
-      const target = PANEL_ORDER.indexOf(panel);
-      const offset = (target - active) * 100;
-      return {
-        position: "absolute",
-        inset: 0,
-        transform: `translateX(${offset}%)`,
-        transition: `transform ${motionTokens.duration.normal * 1000}ms cubic-bezier(0.2, 0, 0, 1)`,
-        willChange: "transform",
-      };
-    }
+    const view = mobilePanelView;
+    const slide = `transform ${motionTokens.duration.normal * 1000}ms cubic-bezier(0.2, 0, 0, 1)`;
+    const pane = (offset: number): React.CSSProperties => ({
+      position: "absolute",
+      inset: 0,
+      transform: `translateX(${offset}%)`,
+      transition: slide,
+      willChange: "transform",
+    });
+    const drawerOpen = view === "sidebar";
 
     return (
       <div ref={containerRef} className="relative h-full min-h-0 w-full overflow-hidden">
         <div
-          style={panelStyle("sidebar")}
-          {...(mobilePanelView !== "sidebar" ? { inert: true } : {})}
-        >
-          {sidebar}
-        </div>
-
-        <div
-          style={panelStyle("list")}
-          {...(mobilePanelView !== "list" ? { inert: true } : {})}
+          style={pane(view === "reading" ? -100 : 0)}
+          {...(view !== "list" ? { inert: true } : {})}
           className="flex flex-col"
         >
           <MobileHeader panel="list" />
@@ -206,12 +196,42 @@ export function ThreePanelLayout({
         </div>
 
         <div
-          style={panelStyle("reading")}
-          {...(mobilePanelView !== "reading" ? { inert: true } : {})}
+          style={pane(view === "reading" ? 0 : 100)}
+          {...(view !== "reading" ? { inert: true } : {})}
           className="flex flex-col"
         >
           <MobileHeader panel="reading" />
           <div className="flex-1 min-h-0 overflow-y-auto">{readingPane}</div>
+        </div>
+
+        {/* Tap outside the drawer to close it */}
+        <div
+          aria-hidden
+          onClick={() => useUiStore.getState().setMobilePanelView("list")}
+          className="absolute inset-0 z-20 bg-black/50 transition-opacity"
+          style={{
+            opacity: drawerOpen ? 1 : 0,
+            pointerEvents: drawerOpen ? "auto" : "none",
+            transitionDuration: `${motionTokens.duration.normal * 1000}ms`,
+          }}
+        />
+
+        {/* Folder drawer */}
+        <div
+          style={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            left: 0,
+            width: "min(80vw, 300px)",
+            transform: `translateX(${drawerOpen ? 0 : -100}%)`,
+            transition: slide,
+            willChange: "transform",
+          }}
+          {...(!drawerOpen ? { inert: true } : {})}
+          className="z-30 overflow-y-auto bg-sidebar shadow-xl"
+        >
+          {sidebar}
         </div>
       </div>
     );
