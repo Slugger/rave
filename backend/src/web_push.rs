@@ -102,9 +102,33 @@ struct Payload {
     tag: String,
     /// The view to open on click, e.g. `#/mail/INBOX/123`.
     hash: String,
+    /// Large and status-bar icons, when not the mail ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    badge: Option<String>,
+    /// "reminder" for calendar reminders: the service worker words the body
+    /// from `start` in the device's time zone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    location: Option<String>,
 }
 
 impl WebPush {
+    /// Users with at least one push subscription (their data directories).
+    pub fn subscribed_users(&self) -> Vec<String> {
+        std::fs::read_dir(&self.data_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().join("push.json").exists())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect()
+    }
+
     pub fn public_key(&self) -> &str {
         &self.public_key_b64
     }
@@ -205,10 +229,45 @@ impl WebPush {
         }
 
         let payload = build_payload(&folder, count, sender.as_deref(), subject.as_deref(), uid);
-        let body = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
+        self.deliver(user_hash, &subs, &payload).await
+    }
 
+    /// Push a calendar reminder to all of a user's subscriptions (when
+    /// notifications are on).
+    pub async fn push_reminder(&self, user_hash: &str, r: &crate::calendar::google::DueReminder) -> Result<(), String> {
+        let subs = {
+            let _guard = self.store_lock.lock().await;
+            self.load(user_hash)
+        };
+        if subs.is_empty() {
+            return Ok(());
+        }
+        let enabled = db::pool::with_user_db(&self.db_pool_manager, user_hash, |conn| {
+            db::notification_preferences::get_preferences(conn).map(|p| p.enabled)
+        })
+        .await
+        .unwrap_or(true);
+        if !enabled {
+            return Ok(());
+        }
+        let payload = Payload {
+            title: r.title.clone(),
+            body: if r.minutes_before == 0 { "Now".to_string() } else { format!("In {} min", r.minutes_before) },
+            tag: format!("rav-cal-{}-{}", r.id, r.minutes_before),
+            hash: "#/calendar".to_string(),
+            icon: Some("/icon-calendar-192.png".to_string()),
+            badge: Some("/icon-badge-calendar.png".to_string()),
+            kind: Some("reminder".to_string()),
+            start: Some(r.start.clone()),
+            location: Some(r.location.clone()).filter(|l| !l.is_empty()),
+        };
+        self.deliver(user_hash, &subs, &payload).await
+    }
+
+    async fn deliver(&self, user_hash: &str, subs: &[Subscription], payload: &Payload) -> Result<(), String> {
+        let body = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
         let mut gone = Vec::new();
-        for sub in &subs {
+        for sub in subs {
             match self.send(sub, &body).await {
                 Ok(()) => {}
                 Err(SendError::Gone) => gone.push(sub.endpoint.clone()),
@@ -305,7 +364,7 @@ fn build_payload(folder: &str, count: u32, sender: Option<&str>, subject: Option
         };
         (title, folder_label, hash)
     };
-    Payload { title, body, tag: format!("rav-{folder}"), hash }
+    Payload { title, body, tag: format!("rav-{folder}"), hash, icon: None, badge: None, kind: None, start: None, location: None }
 }
 
 /// `encodeURIComponent` for a folder name in the URL hash.

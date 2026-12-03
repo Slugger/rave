@@ -14,19 +14,35 @@ self.addEventListener("push", (event) => {
   }
   event.waitUntil(
     (async () => {
-      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      if (windows.some((c) => c.focused && c.visibilityState === "visible")) return;
+      const reminder = data.kind === "reminder";
+      // Mail: the open Rav window shows its own toast. Calendar reminders are
+      // always shown, also while Rav is open.
+      if (!reminder) {
+        const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+        if (windows.some((c) => c.focused && c.visibilityState === "visible")) return;
+      }
       await self.registration.showNotification(data.title || "New email", {
-        body: data.body || "",
+        body: reminder ? reminderBody(data) : data.body || "",
         tag: data.tag || "rav",
         renotify: true,
-        icon: "/icon-192.png",
-        badge: "/icon-badge.png",
+        requireInteraction: reminder,
+        icon: data.icon || "/icon-192.png",
+        badge: data.badge || "/icon-badge.png",
         data: { hash: data.hash || "" },
       });
     })(),
   );
 });
+
+// "In 10 min · 09:30 · Room 3", in the device's own time zone and language.
+function reminderBody(data) {
+  const start = data.start ? new Date(data.start) : null;
+  if (!start || isNaN(start.getTime())) return data.body || "";
+  const mins = Math.round((start.getTime() - Date.now()) / 60000);
+  const when = mins <= 0 ? "Now" : mins < 60 ? `In ${mins} min` : `In ${Math.round(mins / 6) / 10} h`;
+  const time = start.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return [when, time, data.location].filter(Boolean).join(" · ");
+}
 
 // A notification click opens the message: in an open Rav window if there is one,
 // otherwise in a new one.

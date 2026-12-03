@@ -123,6 +123,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!(error = %e, "Web Push disabled");
     }
 
+    // Calendar reminders as push notifications.
+    calendar::reminders::spawn(Arc::clone(&db_pool_manager));
+
     // Create the real-time event bus and IDLE manager.
     let event_bus = Arc::new(realtime::events::EventBus::new());
     let idle_manager = Arc::new(realtime::idle::IdleManager::new());

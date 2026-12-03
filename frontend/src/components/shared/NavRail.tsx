@@ -109,10 +109,20 @@ export function NavRail() {
     <Tooltip.Provider delayDuration={400}>
       <div className="relative hidden md:flex h-full w-14 flex-col items-center border-r border-border bg-sidebar py-3">
         {/* Logo */}
-        <div className="mb-4 flex size-10 items-center justify-center">
+        {/* The logo goes to the inbox, as in most mail apps. */}
+        <button
+          type="button"
+          aria-label="Inbox"
+          title="Inbox"
+          onClick={() => {
+            setViewMode("mail");
+            useUiStore.getState().setActiveFolder("INBOX");
+          }}
+          className="mb-4 flex size-10 items-center justify-center rounded-lg transition-opacity hover:opacity-80"
+        >
           {/* eslint-disable-next-line @next/next/no-img-element -- static export, plain SVG */}
-          <img src="/icon.svg" alt="Rav" className="size-8" />
-        </div>
+          <img src="/icon.svg" alt="" className="size-8" />
+        </button>
 
         {/* Top actions */}
         <div className="flex flex-col items-center gap-1">

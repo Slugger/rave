@@ -162,6 +162,29 @@ struct CalendarListEntry {
     primary: Option<bool>,
     selected: Option<bool>,
     deleted: Option<bool>,
+    default_reminders: Option<Vec<Reminder>>,
+}
+
+#[derive(Deserialize)]
+struct Reminder {
+    method: Option<String>,
+    minutes: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Reminders {
+    use_default: Option<bool>,
+    overrides: Option<Vec<Reminder>>,
+}
+
+/// Minutes before start of the reminders shown on screen ("popup"; e-mail
+/// reminders are Google's to send).
+fn popup_minutes(list: &[Reminder]) -> Vec<i64> {
+    list.iter()
+        .filter(|r| r.method.as_deref().is_none_or(|m| m == "popup"))
+        .filter_map(|r| r.minutes)
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -284,6 +307,7 @@ struct Event {
     attendees: Option<Vec<Person>>,
     conference_data: Option<ConferenceData>,
     attachments: Option<Vec<EventAttachment>>,
+    reminders: Option<Reminders>,
 }
 
 #[derive(Deserialize)]
@@ -551,9 +575,9 @@ impl GoogleCalendar {
             for c in entries.iter().filter(|c| c.deleted != Some(true)) {
                 let summary = c.summary_override.clone().or(c.summary.clone()).unwrap_or_else(|| c.id.clone());
                 conn.execute(
-                    "INSERT INTO google_calendars (account_id, calendar_id, summary, color, access_role, is_primary, selected)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                     ON CONFLICT(account_id, calendar_id) DO UPDATE SET summary = ?3, color = ?4, access_role = ?5, is_primary = ?6",
+                    "INSERT INTO google_calendars (account_id, calendar_id, summary, color, access_role, is_primary, selected, default_reminders)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                     ON CONFLICT(account_id, calendar_id) DO UPDATE SET summary = ?3, color = ?4, access_role = ?5, is_primary = ?6, default_reminders = ?8",
                     params![
                         account_id,
                         c.id,
@@ -561,7 +585,8 @@ impl GoogleCalendar {
                         c.background_color,
                         c.access_role.clone().unwrap_or_else(|| "reader".into()),
                         c.primary.unwrap_or(false) as i64,
-                        (c.primary.unwrap_or(false) || c.selected.unwrap_or(false)) as i64
+                        (c.primary.unwrap_or(false) || c.selected.unwrap_or(false)) as i64,
+                        serde_json::to_string(&popup_minutes(c.default_reminders.as_deref().unwrap_or(&[]))).ok()
                     ],
                 )
                 .map_err(|e| e.to_string())?;
@@ -999,6 +1024,88 @@ impl GoogleCalendar {
     }
 }
 
+/// A reminder that is due: the event and how long before its start it fires.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DueReminder {
+    pub id: String,
+    pub title: String,
+    /// Start, UTC RFC 3339.
+    pub start: String,
+    pub location: String,
+    pub meeting_url: Option<String>,
+    pub minutes_before: i64,
+}
+
+/// Reminders of shown Google events that fire in `(from, to]` (unix seconds).
+/// All-day events are left out (their reminders depend on the reader's zone),
+/// and so are meetings you declined. A meeting seen through two accounts
+/// reminds once.
+pub fn due_reminders(conn: &Connection, from: i64, to: i64) -> Result<Vec<DueReminder>, String> {
+    let ts = |t: i64| chrono::DateTime::from_timestamp(t, 0).unwrap_or_default().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    // Reminders reach at most four weeks ahead (Google's limit).
+    let (lo, hi) = (ts(from), ts(to + 28 * 24 * 3600));
+    let mut st = conn
+        .prepare(
+            "SELECT e.account_id, e.event_id, e.ical_uid, e.summary, e.start_time, e.location, e.meeting_url,
+                    e.reminders, c.default_reminders, e.guests
+             FROM google_events e
+             JOIN google_calendars c ON c.account_id = e.account_id AND c.calendar_id = e.calendar_id
+             WHERE c.selected = 1 AND e.all_day = 0 AND e.status != 'cancelled'
+               AND e.start_time > ?1 AND e.start_time <= ?2
+             ORDER BY c.is_primary DESC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = st
+        .query_map(params![lo, hi], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, Option<String>>(6)?,
+                r.get::<_, Option<String>>(7)?,
+                r.get::<_, Option<String>>(8)?,
+                r.get::<_, Option<String>>(9)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for row in rows {
+        let (account_id, event_id, ical, title, start, location, meeting_url, own, default, guests) = row.map_err(|e| e.to_string())?;
+        if let Some(uid) = &ical
+            && !seen.insert(format!("{uid}|{start}"))
+        {
+            continue;
+        }
+        let declined = guests
+            .as_deref()
+            .and_then(|g| serde_json::from_str::<Vec<Person>>(g).ok())
+            .is_some_and(|g| g.iter().any(|p| p.is_self == Some(true) && p.response_status.as_deref() == Some("declined")));
+        if declined {
+            continue;
+        }
+        let Ok(start_at) = chrono::DateTime::parse_from_rfc3339(&start) else { continue };
+        let minutes: Vec<i64> = own.or(default).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+        for m in minutes {
+            let fire = start_at.timestamp() - m * 60;
+            if fire > from && fire <= to {
+                out.push(DueReminder {
+                    id: format!("google:{account_id}:{event_id}"),
+                    title: if title.is_empty() { "(No title)".to_string() } else { title.clone() },
+                    start: start.clone(),
+                    location: location.clone(),
+                    meeting_url: meeting_url.clone(),
+                    minutes_before: m,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Split a Rav id of a Google event (`google:<account>:<event>`).
 pub fn parse_id(id: &str) -> Option<(i64, String)> {
     let (account, event) = id.strip_prefix("google:")?.split_once(':')?;
@@ -1016,8 +1123,8 @@ fn store_event(conn: &Connection, account_id: i64, cal: &str, e: &Event) -> Resu
     conn.execute(
         "INSERT OR REPLACE INTO google_events
          (account_id, calendar_id, event_id, ical_uid, summary, description, location, start_time, end_time,
-          all_day, status, organizer, attendees, html_link, meeting_url, conference, guests, attachments)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+          all_day, status, organizer, attendees, html_link, meeting_url, conference, guests, attachments, reminders)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
         params![
             account_id,
             cal,
@@ -1037,6 +1144,11 @@ fn store_event(conn: &Connection, account_id: i64, cal: &str, e: &Event) -> Resu
             e.conference_data.as_ref().and_then(|c| serde_json::to_string(&c.simplify()).ok()),
             e.attendees.as_ref().and_then(|a| serde_json::to_string(a).ok()),
             e.attachments.as_ref().and_then(|a| serde_json::to_string(a).ok()),
+            // NULL: the calendar's default reminders apply.
+            match &e.reminders {
+                Some(r) if r.use_default != Some(true) => serde_json::to_string(&popup_minutes(r.overrides.as_deref().unwrap_or(&[]))).ok(),
+                _ => None,
+            },
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -1173,6 +1285,33 @@ pub fn events_in_range(conn: &Connection, start: &str, end: &str) -> Result<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reminders_fire_once_in_their_window() {
+        let conn = crate::db::pool::open_test_db();
+        conn.execute_batch(
+            "INSERT INTO google_accounts (id, email, refresh_token_enc) VALUES (1, 'a@x.se', x'00');
+             INSERT INTO google_calendars (account_id, calendar_id, summary, selected, default_reminders)
+               VALUES (1, 'a@x.se', 'A', 1, '[10]');
+             INSERT INTO google_events (account_id, calendar_id, event_id, ical_uid, summary, start_time, end_time, all_day, reminders)
+               VALUES (1, 'a@x.se', 'e1', 'u1', 'Standup', '2026-12-03T09:00:00Z', '2026-12-03T09:15:00Z', 0, NULL),
+                      (1, 'a@x.se', 'e2', 'u2', 'Lunch', '2026-12-03T11:00:00Z', '2026-12-03T12:00:00Z', 0, '[30,5]'),
+                      (1, 'a@x.se', 'e3', 'u3', 'Holiday', '2026-12-03', '2026-12-04', 1, NULL);",
+        )
+        .unwrap();
+        let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp();
+        // 08:50 is Standup's default reminder (10 min).
+        let due = due_reminders(&conn, at("2026-12-03T08:49:00Z"), at("2026-12-03T08:50:00Z")).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!((due[0].title.as_str(), due[0].minutes_before), ("Standup", 10));
+        // Lunch's own reminders (30 and 5 min) replace the default.
+        let due = due_reminders(&conn, at("2026-12-03T10:00:00Z"), at("2026-12-03T11:00:00Z")).unwrap();
+        let mut mins: Vec<i64> = due.iter().map(|d| d.minutes_before).collect();
+        mins.sort();
+        assert_eq!(mins, vec![5, 30]);
+        // Nothing twice: the next window after 08:50 is empty for Standup.
+        assert!(due_reminders(&conn, at("2026-12-03T08:50:00Z"), at("2026-12-03T08:51:00Z")).unwrap().is_empty());
+    }
 
     #[test]
     fn form_times_become_google_times() {
