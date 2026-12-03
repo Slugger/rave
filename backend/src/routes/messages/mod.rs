@@ -23,7 +23,7 @@ use crate::search::engine::{IndexableMessage, SearchEngine, UserIndex};
 // Helper: build IMAP credentials from session + config
 // ---------------------------------------------------------------------------
 
-fn build_creds(session: &SessionState, config: &AppConfig) -> Result<ImapCredentials, AppError> {
+pub(crate) fn build_creds(session: &SessionState, config: &AppConfig) -> Result<ImapCredentials, AppError> {
     let imap_host = config
         .imap_host
         .as_deref()

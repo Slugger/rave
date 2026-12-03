@@ -8,7 +8,7 @@ use crate::auth::session::SessionState;
 use crate::db;
 use crate::error::AppError;
 use crate::folder_cipher::FolderId;
-use crate::search::engine::{SearchEngine, SearchQuery};
+use crate::search::engine::{SearchEngine, SearchQuery, UserIndex};
 
 // ---------------------------------------------------------------------------
 // Search query parser
@@ -357,6 +357,8 @@ pub async fn search_messages(
     Extension(session): Extension<SessionState>,
     Extension(search_engine): Extension<Arc<SearchEngine>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    Extension(imap_client): Extension<Arc<dyn crate::imap::client::ImapClient>>,
+    Extension(config): Extension<Arc<crate::config::AppConfig>>,
     Json(params): Json<SearchParams>,
 ) -> Result<Response, AppError> {
     let cipher = crate::folder_cipher::FolderCipher::new(&session.folder_key);
@@ -394,6 +396,16 @@ pub async fn search_messages(
     let is_read = params.is_read.or(parsed.is_read);
     let is_flagged = params.is_flagged.or(parsed.is_flagged);
 
+    let words: Vec<String> = parsed
+        .text
+        .split_whitespace()
+        .map(|w| w.trim_matches('"').to_string())
+        .filter(|w| w.chars().count() >= 2)
+        .collect();
+    let server_folder = folder.clone();
+    let subject_only = parsed.subject_only.is_some();
+    let server_from = from.clone();
+    let server_to = to.clone();
     let text_clone = parsed.text.clone();
     let folder_clone = folder.clone();
     let from_clone = from.clone();
@@ -495,6 +507,81 @@ pub async fn search_messages(
                 flags: msg.flags,
                 has_attachments: msg.has_attachments,
                 snippet: if snippet.is_empty() { msg.snippet } else { snippet },
+            });
+        }
+    }
+
+    // Third: the IMAP server's own full-text search (Dovecot FTS), so mail whose
+    // body Rav has not fetched and indexed yet is found too. Header filters
+    // (from/to/dates/flags) are applied to the cached rows afterwards.
+    if !words.is_empty() && results.len() < limit && !subject_only {
+        let folders: Vec<String> = match server_folder {
+            Some(f) => vec![f],
+            None => db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
+                db::folders::get_all_folders(conn)
+            })
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|f| !f.flags.contains("\\Noselect") && !UserIndex::is_excluded_folder(&f.name))
+            .map(|f| f.name)
+            .collect(),
+        };
+        let hits = match crate::routes::messages::build_creds(&session, &config) {
+            Ok(creds) => tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                imap_client.search_text(&creds, &folders, &words, 100),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        let hits: Vec<(String, u32)> = hits.into_iter().filter(|k| !seen.contains(k)).collect();
+        let found = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+            Ok(hits
+                .iter()
+                .filter_map(|(f, u)| db::messages::get_single_message(conn, f, *u).ok().flatten())
+                .collect::<Vec<_>>())
+        })
+        .await
+        .unwrap_or_default();
+        for msg in found {
+            let date_ok = date_from.is_none_or(|d| msg.date_epoch >= d) && date_to.is_none_or(|d| msg.date_epoch <= d);
+            let read = msg.flags.contains("\\Seen");
+            let flagged = msg.flags.contains("\\Flagged");
+            let from_ok = server_from.as_deref().is_none_or(|f| {
+                let f = f.to_lowercase();
+                msg.from_address.to_lowercase().contains(&f) || msg.from_name.to_lowercase().contains(&f)
+            });
+            let to_ok = server_to.as_deref().is_none_or(|t| msg.to_addresses.to_lowercase().contains(&t.to_lowercase()));
+            if !date_ok
+                || !from_ok
+                || !to_ok
+                || has_attachment.is_some_and(|h| h != msg.has_attachments)
+                || is_read.is_some_and(|r| r != read)
+                || is_flagged.is_some_and(|fl| fl != flagged)
+            {
+                continue;
+            }
+            if !seen.insert((msg.folder.clone(), msg.uid)) {
+                continue;
+            }
+            results.push(SearchResultItem {
+                uid: msg.uid,
+                folder_id: cipher.encrypt(&msg.folder),
+                folder_name: msg.folder.clone(),
+                score: 0.5,
+                subject: msg.subject,
+                from_address: msg.from_address,
+                from_name: msg.from_name,
+                to_addresses: msg.to_addresses,
+                date: msg.date,
+                date_epoch: msg.date_epoch,
+                flags: msg.flags,
+                has_attachments: msg.has_attachments,
+                snippet: msg.snippet,
             });
         }
     }

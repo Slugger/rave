@@ -130,6 +130,20 @@ pub trait ImapClient: Send + Sync {
         Ok(None)
     }
 
+    /// Messages matching all `words` (IMAP `SEARCH TEXT`, which Dovecot answers
+    /// from its own full-text index), newest `per_folder` UIDs per folder,
+    /// searched folder by folder over one connection. Folders that cannot be
+    /// opened are skipped.
+    async fn search_text(
+        &self,
+        _creds: &ImapCredentials,
+        _folders: &[String],
+        _words: &[String],
+        _per_folder: usize,
+    ) -> Result<Vec<(String, u32)>, ImapError> {
+        Ok(Vec::new())
+    }
+
     /// UIDs of every message with this Message-ID in `folder`, oldest first
     /// (drafts are found by the Message-ID Rav gives them).
     async fn find_uids_by_message_id(
@@ -864,6 +878,41 @@ impl ImapClient for RealImapClient {
             .map_err(map_imap_error)?;
         self.cache.release(creds, session);
         Ok(uids.into_iter().max())
+    }
+
+    async fn search_text(
+        &self,
+        creds: &ImapCredentials,
+        folders: &[String],
+        words: &[String],
+        per_folder: usize,
+    ) -> Result<Vec<(String, u32)>, ImapError> {
+        let criteria: Vec<String> = words
+            .iter()
+            .filter(|w| !w.is_empty())
+            .map(|w| format!("TEXT \"{}\"", w.replace('\\', "\\\\").replace('"', "\\\"")))
+            .collect();
+        if criteria.is_empty() || folders.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = format!("CHARSET UTF-8 {}", criteria.join(" "));
+        let mut session = self.cache.acquire(creds, &self.transport.imap_connect_host, &self.transport.imap_connector).await?;
+        let mut hits = Vec::new();
+        for folder in folders {
+            if session.examine(folder).await.is_err() {
+                continue;
+            }
+            match session.uid_search(&query).await {
+                Ok(uids) => {
+                    let mut uids: Vec<u32> = uids.into_iter().collect();
+                    uids.sort_unstable_by(|a, b| b.cmp(a));
+                    hits.extend(uids.into_iter().take(per_folder).map(|u| (folder.clone(), u)));
+                }
+                Err(e) => tracing::debug!(folder = %folder, error = %e, "Server search failed in folder"),
+            }
+        }
+        self.cache.release(creds, session);
+        Ok(hits)
     }
 
     async fn find_uids_by_message_id(

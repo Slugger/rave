@@ -196,6 +196,18 @@ async fn index_message_bodies(
         .map_or(0, |d| d.as_secs() as i64)
         - RECENT_PREVIEW_SECS;
     let mut recent_previews = false;
+    // Bodies are added to the search index in one commit per batch: a commit
+    // per message took seconds on a large index (about 8 messages per cycle).
+    let mut pending: Vec<IndexableMessage> = Vec::new();
+    let flush = |ix: &UserIndex, pending: &mut Vec<IndexableMessage>| {
+        if pending.is_empty() {
+            return;
+        }
+        if let Err(e) = ix.index_messages_batch(pending) {
+            tracing::warn!(error = %e, "Deep index: batch commit failed");
+        }
+        pending.clear();
+    };
 
     while started.elapsed() < DEEP_INDEX_BUDGET {
         let unindexed = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
@@ -223,9 +235,10 @@ async fn index_message_bodies(
             // the next cycle fetches it now; indexing resumes after that.
             if crate::realtime::worker::wake_pending(user_hash) {
                 tracing::debug!("Deep index: yielding to new mail");
+                flush(user_index, &mut pending);
                 return Ok(recent_previews);
             }
-            match index_one_body(user_hash, creds, imap_client, user_index, db_pool_manager, folder, *uid).await? {
+            match index_one_body(user_hash, creds, imap_client, db_pool_manager, folder, *uid, &mut pending).await? {
                 Some(date_epoch) => {
                     indexed += 1;
                     if date_epoch >= recent_since {
@@ -235,6 +248,7 @@ async fn index_message_bodies(
                 None => failed += 1,
             }
         }
+        flush(user_index, &mut pending);
     }
 
     if indexed > 0 || failed > 0 {
@@ -282,10 +296,10 @@ async fn index_one_body(
     user_hash: &str,
     creds: &ImapCredentials,
     imap_client: &dyn ImapClient,
-    user_index: &UserIndex,
     db_pool_manager: &db::pool::DbPoolManager,
     folder: &String,
     uid: u32,
+    pending: &mut Vec<IndexableMessage>,
 ) -> Result<Option<i64>, String> {
     let uid = &uid;
     let date_epoch = {
@@ -356,7 +370,7 @@ async fn index_one_body(
                 date_epoch: msg.date_epoch,
                 has_attachments: msg.has_attachments,
             };
-            let _ = user_index.index_message(&indexable);
+            pending.push(indexable);
         }
         date_epoch
     };
