@@ -284,9 +284,8 @@ async fn run_idle_session(
                         // there being exactly one place that writes the
                         // cache instead of a second, IDLE-local copy of the
                         // same logic.
-                        sync_worker_manager
-                            .ensure_worker(user_hash.to_string(), creds.clone())
-                            .notify_one();
+                        let bell = sync_worker_manager.ensure_worker(user_hash.to_string(), creds.clone());
+                        crate::realtime::worker::ring_urgent(user_hash, &bell);
                     }
                     IdleResponse::Timeout => {
                         tracing::debug!(

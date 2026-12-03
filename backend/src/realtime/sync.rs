@@ -313,6 +313,11 @@ async fn index_one_body(
             Ok(b) => b,
             Err(e) => {
                 tracing::debug!(folder = %folder, uid = uid, error = %e, "Deep index: failed to fetch body");
+                let (f, u) = (folder.clone(), *uid);
+                let _ = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+                    db::messages::mark_index_failure(conn, &f, u)
+                })
+                .await;
                 return Ok(None);
             }
         };

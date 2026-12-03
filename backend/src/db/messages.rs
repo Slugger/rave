@@ -471,6 +471,16 @@ pub fn backfill_snippets(conn: &Connection, after_rowid: i64, limit: u32) -> Res
     Ok((last, updated))
 }
 
+/// The deep indexer could not fetch this body; after three failures it is skipped.
+pub fn mark_index_failure(conn: &Connection, folder: &str, uid: u32) -> Result<(), String> {
+    conn.execute(
+        "UPDATE messages SET index_failures = index_failures + 1 WHERE folder = ?1 AND uid = ?2",
+        params![folder, uid],
+    )
+    .map(|_| ())
+    .map_err(|e| format!("Failed to mark index failure: {e}"))
+}
+
 /// Return the cached body if `body_cached = 1`, otherwise `None`.
 pub fn get_cached_body(
     conn: &Connection,
@@ -596,7 +606,7 @@ pub fn delete_message(conn: &Connection, folder: &str, uid: u32) -> Result<(), S
 pub fn get_unindexed_messages(conn: &Connection, limit: u32, offset: u32) -> Result<Vec<(String, u32)>, String> {
     let sql = format!(
         "SELECT folder, uid FROM messages
-         WHERE body_cached = 0 AND {}
+         WHERE body_cached = 0 AND index_failures < 3 AND {}
          ORDER BY date_epoch DESC
          LIMIT ?1 OFFSET ?2",
         crate::folder_kind::sql_not_excluded(conn, "folder")

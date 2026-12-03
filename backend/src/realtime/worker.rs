@@ -141,17 +141,29 @@ struct WorkerDeps {
 /// indexer) can notice that new mail is waiting and hand over early.
 static BELLS: std::sync::LazyLock<DashMap<String, Arc<Notify>>> = std::sync::LazyLock::new(DashMap::new);
 
-/// True if this user's worker has been rung since the cycle began. The wake-up
-/// is consumed and rung again, so the worker runs the next cycle at once.
+/// Users with news from the server (IDLE/NOTIFY) since their cycle began.
+/// Only these make the deep indexer hand over: the keepalive rings of every
+/// open tab and the background watch (each 30 s) did too, so on a busy
+/// account it yielded and restarted its folder sweep all the time.
+static URGENT: std::sync::LazyLock<DashMap<String, ()>> = std::sync::LazyLock::new(DashMap::new);
+
+/// The server reported changes for this user: ring the worker and let a
+/// running deep index cycle hand over.
+pub(crate) fn ring_urgent(user_hash: &str, bell: &Notify) {
+    URGENT.insert(user_hash.to_string(), ());
+    bell.notify_one();
+}
+
+/// True if the server reported news since the cycle began (consumed). The
+/// worker's bell is still rung, so it runs the next cycle at once.
 pub(crate) fn wake_pending(user_hash: &str) -> bool {
-    use futures::FutureExt;
-    let Some(bell) = BELLS.get(user_hash).map(|b| b.clone()) else { return false };
-    if bell.notified().now_or_never().is_some() {
-        bell.notify_one();
-        true
-    } else {
-        false
+    if URGENT.remove(user_hash).is_none() {
+        return false;
     }
+    if let Some(bell) = BELLS.get(user_hash).map(|b| b.clone()) {
+        bell.notify_one();
+    }
+    true
 }
 
 async fn worker_loop(user_hash: String, shared_creds: Arc<RwLock<ImapCredentials>>, deps: WorkerDeps, bell: Arc<Notify>) {

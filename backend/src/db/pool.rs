@@ -197,6 +197,8 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (36, include_str!("../../migrations/V036__google_reminders.sql")),
     (37, include_str!("../../migrations/V037__date_format.sql")),
     (38, include_str!("../../migrations/V038__html_only_text.sql")),
+    (39, include_str!("../../migrations/V039__recent_searches.sql")),
+    (40, include_str!("../../migrations/V040__index_failures.sql")),
 ];
 
 #[cfg(test)]
@@ -234,6 +236,18 @@ pub fn open_test_db() -> Connection {
 
 #[cfg(test)]
 mod tests {
+    /// Tests build their databases from MIGRATIONS, production from refinery's
+    /// embedded directory: a migration missing from the list breaks only tests,
+    /// or worse, lets them pass against an old schema.
+    #[test]
+    fn migration_list_covers_every_file() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+        let files = std::fs::read_dir(dir).unwrap().filter(|e| {
+            e.as_ref().is_ok_and(|e| e.file_name().to_string_lossy().ends_with(".sql"))
+        }).count();
+        assert_eq!(files, super::MIGRATIONS.len(), "add the new migration to MIGRATIONS in db/pool.rs");
+    }
+
     use super::*;
 
     #[test]
