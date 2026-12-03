@@ -28,7 +28,8 @@ cp rave-badge.service ~/.config/systemd/user/
 systemctl --user enable --now rave-badge
 ```
 
-Options: `--security tls|starttls|none` (default `tls`, port 993), `--port`,
+Options: `--security tls|starttls|none` (default `tls`, port 993), `--port`, `--cafile`
+(PEM of your own CA, for a server with a private certificate),
 `--interval` (seconds between full counts, default 60), `--app-name` (the
 installed app's name, default `Rave Mail`). Instead of the keyring, the password
 can come from `RAVE_BADGE_PASSWORD`.

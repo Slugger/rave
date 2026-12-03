@@ -60,12 +60,13 @@ def password(user):
 
 
 def connect(args, pw):
+    ctx = ssl.create_default_context(cafile=args.cafile)
     if args.security == "tls":
-        imap = imaplib.IMAP4_SSL(args.host, args.port, ssl_context=ssl.create_default_context(), timeout=30)
+        imap = imaplib.IMAP4_SSL(args.host, args.port, ssl_context=ctx, timeout=30)
     else:
         imap = imaplib.IMAP4(args.host, args.port, timeout=30)
         if args.security == "starttls":
-            imap.starttls(ssl_context=ssl.create_default_context())
+            imap.starttls(ssl_context=ctx)
     imap.login(args.user, pw)
     return imap
 
@@ -172,6 +173,7 @@ def main():
     p.add_argument("--user", required=True, help="IMAP login")
     p.add_argument("--port", type=int, help="IMAP port (993 for tls, 143 otherwise)")
     p.add_argument("--security", choices=["tls", "starttls", "none"], default="tls")
+    p.add_argument("--cafile", help="CA certificate (PEM) to trust, for a server with its own CA")
     p.add_argument("--app-name", default="Rave Mail", help="Name of the installed web app")
     p.add_argument("--interval", type=int, default=60, help="Seconds between full counts")
     p.add_argument("--once", action="store_true", help="Count, send once and exit")
