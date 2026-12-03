@@ -12,6 +12,7 @@ import {
 } from "@/hooks/useIdentities";
 import type { Identity } from "@/types/identity";
 import { cn } from "@/lib/utils";
+import { sanitizeHtml } from "@/lib/sanitize";
 
 const RichTextEditor = dynamic(
   () => import("@/components/mail/RichTextEditor").then((mod) => mod.RichTextEditor),
@@ -102,7 +103,7 @@ function IdentityForm({
             </label>
             <div
               className="rounded-md border border-border bg-background px-3 py-2 prose prose-sm dark:prose-invert max-w-none text-xs"
-              dangerouslySetInnerHTML={{ __html: form.signature_html }}
+              dangerouslySetInnerHTML={{ __html: sanitizeHtml(form.signature_html) }}
             />
           </div>
         )}

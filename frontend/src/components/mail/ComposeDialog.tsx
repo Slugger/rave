@@ -63,6 +63,7 @@ import {
 } from "./ComposeDialog/index";
 import { RecipientInput } from "./ComposeDialog/RecipientInput";
 import dynamic from "next/dynamic";
+import { sanitizeHtml } from "@/lib/sanitize";
 
 const RichTextEditor = dynamic(
   () => import("@/components/mail/RichTextEditor").then((mod) => mod.RichTextEditor),
@@ -146,6 +147,8 @@ export function ComposeDialog() {
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const shouldAnimate = effectiveAnimationMode !== "off";
   const motionTokens = useMemo(() => getMotionTokens(effectiveAnimationMode), [effectiveAnimationMode]);
+  // The quoted original is mail HTML shown in the app's own document: sanitize it.
+  const sanitizedQuote = useMemo(() => (quotedHtml ? sanitizeHtml(quotedHtml) : ""), [quotedHtml]);
   const overlayMotionProps = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
   const contentMotionProps = useMemo(() => createScaleFadeVariants(effectiveAnimationMode), [effectiveAnimationMode]);
   const sendFeedbackMotionProps = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
@@ -1168,7 +1171,7 @@ export function ComposeDialog() {
                     {isHtml && quotedHtml ? (
                       <div
                         className="prose prose-sm max-w-none dark:prose-invert"
-                        dangerouslySetInnerHTML={{ __html: quotedHtml }}
+                        dangerouslySetInnerHTML={{ __html: sanitizedQuote }}
                       />
                     ) : (
                       <pre className="whitespace-pre-wrap font-sans text-xs">{quotedText}</pre>

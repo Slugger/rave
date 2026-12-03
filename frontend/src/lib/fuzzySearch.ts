@@ -1,4 +1,5 @@
 import fuzzysort from "fuzzysort"
+import { escapeHtml } from "@/lib/sanitize"
 
 export interface SearchableItem {
   email: string
@@ -70,7 +71,7 @@ export class FuzzySearcher {
           : null,
         highlightedEmail: emailResult
           ? this.highlightMatch(emailResult)
-          : prepared.original.email,
+          : escapeHtml(prepared.original.email),
       })
     }
 
@@ -79,8 +80,23 @@ export class FuzzySearcher {
     return results.slice(0, limit)
   }
 
+  /**
+   * The target with matched characters in <mark>, everything escaped: names come
+   * from the From header of any synced mail, so they must never become markup.
+   */
   private highlightMatch(result: Fuzzysort.Result): string {
-    return result.highlight("<mark>", "</mark>") ?? ""
+    const target = result.target
+    const marked = new Set(result.indexes)
+    let out = ""
+    let open = false
+    for (let i = 0; i < target.length; i++) {
+      const hit = marked.has(i)
+      if (hit && !open) { out += "<mark>"; open = true }
+      if (!hit && open) { out += "</mark>"; open = false }
+      out += escapeHtml(target[i])
+    }
+    if (open) out += "</mark>"
+    return out
   }
 }
 
