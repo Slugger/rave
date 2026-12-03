@@ -173,6 +173,24 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   index.
 - Adaptive dark-mode emails took the first background in their dark CSS for the whole message (a
   Google Calendar invitation turned light blue); only page or wrapper rules count now.
+- **Security** (from a code review): mail HTML shown in the app itself (the reply quote, the
+  signature preview) is sanitized with DOMPurify, and recipient suggestions are escaped; both let a
+  crafted mail or sender name run script in Rav. The WebSocket requires the account's HttpOnly
+  session cookie. ManageSieve refuses to log in without STARTTLS when `TLS_ENABLED`. Connecting a
+  Google account is bound to the browser that started it. With the image proxy on, the mail view
+  loads no remote image directly.
+- Saving a draft wrote the new copy only after deleting the old one, so a failed save lost the
+  draft while showing "saved".
+- Signing out removes that browser's push subscription; signing out on one device no longer stops
+  the background watch for the others; a stored login the server rejects is dropped instead of
+  retried every minute (fail2ban).
+- Search index writes no longer get lost when two happen at once; bodies that cannot be fetched
+  are skipped after three tries; the indexer only yields to real new mail. Server search keeps
+  partial hits and pauses itself on servers without full-text indexes.
+- Junk and trash folders are recognised by their special-use flags and by name in several
+  languages (`INBOX.Junk`, `Junk E-mail`, `Papperskorg`), in one place.
+- `LINK_PROXY_ENABLED` works (links pointed at a route that did not exist), and Rav works under a
+  `BASE_PATH` (service worker, manifest and icons assumed `/`).
 - A reply or forward started with `<p><br></p>`, which the editor kept as a hard break: two empty
   lines above the signature, and the reply was sent as `<p>text<br></p>`. It starts with one empty
   paragraph now.
