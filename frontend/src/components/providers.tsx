@@ -1,12 +1,14 @@
 "use client";
 
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { LazyMotion, domAnimation } from "framer-motion";
 import { useEffect, useState } from "react";
 import { Toaster } from "sonner";
 import { MotionProvider } from "@/lib/motion/MotionProvider";
 import { clearThemeTransitionArtifacts } from "@/lib/motion/theme-spread";
 import { makeQueryClient } from "@/lib/query-client";
+import { restoreCache, startPersisting } from "@/lib/persistCache";
+import { useAuthStore } from "@/stores/useAuthStore";
 
 const THEME_STORAGE_KEY = "rav-theme";
 
@@ -45,6 +47,40 @@ function ServiceWorkerRegistrar() {
   return null;
 }
 
+/**
+ * Loads the active account's saved query cache before the app renders (at most
+ * RESTORE_WAIT_MS), then keeps saving it. See lib/persistCache.ts.
+ */
+const RESTORE_WAIT_MS = 400;
+
+function CachePersistence({ children }: { children: React.ReactNode }) {
+  const queryClient = useQueryClient();
+  const accountId = useAuthStore((s) => s.activeAccountId);
+  const [restoredFor, setRestoredFor] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!accountId) return;
+    let cancelled = false;
+    const done = () => {
+      if (!cancelled) setRestoredFor(accountId);
+    };
+    const timeout = setTimeout(done, RESTORE_WAIT_MS);
+    void restoreCache(queryClient, accountId).finally(() => {
+      clearTimeout(timeout);
+      done();
+    });
+    const stop = startPersisting(queryClient, accountId);
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+      stop();
+    };
+  }, [accountId, queryClient]);
+
+  if (accountId && restoredFor !== accountId) return null;
+  return <>{children}</>;
+}
+
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(() => makeQueryClient());
   return (
@@ -52,7 +88,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <ThemeInitializer />
       <ServiceWorkerRegistrar />
       <LazyMotion features={domAnimation}>
-        <MotionProvider>{children}</MotionProvider>
+        <MotionProvider>
+          <CachePersistence>{children}</CachePersistence>
+        </MotionProvider>
       </LazyMotion>
       <Toaster
         position="bottom-center"

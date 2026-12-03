@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { apiPost, fetchAccounts } from "@/lib/api";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useQueryClient } from "@tanstack/react-query";
+import { dropCache } from "@/lib/persistCache";
 import type {
   LoginResponse,
   LoginSuccess,
@@ -231,6 +232,7 @@ export default function Home() {
 
       const accountsData = await fetchAccounts();
       setAccounts(accountsData.accounts);
+      await dropCache(response.account.id);
       setActiveAccount(response.account.id);
       queryClient.clear();
       applyViewFromHash();
@@ -274,6 +276,7 @@ export default function Home() {
       const success = response as LoginSuccess;
       const accountsData = await fetchAccounts();
       setAccounts(accountsData.accounts);
+      await dropCache(success.account.id);
       setActiveAccount(success.account.id);
       queryClient.clear();
       applyViewFromHash();

@@ -14,6 +14,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import type { UiState } from "@/stores/useUiStore";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
+import { dropCache } from "@/lib/persistCache";
 
 function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
@@ -72,6 +73,7 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
 
       const accountsData = await fetchAccounts();
       setAccounts(accountsData.accounts);
+      await dropCache(response.account.id);
       setActiveAccount(response.account.id);
       queryClient.clear();
       handleClose();

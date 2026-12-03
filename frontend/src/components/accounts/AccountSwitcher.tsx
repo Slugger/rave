@@ -14,6 +14,7 @@ import { AddAccountModal } from "./AddAccountModal";
 import { createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { pushEndpointHeader, unsubscribeThisBrowser } from "@/lib/pushSignOut";
+import { dropCache } from "@/lib/persistCache";
 
 export function AccountSwitcher() {
   const accounts = useAuthStore((s) => s.accounts);
@@ -92,6 +93,7 @@ export function AccountSwitcher() {
     setLoggingOut(accountId);
     try {
       await apiDelete(`/auth/accounts/${accountId}`, undefined, await pushEndpointHeader());
+      await dropCache(accountId);
       removeAccount(accountId);
       if (accountId === activeAccountId) {
         queryClient.clear();

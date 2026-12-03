@@ -1,6 +1,7 @@
 import { toast } from "sonner";
 
 import { useAuthStore } from "@/stores/useAuthStore";
+import { dropCache } from "@/lib/persistCache";
 
 const API_BASE = (process.env.NEXT_PUBLIC_BASE_PATH || "") + "/api";
 
@@ -28,6 +29,7 @@ interface AccountsResponse {
 function handleAccountSessionExpired(error: ApiError): void {
   if (error.code === "ACCOUNT_SESSION_EXPIRED" && error.accountId) {
     useAuthStore.getState().removeAccount(error.accountId);
+    void dropCache(error.accountId);
     toast.error(error.message ?? "Account session expired");
     fetch(`${API_BASE}/auth/accounts/${error.accountId}`, {
       method: "DELETE",
