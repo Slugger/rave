@@ -1,7 +1,7 @@
 "use client";
 
 import { recallDraft } from "@/lib/recentDrafts";
-import { useRef, useCallback, useEffect, useState } from "react";
+import { useRef, useCallback, useEffect, useState, useLayoutEffect } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnimatePresence } from "framer-motion";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
@@ -270,6 +270,13 @@ export function MessageList() {
     estimateSize: () => rowHeight,
     overscan: 10,
   });
+
+  // Another folder or tag starts at its newest message: the list element stays
+  // mounted (the previous list is shown until the new one arrives), so it kept
+  // the scroll position of the folder before.
+  useLayoutEffect(() => {
+    if (parentRef.current) parentRef.current.scrollTop = 0;
+  }, [activeFolder, activeTagId]);
 
   // Scroll the virtualizer to keep the keyboard-selected message visible
   // with a 3-row buffer so the user can preview upcoming messages.
