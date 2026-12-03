@@ -31,7 +31,8 @@ function ThemeInitializer() {
 function ServiceWorkerRegistrar() {
   useEffect(() => {
     if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
-    navigator.serviceWorker.register("/sw.js").catch(() => {});
+    const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
+    navigator.serviceWorker.register(`${base}/sw.js`, { scope: `${base}/` }).catch(() => {});
     const onMessage = (e: MessageEvent) => {
       if (e.data?.type === "rav-open" && typeof e.data.hash === "string" && e.data.hash) {
         window.location.hash = e.data.hash;

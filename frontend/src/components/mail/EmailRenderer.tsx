@@ -3,6 +3,7 @@
 import { useRef, useCallback, useEffect, useState, useMemo } from "react";
 import { useUiStore } from "@/stores/useUiStore";
 import { useAuthStore } from "@/stores/useAuthStore";
+import { useServerCapability } from "@/hooks/usePgp";
 import type { EmailTheme } from "@/types/message";
 
 interface EmailRendererProps {
@@ -33,9 +34,11 @@ export function linkInlineImages(html: string, base: string, accountId: string |
 const MAX_SAFE_CHARACTERS = 150000;
 
 /**
- * Origin allowed for images in the sandboxed mail iframe: the server's privacy image
- * proxy (/api/img/...), which the backend points remote images at when it is enabled.
- * The iframe has an opaque origin, so 'self' would not match; name the origin itself.
+ * Origin allowed for images in the mail iframe: the server's privacy image proxy
+ * (/api/img/...) and inline images (/api/messages/.../inline/...). The iframe is a
+ * srcdoc document with `allow-same-origin` but without `allow-scripts`, so it shares
+ * Rav's origin (cookies go with its image requests) yet runs no script; its CSP
+ * names the origin explicitly.
  */
 const imageProxyOrigin = typeof window !== "undefined" ? window.location.origin : "";
 
@@ -154,6 +157,10 @@ export function EmailRenderer({
   inlineImageBase,
 }: EmailRendererProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  // With the image proxy on, the server already points every remote image at
+  // it; anything still remote slipped past the rewriting and must not load
+  // directly (it would reveal the reader to the sender).
+  const imageProxyOn = useServerCapability("image_proxy", false);
 
   const appTheme = useUiStore((state) => state.theme);
   const effectiveAnimationMode = useUiStore((state) => state.effectiveAnimationMode);
@@ -485,7 +492,7 @@ export function EmailRenderer({
 <html class="${shouldInvert ? 'invert' : ''}">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: cid: ${imageProxyOrigin} ${blockRemoteResources ? '' : 'https: http:'}; media-src data:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: cid: ${imageProxyOrigin} ${blockRemoteResources || imageProxyOn ? '' : 'https: http:'}; media-src data:;" />
   <meta name="color-scheme" content="${iframeColorScheme}" />
   <!-- Don't leak the webmail origin to remote hosts; some CDNs (e.g. LinkedIn) reject foreign referers -->
   <meta name="referrer" content="no-referrer" />
@@ -577,7 +584,7 @@ export function EmailRenderer({
   </style>
 </body>
 </html>`;
-  }, [html, inlineImageBase, blockRemoteResources, emailTheme, shouldInvert, isDark]);
+  }, [html, inlineImageBase, imageProxyOn, blockRemoteResources, emailTheme, shouldInvert, isDark]);
 
   const surface: "html" | "text" | "empty" = wrappedHtml ? "html" : text ? "text" : "empty";
   const textSignature = text ? `${text.length}:${text}` : null;

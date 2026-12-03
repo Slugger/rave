@@ -12,6 +12,10 @@ vi.mock("@/stores/useUiStore", () => ({
   useUiStore: (selector: (state: typeof mockUiState) => unknown) => selector(mockUiState),
 }));
 
+vi.mock("@/hooks/usePgp", () => ({
+  useServerCapability: () => false,
+}));
+
 import { EmailRenderer } from "../EmailRenderer";
 
 function expectAnimationStyle(element: HTMLElement, expectedName?: string) {

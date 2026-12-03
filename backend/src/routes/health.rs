@@ -19,6 +19,9 @@ pub async fn health_check(
     Extension(config): Extension<Arc<AppConfig>>,
 ) -> Json<HealthResponse> {
     let mut capabilities: Vec<&'static str> = Vec::new();
+    if crate::image_proxy::global().is_some() {
+        capabilities.push("image_proxy");
+    }
     if config.pgp_enabled {
         capabilities.push("pgp");
     }

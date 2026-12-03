@@ -12,8 +12,8 @@
 //!
 //! Proxy URLs are HMAC-signed over (url, user, expiry) with the same scheme as the
 //! link proxy, so the server only fetches URLs it put into a message itself. They
-//! carry no session cookie: the mail iframe is sandboxed (opaque origin), so the
-//! browser would not send a SameSite cookie with the image request anyway.
+//! need no session: the image may be requested without the active-account header
+//! (and from a saved or printed copy of the message).
 //!
 //! Outbound requests go through `net_guard::PrivateFilterResolver` and refuse IP
 //! literals in non-public ranges, so mail cannot make the server reach the LAN.

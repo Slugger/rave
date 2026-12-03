@@ -14,17 +14,20 @@ const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin"],
 });
 
+// Metadata URLs are not prefixed with basePath by Next: add it (BASE_PATH).
+const BASE = process.env.NEXT_PUBLIC_BASE_PATH || "";
+
 export const metadata: Metadata = {
   title: "Rav",
   description: "A modern email client built with Rust and Next.js",
-  manifest: "/manifest.webmanifest",
+  manifest: `${BASE}/manifest.webmanifest`,
   // New URLs (not /favicon.ico) so browsers drop the old cached icon.
   icons: {
     icon: [
-      { url: "/icon.svg", type: "image/svg+xml" },
-      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: `${BASE}/icon.svg`, type: "image/svg+xml" },
+      { url: `${BASE}/icon-192.png`, sizes: "192x192", type: "image/png" },
     ],
-    apple: "/apple-touch-icon.png",
+    apple: `${BASE}/apple-touch-icon.png`,
   },
   appleWebApp: { capable: true, title: "Mail", statusBarStyle: "black-translucent" },
 };

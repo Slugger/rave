@@ -1,3 +1,5 @@
+// The app's base path (BASE_PATH), from where this worker was registered.
+const BASE = new URL(self.registration.scope).pathname.replace(/\/$/, "");
 // Rav service worker. It makes the app installable and lets notifications work on
 // Android and in the installed app. No offline caching: every request goes to the network.
 self.addEventListener("install", () => self.skipWaiting());
@@ -27,8 +29,8 @@ self.addEventListener("push", (event) => {
         tag: data.tag || "rav",
         renotify: true,
         requireInteraction: reminder,
-        icon: data.icon || "/icon-192.png",
-        badge: data.badge || "/icon-badge.png",
+        icon: BASE + (data.icon || "/icon-192.png"),
+        badge: BASE + (data.badge || "/icon-badge.png"),
         data: { hash: data.hash || "" },
       });
     })(),
@@ -53,13 +55,13 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      const rav = windows.find((c) => new URL(c.url).pathname.startsWith("/mail"));
+      const rav = windows.find((c) => new URL(c.url).pathname.startsWith(BASE + "/mail"));
       if (rav) {
         await rav.focus();
         rav.postMessage({ type: "rav-open", hash });
         return;
       }
-      await self.clients.openWindow("/mail" + hash);
+      await self.clients.openWindow(BASE + "/mail" + hash);
     })(),
   );
 });

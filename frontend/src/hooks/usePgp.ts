@@ -22,13 +22,13 @@ interface AssignIdentityParams {
 }
 
 /** Returns the set of capabilities the server has enabled. Fetched once on load, no auth required. */
-export function useServerCapability(cap: ServerCapability): boolean {
+export function useServerCapability(cap: ServerCapability, whileLoading = true): boolean {
   const { data } = useQuery({
     queryKey: ["health"],
     queryFn: () => apiGet<HealthResponse>("/health"),
     staleTime: Infinity,
   });
-  return data?.capabilities.includes(cap) ?? true;
+  return data?.capabilities.includes(cap) ?? whileLoading;
 }
 
 export function usePgpKeys() {
