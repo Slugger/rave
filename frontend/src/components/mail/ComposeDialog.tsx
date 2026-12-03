@@ -134,7 +134,7 @@ export function ComposeDialog() {
   const [expanded, setExpanded] = useState(false);
   // Desktop: a movable, resizable window over the app, not a modal dialog, so
   // other mail can be read and copied from while writing.
-  const floating = useFloatingWindow("compose", 640, 620);
+  const { attachWindow, ...floating } = useFloatingWindow("compose", 640, 620);
   const windowed = !isMobile && !expanded;
   const [previewAttId, setPreviewAttId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -803,6 +803,7 @@ export function ComposeDialog() {
                 >
                   <AnimatedDiv
                     data-testid="compose-dialog-content-transition"
+                    ref={attachWindow}
                     variants={contentMotionProps}
                     initial="initial"
                     animate="animate"
@@ -928,6 +929,13 @@ export function ComposeDialog() {
               className="flex items-center justify-between border-b border-border px-4 py-3"
               onClick={isMobile && !expanded ? () => setExpanded(true) : undefined}
               onPointerDown={windowed ? floating.dragProps.onPointerDown : undefined}
+              onDoubleClick={
+                isMobile
+                  ? undefined
+                  : (e) => {
+                      if (!(e.target as HTMLElement).closest("button, input, a")) setExpanded((v) => !v);
+                    }
+              }
               style={isMobile && !expanded ? { cursor: "pointer" } : windowed ? floating.dragProps.style : undefined}
             >
               <div className="flex items-center gap-2">

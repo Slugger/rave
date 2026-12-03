@@ -36,7 +36,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
   const selectedEvent = useCalendarStore((s) => s.selectedEvent);
   const selectEvent = useCalendarStore((s) => s.selectEvent);
   const isMobile = useIsMobile();
-  const floating = useFloatingWindow("event", 520, 560);
+  const { attachWindow, ...floating } = useFloatingWindow("event", 520, 560);
   const openEventForm = useCalendarStore((s) => s.openEventForm);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const overlayMotionProps = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
@@ -131,6 +131,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
               size), so Edit only changes what the window shows. */}
           <AnimatedDiv
             data-testid="calendar-event-detail-content-transition"
+            ref={attachWindow}
             variants={contentMotionProps}
             initial="initial"
             animate="animate"
@@ -146,6 +147,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
             <div
               className={cn("h-2 rounded-t-lg", colors?.dot, !isMobile && "h-3")}
               onPointerDown={isMobile ? undefined : floating.dragProps.onPointerDown}
+              onDoubleClick={isMobile ? undefined : floating.dragProps.onDoubleClick}
               style={isMobile ? undefined : floating.dragProps.style}
             />
 
@@ -154,6 +156,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
               <div
                 className="mb-3 flex items-start justify-between"
                 onPointerDown={isMobile ? undefined : floating.dragProps.onPointerDown}
+              onDoubleClick={isMobile ? undefined : floating.dragProps.onDoubleClick}
                 style={isMobile ? undefined : floating.dragProps.style}
               >
                 <h2 className="line-clamp-2 pr-8 text-lg font-semibold text-foreground">

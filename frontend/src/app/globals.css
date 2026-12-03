@@ -270,3 +270,13 @@ select option {
   outline: 3px solid var(--primary);
   outline-offset: 2px;
 }
+
+/* While a window is moved or resized: no text selection, and message frames
+   do not take the pointer. */
+.rav-window-dragging,
+.rav-window-dragging * {
+  user-select: none !important;
+}
+.rav-window-dragging iframe {
+  pointer-events: none !important;
+}

@@ -42,7 +42,8 @@ function initial(key: string, width: number, height: number): Geometry {
 /**
  * A movable, resizable window on the desktop (a compose window, the event
  * form): drag it by `dragProps` (its title bar), resize it by `resizeHandle`
- * (bottom-right corner). Its place and size are remembered per `key`.
+ * (bottom-right corner). Pass `attachWindow` to the window element. Its place
+ * and size are remembered per `key`.
  */
 export function useFloatingWindow(key: string, width: number, height: number) {
   const [geo, setGeo] = useState<Geometry>(() => initial(key, width, height));
@@ -78,34 +79,74 @@ export function useFloatingWindow(key: string, width: number, height: number) {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
+  // The window element, moved directly while dragging (no re-render per move).
+  const [windowEl, attachWindow] = useState<HTMLElement | null>(null);
+  const elRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    elRef.current = windowEl;
+  }, [windowEl]);
+
   const track = useCallback(
     (e: React.PointerEvent, apply: (dx: number, dy: number, start: Geometry) => Geometry) => {
       if (e.button !== 0) return;
       e.preventDefault();
+      // The pointer stays with the handle until it is released, wherever that
+      // is (over a message's frame or outside the browser), so the drag ends.
+      const handle = e.currentTarget as HTMLElement;
+      handle.setPointerCapture(e.pointerId);
       const start = geoRef.current;
       const sx = e.clientX;
       const sy = e.clientY;
-      const move = (ev: PointerEvent) => setGeo(clamp(apply(ev.clientX - sx, ev.clientY - sy, start)));
-      const up = () => {
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
-        document.body.style.userSelect = "";
+      let current = start;
+      let frame = 0;
+      const paint = () => {
+        frame = 0;
+        const el = elRef.current;
+        if (!el) return;
+        el.style.left = `${current.x}px`;
+        el.style.top = `${current.y}px`;
+        el.style.width = `${current.w}px`;
+        el.style.height = `${current.h}px`;
+      };
+      const move = (ev: PointerEvent) => {
+        current = clamp(apply(ev.clientX - sx, ev.clientY - sy, start));
+        if (!frame) frame = requestAnimationFrame(paint);
+      };
+      const end = () => {
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", end);
+        handle.removeEventListener("pointercancel", end);
+        handle.removeEventListener("lostpointercapture", end);
+        if (frame) cancelAnimationFrame(frame);
+        document.documentElement.classList.remove("rav-window-dragging");
+        geoRef.current = current;
+        setGeo(current);
         save();
       };
-      document.body.style.userSelect = "none";
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
+      document.documentElement.classList.add("rav-window-dragging");
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", end);
+      handle.addEventListener("pointercancel", end);
+      handle.addEventListener("lostpointercapture", end);
     },
     [save],
   );
 
+  // Double-clicking the title bar fills the screen (and back), as windows do.
+  const [maximized, setMaximized] = useState(false);
+  const onTitleBar = (e: React.SyntheticEvent) => !(e.target as HTMLElement).closest("button, input, select, textarea, a");
+
   const dragProps = {
     onPointerDown: (e: React.PointerEvent) => {
-      // Buttons and fields in the title bar keep working.
-      if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
+      // Buttons and fields in the title bar keep working; a full-screen
+      // window stays put.
+      if (!onTitleBar(e) || maximized) return;
       track(e, (dx, dy, s) => ({ ...s, x: s.x + dx, y: s.y + dy }));
     },
-    style: { cursor: "move" } as React.CSSProperties,
+    onDoubleClick: (e: React.MouseEvent) => {
+      if (onTitleBar(e)) setMaximized((m) => !m);
+    },
+    style: { cursor: maximized ? "default" : "move" } as React.CSSProperties,
   };
 
   const resizeHandle = (
@@ -120,6 +161,8 @@ export function useFloatingWindow(key: string, width: number, height: number) {
     />
   );
 
-  const style: React.CSSProperties = { left: geo.x, top: geo.y, width: geo.w, height: geo.h };
-  return { style, dragProps, resizeHandle };
+  const style: React.CSSProperties = maximized
+    ? { left: 16, top: 16, width: "calc(100vw - 32px)", height: "calc(100vh - 32px)" }
+    : { left: geo.x, top: geo.y, width: geo.w, height: geo.h };
+  return { style, dragProps, resizeHandle: maximized ? null : resizeHandle, attachWindow, maximized };
 }

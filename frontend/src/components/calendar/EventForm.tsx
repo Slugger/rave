@@ -79,7 +79,7 @@ const FORM_DEFAULTS: FormState = {
 export function EventForm() {
   const showEventForm = useCalendarStore((s) => s.showEventForm);
   const isMobile = useIsMobile();
-  const floating = useFloatingWindow("event", 520, 560);
+  const { attachWindow, ...floating } = useFloatingWindow("event", 520, 560);
   const editingEventId = useCalendarStore((s) => s.editingEventId);
   const closeEventForm = useCalendarStore((s) => s.closeEventForm);
   const selectedDate = useCalendarStore((s) => s.selectedDate);
@@ -289,6 +289,7 @@ export function EventForm() {
 
           <AnimatedDiv
             data-testid="calendar-event-form-content-transition"
+            ref={attachWindow}
             variants={contentMotionProps}
             initial="initial"
             animate="animate"
@@ -304,11 +305,13 @@ export function EventForm() {
             <div
               className={cn("-mx-4 -mt-4 mb-4 rounded-t-lg sm:-mx-6 sm:-mt-6", getEventColorClasses(form.color).dot, isMobile ? "h-2" : "h-3")}
               onPointerDown={isMobile ? undefined : floating.dragProps.onPointerDown}
+              onDoubleClick={isMobile ? undefined : floating.dragProps.onDoubleClick}
               style={isMobile ? undefined : floating.dragProps.style}
             />
             <div
               className="mb-4 flex items-center justify-between"
               onPointerDown={isMobile ? undefined : floating.dragProps.onPointerDown}
+              onDoubleClick={isMobile ? undefined : floating.dragProps.onDoubleClick}
               style={isMobile ? undefined : floating.dragProps.style}
             >
               <h2 className="text-lg font-semibold text-foreground">
