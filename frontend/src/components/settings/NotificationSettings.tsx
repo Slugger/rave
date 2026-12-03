@@ -3,6 +3,7 @@
 import { useCallback } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { apiPost } from "@/lib/api";
 import {
   useNotificationPreferences,
   useUpdateNotificationPreferences,
@@ -218,6 +219,38 @@ export function NotificationSettings() {
             </div>
           )}
         </div>
+      </div>
+
+      <TestNotification />
+    </div>
+  );
+}
+
+/** Sends a push to all your devices after a delay, so you can lock the phone
+ *  and see how long it takes to arrive (the body says when it was sent). */
+function TestNotification() {
+  const send = useCallback(async (delay: number) => {
+    try {
+      await apiPost("/push/test", { delay_secs: delay });
+      toast.success(delay ? `Test notification in ${delay / 60} min, lock the phone now` : "Test notification sent");
+    } catch {
+      toast.error("Could not send a test notification");
+    }
+  }, []);
+  return (
+    <div className="mt-6">
+      <h3 className="mb-2 text-sm font-medium">Test notification</h3>
+      <div className="flex flex-wrap gap-2">
+        {[0, 60, 300].map((d) => (
+          <button
+            key={d}
+            type="button"
+            onClick={() => send(d)}
+            className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent"
+          >
+            {d === 0 ? "Send now" : `In ${d / 60} min`}
+          </button>
+        ))}
       </div>
     </div>
   );

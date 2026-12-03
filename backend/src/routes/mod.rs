@@ -513,6 +513,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/push/key", get(push::key_handler))
         .route("/push/subscribe", post(push::subscribe_handler))
         .route("/push/unsubscribe", post(push::unsubscribe_handler))
+        .route("/push/test", post(push::test_handler))
         .route("/filters/{id}", put(filters::update_filter_handler).delete(filters::delete_filter_handler))
         .route("/settings/vacation", get(vacation::get_vacation_handler).put(vacation::update_vacation_handler))
         .route("/quota", get(quota::get_quota))

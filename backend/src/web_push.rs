@@ -264,6 +264,30 @@ impl WebPush {
         self.deliver(user_hash, &subs, &payload).await
     }
 
+    /// A test notification to all of the user's devices (Settings → Notifications),
+    /// stamped with the send time so delivery delay can be measured.
+    pub async fn push_test(&self, user_hash: &str) -> Result<usize, String> {
+        let subs = {
+            let _guard = self.store_lock.lock().await;
+            self.load(user_hash)
+        };
+        let sent = chrono::Utc::now();
+        let payload = Payload {
+            title: "Rav test notification".to_string(),
+            body: format!("Sent {} UTC", sent.format("%H:%M:%S")),
+            tag: "rav-test".to_string(),
+            hash: "#/settings/notifications".to_string(),
+            icon: None,
+            badge: None,
+            kind: Some("test".to_string()),
+            start: None,
+            location: None,
+        };
+        self.deliver(user_hash, &subs, &payload).await?;
+        tracing::info!(devices = subs.len(), sent = %sent.to_rfc3339(), "Test push sent");
+        Ok(subs.len())
+    }
+
     async fn deliver(&self, user_hash: &str, subs: &[Subscription], payload: &Payload) -> Result<(), String> {
         let body = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
         let mut gone = Vec::new();

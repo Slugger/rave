@@ -44,3 +44,28 @@ pub async fn unsubscribe_handler(
         .map_err(AppError::InternalError)?;
     Ok(Json(serde_json::json!({ "status": "ok" })).into_response())
 }
+
+#[derive(Deserialize)]
+pub struct TestBody {
+    /// Seconds to wait before sending (time to lock the phone), at most 10 min.
+    #[serde(default)]
+    pub delay_secs: u64,
+}
+
+/// `POST /api/push/test` — send a test notification to all your devices,
+/// after `delay_secs`.
+pub async fn test_handler(
+    Extension(session): Extension<SessionState>,
+    Json(body): Json<TestBody>,
+) -> Result<Response, AppError> {
+    let push = service()?.clone();
+    let delay = body.delay_secs.min(600);
+    let user_hash = session.user_hash.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+        if let Err(e) = push.push_test(&user_hash).await {
+            tracing::warn!(error = %e, "Test push failed");
+        }
+    });
+    Ok(Json(serde_json::json!({ "status": "scheduled", "delay_secs": delay })).into_response())
+}

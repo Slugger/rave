@@ -15,9 +15,10 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     (async () => {
       const reminder = data.kind === "reminder";
+      const test = data.kind === "test";
       // Mail: the open Rav window shows its own toast. Calendar reminders are
       // always shown, also while Rav is open.
-      if (!reminder) {
+      if (!reminder && !test) {
         const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
         if (windows.some((c) => c.focused && c.visibilityState === "visible")) return;
       }
