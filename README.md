@@ -17,6 +17,21 @@ Not a mail platform - just a clean, modern webmail UI.
 
 ---
 
+<p align="center">
+  <img src="docs/screenshots/desktop-light.png" alt="Rav on the desktop: folders, message list and a message with an inline image" width="100%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/phone-list.png" alt="Message list on a phone" width="24%">
+  <img src="docs/screenshots/phone-message.png" alt="Reading a message on a phone" width="24%">
+  <img src="docs/screenshots/phone-list-dark.png" alt="Dark theme on a phone" width="24%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/desktop-compose.png" alt="Replying in a movable compose window" width="49%">
+  <img src="docs/screenshots/desktop-calendar.png" alt="Calendar month view in the dark theme" width="49%">
+</p>
+
+<sub>Screenshots use a demo mailbox with made-up people and mail.</sub>
+
 ## About this fork
 
 This is a fork of [naust-mail/rav](https://github.com/naust-mail/rav) (itself a fork of
@@ -231,35 +246,39 @@ Rav fills a gap - a modern webmail UI without the baggage of a full mail platfor
 
 ### Docker (recommended)
 
+The image `ghcr.io/henrikekblad/rav` is built from this fork on every push (`latest`, plus a
+`sha-<commit>` tag for each build). You need an IMAP/SMTP server; people sign in with their own
+mail login.
+
 ```bash
-docker run -d \
-  --name rav \
-  -p 3001:3001 \
-  -e IMAP_HOST=mail.example.com \
-  -e SMTP_HOST=mail.example.com \
-  -v rav-data:/data \
-  ghcr.io/naust-mail/rav:latest
+curl -O https://raw.githubusercontent.com/henrikekblad/rav/main/docker-compose.yml
+curl -o .env https://raw.githubusercontent.com/henrikekblad/rav/main/.env.example
+# edit .env: at least IMAP_HOST and SMTP_HOST
+docker compose up -d
 ```
 
-Or with `docker-compose.yml`:
+Rav now answers on `http://127.0.0.1:3001`. To try it quickly without a proxy:
 
-```yaml
-services:
-  app:
-    image: ghcr.io/naust-mail/rav:latest
-    ports:
-      - "3001:3001"
-    environment:
-      - IMAP_HOST=mail.example.com
-      - SMTP_HOST=mail.example.com
-    volumes:
-      - rav-data:/data
-
-volumes:
-  rav-data:
+```bash
+docker run -d --name rav -p 3001:3001 \
+  -e IMAP_HOST=mail.example.com -e SMTP_HOST=mail.example.com \
+  -v rav-data:/data ghcr.io/henrikekblad/rav:latest
 ```
 
-Then open [http://localhost:3001](http://localhost:3001) and log in with your email credentials.
+Behind HTTPS, set `ENVIRONMENT=production` (as `.env.example` does): session cookies are then
+marked `Secure` and cross-origin requests are refused. Over plain HTTP the browser would drop
+those cookies, so the default (`development`) is what makes the quick test above work.
+
+**For everyday use, put it behind HTTPS.** The installable app, push notifications and passkeys
+only work on a secure origin. [docs/reverse-proxy.md](docs/reverse-proxy.md) has ready
+configurations for Caddy, Traefik and nginx.
+
+**What your mail server adds:** instant new mail in all folders (IMAP NOTIFY), search inside
+attachments (Dovecot FTS + Tika) and server-side filters (ManageSieve).
+[docs/mail-server.md](docs/mail-server.md) lists them with Dovecot settings.
+
+**Updating:** `docker compose pull && docker compose up -d`. Database migrations run on start,
+and with `SESSION_PERSIST=true` nobody is signed out.
 
 ### Local Development
 

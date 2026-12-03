@@ -1,22 +1,24 @@
+# Rav behind your own reverse proxy (HTTPS is needed for the installable app,
+# push notifications and passkeys; see docs/reverse-proxy.md).
+#
+#   cp .env.example .env   # then fill in at least IMAP_HOST and SMTP_HOST
+#   docker compose up -d
+#
+# To build from this checkout instead of pulling the image, replace `image:`
+# with the commented `build:` block.
 services:
-  app:
-    build:
-      context: .
-      args:
-        - NEXT_PUBLIC_BASE_PATH=${BASE_PATH:-}
+  rav:
+    image: ghcr.io/henrikekblad/rav:latest
+    # build:
+    #   context: .
+    #   args:
+    #     - NEXT_PUBLIC_BASE_PATH=${BASE_PATH:-}
+    container_name: rav
+    restart: unless-stopped
+    env_file: .env
     ports:
-      - "3001:3001"
-    environment:
-      - BASE_PATH=${BASE_PATH:-}
-      - IMAP_HOST=${IMAP_HOST:-mail.example.com}
-      - IMAP_PORT=${IMAP_PORT:-993}
-      - SMTP_HOST=${SMTP_HOST:-mail.example.com}
-      - SMTP_PORT=${SMTP_PORT:-587}
-      - TLS_ENABLED=${TLS_ENABLED:-true}
-      - RUST_LOG=${RUST_LOG:-info,tantivy=warn,async_imap=warn}
-      - SESSION_TIMEOUT_HOURS=${SESSION_TIMEOUT_HOURS:-24}
-      - WEBAUTHN_RP_ID=${WEBAUTHN_RP_ID:-}
-      - WEBAUTHN_RP_ORIGIN=${WEBAUTHN_RP_ORIGIN:-}
+      # Only reachable from this host; the reverse proxy forwards to it.
+      - "127.0.0.1:3001:3001"
     volumes:
       - rav-data:/data
     healthcheck:
