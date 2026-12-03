@@ -481,12 +481,12 @@ async fn find_invitation(
     let candidates: Vec<(String, u32)> = {
         let pattern = format!("%{}%", summary.replace(['%', '_'], ""));
         db::pool::with_user_db(&pool, &session.user_hash, move |conn| {
-            conn.prepare(
+            conn.prepare(&format!(
                 "SELECT folder, uid FROM messages
-                 WHERE subject LIKE ?1 AND has_attachments = 1
-                   AND lower(folder) NOT IN ('trash', 'spam', 'junk')
+                 WHERE subject LIKE ?1 AND has_attachments = 1 AND {}
                  ORDER BY date_epoch DESC LIMIT 5",
-            )
+                crate::folder_kind::sql_not_excluded(conn, "folder")
+            ))
             .and_then(|mut st| st.query_map([pattern], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
             .map_err(|e| e.to_string())
         })

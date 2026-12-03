@@ -18,7 +18,7 @@ use crate::email_theme;
 use crate::error::AppError;
 use crate::folder_cipher::FolderId;
 use crate::imap::client::{ImapClient, ImapCredentials};
-use crate::search::engine::{IndexableMessage, SearchEngine, UserIndex};
+use crate::search::engine::{IndexableMessage, SearchEngine};
 
 // ---------------------------------------------------------------------------
 // Helper: build IMAP credentials from session + config
@@ -396,7 +396,7 @@ pub(crate) fn upsert_and_index_headers(
 
     // Index for search (skip Spam/Junk/Trash).
     if !headers.is_empty()
-        && !UserIndex::is_excluded_folder(folder)
+        && !crate::folder_kind::is_excluded(user_hash, folder)
         && let Ok(user_index) = search_engine.open_user_index(user_hash)
     {
         let indexable: Vec<IndexableMessage> = headers
@@ -686,7 +686,7 @@ pub async fn get_message(
     // doesn't depend on it. Skip indexing for Spam/Junk/Trash folders.
     if fetched_body
         && let Some(ref text) = body_text
-        && !UserIndex::is_excluded_folder(&folder)
+        && !crate::folder_kind::is_excluded(&session.user_hash, &folder)
     {
         let indexable = IndexableMessage {
             uid: msg.uid,
@@ -979,7 +979,7 @@ async fn remove_from_search_index(
     folder: &str,
     uids: Vec<u32>,
 ) {
-    if uids.is_empty() || UserIndex::is_excluded_folder(folder) {
+    if uids.is_empty() || crate::folder_kind::is_excluded(user_hash, folder) {
         return;
     }
     let search_engine = Arc::clone(search_engine);

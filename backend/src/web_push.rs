@@ -207,7 +207,7 @@ impl WebPush {
             }
             _ => return,
         };
-        if count == 0 || count > MAX_PUSH_COUNT || is_junk_or_trash(&folder) {
+        if count == 0 || count > MAX_PUSH_COUNT || crate::folder_kind::is_excluded(user_hash, &folder) {
             return;
         }
         let this = Arc::clone(self);
@@ -373,9 +373,9 @@ enum SendError {
 }
 
 /// Spam and trash never notify, even when picked under Notifications.
+#[cfg(test)]
 fn is_junk_or_trash(folder: &str) -> bool {
-    let leaf = folder.rsplit(['/', '.']).next().unwrap_or(folder).to_ascii_lowercase();
-    matches!(leaf.as_str(), "spam" | "junk" | "trash" | "bin" | "deleted items" | "deleted messages")
+    crate::folder_kind::is_junk_or_trash_name(folder)
 }
 
 fn build_payload(folder: &str, count: u32, sender: Option<&str>, subject: Option<&str>, uid: Option<u32>) -> Payload {

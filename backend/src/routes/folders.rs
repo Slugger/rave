@@ -97,6 +97,10 @@ pub async fn list_folders(
             .await
             .map_err(|e| AppError::ServiceUnavailable(format!("IMAP error: {e}")))?;
 
+        let flags: Vec<(String, String)> =
+            imap_folders.iter().map(|f| (f.name.clone(), f.attributes.join(","))).collect();
+        crate::folder_kind::remember_flags(&session.user_hash, flags.iter().map(|(n, f)| (n.as_str(), f.as_str())));
+
         db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
             // Sync each folder into SQLite cache.
             // Use INSERT OR IGNORE to create new folders without triggering CASCADE on

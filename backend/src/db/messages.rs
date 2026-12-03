@@ -589,22 +589,20 @@ pub fn delete_message(conn: &Connection, folder: &str, uid: u32) -> Result<(), S
 /// the first `offset` (messages that already failed in this run).
 /// Used by the deep-index background task to know which bodies to fetch.
 ///
-/// Folders the search index excludes (trash/junk/spam, see
-/// `UserIndex::is_excluded_folder`) are left out here: the indexer never caches
+/// Folders the search index excludes (junk and trash, see
+/// [`crate::folder_kind`]) are left out here: the indexer never caches
 /// their bodies, so returning them would keep the same rows at the head of the
 /// queue forever and stall indexing of everything older.
 pub fn get_unindexed_messages(conn: &Connection, limit: u32, offset: u32) -> Result<Vec<(String, u32)>, String> {
+    let sql = format!(
+        "SELECT folder, uid FROM messages
+         WHERE body_cached = 0 AND {}
+         ORDER BY date_epoch DESC
+         LIMIT ?1 OFFSET ?2",
+        crate::folder_kind::sql_not_excluded(conn, "folder")
+    );
     let mut stmt = conn
-        .prepare(
-            "SELECT folder, uid FROM messages
-             WHERE body_cached = 0
-               AND lower(folder) NOT IN ('trash', 'junk', 'spam')
-               AND lower(folder) NOT LIKE '%/trash'
-               AND lower(folder) NOT LIKE '%/junk'
-               AND lower(folder) NOT LIKE '%/spam'
-             ORDER BY date_epoch DESC
-             LIMIT ?1 OFFSET ?2",
-        )
+        .prepare(&sql)
         .map_err(|e| format!("Failed to prepare get_unindexed_messages: {e}"))?;
 
     let rows = stmt
@@ -822,7 +820,7 @@ pub fn search_messages_sqlite(
     let mut idx = 1u32;
 
     // Exclude Trash/Spam/Junk from search results (same as tantivy).
-    conditions.push("LOWER(folder) NOT IN ('trash', 'spam', 'junk')".to_string());
+    conditions.push(crate::folder_kind::sql_not_excluded(conn, "folder"));
 
     if !text.is_empty() {
         let pattern = format!("%{text}%");

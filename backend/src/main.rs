@@ -6,6 +6,7 @@ mod error;
 mod db;
 mod email_theme;
 mod folder_cipher;
+mod folder_kind;
 mod image_proxy;
 mod imap;
 mod imap_utf7;

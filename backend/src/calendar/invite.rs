@@ -159,9 +159,12 @@ pub fn record_invite_message(conn: &rusqlite::Connection, folder: &str, uid: u32
 pub fn find_invite_message(conn: &rusqlite::Connection, ical_uid: &str) -> Result<Option<(String, u32)>, String> {
     use rusqlite::OptionalExtension;
     conn.query_row(
-        "SELECT m.folder, m.uid FROM invite_messages i JOIN messages m ON m.message_id = i.message_id
-         WHERE i.ical_uid = ?1 AND lower(m.folder) NOT IN ('trash', 'spam', 'junk')
-         ORDER BY m.date_epoch DESC LIMIT 1",
+        &format!(
+            "SELECT m.folder, m.uid FROM invite_messages i JOIN messages m ON m.message_id = i.message_id
+             WHERE i.ical_uid = ?1 AND {}
+             ORDER BY m.date_epoch DESC LIMIT 1",
+            crate::folder_kind::sql_not_excluded(conn, "m.folder")
+        ),
         [ical_uid],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )

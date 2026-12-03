@@ -214,7 +214,9 @@ async fn index_message_bodies(
     }
 
     while started.elapsed() < DEEP_INDEX_BUDGET {
+        let uh = user_hash.to_string();
         let unindexed = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+            crate::folder_kind::load_flags(&uh, conn);
             db::messages::get_unindexed_messages(conn, DEEP_INDEX_BATCH, failed)
         })
         .await
@@ -408,7 +410,7 @@ fn upsert_headers(conn: &rusqlite::Connection, folder_name: &str, headers: &[Ima
 /// Add fetched headers to the user's search index (skips Spam/Junk/Trash). The
 /// commit runs off the async runtime (it can wait for another writer).
 async fn index_headers(search_engine: &SearchEngine, user_hash: &str, folder_name: &str, headers: &[ImapMessageHeader]) {
-    if UserIndex::is_excluded_folder(folder_name) {
+    if crate::folder_kind::is_excluded(user_hash, folder_name) {
         return;
     }
     let Ok(user_index) = search_engine.open_user_index(user_hash) else {

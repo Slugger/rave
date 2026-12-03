@@ -1,0 +1,133 @@
+//! Which folders hold junk or deleted mail. Such folders are left out of the
+//! search index, the deep indexer, image prefetching, push notifications and
+//! thread lookups, so spam bodies are never fetched and their images never
+//! confirm the address to the sender.
+//!
+//! One place decides, from two signals:
+//! - the server's special-use flags (`\Junk`, `\Trash`, RFC 6154), kept per
+//!   user when the folder list is synced, and
+//! - the folder's leaf name, for servers without special-use, in the common
+//!   English and a few other languages, with `/` or `.` as hierarchy separator
+//!   (`Junk`, `INBOX.Junk`, `[Gmail]/Spam`, `Junk E-mail`, `Papperskorg`).
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, RwLock};
+
+use rusqlite::Connection;
+
+const NAMES: &[&str] = &[
+    "trash", "junk", "spam", "bin", "deleted", "deleted items", "deleted messages",
+    "junk e-mail", "junk email", "junk mail", "bulk mail",
+    // sv, de, fr, es, nl, da/no
+    "papperskorg", "skräppost", "borttaget", "borttagna objekt",
+    "papierkorb", "gelöschte elemente", "corbeille", "pourriel", "indésirables",
+    "papelera", "correo no deseado", "prullenbak", "ongewenste e-mail",
+    "papirkurv", "uønsket e-post", "søppelpost",
+];
+
+/// By name alone (no flags known).
+pub fn is_junk_or_trash_name(folder: &str) -> bool {
+    let leaf = folder.rsplit(['/', '.']).next().unwrap_or(folder).trim().to_lowercase();
+    NAMES.contains(&leaf.as_str())
+}
+
+/// Whether a `\`-flag list marks a junk or trash folder.
+pub fn flags_mark_junk_or_trash(flags_csv: &str) -> bool {
+    flags_csv
+        .split([',', ' '])
+        .any(|f| f.eq_ignore_ascii_case("\\Junk") || f.eq_ignore_ascii_case("\\Trash"))
+}
+
+/// Special-use junk/trash folders per user, from the last folder list.
+static FLAGGED: LazyLock<RwLock<HashMap<String, HashSet<String>>>> = LazyLock::new(Default::default);
+
+/// Record the folder list's flags for a user (called when folders are synced).
+pub fn remember_flags<'a>(user_hash: &str, folders: impl IntoIterator<Item = (&'a str, &'a str)>) {
+    let set: HashSet<String> = folders
+        .into_iter()
+        .filter(|(_, flags)| flags_mark_junk_or_trash(flags))
+        .map(|(name, _)| name.to_string())
+        .collect();
+    FLAGGED.write().unwrap_or_else(|e| e.into_inner()).insert(user_hash.to_string(), set);
+}
+
+/// Load the flags from the user's cached folder list if not known yet.
+pub fn load_flags(user_hash: &str, conn: &Connection) {
+    if FLAGGED.read().unwrap_or_else(|e| e.into_inner()).contains_key(user_hash) {
+        return;
+    }
+    let Ok(mut stmt) = conn.prepare("SELECT name, flags FROM folders") else { return };
+    let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) else {
+        return;
+    };
+    let rows: Vec<(String, String)> = rows.flatten().collect();
+    remember_flags(user_hash, rows.iter().map(|(n, f)| (n.as_str(), f.as_str())));
+}
+
+/// Whether this user's folder holds junk or deleted mail.
+pub fn is_excluded(user_hash: &str, folder: &str) -> bool {
+    is_junk_or_trash_name(folder)
+        || FLAGGED
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(user_hash)
+            .is_some_and(|s| s.contains(folder))
+}
+
+/// SQL condition (for `column`) that leaves out the user's junk and trash
+/// folders, from the cached folder list (flags and names). Names are quoted
+/// as SQL literals.
+pub fn sql_not_excluded(conn: &Connection, column: &str) -> String {
+    let mut names: Vec<String> = Vec::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT name, flags FROM folders")
+        && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+    {
+        for (name, flags) in rows.flatten() {
+            if flags_mark_junk_or_trash(&flags) || is_junk_or_trash_name(&name) {
+                names.push(format!("'{}'", name.replace('\'', "''")));
+            }
+        }
+    }
+    // Folders not in the list yet still fall under the basic names.
+    let basic = format!("lower({column}) NOT IN ('trash', 'junk', 'spam')");
+    if names.is_empty() {
+        basic
+    } else {
+        format!("({basic} AND {column} NOT IN ({}))", names.join(", "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        for f in ["Spam", "[Gmail]/Trash", "INBOX.Junk", "Junk E-mail", "Papperskorg", "Deleted Items"] {
+            assert!(is_junk_or_trash_name(f), "{f}");
+        }
+        for f in ["INBOX", "Nyhetsbrev", "Archive", "Projects/Spamfilter"] {
+            assert!(!is_junk_or_trash_name(f), "{f}");
+        }
+    }
+
+    #[test]
+    fn flags_and_sql() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE folders (name TEXT, flags TEXT);
+             INSERT INTO folders VALUES ('Skräp', '\\HasNoChildren,\\Junk'), ('INBOX', ''), ('O''Brien', '\\Trash');",
+        )
+        .unwrap();
+        load_flags("u1", &conn);
+        assert!(is_excluded("u1", "Skräp"));
+        assert!(!is_excluded("u1", "INBOX"));
+        let sql = sql_not_excluded(&conn, "folder");
+        assert!(sql.contains("'Skräp'") && sql.contains("'O''Brien'"), "{sql}");
+        conn.execute_batch("CREATE TABLE messages (folder TEXT); INSERT INTO messages VALUES ('Skräp'), ('INBOX'), ('Trash');").unwrap();
+        let n: i64 = conn
+            .query_row(&format!("SELECT count(*) FROM messages WHERE {sql}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
+    }
+}

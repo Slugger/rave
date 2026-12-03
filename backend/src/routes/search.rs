@@ -8,7 +8,7 @@ use crate::auth::session::SessionState;
 use crate::db;
 use crate::error::AppError;
 use crate::folder_cipher::FolderId;
-use crate::search::engine::{SearchEngine, SearchQuery, UserIndex};
+use crate::search::engine::{SearchEngine, SearchQuery};
 
 // ---------------------------------------------------------------------------
 // Search query parser
@@ -523,7 +523,11 @@ pub async fn search_messages(
             .await
             .unwrap_or_default()
             .into_iter()
-            .filter(|f| !f.flags.contains("\\Noselect") && !UserIndex::is_excluded_folder(&f.name))
+            .filter(|f| {
+                !f.flags.contains("\\Noselect")
+                    && !crate::folder_kind::flags_mark_junk_or_trash(&f.flags)
+                    && !crate::folder_kind::is_junk_or_trash_name(&f.name)
+            })
             .map(|f| f.name)
             .collect(),
         };
