@@ -127,6 +127,11 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 - Responses are compressed (gzip/Brotli); calendar, contacts, settings and the composer load on
   first use; the next message is fetched ahead; image-proxy URLs stay the same all day so the
   browser caches the images.
+- **Instant start**: folders, the open list and recently read mail are kept in IndexedDB per
+  account and shown at once on the next start (then refreshed); the app no longer waits for the
+  account check before asking for folders; the service worker keeps the app shell (build files
+  from its cache, pages network-first), so the installed app opens without the network. Messages
+  are fetched when the pointer rests on a row. The saved mail is removed on sign-out.
 - SQLite tuned (WAL with synchronous=NORMAL, larger cache, mmap) and synced headers written in
   one transaction; a folder with cached mail opens from the cache and is checked in the
   background.
