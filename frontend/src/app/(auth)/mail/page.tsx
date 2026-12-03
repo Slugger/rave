@@ -10,9 +10,13 @@ import { ComposeFab } from "@/components/shared/ComposeFab";
 import { FolderTree } from "@/components/mail/FolderTree";
 import { MessageList } from "@/components/mail/MessageList";
 import { ReadingPane } from "@/components/mail/ReadingPane";
-import { CalendarPanel } from "@/components/calendar/CalendarPanel";
-import { ContactsPanel } from "@/components/contacts/ContactsPanel";
-import { SettingsPanel } from "@/components/settings/SettingsPanel";
+import {
+  CalendarPanel,
+  CommandPalette,
+  ContactsPanel,
+  SettingsPanel,
+  usePreloadLazyPanels,
+} from "@/components/shared/LazyPanels";
 import { useUiStore } from "@/stores/useUiStore";
 import type { UiState } from "@/stores/useUiStore";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
@@ -22,7 +26,6 @@ import { useMobileNav } from "@/hooks/useMobileNav";
 import { WsContext } from "@/lib/ws-context";
 import { NotificationBanner } from "@/components/shared/NotificationBanner";
 import { KeyboardShortcuts } from "@/components/shared/KeyboardShortcuts";
-import { CommandPalette } from "@/components/shared/CommandPalette";
 import { PreferencesLoader } from "@/components/PreferencesLoader";
 import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
@@ -37,6 +40,7 @@ export default function MailPage() {
   useAppUpdate();
   useUrlSync();
   useMobileNav();
+  usePreloadLazyPanels();
   const { showBanner, requestPermission, dismissBanner, handleEvent } = useNotifications();
   const { status: wsStatus, failCount: wsFailCount } = useWebSocket(handleEvent);
 
