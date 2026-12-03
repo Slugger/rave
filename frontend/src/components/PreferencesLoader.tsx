@@ -6,6 +6,7 @@ import { resolveMotionConfig } from "@/lib/motion/config";
 import { clearThemeTransitionArtifacts } from "@/lib/motion/theme-spread";
 import { useUiStore } from "@/stores/useUiStore";
 import type { ThemeMode } from "@/stores/useUiStore";
+import { getDateFormat, setDateFormat } from "@/lib/dateLocale";
 
 function applyTheme(theme: ThemeMode) {
   const root = document.documentElement;
@@ -32,6 +33,15 @@ export function PreferencesLoader() {
   useEffect(() => {
     clearThemeTransitionArtifacts();
   }, []);
+
+  // The date format is a setting of the account; this device follows it.
+  // Dates are formatted as they are drawn, so a change means one reload.
+  useEffect(() => {
+    const wanted = data?.date_format;
+    if (!wanted || wanted === getDateFormat()) return;
+    setDateFormat(wanted);
+    window.location.reload();
+  }, [data?.date_format]);
 
   useEffect(() => {
     if (!data) return;

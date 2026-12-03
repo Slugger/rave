@@ -21,6 +21,8 @@ import { useUiStore } from "@/stores/useUiStore";
 import { useCalendarEvent, useDeleteEvent } from "@/hooks/useCalendar";
 import { formatTime, getEventColorClasses } from "./calendarUtils";
 import { GoogleEventExtras } from "./GoogleEventExtras";
+import { useIsMobile } from "@/hooks/useIsMobile";
+import { useFloatingWindow } from "@/hooks/useFloatingWindow";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { cn } from "@/lib/utils";
@@ -33,6 +35,8 @@ type EventDetailProps = {
 export function EventDetail({ timeFormat }: EventDetailProps) {
   const selectedEvent = useCalendarStore((s) => s.selectedEvent);
   const selectEvent = useCalendarStore((s) => s.selectEvent);
+  const isMobile = useIsMobile();
+  const floating = useFloatingWindow("event", 520, 560);
   const openEventForm = useCalendarStore((s) => s.openEventForm);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const overlayMotionProps = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
@@ -110,31 +114,48 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
   return createPortal(
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <AnimatedDiv
-            data-testid="calendar-event-detail-overlay-transition"
-            variants={overlayMotionProps}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            className="absolute inset-0 bg-black/50"
-            onClick={() => selectEvent(null)}
-          />
+        <div className={cn("fixed inset-0 z-50 flex items-center justify-center", !isMobile && "pointer-events-none")}>
+          {isMobile && (
+            <AnimatedDiv
+              data-testid="calendar-event-detail-overlay-transition"
+              variants={overlayMotionProps}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              className="absolute inset-0 bg-black/50"
+              onClick={() => selectEvent(null)}
+            />
+          )}
 
+          {/* Desktop: the same movable window as the event form (same place and
+              size), so Edit only changes what the window shows. */}
           <AnimatedDiv
             data-testid="calendar-event-detail-content-transition"
             variants={contentMotionProps}
             initial="initial"
             animate="animate"
             exit="exit"
-            className="relative z-10 w-full max-w-md rounded-lg border border-border bg-background shadow-xl"
+            className={cn(
+              "rounded-lg border border-border bg-background shadow-xl",
+              isMobile ? "relative z-10 w-full max-w-md" : "pointer-events-auto fixed overflow-y-auto",
+            )}
+            style={isMobile ? undefined : floating.style}
           >
-            {/* Color bar */}
-            <div className={cn("h-2 rounded-t-lg", colors?.dot)} />
+            {!isMobile && floating.resizeHandle}
+            {/* Color bar (drag it to move the window) */}
+            <div
+              className={cn("h-2 rounded-t-lg", colors?.dot, !isMobile && "h-3")}
+              onPointerDown={isMobile ? undefined : floating.dragProps.onPointerDown}
+              style={isMobile ? undefined : floating.dragProps.style}
+            />
 
             <div className="p-5">
               {/* Header */}
-              <div className="mb-3 flex items-start justify-between">
+              <div
+                className="mb-3 flex items-start justify-between"
+                onPointerDown={isMobile ? undefined : floating.dragProps.onPointerDown}
+                style={isMobile ? undefined : floating.dragProps.style}
+              >
                 <h2 className="line-clamp-2 pr-8 text-lg font-semibold text-foreground">
                   {event!.title}
                 </h2>

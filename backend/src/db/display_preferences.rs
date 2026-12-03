@@ -15,6 +15,8 @@ pub struct DisplayPreferences {
     pub mobile_compose: Option<String>,
     /// Seconds to wait before actually sending (0 = send immediately).
     pub undo_send_delay: i64,
+    /// 'browser' or 'iso' (Swedish style: 2026-12-03 14:00).
+    pub date_format: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -29,6 +31,8 @@ pub struct UpdateDisplayPreferences {
     pub mobile_nav_style: Option<String>,
     pub mobile_nav_tabs: Option<String>,
     pub mobile_compose: Option<String>,
+    #[serde(default)]
+    pub date_format: Option<String>,
     pub undo_send_delay: Option<i64>,
 }
 
@@ -47,7 +51,7 @@ where
 pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> {
     let result = conn.query_row(
         "SELECT density, theme, language, compose_format, deep_index, animation_mode, updated_at,
-                mobile_nav_style, mobile_nav_tabs, mobile_compose, undo_send_delay
+                mobile_nav_style, mobile_nav_tabs, mobile_compose, undo_send_delay, date_format
          FROM display_preferences WHERE id = 1",
         [],
         |row| {
@@ -64,6 +68,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 mobile_nav_tabs: row.get(8)?,
                 mobile_compose: row.get(9)?,
                 undo_send_delay: row.get::<_, Option<i64>>(10)?.unwrap_or(5),
+                date_format: row.get::<_, Option<String>>(11)?.unwrap_or_else(|| "browser".to_string()),
             })
         },
     );
@@ -82,6 +87,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             mobile_nav_tabs: None,
             mobile_compose: None,
             undo_send_delay: 5,
+            date_format: "browser".to_string(),
         }),
         Err(e) => Err(format!("Failed to get display preferences: {e}")),
     }
@@ -172,6 +178,14 @@ pub fn update_preferences(
         values.push(Box::new(v.clone()));
         idx += 1;
     }
+    if let Some(ref v) = data.date_format {
+        if v != "browser" && v != "iso" {
+            return Err(format!("Invalid date_format: {v}"));
+        }
+        sets.push(format!("date_format = ?{idx}"));
+        values.push(Box::new(v.clone()));
+        idx += 1;
+    }
     if let Some(delay) = data.undo_send_delay {
         if !(0..=60).contains(&delay) {
             return Err(format!("Invalid undo_send_delay: {delay} (must be 0-60)"));
@@ -230,6 +244,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             },
         )
@@ -256,6 +271,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             },
         )
@@ -281,6 +297,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             },
         )
@@ -307,6 +324,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             },
         );
@@ -331,6 +349,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             },
         );
@@ -355,6 +374,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             },
         )
@@ -380,6 +400,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             },
         );
@@ -404,6 +425,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             },
         )
@@ -437,6 +459,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             },
         )
@@ -461,6 +484,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             },
         );
@@ -485,6 +509,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             },
         )
@@ -503,6 +528,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             },
         )
@@ -527,6 +553,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             },
         )
@@ -545,6 +572,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             },
         )
@@ -565,6 +593,7 @@ mod tests {
             mobile_nav_style: None,
             mobile_nav_tabs: None,
             mobile_compose: None,
+            date_format: None,
             undo_send_delay: None,
         }
     }

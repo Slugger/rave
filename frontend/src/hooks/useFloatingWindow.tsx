@@ -57,6 +57,18 @@ export function useFloatingWindow(key: string, width: number, height: number) {
     } catch {
       // Not remembered.
     }
+    // Other windows with the same key (the event view and the event form)
+    // follow, so switching between them keeps the window where it is.
+    window.dispatchEvent(new CustomEvent("rav-window-moved", { detail: { key, geo: geoRef.current } }));
+  }, [key]);
+
+  useEffect(() => {
+    const onMoved = (e: Event) => {
+      const { key: k, geo: g } = (e as CustomEvent<{ key: string; geo: Geometry }>).detail;
+      if (k === key) setGeo(g);
+    };
+    window.addEventListener("rav-window-moved", onMoved);
+    return () => window.removeEventListener("rav-window-moved", onMoved);
   }, [key]);
 
   // Stay on screen when the browser window gets smaller.

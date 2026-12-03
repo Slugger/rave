@@ -17,6 +17,8 @@ export interface DisplayPreferences {
   mobile_compose?: string | null;
   /** Seconds to wait before actually sending (0 = send immediately). */
   undo_send_delay: number;
+  /** How dates are written: the browser's way or ISO (2026-12-03 14:00). */
+  date_format?: "browser" | "iso";
 }
 
 interface UpdateDisplayPreferences {
@@ -30,6 +32,7 @@ interface UpdateDisplayPreferences {
   mobile_nav_tabs?: string | null;
   mobile_compose?: string | null;
   undo_send_delay?: number;
+  date_format?: "browser" | "iso";
 }
 
 /** Safely parse the mobile_nav_tabs JSON array. Malformed input returns []. */

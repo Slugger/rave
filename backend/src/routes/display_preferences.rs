@@ -109,6 +109,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             }),
         )
@@ -155,6 +156,7 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                date_format: None,
                 undo_send_delay: None,
             }),
         )

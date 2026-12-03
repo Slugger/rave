@@ -230,17 +230,26 @@ export function DisplaySettings() {
         />
         <SegmentedControl
           label="Date format"
-          description="How dates and times are written (this device)"
+          description="How dates and times are written (all devices)"
           value={dateFormat}
           options={[
             { value: "browser", label: "Browser" },
             { value: "iso", label: "ISO 2026-12-03 14:00" },
           ]}
           onChange={(v) => {
-            setDateFormat(v);
             setDateFormatState(v);
-            // Dates are formatted as they are drawn; redraw everything.
-            window.location.reload();
+            // Saved with the account, so every device follows; then redraw
+            // everything, as dates are formatted when they are drawn.
+            updatePrefs.mutate(
+              { date_format: v },
+              {
+                onSuccess: () => {
+                  setDateFormat(v);
+                  window.location.reload();
+                },
+                onError: (e) => toast.error(`Failed to update: ${e.message}`),
+              },
+            );
           }}
         />
         <SegmentedControl

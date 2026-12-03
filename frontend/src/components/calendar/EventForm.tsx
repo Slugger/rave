@@ -15,7 +15,7 @@ import { useGoogleCalendars,
   useUpdateEvent,
   useCalendarEvent,
 } from "@/hooks/useCalendar";
-import { shiftEnd, toLocalInput,
+import { getEventColorClasses, shiftEnd, toLocalInput,
   EVENT_COLORS,
   REMINDER_OPTIONS,
   formatDateTimeLocal,
@@ -300,6 +300,12 @@ export function EventForm() {
             style={isMobile ? undefined : floating.style}
           >
             {!isMobile && floating.resizeHandle}
+            {/* The event's colour, as in the event view (drag it to move the window) */}
+            <div
+              className={cn("-mx-4 -mt-4 mb-4 rounded-t-lg sm:-mx-6 sm:-mt-6", getEventColorClasses(form.color).dot, isMobile ? "h-2" : "h-3")}
+              onPointerDown={isMobile ? undefined : floating.dragProps.onPointerDown}
+              style={isMobile ? undefined : floating.dragProps.style}
+            />
             <div
               className="mb-4 flex items-center justify-between"
               onPointerDown={isMobile ? undefined : floating.dragProps.onPointerDown}
