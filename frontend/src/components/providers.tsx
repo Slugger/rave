@@ -57,6 +57,13 @@ function CachePersistence({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const accountId = useAuthStore((s) => s.activeAccountId);
   const [restoredFor, setRestoredFor] = useState<string | null>(null);
+  // The static HTML was rendered without an account (no localStorage on the
+  // server). Hiding the children already during hydration made React's tree
+  // differ from that HTML, and the server's "Loading..." spinner stayed in the
+  // page behind the app. So the first (hydration) render matches the HTML, and
+  // the wait for the cache starts after it.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []); // eslint-disable-line react-hooks/set-state-in-effect -- render once like the server before gating
 
   useEffect(() => {
     if (!accountId) return;
@@ -77,7 +84,7 @@ function CachePersistence({ children }: { children: React.ReactNode }) {
     };
   }, [accountId, queryClient]);
 
-  if (accountId && restoredFor !== accountId) return null;
+  if (hydrated && accountId && restoredFor !== accountId) return null;
   return <>{children}</>;
 }
 
