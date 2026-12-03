@@ -1240,6 +1240,50 @@
     }
 
     #[tokio::test]
+    async fn stale_cached_folder_is_served_without_waiting_for_imap() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let dd = data_dir.path().to_str().unwrap();
+        let config = test_config_with_imap(static_dir.path().to_str().unwrap(), dd);
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let inbox_id = crate::folder_cipher::FolderCipher::from_session_token(&token).encrypt("INBOX");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(dd, &user_hash);
+        {
+            let conn = test_open_db(dd, &user_hash);
+            crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name: "INBOX", delimiter: Some("/"), parent: None, flags_csv: "", is_subscribed: true, total_count: 1, unread_count: 0, uid_validity: 7, highest_modseq: 0 }).unwrap();
+            crate::db::messages::upsert_message(&conn, "INBOX", 1, UpsertMessageParams { message_id: Some("<a@ex>"), in_reply_to: None, references_header: None, subject: "Cached", from_address: "a@ex", from_name: "A", to_json: "[]", cc_json: "[]", date: "", date_epoch: 1, flags_csv: "\\Seen", size: 1, has_attachments: false, snippet: "", reaction: None }).unwrap();
+            // Synced an hour ago: past the freshness window, not invalidated.
+            conn.execute("UPDATE folders SET messages_updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour')", []).unwrap();
+        }
+
+        // Any IMAP call fails: the answer must come from the cache.
+        let mock = MockImapClient::new().with_error(crate::imap::error::ImapError::AuthenticationFailed);
+        let imap_client: Arc<dyn ImapClient> = Arc::new(mock);
+        let app = create_router(AppServices { config, store, imap_client, search_engine: test_search_engine(dd), db_pool_manager: test_db_pool_manager(dd), ..test_services("/tmp") });
+
+        let get = |refresh: bool| {
+            let mut req = Request::builder()
+                .uri(format!("/api/folders/{inbox_id}/messages?page=0&per_page=50{}", if refresh { "&refresh=true" } else { "" }))
+                .header("x-requested-with", "XMLHttpRequest");
+            for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+                req = req.header(name, value);
+            }
+            req.body(Body::empty()).unwrap()
+        };
+        let response = app.clone().oneshot(get(false)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["messages"][0]["subject"], "Cached");
+
+        // An explicit refresh still asks the server first.
+        let response = app.oneshot(get(true)).await.unwrap();
+        assert_ne!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
     async fn get_message_returns_sanitized_html() {
         let static_dir = setup_static_dir();
         let data_dir = TempDir::new().unwrap();

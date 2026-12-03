@@ -110,8 +110,10 @@ enum SyncOutcome {
 ///
 /// Returns paginated messages using a cache-first strategy:
 /// 1. If the folder was synced within `FOLDER_MESSAGES_TTL_SECS`, serve from cache.
-/// 2. Otherwise do a lightweight IMAP SELECT to check for new messages and sync
-///    only what's new.
+/// 2. If it has cached mail, serve that too and wake the sync worker, whose
+///    changes reach the client over the WebSocket.
+/// 3. Otherwise (never loaded, invalidated, or `refresh=true`) do a lightweight
+///    IMAP SELECT to check for new messages and sync only what's new first.
 pub async fn list_messages(
     Extension(session): Extension<SessionState>,
     services: super::AppServices,
@@ -168,7 +170,23 @@ pub async fn list_messages(
         .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?
     };
 
-    if !initial.folder_fresh {
+    // A folder with cached mail is served from the cache at once; the sync
+    // worker checks the server (STATUS, new mail, flags, expunges, UIDVALIDITY)
+    // and announces changes over the WebSocket, which refetches the list.
+    // Waiting for an IMAP round trip here held up every folder switch. A
+    // folder never loaded, invalidated, or explicitly refreshed still syncs
+    // before answering.
+    let serve_cached = !initial.folder_fresh
+        && !query.refresh
+        && initial.cached_count > 0
+        && initial.cached_uid_validity != 0
+        && !initial.folder_invalidated;
+    if serve_cached {
+        let creds = build_creds(&session, &config)?;
+        sync_worker_manager
+            .ensure_worker(session.user_hash.clone(), creds)
+            .notify_one();
+    } else if !initial.folder_fresh {
         let creds = build_creds(&session, &config)?;
 
         // Do a lightweight IMAP SELECT to get folder status.
