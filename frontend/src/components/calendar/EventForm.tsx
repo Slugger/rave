@@ -303,13 +303,13 @@ export function EventForm() {
             {!isMobile && floating.resizeHandle}
             {/* The event's colour, as in the event view (drag it to move the window) */}
             <div
-              className={cn("-mx-4 -mt-4 mb-4 rounded-t-lg sm:-mx-6 sm:-mt-6", getEventColorClasses(form.color).dot, isMobile ? "h-2" : "h-3")}
+              className={cn("-mx-4 -mt-4 rounded-t-lg sm:-mx-6 sm:-mt-6", getEventColorClasses(form.color).dot, isMobile ? "h-2" : "h-3")}
               onPointerDown={isMobile ? undefined : floating.dragProps.onPointerDown}
               onDoubleClick={isMobile ? undefined : floating.dragProps.onDoubleClick}
               style={isMobile ? undefined : floating.dragProps.style}
             />
             <div
-              className="mb-4 flex items-center justify-between"
+              className="mb-4 flex items-center justify-between pt-4"
               onPointerDown={isMobile ? undefined : floating.dragProps.onPointerDown}
               onDoubleClick={isMobile ? undefined : floating.dragProps.onDoubleClick}
               style={isMobile ? undefined : floating.dragProps.style}

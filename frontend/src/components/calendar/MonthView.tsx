@@ -105,6 +105,16 @@ export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, s
     selectEvent(eventId);
   };
 
+  // Double-click opens the event straight in the editor (read-only Google
+  // calendars excepted).
+  const openEventFormForEdit = useCalendarStore((s) => s.openEventForm);
+  const handleEventDoubleClick = (e: React.MouseEvent, ev: { id: string; source: string }) => {
+    e.stopPropagation();
+    if (ev.source === "google-readonly") return;
+    selectEvent(null);
+    openEventFormForEdit(ev.id);
+  };
+
   const handleDayLabelClick = (e: React.MouseEvent, day: Date) => {
     e.stopPropagation();
     setDate(day);
@@ -193,6 +203,7 @@ export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, s
                       key={event.id}
                       event={event}
                       onClick={(e) => handleEventClick(e, event.id)}
+                      onDoubleClick={(e) => handleEventDoubleClick(e, event)}
                       onContextMenu={handleEventContextMenu}
                       className={cn(
                         "block w-full truncate rounded px-1 py-0.5 text-left text-[10px] leading-tight",

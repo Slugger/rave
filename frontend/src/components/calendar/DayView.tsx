@@ -72,6 +72,16 @@ export function DayView({ timeFormat }: DayViewProps) {
     selectEvent(eventId);
   };
 
+  // Double-click opens the event straight in the editor (read-only Google
+  // calendars excepted).
+  const openEventFormForEdit = useCalendarStore((s) => s.openEventForm);
+  const handleEventDoubleClick = (e: React.MouseEvent, ev: { id: string; source: string }) => {
+    e.stopPropagation();
+    if (ev.source === "google-readonly") return;
+    selectEvent(null);
+    openEventFormForEdit(ev.id);
+  };
+
   const DAY_COL_CAP = 5;
   const [overflowPopover, setOverflowPopover] = useState<EventListPopoverState | null>(null);
   const [contextMenu, setContextMenu] = useState<CalendarContextMenuState | null>(null);
@@ -110,6 +120,7 @@ export function DayView({ timeFormat }: DayViewProps) {
                   key={ev.id}
                   type="button"
                   onClick={(e) => handleEventClick(e, ev.id)}
+                      onDoubleClick={(e) => handleEventDoubleClick(e, ev)}
                   className={cn(
                     "block w-full truncate rounded px-2 py-1 text-left text-xs",
                     colors.bg,
@@ -181,6 +192,7 @@ export function DayView({ timeFormat }: DayViewProps) {
                         key={event.id}
                         event={event}
                         onClick={(e) => handleEventClick(e, event.id)}
+                      onDoubleClick={(e) => handleEventDoubleClick(e, event)}
                         onContextMenu={handleEventContextMenu}
                         className={cn(
                           "absolute overflow-hidden rounded px-2 py-1 text-left text-xs leading-tight",

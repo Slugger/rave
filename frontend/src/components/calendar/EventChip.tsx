@@ -7,6 +7,8 @@ import type { CalendarEvent } from "@/types/calendar";
 type EventChipProps = {
   event: CalendarEvent;
   onClick: (e: React.MouseEvent) => void;
+  /** Double-click: open the event in the editor. */
+  onDoubleClick?: (e: React.MouseEvent) => void;
   onContextMenu: (x: number, y: number, event: CalendarEvent) => void;
   className?: string;
   style?: React.CSSProperties;
@@ -22,6 +24,7 @@ type EventChipProps = {
 export function EventChip({
   event,
   onClick,
+  onDoubleClick,
   onContextMenu,
   className,
   style,
@@ -53,6 +56,7 @@ export function EventChip({
       style={style}
       title={title}
       onClick={handleClick}
+      onDoubleClick={onDoubleClick}
       onContextMenu={handleContextMenu}
       {...longPress.handlers}
     >
