@@ -94,7 +94,7 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
 
         setSearchQuery(normalizedValue);
         setSearchActive(true);
-      }, 300);
+      }, 400);
     },
     [cancelDebounce, clearSearch, setSearchActive, setSearchQuery],
   );
