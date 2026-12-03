@@ -10,8 +10,9 @@
 //!   watching without a browser.
 //! - Every minute each remembered user is checked: watched while they have a
 //!   push subscription or the vacation responder on, released otherwise.
-//! - A user is forgotten on logout, and when no Rav client has connected for
-//!   the session timeout.
+//! - A user is forgotten when the last session of the mailbox signs out, when
+//!   no Rav client has been connected for the session timeout, and when the
+//!   server rejects the stored password (changed elsewhere).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -31,6 +32,8 @@ use crate::realtime::worker::SyncWorkerManager;
 
 const FILE_NAME: &str = "background.bin";
 const TICK: Duration = Duration::from_secs(60);
+/// While a client stays connected, `last_seen` is written to disk this often.
+const SAVE_SEEN_EVERY: u64 = 3600;
 
 static GLOBAL: OnceLock<Arc<BackgroundWatch>> = OnceLock::new();
 
@@ -53,6 +56,8 @@ struct Stored {
 struct Watch {
     creds: ImapCredentials,
     last_seen: u64,
+    /// When `last_seen` was last written to disk.
+    saved_seen: u64,
     /// Set while the watch holds an IDLE subscription and rings the worker.
     keepalive: Option<JoinHandle<()>>,
 }
@@ -66,6 +71,10 @@ pub struct BackgroundWatch {
     transport: Arc<MailTransport>,
     db_pool_manager: Arc<db::pool::DbPoolManager>,
     users: Mutex<HashMap<String, Watch>>,
+    /// One check (hold/release) at a time: the minute tick and a connecting
+    /// client could otherwise both take an IDLE subscription and leave a
+    /// keepalive task running that nothing stops.
+    check_lock: tokio::sync::Mutex<()>,
 }
 
 /// Load remembered users and start the minute loop.
@@ -87,6 +96,7 @@ pub fn init(
         transport,
         db_pool_manager,
         users: Mutex::new(HashMap::new()),
+        check_lock: tokio::sync::Mutex::new(()),
     });
     watch.load_all();
     let _ = GLOBAL.set(Arc::clone(&watch));
@@ -201,6 +211,7 @@ impl BackgroundWatch {
                         password: stored.password,
                     },
                     last_seen: stored.last_seen,
+                    saved_seen: stored.last_seen,
                     keepalive: None,
                 },
             );
@@ -221,6 +232,7 @@ impl BackgroundWatch {
             match users.get_mut(user_hash) {
                 Some(w) => {
                     w.last_seen = seen;
+                    w.saved_seen = seen;
                     let changed = w.creds.password != creds.password || w.creds.host != creds.host;
                     w.creds = creds;
                     changed && w.keepalive.is_some()
@@ -231,6 +243,7 @@ impl BackgroundWatch {
                         Watch {
                             creds,
                             last_seen: seen,
+                            saved_seen: seen,
                             keepalive: None,
                         },
                     );
@@ -242,6 +255,53 @@ impl BackgroundWatch {
             self.release(user_hash).await;
         }
         self.check(user_hash).await;
+    }
+
+    /// A connected client is still there (called on its WebSocket pings), so the
+    /// login is not dropped as unused while a tab stays open for days.
+    pub fn touch(&self, user_hash: &str) {
+        let seen = now();
+        let save = {
+            let mut users = self.users.lock().unwrap();
+            let Some(w) = users.get_mut(user_hash) else { return };
+            w.last_seen = seen;
+            if seen.saturating_sub(w.saved_seen) >= SAVE_SEEN_EVERY {
+                w.saved_seen = seen;
+                Some(w.creds.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(creds) = save {
+            self.save(user_hash, &creds, seen);
+        }
+    }
+
+    /// The mailbox password was changed in Rav: keep watching with the new one.
+    pub async fn update_password(self: &Arc<Self>, user_hash: &str, password: &str) {
+        let creds = {
+            let mut users = self.users.lock().unwrap();
+            let Some(w) = users.get_mut(user_hash) else { return };
+            w.creds.password = password.to_string();
+            w.creds.clone()
+        };
+        self.remember(user_hash, creds).await;
+    }
+
+    /// The server rejected this password. If it is the stored one, the login
+    /// is useless (the password was changed elsewhere): forget it rather than
+    /// keep retrying it. A client signing in again stores the new one.
+    pub async fn login_rejected(&self, user_hash: &str, password: &str) {
+        let stored = self
+            .users
+            .lock()
+            .unwrap()
+            .get(user_hash)
+            .is_some_and(|w| w.creds.password == password);
+        if stored {
+            tracing::warn!("Background watch: stored login rejected by the server, forgotten");
+            self.forget(user_hash).await;
+        }
     }
 
     /// Logged out: stop watching and delete the stored login.
@@ -277,6 +337,7 @@ impl BackgroundWatch {
     }
 
     async fn check(self: &Arc<Self>, user_hash: &str) {
+        let _one_at_a_time = self.check_lock.lock().await;
         let (expired, watching) = {
             let users = self.users.lock().unwrap();
             let Some(w) = users.get(user_hash) else {

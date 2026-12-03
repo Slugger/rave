@@ -814,13 +814,15 @@ pub async fn remove_account(
             .into_response();
     }
 
-    if let (Some(watch), Some(session)) = (
-        crate::realtime::background::global(),
-        browser_accounts.iter().find(|s| s.account_id == account_id),
-    ) {
-        watch.forget(&session.user_hash).await;
-    }
+    let removed_user = browser_accounts.iter().find(|s| s.account_id == account_id).map(|s| s.user_hash.clone());
     store.remove_account(&account_id);
+    // The background login goes with the last session of the mailbox; signing
+    // out on one device must not stop notifications on the others.
+    if let (Some(watch), Some(user_hash)) = (crate::realtime::background::global(), removed_user)
+        && !store.has_user_sessions(&user_hash)
+    {
+        watch.forget(&user_hash).await;
+    }
 
     let secure = config.environment != "development";
     let cookie = clearing_account_cookie(&account_id, secure);
@@ -851,16 +853,21 @@ pub async fn logout(
 
     if let Some(ref browser_id) = browser_id {
         let accounts = store.get_browser_accounts(browser_id);
-        for account in accounts {
-            if let Some(watch) = crate::realtime::background::global() {
-                watch.forget(&account.user_hash).await;
-            }
+        for account in &accounts {
             cookies_to_clear.push(clearing_account_cookie(
                 &account.account_id,
                 config.environment != "development",
             ));
         }
         store.remove_browser(browser_id);
+        // Forget the background login only for mailboxes no other device is signed in to.
+        if let Some(watch) = crate::realtime::background::global() {
+            for account in &accounts {
+                if !store.has_user_sessions(&account.user_hash) {
+                    watch.forget(&account.user_hash).await;
+                }
+            }
+        }
     }
 
     let secure = config.environment != "development";
@@ -1052,6 +1059,9 @@ pub async fn change_password(
     // invalid: move everything that logs in on the user's behalf over.
     let signed_out = store.rotate_password(&session.account_id, &session.user_hash, &body.new_password);
     sync_worker_manager.update_password(&session.user_hash, &body.new_password);
+    if let Some(watch) = crate::realtime::background::global() {
+        watch.update_password(&session.user_hash, &body.new_password).await;
+    }
     outbox_worker_manager.update_password(&session.user_hash, &body.new_password);
     idle_manager
         .restart_with_credentials(

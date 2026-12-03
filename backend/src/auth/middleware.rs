@@ -60,8 +60,13 @@ fn extract_cookie_value(req: &Request, cookie_name: &str) -> Option<String> {
 
 /// All `rav_session_<account_id>=<token>` cookies as `(account_id, token)`.
 fn extract_all_session_cookies(req: &Request) -> Vec<(String, String)> {
+    session_cookies(req.headers())
+}
+
+/// All `rav_session_<account_id>=<token>` cookies in these headers.
+pub(crate) fn session_cookies(headers: &axum::http::HeaderMap) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for value in req.headers().get_all("cookie") {
+    for value in headers.get_all("cookie") {
         let Ok(header_str) = value.to_str() else { continue };
         for segment in header_str.split(';') {
             if let Some(rest) = segment.trim().strip_prefix("rav_session_")

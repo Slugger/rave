@@ -284,6 +284,11 @@ impl SessionStore {
         others.iter().filter(|id| self.remove_account(id)).count()
     }
 
+    /// Whether any session of this mailbox (in any browser) is still signed in.
+    pub fn has_user_sessions(&self, user_hash: &str) -> bool {
+        self.sessions.iter().any(|s| s.user_hash == user_hash)
+    }
+
     pub fn browser_exists(&self, browser_id: &str) -> bool {
         self.browsers.contains_key(browser_id)
     }

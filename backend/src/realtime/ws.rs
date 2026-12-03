@@ -52,7 +52,19 @@ pub async fn ws_handler(
             .into_response();
     };
 
-    let accounts = store.get_browser_accounts(&browser_id);
+    // Only accounts whose own (HttpOnly) session cookie is presented, as
+    // auth_guard requires for every API call; the browser cookie alone is
+    // readable by page script and must not be enough.
+    let tokens = crate::auth::middleware::session_cookies(&headers);
+    let accounts: Vec<AccountSession> = store
+        .get_browser_accounts(&browser_id)
+        .into_iter()
+        .filter(|a| {
+            tokens
+                .iter()
+                .any(|(id, token)| id == &a.account_id && store.get_account_session(&browser_id, id, token).is_some())
+        })
+        .collect();
 
     if accounts.is_empty() {
         return (
@@ -186,6 +198,11 @@ async fn handle_socket_multi_account(
             _ = ping_interval.tick() => {
                 if ws_tx.send(Message::Ping(vec![].into())).await.is_err() {
                     break;
+                }
+                if let Some(watch) = super::background::global() {
+                    for session in &accounts {
+                        watch.touch(&session.user_hash);
+                    }
                 }
             }
         }

@@ -135,6 +135,11 @@ impl Default for IdleManager {
     }
 }
 
+/// `run_idle_session` error for a rejected login.
+const AUTH_FAILED: &str = "IDLE login rejected";
+/// Wait after a rejected login before trying the same password again.
+const AUTH_RETRY: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 /// The inner IDLE loop with auto-reconnect and exponential backoff.
 ///
 /// This opens a dedicated IMAP connection, SELECTs the folder, and enters
@@ -160,6 +165,17 @@ async fn idle_loop(
                 // Session ended normally (shouldn't happen in practice).
                 tracing::info!(user_hash = %user_hash, folder = %folder, "IDLE session ended normally");
                 break;
+            }
+            Err(e) if e == AUTH_FAILED => {
+                // The password no longer works (changed elsewhere). Retrying
+                // every minute would get the server's address banned by auth
+                // penalties or fail2ban: drop a background login that uses it,
+                // and try again only rarely while a client may still fix it.
+                tracing::warn!(user_hash = %user_hash, folder = %folder, "IDLE login rejected; retrying in 15 minutes");
+                if let Some(watch) = crate::realtime::background::global() {
+                    watch.login_rejected(user_hash, &creds.password).await;
+                }
+                tokio::time::sleep(AUTH_RETRY).await;
             }
             Err(e) => {
                 tracing::warn!(
@@ -192,7 +208,10 @@ async fn run_idle_session(
 
     let mut session = connect(creds, &transport.imap_connect_host, &transport.imap_connector)
         .await
-        .map_err(|e| format!("IDLE connect failed: {e}"))?;
+        .map_err(|e| match e {
+            crate::imap::error::ImapError::AuthenticationFailed => AUTH_FAILED.to_string(),
+            e => format!("IDLE connect failed: {e}"),
+        })?;
 
     session
         .select_condstore(folder)
