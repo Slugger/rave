@@ -553,6 +553,32 @@
     }
 
     #[tokio::test]
+    async fn responses_are_compressed_except_images() {
+        let dir = setup_static_dir();
+        fs::write(dir.path().join("app.js"), "console.log('rave');\n".repeat(200)).unwrap();
+        fs::write(dir.path().join("pic.png"), vec![0u8; 4096]).unwrap();
+        let config = test_config(dir.path().to_str().unwrap());
+        let app = create_router(AppServices { config, store: test_store(), ..test_services("/tmp") });
+
+        let get = |uri: &str, accept: &str| {
+            Request::builder().uri(uri).header("accept-encoding", accept).body(Body::empty()).unwrap()
+        };
+        let encoding = |r: &axum::response::Response| {
+            r.headers().get("content-encoding").map(|v| v.to_str().unwrap().to_string())
+        };
+
+        let br = app.clone().oneshot(get("/app.js", "gzip, deflate, br")).await.unwrap();
+        assert_eq!(encoding(&br).as_deref(), Some("br"));
+        let gz = app.clone().oneshot(get("/app.js", "gzip")).await.unwrap();
+        assert_eq!(encoding(&gz).as_deref(), Some("gzip"));
+        let plain = app.clone().oneshot(get("/app.js", "identity")).await.unwrap();
+        assert_eq!(encoding(&plain), None);
+        let png = app.clone().oneshot(get("/pic.png", "gzip, br")).await.unwrap();
+        assert_eq!(png.status(), StatusCode::OK);
+        assert_eq!(encoding(&png), None);
+    }
+
+    #[tokio::test]
     async fn nested_spa_path_falls_back_to_index() {
         let dir = setup_static_dir();
         let config = test_config(dir.path().to_str().unwrap());
