@@ -15,7 +15,7 @@ import { useGoogleCalendars,
   useUpdateEvent,
   useCalendarEvent,
 } from "@/hooks/useCalendar";
-import { toLocalInput,
+import { shiftEnd, toLocalInput,
   EVENT_COLORS,
   REMINDER_OPTIONS,
   formatDateTimeLocal,
@@ -370,7 +370,7 @@ export function EventForm() {
                     id="event-start"
                     dateOnly={form.allDay}
                     value={form.startTime}
-                    onChange={(v) => setForm((f) => ({ ...f, startTime: v }))}
+                    onChange={(v) => setForm((f) => ({ ...f, startTime: v, endTime: shiftEnd(f.startTime, f.endTime, v) }))}
                     required
                   />
                 </div>

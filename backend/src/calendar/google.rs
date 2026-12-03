@@ -803,7 +803,7 @@ impl GoogleCalendar {
             return Err("This calendar is read-only".to_string());
         }
         let token = self.access_token(pool, user_hash, account_id).await?;
-        let ev: Event = self
+        let resp = self
             .http
             .post(format!("{API}/calendars/{}/events", urlencoding(calendar_id)))
             .bearer_auth(&token)
@@ -811,12 +811,8 @@ impl GoogleCalendar {
             .json(&event_body(input))
             .send()
             .await
-            .map_err(|e| e.to_string())?
-            .error_for_status()
-            .map_err(|e| format!("Google refused the event: {e}"))?
-            .json()
-            .await
             .map_err(|e| e.to_string())?;
+        let ev: Event = google_json(resp, "the event").await?;
         self.store(pool, user_hash, account_id, calendar_id, ev).await
     }
 
@@ -834,7 +830,7 @@ impl GoogleCalendar {
             return Err("This calendar is read-only".to_string());
         }
         let token = self.access_token(pool, user_hash, account_id).await?;
-        let ev: Event = self
+        let resp = self
             .http
             .patch(format!("{API}/calendars/{}/events/{}", urlencoding(&calendar_id), urlencoding(event_id)))
             .bearer_auth(&token)
@@ -842,12 +838,8 @@ impl GoogleCalendar {
             .json(&event_body(input))
             .send()
             .await
-            .map_err(|e| e.to_string())?
-            .error_for_status()
-            .map_err(|e| format!("Google refused the change: {e}"))?
-            .json()
-            .await
             .map_err(|e| e.to_string())?;
+        let ev: Event = google_json(resp, "the change").await?;
         self.store(pool, user_hash, account_id, &calendar_id, ev).await
     }
 
@@ -1006,7 +998,7 @@ impl GoogleCalendar {
         if !found {
             return Err("You are not a guest of this event".to_string());
         }
-        let ev: Event = self
+        let resp = self
             .http
             .patch(&url)
             .bearer_auth(&token)
@@ -1014,12 +1006,8 @@ impl GoogleCalendar {
             .json(&serde_json::json!({ "attendees": attendees }))
             .send()
             .await
-            .map_err(|e| e.to_string())?
-            .error_for_status()
-            .map_err(|e| format!("Google refused the answer: {e}"))?
-            .json()
-            .await
             .map_err(|e| e.to_string())?;
+        let ev: Event = google_json(resp, "the answer").await?;
         self.store(pool, user_hash, account_id, &calendar_id, ev).await.map(|_| ())
     }
 }
@@ -1110,6 +1098,21 @@ pub fn due_reminders(conn: &Connection, from: i64, to: i64) -> Result<Vec<DueRem
 pub fn parse_id(id: &str) -> Option<(i64, String)> {
     let (account, event) = id.strip_prefix("google:")?.split_once(':')?;
     Some((account.parse().ok()?, event.to_string()))
+}
+
+/// The JSON body of a successful Google response, or Google's own error
+/// message ("The specified time range is empty.") when it refused.
+async fn google_json<T: serde::de::DeserializeOwned>(resp: reqwest::Response, what: &str) -> Result<T, String> {
+    if resp.status().is_success() {
+        return resp.json().await.map_err(|e| e.to_string());
+    }
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    let message = serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|v| v.pointer("/error/message").and_then(|m| m.as_str()).map(str::to_string))
+        .unwrap_or_else(|| status.to_string());
+    Err(format!("Google refused {what}: {message}"))
 }
 
 /// Store (or replace) one Google event in the local copy.

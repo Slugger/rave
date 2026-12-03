@@ -390,3 +390,28 @@ export function toLocalInput(value: string): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+
+function parseLocalInput(v: string): Date | null {
+  const m = v.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/);
+  if (!m) return null;
+  return new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 0, m[5] ? +m[5] : 0);
+}
+
+function formatLocalInput(d: Date, dateOnly: boolean): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return dateOnly ? date : `${date}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/**
+ * The end after the start moved from `oldStart` to `newStart`: the event keeps
+ * its length, so moving the start never leaves the end before it.
+ */
+export function shiftEnd(oldStart: string, oldEnd: string, newStart: string): string {
+  const s0 = parseLocalInput(oldStart);
+  const e0 = parseLocalInput(oldEnd);
+  const s1 = parseLocalInput(newStart);
+  if (!s0 || !e0 || !s1) return oldEnd;
+  const length = Math.max(0, e0.getTime() - s0.getTime());
+  return formatLocalInput(new Date(s1.getTime() + length), !newStart.includes("T"));
+}
