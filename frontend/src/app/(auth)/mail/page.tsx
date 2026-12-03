@@ -102,7 +102,9 @@ export default function MailPage() {
     <WsContext.Provider value={wsContextValue}>
       <PreferencesLoader />
       {showBanner && <NotificationBanner onEnable={requestPermission} onDismiss={dismissBanner} />}
-      <div className="flex h-dvh w-full overflow-hidden">
+      {/* Pinned to the viewport: the document itself never scrolls (on phones it
+          could, which moved the calendar header out of view). */}
+      <div className="fixed inset-0 flex overflow-hidden">
         <NavRail />
         <div className="relative min-w-0 flex-1">
           <ErrorBoundary>{content}</ErrorBoundary>

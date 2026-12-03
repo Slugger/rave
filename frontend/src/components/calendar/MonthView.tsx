@@ -24,6 +24,7 @@ import type { StickerDef } from "@/types/sticker";
 import { EventChip } from "./EventChip";
 import { CalendarContextMenu, type CalendarContextMenuState } from "./CalendarContextMenu";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import type { CalendarEvent } from "@/types/calendar";
 
 type MonthViewProps = {
@@ -36,6 +37,8 @@ type MonthViewProps = {
 };
 
 export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, stickerCatalog = [] }: MonthViewProps) {
+  // Phones show two events per day so six weeks fit on the screen.
+  const maxChips = useIsMobile() ? 2 : 3;
   const selectedDate = useCalendarStore((s) => s.selectedDate);
   const setDate = useCalendarStore((s) => s.setDate);
   const setViewMode = useCalendarStore((s) => s.setViewMode);
@@ -129,7 +132,7 @@ export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, s
   };
 
   return (
-    <div className="flex flex-1 flex-col overflow-auto">
+    <div className="flex flex-1 flex-col overflow-auto overscroll-contain">
       {/* Day headers */}
       <div className="grid grid-cols-7 border-b border-border">
         {dayNames.map((name) => (
@@ -196,7 +199,7 @@ export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, s
 
               {/* Event chips */}
               <div className="space-y-0.5 overflow-hidden">
-                {dayEvents.slice(0, 3).map((event) => {
+                {dayEvents.slice(0, maxChips).map((event) => {
                   const colors = getEventColorClasses(event.color);
                   return (
                     <EventChip
@@ -221,7 +224,7 @@ export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, s
                     </EventChip>
                   );
                 })}
-                {dayEvents.length > 3 && (
+                {dayEvents.length > maxChips && (
                   <button
                     type="button"
                     onClick={(e) => {
@@ -234,7 +237,7 @@ export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, s
                     }}
                     className="text-[10px] text-muted-foreground hover:text-foreground"
                   >
-                    +{dayEvents.length - 3} more
+                    +{dayEvents.length - maxChips} more
                   </button>
                 )}
               </div>
