@@ -1,5 +1,5 @@
 /// Link proxy: sign, verify, and rewrite email href links so they pass through
-/// /api/v1/link before reaching the destination.
+/// /api/link/{user} before reaching the destination.
 ///
 /// Each proxy URL is HMAC-SHA256 signed over (url, user_hash, exp) so:
 ///   - Only the server can produce valid links (no open redirect)
@@ -80,7 +80,7 @@ pub fn rewrite_html_links(html: &str, secret: &[u8], user_hash: &str, base: &str
 
         if should_proxy(raw) {
             let signed = sign_url(secret, raw, user_hash, exp as i64);
-            let _ = write!(out, "href={quote}{base}/api/v1/link?{signed}{quote}");
+            let _ = write!(out, "href={quote}{base}/api/link/{user_hash}?{signed}{quote}");
         } else {
             let _ = write!(out, "href={quote}{raw}{quote}");
         }
@@ -107,7 +107,7 @@ pub fn sign_parts(secret: &[u8], url: &str, user_hash: &str, exp: i64) -> (Strin
     (u, encode_hex(&tag))
 }
 
-/// Verify the query params from /api/v1/link. Returns the destination URL on success.
+/// Verify the query params from /api/link/{user}. Returns the destination URL on success.
 pub fn verify(
     secret: &[u8],
     u: &str,

@@ -1,15 +1,14 @@
 use std::sync::Arc;
 
 use axum::Extension;
-use axum::extract::Query;
+use axum::extract::{Path, Query};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
-use crate::auth::session::SessionState;
 use crate::link_proxy::{LinkProxySecret, verify};
 
-/// Query params for GET /api/v1/link
+/// Query params for GET /api/link/{user}
 #[derive(Deserialize)]
 pub struct LinkParams {
     /// Base64url-encoded destination URL
@@ -20,15 +19,17 @@ pub struct LinkParams {
     pub s: String,
 }
 
+/// Signed like the image proxy (over URL, user and expiry), so it needs no
+/// session: a link opens in a new tab, which sends no active-account header.
 pub async fn redirect(
-    Extension(session): Extension<SessionState>,
+    Path(user_hash): Path<String>,
     secret: Option<Extension<Arc<LinkProxySecret>>>,
     Query(params): Query<LinkParams>,
 ) -> Response {
     let Some(Extension(secret)) = secret else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    match verify(&secret.0, &params.u, params.exp, &params.s, &session.user_hash) {
+    match verify(&secret.0, &params.u, params.exp, &params.s, &user_hash) {
         Ok(url) => {
             let mut res = Response::new(axum::body::Body::empty());
             *res.status_mut() = StatusCode::FOUND;

@@ -540,7 +540,6 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/mfa/passkeys", get(mfa::passkey_list))
         .route("/mfa/passkeys/{id}", delete(mfa::passkey_delete))
         .route("/mfa/settings/passkey-only", put(mfa::passkey_only_set))
-        .route("/link", get(link_proxy::redirect))
         .layer(middleware::from_fn(auth_guard))
         .layer(middleware::from_fn(csrf_protection));
 
@@ -563,6 +562,8 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/health", get(health::health_check))
         // Signed, cookie-less (see routes/image_proxy.rs); 404 unless IMAGE_PROXY_ENABLED.
         .route("/img/{user}/{exp}/{sig}/{u}", get(image_proxy::serve))
+        // Signed the same way; 404 unless LINK_PROXY_ENABLED.
+        .route("/link/{user}", get(link_proxy::redirect))
         // Google returns the browser here after login; the user comes from the signed state.
         .route("/calendar/google/callback", get(google_calendar::callback))
         .nest("/auth", auth_router)

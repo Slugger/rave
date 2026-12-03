@@ -86,7 +86,7 @@ pub struct AppConfig {
     #[serde(default = "default_allow_custom_mail_servers")]
     pub allow_custom_mail_servers: bool,
 
-    /// Rewrite http(s) links in rendered emails to pass through /api/v1/link.
+    /// Rewrite http(s) links in rendered emails to pass through /api/link/{user}.
     /// Each link is HMAC-signed to prevent open redirect abuse.
     /// Requires a secret persisted in data_dir/link_proxy.key (auto-generated on first run).
     #[serde(default)]

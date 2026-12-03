@@ -761,16 +761,11 @@ pub async fn get_message(
         (html, _) => html,
     };
 
-    const LINK_PROXY_MAX_CHARS: usize = 200_000;
     let body_html = match (body_html, link_proxy) {
         (Some(html), Some(Extension(secret))) if !is_encrypted => {
             let base = config.base_path.as_deref().unwrap_or("");
-            let slice = if html.len() > LINK_PROXY_MAX_CHARS {
-                &html[..html.floor_char_boundary(LINK_PROXY_MAX_CHARS)]
-            } else {
-                &html
-            };
-            Some(crate::link_proxy::rewrite_html_links(slice, &secret.0, &session.user_hash, base))
+            // The whole body: cutting it at a size dropped the end of long mail.
+            Some(crate::link_proxy::rewrite_html_links(&html, &secret.0, &session.user_hash, base))
         }
         (html, _) => html,
     };
