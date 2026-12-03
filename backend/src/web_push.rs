@@ -289,7 +289,7 @@ impl WebPush {
         };
         let sent = chrono::Utc::now();
         let payload = Payload {
-            title: "Rav test notification".to_string(),
+            title: "Rave test notification".to_string(),
             body: format!("Sent {} UTC", sent.format("%H:%M:%S")),
             tag: "rav-test".to_string(),
             hash: "#/settings/notifications".to_string(),

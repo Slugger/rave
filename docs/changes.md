@@ -1,0 +1,169 @@
+# What Rave adds to Rav
+
+Rave is a fork of [naust-mail/rav](https://github.com/naust-mail/rav) (itself a fork of
+[c0h1b4/oxi](https://github.com/c0h1b4/oxi)), used daily against a Dovecot server with a large
+(100k+ message) archive. It combines fixes that were waiting upstream with new features.
+
+**Included from others:** the bug fixes from [heraldb](https://github.com/heraldb/rav)'s deployment
+branch (search index, sync, sessions, UI and ports of oxi fixes), and two security fixes from
+[roniahmadi](https://github.com/roniahmadi/rav) (print XSS, draft path traversal).
+
+**Added in Rave:**
+
+*Server side*
+
+- **Server-side Sieve as the source of truth** (`SIEVE_SCRIPT`): the filter editor reads and writes
+  the Sieve script on the server over ManageSieve, so rules made in Roundcube, Thunderbird or by hand
+  show up in Rav and survive. Unchanged rules keep their exact text (an untouched script round-trips
+  byte for byte, CRLF included); Roundcube's `# rule:[name]` and `if false #` conventions are used;
+  anything the editor cannot show is kept and edited as Sieve text. New "domain contains/is"
+  conditions (`address :domain`). ManageSieve now uses STARTTLS.
+- **"Always junk from this sender"**: after *Mark as Junk* the confirmation offers to block the
+  sender. Blocked senders go into a "Spam senders" Sieve rule that is kept first in the script;
+  *Not Junk* takes the sender out again.
+- **Privacy image proxy** (`IMAGE_PROXY_ENABLED`): remote images load through the server, so senders
+  never see the reader's IP, browser or cookies; tracking pixels are removed; images of new mail are
+  prefetched on sync (like Apple Mail Privacy Protection), so opening a message reveals nothing.
+  Remote stylesheets and web fonts (e.g. Google Fonts) are dropped, as Gmail does.
+- **Web Push** (`PUSH_SUBJECT`): notifications for new mail also while Rav is closed, on the desktop
+  and on phones. VAPID keys are generated on first start; payloads are encrypted for the browser
+  (RFC 8291), so the push service only carries ciphertext. Pushes cover INBOX (after filtering) and
+  the other folders picked under Settings → Notifications; a click opens the message. Spam and
+  Trash never notify. Settings → Notifications can send a test notification now or in 1 or 5
+  minutes, stamped with its send time, to see how long a sleeping phone takes to show it.
+- **Mail is watched without an open window**: for users with push notifications or the vacation
+  responder on, the server keeps IMAP IDLE and the sync running after the last Rav window closes, so
+  notifications and out-of-office replies do not depend on a browser being open somewhere. The IMAP
+  login of the last session is kept encrypted with a server key (`DATA_DIR/background.key`, one file
+  per user) so this survives restarts; it is deleted on sign-out or after the session timeout without
+  a client. Note that whoever has the whole data directory can decrypt it; `BACKGROUND_WATCH=false`
+  turns this off.
+- **Message list previews**: the first line of each message, taken when bodies are cached (quoted
+  text and signatures left out), and filled in for already cached mail. HTML-only mail is now
+  full-text indexed as well.
+- **New mail in every folder at once**: when the server offers IMAP NOTIFY (RFC 5465, e.g. Dovecot),
+  the IDLE connection also hears about new mail in all other folders, so mail that server-side filters
+  file straight into a folder appears within seconds instead of at the next 30-second check. The deep
+  indexer yields to waiting new mail.
+- **Sessions survive restarts** (`SESSION_PERSIST`): stored encrypted with a key derived from the
+  session cookie, which never touches the disk. Database migrations also run when a user's database
+  is first opened, so a new one does not wait for the next login.
+- **Pages are served `no-cache`** and hashed assets as immutable, and an open app notices a new
+  deploy: it reloads in the background (not while a message is being written) or offers *Reload*.
+- Server key files (`*.key` in `DATA_DIR`) are created readable by the owner only.
+
+*In the app*
+
+- **Installable app**: web app manifest, icons and a service worker, so Chrome and Android install
+  Rav as an app with its own window. The unread count is shown in the tab title, on the favicon and,
+  where the platform supports it, on the app icon; the window title names the open folder and the
+  owner (the default identity's name).
+- **Phone layout**: rows with letter avatars and three lines (sender, subject, preview); pull down to
+  check the folder on the server; the folder tree as a drawer over the list; search behind a button
+  in the top bar; a one-line reading header; 44 px touch targets; a tapped message is marked read at
+  once. The bottom tab bar only appears when it has more than one tab. The reading header has a
+  trash button (with *Undo*); the floating button writes mail in the mail view, creates an event in
+  the calendar and is hidden in contacts and settings. The logo goes to the inbox.
+- **Faster triage**: *Trash* and *Archive* move the message at once and *Undo* moves it back; read
+  state and flags change in the list immediately. On the desktop, opening a folder shows its newest
+  message, marked read after the same short dwell as one you pick.
+- **Windows instead of dialogs** on the desktop: compose and the event view/form are movable,
+  resizable windows that leave the rest of Rav usable (read another message while writing). Place
+  and size are remembered; double-clicking the title bar maximizes. Recipient suggestions can reach
+  past the bottom of the compose window.
+- **Date format** (Settings → Display): the browser's format or ISO (`2026-12-03 14:00`), an account
+  setting that all devices follow; every date and time in Rav uses it, including the event form.
+- **The view is in the URL**: a reload keeps the open folder, message, search or settings tab, and the
+  browser's Back/Forward move between views.
+- **Recent searches**: the last ten searches (run with Enter or used to open a result) are kept on
+  the server, so every device lists them under the search field. Arrow keys and Enter pick one; ×
+  or Delete forgets one, and *Clear recent searches* forgets them all. Search results show a star
+  that can be toggled, like the message list.
+- **Saved images keep their names**: "Save image as" on an embedded (`cid:`) image offers the
+  attachment's filename, and on a remote image the name from its original URL, instead of
+  "download". Embedded images are served from the cached body for display; replies and forwards
+  still carry them inline.
+- **Images in messages**: large images (from the image button, paste or drag and drop) ask for a
+  size (Small / Medium / Large / Original, with the real file sizes) and are shrunk in the browser,
+  which also drops location and camera data; the choice can be remembered. A selected image gets
+  25 / 50 / 100 % width buttons. Pasted images are sent as inline attachments, not data URIs.
+- **Conversations as a tree**: the thread shows replies under what they answer, including your own
+  replies from Sent (marked *You*); it stays open while you move between its messages.
+- **Settings → Account** holds the account list, *Add account* and *Sign out* (the keyboard shortcuts
+  are under Display);
+  the account switcher only appears with more than one account, and the side rail is reduced to the
+  views, theme and Settings.
+
+*Calendars*
+
+- **Meeting invitations**: an invitation (`text/calendar`, iMIP) shows as a card above the message with
+  *Accept / Maybe / Decline*; the answer goes to the organizer as a `METHOD:REPLY` from the invited
+  identity, so Google Calendar, Outlook and Apple Calendar record it.
+  Google Calendar's own Yes/No/Maybe buttons inside such a mail (which only lead to Google) are hidden.
+- **Google calendars** (`GOOGLE_*`): connect one or more Google accounts under Settings → Calendars and
+  pick which calendars to show. Events are synced incrementally (sync tokens, recurring events
+  expanded) and shown next to Rav's own; a meeting seen through two accounts is shown once. New
+  events can be created in any writable Google calendar, and Google events edited or deleted (guests
+  get Google's invitations). The event detail shows how to join (Meet, phone numbers with PIN), the
+  guests and their answers, attachments, links to Google Calendar and to the invitation mail, and
+  *Yes / Maybe / No* for your own answer. Refresh tokens are stored encrypted. Rav only calls
+  Google, so it needs no public address.
+- **Reminders as push notifications**: Google events' popup reminders (or the calendar's default)
+  arrive as notifications with a calendar icon, also while Rav is open; declined meetings and all-day
+  events are skipped. Google calendars are kept in sync every ten minutes for this.
+- **Calendar view**: the week can start on Monday, ISO week numbers can be shown, and event colours
+  are tinted for readable titles. The chosen view (month/week/day) is remembered per device;
+  double-clicking an event opens it for editing; on phones the month fits the screen (two events per
+  day plus "+N more").
+
+*Fixes*
+
+- Indexing fetched bodies with `BODY[]` and so marked every indexed message read on the server; it
+  uses `BODY.PEEK[]` now.
+- The deep indexer cached raw attachment data (gigabytes on a large archive) and left `cid:` images
+  unresolved, so inline images and the attachment list were missing; it now caches what opening a
+  message does, and such cache rows are refetched.
+- Images shown in the body are not listed again as attachments, and embedded images no longer count
+  towards the length at which a message is clipped.
+- Opening a message in a long thread took seconds on a large cache: the thread lookup scanned
+  `references_header` with `LIKE '%id%'` once per message id; it now uses the indexed `thread_id`.
+- The folder list recounted unread mail and built thread previews for every folder on each request
+  (about 2 s on a 127k-message cache); previews are only sent on the first load and the counts use an
+  index.
+- Adaptive dark-mode emails took the first background in their dark CSS for the whole message (a
+  Google Calendar invitation turned light blue); only page or wrapper rules count now.
+- **Security** (from a code review): mail HTML shown in the app itself (the reply quote, the
+  signature preview) is sanitized with DOMPurify, and recipient suggestions are escaped; both let a
+  crafted mail or sender name run script in Rav. The WebSocket requires the account's HttpOnly
+  session cookie. ManageSieve refuses to log in without STARTTLS when `TLS_ENABLED`. Connecting a
+  Google account is bound to the browser that started it. With the image proxy on, the mail view
+  loads no remote image directly.
+- Saving a draft wrote the new copy only after deleting the old one, so a failed save lost the
+  draft while showing "saved".
+- Signing out removes that browser's push subscription; signing out on one device no longer stops
+  the background watch for the others; a stored login the server rejects is dropped instead of
+  retried every minute (fail2ban).
+- Search index writes no longer get lost when two happen at once; bodies that cannot be fetched
+  are skipped after three tries; the indexer only yields to real new mail. Server search keeps
+  partial hits and pauses itself on servers without full-text indexes.
+- Junk and trash folders are recognised by their special-use flags and by name in several
+  languages (`INBOX.Junk`, `Junk E-mail`, `Papperskorg`), in one place.
+- `LINK_PROXY_ENABLED` works (links pointed at a route that did not exist), and Rav works under a
+  `BASE_PATH` (service worker, manifest and icons assumed `/`).
+- A reply or forward started with `<p><br></p>`, which the editor kept as a hard break: two empty
+  lines above the signature, and the reply was sent as `<p>text<br></p>`. It starts with one empty
+  paragraph now.
+- Drafts: reopening a draft right after closing shows the latest edit, the Drafts list updates at
+  once and opens the new copy, and images removed from the text are not sent as attachments.
+  *Discard* removes every copy of the draft on the server (found by its Message-ID), also when the
+  stored UID was lost, and saving clears old copies left behind.
+- Full-text indexing no longer stalls behind trash/spam and runs on a time budget (hours instead of
+  days for a large archive).
+- New mail in folders other than the open one shows up in its list; a reload no longer flashes
+  "No messages" or a load error.
+- vCard import of grouped properties (`ITEM1.EMAIL`, as written by Thunderbird and Apple Contacts);
+  non-ASCII folder names (IMAP modified UTF-7) shown decoded; Message-ID in the sender's domain;
+  dark native controls and thin scrollbars; collapsed folders are remembered.
+
+Rave keeps Rav's internal names (cookies, storage keys, the `rav-email-server` binary) so an
+existing Rav installation upgrades without signing anyone out.

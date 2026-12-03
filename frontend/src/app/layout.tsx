@@ -18,7 +18,7 @@ const jetbrainsMono = JetBrains_Mono({
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
 export const metadata: Metadata = {
-  title: "Rav",
+  title: "Rave",
   description: "A modern email client built with Rust and Next.js",
   manifest: `${BASE}/manifest.webmanifest`,
   // New URLs (not /favicon.ico) so browsers drop the old cached icon.

@@ -36,7 +36,7 @@ export function useAppUpdate() {
         reloadIfIdle();
         if (!offered && !document.hidden) {
           offered = true;
-          toast("A new version of Rav is available", {
+          toast("A new version of Rave is available", {
             duration: Infinity,
             action: { label: "Reload", onClick: () => window.location.reload() },
           });

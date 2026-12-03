@@ -1,4 +1,4 @@
-# Rav behind your own reverse proxy (HTTPS is needed for the installable app,
+# Rave behind your own reverse proxy (HTTPS is needed for the installable app,
 # push notifications and passkeys; see docs/reverse-proxy.md).
 #
 #   cp .env.example .env   # then fill in at least IMAP_HOST and SMTP_HOST
@@ -7,20 +7,20 @@
 # To build from this checkout instead of pulling the image, replace `image:`
 # with the commented `build:` block.
 services:
-  rav:
-    image: ghcr.io/henrikekblad/rav:latest
+  rave:
+    image: ghcr.io/henrikekblad/rave:latest
     # build:
     #   context: .
     #   args:
     #     - NEXT_PUBLIC_BASE_PATH=${BASE_PATH:-}
-    container_name: rav
+    container_name: rave
     restart: unless-stopped
     env_file: .env
     ports:
       # Only reachable from this host; the reverse proxy forwards to it.
       - "127.0.0.1:3001:3001"
     volumes:
-      - rav-data:/data
+      - rave-data:/data
     healthcheck:
       test: ["CMD", "sh", "-c", "curl -f http://localhost:3001${BASE_PATH:-}/api/health"]
       interval: 30s
@@ -29,4 +29,4 @@ services:
       start_period: 5s
 
 volumes:
-  rav-data:
+  rave-data:

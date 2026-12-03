@@ -22,7 +22,7 @@ export function useDocumentTitle() {
   // "(3) Inbox – Henrik Ekblad": what is open, and whose mail (the default
   // identity's name, else the account), as the window title of the installed app.
   const owner =
-    identities?.find((i) => i.is_default)?.display_name || identities?.[0]?.display_name || accountEmail || "Rav";
+    identities?.find((i) => i.is_default)?.display_name || identities?.[0]?.display_name || accountEmail || "Rave";
   const place =
     viewMode === "mail" ? formatFolderName(activeFolder) : viewMode.charAt(0).toUpperCase() + viewMode.slice(1);
 

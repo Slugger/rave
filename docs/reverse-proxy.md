@@ -1,11 +1,11 @@
-# Running Rav behind a reverse proxy
+# Running Rave behind a reverse proxy
 
-Rav speaks plain HTTP on port 3001. Put a reverse proxy with HTTPS in front of it: browsers
+Rave speaks plain HTTP on port 3001. Put a reverse proxy with HTTPS in front of it: browsers
 only allow the parts below on a secure origin.
 
 | Needs HTTPS | Why |
 |---|---|
-| Installing Rav as an app (PWA) | Service workers only run on HTTPS (or `localhost`). |
+| Installing Rave as an app (PWA) | Service workers only run on HTTPS (or `localhost`). |
 | Push notifications | Web Push needs a service worker. |
 | Passkeys | WebAuthn needs a secure origin that matches `WEBAUTHN_RP_ORIGIN`. |
 | Session cookies | With `ENVIRONMENT=production` (recommended) they are `Secure`, which browsers drop over plain HTTP. |
@@ -13,12 +13,12 @@ only allow the parts below on a secure origin.
 What the proxy must do:
 
 - forward `/api/ws` as a **WebSocket** (new mail, flag changes and folder counts arrive over it);
-- keep that connection open for a long time (an hour or more, Rav sends pings);
+- keep that connection open for a long time (an hour or more, Rave sends pings);
 - accept request bodies of at least **25 MB** (attachments are uploaded through the API);
 - pass `Host`, `X-Forwarded-For` and `X-Forwarded-Proto`.
 
 Set `TRUSTED_PROXIES` to the proxy's address or subnet, so the login rate limit sees the real
-client and not the proxy. Rav sets its own `Cache-Control` headers (pages `no-cache`, hashed
+client and not the proxy. Rave sets its own `Cache-Control` headers (pages `no-cache`, hashed
 assets immutable), so the proxy needs no cache rules.
 
 ## Caddy
@@ -36,31 +36,31 @@ mail.example.com {
 
 ## Traefik (Docker labels)
 
-Drop the `ports:` mapping from `docker-compose.yml`, put Rav on the network Traefik uses, and
+Drop the `ports:` mapping from `docker-compose.yml`, put Rave on the network Traefik uses, and
 add labels. Traefik forwards WebSockets on its own.
 
 ```yaml
 services:
-  rav:
-    image: ghcr.io/henrikekblad/rav:latest
+  rave:
+    image: ghcr.io/henrikekblad/rave:latest
     env_file: .env
     volumes:
-      - rav-data:/data
+      - rave-data:/data
     networks:
       - proxy
     labels:
       - traefik.enable=true
-      - traefik.http.routers.rav.rule=Host(`mail.example.com`)
-      - traefik.http.routers.rav.entrypoints=websecure
-      - traefik.http.routers.rav.tls.certresolver=letsencrypt
-      - traefik.http.services.rav.loadbalancer.server.port=3001
+      - traefik.http.routers.rave.rule=Host(`mail.example.com`)
+      - traefik.http.routers.rave.entrypoints=websecure
+      - traefik.http.routers.rave.tls.certresolver=letsencrypt
+      - traefik.http.services.rave.loadbalancer.server.port=3001
 
 networks:
   proxy:
     external: true
 
 volumes:
-  rav-data:
+  rave-data:
 ```
 
 ## nginx
@@ -100,16 +100,16 @@ server {
 }
 ```
 
-## Under a path (`/rav`)
+## Under a path (`/webmail`)
 
-Rav can live under a path of an existing host. The path is built into the frontend, so build
+Rave can live under a path of an existing host. The path is built into the frontend, so build
 the image yourself with the same value:
 
 ```bash
-docker build --build-arg NEXT_PUBLIC_BASE_PATH=/rav -t rav-local .
+docker build --build-arg NEXT_PUBLIC_BASE_PATH=/webmail -t rave-local .
 ```
 
-and set `BASE_PATH=/rav` in `.env`. The proxy then forwards `/rav/` (and `/rav/api/ws` as a
+and set `BASE_PATH=/webmail` in `.env`. The proxy then forwards `/webmail/` (and `/webmail/api/ws` as a
 WebSocket) without stripping the prefix.
 
 ## Checking it

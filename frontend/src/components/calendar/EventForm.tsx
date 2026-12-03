@@ -349,7 +349,7 @@ export function EventForm() {
                     onChange={(e) => setTarget(e.target.value)}
                     className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1.5 text-sm"
                   >
-                    <option value="">Rav (this server)</option>
+                    <option value="">Rave (this server)</option>
                     {Object.entries(
                       writableCalendars.reduce<Record<string, typeof writableCalendars>>((acc, c) => {
                         (acc[c.account] ??= []).push(c);

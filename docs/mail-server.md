@@ -1,23 +1,23 @@
-# What Rav uses from the mail server
+# What Rave uses from the mail server
 
-Rav works with any IMAP + SMTP server. Some features depend on what the server offers; this
-page lists them and shows the Dovecot 2.4 settings that turn them on. Rav needs no account of
+Rave works with any IMAP + SMTP server. Some features depend on what the server offers; this
+page lists them and shows the Dovecot 2.4 settings that turn them on. Rave needs no account of
 its own: people sign in with their normal mail login.
 
-| Server feature | What it gives in Rav | Without it |
+| Server feature | What it gives in Rave | Without it |
 |---|---|---|
 | IMAP `IDLE` | New mail in the open folder within a second | Checked every 30 s |
 | IMAP `NOTIFY` (RFC 5465) | New mail in *every* folder at once (mail that server filters file into a folder shows up immediately) | Other folders are checked every 30 s |
-| Full-text search (FTS) | Search also finds mail Rav has not indexed yet, and words inside attachments | Rav's own index only (it fills in the background) |
-| ManageSieve | Filters and the vacation responder run on the server, also when no Rav window is open | Rules are kept in Rav and applied while Rav is watching the mailbox |
-| Special-use folders (`\Sent`, `\Drafts`, `\Junk`, `\Trash`, `\Archive`) | Rav finds them whatever they are called | Common names are guessed |
+| Full-text search (FTS) | Search also finds mail Rave has not indexed yet, and words inside attachments | Rave's own index only (it fills in the background) |
+| ManageSieve | Filters and the vacation responder run on the server, also when no Rave window is open | Rules are kept in Rave and applied while Rave is watching the mailbox |
+| Special-use folders (`\Sent`, `\Drafts`, `\Junk`, `\Trash`, `\Archive`) | Rave finds them whatever they are called | Common names are guessed |
 
 ## Dovecot 2.4
 
 ### IDLE and NOTIFY
 
 Both are on by default. Dovecot announces `NOTIFY` when mailbox list indexes are enabled,
-which is the default (`mailbox_list_index = yes`). Rav logs `notify=true` when it starts
+which is the default (`mailbox_list_index = yes`). Rave logs `notify=true` when it starts
 watching a mailbox.
 
 ### Special-use folders
@@ -80,7 +80,7 @@ service managesieve-login {
 }
 ```
 
-and in Rav's `.env`:
+and in Rave's `.env`:
 
 ```
 SIEVE_HOST=mail.example.com
@@ -88,22 +88,22 @@ SIEVE_PORT=4190
 SIEVE_SCRIPT=active
 ```
 
-With `SIEVE_SCRIPT` Rav edits the user's active Sieve script itself, so rules made in Rav,
-Roundcube's managesieve plugin or Thunderbird's Sieve add-on are one set of rules. Rules Rav's
+With `SIEVE_SCRIPT` Rave edits the user's active Sieve script itself, so rules made in Rave,
+Roundcube's managesieve plugin or Thunderbird's Sieve add-on are one set of rules. Rules Rave's
 editor cannot show are kept untouched and can be edited as Sieve text. The vacation responder
 writes a `vacation` rule into the same script.
 
 ### Learning spam from *Mark as Junk*
 
-Rav moves the message to the `\Junk` folder. To teach the spam filter, let Dovecot react to
+Rave moves the message to the `\Junk` folder. To teach the spam filter, let Dovecot react to
 the move with IMAPSieve, for example to pipe the message to `rspamc learn_spam` (and
 `learn_ham` when it is moved out of Junk again). See the
 [Dovecot IMAPSieve documentation](https://doc.dovecot.org/main/core/plugins/imap_sieve.html).
-With `RSPAMD_URL` set, Rav trains Rspamd itself (spam and ham).
+With `RSPAMD_URL` set, Rave trains Rspamd itself (spam and ham).
 
 ## Other servers
 
 - **Stalwart** offers IMAP, IDLE, full-text search and ManageSieve out of the box.
 - **Gmail / Google Workspace** and **Outlook.com** work where the account allows IMAP with a
   password (usually an app password). They have no ManageSieve and no NOTIFY, so filters stay
-  in Rav and folders other than the open one are checked every 30 seconds.
+  in Rave and folders other than the open one are checked every 30 seconds.

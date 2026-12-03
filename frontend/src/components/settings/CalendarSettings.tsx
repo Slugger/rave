@@ -137,7 +137,7 @@ export function CalendarSettings() {
       <div>
         <h2 className="text-lg font-semibold">Calendars</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          Show the calendars of your Google accounts in Rav&apos;s calendar. Connect each account separately,
+          Show the calendars of your Google accounts in Rave&apos;s calendar. Connect each account separately,
           e.g. a private and a work account; a meeting seen through both is shown once.
         </p>
       </div>
@@ -181,7 +181,7 @@ export function CalendarSettings() {
               variant="outline"
               size="sm"
               onClick={() => {
-                if (confirm(`Disconnect ${account.email}? Its calendars disappear from Rav.`)) disconnect.mutate(account.id);
+                if (confirm(`Disconnect ${account.email}? Its calendars disappear from Rave.`)) disconnect.mutate(account.id);
               }}
             >
               <Trash2 className="size-3.5" /> Disconnect
