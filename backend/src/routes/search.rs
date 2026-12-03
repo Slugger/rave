@@ -514,7 +514,7 @@ pub async fn search_messages(
     // Third: the IMAP server's own full-text search (Dovecot FTS), so mail whose
     // body Rav has not fetched and indexed yet is found too. Header filters
     // (from/to/dates/flags) are applied to the cached rows afterwards.
-    if !words.is_empty() && results.len() < limit && !subject_only {
+    if !words.is_empty() && results.len() < limit && !subject_only && !server_search_paused(&session.user_hash) {
         let folders: Vec<String> = match server_folder {
             Some(f) => vec![f],
             None => db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
@@ -531,9 +531,10 @@ pub async fn search_messages(
             .map(|f| f.name)
             .collect(),
         };
+        let started = std::time::Instant::now();
         let hits = match crate::routes::messages::build_creds(&session, &config) {
             Ok(creds) => tokio::time::timeout(
-                std::time::Duration::from_secs(10),
+                crate::imap::client::SEARCH_TEXT_BUDGET + std::time::Duration::from_secs(4),
                 imap_client.search_text(&creds, &folders, &words, 100),
             )
             .await
@@ -542,6 +543,11 @@ pub async fn search_messages(
             .unwrap_or_default(),
             Err(_) => Vec::new(),
         };
+        // A server without full-text indexes scans every message: after one slow
+        // search, leave the server out for a while (each pause in typing searches).
+        if started.elapsed() >= SLOW_SERVER_SEARCH {
+            pause_server_search(&session.user_hash);
+        }
         let hits: Vec<(String, u32)> = hits.into_iter().filter(|k| !seen.contains(k)).collect();
         let found = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
             Ok(hits
@@ -610,6 +616,29 @@ pub async fn search_messages(
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+/// A server search slower than this pauses server search for the user.
+const SLOW_SERVER_SEARCH: std::time::Duration = std::time::Duration::from_secs(4);
+const SERVER_SEARCH_PAUSE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+static SERVER_SEARCH_PAUSED: std::sync::LazyLock<dashmap::DashMap<String, std::time::Instant>> =
+    std::sync::LazyLock::new(dashmap::DashMap::new);
+
+fn pause_server_search(user_hash: &str) {
+    tracing::info!("Server search was slow; using only Rav's own index for {} min", SERVER_SEARCH_PAUSE.as_secs() / 60);
+    SERVER_SEARCH_PAUSED.insert(user_hash.to_string(), std::time::Instant::now() + SERVER_SEARCH_PAUSE);
+}
+
+fn server_search_paused(user_hash: &str) -> bool {
+    match SERVER_SEARCH_PAUSED.get(user_hash).map(|t| *t) {
+        Some(until) if until > std::time::Instant::now() => true,
+        Some(_) => {
+            SERVER_SEARCH_PAUSED.remove(user_hash);
+            false
+        }
+        None => false,
+    }
+}
 
 #[cfg(test)]
 mod tests {

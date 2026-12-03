@@ -37,6 +37,9 @@ pub(crate) const HEADER_FETCH_ITEMS_BASIC: &str =
 #[path = "mock.rs"]
 pub mod mock;
 
+/// How long `search_text` may run; what was found by then is returned.
+pub const SEARCH_TEXT_BUDGET: std::time::Duration = std::time::Duration::from_secs(6);
+
 /// Abstraction over IMAP operations.
 ///
 /// Every method receives explicit connection parameters so that the trait
@@ -898,17 +901,27 @@ impl ImapClient for RealImapClient {
         let query = format!("CHARSET UTF-8 {}", criteria.join(" "));
         let mut session = self.cache.acquire(creds, &self.transport.imap_connect_host, &self.transport.imap_connector).await?;
         let mut hits = Vec::new();
+        // A time budget instead of an outer timeout, so the folders searched in
+        // time still give their hits (an outer timeout threw them all away).
+        let deadline = tokio::time::Instant::now() + SEARCH_TEXT_BUDGET;
         for folder in folders {
-            if session.examine(folder).await.is_err() {
-                continue;
-            }
-            match session.uid_search(&query).await {
-                Ok(uids) => {
+            let step = async {
+                session.examine(folder).await?;
+                session.uid_search(&query).await
+            };
+            match tokio::time::timeout_at(deadline, step).await {
+                Ok(Ok(uids)) => {
                     let mut uids: Vec<u32> = uids.into_iter().collect();
                     uids.sort_unstable_by(|a, b| b.cmp(a));
                     hits.extend(uids.into_iter().take(per_folder).map(|u| (folder.clone(), u)));
                 }
-                Err(e) => tracing::debug!(folder = %folder, error = %e, "Server search failed in folder"),
+                Ok(Err(e)) => tracing::debug!(folder = %folder, error = %e, "Server search failed in folder"),
+                Err(_) => {
+                    // Out of time mid-command: the connection's state is unknown, so
+                    // it is dropped instead of going back to the cache.
+                    tracing::debug!(folder = %folder, hits = hits.len(), "Server search out of time");
+                    return Ok(hits);
+                }
             }
         }
         self.cache.release(creds, session);
