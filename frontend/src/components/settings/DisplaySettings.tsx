@@ -3,8 +3,9 @@
 import { getImageSizePref, setImageSizePref, type ImageSize } from "@/lib/imageResize";
 import { getDateFormat, setDateFormat, type DateFormat } from "@/lib/dateLocale";
 import { useCallback, useState } from "react";
-import { Code2, FileText, Loader2, Monitor, Moon, Search, Sun } from "lucide-react";
+import { Code2, FileText, Keyboard, Loader2, Monitor, Moon, Search, Sun } from "lucide-react";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
 import {
   useDisplayPreferences,
   useUpdateDisplayPreferences,
@@ -403,6 +404,19 @@ function MobileNavSection({
               </button>
             );
           })}
+        </div>
+      </div>
+
+      <div className="mt-6 rounded-lg border border-border p-4">
+        <div className="flex items-center gap-3">
+          <Keyboard className="size-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-medium">Keyboard shortcuts</div>
+            <p className="mt-0.5 text-xs text-muted-foreground">Also shown with the ? key.</p>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => useUiStore.getState().setShortcutsOpen(true)}>
+            Show
+          </Button>
         </div>
       </div>
 
