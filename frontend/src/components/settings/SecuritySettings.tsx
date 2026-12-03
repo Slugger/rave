@@ -1,5 +1,6 @@
 "use client";
 
+import { appLocale } from "@/lib/dateLocale";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence } from "framer-motion";
@@ -486,7 +487,7 @@ export function SecuritySettings() {
                   <div className="flex flex-col gap-0.5">
                     <span className="text-sm font-medium">{pk.name}</span>
                     <span className="text-xs text-muted-foreground">
-                      Enrolled {new Date(pk.created_at).toLocaleDateString()}
+                      Enrolled {new Date(pk.created_at).toLocaleDateString(appLocale())}
                     </span>
                   </div>
                   <Button

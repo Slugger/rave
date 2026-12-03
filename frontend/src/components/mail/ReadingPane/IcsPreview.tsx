@@ -1,5 +1,6 @@
 "use client";
 
+import { appLocale } from "@/lib/dateLocale";
 import { useState, useEffect } from "react";
 import {
   CalendarDays,
@@ -23,7 +24,7 @@ interface IcsPreviewProps {
 }
 
 function formatDate(date: Date): string {
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(appLocale(), {
     weekday: "long",
     year: "numeric",
     month: "long",
@@ -32,7 +33,7 @@ function formatDate(date: Date): string {
 }
 
 function formatTime(date: Date): string {
-  return date.toLocaleTimeString(undefined, {
+  return date.toLocaleTimeString(appLocale(), {
     hour: "numeric",
     minute: "2-digit",
   });

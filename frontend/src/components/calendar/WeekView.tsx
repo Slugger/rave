@@ -1,5 +1,6 @@
 "use client";
 
+import { appLocale } from "@/lib/dateLocale";
 import { useMemo, useRef, useEffect, useState } from "react";
 import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useCalendarEvents } from "@/hooks/useCalendar";
@@ -144,7 +145,7 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat }: 
             )}
           >
             <div className="text-xs text-muted-foreground">
-              {day.toLocaleDateString(undefined, { weekday: "short" })}
+              {day.toLocaleDateString(appLocale(), { weekday: "short" })}
             </div>
             <div
               className={cn(

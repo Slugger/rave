@@ -1,3 +1,4 @@
+import { appLocale } from "@/lib/dateLocale";
 /** Format bytes as human-readable file size. */
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -35,7 +36,7 @@ export function humanizeDate(iso: string): string {
   }
 
   // Older — show normal date
-  return date.toLocaleString(undefined, {
+  return date.toLocaleString(appLocale(), {
     month: "short",
     day: "numeric",
     year: "numeric",

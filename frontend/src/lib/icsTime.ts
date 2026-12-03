@@ -1,3 +1,4 @@
+import { appLocale } from "@/lib/dateLocale";
 /** Formatting iCalendar dates and times (as written in an invitation) for display. */
 
 function parts(v: string) {
@@ -24,16 +25,16 @@ export function formatIcsRange(start: string, end: string | null, tzid: string |
 
   if (allDay || s.h === null) {
     const d = new Date(s.y, s.mo - 1, s.d);
-    return d.toLocaleDateString(undefined, dateFmt);
+    return d.toLocaleDateString(appLocale(), dateFmt);
   }
   const toDate = (p: NonNullable<ReturnType<typeof parts>>) =>
     p.utc ? new Date(Date.UTC(p.y, p.mo - 1, p.d, p.h ?? 0, p.mi)) : new Date(p.y, p.mo - 1, p.d, p.h ?? 0, p.mi);
   const sd = toDate(s);
-  let out = `${sd.toLocaleDateString(undefined, dateFmt)}, ${sd.toLocaleTimeString(undefined, timeFmt)}`;
+  let out = `${sd.toLocaleDateString(appLocale(), dateFmt)}, ${sd.toLocaleTimeString(appLocale(), timeFmt)}`;
   if (e && e.h !== null) {
     const ed = toDate(e);
     const sameDay = ed.toDateString() === sd.toDateString();
-    out += `–${sameDay ? "" : ed.toLocaleDateString(undefined, dateFmt) + ", "}${ed.toLocaleTimeString(undefined, timeFmt)}`;
+    out += `–${sameDay ? "" : ed.toLocaleDateString(appLocale(), dateFmt) + ", "}${ed.toLocaleTimeString(appLocale(), timeFmt)}`;
   }
   if (!s.utc && tzid && tzid !== here) out += ` (${tzid})`;
   return out;

@@ -1,5 +1,6 @@
 "use client";
 
+import { appLocale } from "@/lib/dateLocale";
 import { Trash2, Building2, Mail, StickyNote, Clock, Tag, Users, Plus, Send, Pencil, Star } from "lucide-react";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { AnimatePresence } from "framer-motion";
@@ -21,7 +22,7 @@ import { apiGet } from "@/lib/api";
 
 function formatDate(dateStr: string): string {
   try {
-    return new Date(dateStr).toLocaleDateString(undefined, {
+    return new Date(dateStr).toLocaleDateString(appLocale(), {
       year: "numeric",
       month: "short",
       day: "numeric",

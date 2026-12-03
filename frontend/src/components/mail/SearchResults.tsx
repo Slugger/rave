@@ -1,5 +1,6 @@
 "use client";
 
+import { appLocale } from "@/lib/dateLocale";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { AnimatePresence } from "framer-motion";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
@@ -29,7 +30,7 @@ function formatDate(dateStr: string): string {
     date.getDate() === now.getDate();
 
   if (isToday) {
-    return date.toLocaleTimeString(undefined, {
+    return date.toLocaleTimeString(appLocale(), {
       hour: "numeric",
       minute: "2-digit",
     });
@@ -37,25 +38,25 @@ function formatDate(dateStr: string): string {
 
   const msPerDay = 86_400_000;
   const daysDiff = Math.floor((now.getTime() - date.getTime()) / msPerDay);
-  const time = date.toLocaleTimeString(undefined, {
+  const time = date.toLocaleTimeString(appLocale(), {
     hour: "numeric",
     minute: "2-digit",
   });
 
   if (daysDiff < 7 && daysDiff >= 0) {
-    const day = date.toLocaleDateString(undefined, { weekday: "short" });
+    const day = date.toLocaleDateString(appLocale(), { weekday: "short" });
     return `${day} ${time}`;
   }
 
   if (date.getFullYear() === now.getFullYear()) {
-    const day = date.toLocaleDateString(undefined, {
+    const day = date.toLocaleDateString(appLocale(), {
       month: "short",
       day: "numeric",
     });
     return `${day} ${time}`;
   }
 
-  const day = date.toLocaleDateString(undefined, {
+  const day = date.toLocaleDateString(appLocale(), {
     month: "2-digit",
     day: "2-digit",
     year: "2-digit",

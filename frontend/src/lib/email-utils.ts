@@ -1,3 +1,4 @@
+import { appLocale } from "@/lib/dateLocale";
 /**
  * Email utility functions for reply, reply-all, and forward.
  */
@@ -162,7 +163,7 @@ function quoteText(text: string): string {
 function formatQuoteDate(iso: string): string {
   try {
     const date = new Date(iso);
-    return date.toLocaleString(undefined, {
+    return date.toLocaleString(appLocale(), {
       month: "short",
       day: "numeric",
       year: "numeric",

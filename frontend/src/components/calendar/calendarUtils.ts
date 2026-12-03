@@ -1,3 +1,4 @@
+import { appLocale } from "@/lib/dateLocale";
 /**
  * Calendar utility functions for date manipulation and formatting.
  */
@@ -146,7 +147,7 @@ export function formatTime(
   const date = new Date(dateStr);
   if (isNaN(date.getTime())) return dateStr;
 
-  return date.toLocaleTimeString(undefined, {
+  return date.toLocaleTimeString(appLocale(), {
     hour: "numeric",
     minute: "2-digit",
     ...(format === "24h" && { hourCycle: "h23" }),
@@ -155,12 +156,12 @@ export function formatTime(
 
 /** Format month and year for header display. */
 export function formatMonthYear(date: Date): string {
-  return date.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  return date.toLocaleDateString(appLocale(), { month: "long", year: "numeric" });
 }
 
 /** Format a date for day view header. */
 export function formatDayHeader(date: Date): string {
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(appLocale(), {
     weekday: "long",
     month: "long",
     day: "numeric",

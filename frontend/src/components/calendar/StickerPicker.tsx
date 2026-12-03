@@ -1,5 +1,6 @@
 "use client";
 
+import { appLocale } from "@/lib/dateLocale";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
@@ -58,7 +59,7 @@ export function StickerPicker({
   if (typeof document === "undefined" || !open) return null;
 
   const label = date
-    ? date.toLocaleDateString(undefined, { month: "long", day: "numeric" })
+    ? date.toLocaleDateString(appLocale(), { month: "long", day: "numeric" })
     : "";
 
   return createPortal(

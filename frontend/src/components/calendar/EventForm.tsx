@@ -23,6 +23,7 @@ import { toLocalInput,
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { cn } from "@/lib/utils";
+import { DateTimeField } from "./DateTimeField";
 const TARGET_KEY = "rav-calendar-target";
 const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -364,21 +365,21 @@ export function EventForm() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="event-start">Start</Label>
-                  <Input
+                  <DateTimeField
                     id="event-start"
-                    type={form.allDay ? "date" : "datetime-local"}
+                    dateOnly={form.allDay}
                     value={form.startTime}
-                    onChange={(e) => setForm((f) => ({ ...f, startTime: e.target.value }))}
+                    onChange={(v) => setForm((f) => ({ ...f, startTime: v }))}
                     required
                   />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="event-end">End</Label>
-                  <Input
+                  <DateTimeField
                     id="event-end"
-                    type={form.allDay ? "date" : "datetime-local"}
+                    dateOnly={form.allDay}
                     value={form.endTime}
-                    onChange={(e) => setForm((f) => ({ ...f, endTime: e.target.value }))}
+                    onChange={(v) => setForm((f) => ({ ...f, endTime: v }))}
                     required
                   />
                 </div>

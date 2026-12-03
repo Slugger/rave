@@ -1,5 +1,6 @@
 "use client";
 
+import { appLocale } from "@/lib/dateLocale";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { ChevronDown, ChevronRight, Paperclip } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -93,7 +94,7 @@ function formatThreadDate(dateStr: string): string {
   const date = new Date(dateStr);
   if (isNaN(date.getTime())) return dateStr;
 
-  return date.toLocaleString(undefined, {
+  return date.toLocaleString(appLocale(), {
     month: "short",
     day: "numeric",
     hour: "numeric",

@@ -1,5 +1,6 @@
 "use client";
 
+import { appLocale } from "@/lib/dateLocale";
 import { useMemo, useState } from "react";
 import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useCalendarEvents } from "@/hooks/useCalendar";
@@ -217,7 +218,7 @@ export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, s
                       setOverflowPopover({
                         anchor: e.currentTarget.getBoundingClientRect(),
                         events: dayEvents,
-                        title: day.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }),
+                        title: day.toLocaleDateString(appLocale(), { weekday: "long", month: "long", day: "numeric" }),
                       });
                     }}
                     className="text-[10px] text-muted-foreground hover:text-foreground"

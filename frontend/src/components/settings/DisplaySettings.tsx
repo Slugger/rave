@@ -1,6 +1,7 @@
 "use client";
 
 import { getImageSizePref, setImageSizePref, type ImageSize } from "@/lib/imageResize";
+import { getDateFormat, setDateFormat, type DateFormat } from "@/lib/dateLocale";
 import { useCallback, useState } from "react";
 import { Code2, FileText, Loader2, Monitor, Moon, Search, Sun } from "lucide-react";
 import { toast } from "sonner";
@@ -59,6 +60,7 @@ function SegmentedControl<T extends string>({
 export function DisplaySettings() {
   const { data: prefs, isLoading } = useDisplayPreferences();
   const [imageSize, setImageSize] = useState<ImageSize | "ask">(() => getImageSizePref());
+  const [dateFormat, setDateFormatState] = useState<DateFormat>(() => getDateFormat());
   const updatePrefs = useUpdateDisplayPreferences();
   const setDensity = useUiStore((s) => s.setDensity);
   const setTheme = useUiStore((s) => s.setTheme);
@@ -225,6 +227,21 @@ export function DisplaySettings() {
               { onError: (e) => toast.error(`Failed to update: ${e.message}`) },
             )
           }
+        />
+        <SegmentedControl
+          label="Date format"
+          description="How dates and times are written (this device)"
+          value={dateFormat}
+          options={[
+            { value: "browser", label: "Browser" },
+            { value: "iso", label: "ISO 2026-12-03 14:00" },
+          ]}
+          onChange={(v) => {
+            setDateFormat(v);
+            setDateFormatState(v);
+            // Dates are formatted as they are drawn; redraw everything.
+            window.location.reload();
+          }}
         />
         <SegmentedControl
           label="Inserted images"

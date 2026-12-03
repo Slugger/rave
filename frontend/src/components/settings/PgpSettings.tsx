@@ -1,5 +1,6 @@
 "use client";
 
+import { appLocale } from "@/lib/dateLocale";
 import { useState } from "react";
 import { KeyRound, Trash2, Download, Plus, Loader2, Shield } from "lucide-react";
 import { toast } from "sonner";
@@ -187,7 +188,7 @@ export function PgpSettings() {
                   {key.fingerprint.match(/.{1,4}/g)?.join(" ") ?? key.fingerprint}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  Added {new Date(key.created_at * 1000).toLocaleDateString()}
+                  Added {new Date(key.created_at * 1000).toLocaleDateString(appLocale())}
                   {key.identity_id && " - linked to identity"}
                 </span>
               </div>
