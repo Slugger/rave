@@ -70,7 +70,8 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   notifications and out-of-office replies do not depend on a browser being open somewhere. The IMAP
   login of the last session is kept encrypted with a server key (`DATA_DIR/background.key`, one file
   per user) so this survives restarts; it is deleted on sign-out or after the session timeout without
-  a client. Note that whoever has the whole data directory can decrypt it.
+  a client. Note that whoever has the whole data directory can decrypt it; `BACKGROUND_WATCH=false`
+  turns this off.
 - **Message list previews**: the first line of each message, taken when bodies are cached (quoted
   text and signatures left out), and filled in for already cached mail. HTML-only mail is now
   full-text indexed as well.
@@ -193,6 +194,7 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 | `IMAGE_PROXY_ENABLED` | `false` | Load remote images through the privacy proxy and drop tracking pixels. |
 | `IMAGE_PREFETCH_DAYS` | `14` | Prefetch images of messages newer than this when they are synced. |
 | `SESSION_PERSIST` | `false` | Keep sessions across restarts (encrypted under `DATA_DIR/sessions`). |
+| `BACKGROUND_WATCH` | `true` | Watch mail for push and the vacation responder while no Rav window is open. Keeps the IMAP login encrypted under `DATA_DIR`; `false` never stores it. |
 | `PUSH_SUBJECT` | project URL | Contact sent to push services with each push (a `mailto:` or `https:` URL). |
 | `GOOGLE_CLIENT_ID` | none | OAuth client for Google calendars (all three `GOOGLE_*` must be set). |
 | `GOOGLE_CLIENT_SECRET` | none | Its secret. |

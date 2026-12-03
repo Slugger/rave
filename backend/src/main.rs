@@ -142,7 +142,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Keep watching mail for push notifications and the vacation responder
     // while no Rav window is open.
-    if let Err(e) = realtime::background::init(
+    if !config.background_watch {
+        tracing::info!("Background mail watch off (BACKGROUND_WATCH=false)");
+    } else if let Err(e) = realtime::background::init(
         &config.data_dir,
         Duration::from_secs(config.session_timeout_hours * 3600),
         Arc::clone(&idle_manager),

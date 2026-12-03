@@ -40,8 +40,16 @@ pub async fn push_filters(config: &Arc<AppConfig>, email: &str, password: &str, 
     }
 }
 
-/// An open server-side script: edit it with `script`, then `save`.
+/// One edit of a user's script at a time. Each edit reads the script,
+/// changes it and writes it back; two at once (a filter saved while Mark as
+/// Junk adds a sender) would otherwise lose one of the changes.
+static EDIT_LOCKS: std::sync::LazyLock<dashmap::DashMap<String, Arc<tokio::sync::Mutex<()>>>> =
+    std::sync::LazyLock::new(dashmap::DashMap::new);
+
+/// An open server-side script: edit it with `script`, then `save`. The user's
+/// edit lock is held until it is saved, closed or dropped.
 pub struct ServerScript {
+    _editing: tokio::sync::OwnedMutexGuard<()>,
     conn: SieveConn,
     name: String,
     /// The script did not exist (or none was active): create and activate it on save.
@@ -55,6 +63,8 @@ impl ServerScript {
     pub async fn open(config: &AppConfig, email: &str, password: &str) -> Result<Self, String> {
         let target = target(config).ok_or("ManageSieve is not configured")?;
         let wanted = config.sieve_script.clone().ok_or("SIEVE_SCRIPT is not set")?;
+        let lock = EDIT_LOCKS.entry(email.to_lowercase()).or_default().clone();
+        let editing = lock.lock_owned().await;
         let mut conn = SieveConn::connect(&target, email, password).await?;
         let scripts = conn.list_scripts().await?;
         let follow_active = wanted.eq_ignore_ascii_case("active");
@@ -68,7 +78,7 @@ impl ServerScript {
         // Activate only a script Rav creates. A named existing script is left as it
         // is: it may be run another way (e.g. sieve-filter on a file) on purpose.
         let activate = !exists && (follow_active || !scripts.iter().any(|(_, active)| *active));
-        Ok(Self { conn, name, activate, script: Script::parse(&text) })
+        Ok(Self { _editing: editing, conn, name, activate, script: Script::parse(&text) })
     }
 
     /// Write the script back. The server validates it; a rejection is returned as-is.

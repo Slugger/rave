@@ -99,6 +99,13 @@ pub struct AppConfig {
     #[serde(default)]
     pub image_proxy_enabled: bool,
 
+    /// Keep watching mail (push notifications, vacation responder) while no
+    /// Rav window is open. This keeps the user's IMAP login encrypted on disk
+    /// (data_dir/<user>/background.bin with data_dir/background.key); set to
+    /// false to never store it.
+    #[serde(default = "default_true")]
+    pub background_watch: bool,
+
     /// Keep sessions across restarts: each session is stored encrypted with a key
     /// derived from its token (only in the user's cookie), under data_dir/sessions.
     #[serde(default)]
@@ -282,6 +289,10 @@ impl AppConfig {
             .merge(Env::raw())
             .extract()
     }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[cfg(test)]

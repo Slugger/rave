@@ -133,6 +133,7 @@ mod tests {
             link_proxy_enabled: false,
             image_proxy_enabled: false,
             session_persist: false,
+            background_watch: true,
             image_prefetch_days: 14,
             push_subject: String::new(),
             google_client_id: None,
