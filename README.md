@@ -93,6 +93,14 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   setting that all devices follow; every date and time in Rav uses it, including the event form.
 - **The view is in the URL**: a reload keeps the open folder, message, search or settings tab, and the
   browser's Back/Forward move between views.
+- **Recent searches**: the last ten searches (run with Enter or used to open a result) are kept on
+  the server, so every device lists them under the search field. Arrow keys and Enter pick one; ×
+  or Delete forgets one, and *Clear recent searches* forgets them all. Search results show a star
+  that can be toggled, like the message list.
+- **Saved images keep their names**: "Save image as" on an embedded (`cid:`) image offers the
+  attachment's filename, and on a remote image the name from its original URL, instead of
+  "download". Embedded images are served from the cached body for display; replies and forwards
+  still carry them inline.
 - **Images in messages**: large images (from the image button, paste or drag and drop) ask for a
   size (Small / Medium / Large / Original, with the real file sizes) and are shrunk in the browser,
   which also drops location and camera data; the choice can be remembered. A selected image gets
@@ -149,6 +157,9 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   index.
 - Adaptive dark-mode emails took the first background in their dark CSS for the whole message (a
   Google Calendar invitation turned light blue); only page or wrapper rules count now.
+- A reply or forward started with `<p><br></p>`, which the editor kept as a hard break: two empty
+  lines above the signature, and the reply was sent as `<p>text<br></p>`. It starts with one empty
+  paragraph now.
 - Drafts: reopening a draft right after closing shows the latest edit, the Drafts list updates at
   once and opens the new copy, and images removed from the text are not sent as attachments.
   *Discard* removes every copy of the draft on the server (found by its Message-ID), also when the
