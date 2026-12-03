@@ -2,6 +2,7 @@
 
 import { useRef, useCallback, useEffect, useState, useMemo } from "react";
 import { useUiStore } from "@/stores/useUiStore";
+import { useAuthStore } from "@/stores/useAuthStore";
 import type { EmailTheme } from "@/types/message";
 
 interface EmailRendererProps {
@@ -10,6 +11,22 @@ interface EmailRendererProps {
   blockRemoteResources?: boolean;
   theme?: "light" | "dark" | "auto";
   emailTheme?: EmailTheme | null;
+  /**
+   * `/api/messages/{folder}/{uid}/inline` for a message whose HTML is the cached
+   * body. Its embedded data: images are then loaded from there instead, so "Save
+   * image as" gets the attachment's filename rather than "download".
+   */
+  inlineImageBase?: string;
+}
+
+/** Same pattern as the backend's inline image route (routes/messages/inline_image.rs). */
+const DATA_IMAGE = /data:(image\/[\w.+-]+);base64,([A-Za-z0-9+/=]+)/g;
+
+/** Point the n-th data: image at `{base}/{n}`; the length lets the server check it. */
+export function linkInlineImages(html: string, base: string, accountId: string | null): string {
+  let n = 0;
+  const account = accountId ? `&account_id=${encodeURIComponent(accountId)}` : "";
+  return html.replace(DATA_IMAGE, (_m, _type: string, b64: string) => `${base}/${n++}?len=${b64.length}${account}`);
 }
 
 // We want to
@@ -133,7 +150,8 @@ export function EmailRenderer({
   text,
   blockRemoteResources = false,
   theme = "auto",
-  emailTheme
+  emailTheme,
+  inlineImageBase,
 }: EmailRendererProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -241,8 +259,11 @@ export function EmailRenderer({
     // We ensure that nothing is more than the cap to avoid performance issues with extremely large emails.
     // Embedded images (data: URIs, e.g. a cid: screenshot inlined by the server) do not
     // count: they are set aside while measuring and cutting, and put back afterwards.
+    const source = inlineImageBase
+      ? linkInlineImages(html, inlineImageBase, useAuthStore.getState().activeAccountId)
+      : html;
     const dataUris: string[] = [];
-    const measured = html.replace(/data:[\w.+-]+\/[\w.+-]+;base64,[A-Za-z0-9+/=\s]+/g, (m) => `__RAV_DATA_${dataUris.push(m) - 1}__`);
+    const measured = source.replace(/data:[\w.+-]+\/[\w.+-]+;base64,[A-Za-z0-9+/=\s]+/g, (m) => `__RAV_DATA_${dataUris.push(m) - 1}__`);
     let clipped = measured;
     if (measured.length > MAX_SAFE_CHARACTERS) {
       let roughSlice = measured.slice(0, MAX_SAFE_CHARACTERS - 1000);
@@ -556,7 +577,7 @@ export function EmailRenderer({
   </style>
 </body>
 </html>`;
-  }, [html, blockRemoteResources, emailTheme, shouldInvert, isDark]);
+  }, [html, inlineImageBase, blockRemoteResources, emailTheme, shouldInvert, isDark]);
 
   const surface: "html" | "text" | "empty" = wrappedHtml ? "html" : text ? "text" : "empty";
   const textSignature = text ? `${text.length}:${text}` : null;

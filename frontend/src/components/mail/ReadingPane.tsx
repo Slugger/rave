@@ -261,6 +261,7 @@ function PgpBodyView({ message, emailTheme, blockRemoteResources }: PgpBodyViewP
         <EmailRenderer
           html={message.html}
           text={message.text}
+          inlineImageBase={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/api/messages/${encodeURIComponent(message.folder_id)}/${message.uid}/inline`}
           blockRemoteResources={blockRemoteResources}
           theme={emailTheme}
           emailTheme={message.email_theme}

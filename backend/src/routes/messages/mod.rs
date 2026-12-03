@@ -6,6 +6,7 @@ use axum::{Extension, Json};
 
 pub mod types;
 pub mod invite;
+pub mod inline_image;
 use types::*;
 
 use crate::auth::session::SessionState;

@@ -359,6 +359,10 @@ pub fn create_router(svc: AppServices) -> Router {
             "/messages/{folder}/{uid}/attachments/{attachment_id}",
             get(messages::download_attachment),
         )
+        .route(
+            "/messages/{folder}/{uid}/inline/{n}",
+            get(messages::inline_image::inline_image),
+        )
         .route("/messages/move", post(messages::move_message_handler))
         .route("/messages/move/bulk", post(messages::bulk_move_messages))
         .route("/messages/send", post(send::send_message_handler))
