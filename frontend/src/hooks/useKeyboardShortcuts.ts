@@ -220,7 +220,7 @@ export function useKeyboardShortcuts() {
               to: messageData.from_address,
               cc: "",
               subject: buildReplySubject(messageData.subject),
-              body: hasHtml ? "<p><br></p>" : "",
+              body: hasHtml ? "<p></p>" : "",
               quotedHtml: hasHtml ? buildReplyQuoteHtml(messageData.html!, messageData.from_address, messageData.date) : null,
               quotedText: buildReplyQuoteText(messageData.text, messageData.from_address, messageData.date),
               inReplyTo: messageId,

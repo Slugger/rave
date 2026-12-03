@@ -112,7 +112,7 @@ function ReadingHeader() {
       to: data.from_address,
       cc: "",
       subject: buildReplySubject(data.subject),
-      body: hasHtml ? "<p><br></p>" : "",
+      body: hasHtml ? "<p></p>" : "",
       quotedHtml: hasHtml ? buildReplyQuoteHtml(data.html!, data.from_address, data.date) : null,
       quotedText: buildReplyQuoteText(data.text, data.from_address, data.date),
       inReplyTo: messageId,

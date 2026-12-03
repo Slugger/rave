@@ -122,7 +122,7 @@ export function buildReplyBodyHtml(
 ): string {
   const formattedDate = formatQuoteDate(date);
   return [
-    '<p><br></p>',
+    '<p></p>',
     `<p>On ${formattedDate}, ${from} wrote:</p>`,
     `<blockquote style="margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex">${html}</blockquote>`,
   ].join("");
@@ -140,7 +140,7 @@ export function buildForwardBodyHtml(
 ): string {
   const formattedDate = formatQuoteDate(date);
   return [
-    '<p><br></p>',
+    '<p></p>',
     '<p>---------- Forwarded message ----------</p>',
     `<p>From: ${from}<br>`,
     `Date: ${formattedDate}<br>`,
