@@ -15,6 +15,8 @@ pub struct SieveTarget {
     pub port: u16,
     /// Extra CA certificate (PEM) to trust, e.g. a self-signed mail server cert.
     pub ca_cert_path: Option<String>,
+    /// Refuse to log in without STARTTLS (TLS_ENABLED); a loopback host is exempt.
+    pub require_tls: bool,
 }
 
 trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -33,6 +35,11 @@ struct Reply {
 
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
 
+fn is_loopback(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 impl SieveConn {
     /// Connect, STARTTLS when offered, and log in.
     pub async fn connect(target: &SieveTarget, email: &str, password: &str) -> Result<Self, String> {
@@ -48,7 +55,13 @@ impl SieveConn {
         let mut conn = SieveConn { stream: BufReader::new(Box::new(tcp)) };
 
         let greeting = conn.read_reply().await?;
-        if greeting.data.iter().any(|l| l.eq_ignore_ascii_case("\"STARTTLS\"")) {
+        let offers_tls = greeting.data.iter().any(|l| l.eq_ignore_ascii_case("\"STARTTLS\""));
+        // Without TLS the login (AUTHENTICATE PLAIN) would cross the network in
+        // clear text, e.g. when an attacker strips STARTTLS from the greeting.
+        if !offers_tls && target.require_tls && !is_loopback(&target.host) {
+            return Err("ManageSieve: the server does not offer STARTTLS; not sending the password in clear text".to_string());
+        }
+        if offers_tls {
             conn.send("STARTTLS\r\n").await?;
             let r = conn.read_reply().await?;
             if !r.ok {

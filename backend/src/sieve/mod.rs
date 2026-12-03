@@ -17,6 +17,7 @@ fn target(config: &AppConfig) -> Option<SieveTarget> {
         host: config.sieve_host.clone()?,
         port: config.sieve_port,
         ca_cert_path: config.tls_ca_cert_path.clone(),
+        require_tls: config.tls_enabled,
     })
 }
 
