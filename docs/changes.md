@@ -118,6 +118,19 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   double-clicking an event opens it for editing; on phones the month fits the screen (two events per
   day plus "+N more").
 
+*Speed*
+
+- The thread list reads one page, not the whole folder (30-110 ms → under 1 ms per page on a
+  127k-message cache); reading a message no longer reloads the list, folders and message.
+- Search shows Rave's own hits at once and adds the mail server's afterwards; old searches are
+  cancelled while typing; the search index stays open.
+- Responses are compressed (gzip/Brotli); calendar, contacts, settings and the composer load on
+  first use; the next message is fetched ahead; image-proxy URLs stay the same all day so the
+  browser caches the images.
+- SQLite tuned (WAL with synchronous=NORMAL, larger cache, mmap) and synced headers written in
+  one transaction; a folder with cached mail opens from the cache and is checked in the
+  background.
+
 *Fixes*
 
 - Indexing fetched bodies with `BODY[]` and so marked every indexed message read on the server; it
