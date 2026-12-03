@@ -103,6 +103,7 @@ export async function fetchAccounts(): Promise<AccountsResponse> {
 export async function apiPost<T>(
   path: string,
   body: Record<string, unknown>,
+  extraHeaders: Record<string, string> = {},
 ): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: "POST",
@@ -110,6 +111,7 @@ export async function apiPost<T>(
       "Content-Type": "application/json",
       "X-Requested-With": "XMLHttpRequest",
       ...getActiveAccountHeader(),
+      ...extraHeaders,
     },
     credentials: "same-origin",
     body: JSON.stringify(body),
@@ -225,13 +227,18 @@ export async function apiDownload(path: string, filename: string): Promise<void>
   URL.revokeObjectURL(url);
 }
 
-export async function apiDelete<T>(path: string, body?: Record<string, unknown>): Promise<T> {
+export async function apiDelete<T>(
+  path: string,
+  body?: Record<string, unknown>,
+  extraHeaders: Record<string, string> = {},
+): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: "DELETE",
     headers: {
       "X-Requested-With": "XMLHttpRequest",
       ...(body ? { "Content-Type": "application/json" } : {}),
       ...getActiveAccountHeader(),
+      ...extraHeaders,
     },
     credentials: "same-origin",
     ...(body ? { body: JSON.stringify(body) } : {}),

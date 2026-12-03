@@ -13,6 +13,7 @@ import { useRouter } from "next/navigation";
 import { AddAccountModal } from "./AddAccountModal";
 import { createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
+import { pushEndpointHeader, unsubscribeThisBrowser } from "@/lib/pushSignOut";
 
 export function AccountSwitcher() {
   const accounts = useAuthStore((s) => s.accounts);
@@ -90,7 +91,7 @@ export function AccountSwitcher() {
     e.stopPropagation();
     setLoggingOut(accountId);
     try {
-      await apiDelete(`/auth/accounts/${accountId}`);
+      await apiDelete(`/auth/accounts/${accountId}`, undefined, await pushEndpointHeader());
       removeAccount(accountId);
       if (accountId === activeAccountId) {
         queryClient.clear();
@@ -105,7 +106,8 @@ export function AccountSwitcher() {
   const handleLogoutAll = async () => {
     setLoggingOut("all");
     try {
-      await apiPost("/auth/logout", {});
+      await apiPost("/auth/logout", {}, await pushEndpointHeader());
+      await unsubscribeThisBrowser();
       setAccounts([]);
       queryClient.clear();
       router.push("/");

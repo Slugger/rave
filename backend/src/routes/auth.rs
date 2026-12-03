@@ -818,10 +818,13 @@ pub async fn remove_account(
     store.remove_account(&account_id);
     // The background login goes with the last session of the mailbox; signing
     // out on one device must not stop notifications on the others.
-    if let (Some(watch), Some(user_hash)) = (crate::realtime::background::global(), removed_user)
-        && !store.has_user_sessions(&user_hash)
-    {
-        watch.forget(&user_hash).await;
+    if let Some(user_hash) = removed_user {
+        drop_push(&store, &user_hash, push_endpoint(&headers).as_deref()).await;
+        if let Some(watch) = crate::realtime::background::global()
+            && !store.has_user_sessions(&user_hash)
+        {
+            watch.forget(&user_hash).await;
+        }
     }
 
     let secure = config.environment != "development";
@@ -836,6 +839,27 @@ pub async fn remove_account(
         serde_json::json!({ "status": "logged_out" }).to_string(),
     )
         .into_response()
+}
+
+/// The push subscription of the signing-out browser (sent by the client), so
+/// it stops getting notifications for the accounts that sign out.
+fn push_endpoint(headers: &axum::http::HeaderMap) -> Option<String> {
+    headers
+        .get("x-push-endpoint")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| v.starts_with("https://") && v.len() < 2048)
+        .map(str::to_string)
+}
+
+/// Stop push to this browser for a mailbox that signed out here, and to every
+/// browser once no session of the mailbox is left.
+async fn drop_push(store: &SessionStore, user_hash: &str, endpoint: Option<&str>) {
+    let Some(push) = crate::web_push::global() else { return };
+    if !store.has_user_sessions(user_hash) {
+        push.unsubscribe_all(user_hash).await;
+    } else if let Some(endpoint) = endpoint {
+        let _ = push.unsubscribe(user_hash, endpoint).await;
+    }
 }
 
 /// `POST /api/auth/logout`
@@ -860,6 +884,10 @@ pub async fn logout(
             ));
         }
         store.remove_browser(browser_id);
+        let endpoint = push_endpoint(&headers);
+        for account in &accounts {
+            drop_push(&store, &account.user_hash, endpoint.as_deref()).await;
+        }
         // Forget the background login only for mailboxes no other device is signed in to.
         if let Some(watch) = crate::realtime::background::global() {
             for account in &accounts {

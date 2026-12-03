@@ -8,6 +8,7 @@ import { apiPost } from "@/lib/api";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { AddAccountModal } from "@/components/accounts/AddAccountModal";
 import { Button } from "@/components/ui/button";
+import { pushEndpointHeader, unsubscribeThisBrowser } from "@/lib/pushSignOut";
 
 /**
  * Accounts and sign-out: things used rarely, kept here
@@ -26,7 +27,8 @@ export function AccountSettings() {
   const signOut = async () => {
     setSigningOut(true);
     try {
-      await apiPost("/auth/logout", {});
+      await apiPost("/auth/logout", {}, await pushEndpointHeader());
+      await unsubscribeThisBrowser();
     } catch {
       // Even if the call fails, go to the login page.
     }

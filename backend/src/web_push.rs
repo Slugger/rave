@@ -155,7 +155,12 @@ impl WebPush {
             std::fs::create_dir_all(dir).map_err(|e| format!("push store: {e}"))?;
         }
         let json = serde_json::to_string_pretty(subs).map_err(|e| format!("push store: {e}"))?;
-        std::fs::write(&path, json).map_err(|e| format!("push store: {e}"))
+        // Write a temporary file and rename it, so a crash mid-write cannot
+        // leave a truncated store (read as "no subscriptions").
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, json)
+            .and_then(|_| std::fs::rename(&tmp, &path))
+            .map_err(|e| format!("push store: {e}"))
     }
 
     /// Add or refresh a subscription (the same endpoint replaces the old keys).
@@ -181,6 +186,12 @@ impl WebPush {
             self.save(user_hash, &subs)?;
         }
         Ok(())
+    }
+
+    /// Remove every subscription of the user (the last session signed out).
+    pub async fn unsubscribe_all(&self, user_hash: &str) {
+        let _guard = self.store_lock.lock().await;
+        let _ = std::fs::remove_file(self.store_path(user_hash));
     }
 
     /// Decide whether an event is mail to tell the user about, and if so push
