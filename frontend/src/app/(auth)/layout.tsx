@@ -15,10 +15,22 @@ export default function AuthLayout({
   const router = useRouter();
   const setAccounts = useAuthStore((s) => s.setAccounts);
   const existingAccounts = useAuthStore((s) => s.accounts);
+  // With an account remembered from last time, show the app at once (from the
+  // saved cache) and check the accounts alongside the first requests, instead
+  // of a spinner until /auth/accounts has answered and only then asking for
+  // folders. If the check finds no session, it goes to the login page.
+  const rememberedAccount = useAuthStore((s) => s.activeAccountId);
   const [authenticated, setAuthenticated] = useState(existingAccounts.length > 0);
+  const [verified, setVerified] = useState(existingAccounts.length > 0);
+
+  // After hydration (the static HTML has no localStorage): the remembered
+  // account lets the app render right away.
+  useEffect(() => {
+    if (rememberedAccount) setAuthenticated(true); // eslint-disable-line react-hooks/set-state-in-effect -- localStorage is only readable after hydration
+  }, [rememberedAccount]);
 
   useEffect(() => {
-    if (authenticated) return;
+    if (verified) return;
 
     let cancelled = false;
     fetchAccounts()
@@ -27,6 +39,7 @@ export default function AuthLayout({
           if (data.accounts.length > 0) {
             setAccounts(data.accounts);
             setAuthenticated(true);
+            setVerified(true);
           } else {
             router.replace(loginUrlKeepingView());
           }
@@ -38,7 +51,7 @@ export default function AuthLayout({
     return () => {
       cancelled = true;
     };
-  }, [router, setAccounts, authenticated]);
+  }, [router, setAccounts, verified]);
 
   if (!authenticated) {
     return (
