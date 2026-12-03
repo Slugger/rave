@@ -52,7 +52,13 @@ pub struct SearchQuery {
 /// Top-level search engine that manages per-user indices.
 pub struct SearchEngine {
     base_dir: PathBuf,
+    /// Indexes opened before, by user: opening one (meta.json, segment
+    /// readers, a new reader) cost more than a typical search.
+    open: Mutex<std::collections::HashMap<String, UserIndex>>,
 }
+
+/// Most user indexes kept open; beyond that the cache starts over.
+const MAX_OPEN_INDEXES: usize = 64;
 
 /// Named field handles for convenient access within the schema.
 #[derive(Clone)]
@@ -137,11 +143,29 @@ fn build_schema() -> (Schema, SchemaFields) {
 impl SearchEngine {
     /// Create a new search engine with the given base directory.
     pub fn new(base_dir: PathBuf) -> Self {
-        Self { base_dir }
+        Self { base_dir, open: Mutex::new(std::collections::HashMap::new()) }
     }
 
-    /// Open or create the Tantivy index for a specific user.
+    /// The Tantivy index for a specific user, opened (or created) on first use
+    /// and then kept: all handles share one reader, reloaded by every write.
     pub fn open_user_index(&self, user_hash: &str) -> Result<UserIndex, String> {
+        if let Some(ix) = self.open.lock().unwrap_or_else(|e| e.into_inner()).get(user_hash) {
+            return Ok(ix.clone());
+        }
+        let ix = self.open_uncached(user_hash)?;
+        let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        // Another request may have opened it meanwhile: keep a single reader.
+        if let Some(existing) = open.get(user_hash) {
+            return Ok(existing.clone());
+        }
+        if open.len() >= MAX_OPEN_INDEXES {
+            open.clear();
+        }
+        open.insert(user_hash.to_string(), ix.clone());
+        Ok(ix)
+    }
+
+    fn open_uncached(&self, user_hash: &str) -> Result<UserIndex, String> {
         let index_dir = self.base_dir.join(user_hash).join("tantivy");
         std::fs::create_dir_all(&index_dir)
             .map_err(|e| format!("Failed to create index directory: {e}"))?;
@@ -158,7 +182,9 @@ impl SearchEngine {
 
         let reader = index
             .reader_builder()
-            .reload_policy(ReloadPolicy::OnCommitWithDelay)
+            // Only this process writes, and every write reloads the reader
+            // itself; a watcher would add a polling thread per open index.
+            .reload_policy(ReloadPolicy::Manual)
             .try_into()
             .map_err(|e| format!("Failed to create index reader: {e}"))?;
 
@@ -455,6 +481,18 @@ mod tests {
             .open_user_index("testuser")
             .expect("Failed to open user index");
         (tmp, user_index)
+    }
+
+    #[test]
+    fn handles_share_one_reader_that_sees_every_write() {
+        let tmp = TempDir::new().unwrap();
+        let engine = SearchEngine::new(tmp.path().to_path_buf());
+        let before = engine.open_user_index("u").unwrap();
+        engine.open_user_index("u").unwrap().index_message(&make_message(1, "INBOX", "Hello", "needle")).unwrap();
+        let query = SearchQuery { text: "needle".into(), limit: 10, ..Default::default() };
+        assert_eq!(before.search(&query).unwrap().0.len(), 1, "a handle opened before the write");
+        assert_eq!(engine.open_user_index("u").unwrap().search(&query).unwrap().0.len(), 1);
+        assert_eq!(engine.open_user_index("other").unwrap().search(&query).unwrap().0.len(), 0);
     }
 
     #[test]

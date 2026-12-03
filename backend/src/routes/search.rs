@@ -463,9 +463,11 @@ pub async fn search_messages(
 
         // Secondary search: Tantivy for body text matches not found by SQLite.
         // Only add results up to the limit cap.
-        if !parsed.text.is_empty() && results.len() < limit
-            && let Ok(user_index) = search_engine.open_user_index(&session.user_hash)
-            && let Ok((tantivy_results, _)) = user_index.search(&SearchQuery {
+        // Off the async runtime: a search reads index files and can take a while.
+        let tantivy = if !parsed.text.is_empty() && results.len() < limit {
+            let search_engine = search_engine.clone();
+            let user_hash = session.user_hash.clone();
+            let query = SearchQuery {
                 text: parsed.text,
                 subject_only: parsed.subject_only,
                 folder,
@@ -476,8 +478,15 @@ pub async fn search_messages(
                 has_attachment,
                 limit,
                 offset: params.offset,
-            })
-        {
+            };
+            tokio::task::spawn_blocking(move || search_engine.open_user_index(&user_hash)?.search(&query))
+                .await
+                .ok()
+                .and_then(Result::ok)
+        } else {
+            None
+        };
+        if let Some((tantivy_results, _)) = tantivy {
             // Resolve Tantivy UIDs via SQLite.
             let remaining = limit.saturating_sub(results.len());
             let tantivy_enriched = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
