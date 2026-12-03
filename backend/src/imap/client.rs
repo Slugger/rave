@@ -631,7 +631,14 @@ impl ImapClient for RealImapClient {
                     ImapError::ProtocolError("failed to parse RFC822 message".to_string())
                 })?;
 
-            let text_plain: Option<String> = parsed.body_text(0).map(|s| s.to_string());
+            // body_text() also turns an HTML-only message into "text", keeping
+            // the content of <style> blocks in the body (CSS in the preview);
+            // only a real text/plain part counts, html_to_text does the rest.
+            let has_plain_part = parsed.text_body.iter().any(|&i| {
+                matches!(parsed.parts.get(i as usize).map(|p| &p.body), Some(mail_parser::PartType::Text(_)))
+            });
+            let text_plain: Option<String> =
+                if has_plain_part { parsed.body_text(0).map(|s| s.to_string()) } else { None };
 
             let has_html_part = parsed.parts.iter().any(|part| {
                 part.content_type().is_some_and(|ct| ct.ctype() == "text" && ct.subtype() == Some("html"))

@@ -1,5 +1,6 @@
 "use client";
 
+import { descriptionToPlain } from "./EventDescription";
 import { useState, useCallback, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence } from "framer-motion";
@@ -150,7 +151,7 @@ export function EventForm() {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setForm({
         title: editingEvent.title,
-        description: editingEvent.description,
+        description: descriptionToPlain(editingEvent.description),
         location: editingEvent.location,
         startTime: editingEvent.all_day
           ? editingEvent.start_time.slice(0, 10)
@@ -213,7 +214,11 @@ export function EventForm() {
             id: editingEventId,
             time_zone: browserTimeZone(),
             title: title.trim(),
-            description: description.trim(),
+            // An untouched description keeps its original HTML (links with labels).
+            description:
+              editingEvent && description.trim() === descriptionToPlain(editingEvent.description).trim()
+                ? editingEvent.description
+                : description.trim(),
             location: location.trim(),
             start_time: formattedStart,
             end_time: formattedEnd,
@@ -252,7 +257,7 @@ export function EventForm() {
         );
       }
     },
-    [form, isEditing, editingEventId, createEvent, updateEvent, closeEventForm, target, targetValid],
+    [form, isEditing, editingEventId, editingEvent, createEvent, updateEvent, closeEventForm, target, targetValid],
   );
 
   const addButtons = [

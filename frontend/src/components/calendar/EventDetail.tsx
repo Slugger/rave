@@ -1,5 +1,6 @@
 "use client";
 
+import { EventDescription } from "./EventDescription";
 import { appLocale } from "@/lib/dateLocale";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -225,7 +226,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
 
                 {event!.description && (
                   <div className="mt-3 max-h-40 overflow-y-auto rounded-md bg-muted/50 p-3 text-sm text-foreground whitespace-pre-wrap">
-                    {event!.description}
+                    <EventDescription text={event!.description} />
                   </div>
                 )}
 
