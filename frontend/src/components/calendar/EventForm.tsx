@@ -15,7 +15,7 @@ import { useGoogleCalendars,
   useUpdateEvent,
   useCalendarEvent,
 } from "@/hooks/useCalendar";
-import {
+import { toLocalInput,
   EVENT_COLORS,
   REMINDER_OPTIONS,
   formatDateTimeLocal,
@@ -148,10 +148,10 @@ export function EventForm() {
         location: editingEvent.location,
         startTime: editingEvent.all_day
           ? editingEvent.start_time.slice(0, 10)
-          : editingEvent.start_time.slice(0, 16),
+          : toLocalInput(editingEvent.start_time),
         endTime: editingEvent.all_day
           ? editingEvent.end_time.slice(0, 10)
-          : editingEvent.end_time.slice(0, 16),
+          : toLocalInput(editingEvent.end_time),
         allDay: editingEvent.all_day,
         meetingUrl: editingEvent.meeting_url ?? "",
         color: editingEvent.color ?? "blue",

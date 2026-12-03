@@ -376,3 +376,16 @@ export function isoWeek(date: Date): number {
   const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
   return Math.ceil(((d.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
 }
+
+/**
+ * A stored event time as the form's `datetime-local` value (`YYYY-MM-DDTHH:MM`).
+ * Times with a zone (Google events are kept in UTC, `...Z`) are shown in the
+ * reader's local time; Rav's own events are already local.
+ */
+export function toLocalInput(value: string): string {
+  if (!/(Z|[+-]\d{2}:?\d{2})$/.test(value)) return value.slice(0, 16);
+  const d = new Date(value);
+  if (isNaN(d.getTime())) return value.slice(0, 16);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
