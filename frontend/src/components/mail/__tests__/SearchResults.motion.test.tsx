@@ -74,6 +74,10 @@ vi.mock("@/hooks/useSearch", () => ({
   useSearch: mockUseSearch,
 }))
 
+vi.mock("@/hooks/useMessages", () => ({
+  useUpdateFlags: () => ({ mutate: vi.fn() }),
+}))
+
 /** Wrap a flat result list into the useInfiniteQuery data shape used by SearchResults. */
 function mockSearchResult(results: unknown[], totalCount = results.length) {
   return {

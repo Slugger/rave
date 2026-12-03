@@ -1,15 +1,16 @@
 "use client";
 
 import { appLocale } from "@/lib/dateLocale";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
-import { ArrowDown, ArrowUp, Loader2, Paperclip, SearchX } from "lucide-react";
+import { ArrowDown, ArrowUp, Loader2, Paperclip, SearchX, Star } from "lucide-react";
 import { Chip } from "@/components/ui/Chip";
 import { cn } from "@/lib/utils";
 import { decodeImapUtf7 } from "@/lib/imapUtf7";
 import { useUiStore } from "@/stores/useUiStore";
 import { useSearch } from "@/hooks/useSearch";
+import { useUpdateFlags } from "@/hooks/useMessages";
 import {
   getFilterLabel,
   isValidCommittedSearch,
@@ -76,7 +77,19 @@ function SearchResultRow({
   const sender = result.from_name || result.from_address;
   const formattedDate = formatDate(result.date);
   const isUnread = !result.flags.includes("\\Seen");
-  const isFlagged = result.flags.includes("\\Flagged");
+  // Kept here so a click shows at once; the search results are not refetched.
+  const [isFlagged, setIsFlagged] = useState(result.flags.includes("\\Flagged"));
+  const updateFlags = useUpdateFlags();
+  const toggleStar = (e: React.MouseEvent | React.KeyboardEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const add = !isFlagged;
+    setIsFlagged(add);
+    updateFlags.mutate(
+      { folder: result.folder_name, uid: result.uid, flags: ["\\Flagged"], add },
+      { onError: () => setIsFlagged(!add) },
+    );
+  };
 
   return (
     <button
@@ -111,6 +124,19 @@ function SearchResultRow({
         </span>
         <span className={cn("shrink-0 text-xs", isFlagged ? "text-primary" : "text-muted-foreground")}>
           {formattedDate}
+        </span>
+        {/* The row is a button, so the star is a span with the button role. */}
+        <span
+          role="button"
+          tabIndex={0}
+          aria-label={isFlagged ? "Unstar" : "Star"}
+          onClick={toggleStar}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") toggleStar(e);
+          }}
+          className="flex size-5 shrink-0 items-center justify-center rounded-sm hover:bg-muted-foreground/20"
+        >
+          <Star className={cn("size-3.5", isFlagged ? "fill-primary text-primary" : "text-muted-foreground/40")} />
         </span>
       </div>
 
