@@ -7,6 +7,7 @@ pub mod stickers;
 pub mod contact_groups;
 pub mod contacts;
 pub mod display_preferences;
+pub mod recent_searches;
 mod draft_paths;
 pub mod drafts;
 pub mod filters;
@@ -393,6 +394,11 @@ pub fn create_router(svc: AppServices) -> Router {
             get(attachments::get_attachment_content),
         )
         .route("/search", post(search::search_messages))
+        .route(
+            "/search/recent",
+            get(recent_searches::get_recent).post(recent_searches::add_recent),
+        )
+        .route("/search/recent/remove", post(recent_searches::remove_recent))
         .route(
             "/contact-groups",
             get(contact_groups::list_groups_handler).post(contact_groups::create_group_handler),

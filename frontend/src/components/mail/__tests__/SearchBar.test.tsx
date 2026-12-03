@@ -16,6 +16,16 @@ vi.mock("@/stores/useUiStore", () => ({
   useUiStore: (selector: (state: typeof mockUiState) => unknown) => selector(mockUiState),
 }));
 
+const { mockRecent } = vi.hoisted(() => ({
+  mockRecent: { list: [] as string[], remember: vi.fn(), forget: vi.fn() },
+}));
+
+vi.mock("@/hooks/useRecentSearches", () => ({
+  useRecentSearches: () => ({ data: mockRecent.list }),
+  useRememberSearch: () => mockRecent.remember,
+  useForgetSearch: () => mockRecent.forget,
+}));
+
 import { SearchBar } from "../SearchBar";
 
 describe("SearchBar", () => {
@@ -27,6 +37,40 @@ describe("SearchBar", () => {
     mockUiState.setSearchActive.mockReset();
     mockUiState.clearSearch.mockReset();
     mockUiState.searchResultCount = null;
+    mockRecent.list = [];
+    mockRecent.remember.mockReset();
+    mockRecent.forget.mockReset();
+  });
+
+  it("shows recent searches on focus and runs one with the arrow keys", () => {
+    mockRecent.list = ["from:ica", "sjätte sinnet"];
+    render(<SearchBar />);
+    const input = screen.getByPlaceholderText("Search mail... (Ctrl+K)") as HTMLInputElement;
+
+    fireEvent.focus(input);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["from:ica", "sjätte sinnet"]);
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("sjätte sinnet");
+    expect(mockUiState.setSearchQuery).toHaveBeenCalledWith("sjätte sinnet");
+    expect(mockRecent.remember).toHaveBeenCalledWith("sjätte sinnet");
+  });
+
+  it("filters recent searches by what is typed and remembers Enter searches", () => {
+    mockRecent.list = ["from:ica", "sjätte sinnet"];
+    render(<SearchBar />);
+    const input = screen.getByPlaceholderText("Search mail... (Ctrl+K)") as HTMLInputElement;
+
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "sjä" } });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["sjätte sinnet"]);
+
+    fireEvent.change(input, { target: { value: "kvitto" } });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(mockRecent.remember).toHaveBeenCalledWith("kvitto");
   });
 
   afterEach(() => {

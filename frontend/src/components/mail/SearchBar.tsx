@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { HelpCircle, Search, X } from "lucide-react";
+import { Clock, HelpCircle, Search, X } from "lucide-react";
 import { Chip } from "@/components/ui/Chip";
 import { useUiStore } from "@/stores/useUiStore";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { useForgetSearch, useRecentSearches, useRememberSearch } from "@/hooks/useRecentSearches";
 import {
   getFilterLabel,
   isValidCommittedSearch,
@@ -46,6 +47,12 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
   const tipsButtonRef = useRef<HTMLButtonElement>(null);
   const tipsRef = useRef<HTMLDivElement>(null);
   const tipsId = useId();
+  const recentId = useId();
+  const [focused, setFocused] = useState(false);
+  const [highlight, setHighlight] = useState(-1);
+  const { data: recentSearches } = useRecentSearches();
+  const rememberSearch = useRememberSearch();
+  const forgetSearch = useForgetSearch();
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelDebounce = useCallback(() => {
     if (debounceRef.current) {
@@ -57,6 +64,14 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
   // Parse the current query for filter chips
   const parsed = parseSearchQuery(inputValue);
 
+  // Latest searches under the field: all of them in an empty field, else those
+  // containing what is typed.
+  const typed = inputValue.trim().toLowerCase();
+  const recentShown = (recentSearches ?? [])
+    .filter((q) => !typed || (q.toLowerCase().includes(typed) && q.toLowerCase() !== typed))
+    .slice(0, 10);
+  const showRecent = focused && !showTips && recentShown.length > 0;
+
   // Debounce input changes before updating the store
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -64,6 +79,7 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
       const normalizedValue = normalizeSearchQuery(value);
 
       setInputValue(value);
+      setHighlight(-1);
       cancelDebounce();
 
       if (normalizedValue === "") {
@@ -83,16 +99,52 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
     [cancelDebounce, clearSearch, setSearchActive, setSearchQuery],
   );
 
-  // Handle Enter to commit and blur, Escape to clear
+  // Run a search from the recent list.
+  const applyRecent = useCallback(
+    (query: string) => {
+      cancelDebounce();
+      setInputValue(query);
+      setHighlight(-1);
+      if (isValidCommittedSearch(query)) {
+        setSearchQuery(query);
+        setSearchActive(true);
+        rememberSearch(query);
+      }
+      inputRef.current?.blur();
+    },
+    [cancelDebounce, rememberSearch, setSearchActive, setSearchQuery],
+  );
+
+  // Handle Enter to commit and blur, Escape to clear; arrows walk the recent list
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (showRecent && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        e.preventDefault();
+        const n = recentShown.length;
+        setHighlight((h) => (e.key === "ArrowDown" ? (h + 1) % n : h <= 0 ? n - 1 : h - 1));
+        return;
+      }
+      if (e.key === "Enter" && showRecent && highlight >= 0 && recentShown[highlight]) {
+        e.preventDefault();
+        applyRecent(recentShown[highlight]);
+        return;
+      }
+      if (e.key === "Delete" && showRecent && highlight >= 0 && recentShown[highlight]) {
+        e.preventDefault();
+        forgetSearch(recentShown[highlight]);
+        setHighlight((h) => Math.min(h, recentShown.length - 2));
+        return;
+      }
       if (e.key === "Enter") {
         const normalizedValue = normalizeSearchQuery(inputValue);
         if (isValidCommittedSearch(normalizedValue)) {
           setSearchQuery(normalizedValue);
           setSearchActive(true);
+          rememberSearch(normalizedValue);
         }
         inputRef.current?.blur();
+      } else if (e.key === "Escape" && showRecent && highlight >= 0) {
+        setHighlight(-1);
       } else if (e.key === "Escape") {
         setInputValue("");
         cancelDebounce();
@@ -101,7 +153,7 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
         inputRef.current?.blur();
       }
     },
-    [cancelDebounce, clearSearch, inputValue, setSearchActive, setSearchQuery],
+    [applyRecent, cancelDebounce, clearSearch, forgetSearch, highlight, inputValue, recentShown, rememberSearch, setSearchActive, setSearchQuery, showRecent],
   );
 
   // Clear button handler
@@ -115,6 +167,8 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
   // Cancel debounce on blur to avoid unexpected state updates
   const handleBlur = useCallback(() => {
     cancelDebounce();
+    setFocused(false);
+    setHighlight(-1);
   }, [cancelDebounce]);
 
   // Remove a filter chip
@@ -233,6 +287,13 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
             onChange={handleChange}
             onKeyDown={handleKeyDown}
             onBlur={handleBlur}
+            onFocus={() => setFocused(true)}
+            role="combobox"
+            aria-expanded={showRecent}
+            aria-controls={recentId}
+            aria-autocomplete="list"
+            aria-activedescendant={showRecent && highlight >= 0 ? `${recentId}-${highlight}` : undefined}
+            autoComplete="off"
             placeholder={isMobile ? "Search mail..." : "Search mail... (Ctrl+K)"}
             data-search-input
             className="h-8 w-full rounded-md border border-border bg-background py-1 pl-8 pr-14 text-sm placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
@@ -270,6 +331,60 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
               <HelpCircle className="size-3.5" />
             </button>
           </div>
+
+          {/* Latest searches (kept on the server). mousedown + preventDefault keeps the focus in the field. */}
+          {showRecent && (
+            <div
+              id={recentId}
+              role="listbox"
+              aria-label="Recent searches"
+              className="absolute left-0 top-full z-50 mt-1 w-full overflow-hidden rounded-md border border-border bg-popover py-1 shadow-md"
+            >
+              {recentShown.map((q, i) => (
+                <div
+                  key={q}
+                  id={`${recentId}-${i}`}
+                  role="option"
+                  aria-selected={i === highlight}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applyRecent(q);
+                  }}
+                  onMouseEnter={() => setHighlight(i)}
+                  className={`group flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-sm ${i === highlight ? "bg-accent" : ""}`}
+                >
+                  <Clock className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">{q}</span>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={`Remove "${q}" from recent searches`}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      forgetSearch(q);
+                    }}
+                    className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-60 hover:bg-muted-foreground/20 hover:text-foreground group-hover:opacity-100"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+              ))}
+              {!typed && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    forgetSearch();
+                  }}
+                  className="mt-1 w-full border-t border-border px-2.5 pt-1.5 pb-0.5 text-left text-xs text-muted-foreground hover:text-foreground"
+                >
+                  Clear recent searches
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Search tips popover */}
           {showTips && (

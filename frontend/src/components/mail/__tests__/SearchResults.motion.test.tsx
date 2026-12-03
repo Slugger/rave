@@ -74,6 +74,10 @@ vi.mock("@/hooks/useSearch", () => ({
   useSearch: mockUseSearch,
 }))
 
+vi.mock("@/hooks/useRecentSearches", () => ({
+  useRememberSearch: () => vi.fn(),
+}))
+
 vi.mock("@/hooks/useMessages", () => ({
   useUpdateFlags: () => ({ mutate: vi.fn() }),
 }))

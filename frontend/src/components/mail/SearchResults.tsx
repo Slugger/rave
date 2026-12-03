@@ -11,6 +11,7 @@ import { decodeImapUtf7 } from "@/lib/imapUtf7";
 import { useUiStore } from "@/stores/useUiStore";
 import { useSearch } from "@/hooks/useSearch";
 import { useUpdateFlags } from "@/hooks/useMessages";
+import { useRememberSearch } from "@/hooks/useRecentSearches";
 import {
   getFilterLabel,
   isValidCommittedSearch,
@@ -284,12 +285,14 @@ export function SearchResults() {
     return () => observer.disconnect();
   }, [hasNextPage, fetchNextPage]);
 
+  const rememberSearch = useRememberSearch();
   const handleResultClick = useCallback(
     (result: SearchResultItem) => {
+      rememberSearch(searchQuery);
       setActiveFolder(result.folder_name);
       selectMessage(result.uid);
     },
-    [setActiveFolder, selectMessage],
+    [rememberSearch, searchQuery, setActiveFolder, selectMessage],
   );
 
   return (
