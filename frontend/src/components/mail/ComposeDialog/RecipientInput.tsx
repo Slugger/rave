@@ -131,7 +131,10 @@ export function RecipientInput({ value, onChange, placeholder, inputRef }: Recip
   }, [inputValue, commitToken]);
 
   return (
-    <div ref={containerRef} className="relative flex flex-1 flex-wrap items-center gap-1 overflow-y-auto py-1.5 max-h-20">
+    // The chips and the field scroll in their own box (at most a few lines);
+    // the suggestions are a sibling of that box, so it does not clip them.
+    <div ref={containerRef} className="relative flex min-w-0 flex-1">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 overflow-y-auto py-1.5 max-h-20">
       {tokens.map((token, i) => (
         <Chip key={`${i}-${token}`} onRemove={() => removeToken(i)}>
           {token}
@@ -151,6 +154,7 @@ export function RecipientInput({ value, onChange, placeholder, inputRef }: Recip
         placeholder={tokens.length === 0 ? placeholder : undefined}
         className="min-w-[120px] flex-1 bg-transparent py-0.5 text-sm outline-none placeholder:text-muted-foreground/50"
       />
+    </div>
       <AnimatePresence>
         {showDropdown && (
         <AnimatedDiv
