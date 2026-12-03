@@ -204,33 +204,46 @@ async fn save_draft_locked(
         password: session.password.clone(),
     };
 
-    // Expunge the previous IMAP copy before writing the new one.
-    if let Some(old_uid) = existing_uid
-        && let Err(e) = imap_client.expunge_message(&imap_creds, &drafts_folder, old_uid).await {
-            tracing::warn!(error = %e, uid = old_uid, "Failed to expunge old draft from IMAP");
-        }
-
+    // Write the new copy first and remove older ones only once it is on the
+    // server: removing first lost the last good draft whenever the append failed
+    // (over quota, a dropped connection), while the client was told "saved".
     let message_id = format!("<{}@draft>", uuid);
-    let new_uid = match build_draft_rfc822(&req, &session.email, &message_id) {
-        Err(e) => {
-            tracing::warn!(error = %e, "Failed to build draft RFC822");
-            None
-        }
-        Ok(bytes) => {
-            match imap_client
-                .append_message(&imap_creds, &drafts_folder, &bytes, &["\\Draft", "\\Seen"], Some(&message_id))
-                .await
-            {
-                Err(e) => {
-                    tracing::warn!(error = %e, "Failed to append draft to IMAP");
-                    None
-                }
-                Ok(uid) => uid,
-            }
-        }
-    };
+    let bytes = build_draft_rfc822(&req, &session.email, &message_id)
+        .map_err(|e| AppError::BadRequest(format!("Could not build the draft: {e}")))?;
+    let appended = imap_client
+        .append_message(&imap_creds, &drafts_folder, &bytes, &["\\Draft", "\\Seen"], Some(&message_id))
+        .await
+        .map_err(|e| AppError::ServiceUnavailable(format!("Could not save the draft on the server: {e}")))?;
 
-    // Put the new copy in the local cache now (and drop the expunged one), so the
+    // Every copy of this draft in Drafts (found by its Message-ID). Without
+    // UIDPLUS the append gives no UID; the newest copy is then the one just written.
+    let copies = imap_client
+        .find_uids_by_message_id(&imap_creds, &drafts_folder, &message_id)
+        .await
+        .unwrap_or_default();
+    let new_uid = appended.or_else(|| copies.iter().copied().max());
+
+    // The previous copy and any older ones left behind (a save whose old UID was
+    // lost) go, so the folder holds one copy and Discard can find it.
+    let mut stale_uids: Vec<u32> = copies
+        .into_iter()
+        .chain(existing_uid)
+        .filter(|u| Some(*u) != new_uid)
+        .collect();
+    stale_uids.sort_unstable();
+    stale_uids.dedup();
+    if new_uid.is_some()
+        && !stale_uids.is_empty()
+        && let Err(e) = imap_client.expunge_message_bulk(&imap_creds, &drafts_folder, &stale_uids).await
+    {
+        tracing::warn!(error = %e, uids = ?stale_uids, "Failed to expunge old draft copies");
+    }
+    if new_uid.is_none() {
+        // Cannot tell the copies apart: keep them all rather than risk the new one.
+        stale_uids.clear();
+    }
+
+    // Put the new copy in the local cache now (and drop the old ones), so the
     // Drafts list shows and opens it at once instead of keeping the old UID
     // until the next sync: clicking that row found nothing.
     let new_headers = match new_uid {
@@ -241,31 +254,12 @@ async fn save_draft_locked(
         None => Vec::new(),
     };
 
-    // Older copies of this draft that are still in Drafts (a save whose old UID
-    // was lost, e.g. after the staging row went missing) are removed too, so the
-    // folder holds one copy and Discard can find it.
-    let stale_uids: Vec<u32> = match new_uid {
-        Some(uid) => imap_client
-            .find_uids_by_message_id(&imap_creds, &drafts_folder, &message_id)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|u| *u != uid && Some(*u) != existing_uid)
-            .collect(),
-        None => Vec::new(),
-    };
-    if !stale_uids.is_empty()
-        && let Err(e) = imap_client.expunge_message_bulk(&imap_creds, &drafts_folder, &stale_uids).await
-    {
-        tracing::warn!(error = %e, uids = ?stale_uids, "Failed to expunge stale draft copies");
-    }
-
     let _ = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
         let drafts_folder = drafts_folder.clone();
         let search_engine = search_engine.clone();
         let user_hash = session.user_hash.clone();
         move |conn| {
-            for old_uid in existing_uid.into_iter().chain(stale_uids.iter().copied()) {
+            for &old_uid in &stale_uids {
                 let _ = db::messages::delete_message(conn, &drafts_folder, old_uid);
             }
             let cached_new = !new_headers.is_empty()
