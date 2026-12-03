@@ -64,15 +64,39 @@ export function useRefreshFolder(): (folder: string) => Promise<void> {
   return useCallback((folder: string) => refreshFolder(queryClient, folder), [queryClient]);
 }
 
+function fetchMessage(queryClient: QueryClient, folder: string, uid: number): Promise<MessageDetail> {
+  return apiGet<MessageDetail>(
+    `/messages/${encodeURIComponent(resolveFolderId(queryClient, folder))}/${uid}`,
+  );
+}
+
+/**
+ * Load the message after `uid` in the folder's list into the cache, so moving
+ * on to it (j / arrow down, or after archiving or deleting) shows it at once.
+ */
+export function prefetchNextMessage(queryClient: QueryClient, folder: string, uid: number): void {
+  const list = queryClient.getQueryData<InfiniteData<MessagesResponse>>(["messages", folder]);
+  if (!list) return;
+  const messages = list.pages.flatMap((p) => p.messages);
+  const idx = messages.findIndex((m) => m.uid === uid);
+  const next = idx >= 0 ? messages[idx + 1] : undefined;
+  if (!next) return;
+  void queryClient.prefetchQuery({
+    queryKey: ["message", folder, next.uid],
+    queryFn: () => fetchMessage(queryClient, folder, next.uid),
+    staleTime: 60_000,
+  });
+}
+
 export function useMessage(folder: string, uid: number) {
   const queryClient = useQueryClient();
   const foldersLoaded = !!useFolders().data;
   return useQuery({
     queryKey: ["message", folder, uid],
-    queryFn: () =>
-      apiGet<MessageDetail>(
-        `/messages/${encodeURIComponent(resolveFolderId(queryClient, folder))}/${uid}`,
-      ),
+    queryFn: () => fetchMessage(queryClient, folder, uid),
+    // A prefetched (or just read) message is shown without loading it again;
+    // its flags are patched in place by useUpdateFlags.
+    staleTime: 60_000,
     enabled: !!folder && uid > 0 && foldersLoaded,
     retry: (failureCount, error) => {
       // Don't retry "not found" — the message was deleted from IMAP.
