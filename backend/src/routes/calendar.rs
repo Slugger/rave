@@ -167,7 +167,10 @@ pub async fn create_event(
         let id = g
             .create_event(&db_pool_manager, &session.user_hash, target.account_id, &target.calendar_id, &input)
             .await
-            .map_err(AppError::BadRequest)?;
+            .map_err(|e| {
+                tracing::warn!(error = %e, "Creating Google event failed");
+                AppError::BadRequest(e)
+            })?;
         let resp = google_event_response(&db_pool_manager, &session.user_hash, id).await?;
         return Ok((axum::http::StatusCode::CREATED, resp).into_response());
     }
@@ -222,7 +225,10 @@ pub async fn update_event(
         let new_id = g
             .update_event(&db_pool_manager, &session.user_hash, account_id, &event_id, &input)
             .await
-            .map_err(AppError::BadRequest)?;
+            .map_err(|e| {
+                tracing::warn!(error = %e, "Updating Google event failed");
+                AppError::BadRequest(e)
+            })?;
         return google_event_response(&db_pool_manager, &session.user_hash, new_id).await;
     }
     let updated = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {

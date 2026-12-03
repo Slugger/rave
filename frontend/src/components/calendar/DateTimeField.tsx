@@ -82,7 +82,9 @@ export function DateTimeField({
         onChange={(e) => e.target.value && onChange(e.target.value)}
         tabIndex={-1}
         aria-hidden
-        className="pointer-events-none absolute bottom-0 right-0 h-0 w-0 opacity-0"
+        // Same place and size as the button: the browser opens its picker
+        // at this field (a zero-size field put it in the corner of the page).
+        className="pointer-events-none absolute right-1 top-1/2 size-7 -translate-y-1/2 opacity-0"
       />
     </div>
   );

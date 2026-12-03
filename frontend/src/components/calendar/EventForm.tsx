@@ -23,6 +23,7 @@ import { toLocalInput,
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 import { DateTimeField } from "./DateTimeField";
 const TARGET_KEY = "rav-calendar-target";
 const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -218,7 +219,7 @@ export function EventForm() {
             reminder_minutes: reminderMinutes ?? undefined,
             attendees: attendeesJson,
           },
-          { onSuccess: () => closeEventForm() },
+          { onSuccess: () => closeEventForm(), onError: (e) => toast.error(`Could not save the event: ${e.message}`) },
         );
       } else {
         const chosen = targetValid ? target : "";
@@ -243,7 +244,7 @@ export function EventForm() {
             reminder_minutes: reminderMinutes ?? undefined,
             attendees: attendeesJson,
           },
-          { onSuccess: () => closeEventForm() },
+          { onSuccess: () => closeEventForm(), onError: (e) => toast.error(`Could not save the event: ${e.message}`) },
         );
       }
     },
