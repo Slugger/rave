@@ -53,6 +53,12 @@ pub fn load_or_create_key_file(data_dir: &str, file_name: &str) -> Result<Vec<u8
     let hex = encode_hex(&secret);
     std::fs::write(&path, &hex)
         .map_err(|e| format!("Failed to write {file_name}: {e}"))?;
+    // Server keys are readable by the owner only.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
     tracing::info!("Generated new signing key at {}", path.display());
     Ok(secret.to_vec())
 }
