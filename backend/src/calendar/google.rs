@@ -29,7 +29,7 @@ const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const API: &str = "https://www.googleapis.com/calendar/v3";
 const SCOPE: &str = "openid email https://www.googleapis.com/auth/calendar";
 /// An OAuth `state` is valid this long (the user logs in at Google meanwhile).
-const STATE_TTL_SECS: i64 = 15 * 60;
+pub const STATE_TTL_SECS: i64 = 15 * 60;
 /// Calendars are refreshed at most this often per user (on demand).
 const SYNC_INTERVAL_SECS: i64 = 60;
 /// How far back the first sync of a calendar reaches.
@@ -101,9 +101,12 @@ impl GoogleCalendar {
         self.cipher.decrypt(Nonce::from_slice(nonce), ct).ok()
     }
 
-    /// Google's login page for connecting an account to this user.
-    pub fn auth_url(&self, user_hash: &str) -> String {
-        let state = B64.encode(self.seal(format!("{user_hash}|{}", now() + STATE_TTL_SECS).as_bytes()));
+    /// Google's login page for connecting an account to this user. `nonce` is
+    /// also set as a cookie in the browser that asked, and the callback checks
+    /// both, so a connect link sent to someone else cannot attach their Google
+    /// account to the sender's Rav account.
+    pub fn auth_url(&self, user_hash: &str, nonce: &str) -> String {
+        let state = B64.encode(self.seal(format!("{user_hash}|{}|{nonce}", now() + STATE_TTL_SECS).as_bytes()));
         let q = [
             ("client_id", self.client_id.as_str()),
             ("redirect_uri", self.redirect_uri.as_str()),
@@ -119,11 +122,14 @@ impl GoogleCalendar {
         format!("{AUTH_URL}?{}", query.join("&"))
     }
 
-    /// The user an OAuth `state` was issued for, if it is genuine and recent.
-    pub fn verify_state(&self, state: &str) -> Option<String> {
+    /// The user an OAuth `state` was issued for, if it is genuine, recent and
+    /// was issued to this browser (its nonce matches the cookie).
+    pub fn verify_state(&self, state: &str, cookie_nonce: Option<&str>) -> Option<String> {
         let plain = String::from_utf8(self.open(&B64.decode(state).ok()?)?).ok()?;
-        let (user_hash, exp) = plain.split_once('|')?;
-        (exp.parse::<i64>().ok()? >= now()).then(|| user_hash.to_string())
+        let mut parts = plain.splitn(3, '|');
+        let (user_hash, exp, nonce) = (parts.next()?, parts.next()?, parts.next()?);
+        let same_browser = cookie_nonce.is_some_and(|c| !c.is_empty() && c == nonce);
+        (exp.parse::<i64>().ok()? >= now() && same_browser).then(|| user_hash.to_string())
     }
 }
 
@@ -1376,11 +1382,14 @@ mod tests {
             http: reqwest::Client::new(),
             last_sync: Mutex::new(HashMap::new()),
         };
-        let url = g.auth_url("userhash1");
+        let url = g.auth_url("userhash1", "n0nce");
         let state = url.split("state=").nth(1).unwrap();
-        assert_eq!(g.verify_state(state).as_deref(), Some("userhash1"));
-        let old = B64.encode(g.seal(b"userhash1|1"));
-        assert_eq!(g.verify_state(&old), None);
-        assert_eq!(g.verify_state("garbage"), None);
+        assert_eq!(g.verify_state(state, Some("n0nce")).as_deref(), Some("userhash1"));
+        // Another browser (no or another nonce cookie) cannot use the link.
+        assert_eq!(g.verify_state(state, None), None);
+        assert_eq!(g.verify_state(state, Some("other")), None);
+        let old = B64.encode(g.seal(b"userhash1|1|n0nce"));
+        assert_eq!(g.verify_state(&old, Some("n0nce")), None);
+        assert_eq!(g.verify_state("garbage", Some("n0nce")), None);
     }
 }

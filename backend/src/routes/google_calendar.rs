@@ -35,8 +35,35 @@ pub async fn list(
     Ok(Json(serde_json::json!({ "configured": configured, "accounts": accounts })).into_response())
 }
 
-pub async fn connect(Extension(session): Extension<SessionState>) -> Result<Response, AppError> {
-    Ok(Json(serde_json::json!({ "url": service()?.auth_url(&session.user_hash) })).into_response())
+const NONCE_COOKIE: &str = "rav_google_oauth";
+
+pub async fn connect(
+    Extension(session): Extension<SessionState>,
+    Extension(config): Extension<Arc<crate::config::AppConfig>>,
+) -> Result<Response, AppError> {
+    let nonce = crate::auth::session::SessionStore::generate_token();
+    let url = service()?.auth_url(&session.user_hash, &nonce);
+    // Lax, so it comes back with Google's top-level redirect to the callback.
+    let secure = if config.environment != "development" { " Secure;" } else { "" };
+    let base = config.base_path.clone().unwrap_or_default();
+    let cookie = format!(
+        "{NONCE_COOKIE}={nonce}; HttpOnly;{secure} SameSite=Lax; Path={base}/api/calendar/google; Max-Age={}",
+        crate::calendar::google::STATE_TTL_SECS
+    );
+    let mut res = Json(serde_json::json!({ "url": url })).into_response();
+    if let Ok(v) = axum::http::HeaderValue::from_str(&cookie) {
+        res.headers_mut().insert(header::SET_COOKIE, v);
+    }
+    Ok(res)
+}
+
+fn nonce_cookie(headers: &axum::http::HeaderMap) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|kv| kv.trim().strip_prefix(&format!("{NONCE_COOKIE}=")).map(str::to_string))
 }
 
 #[derive(Deserialize)]
@@ -53,6 +80,7 @@ pub async fn callback(
     Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
     Extension(config): Extension<Arc<crate::config::AppConfig>>,
     Query(q): Query<CallbackQuery>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     let base = config.base_path.clone().unwrap_or_default();
     let back = |status: &str| {
@@ -67,7 +95,7 @@ pub async fn callback(
         return back("cancelled");
     }
     let (Some(code), Some(state)) = (q.code, q.state) else { return back("failed") };
-    let Some(user_hash) = svc.verify_state(&state) else { return back("expired") };
+    let Some(user_hash) = svc.verify_state(&state, nonce_cookie(&headers).as_deref()) else { return back("expired") };
     match svc.connect(&pool, &user_hash, &code).await {
         Ok(email) => {
             tracing::info!(account = %email, "Google account connected");
