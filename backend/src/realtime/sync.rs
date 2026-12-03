@@ -199,15 +199,19 @@ async fn index_message_bodies(
     // Bodies are added to the search index in one commit per batch: a commit
     // per message took seconds on a large index (about 8 messages per cycle).
     let mut pending: Vec<IndexableMessage> = Vec::new();
-    let flush = |ix: &UserIndex, pending: &mut Vec<IndexableMessage>| {
+    // The commit can take seconds and waits for other writers: off the runtime.
+    async fn flush(ix: &UserIndex, pending: &mut Vec<IndexableMessage>) {
         if pending.is_empty() {
             return;
         }
-        if let Err(e) = ix.index_messages_batch(pending) {
-            tracing::warn!(error = %e, "Deep index: batch commit failed");
+        let ix = ix.clone();
+        let batch = std::mem::take(pending);
+        match tokio::task::spawn_blocking(move || ix.index_messages_batch(&batch)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::warn!(error = %e, "Deep index: batch commit failed"),
+            Err(e) => tracing::warn!(error = %e, "Deep index: batch commit task failed"),
         }
-        pending.clear();
-    };
+    }
 
     while started.elapsed() < DEEP_INDEX_BUDGET {
         let unindexed = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
@@ -235,7 +239,7 @@ async fn index_message_bodies(
             // the next cycle fetches it now; indexing resumes after that.
             if crate::realtime::worker::wake_pending(user_hash) {
                 tracing::debug!("Deep index: yielding to new mail");
-                flush(user_index, &mut pending);
+                flush(user_index, &mut pending).await;
                 return Ok(recent_previews);
             }
             match index_one_body(user_hash, creds, imap_client, db_pool_manager, folder, *uid, &mut pending).await? {
@@ -248,7 +252,7 @@ async fn index_message_bodies(
                 None => failed += 1,
             }
         }
-        flush(user_index, &mut pending);
+        flush(user_index, &mut pending).await;
     }
 
     if indexed > 0 || failed > 0 {
@@ -401,8 +405,9 @@ fn upsert_headers(conn: &rusqlite::Connection, folder_name: &str, headers: &[Ima
     }
 }
 
-/// Add fetched headers to the user's search index (skips Spam/Junk/Trash).
-fn index_headers(search_engine: &SearchEngine, user_hash: &str, folder_name: &str, headers: &[ImapMessageHeader]) {
+/// Add fetched headers to the user's search index (skips Spam/Junk/Trash). The
+/// commit runs off the async runtime (it can wait for another writer).
+async fn index_headers(search_engine: &SearchEngine, user_hash: &str, folder_name: &str, headers: &[ImapMessageHeader]) {
     if UserIndex::is_excluded_folder(folder_name) {
         return;
     }
@@ -429,7 +434,7 @@ fn index_headers(search_engine: &SearchEngine, user_hash: &str, folder_name: &st
             }
         })
         .collect();
-    let _ = user_index.index_messages_batch(&indexable);
+    let _ = tokio::task::spawn_blocking(move || user_index.index_messages_batch(&indexable)).await;
 }
 
 async fn fetch_and_store_new(
@@ -472,7 +477,7 @@ async fn fetch_and_store_new(
         return (0, None, None, None);
     }
 
-    index_headers(search_engine, user_hash, folder_name, &headers);
+    index_headers(search_engine, user_hash, folder_name, &headers).await;
 
     let latest = headers.iter().max_by_key(|h| h.uid).expect("headers non-empty");
     let latest_sender = latest
@@ -628,7 +633,7 @@ async fn backfill_missing(ctx: SyncCtx<'_>, folder_name: &str) -> Result<bool, S
                 tracing::warn!(folder = %folder_name, error = %e, "Backfill: failed to open DB, retrying next cycle");
                 break;
             }
-            index_headers(search_engine, user_hash, folder_name, &headers);
+            index_headers(search_engine, user_hash, folder_name, &headers).await;
             stored += headers.len();
         }
 

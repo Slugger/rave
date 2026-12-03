@@ -621,7 +621,8 @@ pub async fn get_message(
                     })
                     .await;
                     if let Ok(user_index) = search_engine.open_user_index(&session.user_hash) {
-                        let _ = user_index.delete_message(uid, &folder);
+                        let folder3 = folder.clone();
+                        let _ = tokio::task::spawn_blocking(move || user_index.delete_message(uid, &folder3)).await;
                     }
                     return Err(app_err);
                 }

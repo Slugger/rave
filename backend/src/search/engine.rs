@@ -1,5 +1,6 @@
 use std::ops::Bound;
 use std::path::PathBuf;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use serde::Serialize;
 use tantivy::collector::{Count, TopDocs};
@@ -54,6 +55,7 @@ pub struct SearchEngine {
 }
 
 /// Named field handles for convenient access within the schema.
+#[derive(Clone)]
 struct SchemaFields {
     uid: Field,
     folder: Field,
@@ -66,13 +68,32 @@ struct SchemaFields {
     has_attachments: Field,
 }
 
-/// A per-user Tantivy index with reader and schema.
+/// One writer lock per user index. Tantivy allows a single `IndexWriter` per
+/// index and refuses a second one at once, so a message opened while the deep
+/// indexer committed lost its index write (logged, or ignored). Writers now
+/// wait for each other instead.
+static WRITE_LOCKS: LazyLock<Mutex<std::collections::HashMap<String, Arc<Mutex<()>>>>> =
+    LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+fn write_lock(user_hash: &str) -> Arc<Mutex<()>> {
+    WRITE_LOCKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(user_hash.to_string())
+        .or_default()
+        .clone()
+}
+
+/// A per-user Tantivy index with reader and schema. Writing blocks while
+/// another write to the same index runs: call it off the async runtime.
+#[derive(Clone)]
 pub struct UserIndex {
     index: Index,
     reader: IndexReader,
     #[allow(dead_code)]
     schema: Schema,
     fields: SchemaFields,
+    write_lock: Arc<Mutex<()>>,
 }
 
 /// Build the shared schema used by all user indices.
@@ -146,6 +167,7 @@ impl SearchEngine {
             reader,
             schema,
             fields,
+            write_lock: write_lock(user_hash),
         })
     }
 }
@@ -165,6 +187,7 @@ impl UserIndex {
 
     /// Index a single message. Uses delete-before-insert for upsert semantics.
     pub fn index_message(&self, msg: &IndexableMessage) -> Result<(), String> {
+        let _writing = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut writer: IndexWriter = self
             .index
             .writer(15_000_000)
@@ -190,6 +213,7 @@ impl UserIndex {
 
     /// Index multiple messages in a single batch. Uses delete-before-insert for each.
     pub fn index_messages_batch(&self, messages: &[IndexableMessage]) -> Result<(), String> {
+        let _writing = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut writer: IndexWriter = self
             .index
             .writer(15_000_000)
@@ -221,6 +245,7 @@ impl UserIndex {
 
     /// Delete several messages of one folder from the index in a single commit.
     pub fn delete_messages(&self, folder: &str, uids: &[u32]) -> Result<(), String> {
+        let _writing = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut writer: IndexWriter = self
             .index
             .writer(15_000_000)
@@ -442,6 +467,25 @@ mod tests {
             .open_user_index("testuser")
             .expect("Failed to open user index");
         (tmp, user_index)
+    }
+
+    #[test]
+    fn concurrent_writers_wait_instead_of_failing() {
+        let tmp = TempDir::new().unwrap();
+        let engine = SearchEngine::new(tmp.path().to_path_buf());
+        let handles: Vec<_> = (0..4u32)
+            .map(|t| {
+                let ix = engine.open_user_index("concurrent").unwrap();
+                std::thread::spawn(move || {
+                    for i in 0..5u32 {
+                        ix.index_message(&make_message(t * 100 + i, "INBOX", "s", "b")).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().expect("a writer failed");
+        }
     }
 
     fn make_message(uid: u32, folder: &str, subject: &str, body: &str) -> IndexableMessage {
