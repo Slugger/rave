@@ -1,11 +1,11 @@
 "use client";
 
 import { appLocale } from "@/lib/dateLocale";
-import { memo, useState, useCallback, useMemo } from "react";
+import { memo, useState, useCallback, useMemo, useRef } from "react";
 import { motion } from "framer-motion";
 import { Star, Paperclip } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useUpdateFlags } from "@/hooks/useMessages";
+import { usePrefetchMessage, useUpdateFlags } from "@/hooks/useMessages";
 import { createScaleFadeVariants } from "@/lib/motion/variants";
 import type { AnimationMode } from "@/lib/motion/config";
 import type { MessageTag } from "@/types/tag";
@@ -114,6 +114,18 @@ export const MessageListItem = memo(function MessageListItem({
   const sender = message.from_name || message.from_address;
   const formattedDate = formatDate(message.date);
   const updateFlags = useUpdateFlags();
+  const prefetch = usePrefetchMessage();
+  // Hovering for a moment (or touching the row) loads the message ahead of the click.
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prefetchHandlers = {
+    onMouseEnter: () => {
+      hoverTimer.current = setTimeout(() => prefetch(message.folder_name, message.uid), 120);
+    },
+    onMouseLeave: () => {
+      if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    },
+    onTouchStart: () => prefetch(message.folder_name, message.uid),
+  };
 
   const toggleStar = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -169,6 +181,7 @@ export const MessageListItem = memo(function MessageListItem({
         aria-selected={isSelected}
         tabIndex={0}
         onClick={onClick}
+      {...prefetchHandlers}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
@@ -298,6 +311,7 @@ export const MessageListItem = memo(function MessageListItem({
         aria-selected={isSelected}
         tabIndex={0}
         onClick={onClick}
+      {...prefetchHandlers}
         className={cn(
           "flex h-[84px] cursor-pointer items-start gap-3 border-b border-border px-3 py-2.5 outline-none transition-colors",
           !suppressHover && "active:bg-accent/70",
@@ -387,6 +401,7 @@ export const MessageListItem = memo(function MessageListItem({
       aria-selected={isSelected}
       tabIndex={0}
       onClick={onClick}
+      {...prefetchHandlers}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();

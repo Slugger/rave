@@ -115,6 +115,7 @@ vi.mock("@/hooks/useMessages", async () => {
   return {
     ...actual,
     useMessages: mockUseMessages,
+    usePrefetchMessage: () => () => {},
     useMessage: () => ({ data: null, isPending: false }),
     useMessageByMessageId: () => ({ data: undefined, isPending: false }),
     useUpdateFlags: () => ({ mutate: mockUpdateFlags }),

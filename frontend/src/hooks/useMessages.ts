@@ -88,6 +88,25 @@ export function prefetchNextMessage(queryClient: QueryClient, folder: string, ui
   });
 }
 
+/**
+ * Load a message into the cache ahead of opening it (the pointer rests on its
+ * row, or a finger touches it), so the click shows it at once.
+ */
+export function prefetchMessage(queryClient: QueryClient, folder: string, uid: number): void {
+  if (!folder || uid <= 0) return;
+  void queryClient.prefetchQuery({
+    queryKey: ["message", folder, uid],
+    queryFn: () => fetchMessage(queryClient, folder, uid),
+    staleTime: 60_000,
+  });
+}
+
+/** `prefetchMessage` bound to the app's query client. */
+export function usePrefetchMessage(): (folder: string, uid: number) => void {
+  const queryClient = useQueryClient();
+  return useCallback((folder: string, uid: number) => prefetchMessage(queryClient, folder, uid), [queryClient]);
+}
+
 export function useMessage(folder: string, uid: number) {
   const queryClient = useQueryClient();
   const foldersLoaded = !!useFolders().data;
