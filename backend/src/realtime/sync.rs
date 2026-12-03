@@ -394,7 +394,11 @@ async fn index_one_body(
 /// for the highest-UID message fetched, for use in a `FolderStateChanged` event.
 /// Store fetched headers in the cache. Best-effort per message: a row that
 /// fails to write is skipped (a later sync or backfill picks it up again).
+/// All rows go in one transaction (one commit instead of one per message and
+/// per known address); a failing row only skips its own statement.
 fn upsert_headers(conn: &rusqlite::Connection, folder_name: &str, headers: &[ImapMessageHeader]) {
+    // Without a transaction (another one open) each row commits on its own, as before.
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate).ok();
     for header in headers {
         let from_address = header.from.first().map(|a| a.address.as_str()).unwrap_or("");
         let from_name = header.from.first().and_then(|a| a.name.as_deref()).unwrap_or("");
@@ -409,6 +413,11 @@ fn upsert_headers(conn: &rusqlite::Connection, folder_name: &str, headers: &[Ima
         }
 
         let _ = db::contacts::populate_known_addresses(conn, from_address, from_name, &to_json, &cc_json);
+    }
+    if let Some(tx) = tx
+        && let Err(e) = tx.commit()
+    {
+        tracing::warn!(folder = %folder_name, error = %e, "Committing fetched headers failed");
     }
 }
 

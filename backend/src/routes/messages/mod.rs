@@ -377,6 +377,9 @@ pub(crate) fn upsert_and_index_headers(
     search_engine: &Arc<SearchEngine>,
     user_hash: &str,
 ) -> Result<(), String> {
+    // One transaction (one commit) for the whole batch; an error rolls it back.
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| format!("Database error: {e}"))?;
     for header in headers {
         let from_address = header.from.first().map(|a| a.address.as_str()).unwrap_or("");
         let from_name = header.from.first().and_then(|a| a.name.as_deref()).unwrap_or("");
@@ -393,6 +396,7 @@ pub(crate) fn upsert_and_index_headers(
         db::contacts::populate_known_addresses(conn, from_address, from_name, &to_json, &cc_json)
             .map_err(|e| format!("Known addresses error: {e}"))?;
     }
+    tx.commit().map_err(|e| format!("Database error: {e}"))?;
 
     // Index for search (skip Spam/Junk/Trash).
     if !headers.is_empty()

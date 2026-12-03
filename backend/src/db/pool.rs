@@ -9,14 +9,24 @@ use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::Connection;
 
 /// Runs once per newly-created physical SQLite connection (not per checkout):
-/// enables WAL journal mode and foreign key enforcement. Mirrors the PRAGMAs
-/// the old per-request `open_user_db` used to set on every call.
+/// enables WAL journal mode and foreign key enforcement, plus:
+/// - synchronous=NORMAL: in WAL mode still safe against corruption; a power
+///   cut can lose only the last commits (a cache that is re-synced from IMAP),
+///   and commits no longer wait for an fsync each.
+/// - cache_size: 32 MiB page cache per connection (default 2 MiB), filled only
+///   as pages are read; up to 4 connections per user.
+/// - mmap_size: read the file through the OS page cache (256 MiB window)
+///   instead of copying every page into the connection's cache.
+/// - temp_store=MEMORY: sorts and temp B-trees stay off the disk.
 #[derive(Debug)]
 struct PragmaCustomizer;
 
 impl CustomizeConnection<Connection, rusqlite::Error> for PragmaCustomizer {
     fn on_acquire(&self, conn: &mut Connection) -> Result<(), rusqlite::Error> {
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;
+             PRAGMA cache_size=-32768; PRAGMA mmap_size=268435456; PRAGMA temp_store=MEMORY;",
+        )
     }
 }
 
