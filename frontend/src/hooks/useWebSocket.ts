@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/stores/useAuthStore";
+import { isOwnFlagEcho } from "@/lib/ownFlagChanges";
 
 export type WsStatus = "connected" | "connecting" | "disconnected";
 
@@ -132,6 +133,9 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
               scheduleInvalidation("folders");
               break;
             case "FlagsChanged":
+              // Our own read/unread or star change coming back: the caches
+              // already show it.
+              if (mailEvent.data?.folder && isOwnFlagEcho(mailEvent.data.folder)) break;
               if (mailEvent.data?.folder) {
                 scheduleInvalidation(mailEvent.data.folder);
               }
