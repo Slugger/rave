@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useCallback, useState } from "react";
 import { AnimatePresence, animate } from "framer-motion";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
-import { useCalendarStore } from "@/stores/useCalendarStore";
+import { hasStoredCalendarView, useCalendarStore } from "@/stores/useCalendarStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { useCalendarSettings } from "@/hooks/useCalendar";
 import { useCalendarNavigation } from "@/hooks/useCalendarNavigation";
@@ -20,7 +20,6 @@ import type { StickerDef } from "@/types/sticker";
 
 export function CalendarPanel() {
   const viewMode = useCalendarStore((s) => s.viewMode);
-  const setViewMode = useCalendarStore((s) => s.setViewMode);
   const selectedDate = useCalendarStore((s) => s.selectedDate);
   const setDate = useCalendarStore((s) => s.setDate);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
@@ -43,13 +42,13 @@ export function CalendarPanel() {
   }, []);
 
   useEffect(() => {
-    if (settings?.default_view) {
+    if (settings?.default_view && !hasStoredCalendarView()) {
       const v = settings.default_view as "month" | "week" | "day";
       if (["month", "week", "day"].includes(v)) {
-        setViewMode(v);
+        useCalendarStore.getState().applyDefaultView(v);
       }
     }
-  }, [settings?.default_view]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [settings?.default_view]);
 
   // Ref for the view content area - imperative animation target
   const viewRef = useRef<HTMLDivElement>(null);
