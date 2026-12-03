@@ -34,6 +34,7 @@ vi.mock("@/hooks/useMessages", async (importOriginal) => ({
 // Panels around the folder list that need their own data.
 vi.mock("@/components/accounts/AccountSwitcher", () => ({ AccountSwitcher: () => null }));
 vi.mock("@/components/mail/TagSection", () => ({ TagSection: () => null }));
+vi.mock("@/components/mail/SavedSearchSection", () => ({ SavedSearchSection: () => null }));
 vi.mock("@/components/shared/OutboxFolderRow", () => ({ OutboxFolderRow: () => null }));
 
 import { FolderTree } from "../FolderTree";

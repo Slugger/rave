@@ -8,6 +8,7 @@ pub mod contact_groups;
 pub mod contacts;
 pub mod display_preferences;
 pub mod recent_searches;
+pub mod saved_searches;
 mod draft_paths;
 pub mod drafts;
 pub mod filters;
@@ -399,6 +400,14 @@ pub fn create_router(svc: AppServices) -> Router {
             get(recent_searches::get_recent).post(recent_searches::add_recent),
         )
         .route("/search/recent/remove", post(recent_searches::remove_recent))
+        .route(
+            "/search/saved",
+            get(saved_searches::get_saved).post(saved_searches::create_saved),
+        )
+        .route(
+            "/search/saved/{id}",
+            put(saved_searches::update_saved).delete(saved_searches::delete_saved),
+        )
         .route(
             "/contact-groups",
             get(contact_groups::list_groups_handler).post(contact_groups::create_group_handler),

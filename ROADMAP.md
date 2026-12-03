@@ -13,7 +13,6 @@ votes are welcome in the issues.
 - **Snooze**: hide a message until a chosen time; the server brings it back to the inbox (with a
   push) even when no Rave window is open.
 - **Templates**: canned replies per account, picked from compose.
-- **Saved searches**: pin a search to the folder list.
 - **Attachment reminder**: warn before sending when the text mentions an attachment and none is
   added.
 

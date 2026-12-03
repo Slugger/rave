@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Clock, HelpCircle, Search, X } from "lucide-react";
+import { Bookmark, BookmarkCheck, Clock, HelpCircle, Search, X } from "lucide-react";
 import { Chip } from "@/components/ui/Chip";
 import { useUiStore } from "@/stores/useUiStore";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useForgetSearch, useRecentSearches, useRememberSearch } from "@/hooks/useRecentSearches";
+import { useDeleteSavedSearch, useSaveSearch, useSavedSearches } from "@/hooks/useSavedSearches";
 import {
   getFilterLabel,
   isValidCommittedSearch,
@@ -53,6 +54,10 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
   const { data: recentSearches } = useRecentSearches();
   const rememberSearch = useRememberSearch();
   const forgetSearch = useForgetSearch();
+  const { data: savedSearches } = useSavedSearches();
+  const saveSearch = useSaveSearch();
+  const deleteSavedSearch = useDeleteSavedSearch();
+  const savedMatch = searchActive ? savedSearches?.find((s) => s.query === searchQuery) : undefined;
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelDebounce = useCallback(() => {
     if (debounceRef.current) {
@@ -270,6 +275,15 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
     }
   }, [searchActive, searchQuery]);
 
+  // A saved search run from the folder list sets the query from outside.
+  useEffect(() => {
+    if (searchActive && searchQuery && normalizeSearchQuery(inputValue) !== searchQuery) {
+      setInputValue(searchQuery); // eslint-disable-line react-hooks/set-state-in-effect -- syncing external store -> local state
+    }
+    // Only when the store changes; typing must not be overwritten.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery, searchActive]);
+
   useEffect(() => {
     if (autoFocus) inputRef.current?.focus();
   }, [autoFocus]);
@@ -296,9 +310,22 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
             autoComplete="off"
             placeholder={isMobile ? "Search mail..." : "Search mail... (Ctrl+K)"}
             data-search-input
-            className="h-8 w-full rounded-md border border-border bg-background py-1 pl-8 pr-14 text-sm placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+            className="h-8 w-full rounded-md border border-border bg-background py-1 pl-8 pr-20 text-sm placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
           />
           <div className="absolute right-2 flex items-center gap-1">
+            {searchActive && searchQuery && (
+              <button
+                type="button"
+                onClick={() =>
+                  savedMatch ? deleteSavedSearch.mutate(savedMatch.id) : saveSearch.mutate({ query: searchQuery })
+                }
+                aria-label={savedMatch ? "Remove from saved searches" : "Save search"}
+                title={savedMatch ? `Saved as "${savedMatch.name}" (click to remove)` : "Save search (shown in the folder list)"}
+                className="touch-expand flex size-4 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+              >
+                {savedMatch ? <BookmarkCheck className="size-3.5 text-primary" /> : <Bookmark className="size-3.5" />}
+              </button>
+            )}
             {inputValue && (
               <button
                 type="button"

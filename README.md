@@ -36,8 +36,9 @@ you already have.
 **Search that feels like Gmail's.** Results appear as you type, from Rave's own full-text index
 (Tantivy) of every message, and the mail server's index fills in what Rave has not fetched yet,
 including words inside PDF and Office attachments (Dovecot FTS + Tika). Operators such as
-`from:`, `to:`, `subject:`, `has:attachment`, `is:starred`, `after:`/`before:` and `-` to exclude;
-your recent searches follow you to every device.
+`from:`, `to:`, `subject:`, `has:attachment`, `is:starred`, `after:`/`before:` and `-` to exclude.
+Save a search and it sits in the folder list like a folder; saved and recent searches follow you
+to every device.
 
 **Push, everywhere.** New mail arrives within a second (IMAP IDLE and NOTIFY for all folders) and
 as a notification on the desktop and phone, also when no Rave window is open. Install it as an

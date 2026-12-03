@@ -20,6 +20,16 @@ const { mockRecent } = vi.hoisted(() => ({
   mockRecent: { list: [] as string[], remember: vi.fn(), forget: vi.fn() },
 }));
 
+const { mockSaved } = vi.hoisted(() => ({
+  mockSaved: { list: [] as { id: number; name: string; query: string }[], save: vi.fn(), remove: vi.fn() },
+}));
+
+vi.mock("@/hooks/useSavedSearches", () => ({
+  useSavedSearches: () => ({ data: mockSaved.list }),
+  useSaveSearch: () => ({ mutate: mockSaved.save }),
+  useDeleteSavedSearch: () => ({ mutate: mockSaved.remove }),
+}));
+
 vi.mock("@/hooks/useRecentSearches", () => ({
   useRecentSearches: () => ({ data: mockRecent.list }),
   useRememberSearch: () => mockRecent.remember,
@@ -40,6 +50,22 @@ describe("SearchBar", () => {
     mockRecent.list = [];
     mockRecent.remember.mockReset();
     mockRecent.forget.mockReset();
+    mockSaved.list = [];
+    mockSaved.save.mockReset();
+    mockSaved.remove.mockReset();
+  });
+
+  it("saves the active search and shows when it is saved", () => {
+    mockUiState.searchQuery = "is:starred";
+    mockUiState.searchActive = true;
+    const { rerender } = render(<SearchBar />);
+    fireEvent.click(screen.getByRole("button", { name: "Save search" }));
+    expect(mockSaved.save).toHaveBeenCalledWith({ query: "is:starred" });
+
+    mockSaved.list = [{ id: 7, name: "Starred", query: "is:starred" }];
+    rerender(<SearchBar />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove from saved searches" }));
+    expect(mockSaved.remove).toHaveBeenCalledWith(7);
   });
 
   it("shows recent searches on focus and runs one with the arrow keys", () => {

@@ -30,6 +30,7 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import { cn } from "@/lib/utils";
 import { decodeImapUtf7, encodeImapUtf7 } from "@/lib/imapUtf7";
 import { TagSection } from "@/components/mail/TagSection";
+import { SavedSearchSection } from "@/components/mail/SavedSearchSection";
 import { OutboxFolderRow } from "@/components/shared/OutboxFolderRow";
 import type { Folder as FolderType } from "@/types/folder";
 
@@ -712,6 +713,9 @@ export function FolderTree() {
             ))}
           </div>
         )}
+
+        {/* Saved searches */}
+        <SavedSearchSection />
 
         {/* Tags section */}
         <TagSection />
