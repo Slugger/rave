@@ -50,7 +50,8 @@ describe("EventForm motion transitions", () => {
     mockUiState.effectiveAnimationMode = "medium";
     render(<EventForm />);
 
-    expect(screen.getByTestId("calendar-event-form-overlay-transition")).toBeTruthy();
+    // On the desktop the form is a movable window without an overlay.
+    expect(screen.queryByTestId("calendar-event-form-overlay-transition")).toBeNull();
     expect(screen.getByTestId("calendar-event-form-content-transition")).toBeTruthy();
   });
 

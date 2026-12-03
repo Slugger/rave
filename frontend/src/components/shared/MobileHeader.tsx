@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from "react";
 import { ChevronLeft, Menu, Reply, MoreHorizontal, Trash2, Archive, Forward, Type, FileCode, Search } from "lucide-react";
 import { SearchBar } from "@/components/mail/SearchBar";
 import { useUiStore } from "@/stores/useUiStore";
+import { toast } from "sonner";
 import { useMobileNav } from "@/hooks/useMobileNav";
 import { useMessage, useMessages as useFolderMessages, useDeleteMessage, useMoveMessage } from "@/hooks/useMessages";
 import { useComposeStore } from "@/stores/useComposeStore";
@@ -120,11 +121,40 @@ function ReadingHeader() {
     });
   };
 
+  // Like the desktop: to Trash at once, with Undo; in Trash itself, delete for good.
   const handleDelete = () => {
     if (!data) return;
-    deleteMessage.mutate({ folder: activeFolder, uid: data.uid });
-    selectMessage(null);
     setMenuOpen(false);
+    if (isTrash) {
+      deleteMessage.mutate({ folder: activeFolder, uid: data.uid });
+      selectMessage(null);
+      return;
+    }
+    const folder = activeFolder;
+    const uid = data.uid;
+    selectMessage(null);
+    moveMessage.mutate(
+      { fromFolder: folder, toFolder: "Trash", uid },
+      {
+        onSuccess: (res) => {
+          const newUid = res?.new_uid;
+          toast("Moved to trash", {
+            duration: 5000,
+            action: newUid
+              ? {
+                  label: "Undo",
+                  onClick: () =>
+                    moveMessage.mutate(
+                      { fromFolder: "Trash", toFolder: folder, uid: newUid },
+                      { onError: (e) => toast.error(`Undo failed: ${e.message}`) },
+                    ),
+                }
+              : undefined,
+          });
+        },
+        onError: (e) => toast.error(`Failed: ${e.message}`),
+      },
+    );
   };
 
   const handleArchive = () => {
@@ -164,6 +194,17 @@ function ReadingHeader() {
       <span className="flex-1 truncate text-sm text-muted-foreground">
         {formatFolderName(activeFolder)}
       </span>
+      <button
+        type="button"
+        aria-label={isTrash ? "Delete permanently" : "Move to Trash"}
+        onClick={handleDelete}
+        className={cn(
+          "flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground",
+          !data && "opacity-40 pointer-events-none",
+        )}
+      >
+        <Trash2 className="size-5" />
+      </button>
       <button
         type="button"
         aria-label="Reply"

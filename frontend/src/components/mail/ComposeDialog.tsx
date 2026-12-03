@@ -48,6 +48,7 @@ import { lookupWkd } from "@/lib/pgp/wkd";
 import type { PgpKeyRecord, PgpSendRequest } from "@/types/pgp";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { cn } from "@/lib/utils";
+import { useFloatingWindow } from "@/hooks/useFloatingWindow";
 import { useUiStore } from "@/stores/useUiStore";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
@@ -131,6 +132,10 @@ export function ComposeDialog() {
   const [quoteExpanded, setQuoteExpanded] = useState(false);
   const isMobile = useIsMobile();
   const [expanded, setExpanded] = useState(false);
+  // Desktop: a movable, resizable window over the app, not a modal dialog, so
+  // other mail can be read and copied from while writing.
+  const floating = useFloatingWindow("compose", 640, 620);
+  const windowed = !isMobile && !expanded;
   const [previewAttId, setPreviewAttId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
@@ -759,6 +764,7 @@ export function ComposeDialog() {
     <>
       <Dialog.Root
         open={isOpen}
+        modal={isMobile}
         onOpenChange={(open) => {
           if (!open) {
             handleSaveAndClose();
@@ -770,7 +776,7 @@ export function ComposeDialog() {
             {isOpen ? (
               <Fragment key="compose-dialog-open">
                 {/* Only show scrim when expanded - collapsed bottom sheet has no overlay */}
-                {(!isMobile || expanded) && (
+                {isMobile && expanded && (
                   <Dialog.Overlay forceMount asChild>
                     <AnimatedDiv
                       data-testid="compose-dialog-overlay-transition"
@@ -782,7 +788,19 @@ export function ComposeDialog() {
                     />
                   </Dialog.Overlay>
                 )}
-                <Dialog.Content forceMount asChild onOpenAutoFocus={(e) => e.preventDefault()}>
+                <Dialog.Content
+                  forceMount
+                  asChild
+                  onOpenAutoFocus={(e) => e.preventDefault()}
+                  // On the desktop the rest of the app stays usable: clicks and
+                  // focus elsewhere do not close the window.
+                  onInteractOutside={(e) => { if (!isMobile) e.preventDefault(); }}
+                  // Esc closes the window only while you are in it.
+                  onEscapeKeyDown={(e) => {
+                    const win = document.querySelector('[data-testid="compose-dialog-content-transition"]');
+                    if (!isMobile && !win?.contains(document.activeElement)) e.preventDefault();
+                  }}
+                >
                   <AnimatedDiv
                     data-testid="compose-dialog-content-transition"
                     variants={contentMotionProps}
@@ -797,9 +815,9 @@ export function ComposeDialog() {
                           : "inset-x-0 bottom-0 rounded-t-xl max-h-[45dvh]"
                         : expanded
                           ? "inset-4 rounded-xl sm:left-14"
-                          : "inset-x-4 bottom-4 top-auto rounded-xl mx-auto max-h-[80vh] w-full max-w-2xl sm:inset-x-auto sm:bottom-8 sm:ml-14"
+                          : "rounded-xl"
                     )}
-                    style={isMobile ? { paddingBottom: "env(safe-area-inset-bottom)" } : undefined}
+                    style={isMobile ? { paddingBottom: "env(safe-area-inset-bottom)" } : windowed ? floating.style : undefined}
                     onKeyDown={handleKeyDown}
                     onDragEnter={handleDragEnter}
                     onDragLeave={handleDragLeave}
@@ -903,11 +921,14 @@ export function ComposeDialog() {
               </div>
             )}
 
-            {/* Header */}
+            {windowed && floating.resizeHandle}
+
+            {/* Header (drag it to move the window on the desktop) */}
             <div
               className="flex items-center justify-between border-b border-border px-4 py-3"
               onClick={isMobile && !expanded ? () => setExpanded(true) : undefined}
-              style={isMobile && !expanded ? { cursor: "pointer" } : undefined}
+              onPointerDown={windowed ? floating.dragProps.onPointerDown : undefined}
+              style={isMobile && !expanded ? { cursor: "pointer" } : windowed ? floating.dragProps.style : undefined}
             >
               <div className="flex items-center gap-2">
                 <Dialog.Title className="text-sm font-semibold">

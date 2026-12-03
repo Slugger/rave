@@ -25,6 +25,8 @@ import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { DateTimeField } from "./DateTimeField";
+import { useIsMobile } from "@/hooks/useIsMobile";
+import { useFloatingWindow } from "@/hooks/useFloatingWindow";
 const TARGET_KEY = "rav-calendar-target";
 const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -76,6 +78,8 @@ const FORM_DEFAULTS: FormState = {
 
 export function EventForm() {
   const showEventForm = useCalendarStore((s) => s.showEventForm);
+  const isMobile = useIsMobile();
+  const floating = useFloatingWindow("event", 520, 560);
   const editingEventId = useCalendarStore((s) => s.editingEventId);
   const closeEventForm = useCalendarStore((s) => s.closeEventForm);
   const selectedDate = useCalendarStore((s) => s.selectedDate);
@@ -264,16 +268,24 @@ export function EventForm() {
   return createPortal(
     <AnimatePresence>
       {showEventForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <AnimatedDiv
-            data-testid="calendar-event-form-overlay-transition"
-            variants={overlayMotionProps}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            className="absolute inset-0 bg-black/50"
-            onClick={closeEventForm}
-          />
+        <div
+          className={cn(
+            "fixed inset-0 z-50 flex items-center justify-center p-4",
+            // Desktop: a movable window; the calendar behind stays usable.
+            !isMobile && "pointer-events-none",
+          )}
+        >
+          {isMobile && (
+            <AnimatedDiv
+              data-testid="calendar-event-form-overlay-transition"
+              variants={overlayMotionProps}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              className="absolute inset-0 bg-black/50"
+              onClick={closeEventForm}
+            />
+          )}
 
           <AnimatedDiv
             data-testid="calendar-event-form-content-transition"
@@ -281,9 +293,18 @@ export function EventForm() {
             initial="initial"
             animate="animate"
             exit="exit"
-            className="relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-lg border border-border bg-background p-4 shadow-xl sm:p-6"
+            className={cn(
+              "overflow-y-auto rounded-lg border border-border bg-background p-4 shadow-xl sm:p-6",
+              isMobile ? "relative z-10 w-full max-w-lg max-h-[90vh]" : "pointer-events-auto fixed",
+            )}
+            style={isMobile ? undefined : floating.style}
           >
-            <div className="mb-4 flex items-center justify-between">
+            {!isMobile && floating.resizeHandle}
+            <div
+              className="mb-4 flex items-center justify-between"
+              onPointerDown={isMobile ? undefined : floating.dragProps.onPointerDown}
+              style={isMobile ? undefined : floating.dragProps.style}
+            >
               <h2 className="text-lg font-semibold text-foreground">
                 {isEditing ? "Edit Event" : "New Event"}
               </h2>

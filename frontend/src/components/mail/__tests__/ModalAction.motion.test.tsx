@@ -313,11 +313,11 @@ describe("Modal and action motion transitions", () => {
 
     const { rerender } = render(<ComposeDialog />);
 
-    expect(screen.getByTestId("compose-dialog-overlay-transition")).toBeTruthy();
+    // On the desktop the compose window is not modal: no overlay behind it.
+    expect(screen.queryByTestId("compose-dialog-overlay-transition")).toBeNull();
     expect(screen.getByTestId("compose-dialog-content-transition")).toBeTruthy();
     expect(screen.getByTestId("compose-send-feedback-transition")).toBeTruthy();
     const modalSerialized = [
-      screen.getByTestId("compose-dialog-overlay-transition").getAttribute("data-motion-props") ?? "",
       screen.getByTestId("compose-dialog-content-transition").getAttribute("data-motion-props") ?? "",
       screen.getByTestId("compose-send-feedback-transition").getAttribute("data-motion-props") ?? "",
     ].join(" ");
