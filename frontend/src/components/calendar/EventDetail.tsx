@@ -154,7 +154,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
             <div className="px-5 pb-5">
               {/* Header */}
               <div
-                className="mb-3 flex items-start justify-between pt-5"
+                className="mb-3 flex items-start justify-between pt-3"
                 onPointerDown={isMobile ? undefined : floating.dragProps.onPointerDown}
               onDoubleClick={isMobile ? undefined : floating.dragProps.onDoubleClick}
                 style={isMobile ? undefined : floating.dragProps.style}

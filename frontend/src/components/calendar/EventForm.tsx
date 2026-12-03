@@ -309,7 +309,7 @@ export function EventForm() {
               style={isMobile ? undefined : floating.dragProps.style}
             />
             <div
-              className="mb-4 flex items-center justify-between pt-4"
+              className="mb-3 flex items-center justify-between pt-3"
               onPointerDown={isMobile ? undefined : floating.dragProps.onPointerDown}
               onDoubleClick={isMobile ? undefined : floating.dragProps.onDoubleClick}
               style={isMobile ? undefined : floating.dragProps.style}
