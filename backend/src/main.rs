@@ -139,6 +139,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db_pool_manager.clone(),
     ));
 
+    // Keep watching mail for push notifications and the vacation responder
+    // while no Rav window is open.
+    if let Err(e) = realtime::background::init(
+        &config.data_dir,
+        Duration::from_secs(config.session_timeout_hours * 3600),
+        Arc::clone(&idle_manager),
+        Arc::clone(&sync_worker_manager),
+        transport.clone(),
+        Arc::clone(&db_pool_manager),
+    ) {
+        tracing::warn!(error = %e, "Background mail watch disabled");
+    }
+
     let outbox_worker_manager = Arc::new(realtime::outbox_worker::OutboxWorkerManager::new(
         config.clone(),
         imap_client.clone(),

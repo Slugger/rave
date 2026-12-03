@@ -129,6 +129,11 @@ impl WebPush {
             .collect()
     }
 
+    /// Whether the user has at least one push subscription.
+    pub fn has_subscriptions(&self, user_hash: &str) -> bool {
+        !self.load(user_hash).is_empty()
+    }
+
     pub fn public_key(&self) -> &str {
         &self.public_key_b64
     }

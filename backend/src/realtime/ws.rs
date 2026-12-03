@@ -120,6 +120,10 @@ async fn handle_socket_multi_account(
             password: session.password.clone(),
         };
 
+        if let Some(watch) = super::background::global() {
+            watch.remember(&user_hash, creds.clone()).await;
+        }
+
         idle_manager
             .start_idle(
                 user_hash.clone(),

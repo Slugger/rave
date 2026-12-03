@@ -814,6 +814,12 @@ pub async fn remove_account(
             .into_response();
     }
 
+    if let (Some(watch), Some(session)) = (
+        crate::realtime::background::global(),
+        browser_accounts.iter().find(|s| s.account_id == account_id),
+    ) {
+        watch.forget(&session.user_hash).await;
+    }
     store.remove_account(&account_id);
 
     let secure = config.environment != "development";
@@ -846,6 +852,9 @@ pub async fn logout(
     if let Some(ref browser_id) = browser_id {
         let accounts = store.get_browser_accounts(browser_id);
         for account in accounts {
+            if let Some(watch) = crate::realtime::background::global() {
+                watch.forget(&account.user_hash).await;
+            }
             cookies_to_clear.push(clearing_account_cookie(
                 &account.account_id,
                 config.environment != "development",
