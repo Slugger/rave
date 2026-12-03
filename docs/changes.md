@@ -54,6 +54,9 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 
 *In the app*
 
+- **Unread count on the app icon on Linux**: Chrome ignores web app badges there;
+  [`contrib/linux-badge`](../contrib/linux-badge) counts unread mail over IMAP (IDLE) and shows it
+  on the icon in Dash to Panel, Dash to Dock, Plank or KDE.
 - **Installable app**: web app manifest, icons and a service worker, so Chrome and Android install
   Rav as an app with its own window. The unread count is shown in the tab title, on the favicon and,
   where the platform supports it, on the app icon; the window title names the open folder and the

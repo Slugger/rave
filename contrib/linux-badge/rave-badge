@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Unread mail count on the installed Rave web app's icon on Linux desktops.
+
+Chrome does not pass web app badges (navigator.setAppBadge) on to the desktop
+on Linux. This counts unread mail over IMAP and sends the count with the Unity
+LauncherEntry D-Bus API, which Dash to Panel, Dash to Dock, Plank, KDE Plasma's
+task manager and others show on the app's icon.
+
+Counted like Rave's own tab and favicon: unseen mail in subscribed folders,
+except junk and trash (special-use flags or common names). With Python 3.12+
+it waits on IMAP IDLE in INBOX, so new mail shows at once; otherwise, and for
+the other folders, it checks every --interval seconds.
+
+The password is read from the desktop keyring (secret-tool, libsecret):
+
+    secret-tool store --label="Rave badge" service rave-badge account you@example.com
+
+or from the RAVE_BADGE_PASSWORD environment variable.
+"""
+
+import argparse
+import glob
+import imaplib
+import os
+import re
+import ssl
+import subprocess
+import sys
+import time
+
+JUNK_OR_TRASH = {
+    "trash", "junk", "spam", "bin", "deleted", "deleted items", "deleted messages",
+    "junk e-mail", "junk email", "junk mail", "bulk mail",
+    "papperskorg", "skräppost", "papierkorb", "corbeille", "papelera", "prullenbak",
+}
+LIST_LINE = re.compile(rb'\((?P<flags>[^)]*)\) (?P<delim>"[^"]*"|NIL) (?P<name>.+)$')
+
+
+def log(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+def password(user):
+    env = os.environ.get("RAVE_BADGE_PASSWORD")
+    if env:
+        return env
+    try:
+        out = subprocess.run(
+            ["secret-tool", "lookup", "service", "rave-badge", "account", user],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        sys.exit(f"rave-badge: cannot run secret-tool ({e}); set RAVE_BADGE_PASSWORD instead")
+    if out.returncode != 0 or not out.stdout:
+        sys.exit(
+            "rave-badge: no password in the keyring; store it with\n"
+            f"  secret-tool store --label='Rave badge' service rave-badge account {user}"
+        )
+    return out.stdout.rstrip("\n")
+
+
+def connect(args, pw):
+    if args.security == "tls":
+        imap = imaplib.IMAP4_SSL(args.host, args.port, ssl_context=ssl.create_default_context(), timeout=30)
+    else:
+        imap = imaplib.IMAP4(args.host, args.port, timeout=30)
+        if args.security == "starttls":
+            imap.starttls(ssl_context=ssl.create_default_context())
+    imap.login(args.user, pw)
+    return imap
+
+
+def parse_list(lines):
+    """(name, flags, delimiter) from LIST/LSUB responses."""
+    out = []
+    for raw in lines:
+        if raw is None:
+            continue
+        if isinstance(raw, tuple):  # name sent as a literal
+            raw = raw[0].rsplit(b" ", 1)[0] + b" " + raw[1]
+        m = LIST_LINE.match(raw)
+        if not m:
+            continue
+        name = m.group("name").strip()
+        if name.startswith(b'"') and name.endswith(b'"'):
+            name = name[1:-1].replace(b'\\"', b'"').replace(b"\\\\", b"\\")
+        delim = m.group("delim").strip(b'"').decode() if m.group("delim") != b"NIL" else ""
+        out.append((name.decode("utf-8", "replace"), m.group("flags").decode().lower().split(), delim))
+    return out
+
+
+def counted_folders(imap):
+    status, listed = imap.list()
+    if status != "OK":
+        raise imaplib.IMAP4.error("LIST failed")
+    status, subscribed = imap.lsub()
+    subscribed_names = {name for name, _, _ in parse_list(subscribed)} if status == "OK" else set()
+    # No subscriptions at all (some servers and accounts don't use them): count every folder.
+    if not subscribed_names:
+        subscribed_names = None
+    folders = []
+    for name, flags, delim in parse_list(listed):
+        if "\\noselect" in flags or "\\nonexistent" in flags:
+            continue
+        if "\\junk" in flags or "\\trash" in flags:
+            continue
+        leaf = name.split(delim)[-1] if delim else name
+        if name.lower() in JUNK_OR_TRASH or leaf.lower() in JUNK_OR_TRASH:
+            continue
+        if subscribed_names is not None and name not in subscribed_names and name.upper() != "INBOX":
+            continue
+        folders.append(name)
+    return folders
+
+
+def quote(name):
+    return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def unread(imap):
+    total = 0
+    for name in counted_folders(imap):
+        status, data = imap.status(quote(name), "(UNSEEN)")
+        if status == "OK" and data and data[0]:
+            m = re.search(rb"UNSEEN (\d+)", data[0])
+            if m:
+                total += int(m.group(1))
+    return total
+
+
+def desktop_file(app_name):
+    dirs = [os.path.expanduser("~/.local/share/applications")]
+    names = {app_name, "Rave Mail", "Rav Mail"}
+    for d in dirs:
+        for path in sorted(glob.glob(os.path.join(d, "chrome-*-Default.desktop")) + glob.glob(os.path.join(d, "msedge-*-Default.desktop"))):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    if any(line.rstrip("\n")[5:] in names for line in f if line.startswith("Name=")):
+                        return os.path.basename(path)
+            except OSError:
+                continue
+    return None
+
+
+def emit(desktop, count):
+    visible = "true" if count > 0 else "false"
+    subprocess.run(
+        [
+            "gdbus", "emit", "--session",
+            "--object-path", "/app/rave/Badge",
+            "--signal", "com.canonical.Unity.LauncherEntry.Update",
+            f"application://{desktop}",
+            f"{{'count': <int64 {count}>, 'count-visible': <{visible}>}}",
+        ],
+        capture_output=True, timeout=10, check=False,
+    )
+
+
+def wait_for_news(idler, seconds):
+    """Wait up to `seconds` on IDLE in INBOX (if the connection supports it)."""
+    if idler is None or not hasattr(idler, "idle"):
+        time.sleep(seconds)
+        return
+    with idler.idle(duration=seconds) as responses:
+        for _ in responses:
+            break  # anything changed: recount now
+
+
+def main():
+    p = argparse.ArgumentParser(description="Unread mail count on the Rave app icon (Linux).")
+    p.add_argument("--host", required=True, help="IMAP server")
+    p.add_argument("--user", required=True, help="IMAP login")
+    p.add_argument("--port", type=int, help="IMAP port (993 for tls, 143 otherwise)")
+    p.add_argument("--security", choices=["tls", "starttls", "none"], default="tls")
+    p.add_argument("--app-name", default="Rave Mail", help="Name of the installed web app")
+    p.add_argument("--interval", type=int, default=60, help="Seconds between full counts")
+    p.add_argument("--once", action="store_true", help="Count, send once and exit")
+    args = p.parse_args()
+    args.port = args.port or (993 if args.security == "tls" else 143)
+    pw = password(args.user)
+
+    imap = idler = None
+    last = None
+    resend = 0
+    backoff = 30
+    while True:
+        try:
+            if imap is None:
+                imap = connect(args, pw)
+                idler = connect(args, pw)
+                idler.select("INBOX", readonly=True)
+                if "IDLE" not in idler.capabilities:
+                    idler.logout()
+                    idler = None
+                backoff = 30
+            count = unread(imap)
+            desktop = desktop_file(args.app_name)
+            resend += 1
+            if desktop and ((count, desktop) != last or resend % 10 == 0):
+                emit(desktop, count)
+                last = (count, desktop)
+            elif not desktop and last is not None:
+                last = None
+            if args.once:
+                print(count)
+                return
+            wait_for_news(idler, args.interval)
+        except imaplib.IMAP4.error as e:
+            if "AUTHENTICATIONFAILED" in str(e).upper() or "LOGIN" in str(e).upper():
+                sys.exit(f"rave-badge: login rejected ({e})")
+            log(f"rave-badge: IMAP error: {e}; retrying in {backoff} s")
+        except (OSError, imaplib.IMAP4.abort, subprocess.TimeoutExpired) as e:
+            log(f"rave-badge: {e}; retrying in {backoff} s")
+        else:
+            continue
+        for conn in (imap, idler):
+            try:
+                conn and conn.logout()
+            except Exception:
+                pass
+        imap = idler = None
+        time.sleep(backoff)
+        backoff = min(backoff * 2, 600)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,13 @@
+[Unit]
+Description=Unread mail count on the Rave app icon
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+# Edit the host and login (and --security/--port if your server needs it).
+ExecStart=%h/.local/bin/rave-badge --host mail.example.com --user you@example.com
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=graphical-session.target
