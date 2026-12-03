@@ -47,7 +47,15 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 - **Web Push** (`PUSH_SUBJECT`): notifications for new mail also while Rav is closed, on the desktop
   and on phones. VAPID keys are generated on first start; payloads are encrypted for the browser
   (RFC 8291), so the push service only carries ciphertext. Pushes cover INBOX (after filtering) and
-  the other folders picked under Settings → Notifications; a click opens the message.
+  the other folders picked under Settings → Notifications; a click opens the message. Spam and
+  Trash never notify. Settings → Notifications can send a test notification now or in 1 or 5
+  minutes, stamped with its send time, to see how long a sleeping phone takes to show it.
+- **Mail is watched without an open window**: for users with push notifications or the vacation
+  responder on, the server keeps IMAP IDLE and the sync running after the last Rav window closes, so
+  notifications and out-of-office replies do not depend on a browser being open somewhere. The IMAP
+  login of the last session is kept encrypted with a server key (`DATA_DIR/background.key`, one file
+  per user) so this survives restarts; it is deleted on sign-out or after the session timeout without
+  a client. Note that whoever has the whole data directory can decrypt it.
 - **Message list previews**: the first line of each message, taken when bodies are cached (quoted
   text and signatures left out), and filled in for already cached mail. HTML-only mail is now
   full-text indexed as well.
@@ -60,6 +68,7 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   is first opened, so a new one does not wait for the next login.
 - **Pages are served `no-cache`** and hashed assets as immutable, and an open app notices a new
   deploy: it reloads in the background (not while a message is being written) or offers *Reload*.
+- Server key files (`*.key` in `DATA_DIR`) are created readable by the owner only.
 
 *In the app*
 
@@ -70,10 +79,18 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 - **Phone layout**: rows with letter avatars and three lines (sender, subject, preview); pull down to
   check the folder on the server; the folder tree as a drawer over the list; search behind a button
   in the top bar; a one-line reading header; 44 px touch targets; a tapped message is marked read at
-  once. The bottom tab bar only appears when it has more than one tab.
+  once. The bottom tab bar only appears when it has more than one tab. The reading header has a
+  trash button (with *Undo*); the floating button writes mail in the mail view, creates an event in
+  the calendar and is hidden in contacts and settings. The logo goes to the inbox.
 - **Faster triage**: *Trash* and *Archive* move the message at once and *Undo* moves it back; read
   state and flags change in the list immediately. On the desktop, opening a folder shows its newest
-  message without marking it read.
+  message, marked read after the same short dwell as one you pick.
+- **Windows instead of dialogs** on the desktop: compose and the event view/form are movable,
+  resizable windows that leave the rest of Rav usable (read another message while writing). Place
+  and size are remembered; double-clicking the title bar maximizes. Recipient suggestions can reach
+  past the bottom of the compose window.
+- **Date format** (Settings → Display): the browser's format or ISO (`2026-12-03 14:00`), an account
+  setting that all devices follow; every date and time in Rav uses it, including the event form.
 - **The view is in the URL**: a reload keeps the open folder, message, search or settings tab, and the
   browser's Back/Forward move between views.
 - **Images in messages**: large images (from the image button, paste or drag and drop) ask for a
@@ -82,7 +99,8 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   25 / 50 / 100 % width buttons. Pasted images are sent as inline attachments, not data URIs.
 - **Conversations as a tree**: the thread shows replies under what they answer, including your own
   replies from Sent (marked *You*); it stays open while you move between its messages.
-- **Settings → Account** holds the account list, *Add account*, *Sign out* and the keyboard shortcuts;
+- **Settings → Account** holds the account list, *Add account* and *Sign out* (the keyboard shortcuts
+  are under Display);
   the account switcher only appears with more than one account, and the side rail is reduced to the
   views, theme and Settings.
 
@@ -100,8 +118,13 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   guests and their answers, attachments, links to Google Calendar and to the invitation mail, and
   *Yes / Maybe / No* for your own answer. Refresh tokens are stored encrypted. Rav only calls
   Google, so it needs no public address.
+- **Reminders as push notifications**: Google events' popup reminders (or the calendar's default)
+  arrive as notifications with a calendar icon, also while Rav is open; declined meetings and all-day
+  events are skipped. Google calendars are kept in sync every ten minutes for this.
 - **Calendar view**: the week can start on Monday, ISO week numbers can be shown, and event colours
-  are tinted for readable titles.
+  are tinted for readable titles. The chosen view (month/week/day) is remembered per device;
+  double-clicking an event opens it for editing; on phones the month fits the screen (two events per
+  day plus "+N more").
 
   Google requires each installation to have its own OAuth client: in Google Cloud Console create a
   project, enable the *Google Calendar API*, configure the OAuth consent screen (External, scope
@@ -128,6 +151,8 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   Google Calendar invitation turned light blue); only page or wrapper rules count now.
 - Drafts: reopening a draft right after closing shows the latest edit, the Drafts list updates at
   once and opens the new copy, and images removed from the text are not sent as attachments.
+  *Discard* removes every copy of the draft on the server (found by its Message-ID), also when the
+  stored UID was lost, and saving clears old copies left behind.
 - Full-text indexing no longer stalls behind trash/spam and runs on a time budget (hours instead of
   days for a large archive).
 - New mail in folders other than the open one shows up in its list; a reload no longer flashes
