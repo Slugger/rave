@@ -130,6 +130,17 @@ pub trait ImapClient: Send + Sync {
         Ok(None)
     }
 
+    /// UIDs of every message with this Message-ID in `folder`, oldest first
+    /// (drafts are found by the Message-ID Rav gives them).
+    async fn find_uids_by_message_id(
+        &self,
+        _creds: &ImapCredentials,
+        _folder: &str,
+        _message_id: &str,
+    ) -> Result<Vec<u32>, ImapError> {
+        Ok(Vec::new())
+    }
+
     /// Permanently remove a message that has the `\Deleted` flag.
     async fn expunge_message(
         &self,
@@ -846,6 +857,25 @@ impl ImapClient for RealImapClient {
             .map_err(map_imap_error)?;
         self.cache.release(creds, session);
         Ok(uids.into_iter().max())
+    }
+
+    async fn find_uids_by_message_id(
+        &self,
+        creds: &ImapCredentials,
+        folder: &str,
+        message_id: &str,
+    ) -> Result<Vec<u32>, ImapError> {
+        let mut session = self.cache.acquire(creds, &self.transport.imap_connect_host, &self.transport.imap_connector).await?;
+        session.examine(folder).await.map_err(map_imap_error)?;
+        let quoted = format!("\"{}\"", message_id.replace('\\', "\\\\").replace('"', "\\\""));
+        let uids = session
+            .uid_search(format!("HEADER Message-ID {quoted}"))
+            .await
+            .map_err(map_imap_error)?;
+        self.cache.release(creds, session);
+        let mut uids: Vec<u32> = uids.into_iter().collect();
+        uids.sort_unstable();
+        Ok(uids)
     }
 
     async fn move_message(

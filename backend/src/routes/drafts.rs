@@ -241,12 +241,31 @@ async fn save_draft_locked(
         None => Vec::new(),
     };
 
+    // Older copies of this draft that are still in Drafts (a save whose old UID
+    // was lost, e.g. after the staging row went missing) are removed too, so the
+    // folder holds one copy and Discard can find it.
+    let stale_uids: Vec<u32> = match new_uid {
+        Some(uid) => imap_client
+            .find_uids_by_message_id(&imap_creds, &drafts_folder, &message_id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|u| *u != uid && Some(*u) != existing_uid)
+            .collect(),
+        None => Vec::new(),
+    };
+    if !stale_uids.is_empty()
+        && let Err(e) = imap_client.expunge_message_bulk(&imap_creds, &drafts_folder, &stale_uids).await
+    {
+        tracing::warn!(error = %e, uids = ?stale_uids, "Failed to expunge stale draft copies");
+    }
+
     let _ = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
         let drafts_folder = drafts_folder.clone();
         let search_engine = search_engine.clone();
         let user_hash = session.user_hash.clone();
         move |conn| {
-            if let Some(old_uid) = existing_uid {
+            for old_uid in existing_uid.into_iter().chain(stale_uids.iter().copied()) {
                 let _ = db::messages::delete_message(conn, &drafts_folder, old_uid);
             }
             let cached_new = !new_headers.is_empty()
@@ -323,8 +342,9 @@ async fn delete_draft_locked(
     .await
     .map_err(AppError::InternalError)?;
 
-    // Expunge from IMAP.
-    if let (Some(uid), Some(imap_host)) = (imap_uid, config.imap_host.as_deref()) {
+    // Expunge from IMAP: the UID we stored plus every copy carrying this
+    // draft's Message-ID (the stored UID can be missing or stale).
+    if let Some(imap_host) = config.imap_host.as_deref() {
         let imap_creds = ImapCredentials {
             host: imap_host.to_string(),
             port: config.imap_port,
@@ -340,15 +360,38 @@ async fn delete_draft_locked(
         })
         .await
         .map_err(AppError::InternalError)?;
-        if let Err(e) = imap_client.expunge_message(&imap_creds, &drafts_folder, uid).await {
-            tracing::warn!(error = %e, uid = uid, "Failed to expunge draft from IMAP on delete");
+        let message_id = format!("<{uuid}@draft>");
+        let mut uids = imap_client
+            .find_uids_by_message_id(&imap_creds, &drafts_folder, &message_id)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "Failed to search Drafts for the draft's copies");
+                Vec::new()
+            });
+        if let Some(uid) = imap_uid
+            && !uids.contains(&uid)
+        {
+            uids.push(uid);
         }
-        let _ = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
-            let drafts_folder = drafts_folder.clone();
-            move |conn| db::folders::invalidate_folder_freshness(conn, &drafts_folder)
-        })
-        .await;
-        event_bus.publish(&session.user_hash, MailEvent::FolderUpdated { folder: Some(drafts_folder) }).await;
+        if !uids.is_empty() {
+            if let Err(e) = imap_client.expunge_message_bulk(&imap_creds, &drafts_folder, &uids).await {
+                tracing::warn!(error = %e, uids = ?uids, "Failed to expunge draft from IMAP on delete");
+            }
+            let _ = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
+                let drafts_folder = drafts_folder.clone();
+                move |conn| {
+                    for uid in &uids {
+                        let _ = db::messages::delete_message(conn, &drafts_folder, *uid);
+                    }
+                    if let Ok(count) = db::messages::count_threads(conn, &drafts_folder) {
+                        let _ = db::folders::set_folder_total_count(conn, &drafts_folder, count);
+                    }
+                    db::folders::invalidate_folder_freshness(conn, &drafts_folder)
+                }
+            })
+            .await;
+            event_bus.publish(&session.user_hash, MailEvent::FolderUpdated { folder: Some(drafts_folder) }).await;
+        }
     }
 
     // Clean up attachment files from disk. The UUID was validated at the
