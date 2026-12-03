@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence } from "framer-motion";
 import { useAutocomplete } from "@/hooks/useAutocomplete";
 import { Chip } from "@/components/ui/Chip";
@@ -8,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { createFadeSlideVariants } from "@/lib/motion/variants";
+import { useIsMobile } from "@/hooks/useIsMobile";
 
 type RecipientInputProps = {
   value: string;
@@ -39,6 +41,10 @@ export function RecipientInput({ value, onChange, placeholder, inputRef }: Recip
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  // On desktop the list is drawn on the page (fixed, under the field) so it can
+  // reach past the edge of the compose window; on phones compose is full screen.
+  const floating = !useIsMobile();
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const dropdownVariants = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
 
@@ -121,7 +127,9 @@ export function RecipientInput({ value, onChange, placeholder, inputRef }: Recip
   // Commit pending input and close dropdown on outside click
   useEffect(() => {
     function handleClick(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (dropdownRef.current?.contains(target)) return;
+      if (containerRef.current && !containerRef.current.contains(target)) {
         if (inputValue.trim()) commitToken(inputValue);
         setDropdownOpen(false);
       }
@@ -130,39 +138,40 @@ export function RecipientInput({ value, onChange, placeholder, inputRef }: Recip
     return () => document.removeEventListener("mousedown", handleClick);
   }, [inputValue, commitToken]);
 
-  return (
-    // The chips and the field scroll in their own box (at most a few lines);
-    // the suggestions are a sibling of that box, so it does not clip them.
-    <div ref={containerRef} className="relative flex min-w-0 flex-1">
-    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 overflow-y-auto py-1.5 max-h-20">
-      {tokens.map((token, i) => (
-        <Chip key={`${i}-${token}`} onRemove={() => removeToken(i)}>
-          {token}
-        </Chip>
-      ))}
-      <input
-        ref={inputRef}
-        type="text"
-        value={inputValue}
-        onChange={(e) => {
-          setInputValue(e.target.value);
-          setSelectedIndex(0);
-          setDropdownOpen(true);
-        }}
-        onKeyDown={handleKeyDown}
-        onFocus={() => setDropdownOpen(true)}
-        placeholder={tokens.length === 0 ? placeholder : undefined}
-        className="min-w-[120px] flex-1 bg-transparent py-0.5 text-sm outline-none placeholder:text-muted-foreground/50"
-      />
-    </div>
+  // Place the floating list under the field, within the viewport.
+  useLayoutEffect(() => {
+    if (!floating || !showDropdown) return;
+    const place = () => {
+      const box = containerRef.current?.getBoundingClientRect();
+      const el = dropdownRef.current;
+      if (!box || !el) return;
+      const width = 288;
+      el.style.top = `${box.bottom + 4}px`;
+      el.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - width - 8))}px`;
+      el.style.maxHeight = `${Math.max(120, Math.min(256, window.innerHeight - box.bottom - 12))}px`;
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [floating, showDropdown, tokens.length, results.length]);
+
+  const dropdown = (
       <AnimatePresence>
         {showDropdown && (
         <AnimatedDiv
+          ref={dropdownRef}
           variants={dropdownVariants}
           initial="initial"
           animate="animate"
           exit="exit"
-          className="absolute left-0 top-full z-50 mt-1 max-h-64 w-72 overflow-y-auto rounded-lg border border-border bg-popover shadow-lg"
+          className={cn(
+            "w-72 overflow-y-auto rounded-lg border border-border bg-popover shadow-lg",
+            floating ? "fixed z-[60]" : "absolute left-0 top-full z-50 mt-1 max-h-64",
+          )}
         >
           {results.map((result, idx) => (
             <button
@@ -190,6 +199,34 @@ export function RecipientInput({ value, onChange, placeholder, inputRef }: Recip
         </AnimatedDiv>
         )}
       </AnimatePresence>
+  );
+
+  return (
+    // The chips and the field scroll in their own box (at most a few lines);
+    // the suggestions are a sibling of that box, so it does not clip them.
+    <div ref={containerRef} className="relative flex min-w-0 flex-1">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 overflow-y-auto py-1.5 max-h-20">
+      {tokens.map((token, i) => (
+        <Chip key={`${i}-${token}`} onRemove={() => removeToken(i)}>
+          {token}
+        </Chip>
+      ))}
+      <input
+        ref={inputRef}
+        type="text"
+        value={inputValue}
+        onChange={(e) => {
+          setInputValue(e.target.value);
+          setSelectedIndex(0);
+          setDropdownOpen(true);
+        }}
+        onKeyDown={handleKeyDown}
+        onFocus={() => setDropdownOpen(true)}
+        placeholder={tokens.length === 0 ? placeholder : undefined}
+        className="min-w-[120px] flex-1 bg-transparent py-0.5 text-sm outline-none placeholder:text-muted-foreground/50"
+      />
+    </div>
+      {floating && typeof document !== "undefined" ? createPortal(dropdown, document.body) : dropdown}
     </div>
   );
 }
