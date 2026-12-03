@@ -31,7 +31,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useUiStore } from "@/stores/useUiStore";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useIsMobile } from "@/hooks/useIsMobile";
-import { useMessage, useUpdateFlags } from "@/hooks/useMessages";
+import { prefetchNextMessage, useMessage, useUpdateFlags } from "@/hooks/useMessages";
 import { createFadeSlideVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { EmailRenderer, hasRemoteResources } from "./EmailRenderer";
@@ -306,6 +306,13 @@ export function ReadingPane() {
     activeFolder,
     selectedMessageUid ?? 0
   );
+
+  // Once this message is shown, fetch the next one in the list in the background.
+  const loadedUid = data?.uid;
+  useEffect(() => {
+    if (loadedUid === undefined || loadedUid !== selectedMessageUid) return;
+    prefetchNextMessage(queryClient, activeFolder, loadedUid);
+  }, [loadedUid, selectedMessageUid, activeFolder, queryClient]);
 
   const updateFlags = useUpdateFlags();
   // Refs so the mark-as-read timer callback always sees fresh values without

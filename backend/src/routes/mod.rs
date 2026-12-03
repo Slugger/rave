@@ -45,6 +45,9 @@ use tower_governor::GovernorError;
 use tower_governor::GovernorLayer;
 use tower_governor::governor::GovernorConfigBuilder;
 use tower_governor::key_extractor::KeyExtractor;
+use tower_http::CompressionLevel;
+use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
@@ -621,6 +624,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .layer(Extension(draft_locks))
         .layer(Extension(db_pool_manager))
         .layer(Extension(config.clone()))
+        .layer(compression_layer())
         .layer(TraceLayer::new_for_http());
 
     if let Some(secret) = link_proxy_secret {
@@ -636,6 +640,30 @@ pub fn create_router(svc: AppServices) -> Router {
 
 #[cfg(test)]
 mod tests;
+
+/// gzip or Brotli for API JSON and the web app's files (a message list or a JS
+/// chunk shrinks to a fifth or less), chosen by the browser's Accept-Encoding.
+/// Not for the WebSocket handshake, images (incl. the image proxy), media,
+/// fonts or archives, which are already compressed, nor bodies under 32 bytes.
+/// Level 4: Brotli's default (11) costs far too much CPU per request.
+fn compression_layer() -> CompressionLayer<impl Predicate> {
+    let predicate = DefaultPredicate::new()
+        .and(NotForContentType::const_new("video/"))
+        .and(NotForContentType::const_new("audio/"))
+        .and(NotForContentType::const_new("font/woff"))
+        .and(NotForContentType::const_new("application/zip"))
+        .and(NotForContentType::const_new("application/gzip"))
+        .and(NotForContentType::const_new("application/x-gzip"))
+        .and(
+            |status: axum::http::StatusCode,
+             _: axum::http::Version,
+             _: &axum::http::HeaderMap,
+             _: &axum::http::Extensions| status != axum::http::StatusCode::SWITCHING_PROTOCOLS,
+        );
+    CompressionLayer::new()
+        .quality(CompressionLevel::Precise(4))
+        .compress_when(predicate)
+}
 
 /// Cache rules for the web app's files. Hashed build output under `/_next/static/`
 /// never changes, so browsers may keep it for good; everything else (the pages,

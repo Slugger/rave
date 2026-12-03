@@ -114,7 +114,7 @@ describe("SearchBar", () => {
     expect(mockUiState.clearSearch).not.toHaveBeenCalled();
   });
 
-  it("commits a valid query after 300ms debounce", () => {
+  it("commits a valid query after 400ms debounce", () => {
     render(<SearchBar />);
 
     const input = screen.getByPlaceholderText("Search mail... (Ctrl+K)") as HTMLInputElement;
@@ -128,7 +128,7 @@ describe("SearchBar", () => {
     expect(mockUiState.setSearchActive).not.toHaveBeenCalled();
 
     act(() => {
-      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(400);
     });
 
     expect(input.value).toBe("ab");
@@ -144,7 +144,7 @@ describe("SearchBar", () => {
 
     fireEvent.change(input, { target: { value: "ab" } });
     act(() => {
-      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(400);
     });
     expect(mockUiState.setSearchQuery).toHaveBeenCalledWith("ab");
     expect(mockUiState.setSearchActive).toHaveBeenCalledWith(true);
@@ -159,7 +159,7 @@ describe("SearchBar", () => {
     expect(mockUiState.setSearchActive).not.toHaveBeenCalled();
 
     act(() => {
-      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(400);
     });
 
     expect(mockUiState.setSearchQuery).not.toHaveBeenCalled();
@@ -174,7 +174,7 @@ describe("SearchBar", () => {
     fireEvent.change(input, { target: { value: "valid" } });
     expect(input.value).toBe("valid");
 
-    // Clear it before 300ms
+    // Clear it before 400ms
     act(() => {
       vi.advanceTimersByTime(100);
     });
@@ -185,7 +185,7 @@ describe("SearchBar", () => {
 
     // Advance the remaining time
     act(() => {
-      vi.advanceTimersByTime(200);
+      vi.advanceTimersByTime(300);
     });
 
     // Should NOT have committed "valid"
@@ -216,7 +216,7 @@ describe("SearchBar", () => {
     fireEvent.keyDown(input, { key: "Escape" });
 
     act(() => {
-      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(400);
     });
 
     expect(mockUiState.setSearchQuery).not.toHaveBeenCalled();
@@ -230,7 +230,7 @@ describe("SearchBar", () => {
     fireEvent.blur(input);
 
     act(() => {
-      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(400);
     });
 
     expect(mockUiState.setSearchQuery).not.toHaveBeenCalled();

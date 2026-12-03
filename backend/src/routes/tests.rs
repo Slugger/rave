@@ -553,6 +553,32 @@
     }
 
     #[tokio::test]
+    async fn responses_are_compressed_except_images() {
+        let dir = setup_static_dir();
+        fs::write(dir.path().join("app.js"), "console.log('rave');\n".repeat(200)).unwrap();
+        fs::write(dir.path().join("pic.png"), vec![0u8; 4096]).unwrap();
+        let config = test_config(dir.path().to_str().unwrap());
+        let app = create_router(AppServices { config, store: test_store(), ..test_services("/tmp") });
+
+        let get = |uri: &str, accept: &str| {
+            Request::builder().uri(uri).header("accept-encoding", accept).body(Body::empty()).unwrap()
+        };
+        let encoding = |r: &axum::response::Response| {
+            r.headers().get("content-encoding").map(|v| v.to_str().unwrap().to_string())
+        };
+
+        let br = app.clone().oneshot(get("/app.js", "gzip, deflate, br")).await.unwrap();
+        assert_eq!(encoding(&br).as_deref(), Some("br"));
+        let gz = app.clone().oneshot(get("/app.js", "gzip")).await.unwrap();
+        assert_eq!(encoding(&gz).as_deref(), Some("gzip"));
+        let plain = app.clone().oneshot(get("/app.js", "identity")).await.unwrap();
+        assert_eq!(encoding(&plain), None);
+        let png = app.clone().oneshot(get("/pic.png", "gzip, br")).await.unwrap();
+        assert_eq!(png.status(), StatusCode::OK);
+        assert_eq!(encoding(&png), None);
+    }
+
+    #[tokio::test]
     async fn nested_spa_path_falls_back_to_index() {
         let dir = setup_static_dir();
         let config = test_config(dir.path().to_str().unwrap());
@@ -1211,6 +1237,50 @@
 
         let messages = json["messages"].as_array().unwrap();
         assert_eq!(messages.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn stale_cached_folder_is_served_without_waiting_for_imap() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let dd = data_dir.path().to_str().unwrap();
+        let config = test_config_with_imap(static_dir.path().to_str().unwrap(), dd);
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let inbox_id = crate::folder_cipher::FolderCipher::from_session_token(&token).encrypt("INBOX");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(dd, &user_hash);
+        {
+            let conn = test_open_db(dd, &user_hash);
+            crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name: "INBOX", delimiter: Some("/"), parent: None, flags_csv: "", is_subscribed: true, total_count: 1, unread_count: 0, uid_validity: 7, highest_modseq: 0 }).unwrap();
+            crate::db::messages::upsert_message(&conn, "INBOX", 1, UpsertMessageParams { message_id: Some("<a@ex>"), in_reply_to: None, references_header: None, subject: "Cached", from_address: "a@ex", from_name: "A", to_json: "[]", cc_json: "[]", date: "", date_epoch: 1, flags_csv: "\\Seen", size: 1, has_attachments: false, snippet: "", reaction: None }).unwrap();
+            // Synced an hour ago: past the freshness window, not invalidated.
+            conn.execute("UPDATE folders SET messages_updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour')", []).unwrap();
+        }
+
+        // Any IMAP call fails: the answer must come from the cache.
+        let mock = MockImapClient::new().with_error(crate::imap::error::ImapError::AuthenticationFailed);
+        let imap_client: Arc<dyn ImapClient> = Arc::new(mock);
+        let app = create_router(AppServices { config, store, imap_client, search_engine: test_search_engine(dd), db_pool_manager: test_db_pool_manager(dd), ..test_services("/tmp") });
+
+        let get = |refresh: bool| {
+            let mut req = Request::builder()
+                .uri(format!("/api/folders/{inbox_id}/messages?page=0&per_page=50{}", if refresh { "&refresh=true" } else { "" }))
+                .header("x-requested-with", "XMLHttpRequest");
+            for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+                req = req.header(name, value);
+            }
+            req.body(Body::empty()).unwrap()
+        };
+        let response = app.clone().oneshot(get(false)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["messages"][0]["subject"], "Cached");
+
+        // An explicit refresh still asks the server first.
+        let response = app.oneshot(get(true)).await.unwrap();
+        assert_ne!(response.status(), StatusCode::OK);
     }
 
     #[tokio::test]

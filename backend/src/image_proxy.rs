@@ -20,19 +20,17 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
-use crate::link_proxy::{load_or_create_key_file, sign_parts};
+use crate::link_proxy::{load_or_create_key_file, proxy_url_expiry, sign_parts};
 use crate::net_guard::{is_non_public_ip, PrivateFilterResolver};
 
 /// Largest image the proxy fetches.
 const MAX_BYTES: usize = 10 * 1024 * 1024;
-/// Signed proxy URLs stay valid this long after the message was rendered.
-const EXPIRY_SECS: i64 = 30 * 24 * 3600;
 const MAX_REDIRECTS: usize = 3;
 /// A failed fetch is not retried for this long (avoids hammering dead trackers/hosts).
 const NEGATIVE_TTL: Duration = Duration::from_secs(24 * 3600);
@@ -113,7 +111,9 @@ impl ImageProxy {
     /// Rewrite remote images in `html` to signed proxy URLs under `{base}/api/img/`
     /// and drop tracking pixels.
     pub fn rewrite_html(&self, html: &str, user_hash: &str, base: &str) -> Rewritten {
-        let exp = now_secs() as i64 + EXPIRY_SECS;
+        // Same URL for the whole day (see `proxy_url_expiry`), so the browser's
+        // immutable cache of the image is used.
+        let exp = proxy_url_expiry();
         rewrite_html_with(html, |url| {
             let (u, s) = sign_parts(&self.secret, url, user_hash, exp);
             format!("{base}/api/img/{user_hash}/{exp}/{s}/{u}")
@@ -275,10 +275,6 @@ fn touch(path: &std::path::Path) {
     if let Ok(f) = std::fs::OpenOptions::new().append(true).open(path) {
         let _ = f.set_modified(SystemTime::now());
     }
-}
-
-fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
 fn is_safe_user_hash(h: &str) -> bool {

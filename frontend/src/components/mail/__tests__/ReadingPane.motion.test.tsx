@@ -79,6 +79,7 @@ vi.mock("@/stores/useAuthStore", () => ({
 vi.mock("@/hooks/useMessages", () => ({
   useMessage: mockUseMessage,
   useUpdateFlags: () => ({ mutate: vi.fn() }),
+  prefetchNextMessage: vi.fn(),
 }));
 
 vi.mock("@/hooks/usePgp", () => ({

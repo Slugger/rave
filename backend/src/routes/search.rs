@@ -299,6 +299,12 @@ pub struct SearchParams {
     pub is_read: Option<bool>,
     /// Filter by flagged/starred: true = flagged only.
     pub is_flagged: Option<bool>,
+    /// false (default): search Rav's own cache and index only, which answers
+    /// in milliseconds. true: only the IMAP server's full-text search (mail not
+    /// indexed here yet), which can take seconds; the client asks for it
+    /// separately once the query has settled and merges the hits.
+    #[serde(default)]
+    pub server: bool,
 }
 
 fn default_sort() -> String {
@@ -352,7 +358,9 @@ pub struct SearchResultItem {
 /// `POST /api/search`
 ///
 /// Searches the user's messages using both SQLite (for header fields) and
-/// Tantivy (for body text). Results are merged and deduplicated.
+/// Tantivy (for body text). Results are merged and deduplicated. With
+/// `server: true` it asks only the IMAP server's full-text search instead
+/// (see [`SearchParams::server`]).
 pub async fn search_messages(
     Extension(session): Extension<SessionState>,
     Extension(search_engine): Extension<Arc<SearchEngine>>,
@@ -406,35 +414,35 @@ pub async fn search_messages(
     let subject_only = parsed.subject_only.is_some();
     let server_from = from.clone();
     let server_to = to.clone();
-    let text_clone = parsed.text.clone();
-    let folder_clone = folder.clone();
-    let from_clone = from.clone();
-    let to_clone = to.clone();
-    let sqlite_results = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-        db::messages::search_messages_sqlite(
-            conn,
-            &text_clone,
-            db::messages::SearchFilters {
-                folder: folder_clone.as_deref(),
-                from: from_clone.as_deref(),
-                to: to_clone.as_deref(),
-                date_from,
-                date_to,
-                has_attachment,
-                is_read,
-                is_flagged,
-            },
-            limit,
-        )
-    })
-    .await
-    .map_err(|e| AppError::InternalError(format!("Search error: {e}")))?;
-
-    // Collect SQLite results as SearchResultItems.
     let mut seen = std::collections::HashSet::new();
-    let mut results: Vec<SearchResultItem> = sqlite_results
-        .into_iter()
-        .map(|msg| {
+    let mut results: Vec<SearchResultItem> = Vec::new();
+    if !params.server {
+        let text_clone = parsed.text.clone();
+        let folder_clone = folder.clone();
+        let from_clone = from.clone();
+        let to_clone = to.clone();
+        let sqlite_results = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+            db::messages::search_messages_sqlite(
+                conn,
+                &text_clone,
+                db::messages::SearchFilters {
+                    folder: folder_clone.as_deref(),
+                    from: from_clone.as_deref(),
+                    to: to_clone.as_deref(),
+                    date_from,
+                    date_to,
+                    has_attachment,
+                    is_read,
+                    is_flagged,
+                },
+                limit,
+            )
+        })
+        .await
+        .map_err(|e| AppError::InternalError(format!("Search error: {e}")))?;
+
+        // Collect SQLite results as SearchResultItems.
+        results.extend(sqlite_results.into_iter().map(|msg| {
             seen.insert((msg.folder.clone(), msg.uid));
             SearchResultItem {
                 uid: msg.uid,
@@ -451,70 +459,80 @@ pub async fn search_messages(
                 has_attachments: msg.has_attachments,
                 snippet: msg.snippet,
             }
-        })
-        .collect();
+        }));
 
-    // Secondary search: Tantivy for body text matches not found by SQLite.
-    // Only add results up to the limit cap.
-    if !parsed.text.is_empty() && results.len() < limit
-        && let Ok(user_index) = search_engine.open_user_index(&session.user_hash)
-        && let Ok((tantivy_results, _)) = user_index.search(&SearchQuery {
-            text: parsed.text,
-            subject_only: parsed.subject_only,
-            folder,
-            from,
-            to,
-            date_from,
-            date_to,
-            has_attachment,
-            limit,
-            offset: params.offset,
-        })
-    {
-        // Resolve Tantivy UIDs via SQLite.
-        let remaining = limit.saturating_sub(results.len());
-        let tantivy_enriched = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-            let mut items = Vec::new();
-            for sr in &tantivy_results {
-                if items.len() >= remaining {
-                    break;
+        // Secondary search: Tantivy for body text matches not found by SQLite.
+        // Only add results up to the limit cap.
+        // Off the async runtime: a search reads index files and can take a while.
+        let tantivy = if !parsed.text.is_empty() && results.len() < limit {
+            let search_engine = search_engine.clone();
+            let user_hash = session.user_hash.clone();
+            let query = SearchQuery {
+                text: parsed.text,
+                subject_only: parsed.subject_only,
+                folder,
+                from,
+                to,
+                date_from,
+                date_to,
+                has_attachment,
+                limit,
+                offset: params.offset,
+            };
+            tokio::task::spawn_blocking(move || search_engine.open_user_index(&user_hash)?.search(&query))
+                .await
+                .ok()
+                .and_then(Result::ok)
+        } else {
+            None
+        };
+        if let Some((tantivy_results, _)) = tantivy {
+            // Resolve Tantivy UIDs via SQLite.
+            let remaining = limit.saturating_sub(results.len());
+            let tantivy_enriched = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+                let mut items = Vec::new();
+                for sr in &tantivy_results {
+                    if items.len() >= remaining {
+                        break;
+                    }
+                    if let Ok(Some(msg)) = db::messages::get_single_message(conn, &sr.folder, sr.uid) {
+                        items.push((sr.score, sr.snippet.clone(), msg));
+                    }
                 }
-                if let Ok(Some(msg)) = db::messages::get_single_message(conn, &sr.folder, sr.uid) {
-                    items.push((sr.score, sr.snippet.clone(), msg));
-                }
-            }
-            Ok(items)
-        })
-        .await
-        .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
+                Ok(items)
+            })
+            .await
+            .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
 
-        for (score, snippet, msg) in tantivy_enriched {
-            if seen.contains(&(msg.folder.clone(), msg.uid)) {
-                continue;
+            for (score, snippet, msg) in tantivy_enriched {
+                if seen.contains(&(msg.folder.clone(), msg.uid)) {
+                    continue;
+                }
+                seen.insert((msg.folder.clone(), msg.uid));
+                results.push(SearchResultItem {
+                    uid: msg.uid,
+                    folder_id: cipher.encrypt(&msg.folder),
+                    folder_name: msg.folder.clone(),
+                    score,
+                    subject: msg.subject,
+                    from_address: msg.from_address,
+                    from_name: msg.from_name,
+                    to_addresses: msg.to_addresses,
+                    date: msg.date,
+                    date_epoch: msg.date_epoch,
+                    flags: msg.flags,
+                    has_attachments: msg.has_attachments,
+                    snippet: if snippet.is_empty() { msg.snippet } else { snippet },
+                });
             }
-            seen.insert((msg.folder.clone(), msg.uid));
-            results.push(SearchResultItem {
-                uid: msg.uid,
-                folder_id: cipher.encrypt(&msg.folder),
-                folder_name: msg.folder.clone(),
-                score,
-                subject: msg.subject,
-                from_address: msg.from_address,
-                from_name: msg.from_name,
-                to_addresses: msg.to_addresses,
-                date: msg.date,
-                date_epoch: msg.date_epoch,
-                flags: msg.flags,
-                has_attachments: msg.has_attachments,
-                snippet: if snippet.is_empty() { msg.snippet } else { snippet },
-            });
         }
     }
 
-    // Third: the IMAP server's own full-text search (Dovecot FTS), so mail whose
-    // body Rav has not fetched and indexed yet is found too. Header filters
-    // (from/to/dates/flags) are applied to the cached rows afterwards.
-    if !words.is_empty() && results.len() < limit && !subject_only && !server_search_paused(&session.user_hash) {
+    // Server mode (a separate request): the IMAP server's own full-text search
+    // (Dovecot FTS), so mail whose body Rav has not fetched and indexed yet is
+    // found too. Header filters (from/to/dates/flags) are applied to the cached
+    // rows afterwards. The client drops hits it already has.
+    if params.server && !words.is_empty() && !subject_only && !server_search_paused(&session.user_hash) {
         let folders: Vec<String> = match server_folder {
             Some(f) => vec![f],
             None => db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {

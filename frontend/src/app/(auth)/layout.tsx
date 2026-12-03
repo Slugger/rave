@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { fetchAccounts } from "@/lib/api";
 import { loginUrlKeepingView } from "@/lib/urlState";
 import { useAuthStore } from "@/stores/useAuthStore";
-import { ComposeDialog } from "@/components/mail/ComposeDialog";
+import { ComposeDialog } from "@/components/shared/LazyPanels";
 
 export default function AuthLayout({
   children,

@@ -15,6 +15,8 @@ import { useWsStatus } from "@/lib/ws-context";
 import { useUiStore } from "@/stores/useUiStore";
 import { resolveFolderId } from "@/lib/folders";
 import { useFolders } from "@/hooks/useFolders";
+import { noteOwnFlagChange } from "@/lib/ownFlagChanges";
+import type { FoldersResponse } from "@/types/folder";
 import type { MessagesResponse, MessageDetail, MessageHeader } from "@/types/message";
 import type { BulkMessageOpResponse } from "@/types/generated/BulkMessageOpResponse";
 
@@ -62,15 +64,39 @@ export function useRefreshFolder(): (folder: string) => Promise<void> {
   return useCallback((folder: string) => refreshFolder(queryClient, folder), [queryClient]);
 }
 
+function fetchMessage(queryClient: QueryClient, folder: string, uid: number): Promise<MessageDetail> {
+  return apiGet<MessageDetail>(
+    `/messages/${encodeURIComponent(resolveFolderId(queryClient, folder))}/${uid}`,
+  );
+}
+
+/**
+ * Load the message after `uid` in the folder's list into the cache, so moving
+ * on to it (j / arrow down, or after archiving or deleting) shows it at once.
+ */
+export function prefetchNextMessage(queryClient: QueryClient, folder: string, uid: number): void {
+  const list = queryClient.getQueryData<InfiniteData<MessagesResponse>>(["messages", folder]);
+  if (!list) return;
+  const messages = list.pages.flatMap((p) => p.messages);
+  const idx = messages.findIndex((m) => m.uid === uid);
+  const next = idx >= 0 ? messages[idx + 1] : undefined;
+  if (!next) return;
+  void queryClient.prefetchQuery({
+    queryKey: ["message", folder, next.uid],
+    queryFn: () => fetchMessage(queryClient, folder, next.uid),
+    staleTime: 60_000,
+  });
+}
+
 export function useMessage(folder: string, uid: number) {
   const queryClient = useQueryClient();
   const foldersLoaded = !!useFolders().data;
   return useQuery({
     queryKey: ["message", folder, uid],
-    queryFn: () =>
-      apiGet<MessageDetail>(
-        `/messages/${encodeURIComponent(resolveFolderId(queryClient, folder))}/${uid}`,
-      ),
+    queryFn: () => fetchMessage(queryClient, folder, uid),
+    // A prefetched (or just read) message is shown without loading it again;
+    // its flags are patched in place by useUpdateFlags.
+    staleTime: 60_000,
     enabled: !!folder && uid > 0 && foldersLoaded,
     retry: (failureCount, error) => {
       // Don't retry "not found" — the message was deleted from IMAP.
@@ -111,10 +137,29 @@ export function useUpdateFlags() {
         flags,
         add,
       }),
-    // Show read/unread (and other flags) in the list at once, not after the
-    // server answered: going back to the list right after reading a message
-    // otherwise still showed it unread for a moment.
+    // Show read/unread (and other flags) at once, not after the server
+    // answered: going back to the list right after reading a message
+    // otherwise still showed it unread for a moment. The list, the open
+    // message and the folder's unread count are patched here and not
+    // refetched afterwards (that cost three requests per message read, and
+    // the server's FlagsChanged echo then refetched list and folders again).
     onMutate: ({ folder, uid, flags, add }) => {
+      noteOwnFlagChange(folder);
+      const apply = (current: string[]) =>
+        add
+          ? [...current, ...flags.filter((f) => !current.includes(f))]
+          : current.filter((f) => !flags.includes(f));
+      // wasSeen: whether the message was read before (null while unknown);
+      // inList: whether it is a row of the cached list (a reply inside a
+      // collapsed thread is not, and the row's unread count is the thread's).
+      const found: { wasSeen: boolean | null; inList: boolean } = { wasSeen: null, inList: false };
+
+      queryClient.setQueryData<MessageDetail>(["message", folder, uid], (old) => {
+        if (!old) return old;
+        found.wasSeen = old.flags.includes("\\Seen");
+        return { ...old, flags: apply(old.flags) };
+      });
+
       queryClient.setQueryData<InfiniteData<MessagesResponse>>(["messages", folder], (old) => {
         if (!old) return old;
         return {
@@ -123,26 +168,48 @@ export function useUpdateFlags() {
             ...page,
             messages: page.messages.map((m) => {
               if (m.uid !== uid) return m;
+              found.inList = true;
               const current = m.flags.split(/[ ,]+/).filter(Boolean);
-              const next = add
-                ? [...current, ...flags.filter((f) => !current.includes(f))]
-                : current.filter((f) => !flags.includes(f));
+              const next = apply(current);
               let unread = m.unread_count;
               if (flags.includes("\\Seen")) {
-                const wasSeen = current.includes("\\Seen");
-                if (add && !wasSeen) unread = Math.max(0, unread - 1);
-                if (!add && wasSeen) unread = unread + 1;
+                const seen = current.includes("\\Seen");
+                found.wasSeen ??= seen;
+                if (add && !seen) unread = Math.max(0, unread - 1);
+                if (!add && seen) unread = unread + 1;
               }
               return { ...m, flags: next.join(","), unread_count: unread };
             }),
           })),
         };
       });
+
+      const { wasSeen, inList } = found;
+      if (!flags.includes("\\Seen")) return { foldersPatched: true, inList };
+      if (wasSeen === null) return { foldersPatched: false, inList };
+      const delta = add && !wasSeen ? -1 : !add && wasSeen ? 1 : 0;
+      if (delta !== 0) {
+        queryClient.setQueryData<FoldersResponse>(["folders"], (old) =>
+          old && {
+            ...old,
+            folders: old.folders.map((f) =>
+              f.name === folder ? { ...f, unread_count: Math.max(0, f.unread_count + delta) } : f,
+            ),
+          },
+        );
+      }
+      return { foldersPatched: true, inList };
     },
-    onSuccess: (_, { folder, uid }) => {
-      queryClient.invalidateQueries({ queryKey: ["messages", folder] });
-      queryClient.invalidateQueries({ queryKey: ["message", folder, uid] });
-      queryClient.invalidateQueries({ queryKey: ["folders"] });
+    onSuccess: (_data, { folder }, context) => {
+      // A message not in the caches could not be patched there.
+      if (!context?.foldersPatched) void queryClient.invalidateQueries({ queryKey: ["folders"] });
+      if (!context?.inList) void queryClient.invalidateQueries({ queryKey: ["messages", folder] });
+    },
+    onError: (_err, { folder, uid }) => {
+      // Undo the optimistic patches by reloading what the server has.
+      void queryClient.invalidateQueries({ queryKey: ["messages", folder] });
+      void queryClient.invalidateQueries({ queryKey: ["message", folder, uid] });
+      void queryClient.invalidateQueries({ queryKey: ["folders"] });
     },
   });
 }

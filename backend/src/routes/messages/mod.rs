@@ -110,8 +110,10 @@ enum SyncOutcome {
 ///
 /// Returns paginated messages using a cache-first strategy:
 /// 1. If the folder was synced within `FOLDER_MESSAGES_TTL_SECS`, serve from cache.
-/// 2. Otherwise do a lightweight IMAP SELECT to check for new messages and sync
-///    only what's new.
+/// 2. If it has cached mail, serve that too and wake the sync worker, whose
+///    changes reach the client over the WebSocket.
+/// 3. Otherwise (never loaded, invalidated, or `refresh=true`) do a lightweight
+///    IMAP SELECT to check for new messages and sync only what's new first.
 pub async fn list_messages(
     Extension(session): Extension<SessionState>,
     services: super::AppServices,
@@ -168,7 +170,23 @@ pub async fn list_messages(
         .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?
     };
 
-    if !initial.folder_fresh {
+    // A folder with cached mail is served from the cache at once; the sync
+    // worker checks the server (STATUS, new mail, flags, expunges, UIDVALIDITY)
+    // and announces changes over the WebSocket, which refetches the list.
+    // Waiting for an IMAP round trip here held up every folder switch. A
+    // folder never loaded, invalidated, or explicitly refreshed still syncs
+    // before answering.
+    let serve_cached = !initial.folder_fresh
+        && !query.refresh
+        && initial.cached_count > 0
+        && initial.cached_uid_validity != 0
+        && !initial.folder_invalidated;
+    if serve_cached {
+        let creds = build_creds(&session, &config)?;
+        sync_worker_manager
+            .ensure_worker(session.user_hash.clone(), creds)
+            .notify_one();
+    } else if !initial.folder_fresh {
         let creds = build_creds(&session, &config)?;
 
         // Do a lightweight IMAP SELECT to get folder status.
@@ -377,6 +395,9 @@ pub(crate) fn upsert_and_index_headers(
     search_engine: &Arc<SearchEngine>,
     user_hash: &str,
 ) -> Result<(), String> {
+    // One transaction (one commit) for the whole batch; an error rolls it back.
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| format!("Database error: {e}"))?;
     for header in headers {
         let from_address = header.from.first().map(|a| a.address.as_str()).unwrap_or("");
         let from_name = header.from.first().and_then(|a| a.name.as_deref()).unwrap_or("");
@@ -393,6 +414,7 @@ pub(crate) fn upsert_and_index_headers(
         db::contacts::populate_known_addresses(conn, from_address, from_name, &to_json, &cc_json)
             .map_err(|e| format!("Known addresses error: {e}"))?;
     }
+    tx.commit().map_err(|e| format!("Database error: {e}"))?;
 
     // Index for search (skip Spam/Junk/Trash).
     if !headers.is_empty()

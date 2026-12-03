@@ -104,6 +104,7 @@ export async function apiPost<T>(
   path: string,
   body: Record<string, unknown>,
   extraHeaders: Record<string, string> = {},
+  signal?: AbortSignal,
 ): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: "POST",
@@ -115,6 +116,7 @@ export async function apiPost<T>(
     },
     credentials: "same-origin",
     body: JSON.stringify(body),
+    signal,
   });
 
   if (!res.ok) {
@@ -124,12 +126,13 @@ export async function apiPost<T>(
   return res.json();
 }
 
-export async function apiGet<T>(path: string): Promise<T> {
+export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     headers: {
       ...getActiveAccountHeader(),
     },
     credentials: "same-origin",
+    signal,
   });
 
   if (!res.ok) {

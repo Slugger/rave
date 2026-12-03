@@ -66,7 +66,7 @@ pub fn load_or_create_key_file(data_dir: &str, file_name: &str) -> Result<Vec<u8
 /// Rewrite all `http(s)://` hrefs in the given HTML to proxy URLs.
 /// `base` is the scheme+host to prepend, e.g. `"https://mail.example.com"`.
 pub fn rewrite_html_links(html: &str, secret: &[u8], user_hash: &str, base: &str) -> String {
-    let exp = now_secs() + EXPIRY_SECS;
+    let exp = proxy_url_expiry();
 
     // Match href="..." and href='...' (both quote styles)
     let mut out = String::with_capacity(html.len() + 64);
@@ -79,7 +79,7 @@ pub fn rewrite_html_links(html: &str, secret: &[u8], user_hash: &str, base: &str
         let quote = pos.quote;
 
         if should_proxy(raw) {
-            let signed = sign_url(secret, raw, user_hash, exp as i64);
+            let signed = sign_url(secret, raw, user_hash, exp);
             let _ = write!(out, "href={quote}{base}/api/link/{user_hash}?{signed}{quote}");
         } else {
             let _ = write!(out, "href={quote}{raw}{quote}");
@@ -205,6 +205,21 @@ fn find_href(s: &str) -> Option<HrefPos> {
     None
 }
 
+const DAY_SECS: u64 = 24 * 3600;
+
+/// Expiry for a signed URL valid for at least `ttl_secs` from `now`, rounded up
+/// to the end of a UTC day. Every rewrite of the same message on the same day
+/// then yields the same URL, so browsers' caches (images are served immutable
+/// for 30 days) hit and the reading pane's HTML does not change on a refetch.
+pub fn day_bucket_expiry(now: u64, ttl_secs: u64) -> u64 {
+    (now + ttl_secs).div_ceil(DAY_SECS) * DAY_SECS
+}
+
+/// [`day_bucket_expiry`] for the 30-day validity of proxy URLs, from now.
+pub fn proxy_url_expiry() -> i64 {
+    day_bucket_expiry(now_secs(), EXPIRY_SECS) as i64
+}
+
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -239,4 +254,22 @@ fn constant_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expiry_is_stable_within_a_day_and_at_least_the_ttl() {
+        let day = DAY_SECS;
+        let start = 20_000 * day; // midnight UTC
+        let first = day_bucket_expiry(start + 1, EXPIRY_SECS);
+        for t in [start + 1, start + 3600, start + day - 1, start + day] {
+            assert_eq!(day_bucket_expiry(t, EXPIRY_SECS), first, "t = {t}");
+            assert!(day_bucket_expiry(t, EXPIRY_SECS) >= t + EXPIRY_SECS);
+        }
+        assert_eq!(day_bucket_expiry(start + day + 1, EXPIRY_SECS), first + day);
+        assert!(first - (start + day) >= 29 * day);
+    }
 }

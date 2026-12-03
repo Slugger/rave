@@ -11,7 +11,7 @@ serde_json = "1"
 figment = { version = "0.10", features = ["env", "toml"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
-tower-http = { version = "0.7", features = ["cors", "compression-gzip", "trace", "fs"] }
+tower-http = { version = "0.7", features = ["cors", "compression-gzip", "compression-br", "trace", "fs"] }
 tower = "0.5"
 dashmap = "6"
 async-imap = { version = "0.11", default-features = false, features = ["runtime-tokio"] }
