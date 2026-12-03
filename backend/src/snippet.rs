@@ -91,6 +91,15 @@ pub fn body_text(text_plain: Option<&str>, html: Option<&str>) -> String {
 /// A one-line preview of what the sender wrote: quoted text of earlier
 /// messages and the signature left out, whitespace collapsed, at most
 /// [`SNIPPET_CHARS`] characters.
+/// A bare link (`https://…`, `<https://…>`, `(www.…)`, `mailto:…`): plain-text
+/// parts of newsletters often start with one, which then filled the preview.
+fn is_link(word: &str) -> bool {
+    let w = word
+        .trim_start_matches(['<', '(', '[', '"', '\''])
+        .to_ascii_lowercase();
+    w.starts_with("http://") || w.starts_with("https://") || w.starts_with("www.") || w.starts_with("mailto:")
+}
+
 pub fn make_snippet(text_plain: Option<&str>, html: Option<&str>) -> String {
     let text = body_text(text_plain, html);
     let mut words: Vec<&str> = Vec::new();
@@ -105,7 +114,7 @@ pub fn make_snippet(text_plain: Option<&str>, html: Option<&str>) -> String {
         }
         for word in line.split_whitespace() {
             let word = word.trim_matches(is_filler);
-            if word.is_empty() || word.chars().all(is_filler) {
+            if word.is_empty() || word.chars().all(is_filler) || is_link(word) {
                 continue;
             }
             len += word.chars().count() + 1;
@@ -130,17 +139,17 @@ mod tests {
     #[test]
     fn html_is_made_plain() {
         let html = r#"<html><head><title>T</title><style>p{color:red}</style></head>
-            <body><!-- x --><p>Hej&nbsp;Henrik,</p><div>pris &lt; 100 &amp; fri frakt&#33;</div></body></html>"#;
+            <body><!-- x --><p>Hej&nbsp;Anna,</p><div>pris &lt; 100 &amp; fri frakt&#33;</div></body></html>"#;
         let text = html_to_text(html);
         assert!(!text.contains("color"));
         assert!(!text.contains('T'));
-        assert!(text.contains("Hej Henrik,"));
+        assert!(text.contains("Hej Anna,"));
         assert!(text.contains("pris < 100 & fri frakt!"));
     }
 
     #[test]
     fn snippet_skips_quotes_signature_and_filler() {
-        let text = "Topping up is fine,\nnever had this before\n\nOn Tue, 1 Dec 2026 Henrik wrote:\n> old text\n";
+        let text = "Topping up is fine,\nnever had this before\n\nOn Tue, 1 Dec 2026 Anna wrote:\n> old text\n";
         assert_eq!(make_snippet(Some(text), None), "Topping up is fine, never had this before");
         let text = "Kort svar\n> citat\n-- \nMagnus";
         assert_eq!(make_snippet(Some(text), None), "Kort svar");
@@ -154,5 +163,13 @@ mod tests {
         assert_eq!(make_snippet(Some("  "), Some("<p>html</p>")), "html");
         let long = "ord ".repeat(200);
         assert!(make_snippet(Some(&long), None).chars().count() <= SNIPPET_CHARS);
+    }
+
+    #[test]
+    fn links_are_left_out() {
+        assert_eq!(
+            make_snippet(Some("<https://c.example/AbC> Correction: Play Points (https://x.example/y) update www.example.com now"), None),
+            "Correction: Play Points update now"
+        );
     }
 }

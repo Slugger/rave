@@ -364,13 +364,13 @@ mod tests {
 
     #[test]
     fn builds_a_reply_for_one_attendee() {
-        let r = build_reply(GOOGLE_INVITE, "henrik@example.se", Some("Henrik Ekblad"), PartStat::Accepted, "20261202T213000Z").unwrap();
+        let r = build_reply(GOOGLE_INVITE, "anna@example.se", Some("Anna Berg"), PartStat::Accepted, "20261202T213000Z").unwrap();
         assert!(r.contains("METHOD:REPLY\r\n"));
         assert!(r.contains("UID:abc123@google.com\r\n"));
         assert!(r.contains("SEQUENCE:0\r\n"));
         assert!(r.contains("DTSTART;TZID=Europe/Stockholm:20261203T093000\r\n"));
         assert!(r.contains("ORGANIZER;CN=\"Olle Organisatör\":mailto:olle@example.se\r\n"));
-        assert!(r.contains("ATTENDEE;PARTSTAT=ACCEPTED;CN=\"Henrik Ekblad\":mailto:henrik@example.se\r\n"));
+        assert!(r.contains("ATTENDEE;PARTSTAT=ACCEPTED;CN=\"Anna Berg\":mailto:anna@example.se\r\n"));
         assert!(!r.contains("olle@example.se;X-NUM"), "only the answering attendee is listed");
         assert!(r.lines().all(|l| l.len() <= 75));
     }

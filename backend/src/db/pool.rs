@@ -199,6 +199,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (38, include_str!("../../migrations/V038__html_only_text.sql")),
     (39, include_str!("../../migrations/V039__recent_searches.sql")),
     (40, include_str!("../../migrations/V040__index_failures.sql")),
+    (41, include_str!("../../migrations/V041__snippets_without_links.sql")),
 ];
 
 #[cfg(test)]
