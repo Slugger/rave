@@ -304,61 +304,116 @@ pub struct ThreadedMessage {
     pub unread_count: u32,
 }
 
+/// The key messages are grouped into threads by: the thread_id, or the uid for
+/// messages without one (each is its own single-message thread). Spelled
+/// exactly as in the V043 indexes so SQLite can use them.
+const THREAD_KEY: &str = "COALESCE(thread_id, CAST(uid AS TEXT))";
+
+/// Most IN (...) list entries bound in one statement.
+const IN_CHUNK: usize = 500;
+
 /// Return one row per thread for a folder, ordered by the thread's most-recent
 /// message date descending. Each row contains the latest message's fields plus
 /// thread_count and unread_count aggregates.
 ///
-/// Uses SQLite window functions (available since 3.25, Sep 2018).
+/// Costs O(page), not O(folder): the folder is walked newest-first on
+/// idx_messages_folder_date_thread until `(page + 1) * per_page` distinct
+/// threads have been seen (a thread's first message in that walk is its latest
+/// one, so first appearances come in thread order), and only the threads on
+/// the requested page are then counted and loaded.
 pub fn get_threaded_messages(
     conn: &Connection,
     folder: &str,
     page: u32,
     per_page: u32,
 ) -> Result<Vec<ThreadedMessage>, String> {
-    let offset = page * per_page;
-    // COALESCE(thread_id, CAST(uid AS TEXT)) ensures messages without a thread_id
-    // each form their own single-message thread.
-    let sql = format!(
-        "SELECT uid, folder, message_id, in_reply_to, references_header,
-                subject, from_address, from_name, to_addresses, cc_addresses,
-                date, flags, has_attachments, size, snippet, reaction, date_epoch,
-                thread_count, unread_count
-         FROM (
-           SELECT {MSG_SELECT_COLS},
-                  COUNT(*) OVER (PARTITION BY COALESCE(thread_id, CAST(uid AS TEXT))) AS thread_count,
-                  SUM(CASE WHEN flags NOT LIKE '%\\Seen%' THEN 1 ELSE 0 END)
-                    OVER (PARTITION BY COALESCE(thread_id, CAST(uid AS TEXT))) AS unread_count,
-                  ROW_NUMBER() OVER (
-                    PARTITION BY COALESCE(thread_id, CAST(uid AS TEXT))
-                    ORDER BY date_epoch DESC, uid DESC
-                  ) AS rn,
-                  MAX(date_epoch) OVER (PARTITION BY COALESCE(thread_id, CAST(uid AS TEXT))) AS thread_latest_epoch
-           FROM messages
-           WHERE folder = ?1
-         )
-         WHERE rn = 1
-         ORDER BY thread_latest_epoch DESC, uid DESC
-         LIMIT ?2 OFFSET ?3"
-    );
-
-    let mut stmt = conn
-        .prepare(&sql)
-        .map_err(|e| format!("Failed to prepare get_threaded_messages: {e}"))?;
-
-    let rows = stmt
-        .query_map(params![folder, per_page, offset], |row| {
-            let msg = row_to_cached_message(row)?;
-            let thread_count: u32 = row.get(17)?;
-            let unread_count: u32 = row.get(18)?;
-            Ok(ThreadedMessage { msg, thread_count, unread_count })
-        })
-        .map_err(|e| format!("Failed to query threaded messages: {e}"))?;
-
-    let mut messages = Vec::new();
-    for row in rows {
-        messages.push(row.map_err(|e| format!("Failed to read threaded message row: {e}"))?);
+    let offset = page as usize * per_page as usize;
+    let wanted = offset + per_page as usize;
+    if per_page == 0 {
+        return Ok(Vec::new());
     }
-    Ok(messages)
+
+    // 1. The latest message (uid) and key of each thread, in thread order.
+    let mut threads: Vec<(u32, String)> = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare_cached(&format!(
+                "SELECT uid, {THREAD_KEY} FROM messages
+                 WHERE folder = ?1
+                 ORDER BY date_epoch DESC, uid DESC"
+            ))
+            .map_err(|e| format!("Failed to prepare get_threaded_messages: {e}"))?;
+        let mut rows = stmt
+            .query(params![folder])
+            .map_err(|e| format!("Failed to query threaded messages: {e}"))?;
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        while threads.len() < wanted {
+            let Some(row) = rows.next().map_err(|e| format!("Failed to read threaded message row: {e}"))? else {
+                break;
+            };
+            let uid: u32 = row.get(0).map_err(|e| format!("Failed to read threaded message row: {e}"))?;
+            let key: String = row.get(1).map_err(|e| format!("Failed to read threaded message row: {e}"))?;
+            if seen.insert(key.clone()) {
+                threads.push((uid, key));
+            }
+        }
+    }
+    if threads.len() <= offset {
+        return Ok(Vec::new());
+    }
+    let threads = &threads[offset..];
+
+    // 2. Message and unread counts of just those threads.
+    let mut counts: std::collections::HashMap<String, (u32, u32)> = std::collections::HashMap::new();
+    for chunk in threads.chunks(IN_CHUNK) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {THREAD_KEY}, COUNT(*),
+                        SUM(CASE WHEN flags NOT LIKE '%\\Seen%' THEN 1 ELSE 0 END)
+                 FROM messages
+                 WHERE folder = ? AND {THREAD_KEY} IN ({placeholders})
+                 GROUP BY {THREAD_KEY}"
+            ))
+            .map_err(|e| format!("Failed to prepare thread counts: {e}"))?;
+        let args = std::iter::once(folder).chain(chunk.iter().map(|(_, k)| k.as_str()));
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(args), |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(|e| format!("Failed to query thread counts: {e}"))?;
+        for row in rows {
+            let (key, n, unread) = row.map_err(|e| format!("Failed to read thread count row: {e}"))?;
+            counts.insert(key, (n, unread));
+        }
+    }
+
+    // 3. The latest message of each of those threads.
+    let mut msgs: std::collections::HashMap<u32, CachedMessage> = std::collections::HashMap::new();
+    for chunk in threads.chunks(IN_CHUNK) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {MSG_SELECT_COLS} FROM messages WHERE folder = ? AND uid IN ({placeholders})"
+            ))
+            .map_err(|e| format!("Failed to prepare thread messages: {e}"))?;
+        let args = std::iter::once(rusqlite::types::Value::from(folder.to_string()))
+            .chain(chunk.iter().map(|(uid, _)| rusqlite::types::Value::from(i64::from(*uid))));
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(args), row_to_cached_message)
+            .map_err(|e| format!("Failed to query thread messages: {e}"))?;
+        for row in rows {
+            let msg = row.map_err(|e| format!("Failed to read thread message row: {e}"))?;
+            msgs.insert(msg.uid, msg);
+        }
+    }
+
+    Ok(threads
+        .iter()
+        .filter_map(|(uid, key)| {
+            let msg = msgs.remove(uid)?;
+            let (thread_count, unread_count) = counts.get(key).copied().unwrap_or((1, 0));
+            Some(ThreadedMessage { msg, thread_count, unread_count })
+        })
+        .collect())
 }
 
 /// Return the number of distinct threads in a folder (for pagination).
@@ -1046,6 +1101,82 @@ mod tests {
         assert_eq!(threads[1].msg.uid, 1);
     }
 
+    /// The window-function query `get_threaded_messages` used before V043. It
+    /// read every message of the folder; kept here as the reference the
+    /// page-at-a-time walk must agree with.
+    fn threaded_reference(conn: &Connection, folder: &str, page: u32, per_page: u32) -> Vec<(u32, u32, u32)> {
+        let sql = "SELECT uid, thread_count, unread_count FROM (
+               SELECT uid, date_epoch,
+                      COUNT(*) OVER (PARTITION BY COALESCE(thread_id, CAST(uid AS TEXT))) AS thread_count,
+                      SUM(CASE WHEN flags NOT LIKE '%\\Seen%' THEN 1 ELSE 0 END)
+                        OVER (PARTITION BY COALESCE(thread_id, CAST(uid AS TEXT))) AS unread_count,
+                      ROW_NUMBER() OVER (
+                        PARTITION BY COALESCE(thread_id, CAST(uid AS TEXT))
+                        ORDER BY date_epoch DESC, uid DESC
+                      ) AS rn,
+                      MAX(date_epoch) OVER (PARTITION BY COALESCE(thread_id, CAST(uid AS TEXT))) AS thread_latest_epoch
+               FROM messages
+               WHERE folder = ?1
+             )
+             WHERE rn = 1
+             ORDER BY thread_latest_epoch DESC, uid DESC
+             LIMIT ?2 OFFSET ?3";
+        let mut stmt = conn.prepare(sql).unwrap();
+        stmt.query_map(params![folder, per_page, page * per_page], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn threaded_messages_match_the_window_function_query() {
+        let conn = open_test_db();
+        ensure_folder(&conn, "INBOX");
+        ensure_folder(&conn, "Other");
+
+        // Deterministic pseudo-random fixture: threads whose messages are far
+        // apart in time (so they span pages), messages without any id (no
+        // thread_id: their own thread), replies whose root is not in the
+        // folder, many equal dates, mixed read state, and a second folder
+        // sharing thread ids.
+        let mut seed: u64 = 42;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        let mut epoch: i64 = 1_700_000_000;
+        for uid in 1..=300u32 {
+            if next(3) != 0 {
+                epoch += next(5) as i64 * 60; // 1 in 5 steps keeps the same date
+            }
+            let own_id = format!("<m{uid}@ex>");
+            let root = format!("<root{}@ex>", next(25));
+            let (message_id, references): (Option<&str>, Option<&str>) = match next(10) {
+                0 | 1 => (None, None),
+                2..=5 => (Some(&own_id), Some(&root)),
+                _ => (Some(&own_id), None),
+            };
+            let flags = if next(4) == 0 { "" } else { "\\Seen" };
+            let folder = if next(8) == 0 { "Other" } else { "INBOX" };
+            upsert_message(&conn, folder, uid, UpsertMessageParams { message_id, in_reply_to: None, references_header: references, subject: "s", from_address: "a@ex", from_name: "A", to_json: "[]", cc_json: "[]", date: "", date_epoch: epoch, flags_csv: flags, size: 1, has_attachments: false, snippet: "", reaction: None }).unwrap();
+        }
+
+        for folder in ["INBOX", "Other", "Missing"] {
+            for per_page in [1u32, 7, 50, 1000] {
+                for page in 0..(300 / per_page + 2).min(60) {
+                    let got: Vec<(u32, u32, u32)> = get_threaded_messages(&conn, folder, page, per_page)
+                        .unwrap()
+                        .iter()
+                        .map(|t| (t.msg.uid, t.thread_count, t.unread_count))
+                        .collect();
+                    assert_eq!(got, threaded_reference(&conn, folder, page, per_page), "{folder} page {page} per_page {per_page}");
+                }
+            }
+        }
+        let inbox = get_threaded_messages(&conn, "INBOX", 0, 1000).unwrap();
+        assert!(inbox.iter().any(|t| t.thread_count > 3), "fixture should have long threads");
+        assert_eq!(count_threads(&conn, "INBOX").unwrap() as usize, inbox.len());
+    }
     #[test]
     fn test_pagination_no_overlap() {
         let conn = open_test_db();

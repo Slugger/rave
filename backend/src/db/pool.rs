@@ -200,6 +200,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (39, include_str!("../../migrations/V039__recent_searches.sql")),
     (40, include_str!("../../migrations/V040__index_failures.sql")),
     (41, include_str!("../../migrations/V041__snippets_without_links.sql")),
+    (43, include_str!("../../migrations/V043__thread_list_indexes.sql")),
 ];
 
 #[cfg(test)]
