@@ -1,5 +1,5 @@
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
@@ -11,7 +11,7 @@ use crate::db;
 use crate::error::AppError;
 use crate::imap::client::{ImapClient, ImapCredentials};
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 struct QuotaResponse {
     /// Storage used in bytes, or null if unavailable.
     usage_bytes: Option<u64>,
@@ -43,8 +43,16 @@ pub async fn get_quota(
         password: session.password.clone(),
     };
 
+    if let Some(cached) = QUOTA_CACHE.get(&session.user_hash)
+        && cached.0 > Instant::now()
+    {
+        return Ok(Json(cached.1.clone()).into_response());
+    }
+
     // Try IMAP GETQUOTAROOT first.
     let quota = imap_client.get_quota(&creds).await.unwrap_or(None);
+    // Summing every folder's size is far heavier than asking for the quota.
+    let ttl = if quota.is_some() { QUOTA_TTL } else { SUMMED_SIZE_TTL };
 
     let resp = match quota {
         Some(q) => QuotaResponse {
@@ -88,5 +96,15 @@ pub async fn get_quota(
         }
     };
 
+    QUOTA_CACHE.insert(session.user_hash.clone(), (Instant::now() + ttl, resp.clone()));
     Ok(Json(resp).into_response())
 }
+
+/// How long a quota answer is reused: the client asks every 5 minutes per tab,
+/// and each answer costs an IMAP login (and, without QUOTA support, a FETCH of
+/// every message size in every folder).
+const QUOTA_TTL: Duration = Duration::from_secs(5 * 60);
+const SUMMED_SIZE_TTL: Duration = Duration::from_secs(30 * 60);
+
+static QUOTA_CACHE: LazyLock<dashmap::DashMap<String, (Instant, QuotaResponse)>> =
+    LazyLock::new(dashmap::DashMap::new);
