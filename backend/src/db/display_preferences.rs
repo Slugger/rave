@@ -9,11 +9,15 @@ pub const DEFAULT_SWIPE_LEFT: &str = "archive";
 pub const READER_SWIPE_ACTIONS: &[&str] = &["none", "back", "previous", "next"];
 pub const DEFAULT_READER_SWIPE_RIGHT: &str = "back";
 pub const DEFAULT_READER_SWIPE_LEFT: &str = "next";
+/// Interface languages: "auto" follows the browser (frontend lib/i18n/languages.ts).
+pub const LANGUAGES: &[&str] = &["auto", "en", "sv"];
+pub const DEFAULT_LANGUAGE: &str = "auto";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DisplayPreferences {
     pub density: String,
     pub theme: String,
+    /// "auto" or a language code (see LANGUAGES).
     pub language: String,
     pub compose_format: String,
     pub deep_index: bool,
@@ -140,7 +144,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(DisplayPreferences {
             density: "comfortable".to_string(),
             theme: "system".to_string(),
-            language: "en".to_string(),
+            language: DEFAULT_LANGUAGE.to_string(),
             compose_format: "html".to_string(),
             deep_index: false,
             animation_mode: None,
@@ -174,8 +178,9 @@ pub fn update_preferences(
     // Ensure the row exists.
     conn.execute(
         // The reader swipe defaults are set here: their column defaults (V059) were swapped by V060.
-        "INSERT OR IGNORE INTO display_preferences (id, reader_swipe_right, reader_swipe_left) VALUES (1, ?1, ?2)",
-        rusqlite::params![DEFAULT_READER_SWIPE_RIGHT, DEFAULT_READER_SWIPE_LEFT],
+        // So is the language: its column default is still 'en' (V013), now "auto" (V062).
+        "INSERT OR IGNORE INTO display_preferences (id, reader_swipe_right, reader_swipe_left, language) VALUES (1, ?1, ?2, ?3)",
+        rusqlite::params![DEFAULT_READER_SWIPE_RIGHT, DEFAULT_READER_SWIPE_LEFT, DEFAULT_LANGUAGE],
     )
     .map_err(|e| format!("Failed to ensure preferences row: {e}"))?;
 
@@ -200,6 +205,9 @@ pub fn update_preferences(
         idx += 1;
     }
     if let Some(ref language) = data.language {
+        if !LANGUAGES.contains(&language.as_str()) {
+            return Err(format!("Invalid language: {language}"));
+        }
         sets.push(format!("language = ?{idx}"));
         values.push(Box::new(language.clone()));
         idx += 1;
@@ -358,7 +366,7 @@ mod tests {
 
         assert_eq!(prefs.density, "comfortable");
         assert_eq!(prefs.theme, "system");
-        assert_eq!(prefs.language, "en");
+        assert_eq!(prefs.language, "auto");
         assert_eq!(prefs.compose_format, "html");
     }
 
@@ -394,7 +402,7 @@ mod tests {
 
         assert_eq!(prefs.density, "compact");
         assert_eq!(prefs.theme, "system");
-        assert_eq!(prefs.language, "en");
+        assert_eq!(prefs.language, "auto");
     }
 
     #[test]
@@ -440,7 +448,7 @@ mod tests {
             &UpdateDisplayPreferences {
                 density: Some("compact".to_string()),
                 theme: Some("light".to_string()),
-                language: Some("en".to_string()),
+                language: Some("sv".to_string()),
                 compose_format: None,
                 deep_index: None,
                 animation_mode: None,
@@ -463,7 +471,52 @@ mod tests {
 
         assert_eq!(prefs.density, "compact");
         assert_eq!(prefs.theme, "light");
-        assert_eq!(prefs.language, "en");
+        assert_eq!(prefs.language, "sv");
+    }
+
+    #[test]
+    fn test_language_values() {
+        let conn = open_test_db();
+        for language in ["sv", "en", "auto"] {
+            let prefs = update_preferences(
+                &conn,
+                &UpdateDisplayPreferences { language: Some(language.to_string()), ..Default::default() },
+            )
+            .unwrap();
+            assert_eq!(prefs.language, language);
+        }
+        for bad in ["", "de", "EN", "sv-SE", "auto "] {
+            let err = update_preferences(
+                &conn,
+                &UpdateDisplayPreferences { language: Some(bad.to_string()), ..Default::default() },
+            )
+            .unwrap_err();
+            assert!(err.starts_with("Invalid language"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn test_v062_moves_the_old_default_to_auto() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        // A database from before V062: a row on the old default and the column default 'en'.
+        conn.execute_batch(include_str!("../../migrations/V013__display_preferences.sql")).unwrap();
+        conn.execute("INSERT INTO display_preferences (id) VALUES (1)", []).unwrap();
+        let before: String = conn.query_row("SELECT language FROM display_preferences", [], |r| r.get(0)).unwrap();
+        assert_eq!(before, "en");
+        conn.execute_batch(include_str!("../../migrations/V062__language_auto.sql")).unwrap();
+        let after: String = conn.query_row("SELECT language FROM display_preferences", [], |r| r.get(0)).unwrap();
+        assert_eq!(after, "auto");
+    }
+
+    #[test]
+    fn test_new_row_gets_auto_language() {
+        let conn = open_test_db();
+        let prefs = update_preferences(
+            &conn,
+            &UpdateDisplayPreferences { theme: Some("dark".to_string()), ..Default::default() },
+        )
+        .unwrap();
+        assert_eq!(prefs.language, "auto");
     }
 
     #[test]
