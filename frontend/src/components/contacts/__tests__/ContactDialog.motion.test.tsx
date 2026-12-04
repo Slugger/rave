@@ -56,6 +56,6 @@ describe("ContactDialog motion transitions", () => {
 
     expect(screen.queryByTestId("contact-dialog-overlay-transition")).toBeNull();
     expect(screen.queryByTestId("contact-dialog-content-transition")).toBeNull();
-    expect(screen.getByText("New Contact")).toBeTruthy();
+    expect(screen.getByText("New contact")).toBeTruthy();
   });
 });

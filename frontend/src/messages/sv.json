@@ -1375,5 +1375,55 @@
       "passwordRejected": "E-postservern godkände inte det nya lösenordet",
       "passwordChangeFailed": "Lösenordet kunde inte bytas. Försök igen senare eller kontakta administratören."
     }
+  },
+  "contacts": {
+    "title": "Kontakter",
+    "new": "Ny",
+    "newContact": "Ny kontakt",
+    "editContact": "Redigera kontakt",
+    "deleteContact": "Ta bort kontakt",
+    "newGroup": "Ny grupp",
+    "renameGroup": "Byt namn på grupp",
+    "deleteGroup": "Ta bort grupp",
+    "importVcf": "Importera kontakter (.vcf)",
+    "exportVcf": "Exportera kontakter (.vcf)",
+    "imported": "Importerat: {created} nya, {updated} uppdaterade, {skipped} hoppades över",
+    "allCount": "Alla <dim>({count})</dim>",
+    "searchPlaceholder": "Sök kontakter…",
+    "loadFailed": "Det gick inte att läsa in kontakterna",
+    "noResults": "Inga kontakter hittades",
+    "emptyGroup": "Inga kontakter i den här gruppen",
+    "empty": "Inga kontakter ännu",
+    "addFirst": "Lägg till din första kontakt",
+    "backToContacts": "Tillbaka till kontakter",
+    "selectContact": "Välj en kontakt för att se detaljer",
+    "card": {
+      "addFavorite": "Lägg till i favoriter",
+      "removeFavorite": "Ta bort från favoriter",
+      "compose": "Skriv e-post",
+      "deleteConfirm": "Vill du ta bort den här kontakten?",
+      "addToGroup": "Lägg till i grupp",
+      "groups": "Grupper",
+      "created": "Skapad {date}",
+      "lastContacted": "Senaste kontakt {date}",
+      "interactions": "{count, plural, one {# interaktion} other {# interaktioner}}",
+      "source": "{source, select, manual {Tillagd av dig} imported {Importerad} auto {Från e-post} other {{source}}}"
+    },
+    "dialog": {
+      "namePlaceholder": "Anna Andersson",
+      "email": "E-postadress",
+      "emailPlaceholder": "anna@exempel.se",
+      "company": "Företag",
+      "companyPlaceholder": "Företaget AB",
+      "notes": "Anteckningar",
+      "notesPlaceholder": "Lägg till anteckningar…",
+      "creating": "Skapar…",
+      "saveChanges": "Spara ändringar",
+      "create": "Skapa kontakt"
+    },
+    "group": {
+      "name": "Gruppnamn",
+      "namePlaceholder": "t.ex. Jobb, Familj, Vänner"
+    }
   }
 }

@@ -19,6 +19,7 @@ import {
 } from "@/hooks/useContactGroups";
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "@/lib/api";
+import { useTranslations } from "@/lib/i18n";
 
 function formatDate(dateStr: string): string {
   try {
@@ -85,6 +86,8 @@ export function ContactCard({
   isDeleting,
   groups = [],
 }: ContactCardProps) {
+  const t = useTranslations("contacts");
+  const tc = useTranslations("common");
   const addMember = useAddGroupMember();
   const removeMember = useRemoveGroupMember();
   const [groupPickerOpen, setGroupPickerOpen] = useState(false);
@@ -193,7 +196,9 @@ export function ContactCard({
                   );
                 }}
                 className={isFavorite ? "text-amber-400 hover:text-amber-500" : "text-muted-foreground hover:text-amber-400"}
-                title={isFavorite ? "Remove from favourites" : "Add to favourites"}
+                title={isFavorite ? t("card.removeFavorite") : t("card.addFavorite")}
+                aria-label={isFavorite ? t("card.removeFavorite") : t("card.addFavorite")}
+                aria-pressed={isFavorite}
               >
                 <Star className={isFavorite ? "size-4 fill-current" : "size-4"} />
               </Button>
@@ -202,7 +207,8 @@ export function ContactCard({
                 size="icon-sm"
                 onClick={() => setEditOpen(true)}
                 className="text-muted-foreground"
-                title="Edit contact"
+                title={t("editContact")}
+                aria-label={t("editContact")}
               >
                 <Pencil className="size-4" />
               </Button>
@@ -214,7 +220,8 @@ export function ContactCard({
                   useComposeStore.setState({ to: contact.name ? `${contact.name} <${contact.email}>` : contact.email });
                 }}
                 className="text-muted-foreground"
-                title="Compose email"
+                title={t("card.compose")}
+                aria-label={t("card.compose")}
               >
                 <Send className="size-4" />
               </Button>
@@ -223,7 +230,8 @@ export function ContactCard({
                   variant="ghost"
                   size="icon-sm"
                   className="text-muted-foreground hover:text-destructive"
-                  title="Delete contact"
+                  title={t("deleteContact")}
+                  aria-label={t("deleteContact")}
                   onClick={() => setDeletePopoverOpen((v) => !v)}
                 >
                   <Trash2 className="size-4" />
@@ -237,10 +245,10 @@ export function ContactCard({
                       exit="exit"
                       className="absolute right-0 top-full z-20 mt-1 w-52 rounded-lg border border-border bg-background p-3 shadow-lg"
                     >
-                      <p className="mb-3 text-sm font-medium text-foreground">Delete this contact?</p>
+                      <p className="mb-3 text-sm font-medium text-foreground">{t("card.deleteConfirm")}</p>
                       <div className="flex justify-end gap-2">
                         <Button variant="outline" size="sm" onClick={() => setDeletePopoverOpen(false)}>
-                          Cancel
+                          {tc("cancel")}
                         </Button>
                         <Button
                           variant="destructive"
@@ -248,7 +256,7 @@ export function ContactCard({
                           disabled={isDeleting}
                           onClick={() => { onDelete(contact.id); setDeletePopoverOpen(false); }}
                         >
-                          Delete
+                          {tc("delete")}
                         </Button>
                       </div>
                     </AnimatedDiv>
@@ -276,7 +284,7 @@ export function ContactCard({
             {/* Groups section */}
             {groups.length > 0 && (
               <div className="flex items-start gap-2 text-sm text-muted-foreground">
-                <Users className="size-4 shrink-0 mt-0.5" />
+                <Users className="size-4 shrink-0 mt-0.5" aria-label={t("card.groups")} />
                 <div className="flex flex-wrap gap-1">
                   {memberGroups.map((g) => (
                     <Chip
@@ -293,7 +301,7 @@ export function ContactCard({
                         icon={<Plus className="size-3" />}
                         onClick={() => setGroupPickerOpen((v) => !v)}
                       >
-                        Add to group
+                        {t("card.addToGroup")}
                       </Chip>
                       {groupPickerOpen && (
                         <div className="absolute left-0 top-full z-10 mt-1 min-w-[140px] max-w-[200px] rounded-md border border-border bg-popover p-1 shadow-md">
@@ -321,17 +329,17 @@ export function ContactCard({
             <div className="flex items-center gap-4 text-xs text-muted-foreground/70">
               <div className="flex items-center gap-1">
                 <Clock className="size-3" />
-                <span>Created {formatDate(contact.created_at)}</span>
+                <span>{t("card.created", { date: formatDate(contact.created_at) })}</span>
               </div>
               {contact.last_contacted && (
-                <span>Last contacted {formatDate(contact.last_contacted)}</span>
+                <span>{t("card.lastContacted", { date: formatDate(contact.last_contacted) })}</span>
               )}
               {contact.contact_count > 0 && (
-                <span>{contact.contact_count} interactions</span>
+                <span>{t("card.interactions", { count: contact.contact_count })}</span>
               )}
               <span className="flex items-center gap-0.5">
                 <Tag className="size-3" />
-                <span className="capitalize">{contact.source}</span>
+                <span>{t("card.source", { source: contact.source })}</span>
               </span>
             </div>
           </div>

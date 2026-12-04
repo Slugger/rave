@@ -1375,5 +1375,55 @@
       "passwordRejected": "The mail server did not accept the new password",
       "passwordChangeFailed": "The password could not be changed. Try again later or contact your administrator."
     }
+  },
+  "contacts": {
+    "title": "Contacts",
+    "new": "New",
+    "newContact": "New contact",
+    "editContact": "Edit contact",
+    "deleteContact": "Delete contact",
+    "newGroup": "New group",
+    "renameGroup": "Rename group",
+    "deleteGroup": "Delete group",
+    "importVcf": "Import contacts (.vcf)",
+    "exportVcf": "Export contacts (.vcf)",
+    "imported": "Imported: {created} created, {updated} updated, {skipped} skipped",
+    "allCount": "All <dim>({count})</dim>",
+    "searchPlaceholder": "Search contacts…",
+    "loadFailed": "Failed to load contacts",
+    "noResults": "No contacts found",
+    "emptyGroup": "No contacts in this group",
+    "empty": "No contacts yet",
+    "addFirst": "Add your first contact",
+    "backToContacts": "Back to contacts",
+    "selectContact": "Select a contact to view details",
+    "card": {
+      "addFavorite": "Add to favourites",
+      "removeFavorite": "Remove from favourites",
+      "compose": "Compose email",
+      "deleteConfirm": "Delete this contact?",
+      "addToGroup": "Add to group",
+      "groups": "Groups",
+      "created": "Created {date}",
+      "lastContacted": "Last contacted {date}",
+      "interactions": "{count, plural, one {# interaction} other {# interactions}}",
+      "source": "{source, select, manual {Added by you} imported {Imported} auto {From email} other {{source}}}"
+    },
+    "dialog": {
+      "namePlaceholder": "John Doe",
+      "email": "Email address",
+      "emailPlaceholder": "john@example.com",
+      "company": "Company",
+      "companyPlaceholder": "Acme Inc.",
+      "notes": "Notes",
+      "notesPlaceholder": "Add any notes…",
+      "creating": "Creating…",
+      "saveChanges": "Save changes",
+      "create": "Create contact"
+    },
+    "group": {
+      "name": "Group name",
+      "namePlaceholder": "e.g. Work, Family, Friends"
+    }
   }
 }

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useUiStore } from "@/stores/useUiStore";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
+import { useTranslations } from "@/lib/i18n";
 
 interface GroupDialogProps {
   open: boolean;
@@ -24,6 +25,8 @@ function GroupForm({
   initialName,
   title,
 }: Omit<GroupDialogProps, "open">) {
+  const t = useTranslations("contacts");
+  const tc = useTranslations("common");
   const [name, setName] = useState(initialName ?? "");
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const overlayMotionProps = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
@@ -63,14 +66,14 @@ function GroupForm({
               htmlFor="group-name"
               className="block text-sm font-medium text-foreground"
             >
-              Group name
+              {t("group.name")}
             </label>
             <input
               id="group-name"
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Work, Family, Friends"
+              placeholder={t("group.namePlaceholder")}
               autoFocus
               className="mt-1 h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] outline-none dark:bg-input/30"
             />
@@ -82,14 +85,14 @@ function GroupForm({
               size="sm"
               onClick={onClose}
             >
-              Cancel
+              {tc("cancel")}
             </Button>
             <Button
               type="submit"
               size="sm"
               disabled={!name.trim() || isPending}
             >
-              {isPending ? "Saving..." : "Save"}
+              {isPending ? tc("saving") : tc("save")}
             </Button>
           </div>
         </form>
