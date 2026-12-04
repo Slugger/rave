@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { Popover } from "radix-ui";
 import { Send, X, RotateCcw, AlertTriangle, Clock, CalendarClock, FilePen, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -162,13 +163,20 @@ export function OutboxFolderRow() {
   const { data } = useOutboxList();
   const entries = data?.entries ?? [];
   const shouldAnimate = useUiStore((s) => s.effectiveAnimationMode) !== "off";
+  const open = useUiStore((s) => s.outboxOpen);
+  const setOpen = useUiStore((s) => s.setOutboxOpen);
+  const empty = entries.length === 0;
+  // Closed when the last entry goes, so it doesn't pop open with the next one.
+  useEffect(() => {
+    if (empty && open) setOpen(false);
+  }, [empty, open, setOpen]);
 
-  if (entries.length === 0) return null;
+  if (empty) return null;
 
   const failedCount = entries.filter((e) => e.state === "failed").length;
 
   return (
-    <Popover.Root>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button
           type="button"

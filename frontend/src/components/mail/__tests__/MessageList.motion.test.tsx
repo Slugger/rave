@@ -95,6 +95,7 @@ vi.mock("@/hooks/useTags", () => ({
 
 vi.mock("@/hooks/useCompose", () => ({
   useGetDraftAttachments: () => ({ data: null, isPending: false }),
+  useOutboxList: () => ({ data: { entries: [] } }),
 }));
 
 vi.mock("@/stores/useComposeStore", () => ({

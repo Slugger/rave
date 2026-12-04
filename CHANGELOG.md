@@ -28,6 +28,11 @@ version may change configuration or behaviour. Details of each change are in
   with keywords in existing scripts (Roundcube's too) open as tag actions.
 
 ### Fixed
+- A draft scheduled with "Send later" could be opened from Drafts and sent again, so
+  the mail went twice. Such a draft now shows "Scheduled for …" in Drafts and opens
+  the Outbox (send it now, or cancel it to edit) instead of the editor; and sending a
+  draft that is also queued cancels the queued copy (or is refused while the Outbox is
+  sending it).
 - Negated search operators (`-from:`, `-to:`, `-subject:`, `-in:`, `-has:attachment`,
   `-has:invite`, `-is:read`/`unread`/`starred`, `-tag:`; `-after:`/`-before:` swap)
   work; they were searched as plain text although the search tips offered them.

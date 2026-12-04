@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::auth::session::SessionState;
 use crate::config::AppConfig;
 use crate::db;
-use crate::db::outbox::NewOutboxEntry;
+use crate::db::outbox::{DraftResend, NewOutboxEntry};
 use crate::error::AppError;
 use crate::realtime::events::{EventBus, MailEvent};
 use crate::realtime::outbox_worker::OutboxWorkerManager;
@@ -22,6 +22,9 @@ use crate::routes::send::{self, SendRequest};
 pub struct EnqueueResponse {
     pub id: String,
     pub send_after: String,
+    /// The draft was already queued (scheduled with "Send later"); that copy
+    /// was cancelled so the message goes only once.
+    pub replaced_scheduled: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -69,9 +72,23 @@ pub(crate) fn resolve_send_after(
     Ok((iso(at), true))
 }
 
+/// Refusal when a draft is sent while the Outbox is sending it.
+pub(crate) const DRAFT_IN_FLIGHT: &str =
+    "This message is being sent from the Outbox right now, so it was not sent again";
+
+/// Tell clients that queued sends were removed (their draft was sent again).
+async fn publish_cancelled(event_bus: &EventBus, user_hash: &str, ids: &[String]) {
+    for id in ids {
+        event_bus
+            .publish(user_hash, MailEvent::OutboxStateChanged { id: id.clone(), state: "cancelled".to_string(), fail_reason: None })
+            .await;
+    }
+}
+
 /// `POST /api/outbox` — Queue a message for sending after the user's
 /// undo-send delay, or at `send_at` ("Send later"). Returns immediately; the actual SMTP send happens in
-/// the background via `OutboxWorkerManager`.
+/// the background via `OutboxWorkerManager`. Earlier queued sends of the same
+/// draft are cancelled first, so a scheduled draft sent again goes only once.
 pub async fn enqueue_handler(
     Extension(session): Extension<SessionState>,
     Extension(config): Extension<Arc<AppConfig>>,
@@ -98,7 +115,14 @@ pub async fn enqueue_handler(
     // Checked up front so a bad time is a 400, not an internal error.
     resolve_send_after(Utc::now(), 0, req.send_at.as_deref())?;
 
-    let entry = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+    let (entry, replaced) = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+        let replaced = match &draft_id {
+            Some(d) => match db::outbox::cancel_for_draft(conn, d)? {
+                DraftResend::Cancelled(ids) => ids,
+                DraftResend::Sending => return Ok(Err(())),
+            },
+            None => Vec::new(),
+        };
         let delay_secs = db::display_preferences::get_preferences(conn)?.undo_send_delay;
         let (send_after, scheduled) = resolve_send_after(Utc::now(), delay_secs, req.send_at.as_deref())
             .map_err(|e| e.to_string())?;
@@ -120,9 +144,13 @@ pub async fn enqueue_handler(
             send_after: &send_after,
             scheduled,
         })
+        .map(|entry| Ok((entry, replaced)))
     })
     .await
-    .map_err(AppError::InternalError)?;
+    .map_err(AppError::InternalError)?
+    .map_err(|()| AppError::BadRequest(DRAFT_IN_FLIGHT.to_string()))?;
+
+    publish_cancelled(&event_bus, &session.user_hash, &replaced).await;
 
     tracing::debug!(
         id = %entry.id, user_hash = %session.user_hash, state = %entry.state, send_after = %entry.send_after,
@@ -141,7 +169,7 @@ pub async fn enqueue_handler(
         })
         .await;
 
-    Ok(Json(EnqueueResponse { id: entry.id, send_after: entry.send_after }).into_response())
+    Ok(Json(EnqueueResponse { id: entry.id, send_after: entry.send_after, replaced_scheduled: !replaced.is_empty() }).into_response())
 }
 
 /// `GET /api/outbox` — List entries still scheduled or permanently failed.
@@ -150,7 +178,13 @@ pub async fn list_handler(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
 ) -> Result<Response, AppError> {
     let entries = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
-        db::outbox::list_visible(conn)
+        let mut entries = db::outbox::list_visible(conn)?;
+        for e in &mut entries {
+            if let Some(d) = &e.draft_id {
+                e.draft_uid = db::drafts::get_staging(conn, d)?.and_then(|s| s.imap_uid);
+            }
+        }
+        Ok(entries)
     })
     .await
     .map_err(AppError::InternalError)?;

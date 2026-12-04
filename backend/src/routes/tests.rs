@@ -2924,6 +2924,72 @@
     }
 
     #[tokio::test]
+    async fn sending_a_scheduled_draft_replaces_the_scheduled_copy() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let config = test_config_with_smtp(
+            static_dir.path().to_str().unwrap(),
+            data_dir.path().to_str().unwrap(),
+        );
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(data_dir.path().to_str().unwrap(), &user_hash);
+
+        let app = create_router(AppServices { config, store, search_engine: test_search_engine(data_dir.path().to_str().unwrap()), db_pool_manager: test_db_pool_manager(data_dir.path().to_str().unwrap()), ..test_services("/tmp") });
+
+        let draft = "6f1c2b9e-4a7d-4e3b-9c1a-2d5e8f0a1b3c";
+        let send_at = (chrono::Utc::now() + chrono::Duration::days(2)).to_rfc3339();
+        let call = |method: &str, uri: &str, body: String| {
+            let mut req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("x-requested-with", "XMLHttpRequest")
+                .header("content-type", "application/json");
+            for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+                req = req.header(name, value);
+            }
+            req.body(Body::from(body)).unwrap()
+        };
+        let json_of = |r: axum::response::Response| async move {
+            let body = r.into_body().collect().await.unwrap().to_bytes();
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()
+        };
+
+        // "Send later" for the draft.
+        let scheduled = app
+            .clone()
+            .oneshot(call("POST", "/api/outbox", format!(
+                r#"{{"to":["bob@example.com"],"subject":"Hello","text_body":"Hi","draft_id":"{draft}","send_at":"{send_at}"}}"#
+            )))
+            .await
+            .unwrap();
+        assert_eq!(scheduled.status(), StatusCode::OK);
+        let scheduled = json_of(scheduled).await;
+        assert_eq!(scheduled["replaced_scheduled"], false);
+
+        // The same draft opened from Drafts and sent: the scheduled copy goes.
+        let sent = app
+            .clone()
+            .oneshot(call("POST", "/api/outbox", format!(
+                r#"{{"to":["bob@example.com"],"subject":"Hello","text_body":"Hi again","draft_id":"{draft}"}}"#
+            )))
+            .await
+            .unwrap();
+        assert_eq!(sent.status(), StatusCode::OK);
+        let sent = json_of(sent).await;
+        assert_eq!(sent["replaced_scheduled"], true);
+
+        let list = json_of(app.clone().oneshot(call("GET", "/api/outbox", String::new())).await.unwrap()).await;
+        let entries = list["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1, "only one copy is queued: {list}");
+        assert_eq!(entries[0]["id"], sent["id"]);
+        assert_eq!(entries[0]["scheduled"], false);
+        assert_eq!(entries[0]["text_body"], "Hi again");
+    }
+
+    #[tokio::test]
     async fn outbox_delete_returns_404_for_unknown_id() {
         let static_dir = setup_static_dir();
         let data_dir = TempDir::new().unwrap();

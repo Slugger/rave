@@ -12,6 +12,7 @@ import type { MessageTag } from "@/types/tag";
 import type { MessageHeader } from "@/types/message";
 import { avatarColor, avatarInitial } from "@/lib/avatar";
 import { formatSnoozeTime } from "@/lib/snooze";
+import { formatSendTime } from "@/lib/sendLater";
 
 function TagDots({ tags }: { tags: MessageTag[] | undefined }) {
   if (!tags?.length) return null;
@@ -43,6 +44,8 @@ interface MessageListItemProps {
   mobile?: boolean;
   /** In the Snoozed folder: when the conversation comes back (shown instead of the date). */
   snoozedUntil?: Date;
+  /** A draft scheduled with "Send later": when it goes (shown instead of the date). */
+  scheduledFor?: Date;
 }
 
 function formatDate(dateStr: string): string {
@@ -111,12 +114,15 @@ export const MessageListItem = memo(function MessageListItem({
   effectiveAnimationMode,
   mobile = false,
   snoozedUntil,
+  scheduledFor,
 }: MessageListItemProps) {
   const isUnread = message.unread_count > 0;
   const isFlagged = message.flags.includes("\\Flagged");
   const isThread = message.thread_count > 1;
   const sender = message.from_name || message.from_address;
-  const formattedDate = snoozedUntil ? `until ${formatSnoozeTime(snoozedUntil)}` : formatDate(message.date);
+  const formattedDate = scheduledFor
+    ? `Scheduled for ${formatSendTime(scheduledFor)}`
+    : snoozedUntil ? `until ${formatSnoozeTime(snoozedUntil)}` : formatDate(message.date);
   const updateFlags = useUpdateFlags();
   const prefetch = usePrefetchMessage();
   // Hovering for a moment (or touching the row) loads the message ahead of the click.
