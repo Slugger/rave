@@ -312,6 +312,19 @@ impl FetchService {
             .or_else(|| self.session_logins.lock().unwrap().get(user_hash).cloned())
     }
 
+    /// See `user_has_accounts`.
+    pub async fn needs_login(&self, db: &db::pool::DbPoolManager, user_hash: &str) -> bool {
+        self.lmtp.is_none()
+            && db::pool::with_user_db(db, user_hash, |c| Ok(db::fetch_accounts::has_enabled(c)))
+                .await
+                .unwrap_or(false)
+    }
+
+    /// The user's last session here ended: drop the login kept from it.
+    pub fn forget_session(&self, user_hash: &str) {
+        self.session_logins.lock().unwrap().remove(user_hash);
+    }
+
     /// Forget a session login the server rejected.
     pub fn session_rejected(&self, user_hash: &str, password: &str) {
         let mut logins = self.session_logins.lock().unwrap();
@@ -361,13 +374,15 @@ impl FetchService {
     }
 }
 
-/// Whether the user has an account to fetch from (keeps their background
-/// login while they do).
+/// Whether fetching needs the user's background login beyond the session
+/// timeout: only when mail is appended with it (no LMTP) and the user has an
+/// account to fetch from. Removing the last account (or signing out of the
+/// last session) lets it go as usual.
 pub async fn user_has_accounts(db: &db::pool::DbPoolManager, user_hash: &str) -> bool {
-    global().is_some()
-        && db::pool::with_user_db(db, user_hash, |c| Ok(db::fetch_accounts::has_enabled(c)))
-            .await
-            .unwrap_or(false)
+    match global() {
+        Some(svc) => svc.needs_login(db, user_hash).await,
+        None => false,
+    }
 }
 
 #[cfg(test)]
@@ -389,6 +404,34 @@ mod tests {
         // Another key cannot open it.
         let other = FetchService::new(&[7u8; 32], Arc::clone(&svc.db), Arc::new(fake::FakeRemote::new()), Arc::new(crate::imap::client::mock::MockImapClient::new()), None, false);
         assert!(other.open(&sealed).is_none());
+    }
+
+    #[tokio::test]
+    async fn logins_are_kept_only_as_long_as_needed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_str().unwrap().to_string();
+        crate::auth::user_data::provision_user_data(&dir, "ab12").unwrap();
+        let db = Arc::new(db::pool::DbPoolManager::new(dir, 2, std::time::Duration::from_secs(60), 10));
+        let creds = ImapCredentials { host: "h".into(), port: 993, tls: true, email: "a@h".into(), password: "pw".into() };
+        let svc = fake::service(Arc::clone(&db), fake::FakeRemote::new(), None);
+        svc.note_session("ab12", creds);
+        assert!(svc.local_login("ab12").is_some());
+        svc.forget_session("ab12");
+        assert!(svc.local_login("ab12").is_none(), "gone with the last session");
+
+        assert!(!svc.needs_login(&db, "ab12").await, "no accounts");
+        db::pool::with_user_db(&db, "ab12", |c| {
+            c.execute(
+                "INSERT INTO fetch_accounts (name, host, username, password_enc, created_at, updated_at) VALUES ('g', 'h', 'u', x'00', 1, 1)",
+                [],
+            )
+            .map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap();
+        assert!(svc.needs_login(&db, "ab12").await, "APPEND needs it");
+        let with_lmtp = fake::service(Arc::clone(&db), fake::FakeRemote::new(), Some(LmtpTarget { host: "m".into(), port: 24, recipient: "{login}".into() }));
+        assert!(!with_lmtp.needs_login(&db, "ab12").await, "LMTP does not");
     }
 
     #[test]

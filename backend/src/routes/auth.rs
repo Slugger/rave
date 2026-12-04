@@ -831,10 +831,13 @@ pub async fn remove_account(
     // out on one device must not stop notifications on the others.
     if let Some(user_hash) = removed_user {
         drop_push(&store, &user_hash, push_endpoint(&headers).as_deref()).await;
-        if let Some(watch) = crate::realtime::background::global()
-            && !store.has_user_sessions(&user_hash)
-        {
-            watch.forget(&user_hash).await;
+        if !store.has_user_sessions(&user_hash) {
+            if let Some(watch) = crate::realtime::background::global() {
+                watch.forget(&user_hash).await;
+            }
+            if let Some(fetch) = crate::fetch::global() {
+                fetch.forget_session(&user_hash);
+            }
         }
     }
 
@@ -900,10 +903,13 @@ pub async fn logout(
             drop_push(&store, &account.user_hash, endpoint.as_deref()).await;
         }
         // Forget the background login only for mailboxes no other device is signed in to.
-        if let Some(watch) = crate::realtime::background::global() {
-            for account in &accounts {
-                if !store.has_user_sessions(&account.user_hash) {
+        for account in &accounts {
+            if !store.has_user_sessions(&account.user_hash) {
+                if let Some(watch) = crate::realtime::background::global() {
                     watch.forget(&account.user_hash).await;
+                }
+                if let Some(fetch) = crate::fetch::global() {
+                    fetch.forget_session(&account.user_hash);
                 }
             }
         }
