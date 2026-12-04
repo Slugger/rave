@@ -89,7 +89,7 @@ export function SettingsPanel() {
           ))}
         </div>
       </div>
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="flex-1 overflow-y-auto p-6 pb-24">
         <AnimatePresence mode="wait" initial={false}>
           <AnimatedDiv
             key={activeTab}
