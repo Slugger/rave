@@ -1,0 +1,182 @@
+//! Settings → Account → Status: read-only state of the user's sync, push and
+//! storage on the server, and the Rave version.
+//!
+//! - `GET /api/status`
+//! - `POST /api/search/rebuild`: rebuild the search index from the cache.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use serde::Serialize;
+
+use crate::auth::session::SessionState;
+use crate::config::AppConfig;
+use crate::db;
+use crate::error::AppError;
+use crate::realtime::idle::IdleState;
+use crate::realtime::worker::SyncWorkerManager;
+use crate::search::engine::SearchEngine;
+
+#[derive(Debug, Serialize)]
+pub struct StatusResponse {
+    pub version: &'static str,
+    pub sync: SyncStatus,
+    pub background: BackgroundStatus,
+    pub push: PushStatus,
+    pub storage: StorageStatus,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SyncStatus {
+    /// The live IMAP connection (IDLE on INBOX): "connected", "connecting",
+    /// "error" or "off" (no Rave window open and no background watch).
+    pub idle: &'static str,
+    /// Connected since / failed at (Unix seconds).
+    pub idle_since: Option<i64>,
+    pub idle_error: Option<String>,
+    /// Whether the sync worker is running.
+    pub worker_running: bool,
+    /// Last sync that finished without error, since the server started.
+    pub last_sync: Option<i64>,
+    pub last_error: Option<String>,
+    pub last_error_at: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BackgroundStatus {
+    /// BACKGROUND_WATCH is on for this server.
+    pub enabled: bool,
+    /// The login is kept for watching without an open window.
+    pub remembered: bool,
+    /// It is being watched now (push, vacation responder or snoozed mail).
+    pub watching: bool,
+    /// Last time a Rave window was connected (Unix seconds).
+    pub last_client: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PushStatus {
+    /// Web Push is set up on the server.
+    pub available: bool,
+    pub devices: usize,
+    /// Last push delivered to one of the devices, since the server started.
+    pub last_sent: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StorageStatus {
+    /// The user's SQLite database (with its WAL), in bytes.
+    pub database_bytes: u64,
+    pub search_index_bytes: u64,
+    pub messages_cached: u64,
+    pub bodies_cached: u64,
+    /// Documents in the search index.
+    pub indexed: u64,
+    /// Messages indexed so far while a rebuild runs.
+    pub rebuild_progress: Option<u64>,
+}
+
+/// Total size of the files under `path` (0 when it does not exist).
+fn dir_size(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return 0 };
+    if meta.is_file() {
+        return meta.len();
+    }
+    if !meta.is_dir() {
+        return 0;
+    }
+    std::fs::read_dir(path)
+        .map(|entries| entries.flatten().map(|e| dir_size(&e.path())).sum())
+        .unwrap_or(0)
+}
+
+/// `GET /api/status`
+pub async fn get_status(
+    Extension(session): Extension<SessionState>,
+    Extension(config): Extension<Arc<AppConfig>>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    Extension(sync_worker_manager): Extension<Arc<SyncWorkerManager>>,
+    Extension(search_engine): Extension<Arc<SearchEngine>>,
+) -> Result<Response, AppError> {
+    let user = session.user_hash.clone();
+
+    let (idle, idle_since, idle_error) = match crate::realtime::idle::idle_state(&user) {
+        Some(IdleState::Connected { since }) => ("connected", Some(since), None),
+        Some(IdleState::Connecting) => ("connecting", None, None),
+        Some(IdleState::Failed { at, error }) => ("error", Some(at), Some(error)),
+        None => ("off", None, None),
+    };
+    let sync = crate::realtime::worker::sync_state(&user);
+    let watch = crate::realtime::background::global().and_then(|w| w.status(&user));
+    let push = crate::web_push::global();
+
+    let (devices, (messages_cached, bodies_cached)) = db::pool::with_user_db(&db_pool_manager, &user, |c| {
+        Ok((db::push::count_subscriptions(c)?, db::messages::cache_counts(c)?))
+    })
+    .await
+    .map_err(AppError::InternalError)?;
+
+    let user_dir = Path::new(&config.data_dir).join(&user);
+    let (database_bytes, search_index_bytes) = {
+        let dir = user_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let db: u64 = ["db.sqlite", "db.sqlite-wal", "db.sqlite-shm"]
+                .iter()
+                .map(|f| dir_size(&dir.join(f)))
+                .sum();
+            (db, dir_size(&dir.join("tantivy")))
+        })
+        .await
+        .unwrap_or((0, 0))
+    };
+    let indexed = search_engine.open_user_index(&user).map(|ix| ix.num_docs()).unwrap_or(0);
+
+    let status = StatusResponse {
+        version: env!("CARGO_PKG_VERSION"),
+        sync: SyncStatus {
+            idle,
+            idle_since,
+            idle_error,
+            worker_running: sync_worker_manager.is_running(&user),
+            last_sync: sync.last_ok,
+            last_error_at: sync.last_error.as_ref().map(|(at, _)| *at),
+            last_error: sync.last_error.map(|(_, e)| e),
+        },
+        background: BackgroundStatus {
+            enabled: config.background_watch && crate::realtime::background::global().is_some(),
+            remembered: watch.is_some(),
+            watching: watch.is_some_and(|w| w.watching),
+            last_client: watch.map(|w| w.last_seen as i64),
+        },
+        push: PushStatus {
+            available: push.is_some(),
+            devices,
+            last_sent: push.and_then(|p| p.last_sent(&user)),
+        },
+        storage: StorageStatus {
+            database_bytes,
+            search_index_bytes,
+            messages_cached,
+            bodies_cached,
+            indexed,
+            rebuild_progress: crate::search::rebuild::progress(&user),
+        },
+    };
+    Ok(Json(status).into_response())
+}
+
+/// `POST /api/search/rebuild`: clear the user's search index and index the
+/// cached messages again, in the background. 409 while one is running.
+pub async fn rebuild_search_index(
+    Extension(session): Extension<SessionState>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    Extension(search_engine): Extension<Arc<SearchEngine>>,
+) -> Response {
+    if crate::search::rebuild::start(search_engine, db_pool_manager, session.user_hash.clone()) {
+        (axum::http::StatusCode::ACCEPTED, Json(serde_json::json!({ "status": "started" }))).into_response()
+    } else {
+        (axum::http::StatusCode::CONFLICT, Json(serde_json::json!({ "status": "running" }))).into_response()
+    }
+}

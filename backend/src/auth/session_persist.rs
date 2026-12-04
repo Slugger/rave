@@ -53,11 +53,35 @@ impl SessionPersist {
     }
 
     fn path(&self, token: &str) -> PathBuf {
+        self.dir.join(Self::file_name(token))
+    }
+
+    /// Name of the file a session is kept in: a hash of its token, which
+    /// cannot be turned back into the token.
+    pub fn file_name(token: &str) -> String {
         let mut h = Sha256::new();
         h.update(b"rav-session-file\n");
         h.update(token.as_bytes());
-        let name: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        self.dir.join(name)
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// The file `name` (from [`Self::file_name`]), if the name is one.
+    fn named(&self, name: &str) -> Option<PathBuf> {
+        (name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())).then(|| self.dir.join(name))
+    }
+
+    /// When the session in file `name` was last active, if it still exists
+    /// and was not idle longer than `timeout` (it could be restored).
+    pub fn last_active(&self, name: &str, timeout: Duration) -> Option<std::time::SystemTime> {
+        let modified = std::fs::metadata(self.named(name)?).ok()?.modified().ok()?;
+        (modified.elapsed().unwrap_or_default() <= timeout).then_some(modified)
+    }
+
+    /// Delete the session in file `name`: its browser can no longer restore it.
+    pub fn delete_named(&self, name: &str) {
+        if let Some(path) = self.named(name) {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     fn cipher(token: &str) -> Aes256Gcm {
@@ -181,6 +205,21 @@ mod tests {
 
         p.delete("token-1");
         assert!(p.load("token-1", Duration::from_secs(60)).is_none());
+    }
+
+    #[test]
+    fn a_file_can_be_checked_and_deleted_by_name_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = SessionPersist::new(dir.path()).unwrap();
+        p.save("tok", &sample());
+        let name = SessionPersist::file_name("tok");
+        assert!(!name.contains("tok"));
+        assert!(p.last_active(&name, Duration::from_secs(60)).is_some());
+        assert!(p.last_active("../etc/passwd", Duration::from_secs(60)).is_none());
+        p.delete_named("not-a-hash");
+        p.delete_named(&name);
+        assert!(p.load("tok", Duration::from_secs(60)).is_none());
+        assert!(p.last_active(&name, Duration::from_secs(60)).is_none());
     }
 
     #[test]

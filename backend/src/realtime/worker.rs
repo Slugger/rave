@@ -137,6 +137,44 @@ struct WorkerDeps {
     db_pool_manager: Arc<db::pool::DbPoolManager>,
 }
 
+/// Outcome of a user's sync cycles, for Settings → Account → Status.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SyncState {
+    /// Last cycle that finished without error (Unix seconds).
+    pub last_ok: Option<i64>,
+    /// The last cycle's error, when it failed: (Unix seconds, message).
+    pub last_error: Option<(i64, String)>,
+}
+
+static SYNC_STATE: std::sync::LazyLock<DashMap<String, SyncState>> = std::sync::LazyLock::new(DashMap::new);
+
+/// How the user's syncs went since the server started.
+pub fn sync_state(user_hash: &str) -> SyncState {
+    SYNC_STATE.get(user_hash).map(|s| s.clone()).unwrap_or_default()
+}
+
+fn record_sync(user_hash: &str, result: Result<(), String>) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let mut state = SYNC_STATE.entry(user_hash.to_string()).or_default();
+    match result {
+        Ok(()) => {
+            state.last_ok = Some(now);
+            state.last_error = None;
+        }
+        Err(e) => state.last_error = Some((now, e)),
+    }
+}
+
+impl SyncWorkerManager {
+    /// Whether a sync worker is running for the user.
+    pub fn is_running(&self, user_hash: &str) -> bool {
+        self.tasks.get(user_hash).is_some_and(|t| !t.is_finished())
+    }
+}
+
 /// Each running worker's bell, so long work inside a sync cycle (the deep
 /// indexer) can notice that new mail is waiting and hand over early.
 static BELLS: std::sync::LazyLock<DashMap<String, Arc<Notify>>> = std::sync::LazyLock::new(DashMap::new);
@@ -192,12 +230,14 @@ async fn worker_loop(user_hash: String, shared_creds: Arc<RwLock<ImapCredentials
                 db_pool_manager: &db_pool_manager,
             }),
         ).await {
-            Ok(Ok(())) => {}
+            Ok(Ok(())) => record_sync(&user_hash, Ok(())),
             Ok(Err(e)) => {
                 tracing::warn!(user_hash = %user_hash, error = %e, "Sync worker cycle failed, will retry on next wake-up");
+                record_sync(&user_hash, Err(e.to_string()));
             }
             Err(_) => {
                 tracing::warn!(user_hash = %user_hash, "Sync worker cycle timed out, will retry on next wake-up");
+                record_sync(&user_hash, Err("The sync took too long and was stopped".to_string()));
             }
         }
 

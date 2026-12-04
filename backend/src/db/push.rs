@@ -22,6 +22,16 @@ pub fn list_subscriptions(conn: &Connection) -> Result<Vec<PushSubscriptionRow>,
     .map_err(|e| format!("Failed to read push subscriptions: {e}"))
 }
 
+/// Endpoints with the time each was subscribed (Unix seconds).
+pub fn list_devices(conn: &Connection) -> Result<Vec<(String, i64)>, String> {
+    let mut stmt = conn
+        .prepare("SELECT endpoint, created_at FROM push_subscriptions ORDER BY created_at, rowid")
+        .map_err(|e| format!("Failed to read push subscriptions: {e}"))?;
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .and_then(|rows| rows.collect())
+        .map_err(|e| format!("Failed to read push subscriptions: {e}"))
+}
+
 pub fn count_subscriptions(conn: &Connection) -> Result<usize, String> {
     conn.query_row("SELECT COUNT(*) FROM push_subscriptions", [], |r| r.get::<_, i64>(0))
         .map(|n| n as usize)

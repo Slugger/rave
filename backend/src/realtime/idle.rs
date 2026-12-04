@@ -136,6 +136,43 @@ impl Default for IdleManager {
 }
 
 /// `run_idle_session` error for a rejected login.
+/// What a user's IDLE connection is doing, for Settings → Account → Status.
+#[derive(Debug, Clone, PartialEq)]
+pub enum IdleState {
+    Connecting,
+    /// Connected and idling since (Unix seconds).
+    Connected { since: i64 },
+    /// The last attempt failed; retried after a back-off.
+    Failed { at: i64, error: String },
+}
+
+static IDLE_STATE: std::sync::LazyLock<DashMap<(String, String), IdleState>> = std::sync::LazyLock::new(DashMap::new);
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn set_state(user_hash: &str, folder: &str, state: IdleState) {
+    IDLE_STATE.insert((user_hash.to_string(), folder.to_string()), state);
+}
+
+/// The state of the user's IDLE connection (INBOX), or None when none runs.
+pub fn idle_state(user_hash: &str) -> Option<IdleState> {
+    IDLE_STATE.get(&(user_hash.to_string(), "INBOX".to_string())).map(|s| s.clone())
+}
+
+/// Clears the state when the IDLE task ends or is aborted.
+struct StateGuard(String, String);
+
+impl Drop for StateGuard {
+    fn drop(&mut self) {
+        IDLE_STATE.remove(&(std::mem::take(&mut self.0), std::mem::take(&mut self.1)));
+    }
+}
+
 const AUTH_FAILED: &str = "IDLE login rejected";
 /// Wait after a rejected login before trying the same password again.
 const AUTH_RETRY: std::time::Duration = std::time::Duration::from_secs(15 * 60);
@@ -155,6 +192,8 @@ async fn idle_loop(
 ) {
     let mut backoff = std::time::Duration::from_secs(1);
     let max_backoff = std::time::Duration::from_secs(60);
+    set_state(user_hash, folder, IdleState::Connecting);
+    let _clear_state = StateGuard(user_hash.to_string(), folder.to_string());
 
     loop {
         match run_idle_session(
@@ -167,6 +206,7 @@ async fn idle_loop(
                 break;
             }
             Err(e) if e == AUTH_FAILED => {
+                set_state(user_hash, folder, IdleState::Failed { at: unix_now(), error: "The mail server rejected the login".to_string() });
                 // The password no longer works (changed elsewhere). Retrying
                 // every minute would get the server's address banned by auth
                 // penalties or fail2ban: drop a background login that uses it,
@@ -178,6 +218,7 @@ async fn idle_loop(
                 tokio::time::sleep(AUTH_RETRY).await;
             }
             Err(e) => {
+                set_state(user_hash, folder, IdleState::Failed { at: unix_now(), error: e.clone() });
                 tracing::warn!(
                     user_hash = %user_hash,
                     folder = %folder,
@@ -236,6 +277,7 @@ async fn run_idle_session(
     };
 
     tracing::info!(user_hash = %user_hash, folder = %folder, notify, "IDLE session started");
+    set_state(user_hash, folder, IdleState::Connected { since: unix_now() });
 
     // Re-enter IDLE every 25 minutes (RFC recommends max 29 min).
     let idle_timeout = std::time::Duration::from_secs(25 * 60);

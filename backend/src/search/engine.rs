@@ -252,6 +252,26 @@ impl UserIndex {
         Ok(())
     }
 
+    /// Remove every document (before the index is rebuilt).
+    pub fn clear(&self) -> Result<(), String> {
+        let _writing = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut writer: IndexWriter = self
+            .index
+            .writer(15_000_000)
+            .map_err(|e| format!("Failed to create index writer: {e}"))?;
+        writer
+            .delete_all_documents()
+            .map_err(|e| format!("Failed to clear the index: {e}"))?;
+        writer.commit().map_err(|e| format!("Failed to commit: {e}"))?;
+        self.reader.reload().map_err(|e| format!("Failed to reload reader: {e}"))?;
+        Ok(())
+    }
+
+    /// Number of documents in the index.
+    pub fn num_docs(&self) -> u64 {
+        self.reader.searcher().num_docs()
+    }
+
     /// Delete a message from the index by uid and folder.
     pub fn delete_message(&self, uid: u32, folder: &str) -> Result<(), String> {
         self.delete_messages(folder, &[uid])

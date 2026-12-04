@@ -249,6 +249,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (58, include_str!("../../migrations/V058__swipe_actions.sql")),
     (59, include_str!("../../migrations/V059__reader_swipe.sql")),
     (60, include_str!("../../migrations/V060__reader_swipe_defaults.sql")),
+    (61, include_str!("../../migrations/V061__sessions.sql")),
 ];
 
 #[cfg(test)]

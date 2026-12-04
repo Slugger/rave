@@ -1113,6 +1113,60 @@ pub fn search_messages_sqlite(
     Ok(results)
 }
 
+/// A cached message as the search index needs it (see `crate::search::rebuild`).
+pub struct IndexRow {
+    pub rowid: i64,
+    pub uid: u32,
+    pub folder: String,
+    pub subject: String,
+    pub from_address: String,
+    pub from_name: String,
+    pub to_addresses: String,
+    pub body_text: Option<String>,
+    pub body_html: Option<String>,
+    pub date_epoch: i64,
+    pub has_attachments: bool,
+}
+
+/// The next `limit` cached messages after `after_rowid`, skipping folders
+/// that are not searched (junk, trash).
+pub fn index_rows_after(conn: &Connection, after_rowid: i64, limit: u32) -> Result<Vec<IndexRow>, String> {
+    let sql = format!(
+        "SELECT rowid, uid, folder, subject, from_address, from_name, to_addresses, body_text, body_html,
+                date_epoch, has_attachments
+         FROM messages WHERE rowid > ?1 AND {} ORDER BY rowid LIMIT ?2",
+        crate::folder_kind::sql_not_excluded(conn, "folder")
+    );
+    let mut stmt = conn.prepare(&sql).map_err(|e| format!("Failed to prepare index_rows_after: {e}"))?;
+    stmt.query_map(params![after_rowid, limit], |r| {
+        Ok(IndexRow {
+            rowid: r.get(0)?,
+            uid: r.get(1)?,
+            folder: r.get(2)?,
+            subject: r.get(3)?,
+            from_address: r.get(4)?,
+            from_name: r.get(5)?,
+            to_addresses: r.get(6)?,
+            body_text: r.get(7)?,
+            body_html: r.get(8)?,
+            date_epoch: r.get(9)?,
+            has_attachments: r.get::<_, i64>(10)? != 0,
+        })
+    })
+    .and_then(|rows| rows.collect())
+    .map_err(|e| format!("Failed to read messages for indexing: {e}"))
+}
+
+/// Messages in the cache, and how many of them have their body cached.
+pub fn cache_counts(conn: &Connection) -> Result<(u64, u64), String> {
+    conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(body_cached), 0) FROM messages",
+        [],
+        |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
+    )
+    .map_err(|e| format!("Failed to count messages: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
