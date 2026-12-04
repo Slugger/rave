@@ -85,6 +85,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             loop {
                 interval.tick().await;
                 store.purge_expired();
+                // Logins kept for fetching go with the last session, also a timed-out one.
+                if let Some(fetch) = fetch::global() {
+                    fetch.retain_sessions(|user| store.has_user_sessions(user));
+                }
                 tracing::debug!("Purged expired sessions");
             }
         });
@@ -179,6 +183,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         && let Err(e) = smtp::identity::init(&config.data_dir)
     {
         tracing::warn!(error = %e, "Identity SMTP passwords cannot be stored");
+    }
+
+    if config.identity_smtp_enabled {
+        let (migrated, unreadable, failed) = smtp::identity::migrate_secrets(&db_pool_manager, &config.data_dir).await;
+        tracing::info!(migrated, unreadable, failed, "Identity SMTP: stored passwords checked");
     }
 
     // Other accounts: fetch mail from the users' other IMAP accounts.

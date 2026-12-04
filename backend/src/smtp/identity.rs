@@ -352,6 +352,39 @@ async fn upgrade(db: &crate::db::pool::DbPoolManager, user_hash: &str, s: &Setti
     .await;
 }
 
+/// Store every custom SMTP password still in the old form again in the new
+/// one (compare-and-set per row), then, with none failed, stop reading the
+/// old form. Returns (re-sealed, unreadable, failed).
+pub async fn migrate_secrets(db: &crate::db::pool::DbPoolManager, data_dir: &str) -> (u32, u32, u32) {
+    let (mut migrated, mut unreadable, mut failed) = (0, 0, 0);
+    for user in crate::db::pool::users_with_db(data_dir) {
+        let Ok(all) = crate::db::pool::with_user_db(db, &user, all).await else {
+            failed += 1;
+            continue;
+        };
+        for s in all.into_values().filter(|s| s.password_enc.is_some()) {
+            match custom_password(&s, &user) {
+                Ok((_, true)) => {
+                    upgrade(db, &user, &s).await;
+                    let now = crate::db::pool::with_user_db(db, &user, move |c| get(c, s.identity_id)).await;
+                    match now.ok().flatten().and_then(|n| n.password_enc) {
+                        Some(enc) if open(&user, s.identity_id, &enc).is_some_and(|(_, legacy)| !legacy) => migrated += 1,
+                        _ => failed += 1,
+                    }
+                }
+                Ok((_, false)) => {}
+                Err(_) => unreadable += 1,
+            }
+        }
+    }
+    if failed == 0
+        && let Some(b) = secrets()
+    {
+        b.retire_legacy();
+    }
+    (migrated, unreadable, failed)
+}
+
 /// The transport for a send as `identity_id` / `from`: `None` for the default server.
 pub async fn credentials(
     db: &crate::db::pool::DbPoolManager,
@@ -546,6 +579,29 @@ mod tests {
         let now = crate::db::pool::with_user_db(&db, "ab12", |c| get(c, 1)).await.unwrap().unwrap();
         assert_ne!(now.password_enc.as_deref(), Some(&old[..]));
         assert_eq!(open("ab12", 1, now.password_enc.as_deref().unwrap()), Some((b"mg-old".to_vec(), false)));
+
+        // The startup migration re-seals what is left in the old form, then
+        // retires the old form (in this one test: the test key is shared).
+        let mut old2 = vec![4u8; 12];
+        old2.extend(file.encrypt(aes_gcm::Nonce::from_slice(&[4u8; 12]), &b"mg-two"[..]).unwrap());
+        let stored = old2.clone();
+        crate::db::pool::with_user_db(&db, "ab12", move |c| {
+            c.execute("INSERT INTO identities (display_name, email) VALUES ('', 'hek@mysensors.org')", []).unwrap();
+            c.execute(
+                "INSERT INTO identity_smtp (identity_id, mode, host, port, security, username, password_enc, updated_at)
+                 VALUES (2, 'custom', 'smtp.eu.mailgun.org', 587, 'starttls', 'pm', ?1, 1)",
+                [stored],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let data_dir = tmp.path().to_str().unwrap().to_string();
+        assert_eq!(migrate_secrets(&db, &data_dir).await, (1, 0, 0));
+        let two = crate::db::pool::with_user_db(&db, "ab12", |c| get(c, 2)).await.unwrap().unwrap();
+        assert_eq!(open("ab12", 2, two.password_enc.as_deref().unwrap()), Some((b"mg-two".to_vec(), false)));
+        assert!(open("ab12", 2, &old2).is_none(), "the old form is no longer read");
     }
 
     #[test]
