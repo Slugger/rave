@@ -213,7 +213,6 @@ function ActionRow({
   onChange,
   onRemove,
   canRemove,
-  sieveMode,
 }: {
   action: FilterAction;
   folders: string[];
@@ -221,8 +220,6 @@ function ActionRow({
   onChange: (a: FilterAction) => void;
   onRemove: () => void;
   canRemove: boolean;
-  /** Server-side Sieve has no Rav tags. */
-  sieveMode: boolean;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -237,7 +234,8 @@ function ActionRow({
         <option value="mark_read">Mark as read</option>
         <option value="mark_starred">Mark as starred</option>
         <option value="delete">Delete</option>
-        {!sieveMode && <option value="tag">Tag with</option>}
+        {/* In Sieve mode a tag is written as `addflag "<keyword>"`. */}
+        <option value="tag">Tag with</option>
         <option value="forward">Forward to</option>
       </select>
 
@@ -494,7 +492,7 @@ function FilterRuleDialog({
             </div>
             <div className="space-y-2">
               {actions.map((a, i) => (
-                <ActionRow key={i} action={a} folders={folders} tags={tags} sieveMode={sieveMode}
+                <ActionRow key={i} action={a} folders={folders} tags={tags}
                   onChange={(u) => updateAction(i, u)} onRemove={() => removeAction(i)} canRemove={actions.length > 1} />
               ))}
             </div>
@@ -537,13 +535,13 @@ function FilterRuleDialog({
 // Rule description
 // ---------------------------------------------------------------------------
 
-function ruleDescription(rule: FilterRule): string {
+function ruleDescription(rule: FilterRule, tagNames: Map<string, string>): string {
   if (rule.raw !== undefined) {
     const first = rule.raw.split("\n").find((l) => l.trim() && !l.trim().startsWith("#")) ?? "";
     return `Sieve: ${first.trim()}`;
   }
   if (rule.conditions.length === 0) {
-    return `Every message -> ${actionsDescription(rule)}`;
+    return `Every message -> ${actionsDescription(rule, tagNames)}`;
   }
   const sep = rule.match_mode === "any" ? " OR " : " AND ";
   const conds = rule.conditions.map((c) => {
@@ -557,13 +555,16 @@ function ruleDescription(rule: FilterRule): string {
     return `${FIELD_LABELS[c.field] ?? c.field} ${OP_LABELS[c.op] ?? c.op} "${c.value}"`;
   }).join(sep);
 
-  return `${conds} -> ${actionsDescription(rule)}`;
+  return `${conds} -> ${actionsDescription(rule, tagNames)}`;
 }
 
-function actionsDescription(rule: FilterRule): string {
+function actionsDescription(rule: FilterRule, tagNames: Map<string, string>): string {
   return rule.actions.map((a) => {
     const label = ACTION_LABELS[a.action_type] ?? a.action_type;
-    const value = a.action_type === "move" && a.action_value ? decodeImapUtf7(a.action_value) : a.action_value;
+    const value =
+      a.action_type === "move" && a.action_value ? decodeImapUtf7(a.action_value)
+      : a.action_type === "tag" && a.action_value ? (tagNames.get(a.action_value) ?? a.action_value)
+      : a.action_value;
     return value ? `${label} ${value}` : label;
   }).join(", ");
 }
@@ -585,6 +586,7 @@ export function FiltersSettings() {
 
   const folders = (foldersData?.folders ?? []).map((f) => f.name);
   const tags = (tagsData?.tags ?? []).map((t) => ({ id: t.id, name: t.name }));
+  const tagNames = new Map(tags.map((t) => [t.id, t.name]));
 
   const handleDelete = (rule: FilterRule) => {
     deleteFilter.mutate(rule.id, {
@@ -724,7 +726,7 @@ export function FiltersSettings() {
                     <span className="shrink-0 rounded px-1 py-0.5 text-xs bg-muted text-muted-foreground">stops</span>
                   )}
                 </div>
-                <div className="text-xs text-muted-foreground truncate">{ruleDescription(rule)}</div>
+                <div className="text-xs text-muted-foreground truncate">{ruleDescription(rule, tagNames)}</div>
               </div>
 
               <button

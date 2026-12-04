@@ -158,6 +158,30 @@ pub fn resolve_tag(conn: &Connection, name: &str) -> Result<TagRef, String> {
     })
 }
 
+/// The keyword a filter's "tag" action stands for: the tag with id `value`,
+/// or `value` itself when it already is a tag's keyword (server-side Sieve
+/// rules carry keywords). Errors when it is neither.
+pub fn keyword_for_tag_value(conn: &Connection, value: &str) -> Result<String, String> {
+    let tags = all_tags(conn)?;
+    if let Some(t) = tags.iter().find(|t| t.id == value) {
+        return Ok(t.keyword.clone());
+    }
+    if let Some(t) = tags.iter().find(|t| t.keyword.eq_ignore_ascii_case(value)) {
+        return Ok(t.keyword.clone());
+    }
+    Err(format!("Tag '{value}' not found"))
+}
+
+/// Tag ids for keywords (lowercase key). Keywords no tag has yet get a tag
+/// first, so a rule tagging with a keyword set elsewhere still shows a tag.
+pub fn tag_ids_for_keywords<'a>(
+    conn: &Connection,
+    keywords: impl IntoIterator<Item = &'a str>,
+) -> Result<HashMap<String, String>, String> {
+    ensure_tags_for_keywords(conn, keywords)?;
+    Ok(all_tags(conn)?.into_iter().map(|t| (t.keyword.to_ascii_lowercase(), t.id)).collect())
+}
+
 /// Message counts per tag keyword (lowercase) over the whole cache, with the
 /// keyword as the server spells it. Reads each distinct flag list once.
 fn keyword_counts(conn: &Connection) -> Result<HashMap<String, (String, i64)>, String> {
@@ -595,6 +619,18 @@ mod tests {
     fn tag_ref(conn: &Connection, id: &str) -> TagRef {
         let t = get_tag(conn, id).unwrap().unwrap();
         TagRef { id: t.id, keyword: t.keyword }
+    }
+
+    #[test]
+    fn filter_tag_values_map_between_ids_and_keywords() {
+        let conn = open_test_db();
+        let kw = create_tag(&conn, "t1", "Kvitton", "#fff").unwrap();
+        assert_eq!(keyword_for_tag_value(&conn, "t1").unwrap(), kw);
+        assert_eq!(keyword_for_tag_value(&conn, &kw.to_uppercase()).unwrap(), kw);
+        assert!(keyword_for_tag_value(&conn, "nope").is_err());
+        let ids = tag_ids_for_keywords(&conn, ["kvitton", "$label2"]).unwrap();
+        assert_eq!(ids.get("kvitton").map(String::as_str), Some("t1"));
+        assert!(ids.contains_key("$label2"), "a tag is created for an unknown keyword");
     }
 
     #[test]

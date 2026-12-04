@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::auth::session::SessionState;
 use crate::config::AppConfig;
 use crate::db;
-use crate::db::filters::{CreateFilterRule, FilterRule, MessageContext, UpdateFilterRule};
+use crate::db::filters::{CreateFilterRule, FilterAction, FilterRule, MessageContext, UpdateFilterRule};
 use crate::error::AppError;
 use crate::sieve::script::{RuleData, RuleEdit};
 use crate::sieve::{ServerScript, server_mode};
@@ -77,6 +77,71 @@ fn rules_response(rules: Vec<FilterRule>, config: &AppConfig) -> Response {
     Json(serde_json::json!({ "rules": rules, "source": if server_mode(config) { "sieve" } else { "local" } })).into_response()
 }
 
+/// Server-side Sieve rules tag with keywords; the editor works with tag ids.
+/// Give each "tag" action the id of its keyword's tag.
+async fn sieve_rules_with_tag_ids(
+    db_pool_manager: &db::pool::DbPoolManager,
+    user_hash: &str,
+    mut rules: Vec<FilterRule>,
+) -> Result<Vec<FilterRule>, AppError> {
+    let keywords: Vec<String> = rules
+        .iter()
+        .flat_map(|r| r.actions.iter())
+        .filter(|a| a.action_type == "tag")
+        .filter_map(|a| a.action_value.clone())
+        .collect();
+    if keywords.is_empty() {
+        return Ok(rules);
+    }
+    let ids = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+        db::tags::tag_ids_for_keywords(conn, keywords.iter().map(String::as_str))
+    })
+    .await
+    .map_err(AppError::InternalError)?;
+    for a in rules.iter_mut().flat_map(|r| r.actions.iter_mut()).filter(|a| a.action_type == "tag") {
+        if let Some(id) = a.action_value.as_ref().and_then(|kw| ids.get(&kw.to_ascii_lowercase())) {
+            a.action_value = Some(id.clone());
+        }
+    }
+    Ok(rules)
+}
+
+/// The editor's tag ids in "tag" actions as the keywords a Sieve script sets.
+async fn actions_with_keywords(
+    db_pool_manager: &db::pool::DbPoolManager,
+    user_hash: &str,
+    actions: Vec<FilterAction>,
+) -> Result<Vec<FilterAction>, AppError> {
+    if !actions.iter().any(|a| a.action_type == "tag") {
+        return Ok(actions);
+    }
+    db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+        actions
+            .into_iter()
+            .map(|mut a| {
+                if a.action_type == "tag" {
+                    let value = a.action_value.as_deref().filter(|v| !v.is_empty()).ok_or("Choose a tag for the Tag action")?;
+                    a.action_value = Some(db::tags::keyword_for_tag_value(conn, value)?);
+                }
+                Ok(a)
+            })
+            .collect()
+    })
+    .await
+    .map_err(AppError::BadRequest)
+}
+
+/// The rule with `id` from a server script's rules, tag actions as tag ids.
+async fn sieve_rule(
+    db_pool_manager: &db::pool::DbPoolManager,
+    user_hash: &str,
+    rules: Vec<FilterRule>,
+    id: &str,
+) -> Result<Option<FilterRule>, AppError> {
+    let rule: Vec<FilterRule> = rules.into_iter().filter(|r| r.id == id).collect();
+    Ok(sieve_rules_with_tag_ids(db_pool_manager, user_hash, rule).await?.into_iter().next())
+}
+
 /// `GET /api/filters`
 pub async fn list_filters_handler(
     Extension(session): Extension<SessionState>,
@@ -87,6 +152,7 @@ pub async fn list_filters_handler(
         let s = open_script(&config, &session).await?;
         let rules = s.script.rules();
         s.close().await;
+        let rules = sieve_rules_with_tag_ids(&db_pool_manager, &session.user_hash, rules).await?;
         return Ok(rules_response(rules, &config));
     }
     let rules = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
@@ -113,14 +179,15 @@ pub async fn create_filter_handler(
                     enabled: body.enabled,
                     match_mode: body.match_mode,
                     conditions: body.conditions,
-                    actions: body.actions,
+                    actions: actions_with_keywords(&db_pool_manager, &session.user_hash, body.actions).await?,
                     stop_processing: body.stop_processing,
                 },
             },
         };
         let mut s = open_script(&config, &session).await?;
         let id = s.script.add(edit).map_err(AppError::BadRequest)?;
-        let rule = s.script.rules().into_iter().find(|r| r.id == id);
+        let rules = s.script.rules();
+        let rule = sieve_rule(&db_pool_manager, &session.user_hash, rules, &id).await?;
         save_script(s).await?;
         return Ok(Json(rule).into_response());
     }
@@ -162,13 +229,17 @@ pub async fn update_filter_handler(
                     enabled: body.enabled.unwrap_or(current.enabled),
                     match_mode: body.match_mode.unwrap_or(current.match_mode),
                     conditions: body.conditions.unwrap_or(current.conditions),
-                    actions: body.actions.unwrap_or(current.actions),
+                    actions: match body.actions {
+                        Some(actions) => actions_with_keywords(&db_pool_manager, &session.user_hash, actions).await?,
+                        None => current.actions,
+                    },
                     stop_processing: body.stop_processing.unwrap_or(current.stop_processing),
                 },
             },
         };
         s.script.update(&id, edit).map_err(AppError::BadRequest)?;
-        let rule = s.script.rules().into_iter().find(|r| r.id == id);
+        let rules = s.script.rules();
+        let rule = sieve_rule(&db_pool_manager, &session.user_hash, rules, &id).await?;
         save_script(s).await?;
         return Ok(Json(rule).into_response());
     }
@@ -229,6 +300,7 @@ pub async fn reorder_filters_handler(
         s.script.reorder(&body.ids).map_err(AppError::BadRequest)?;
         let rules = s.script.rules();
         save_script(s).await?;
+        let rules = sieve_rules_with_tag_ids(&db_pool_manager, &session.user_hash, rules).await?;
         return Ok(rules_response(rules, &config));
     }
     let rules = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
@@ -331,7 +403,7 @@ pub async fn apply_filters_handler(
         let s = open_script(&config, &session).await?;
         let rules = s.script.rules();
         s.close().await;
-        Some(rules)
+        Some(sieve_rules_with_tag_ids(&db_pool_manager, &session.user_hash, rules).await?)
     } else {
         None
     };

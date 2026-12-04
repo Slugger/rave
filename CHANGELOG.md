@@ -23,6 +23,9 @@ version may change configuration or behaviour. Details of each change are in
   before are moved to the server on the next sync. On a server that does not allow
   new keywords, tags stay in Rave and the app says so.
 - Search: `tag:name` (`tag:"to do"`) and `-tag:name`.
+- Server-side Sieve filters can tag: "Tag with" writes `addflag "<keyword>"`
+  (before any `fileinto`, so the filed copy carries the tag), and `addflag`/`setflag`
+  with keywords in existing scripts (Roundcube's too) open as tag actions.
 
 ### Fixed
 - Negated search operators (`-from:`, `-to:`, `-subject:`, `-in:`, `-has:attachment`,
