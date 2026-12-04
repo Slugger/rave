@@ -12,6 +12,12 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 
 *Server side*
 
+- **Attachment contents in Rave's own index** ([attachment-search.md](attachment-search.md)):
+  Rave sends PDF/Office/OpenDocument/text attachments to an Apache Tika server (`TIKA_URL`, only
+  that URL, no redirects, size and type limits) and indexes the text, with per-message state,
+  retries with backoff and a resumable backfill for mail indexed before. Results name the
+  attachment that matched; `filename:` searches names. `SERVER_SEARCH=auto` stops asking the IMAP
+  server once Rave's index covers the mailbox, so Dovecot can run without FTS.
 - **Other accounts** ([other-accounts.md](other-accounts.md)): fetch mail from other IMAP accounts
   into the mailbox, in the background with IDLE, deduplicated by a ledger of Message-IDs, delivered
   over LMTP (so Sieve, quota and duplicate checks run) or IMAP APPEND. Spam folder fetching and spam
