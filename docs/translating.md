@@ -1,0 +1,134 @@
+# Translating Rave
+
+Rave's interface texts are in one file per language, `frontend/src/messages/<code>.json`, read
+with [use-intl](https://next-intl.dev/docs/environments/core-library) (the core of next-intl,
+without its routing). English (`en.json`) is the source; the others are translations of it.
+Messages use ICU MessageFormat (plurals, select).
+
+## Converting a component
+
+The pattern used so far (app shell, message list, reader, folder tree, Settings). Follow it for
+the rest.
+
+**In a component** — `useTranslations(namespace)`:
+
+```tsx
+import { useTranslations } from "@/lib/i18n";
+
+export function FolderEmpty({ count }: { count: number }) {
+  const t = useTranslations("mailList");
+  const tc = useTranslations("common");          // shared words: Save, Cancel, Delete, ...
+  return (
+    <div aria-label={t("emptyFolder")}>
+      {t("messageCount", { count })}             {/* "{count, plural, one {# message} other {# messages}}" */}
+      <button>{tc("cancel")}</button>
+    </div>
+  );
+}
+```
+
+- Every user-visible string: text, `aria-label`, `title`, `placeholder`, toasts, `confirm()`
+  texts, empty and error states. Not console logs, not server error text passed through as
+  `{error}`, not brand or protocol names (Rave, Google, PGP, IMAP, Sieve).
+- A key missing from `en.json` or misspelt fails `tsc` (typed keys, `src/types/use-intl.d.ts`).
+- Calling `useTranslations` also makes the component re-render when the language changes. A
+  memoized component (e.g. `MessageListItem`) must call it itself.
+- Rich text: `t.rich("hint", { code: (c) => <code>{c}</code> })` with `<code>…</code>` in the message.
+- Literal braces in a message are quoted: `"Use '{first_name}' for the first name"`.
+
+**Outside React** (hooks' toasts, helpers in `lib/`) — `translate(namespace)`, called when the text
+is needed (not at module load), so it follows the current language:
+
+```ts
+import { translate } from "@/lib/i18n";
+
+toast.success(translate("mailList")("movedToTrash"));
+```
+
+**Dates, times, numbers, sizes** — `@/lib/i18n/format`: `formatListDate`, `formatTime`,
+`formatDate`, `formatDateTime`, `formatRelative` ("5 minutes ago", "Yesterday"), `formatDayLabel`
+("Today"/"Yesterday"/"Tomorrow"/date), `formatNumber`, `formatFileSize`. For anything else, pass
+`appLocale()` (`@/lib/dateLocale`) to `toLocaleDateString`/`Intl.*`, never `undefined`. It follows
+the language and the date format setting (ISO keeps the language's month names: `en-SE`, `sv-SE`).
+
+**Special folders** — `formatFolderName(name)` (FolderTree) gives Inbox/Sent/Drafts/... in the
+language shown; other IMAP folder names are shown as the server has them.
+
+**Tests** — every `render`/`renderHook` from `@testing-library/react` already has the provider
+(English): `src/test/setup.ts` wraps it around the test's own wrapper, so existing tests need no
+change. For another language:
+
+```tsx
+import { renderWithIntl, setTestLocale } from "@/test/intl";
+
+renderWithIntl(<NavRail />, { locale: "sv" });
+expect(screen.getByLabelText("Inställningar")).toBeTruthy();
+
+setTestLocale("sv");               // for plain functions (translate, format helpers); reset after each test
+```
+
+Note: jest-dom matchers (`toBeInTheDocument`) are not registered; use `toBeTruthy()` etc.
+
+## Files and keys
+
+- `frontend/src/messages/en.json` — the source. `sv.json` — Swedish.
+- Top-level namespaces by area: `common` (Save, Cancel, Delete, ...), `time` (Today, Yesterday,
+  durations), `folders` (special folders), `nav`, `shell`, `commandPalette`, `shortcuts`,
+  `folderTree`, `accounts`, `errors`, `mailList`, `bulk`, `snooze`, `tags`, `moveTo`, `swipe`,
+  `reader`, `invite`, `notifications`, `language`, `settings.<tab>` (plus `settings.tabs`,
+  `settings.groups`, `settings.panel`, `settings.index`). Still to come: `compose`, `search`,
+  `calendar`, `contacts`, `auth`.
+- Keys are camelCase; nest by component or section where a namespace gets big
+  (`reader.actions.reply`). One message per sentence; don't build sentences from pieces.
+- Put a word in `common`/`time` only when it really is generic; otherwise in the area's namespace,
+  so the same English word can be translated differently by context.
+- The settings search (`lib/settingsRegistry.ts`) takes its labels, descriptions and keywords from
+  `settings.index.<key>`; keywords are a comma-separated list. Search matches the language shown and
+  English, ignoring accents. Keep the labels the same as the rows in the tabs.
+
+## ICU plurals and select
+
+```json
+"messageCount": "{count, plural, one {# message} other {# messages}}",
+"selected": "{count, plural, =0 {Nothing selected} one {# selected} other {# selected}}",
+"to": "To: {recipient}{extra, plural, =0 {} other { +# more}}",
+"theme": "{mode, select, dark {Dark} light {Light} other {System}}"
+```
+
+`#` is the number formatted for the language. Swedish has the same `one`/`other` categories as
+English; other languages may need more (`few`, `many`; see the
+[CLDR plural rules](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html)).
+Every plural and select needs an `other` case.
+
+## Adding a language
+
+1. Copy `en.json` to `<code>.json` (e.g. `de.json`) and translate the values. Keep the keys and the
+   `{placeholders}`.
+2. `frontend/src/lib/i18n/languages.ts`: add the code to `LOCALES` and an entry to `LANGUAGES`
+   (its own name, the default formatting locale, and a locale for the ISO date format; check that
+   `new Date().toLocaleString("<tag>")` gives ISO-style dates for the latter).
+3. `frontend/src/lib/i18n/messages.ts`: add a loader (`de: () => import("@/messages/de.json")`).
+4. `backend/src/db/display_preferences.rs`: add the code to `LANGUAGES` (the server rejects others).
+
+The language then appears in Settings → Appearance → Language, and "Automatic" picks it for browsers
+that ask for it.
+
+## Checking
+
+```sh
+cd frontend
+npx vitest run src/messages   # every language has exactly en.json's keys, valid ICU, same placeholders
+npx tsc --noEmit              # every key used in the code exists
+```
+
+The test fails on a missing or extra key, a message that does not parse, or a translation whose
+placeholders differ from English, so a missing translation fails CI.
+
+## How the language is chosen
+
+The setting is `display_preferences.language`: `auto` (the default), `en` or `sv`. `auto` takes the
+first of the browser's languages (`navigator.languages`) that Rave has, else English. The setting is
+saved with the account and remembered on the device (`localStorage` `rav-language`), so a reload
+sets `<html lang>` before the first paint and loads only that language's messages (English is in
+the main bundle as the fallback; a missing key shows the English text). A change in Settings
+applies at once, without a reload.

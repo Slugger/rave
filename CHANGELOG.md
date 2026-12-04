@@ -22,6 +22,15 @@ version may change configuration or behaviour. Details of each change are in
   arrow.
 
 ### Added
+- **Swedish translation** of the app shell and navigation (icon rail, bottom tabs, command
+  palette, keyboard shortcuts), the message list, bulk actions, the reading pane and its
+  actions, the folder tree and all of Settings, with their toasts and confirmations. Dates,
+  times, numbers and sizes follow the language (24-hour clock and decimal comma in Swedish;
+  the ISO date format keeps working). Compose, calendar, contacts, the search bar and the
+  login page are still in English. See [docs/translating.md](docs/translating.md).
+- **Language setting** (Settings → Appearance → Language): *Automatic* (the browser's
+  language, else English; the new default), English or Svenska. Applies at once, without a
+  reload; the settings search also finds Swedish words (“mörkt”, “frånvaro”).
 - **Search in Settings**: the field at the top of the settings sidebar (and of the list
   of tabs on phones) finds settings by name and by other words (“dark”, “iso”,
   “2fa”, “out of office”, “signature”, ...). Picking a result opens its tab and
