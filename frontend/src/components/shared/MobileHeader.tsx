@@ -76,6 +76,8 @@ function ListHeader() {
 
 function ReadingHeader() {
   const t = useTranslations("shell");
+  const ta = useTranslations("reader.actions");
+  const tv = useTranslations("reader.view");
   const tc = useTranslations("common");
   const { goBack } = useMobileNav();
   const activeFolder = useUiStore((s) => s.activeFolder);
@@ -193,7 +195,7 @@ function ReadingHeader() {
       </span>
       <button
         type="button"
-        aria-label={isTrash ? t("deletePermanently") : t("moveToTrash")}
+        aria-label={isTrash ? ta("deletePermanently") : ta("moveToTrash")}
         onClick={handleDelete}
         className={cn(
           "flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground",
@@ -204,7 +206,7 @@ function ReadingHeader() {
       </button>
       <button
         type="button"
-        aria-label={t("reply")}
+        aria-label={ta("reply")}
         onClick={handleReply}
         className={cn(
           "flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground",
@@ -262,7 +264,7 @@ function ReadingHeader() {
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70 disabled:pointer-events-none disabled:opacity-40"
               >
                 <AlarmClockOff className="size-3.5" />
-                {t("unsnooze")}
+                {ta("unsnooze")}
               </button>
             )}
             <button
@@ -272,7 +274,7 @@ function ReadingHeader() {
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70 disabled:pointer-events-none disabled:opacity-40"
             >
               <Archive className="size-3.5" />
-              {t("archive")}
+              {ta("archive")}
             </button>
             <button
               type="button"
@@ -281,7 +283,7 @@ function ReadingHeader() {
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70 disabled:pointer-events-none disabled:opacity-40"
             >
               <Forward className="size-3.5" />
-              {t("forward")}
+              {ta("forward")}
             </button>
             <div className="my-1 border-t border-border" />
             <button
@@ -293,7 +295,7 @@ function ReadingHeader() {
               )}
             >
               <Type className="size-3.5" />
-              {bodyMode === "html" ? t("plainText") : "HTML"}
+              {bodyMode === "html" ? tv("plainText") : tv("html")}
             </button>
             <button
               type="button"
@@ -304,7 +306,7 @@ function ReadingHeader() {
               )}
             >
               <FileCode className="size-3.5" />
-              {t("headers")}
+              {tv("headers")}
             </button>
             <div className="my-1 border-t border-border" />
             <button
@@ -314,7 +316,7 @@ function ReadingHeader() {
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-destructive transition-colors hover:bg-accent active:bg-accent/70 disabled:pointer-events-none disabled:opacity-40"
             >
               <Trash2 className="size-3.5" />
-              {isTrash ? t("deletePermanently") : t("moveToTrash")}
+              {isTrash ? ta("deletePermanently") : ta("moveToTrash")}
             </button>
           </div>
         )}

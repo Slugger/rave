@@ -36,6 +36,8 @@ import { SavedSearchSection } from "@/components/mail/SavedSearchSection";
 import { OutboxFolderRow } from "@/components/shared/OutboxFolderRow";
 import type { Folder as FolderType } from "@/types/folder";
 import { translate, useTranslations } from "@/lib/i18n";
+import { useSnoozedFolder } from "@/hooks/useSnooze";
+import { snoozedFolderName } from "@/lib/snoozedFolder";
 
 // ---------------------------------------------------------------------------
 // Public helpers (used by MessageList and other components)
@@ -52,7 +54,9 @@ export function formatFolderName(name: string): string {
   return key ? translate("folders")(key) : decodeImapUtf7(name);
 }
 
-function specialFolderKey(name: string): "inbox" | "drafts" | "sent" | "trash" | "spam" | "archive" | "starred" | null {
+function specialFolderKey(name: string): "inbox" | "drafts" | "sent" | "trash" | "spam" | "archive" | "starred" | "snoozed" | null {
+  // Rave's own snooze folder only (as the server reports it), not any folder called Snoozed.
+  if (name === snoozedFolderName()) return "snoozed";
   const lower = name.toLowerCase();
   if (lower === "inbox") return "inbox";
   if (lower === "drafts" || lower === "[gmail]/drafts") return "drafts";
@@ -333,6 +337,8 @@ function FolderItem({
   onEndRename: () => void;
 }) {
   const t = useTranslations("folderTree");
+  // Re-render once the server has said which folder is the Snoozed one (its label).
+  useSnoozedFolder();
   const openMenuRef = useRef<((pos: { x: number; y: number }) => void) | null>(null);
   const activeFolder = useUiStore((s) => s.activeFolder);
   const setActiveFolder = useUiStore((s) => s.setActiveFolder);
