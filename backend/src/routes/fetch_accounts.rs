@@ -1,9 +1,14 @@
-//! Settings → Mail → Other accounts (see `crate::fetch`).
+//! Settings → Accounts → Connected accounts, the Mail service (see `crate::fetch`).
 //!
 //! - `GET /api/fetch-accounts`: the accounts (never their passwords) with status
 //! - `GET /api/fetch-accounts/autoconfig?email=`: find the IMAP server of an address
 //! - `POST /api/fetch-accounts/test`: log in and list folders, without saving
-//! - `POST /api/fetch-accounts`, `PUT|DELETE /api/fetch-accounts/{id}`
+//! - `POST /api/fetch-accounts`, `PUT /api/fetch-accounts/{id}`: a new account
+//!   also gets its sender identity (and, with `send`, sends through itself)
+//! - `DELETE /api/fetch-accounts/{id}?identity=keep|delete&calendar=keep|disconnect`:
+//!   never touches local mail
+//! - `PUT /api/fetch-accounts/{id}/send`: send as the account's address through
+//!   its own SMTP server (the server is derived here, see `smtp::identity::account_smtp`)
 //! - `POST /api/fetch-accounts/{id}/fetch`: fetch now
 //! - `POST /api/fetch-accounts/{id}/cleanup`: preview (`execute: false`) or run a cleanup
 //!
@@ -71,6 +76,8 @@ pub struct AccountView {
     pub last_cleanup_at: Option<i64>,
     pub last_cleanup_moved: Option<u32>,
     pub fetched_today: u32,
+    /// Local folder fetched mail goes into (None: INBOX).
+    pub deliver_folder: Option<String>,
     /// Messages left at the source because they were not delivered here
     /// (refused by the server here, or too large), and the latest reason.
     pub not_delivered: u32,
@@ -105,6 +112,7 @@ pub fn view(a: FetchAccount, fetched_today: u32, not_delivered: (u32, Option<Str
         last_cleanup_at: a.last_cleanup_at,
         last_cleanup_moved: a.last_cleanup_moved,
         fetched_today,
+        deliver_folder: a.deliver_folder,
         not_delivered: not_delivered.0,
         last_not_delivered: not_delivered.1,
     }
@@ -170,6 +178,15 @@ pub struct AccountInput {
     /// Also fetch existing mail from the last N days.
     #[serde(default)]
     pub backfill_days: Option<u32>,
+    /// Local folder fetched mail goes into (empty / None: INBOX).
+    #[serde(default)]
+    pub deliver_folder: Option<String>,
+    /// New accounts: also send through the account as its address.
+    #[serde(default)]
+    pub send: bool,
+    /// New accounts: the sender name of the account's identity.
+    #[serde(default)]
+    pub sender_name: String,
 }
 
 fn default_security() -> String {
@@ -211,6 +228,7 @@ fn fields(svc: &FetchService, input: &AccountInput, local_login: &str) -> Result
     if input.backfill_days.is_some_and(|d| d == 0 || d > 365) {
         return Err(invalid("backfill_days"));
     }
+    let deliver_folder = deliver_folder(input.deliver_folder.as_deref()).ok_or_else(|| invalid("deliver_folder"))?;
     Ok(AccountFields {
         name,
         host,
@@ -224,7 +242,19 @@ fn fields(svc: &FetchService, input: &AccountInput, local_login: &str) -> Result
         cleanup_days: input.cleanup_days,
         backfill_days: input.backfill_days,
         local_login: local_login.to_string(),
+        deliver_folder,
     })
+}
+
+/// A "deliver to folder" as given: `Some(None)` for INBOX, `None` when it
+/// cannot be a folder name.
+pub fn deliver_folder(given: Option<&str>) -> Option<Option<String>> {
+    let f = given.unwrap_or("").trim();
+    if f.is_empty() || f.eq_ignore_ascii_case("INBOX") {
+        return Some(None);
+    }
+    let ok = f.chars().count() <= 200 && !f.chars().any(|c| c.is_control() || c == '*' || c == '%') && !f.starts_with(['/', '.']);
+    ok.then(|| Some(f.to_string()))
 }
 
 /// No more accounts than FETCH_MAX_ACCOUNTS per user.
@@ -326,6 +356,8 @@ pub async fn test_connection(
 pub async fn create(
     Extension(session): Extension<SessionState>,
     Extension(fetch): Fetch,
+    Extension(config): Extension<Arc<crate::config::AppConfig>>,
+    Extension(smtp): Extension<Arc<dyn crate::smtp::client::SmtpClient>>,
     Json(input): Json<AccountInput>,
 ) -> Result<Response, AppError> {
     let svc = service(fetch)?;
@@ -342,9 +374,172 @@ pub async fn create(
     })
         .await
         .map_err(AppError::InternalError)?;
-    svc.accounts_changed(&session.user_hash).await;
     let account = svc.load(&session.user_hash, id).await?;
-    Ok((axum::http::StatusCode::CREATED, Json(view(account, 0, (0, None)))).into_response())
+    link_new_account(&svc.db, &session.user_hash, &account, &input.sender_name).await.map_err(AppError::InternalError)?;
+    // Sending is tried before it is turned on; a refusal leaves the account
+    // added with sending off, and says why.
+    let mut send_error = None;
+    if input.send
+        && let Err(e) = set_send(&svc, &session, &config, &smtp, &account, true, None).await
+    {
+        let detail = match &e {
+            AppError::Coded { detail, .. } => detail.clone(),
+            _ => None,
+        };
+        send_error = Some(serde_json::json!({ "code": e.error_code(), "message": e.message(), "detail": detail }));
+    }
+    svc.accounts_changed(&session.user_hash).await;
+    let mut body = serde_json::to_value(view(account, 0, (0, None))).unwrap_or_default();
+    body["send_error"] = send_error.unwrap_or(serde_json::Value::Null);
+    Ok((axum::http::StatusCode::CREATED, Json(body)).into_response())
+}
+
+/// A new connected account: the identity of its address (created, or an
+/// unlinked one with that address taken over) and a Google calendar
+/// connection with the same address are linked to it.
+pub async fn link_new_account(
+    dbm: &db::pool::DbPoolManager,
+    user_hash: &str,
+    account: &FetchAccount,
+    sender_name: &str,
+) -> Result<Option<i64>, String> {
+    let (id, email, name) = (account.id, account.username.clone(), sender_name.trim().chars().take(100).collect::<String>());
+    db::pool::with_user_db(dbm, user_hash, move |c| {
+        db::fetch_accounts::link_calendars(c)?;
+        if !email.contains('@') {
+            return Ok(None);
+        }
+        db::identities::ensure_account_identity(c, id, &email, &name).map(Some)
+    })
+    .await
+}
+
+/// The SMTP settings for sending as `account`: its provider's server, else
+/// one in the account's own domain (the autoconfig lookup's, or the IMAP
+/// host with smtp. in front), checked by `account_smtp`.
+pub async fn account_send_settings(
+    account: &FetchAccount,
+    identity_id: i64,
+    asked: Option<(String, u16, String)>,
+) -> Result<crate::smtp::identity::Settings, AppError> {
+    // Providers (and OAuth sign-ins) have their server fixed: no lookup.
+    let fixed = crate::smtp::identity::account_smtp(account, "", 0, "tls").ok();
+    let guess = match (asked, fixed) {
+        (_, Some(f)) => f,
+        (Some(a), None) => a,
+        (None, None) => {
+            let looked_up = if account.auth == "password" && account.username.contains('@') {
+                crate::fetch::autoconfig::lookup(&account.username).await.and_then(|r| r.smtp)
+            } else {
+                None
+            };
+            match looked_up {
+                Some(s) => (s.host, s.port, s.security.to_string()),
+                None => {
+                    let host = account.host.strip_prefix("imap.").map(|h| format!("smtp.{h}")).unwrap_or_else(|| account.host.clone());
+                    (host, 465, "tls".to_string())
+                }
+            }
+        }
+    };
+    let security = if guess.2 == "starttls" { "starttls" } else { "tls" };
+    let (host, port, security) = crate::smtp::identity::account_smtp(account, &guess.0, guess.1, security)?;
+    Ok(crate::smtp::identity::Settings {
+        identity_id,
+        mode: "account".into(),
+        account_id: Some(account.id),
+        host,
+        port,
+        security,
+        username: String::new(),
+        password_enc: None,
+    })
+}
+
+/// Turn sending through the account on (tried first) or off, for the
+/// identities that belong to it (the one of its address is made when missing).
+async fn set_send(
+    svc: &Arc<FetchService>,
+    session: &SessionState,
+    config: &crate::config::AppConfig,
+    smtp: &Arc<dyn crate::smtp::client::SmtpClient>,
+    account: &FetchAccount,
+    on: bool,
+    asked: Option<(String, u16, String)>,
+) -> Result<(), AppError> {
+    let user = session.user_hash.clone();
+    let id = account.id;
+    if !on {
+        return db::pool::with_user_db(&svc.db, &user, move |c| {
+            c.execute("DELETE FROM identity_smtp WHERE mode = 'account' AND account_id = ?1", [id])
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(AppError::InternalError);
+    }
+    if !config.identity_smtp_enabled {
+        return Err(AppError::NotFound("Sending through other servers is turned off".into())
+            .with_code(crate::smtp::identity::codes::DISABLED));
+    }
+    let mut identities = db::pool::with_user_db(&svc.db, &user, move |c| db::identities::account_identities(c, id))
+        .await
+        .map_err(AppError::InternalError)?;
+    if identities.is_empty() {
+        let linked = link_new_account(&svc.db, &user, account, "").await.map_err(AppError::InternalError)?;
+        identities.extend(linked);
+    }
+    let Some(&first) = identities.first() else {
+        return Err(invalid("username"));
+    };
+    let settings = account_send_settings(account, first, asked).await?;
+    // Log in once before it is saved.
+    let ip = crate::smtp::identity::check_server(&settings.host, settings.port, config.fetch_allow_private_hosts).await?;
+    let mut creds = crate::smtp::identity::credentials_from(&settings, &user, Some(svc.as_ref())).await?;
+    crate::smtp::identity::pin(&mut creds, ip)?;
+    smtp.test_login(&creds).await.map_err(super::send::send_error)?;
+    db::pool::with_user_db(&svc.db, &user, move |c| {
+        for identity_id in identities {
+            let s = crate::smtp::identity::Settings { identity_id, ..settings.clone() };
+            crate::smtp::identity::set(c, identity_id, Some(&s))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(AppError::InternalError)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SendInput {
+    pub enabled: bool,
+    /// The outgoing server to try (e.g. from the autoconfig lookup); it is
+    /// only used when it is the account's own (see `account_smtp`).
+    #[serde(default)]
+    pub host: Option<String>,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub security: Option<String>,
+}
+
+/// `PUT /api/fetch-accounts/{id}/send`
+pub async fn send(
+    Extension(session): Extension<SessionState>,
+    Extension(fetch): Fetch,
+    Extension(config): Extension<Arc<crate::config::AppConfig>>,
+    Extension(smtp): Extension<Arc<dyn crate::smtp::client::SmtpClient>>,
+    Path(id): Path<i64>,
+    Json(input): Json<SendInput>,
+) -> Result<Response, AppError> {
+    let svc = service(fetch)?;
+    let account = svc.load(&session.user_hash, id).await?;
+    let asked = input.host.filter(|h| !h.trim().is_empty()).map(|h| {
+        let security = input.security.unwrap_or_else(|| "tls".into());
+        let port = input.port.unwrap_or(if security == "starttls" { 587 } else { 465 });
+        (h, port, security)
+    });
+    set_send(&svc, &session, &config, &smtp, &account, input.enabled, asked).await?;
+    Ok(Json(serde_json::json!({ "send": input.enabled })).into_response())
 }
 
 /// `PUT /api/fetch-accounts/{id}`: a new password or server is tried first.
@@ -389,14 +584,55 @@ pub async fn update(
     Ok(Json(view(account, today, nd)).into_response())
 }
 
-/// `DELETE /api/fetch-accounts/{id}`: the ledger goes with it.
+#[derive(Debug, Deserialize, Default)]
+pub struct RemoveQuery {
+    /// "keep" (default): the account's identity stays as an address of the
+    /// mailbox here; "delete": it goes too.
+    #[serde(default)]
+    pub identity: Option<String>,
+    /// "keep" (default): the Google calendar connection stays on its own;
+    /// "disconnect": it is disconnected too.
+    #[serde(default)]
+    pub calendar: Option<String>,
+}
+
+/// `DELETE /api/fetch-accounts/{id}`: the ledger goes with it; mail already
+/// fetched stays here.
 pub async fn remove(
     Extension(session): Extension<SessionState>,
     Extension(fetch): Fetch,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<i64>,
+    axum::extract::Query(q): axum::extract::Query<RemoveQuery>,
 ) -> Result<Response, AppError> {
     let svc = service(fetch)?;
-    let deleted = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| db::fetch_accounts::delete_account(c, id))
+    let identities = match q.identity.as_deref() {
+        None | Some("keep") => db::fetch_accounts::IdentityChoice::Keep,
+        Some("delete") => db::fetch_accounts::IdentityChoice::Delete,
+        Some(_) => return Err(invalid("identity")),
+    };
+    let disconnect = match q.calendar.as_deref() {
+        None | Some("keep") => false,
+        Some("disconnect") => true,
+        Some(_) => return Err(invalid("calendar")),
+    };
+    svc.load(&session.user_hash, id).await?;
+    if disconnect {
+        let calendars = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| {
+            let mut st = c.prepare("SELECT id FROM google_accounts WHERE fetch_account_id = ?1").map_err(|e| e.to_string())?;
+            let ids = st.query_map([id], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())?;
+            ids.collect::<Result<Vec<i64>, _>>().map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(AppError::InternalError)?;
+        if let Some(g) = crate::calendar::google::global() {
+            for cal in calendars {
+                // The mail sign-in goes too, so the grant may be revoked.
+                g.disconnect_for_removal(&pool, &session.user_hash, cal, id).await.map_err(AppError::InternalError)?;
+            }
+        }
+    }
+    let deleted = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| db::fetch_accounts::delete_account_with(c, id, identities))
         .await
         .map_err(AppError::InternalError)?;
     if !deleted {
@@ -461,7 +697,7 @@ pub async fn autoconfig(
     Ok(Json(found).into_response())
 }
 
-const OAUTH_BACK: &str = "#/settings/otherAccounts";
+const OAUTH_BACK: &str = "#/settings/connected";
 
 /// `POST /api/fetch-accounts/oauth/{provider}/start`: the sign-in page to open,
 /// with the form's options carried in the state.
@@ -476,6 +712,9 @@ pub async fn oauth_start(
     note(&svc, &session);
     if options.cleanup_days.is_some_and(|d| d == 0 || d > 3650) || options.backfill_days.is_some_and(|d| d == 0 || d > 365) {
         return Err(invalid("days"));
+    }
+    if deliver_folder(options.deliver_folder.as_deref()).is_none() {
+        return Err(invalid("deliver_folder"));
     }
     let (url, cookie_val) = svc.oauth_start(&provider, &session.user_hash, &session.email, options)?;
     // Lax, so it comes back with the provider's top-level redirect.
@@ -574,15 +813,17 @@ async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State,
         username: email.clone(),
         auth: p.id.to_string(),
         fetch_spam: o.fetch_spam,
-        enabled: true,
+        enabled: o.receive,
         apply_filters: o.apply_filters,
         cleanup_days: o.cleanup_days,
         backfill_days: o.backfill_days,
         local_login: st.login.clone(),
+        deliver_folder: deliver_folder(o.deliver_folder.as_deref()).flatten(),
     };
     let seal = svc.sealer(&st.user);
     let now = crate::fetch::now();
     let user = st.user.clone();
+    let refresh_for_calendar = refresh.clone();
     let max_accounts = svc.max_accounts;
     let id = db::pool::with_user_db(&svc.db, &user, move |c| {
         let existing = db::fetch_accounts::list_accounts(c)?
@@ -607,6 +848,40 @@ async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State,
     .map_err(|()| FetchError::new(codes::TOO_MANY, "You have as many other accounts as this server allows").with_detail(max_accounts.to_string()))?;
     svc.cache_token(&user, id, &access, expires_in);
     tracing::info!(provider = p.id, "Other accounts: account signed in with OAuth");
+    // The services chosen before signing in: the identity, sending, the calendar.
+    let account = svc.load(&user, id).await?;
+    let identity = link_new_account(&svc.db, &user, &account, &o.sender_name)
+        .await
+        .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?;
+    if o.send
+        && let Some(identity_id) = identity
+    {
+        // The provider's own server, with the token just checked against IMAP.
+        let settings = account_send_settings(&account, identity_id, None)
+            .await
+            .map_err(|e| FetchError::new(codes::PROTOCOL, &e.to_string()))?;
+        db::pool::with_user_db(&svc.db, &user, move |c| crate::smtp::identity::set(c, identity_id, Some(&settings)))
+            .await
+            .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?;
+    }
+    if o.calendar
+        && p.id == "google"
+        && let Some(g) = crate::calendar::google::global()
+    {
+        let g = Arc::clone(g);
+        let tokens = crate::calendar::google::SignInTokens { refresh: refresh_for_calendar, access: access.clone(), expires_in };
+        match g.adopt(&svc.db, &user, &email, &tokens, id).await {
+            Ok(()) => {
+                let (db, user) = (Arc::clone(&svc.db), user.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = g.sync_user(&db, &user).await {
+                        tracing::warn!(error = %e, "First Google calendar sync failed");
+                    }
+                });
+            }
+            Err(e) => tracing::warn!(error = %e, "Accounts: keeping the calendar of a Google sign-in failed"),
+        }
+    }
     svc.accounts_changed(&user).await;
     Ok(())
 }

@@ -45,6 +45,7 @@ fn fields(fetch_spam: bool, backfill: Option<u32>) -> AccountFields {
         cleanup_days: None,
         backfill_days: backfill,
         local_login: "anna@here".into(),
+        deliver_folder: None,
     }
 }
 
@@ -204,6 +205,46 @@ async fn backfill_skips_mail_already_here() {
     assert!(results.contains(&("<searched@x>".into(), "local".into())));
     // Done once: the request is cleared.
     assert!(svc.load(USER, account.id).await.unwrap().backfill_days.is_none());
+}
+
+#[tokio::test]
+async fn delivers_into_the_chosen_folder_creating_it_and_spam_still_to_junk() {
+    let e = env();
+    let remote = FakeRemote::gmail();
+    let local = Arc::new(MockImapClient::new().with_missing_folder("Work"));
+    let svc = service_with(Arc::clone(&e.db), remote.clone(), None, local.clone());
+    svc.note_session(USER, local_creds());
+    cache(&svc, "Junk", 1, "<unrelated@x>").await;
+    let account = add_account(&svc, AccountFields { deliver_folder: Some("Work".into()), ..fields(true, None) }).await;
+    run_account(&svc, USER, &account).await.unwrap();
+
+    remote.add("INBOX", Some("<one@x>"), "One", 0, &[]);
+    remote.add("INBOX", Some("<two@x>"), "Two", 0, &[]);
+    remote.add("[Gmail]/Spam", Some("<spam@x>"), "Spam", 0, &[]);
+    let r = run_account(&svc, USER, &account).await.unwrap();
+    assert_eq!(r.fetched, 3);
+    assert_eq!(local.created_folders.lock().unwrap().clone(), vec!["Work".to_string()], "created once, when missing");
+    let folders: Vec<String> = local.appended_dated.lock().unwrap().iter().map(|a| a.0.clone()).collect();
+    assert_eq!(folders.iter().filter(|f| *f == "Work").count(), 2);
+    assert_eq!(folders.iter().filter(|f| *f == "Junk").count(), 1, "spam still goes to Junk");
+    assert!(!folders.contains(&"INBOX".to_string()));
+}
+
+#[tokio::test]
+async fn with_lmtp_and_filters_sieve_decides_over_the_chosen_folder() {
+    let e = env();
+    let (port, mut rx) = lmtp::tests::fake_server("250 2.0.0 Saved\r\n").await;
+    let remote = FakeRemote::gmail();
+    let local = Arc::new(MockImapClient::new());
+    let lmtp = LmtpTarget { host: "127.0.0.1".into(), port, recipient: "{login}".into() };
+    let svc = service_with(Arc::clone(&e.db), remote.clone(), Some(lmtp), local.clone());
+    svc.note_session(USER, local_creds());
+    let account = add_account(&svc, AccountFields { deliver_folder: Some("Work".into()), ..fields(false, None) }).await;
+    run_account(&svc, USER, &account).await.unwrap();
+    remote.add("INBOX", Some("<one@x>"), "One", 0, &[]);
+    assert_eq!(run_account(&svc, USER, &account).await.unwrap().fetched, 1);
+    assert!(rx.recv().await.is_some(), "delivered over LMTP");
+    assert!(local.appended_dated.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

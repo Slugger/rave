@@ -87,6 +87,7 @@ async fn try_settings(
                 text_body: format!("This message was sent as {from} through {}:{}.", s.host, s.port),
                 html_body: None,
                 in_reply_to: None,
+                reply_to: None,
                 references: None,
                 attachments: vec![],
                 auto_submitted: true,

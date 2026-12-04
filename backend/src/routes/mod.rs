@@ -574,6 +574,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/fetch-accounts/autoconfig", get(fetch_accounts::autoconfig))
         .route("/fetch-accounts/oauth/{provider}/start", post(fetch_accounts::oauth_start))
         .route("/fetch-accounts/{id}", put(fetch_accounts::update).delete(fetch_accounts::remove))
+        .route("/fetch-accounts/{id}/send", put(fetch_accounts::send))
         .route("/fetch-accounts/{id}/fetch", post(fetch_accounts::fetch_now))
         .route("/fetch-accounts/{id}/cleanup", post(fetch_accounts::cleanup))
         .route("/quota", get(quota::get_quota))

@@ -28,6 +28,9 @@ const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const API: &str = "https://www.googleapis.com/calendar/v3";
 const SCOPE: &str = "openid email https://www.googleapis.com/auth/calendar";
+/// The calendar scope alone, added to a mail sign-in that also turns the
+/// calendar on (one Google sign-in for both, see `adopt`).
+pub const CALENDAR_SCOPE: &str = "https://www.googleapis.com/auth/calendar";
 /// An OAuth `state` is valid this long (the user logs in at Google meanwhile).
 pub const STATE_TTL_SECS: i64 = 15 * 60;
 /// Calendars are refreshed at most this often per user (on demand).
@@ -105,9 +108,9 @@ impl GoogleCalendar {
     /// also set as a cookie in the browser that asked, and the callback checks
     /// both, so a connect link sent to someone else cannot attach their Google
     /// account to the sender's Rav account.
-    pub fn auth_url(&self, user_hash: &str, nonce: &str) -> String {
+    pub fn auth_url(&self, user_hash: &str, nonce: &str, login_hint: Option<&str>) -> String {
         let state = B64.encode(self.seal(format!("{user_hash}|{}|{nonce}", now() + STATE_TTL_SECS).as_bytes()));
-        let q = [
+        let mut q = vec![
             ("client_id", self.client_id.as_str()),
             ("redirect_uri", self.redirect_uri.as_str()),
             ("response_type", "code"),
@@ -118,6 +121,10 @@ impl GoogleCalendar {
             ("include_granted_scopes", "true"),
             ("state", state.as_str()),
         ];
+        // Turning the calendar on for a connected account: that Google account.
+        if let Some(hint) = login_hint.filter(|h| h.contains('@')) {
+            q.push(("login_hint", hint));
+        }
         let query: Vec<String> = q.iter().map(|(k, v)| format!("{k}={}", urlencoding(v))).collect();
         format!("{AUTH_URL}?{}", query.join("&"))
     }
@@ -344,11 +351,20 @@ fn id_token_email(id_token: &str) -> Option<String> {
 // Accounts, tokens and sync
 // ---------------------------------------------------------------------------
 
+/// The tokens of a Google sign-in made for mail (see `GoogleCalendar::adopt`).
+pub struct SignInTokens {
+    pub refresh: String,
+    pub access: String,
+    pub expires_in: i64,
+}
+
 /// A connected account as the settings page shows it.
 #[derive(Serialize)]
 pub struct AccountView {
     pub id: i64,
     pub email: String,
+    /// The connected account (Settings → Accounts) this calendar connection belongs to.
+    pub fetch_account_id: Option<i64>,
     pub calendars: Vec<CalendarView>,
 }
 
@@ -364,9 +380,9 @@ pub struct CalendarView {
 
 pub fn list_accounts(conn: &Connection) -> Result<Vec<AccountView>, String> {
     let mut accounts: Vec<AccountView> = conn
-        .prepare("SELECT id, email FROM google_accounts ORDER BY id")
+        .prepare("SELECT id, email, fetch_account_id FROM google_accounts ORDER BY id")
         .and_then(|mut st| {
-            st.query_map([], |r| Ok(AccountView { id: r.get(0)?, email: r.get(1)?, calendars: Vec::new() }))?
+            st.query_map([], |r| Ok(AccountView { id: r.get(0)?, email: r.get(1)?, fetch_account_id: r.get(2)?, calendars: Vec::new() }))?
                 .collect()
         })
         .map_err(|e| e.to_string())?;
@@ -444,19 +460,72 @@ impl GoogleCalendar {
                 params![email2, sealed, tokens.access_token, expires],
             )
             .map_err(|e| e.to_string())?;
-            Ok(())
+            db::fetch_accounts::link_calendars(conn)
         })
         .await?;
         Ok(email)
     }
 
+    /// Keep the calendar connection of a Google sign-in made for mail that
+    /// also asked for the calendar scope (Settings → Accounts, one sign-in for
+    /// both): the same refresh token, sealed with this module's key, linked to
+    /// the connected account.
+    pub async fn adopt(
+        &self,
+        pool: &db::pool::DbPoolManager,
+        user_hash: &str,
+        email: &str,
+        tokens: &SignInTokens,
+        fetch_account_id: i64,
+    ) -> Result<(), String> {
+        let sealed = self.seal(tokens.refresh.as_bytes());
+        let expires = now() + tokens.expires_in - 60;
+        let (email, access) = (email.to_string(), tokens.access.clone());
+        db::pool::with_user_db(pool, user_hash, move |conn| {
+            conn.execute(
+                "INSERT INTO google_accounts (email, refresh_token_enc, access_token, access_expires, fetch_account_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(email) DO UPDATE SET refresh_token_enc = ?2, access_token = ?3, access_expires = ?4,
+                     fetch_account_id = ?5",
+                params![email, sealed, access, expires, fetch_account_id],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+        })
+        .await
+    }
+
     /// Forget an account (and ask Google to drop Rav's access).
     pub async fn disconnect(&self, pool: &db::pool::DbPoolManager, user_hash: &str, account_id: i64) -> Result<(), String> {
+        self.disconnect_for_removal(pool, user_hash, account_id, 0).await
+    }
+
+    /// Disconnect while the connected account `removing` (0: none) is being
+    /// removed too: its mail sign-in then no longer holds the grant.
+    pub async fn disconnect_for_removal(
+        &self,
+        pool: &db::pool::DbPoolManager,
+        user_hash: &str,
+        account_id: i64,
+        removing: i64,
+    ) -> Result<(), String> {
         let sealed: Option<Vec<u8>> = db::pool::with_user_db(pool, user_hash, move |conn| {
-            let sealed = conn
+            let sealed: Option<Vec<u8>> = conn
                 .query_row("SELECT refresh_token_enc FROM google_accounts WHERE id = ?1", [account_id], |r| r.get(0))
                 .optional()
                 .map_err(|e| e.to_string())?;
+            // Revoking a token ends the whole grant at Google, also the mail
+            // access of a connected account signed in with the same Google
+            // account: then only Rave's calendar copy is forgotten.
+            let mail_uses_grant: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM fetch_accounts f JOIN google_accounts g ON lower(f.username) = lower(g.email)
+                     WHERE g.id = ?1 AND f.auth = 'google' AND f.id <> ?2)",
+                    params![account_id, removing],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            let sealed = sealed.filter(|_| !mail_uses_grant);
             conn.execute("DELETE FROM google_events WHERE account_id = ?1", [account_id]).map_err(|e| e.to_string())?;
             conn.execute("DELETE FROM google_calendars WHERE account_id = ?1", [account_id]).map_err(|e| e.to_string())?;
             conn.execute("DELETE FROM google_accounts WHERE id = ?1", [account_id]).map_err(|e| e.to_string())?;
@@ -1382,7 +1451,7 @@ mod tests {
             http: reqwest::Client::new(),
             last_sync: Mutex::new(HashMap::new()),
         };
-        let url = g.auth_url("userhash1", "n0nce");
+        let url = g.auth_url("userhash1", "n0nce", None);
         let state = url.split("state=").nth(1).unwrap();
         assert_eq!(g.verify_state(state, Some("n0nce")).as_deref(), Some("userhash1"));
         // Another browser (no or another nonce cookie) cannot use the link.

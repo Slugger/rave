@@ -42,18 +42,36 @@ pub async fn get_identity_handler(
     }
 }
 
+/// What `POST /api/identities` takes: the identity, and optionally the
+/// connected account it belongs to and its Reply-To.
+#[derive(serde::Deserialize)]
+pub struct CreateInput {
+    #[serde(flatten)]
+    data: CreateIdentity,
+    #[serde(default)]
+    account_id: Option<i64>,
+    #[serde(default)]
+    reply_to: String,
+}
+
 /// `POST /api/identities` — create a new identity.
 pub async fn create_identity_handler(
     Extension(session): Extension<SessionState>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
-    Json(data): Json<CreateIdentity>,
+    Json(input): Json<CreateInput>,
 ) -> Result<Response, AppError> {
+    let CreateInput { data, account_id, reply_to } = input;
     if data.email.trim().is_empty() {
         return Err(AppError::BadRequest("Email is required".to_string()).with_code(crate::error::codes::EMAIL_REQUIRED));
     }
 
     let identity = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-        db::identities::create_identity(conn, &data)
+        if let Some(id) = account_id
+            && db::fetch_accounts::get_account(conn, id)?.is_none()
+        {
+            return Err("No such account".to_string());
+        }
+        db::identities::create_identity_with(conn, &data, account_id, &reply_to)
     })
     .await
     .map_err(AppError::InternalError)?;

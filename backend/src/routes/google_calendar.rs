@@ -1,7 +1,7 @@
 //! Google calendar accounts (see `crate::calendar::google`).
 //!
 //! - `GET  /api/calendar/google`                 accounts and their calendars
-//! - `GET  /api/calendar/google/connect`         Google's login URL
+//! - `GET  /api/calendar/google/connect?hint=`   Google's login URL (`hint`: the address to sign in as)
 //! - `GET  /api/calendar/google/callback`        where Google returns the browser (no session header)
 //! - `PUT  /api/calendar/google/calendars`       show or hide a calendar
 //! - `POST /api/calendar/google/sync`            sync now
@@ -37,12 +37,18 @@ pub async fn list(
 
 const NONCE_COOKIE: &str = "rav_google_oauth";
 
+#[derive(Deserialize)]
+pub struct ConnectQuery {
+    hint: Option<String>,
+}
+
 pub async fn connect(
     Extension(session): Extension<SessionState>,
     Extension(config): Extension<Arc<crate::config::AppConfig>>,
+    Query(q): Query<ConnectQuery>,
 ) -> Result<Response, AppError> {
     let nonce = crate::auth::session::SessionStore::generate_token();
-    let url = service()?.auth_url(&session.user_hash, &nonce);
+    let url = service()?.auth_url(&session.user_hash, &nonce, q.hint.as_deref());
     // Lax, so it comes back with Google's top-level redirect to the callback.
     let secure = if config.environment != "development" { " Secure;" } else { "" };
     let base = config.base_path.clone().unwrap_or_default();
@@ -75,7 +81,7 @@ pub struct CallbackQuery {
 
 /// Google sends the browser here after login. The user comes from the signed
 /// `state` (this request carries no session header); the page then returns
-/// to Settings → Calendars with the outcome in the hash.
+/// to Settings → Accounts → Connected accounts with the outcome in the query.
 pub async fn callback(
     Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
     Extension(config): Extension<Arc<crate::config::AppConfig>>,
@@ -92,7 +98,7 @@ pub async fn callback(
     let back = |status: &str| {
         (
             axum::http::StatusCode::SEE_OTHER,
-            [(header::LOCATION, format!("{base}/mail?google={status}#/settings/calendars"))],
+            [(header::LOCATION, format!("{base}/mail?google={status}#/settings/connected"))],
         )
             .into_response()
     };

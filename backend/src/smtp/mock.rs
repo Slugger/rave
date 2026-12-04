@@ -120,6 +120,7 @@ mod tests {
             text_body: "Hello, world!".to_string(),
             html_body: None,
             in_reply_to: None,
+            reply_to: None,
             references: None,
             attachments: vec![],
             auto_submitted: false,
@@ -149,6 +150,7 @@ mod tests {
             text_body: "Please read.".to_string(),
             html_body: Some("<p>Please read.</p>".to_string()),
             in_reply_to: Some("<original@example.com>".to_string()),
+            reply_to: None,
             references: Some("<original@example.com>".to_string()),
             attachments: vec![AttachmentData {
                 filename: "notes.txt".to_string(),

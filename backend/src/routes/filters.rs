@@ -553,6 +553,7 @@ pub async fn apply_filters_handler(
                                 ),
                                 html_body: None,
                                 in_reply_to: None,
+                                reply_to: None,
                                 references: None,
                                 attachments: vec![],
                                 auto_submitted: false,

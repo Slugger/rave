@@ -346,6 +346,11 @@ impl SmtpClient for RealSmtpClient {
             builder = builder.bcc(mailbox);
         }
 
+        // Reply-To of the sending identity (skipped if it does not parse).
+        if let Some(mailbox) = message.reply_to.as_deref().and_then(|r| r.parse::<Mailbox>().ok()) {
+            builder = builder.reply_to(mailbox);
+        }
+
         // Add In-Reply-To header.
         if let Some(ref irt) = message.in_reply_to {
             builder = builder.in_reply_to(irt.clone());
