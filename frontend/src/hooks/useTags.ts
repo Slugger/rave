@@ -3,6 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { translate } from "@/lib/i18n";
 import { apiGet, apiPost, apiPut, apiDelete } from "@/lib/api";
 import { resolveFolderId } from "@/lib/folders";
 import { noteOwnFlagChange } from "@/lib/ownFlagChanges";
@@ -98,9 +99,7 @@ function patchTagged(
 
 function noteLocalOnly(result: TagMessagesResult | undefined): void {
   if (result?.local_only) {
-    toast.info(
-      "This mail server does not allow tags (IMAP keywords) in this folder. The tag is kept in Rave only; other mail programs won't see it.",
-    );
+    toast.info(translate("tags")("localOnly"));
   }
 }
 

@@ -4,6 +4,7 @@ import { useState, useRef, useCallback, useMemo } from "react";
 import { AnimatePresence } from "framer-motion";
 import { Tag, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { useUiStore } from "@/stores/useUiStore";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
@@ -21,6 +22,7 @@ interface TagPickerProps {
 }
 
 export function TagPicker({ folder, uid }: TagPickerProps) {
+  const tr = useTranslations("tags");
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
@@ -59,7 +61,7 @@ export function TagPicker({ folder, uid }: TagPickerProps) {
         )}
       >
         <Tag className="size-4" />
-        <span className="hidden xl:inline">Tags</span>
+        <span className="hidden xl:inline">{tr("tags")}</span>
       </button>
 
       <AnimatePresence>
@@ -73,7 +75,7 @@ export function TagPicker({ folder, uid }: TagPickerProps) {
         >
           {allTags.length === 0 && (
             <span className="block px-3 py-1.5 text-sm text-muted-foreground">
-              No tags yet
+              {tr("noTagsYet")}
             </span>
           )}
           {allTags.map((tag) => {

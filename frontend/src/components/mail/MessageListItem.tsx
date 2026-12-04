@@ -15,6 +15,7 @@ import { formatSnoozeTime } from "@/lib/snooze";
 import { formatSendTime } from "@/lib/sendLater";
 import { effectiveSwipeAction, type RowSwipe, type SwipeAction } from "@/lib/swipe";
 import { SwipeableRow } from "./SwipeableRow";
+import { useTranslations } from "@/lib/i18n";
 
 
 interface MessageListItemProps {
@@ -55,13 +56,16 @@ export const MessageListItem = memo(function MessageListItem({
   scheduledFor,
   swipe,
 }: MessageListItemProps) {
+  // Also re-renders this memoized row when the language changes.
+  const t = useTranslations("mailList");
   const isUnread = message.unread_count > 0;
   const isFlagged = message.flags.includes("\\Flagged");
   const isThread = message.thread_count > 1;
   const sender = message.from_name || message.from_address;
   const formattedDate = scheduledFor
-    ? `Scheduled for ${formatSendTime(scheduledFor)}`
-    : snoozedUntil ? `until ${formatSnoozeTime(snoozedUntil)}` : formatDate(message.date);
+    ? t("scheduledFor", { time: formatSendTime(scheduledFor) })
+    : snoozedUntil ? t("snoozedUntil", { time: formatSnoozeTime(snoozedUntil) }) : formatDate(message.date);
+  const subject = message.subject || t("noSubject");
   const updateFlags = useUpdateFlags();
   const prefetch = usePrefetchMessage();
   // Hovering for a moment (or touching the row) loads the message ahead of the click.
@@ -172,7 +176,7 @@ export const MessageListItem = memo(function MessageListItem({
         {bulkSelectMode ? (
           <button
             type="button"
-            aria-label={isBulkSelected ? "Deselect" : "Select"}
+            aria-label={isBulkSelected ? t("deselect") : t("select")}
             onClick={(e) => { e.stopPropagation(); onBulkToggle(message.uid); }}
             className={cn(
               "flex size-4 shrink-0 items-center justify-center rounded border transition-colors",
@@ -190,7 +194,7 @@ export const MessageListItem = memo(function MessageListItem({
         ) : (
           <button
             type="button"
-            aria-label={isUnread ? "Mark as read" : "Mark as unread"}
+            aria-label={isUnread ? t("markAsRead") : t("markAsUnread")}
             onClick={toggleRead}
             className="flex size-4 shrink-0 items-center justify-center rounded-full hover:bg-muted-foreground/20"
           >
@@ -206,7 +210,7 @@ export const MessageListItem = memo(function MessageListItem({
         {/* Star */}
         <button
           type="button"
-          aria-label={isFlagged ? "Unstar" : "Star"}
+          aria-label={isFlagged ? t("unstar") : t("star")}
           onClick={toggleStar}
           className="flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted-foreground/20"
         >
@@ -224,7 +228,7 @@ export const MessageListItem = memo(function MessageListItem({
         <span className="shrink-0 text-muted-foreground/50">&middot;</span>
 
         {/* Subject */}
-        <span className={cn("min-w-0 flex-1 truncate", isFlagged && "text-primary")}>{message.subject || "(no subject)"}</span>
+        <span className={cn("min-w-0 flex-1 truncate", isFlagged && "text-primary")}>{subject}</span>
 
         {/* Thread count badge */}
         {isThread && (
@@ -238,7 +242,7 @@ export const MessageListItem = memo(function MessageListItem({
 
         {/* Reaction emoji */}
         {message.reaction && (
-          <span className="shrink-0 text-base leading-none" title="Reaction">
+          <span className="shrink-0 text-base leading-none" title={t("reaction")}>
             {message.reaction}
           </span>
         )}
@@ -290,7 +294,7 @@ export const MessageListItem = memo(function MessageListItem({
         {/* Avatar: tap to select for bulk actions */}
         <button
           type="button"
-          aria-label={isBulkSelected ? "Deselect" : "Select"}
+          aria-label={isBulkSelected ? t("deselect") : t("select")}
           onClick={(e) => { e.stopPropagation(); onBulkToggle(message.uid); }}
           className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-full text-base font-medium text-white"
           style={{ backgroundColor: isBulkSelected ? "var(--primary)" : avatarColor(message.from_address || sender) }}
@@ -317,7 +321,7 @@ export const MessageListItem = memo(function MessageListItem({
             )}
             {message.has_attachments && <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />}
             {isUnread && (
-              <button type="button" aria-label="Mark as read" onClick={toggleRead} className="flex size-4 shrink-0 items-center justify-center">
+              <button type="button" aria-label={t("markAsRead")} onClick={toggleRead} className="flex size-4 shrink-0 items-center justify-center">
                 <span className="size-2 rounded-full bg-primary" />
               </button>
             )}
@@ -329,13 +333,13 @@ export const MessageListItem = memo(function MessageListItem({
           {/* Subject, tags, star */}
           <div className="flex items-center gap-1.5">
             <span className={cn("min-w-0 flex-1 truncate text-sm", isUnread ? "font-medium text-foreground" : "text-foreground/80", isFlagged && "text-primary")}>
-              {message.subject || "(no subject)"}
+              {subject}
             </span>
             <TagDots tags={message.tags} />
             {message.reaction && <span className="shrink-0 text-sm leading-none">{message.reaction}</span>}
             <button
               type="button"
-              aria-label={isFlagged ? "Unstar" : "Star"}
+              aria-label={isFlagged ? t("unstar") : t("star")}
               onClick={toggleStar}
               className="flex size-5 shrink-0 items-center justify-center"
             >
@@ -401,7 +405,7 @@ export const MessageListItem = memo(function MessageListItem({
         {/* Star */}
         <button
           type="button"
-          aria-label={isFlagged ? "Unstar" : "Star"}
+          aria-label={isFlagged ? t("unstar") : t("star")}
           onClick={toggleStar}
           className="flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted-foreground/20"
         >
@@ -419,7 +423,7 @@ export const MessageListItem = memo(function MessageListItem({
         {bulkSelectMode ? (
           <button
             type="button"
-            aria-label={isBulkSelected ? "Deselect" : "Select"}
+            aria-label={isBulkSelected ? t("deselect") : t("select")}
             onClick={(e) => { e.stopPropagation(); onBulkToggle(message.uid); }}
             className={cn(
               "flex size-4 shrink-0 items-center justify-center rounded border transition-colors",
@@ -437,7 +441,7 @@ export const MessageListItem = memo(function MessageListItem({
         ) : (
           <button
             type="button"
-            aria-label={isUnread ? "Mark as read" : "Mark as unread"}
+            aria-label={isUnread ? t("markAsRead") : t("markAsUnread")}
             onClick={toggleRead}
             className="flex size-4 shrink-0 items-center justify-center rounded-full hover:bg-muted-foreground/20"
           >
@@ -452,7 +456,7 @@ export const MessageListItem = memo(function MessageListItem({
 
         <span className="min-w-0 flex-1 truncate text-sm">
           <span className={cn(isUnread ? "font-medium" : "font-normal", isFlagged ? "text-primary" : "text-foreground")}>
-            {message.subject || "(no subject)"}
+            {subject}
           </span>
           {message.snippet && (
             <span className="font-normal text-muted-foreground">
@@ -474,7 +478,7 @@ export const MessageListItem = memo(function MessageListItem({
 
         {/* Reaction emoji */}
         {message.reaction && (
-          <span className="shrink-0 text-base leading-none" title="Reaction">
+          <span className="shrink-0 text-base leading-none" title={t("reaction")}>
             {message.reaction}
           </span>
         )}

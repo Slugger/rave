@@ -15,9 +15,11 @@ import {
 } from "@/lib/snooze";
 import { cn } from "@/lib/utils";
 import { DateTimeField } from "@/components/calendar/DateTimeField";
+import { translate, useTranslations } from "@/lib/i18n";
 
 /** The quick picks and a custom date and time. */
 export function SnoozePicker({ onPick }: { onPick: (at: Date) => void }) {
+  const t = useTranslations("snooze");
   // Computed when the picker opens, so "Later today" is from now.
   const [now] = useState(() => new Date());
   const options = useMemo(() => snoozeOptions(now), [now]);
@@ -27,8 +29,8 @@ export function SnoozePicker({ onPick }: { onPick: (at: Date) => void }) {
   const valid = !!picked && picked > now;
 
   return (
-    <div className="py-1" role="menu" aria-label="Snooze until">
-      <div className="px-3 pb-1 pt-0.5 text-xs font-medium text-muted-foreground">Snooze until…</div>
+    <div className="py-1" role="menu" aria-label={t("snoozeUntil")}>
+      <div className="px-3 pb-1 pt-0.5 text-xs font-medium text-muted-foreground">{t("snoozeUntilEllipsis")}</div>
       {options.map((o) => (
         <button
           key={o.id}
@@ -51,13 +53,13 @@ export function SnoozePicker({ onPick }: { onPick: (at: Date) => void }) {
           }}
         >
           <DateTimeField
-            ariaLabel="Snooze until date and time"
+            ariaLabel={t("snoozeUntilDateTime")}
             value={value}
             onChange={setValue}
             autoFocus
           />
           <Button type="submit" size="sm" disabled={!valid}>
-            Snooze
+            {t("snooze")}
           </Button>
         </form>
       ) : (
@@ -68,7 +70,7 @@ export function SnoozePicker({ onPick }: { onPick: (at: Date) => void }) {
           className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70"
         >
           <CalendarClock className="size-3.5" />
-          Pick date &amp; time
+          {t("pickDateTime")}
         </button>
       )}
     </div>
@@ -81,7 +83,7 @@ export function SnoozeMenu({
   onOpenChange,
   onPick,
   disabled,
-  label = "Snooze",
+  label: labelProp,
   showLabel = "xl",
   withTooltip = true,
 }: {
@@ -95,6 +97,8 @@ export function SnoozeMenu({
   /** Inside an ActionTooltipProvider (the reading pane's action bar). */
   withTooltip?: boolean;
 }) {
+  const t = useTranslations("snooze");
+  const label = labelProp ?? t("snooze");
   const ref = useRef<HTMLDivElement>(null);
   const button = (
     <Button
@@ -132,7 +136,7 @@ export function SnoozeMenu({
 
   return (
     <div ref={ref} className="relative">
-      {withTooltip ? <ActionTooltip label={`${label} (B)`}>{button}</ActionTooltip> : button}
+      {withTooltip ? <ActionTooltip label={t("withShortcut", { label })}>{button}</ActionTooltip> : button}
       {open && !disabled ? (
         <div className="absolute left-0 top-full z-50 mt-1 min-w-[220px] rounded-md border border-border bg-popover shadow-md">
           <SnoozePicker
@@ -161,21 +165,22 @@ export function useSnoozeWithUndo(): (folder: string, uids: number[], until: Dat
         {
           onSuccess: (res) => {
             onDone?.();
-            toast(`Snoozed until ${formatSnoozeTime(until)}`, {
+            const t = translate("snooze");
+            toast(t("snoozedUntil", { time: formatSnoozeTime(until) }), {
               duration: 5000,
               action: res.message_ids.length
                 ? {
-                    label: "Undo",
+                    label: translate("common")("undo"),
                     onClick: () =>
                       unsnooze.mutate(
                         { messageIds: res.message_ids },
-                        { onError: (e) => toast.error(`Undo failed: ${e.message}`) },
+                        { onError: (e) => toast.error(translate("snooze")("undoFailed", { error: e.message })) },
                       ),
                   }
                 : undefined,
             });
           },
-          onError: (e) => toast.error(`Could not snooze: ${e.message}`),
+          onError: (e) => toast.error(translate("snooze")("snoozeFailed", { error: e.message })),
         },
       );
     },
@@ -193,8 +198,8 @@ export function useUnsnoozeNow(): (uids: number[]) => void {
       unsnooze.mutate(
         { uids },
         {
-          onSuccess: (res) => toast(res.moved ? "Unsnoozed" : "Nothing to unsnooze"),
-          onError: (e) => toast.error(`Could not unsnooze: ${e.message}`),
+          onSuccess: (res) => toast(res.moved ? translate("snooze")("unsnoozed") : translate("snooze")("nothingToUnsnooze")),
+          onError: (e) => toast.error(translate("snooze")("unsnoozeFailed", { error: e.message })),
         },
       );
     },

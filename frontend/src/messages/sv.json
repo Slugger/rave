@@ -643,5 +643,82 @@
         "condition": "{field} {op} ”{value}”"
       }
     }
+  },
+  "mailList": {
+    "actionFailed": "Misslyckades: {error}",
+    "archive": "Arkivera",
+    "archived": "Arkiverat",
+    "compose": "Skriv",
+    "delete": "Ta bort",
+    "deselect": "Avmarkera",
+    "deselectAll": "Avmarkera alla",
+    "emptyFolder": "Inga meddelanden i den här mappen",
+    "emptyTag": "Inga meddelanden med den här etiketten",
+    "hideReadingPane": "Dölj läsfönstret",
+    "loadFailed": "Det gick inte att läsa in meddelandena",
+    "loadingMore": "Läser in fler…",
+    "markAsRead": "Markera som läst",
+    "markAsUnread": "Markera som oläst",
+    "messageCount": "{count, plural, one {# meddelande} other {# meddelanden}}",
+    "movedToSpam": "Flyttat till skräppost",
+    "movedToTrash": "Flyttat till papperskorgen",
+    "noSubject": "(inget ämne)",
+    "reaction": "Reaktion",
+    "scheduledFor": "Schemalagt till {time}",
+    "scheduledInOutbox": "Meddelandet är schemalagt i utkorgen. Skicka det nu, eller avbryt det där för att redigera det.",
+    "select": "Markera",
+    "selectAll": "Markera alla",
+    "showReadingPane": "Visa läsfönstret",
+    "snooze": "Snooza",
+    "snoozedUntil": "till {time}",
+    "spam": "Skräppost",
+    "star": "Stjärnmärk",
+    "tagTitle": "Etikett: {name}",
+    "undoFailed": "Det gick inte att ångra: {error}",
+    "unstar": "Ta bort stjärna"
+  },
+  "bulk": {
+    "addTag": "Lägg till etikett",
+    "clearSelection": "Rensa markeringen",
+    "delete": "Ta bort",
+    "markAsRead": "Markera som läst",
+    "markAsUnread": "Markera som oläst",
+    "moveToFolder": "Flytta till mapp",
+    "noOtherFolders": "Inga andra mappar",
+    "noTags": "Inga etiketter",
+    "selected": "{count} markerade",
+    "skipped": "{count, plural, one {# meddelande hittades inte och hoppades över} other {# meddelanden hittades inte och hoppades över}}",
+    "snooze": "Snooza",
+    "star": "Stjärnmärk",
+    "unsnooze": "Avsluta snooze",
+    "unsnoozeTooltip": "Avsluta snooze – flytta tillbaka nu"
+  },
+  "snooze": {
+    "laterToday": "Senare i dag",
+    "nextWeek": "Nästa vecka",
+    "noSubject": "(inget ämne)",
+    "nothingToUnsnooze": "Inget var snoozat",
+    "pickDateTime": "Välj datum och tid",
+    "snooze": "Snooza",
+    "snoozeFailed": "Det gick inte att snooza: {error}",
+    "snoozeUntil": "Snooza till",
+    "snoozeUntilDateTime": "Snooza till datum och tid",
+    "snoozeUntilEllipsis": "Snooza till…",
+    "snoozedUntil": "Snoozat till {time}",
+    "thisWeekend": "I helgen",
+    "tomorrow": "I morgon",
+    "undoFailed": "Det gick inte att ångra: {error}",
+    "unsnoozeFailed": "Det gick inte att avsluta snooze: {error}",
+    "unsnoozed": "Snooze avslutad",
+    "withShortcut": "{label} (B)"
+  },
+  "tags": {
+    "localOnly": "E-postservern tillåter inte etiketter (IMAP-nyckelord) i den här mappen. Etiketten sparas bara i Rave; andra e-postprogram ser den inte.",
+    "noTagsYet": "Inga etiketter än",
+    "tags": "Etiketter"
+  },
+  "moveTo": {
+    "moveTo": "Flytta till…",
+    "noOtherFolders": "Inga andra mappar"
   }
 }

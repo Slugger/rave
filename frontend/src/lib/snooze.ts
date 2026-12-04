@@ -1,4 +1,5 @@
 import { appLocale } from "@/lib/dateLocale";
+import { translate } from "@/lib/i18n";
 
 /**
  * Snooze quick picks, in the browser's local time. Dates are built with the
@@ -47,13 +48,14 @@ export function nextWeek(now: Date): Date {
 
 /** The quick picks that make sense right now, soonest first. */
 export function snoozeOptions(now: Date = new Date()): SnoozeOption[] {
+  const t = translate("snooze");
   const options: SnoozeOption[] = [];
   const later = laterToday(now);
-  if (later) options.push({ id: "later", label: "Later today", at: later });
-  options.push({ id: "tomorrow", label: "Tomorrow", at: tomorrowMorning(now) });
+  if (later) options.push({ id: "later", label: t("laterToday"), at: later });
+  options.push({ id: "tomorrow", label: t("tomorrow"), at: tomorrowMorning(now) });
   const weekend = thisWeekend(now);
-  if (weekend) options.push({ id: "weekend", label: "This weekend", at: weekend });
-  options.push({ id: "nextweek", label: "Next week", at: nextWeek(now) });
+  if (weekend) options.push({ id: "weekend", label: t("thisWeekend"), at: weekend });
+  options.push({ id: "nextweek", label: t("nextWeek"), at: nextWeek(now) });
   return options;
 }
 

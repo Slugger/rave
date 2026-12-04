@@ -27,6 +27,7 @@ import { formatFolderName, isDraftsFolder } from "./FolderTree";
 import { BulkActionBar } from "./BulkActionBar";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 
 /** Pre-computed fade-slide variants keyed by animation mode — avoids per-render allocation. */
 const ROW_MOTION_VARIANTS_BY_MODE: Record<AnimationMode, MotionVariants> = Object.fromEntries(
@@ -77,13 +78,14 @@ function ToggleReadingPaneButton() {
   const position = useUiStore((s) => s.readingPane);
   const last = useUiStore((s) => s.lastReadingPane);
   const { setReadingPane } = useLayoutPrefs();
+  const t = useTranslations("mailList");
   const visible = position !== "off";
   const Icon = (visible ? position : last) === "bottom" ? PanelBottom : PanelRight;
 
   return (
     <button
       type="button"
-      aria-label={visible ? "Hide reading pane" : "Show reading pane"}
+      aria-label={visible ? t("hideReadingPane") : t("showReadingPane")}
       onClick={() => setReadingPane(visible ? "off" : last)}
       className={cn(
         "hidden md:flex size-6 items-center justify-center rounded transition-colors hover:bg-accent active:bg-accent/70",
@@ -96,6 +98,8 @@ function ToggleReadingPaneButton() {
 }
 
 export function MessageList() {
+  const t = useTranslations("mailList");
+  const tc = useTranslations("common");
   const activeFolder = useUiStore((s) => s.activeFolder);
   const snoozedFolder = useSnoozedFolder();
   const inSnoozed = activeFolder === snoozedFolder;
@@ -435,7 +439,7 @@ export function MessageList() {
           {!isLoading && !isError && (
             <button
               type="button"
-              aria-label={allSelected ? "Deselect all" : "Select all"}
+              aria-label={allSelected ? t("deselectAll") : t("selectAll")}
               disabled={messages.length === 0}
               onClick={handleSelectAllToggle}
               className={cn(
@@ -462,16 +466,16 @@ export function MessageList() {
             </button>
           )}
           <h2 className="text-sm font-semibold">
-            {isTagView ? `Tag: ${activeTagName ?? "..."}` : formatFolderName(activeFolder)}
+            {isTagView ? t("tagTitle", { name: activeTagName ?? "…" }) : formatFolderName(activeFolder)}
           </h2>
         </div>
         <div className="flex items-center gap-1.5">
           <span className="text-xs text-muted-foreground">
-            {isLoading && !data ? "\u2026" : `${totalCount} messages`}
+            {isLoading && !data ? "\u2026" : t("messageCount", { count: totalCount })}
           </span>
           <button
             type="button"
-            aria-label="Refresh"
+            aria-label={tc("refresh")}
             onClick={() => (isTagView ? refetch() : refreshFolder(activeFolder))}
             disabled={isFetching}
             className="hidden md:flex size-6 items-center justify-center rounded transition-colors hover:bg-accent disabled:opacity-50"
@@ -501,10 +505,10 @@ export function MessageList() {
       {isError && (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 py-8 text-center">
           <p className="text-sm text-muted-foreground">
-            Failed to load messages
+            {t("loadFailed")}
           </p>
           <Button variant="outline" size="sm" onClick={() => refetch()}>
-            Retry
+            {tc("retry")}
           </Button>
         </div>
       )}
@@ -518,7 +522,7 @@ export function MessageList() {
             <Inbox className="size-10 text-muted-foreground/40" strokeWidth={1.25} />
           )}
           <p className="text-sm font-medium text-muted-foreground">
-            {isTagView ? "No messages with this tag" : "No messages in this folder"}
+            {isTagView ? t("emptyTag") : t("emptyFolder")}
           </p>
           {(isTagView || activeFolder === "INBOX") && (
             <button
@@ -527,7 +531,7 @@ export function MessageList() {
               className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
             >
               <PenLine className="size-4" />
-              Compose
+              {t("compose")}
             </button>
           )}
         </div>
@@ -604,9 +608,7 @@ export function MessageList() {
                       onClick={(e) => {
                         const scheduledFor = scheduledDrafts.get(message.uid);
                         if (isDraftMessage && scheduledFor) {
-                          toast.info(
-                            "This message is scheduled in the Outbox. Send it now, or cancel it there to edit it.",
-                          );
+                          toast.info(t("scheduledInOutbox"));
                           if (isMobile) useUiStore.getState().setMobilePanelView("sidebar");
                           useUiStore.getState().setOutboxOpen(true);
                         } else if (isDraftMessage) {
@@ -635,7 +637,7 @@ export function MessageList() {
           )}
           {isFetchingNextPage && (
             <div className="flex items-center justify-center py-2">
-              <span className="text-xs text-muted-foreground">Loading more...</span>
+              <span className="text-xs text-muted-foreground">{t("loadingMore")}</span>
             </div>
           )}
         </div>

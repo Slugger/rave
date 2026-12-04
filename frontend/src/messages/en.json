@@ -643,5 +643,82 @@
         "condition": "{field} {op} \"{value}\""
       }
     }
+  },
+  "mailList": {
+    "actionFailed": "Failed: {error}",
+    "archive": "Archive",
+    "archived": "Archived",
+    "compose": "Compose",
+    "delete": "Delete",
+    "deselect": "Deselect",
+    "deselectAll": "Deselect all",
+    "emptyFolder": "No messages in this folder",
+    "emptyTag": "No messages with this tag",
+    "hideReadingPane": "Hide reading pane",
+    "loadFailed": "Failed to load messages",
+    "loadingMore": "Loading more...",
+    "markAsRead": "Mark as read",
+    "markAsUnread": "Mark as unread",
+    "messageCount": "{count, plural, one {# message} other {# messages}}",
+    "movedToSpam": "Moved to spam",
+    "movedToTrash": "Moved to trash",
+    "noSubject": "(no subject)",
+    "reaction": "Reaction",
+    "scheduledFor": "Scheduled for {time}",
+    "scheduledInOutbox": "This message is scheduled in the Outbox. Send it now, or cancel it there to edit it.",
+    "select": "Select",
+    "selectAll": "Select all",
+    "showReadingPane": "Show reading pane",
+    "snooze": "Snooze",
+    "snoozedUntil": "until {time}",
+    "spam": "Spam",
+    "star": "Star",
+    "tagTitle": "Tag: {name}",
+    "undoFailed": "Undo failed: {error}",
+    "unstar": "Unstar"
+  },
+  "bulk": {
+    "addTag": "Add tag",
+    "clearSelection": "Clear selection",
+    "delete": "Delete",
+    "markAsRead": "Mark as read",
+    "markAsUnread": "Mark as unread",
+    "moveToFolder": "Move to folder",
+    "noOtherFolders": "No other folders",
+    "noTags": "No tags",
+    "selected": "{count} selected",
+    "skipped": "{count, plural, one {# message could not be found and was skipped} other {# messages could not be found and were skipped}}",
+    "snooze": "Snooze",
+    "star": "Star",
+    "unsnooze": "Unsnooze",
+    "unsnoozeTooltip": "Unsnooze - move back now"
+  },
+  "snooze": {
+    "laterToday": "Later today",
+    "nextWeek": "Next week",
+    "noSubject": "(no subject)",
+    "nothingToUnsnooze": "Nothing to unsnooze",
+    "pickDateTime": "Pick date & time",
+    "snooze": "Snooze",
+    "snoozeFailed": "Could not snooze: {error}",
+    "snoozeUntil": "Snooze until",
+    "snoozeUntilDateTime": "Snooze until date and time",
+    "snoozeUntilEllipsis": "Snooze until…",
+    "snoozedUntil": "Snoozed until {time}",
+    "thisWeekend": "This weekend",
+    "tomorrow": "Tomorrow",
+    "undoFailed": "Undo failed: {error}",
+    "unsnoozeFailed": "Could not unsnooze: {error}",
+    "unsnoozed": "Unsnoozed",
+    "withShortcut": "{label} (B)"
+  },
+  "tags": {
+    "localOnly": "This mail server does not allow tags (IMAP keywords) in this folder. The tag is kept in Rave only; other mail programs won't see it.",
+    "noTagsYet": "No tags yet",
+    "tags": "Tags"
+  },
+  "moveTo": {
+    "moveTo": "Move to...",
+    "noOtherFolders": "No other folders"
   }
 }
