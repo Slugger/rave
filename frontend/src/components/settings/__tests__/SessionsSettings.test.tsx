@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { renderWithIntl } from "@/test/intl";
 import { SessionsSettings } from "../SessionsSettings";
 
 const h = vi.hoisted(() => ({
@@ -45,6 +46,16 @@ describe("SessionsSettings", () => {
     expect(within(rows[0]).queryByRole("button", { name: "Sign out" })).toBeNull();
     expect(within(rows[1]).getByText("Chrome on Android")).toBeDefined();
     expect(within(rows[1]).getByText(/198\.51\.100\.2 · Last active 10 min ago/)).toBeDefined();
+  });
+
+  it("speaks Swedish", () => {
+    renderWithIntl(<SessionsSettings />, { locale: "sv" });
+    const rows = screen.getAllByTestId("session-row");
+    expect(within(rows[0]).getByText("Den här enheten")).toBeDefined();
+    expect(within(rows[1]).getByText(/198\.51\.100\.2 · Senast aktiv för 10 min sedan/)).toBeDefined();
+    expect(within(rows[1]).getByRole("button", { name: "Logga ut" })).toBeDefined();
+    expect(screen.getByRole("button", { name: /Logga ut alla andra sessioner/ })).toBeDefined();
+    expect(screen.getByText("Push-enheter")).toBeDefined();
   });
 
   it("signs out another session after confirming", () => {
