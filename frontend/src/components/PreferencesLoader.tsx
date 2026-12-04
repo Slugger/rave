@@ -7,6 +7,7 @@ import { clearThemeTransitionArtifacts } from "@/lib/motion/theme-spread";
 import { useUiStore } from "@/stores/useUiStore";
 import type { ThemeMode } from "@/stores/useUiStore";
 import { getDateFormat, setDateFormat } from "@/lib/dateLocale";
+import { applyPalette, type PaletteId, type Tint } from "@/lib/palette";
 
 function applyTheme(theme: ThemeMode) {
   const root = document.documentElement;
@@ -42,6 +43,16 @@ export function PreferencesLoader() {
     setDateFormat(wanted);
     window.location.reload();
   }, [data?.date_format]);
+
+  // The account's colour palette (it follows light/dark on its own).
+  useEffect(() => {
+    if (!data) return;
+    applyPalette({
+      palette: (data.palette ?? "rave") as PaletteId,
+      accent: data.custom_accent ?? "#d9772b",
+      tint: (data.custom_tint ?? "warm") as Tint,
+    });
+  }, [data, data?.palette, data?.custom_accent, data?.custom_tint]);
 
   useEffect(() => {
     if (!data) return;

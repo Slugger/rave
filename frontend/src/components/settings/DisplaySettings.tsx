@@ -16,6 +16,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import type { ThemeMode } from "@/stores/useUiStore";
 import type { AnimationMode } from "@/lib/motion/config";
 import { cn } from "@/lib/utils";
+import { PalettePicker } from "./PalettePicker";
 
 function SegmentedControl<T extends string>({
   label,
@@ -130,6 +131,7 @@ export function DisplaySettings() {
         deep_index: false,
         mobile_nav_tabs: null,
         mobile_compose: null,
+        palette: "rave",
       },
       { onError: (e) => toast.error(`Failed to reset: ${e.message}`) },
     );
@@ -178,6 +180,8 @@ export function DisplaySettings() {
           ]}
           onChange={handleThemeChange}
         />
+
+        <PalettePicker prefs={prefs} />
 
         <SegmentedControl
           label="Compose format"

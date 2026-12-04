@@ -12,6 +12,9 @@ version may change configuration or behaviour. Details of each change are in
 - The search field suggests values while you type an operator: people for
   `from:`/`to:`/`cc:` (who you write to first), folders for `in:`, and dates for
   `after:`/`before:`/`date:` (quick picks and a month calendar).
+- Colour palettes (Settings → Display): Rave, Nordic, Forest, Ocean, Rosé,
+  Graphite, High contrast, and Custom (an accent colour and a warm/neutral/cool
+  background, kept readable), each in light and dark; saved with the account.
 - Saved searches can be edited (name and search) with the pencil next to them.
 
 ### Fixed

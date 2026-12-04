@@ -1,0 +1,104 @@
+"use client";
+
+import { Check } from "lucide-react";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import { PALETTES, applyPalette, paletteSwatch, type PaletteChoice, type PaletteId, type Tint } from "@/lib/palette";
+import { useUpdateDisplayPreferences, type DisplayPreferences } from "@/hooks/useDisplayPreferences";
+
+/**
+ * Colour palette (Settings → Display): presets with a light and a dark variant,
+ * and a custom one from an accent colour and a background tone. Saved with the
+ * account, so every device follows; applied here at once.
+ */
+export function PalettePicker({ prefs }: { prefs: DisplayPreferences }) {
+  const update = useUpdateDisplayPreferences();
+  const current: PaletteChoice = {
+    palette: (prefs.palette ?? "rave") as PaletteId,
+    accent: prefs.custom_accent ?? "#d9772b",
+    tint: (prefs.custom_tint ?? "warm") as Tint,
+  };
+
+  const choose = (next: Partial<PaletteChoice>) => {
+    const c = { ...current, ...next };
+    applyPalette(c);
+    update.mutate(
+      { palette: c.palette, custom_accent: c.accent, custom_tint: c.tint },
+      { onError: (e) => toast.error(`Failed to update: ${e.message}`) },
+    );
+  };
+
+  return (
+    <div className="space-y-2">
+      <div>
+        <p className="text-sm font-medium">Colours</p>
+        <p className="text-xs text-muted-foreground">A palette for light and dark mode (all devices)</p>
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {PALETTES.map((p) => {
+          const sw = paletteSwatch({ ...current, palette: p.id });
+          const active = current.palette === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => choose({ palette: p.id })}
+              aria-pressed={active}
+              title={p.hint}
+              className={cn(
+                "flex items-center gap-2 rounded-lg border p-2 text-left text-xs transition-colors hover:bg-accent",
+                active ? "border-primary ring-1 ring-primary" : "border-border",
+              )}
+            >
+              <span
+                className="relative flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border"
+                style={{ background: `linear-gradient(135deg, ${sw.surface} 50%, ${sw.accent} 50%)` }}
+              >
+                {active && <Check className="size-3.5 text-foreground mix-blend-difference" />}
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate font-medium">{p.name}</span>
+                <span className="block truncate text-muted-foreground">{p.hint}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {current.palette === "custom" && (
+        <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border p-3">
+          <label className="flex items-center gap-2 text-xs">
+            Accent
+            <input
+              type="color"
+              value={current.accent}
+              onChange={(e) => applyPalette({ ...current, accent: e.target.value })}
+              onBlur={(e) => choose({ accent: e.target.value })}
+              className="h-7 w-10 cursor-pointer rounded border border-border bg-transparent"
+              aria-label="Accent colour"
+            />
+          </label>
+          <div className="flex items-center gap-1 text-xs">
+            <span className="mr-1">Background</span>
+            {(["warm", "neutral", "cool"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => choose({ tint: t })}
+                aria-pressed={current.tint === t}
+                className={cn(
+                  "rounded-md border px-2 py-1 capitalize",
+                  current.tint === t ? "border-primary bg-accent font-medium" : "border-border hover:bg-accent",
+                )}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+          <p className="w-full text-[11px] text-muted-foreground">
+            Lightness is kept in a readable range; hover, selection and the dark variant are derived from the accent.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

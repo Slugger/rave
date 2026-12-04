@@ -19,6 +19,10 @@ export interface DisplayPreferences {
   undo_send_delay: number;
   /** How dates are written: the browser's way or ISO (2026-12-03 14:00). */
   date_format?: "browser" | "iso";
+  /** Colour palette (lib/palette.ts) and the custom palette's accent and tone. */
+  palette?: string;
+  custom_accent?: string;
+  custom_tint?: string;
 }
 
 interface UpdateDisplayPreferences {
@@ -33,6 +37,9 @@ interface UpdateDisplayPreferences {
   mobile_compose?: string | null;
   undo_send_delay?: number;
   date_format?: "browser" | "iso";
+  palette?: string;
+  custom_accent?: string;
+  custom_tint?: string;
 }
 
 /** Safely parse the mobile_nav_tabs JSON array. Malformed input returns []. */

@@ -12,7 +12,10 @@ fn map_update_error(message: String) -> AppError {
     let is_invalid_preference = message.starts_with("Invalid density:")
         || message.starts_with("Invalid theme:")
         || message.starts_with("Invalid compose_format:")
-        || message.starts_with("Invalid animation_mode:");
+        || message.starts_with("Invalid animation_mode:")
+        || message.starts_with("Invalid palette:")
+        || message.starts_with("Invalid custom_accent:")
+        || message.starts_with("Invalid custom_tint:");
 
     if is_invalid_preference {
         AppError::BadRequest(message)
@@ -111,6 +114,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             }),
         )
         .await;
@@ -158,6 +164,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             }),
         )
         .await;

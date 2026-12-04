@@ -17,6 +17,11 @@ pub struct DisplayPreferences {
     pub undo_send_delay: i64,
     /// 'browser' or 'iso' (Swedish style: 2026-12-03 14:00).
     pub date_format: String,
+    /// Colour palette: rave, nordic, forest, ocean, rose, graphite, contrast or custom.
+    pub palette: String,
+    /// Accent of the custom palette (#rrggbb) and its background tone (warm/neutral/cool).
+    pub custom_accent: String,
+    pub custom_tint: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -34,6 +39,12 @@ pub struct UpdateDisplayPreferences {
     #[serde(default)]
     pub date_format: Option<String>,
     pub undo_send_delay: Option<i64>,
+    #[serde(default)]
+    pub palette: Option<String>,
+    #[serde(default)]
+    pub custom_accent: Option<String>,
+    #[serde(default)]
+    pub custom_tint: Option<String>,
 }
 
 fn deserialize_animation_mode_field<'de, D>(
@@ -51,7 +62,8 @@ where
 pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> {
     let result = conn.query_row(
         "SELECT density, theme, language, compose_format, deep_index, animation_mode, updated_at,
-                mobile_nav_style, mobile_nav_tabs, mobile_compose, undo_send_delay, date_format
+                mobile_nav_style, mobile_nav_tabs, mobile_compose, undo_send_delay, date_format,
+                palette, custom_accent, custom_tint
          FROM display_preferences WHERE id = 1",
         [],
         |row| {
@@ -69,6 +81,9 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 mobile_compose: row.get(9)?,
                 undo_send_delay: row.get::<_, Option<i64>>(10)?.unwrap_or(5),
                 date_format: row.get::<_, Option<String>>(11)?.unwrap_or_else(|| "browser".to_string()),
+                palette: row.get::<_, Option<String>>(12)?.unwrap_or_else(|| "rave".to_string()),
+                custom_accent: row.get::<_, Option<String>>(13)?.unwrap_or_else(|| "#d9772b".to_string()),
+                custom_tint: row.get::<_, Option<String>>(14)?.unwrap_or_else(|| "warm".to_string()),
             })
         },
     );
@@ -88,6 +103,9 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             mobile_compose: None,
             undo_send_delay: 5,
             date_format: "browser".to_string(),
+            palette: "rave".to_string(),
+            custom_accent: "#d9772b".to_string(),
+            custom_tint: "warm".to_string(),
         }),
         Err(e) => Err(format!("Failed to get display preferences: {e}")),
     }
@@ -186,6 +204,31 @@ pub fn update_preferences(
         values.push(Box::new(v.clone()));
         idx += 1;
     }
+    if let Some(ref v) = data.palette {
+        if !matches!(v.as_str(), "rave" | "nordic" | "forest" | "ocean" | "rose" | "graphite" | "contrast" | "custom") {
+            return Err(format!("Invalid palette: {v}"));
+        }
+        sets.push(format!("palette = ?{idx}"));
+        values.push(Box::new(v.clone()));
+        idx += 1;
+    }
+    if let Some(ref v) = data.custom_accent {
+        let ok = v.len() == 7 && v.starts_with('#') && v[1..].chars().all(|c| c.is_ascii_hexdigit());
+        if !ok {
+            return Err(format!("Invalid custom_accent: {v}"));
+        }
+        sets.push(format!("custom_accent = ?{idx}"));
+        values.push(Box::new(v.to_ascii_lowercase()));
+        idx += 1;
+    }
+    if let Some(ref v) = data.custom_tint {
+        if !matches!(v.as_str(), "warm" | "neutral" | "cool") {
+            return Err(format!("Invalid custom_tint: {v}"));
+        }
+        sets.push(format!("custom_tint = ?{idx}"));
+        values.push(Box::new(v.clone()));
+        idx += 1;
+    }
     if let Some(delay) = data.undo_send_delay {
         if !(0..=60).contains(&delay) {
             return Err(format!("Invalid undo_send_delay: {delay} (must be 0-60)"));
@@ -246,6 +289,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             },
         )
         .unwrap();
@@ -273,6 +319,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             },
         )
         .unwrap();
@@ -299,6 +348,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             },
         )
         .unwrap();
@@ -326,6 +378,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             },
         );
 
@@ -351,6 +406,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             },
         );
 
@@ -376,6 +434,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             },
         )
         .unwrap();
@@ -402,6 +463,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             },
         );
 
@@ -427,6 +491,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             },
         )
         .unwrap();
@@ -461,6 +528,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             },
         )
         .unwrap();
@@ -486,6 +556,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             },
         );
 
@@ -511,6 +584,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             },
         )
         .unwrap();
@@ -530,6 +606,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             },
         )
         .unwrap();
@@ -555,6 +634,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             },
         )
         .unwrap();
@@ -574,6 +656,9 @@ mod tests {
                 mobile_compose: None,
                 date_format: None,
                 undo_send_delay: None,
+                palette: None,
+                custom_accent: None,
+                custom_tint: None,
             },
         )
         .unwrap();
@@ -595,6 +680,9 @@ mod tests {
             mobile_compose: None,
             date_format: None,
             undo_send_delay: None,
+            palette: None,
+            custom_accent: None,
+            custom_tint: None,
         }
     }
 

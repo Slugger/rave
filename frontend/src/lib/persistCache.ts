@@ -20,7 +20,7 @@ const MAX_MESSAGES = 40;
 const MAX_MESSAGE_CHARS = 300_000;
 const WRITE_EVERY_MS = 3000;
 /** Bump when the shape of cached data changes. */
-const VERSION = 1;
+const VERSION = 2;
 
 const KEEP = new Set([
   "folders",
@@ -29,7 +29,9 @@ const KEEP = new Set([
   "saved-searches",
   "recent-searches",
   "identities",
-  "display-preferences",
+  // Not "display-preferences": an older saved copy would be applied before the
+  // fresh one (a palette or date format just changed would flip back for a
+  // moment, or reload the page). Theme and palette start from localStorage.
   "tags",
   "health",
   "quota",
