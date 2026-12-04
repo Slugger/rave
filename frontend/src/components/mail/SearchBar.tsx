@@ -33,6 +33,7 @@ const SEARCH_TIPS = [
   { operator: "after:", example: "after:2024-01-01  or  after:last-week", desc: "after" },
   { operator: "before:", example: "before:2023  or  before:yesterday", desc: "before" },
   { operator: "has:attachment", example: "has:attachment", desc: "attachment" },
+  { operator: "filename:", example: "filename:offert", desc: "filename" },
   { operator: "has:invite", example: "has:invite", desc: "invite" },
   { operator: "is:", example: "is:unread  /  is:flagged  /  is:read", desc: "is" },
   { operator: "tag:", example: 'tag:work  or  tag:"to do"', desc: "tag" },

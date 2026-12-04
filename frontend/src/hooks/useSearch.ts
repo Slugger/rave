@@ -116,6 +116,8 @@ export function useSearch(
     settledQuery === normalizedQuery &&
     !local.isPlaceholderData &&
     !!firstPage &&
+    // The server says its index already covers the mailbox (SERVER_SEARCH).
+    firstPage.server_search !== false &&
     firstPage.results.length < FIRST_PAGE_SIZE;
 
   const server = useQuery({

@@ -516,7 +516,7 @@
       "indexDescription": "{size}, {count} meddelanden. En ombyggnad indexerar de cachade meddelandena på nytt, t.ex. när sökningen missar e-post.",
       "rebuilding": "Bygger om…",
       "rebuild": "Bygg om sökindex",
-      "confirmRebuild": "Bygga om sökindexet? Sökningen kan missa meddelanden tills det är klart (oftast en minut eller två).",
+      "confirmRebuild": "Bygga om sökindexet? Sökningen kan missa meddelanden tills det är klart (oftast en minut eller två). Bilagornas innehåll läses sedan in igen i bakgrunden.",
       "rebuildStarted": "Sökindexet byggs om",
       "rebuildFailed": "Kunde inte bygga om: {error}",
       "thisBrowser": "Den här webbläsaren",
@@ -536,7 +536,24 @@
       "otherAccountsLast": "Kontrollerades {ago}",
       "otherAccountsNever": "Inte kontrollerat än",
       "otherAccountsError": "Fel sedan {ago}: {error}",
-      "otherAccountsOff": "Av"
+      "otherAccountsOff": "Av",
+      "attachmentText": "Bilagornas innehåll",
+      "tikaOff": "Av",
+      "tikaOffDetail": "Inte inställt på den här servern (TIKA_URL): bara bilagornas namn genomsöks.",
+      "tikaConnected": "Tika ansluten",
+      "tikaUnreachable": "Tika nås inte",
+      "tikaUnreachableDetail": "Läsningen av bilagor väntar tills Tika-servern svarar; e-posten indexeras ändå.",
+      "attachmentProgress": "{done} av {messages} meddelanden med bilagor lästa, {attachments} bilagor indexerade",
+      "attachmentProgressDone": "Alla {messages} meddelanden med bilagor lästa, {attachments} bilagor indexerade",
+      "attachmentFailures": "{failed, plural, =0 {} one {# kunde inte läsas. } other {# kunde inte läsas. }}{retrying, plural, =0 {} one {# försöks igen.} other {# försöks igen.}}",
+      "serverSearch": "E-postserverns sökning",
+      "serverSearchSkipped": "Används inte: Raves eget index täcker brevlådan, bilagor inräknade",
+      "serverSearchUsed": "Frågas också tills Raves eget index täcker brevlådan",
+      "serverSearchAlways": "Frågas alltid också (SERVER_SEARCH=always)",
+      "serverSearchOff": "Används inte (SERVER_SEARCH=off)",
+      "serverSearchSkippedBadge": "Behövs inte",
+      "serverSearchUsedBadge": "Används",
+      "serverSearchOffBadge": "Av"
     },
     "sessions": {
       "title": "Sessioner",
@@ -1702,7 +1719,8 @@
       "invite": "Mötesinbjudningar",
       "is": "Filtrera på läst/flaggad",
       "tag": "Meddelanden med en etikett",
-      "negate": "Uteslut – sätt - framför en operator"
+      "negate": "Uteslut – sätt - framför en operator",
+      "filename": "Ord i en bilagas namn"
     },
     "chooseMonth": "Välj månad",
     "chooseYear": "Välj år",
@@ -1716,7 +1734,8 @@
       "monthStart": "Början av den här månaden",
       "yearStart": "Början av i år",
       "lastYearStart": "Början av förra året"
-    }
+    },
+    "matchInAttachment": "Träff i bilaga: {name}"
   },
   "contacts": {
     "title": "Kontakter",

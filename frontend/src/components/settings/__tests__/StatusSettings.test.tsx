@@ -85,6 +85,44 @@ describe("StatusSettings", () => {
     expect(h.clear).toHaveBeenCalled();
   });
 
+  it("shows attachment indexing and whether the mail server is still searched", () => {
+    h.status = {
+      ...status(),
+      search: {
+        tika: "connected",
+        attachments: { messages: 400, done: 150, failed: 2, retrying: 1, attachments: 230 },
+        server_search: "auto",
+        index_complete: false,
+      },
+    };
+    const { unmount } = renderIt();
+    expect(screen.getByText("Tika connected")).toBeDefined();
+    expect(screen.getByText(/150 of 400 messages with attachments read, 230 attachments indexed/)).toBeDefined();
+    expect(screen.getByText(/2 could not be read\. 1 will be tried again\./)).toBeDefined();
+    expect(screen.getByText("Also asked until Rave's own index covers the mailbox")).toBeDefined();
+    unmount();
+
+    h.status = {
+      ...status(),
+      search: {
+        tika: "unreachable",
+        attachments: { messages: 400, done: 400, failed: 0, retrying: 0, attachments: 512 },
+        server_search: "auto",
+        index_complete: true,
+      },
+    };
+    const second = renderIt();
+    expect(screen.getByText("Tika unreachable")).toBeDefined();
+    expect(screen.getByText(/All 400 messages with attachments read, 512 attachments indexed/)).toBeDefined();
+    expect(screen.getByText("Not needed")).toBeDefined();
+    second.unmount();
+
+    h.status = { ...status(), search: { tika: "off", attachments: null, server_search: "off", index_complete: false } };
+    renderIt();
+    expect(screen.getByText(/Not set up on this server \(TIKA_URL\)/)).toBeDefined();
+    expect(screen.getByText("Not used (SERVER_SEARCH=off)")).toBeDefined();
+  });
+
   it("names a failing live connection", () => {
     h.status = { ...status(), sync: { ...status().sync, idle: "error", idle_error: "connection refused", idle_since: now } };
     renderIt();

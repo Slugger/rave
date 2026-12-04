@@ -32,6 +32,57 @@ function backgroundText(b: ServerStatus["background"]): { key: BackgroundKey; to
   return { key: "bgStandingBy", tone: "muted" };
 }
 
+type SearchStatus = NonNullable<ServerStatus["search"]>;
+type Tone = "ok" | "warn" | "error" | "muted";
+
+/** Attachment text: the Tika server's state and how far the backfill has come. */
+function AttachmentIndexRow({ search }: { search: SearchStatus }) {
+  const t = useTranslations("settings.status");
+  const a = search.attachments;
+  if (search.tika === "off" || !a) {
+    return (
+      <SettingsRow id="setting-attachment-index" label={t("attachmentText")} description={t("tikaOffDetail")}>
+        <StatusBadge tone="muted">{t("tikaOff")}</StatusBadge>
+      </SettingsRow>
+    );
+  }
+  const counts = {
+    done: formatNumber(a.done),
+    messages: formatNumber(a.messages),
+    attachments: formatNumber(a.attachments),
+  };
+  const progress = a.done >= a.messages ? t("attachmentProgressDone", counts) : t("attachmentProgress", counts);
+  const failures = a.failed || a.retrying ? t("attachmentFailures", { failed: a.failed, retrying: a.retrying }) : "";
+  const description = [search.tika === "unreachable" ? t("tikaUnreachableDetail") : "", progress, failures]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <SettingsRow id="setting-attachment-index" label={t("attachmentText")} description={description}>
+      <StatusBadge tone={search.tika === "connected" ? "ok" : "error"}>
+        {search.tika === "connected" ? t("tikaConnected") : t("tikaUnreachable")}
+      </StatusBadge>
+    </SettingsRow>
+  );
+}
+
+/** Whether search still asks the mail server (SERVER_SEARCH). */
+function ServerSearchRow({ search }: { search: SearchStatus }) {
+  const t = useTranslations("settings.status");
+  const state: { text: string; badge: string; tone: Tone } =
+    search.server_search === "off"
+      ? { text: t("serverSearchOff"), badge: t("serverSearchOffBadge"), tone: "muted" }
+      : search.server_search === "always"
+        ? { text: t("serverSearchAlways"), badge: t("serverSearchUsedBadge"), tone: "muted" }
+        : search.index_complete
+          ? { text: t("serverSearchSkipped"), badge: t("serverSearchSkippedBadge"), tone: "ok" }
+          : { text: t("serverSearchUsed"), badge: t("serverSearchUsedBadge"), tone: "muted" };
+  return (
+    <SettingsRow id="setting-server-search" label={t("serverSearch")} description={state.text}>
+      <StatusBadge tone={state.tone}>{state.badge}</StatusBadge>
+    </SettingsRow>
+  );
+}
+
 /** Settings → Account → Status: sync, storage and version. */
 export function StatusSettings() {
   const { data: status, isLoading, isError } = useServerStatus();
@@ -185,6 +236,12 @@ export function StatusSettings() {
                 {rebuilding ? t("rebuilding") : t("rebuild")}
               </Button>
             </SettingsRow>
+            {status.search && (
+              <>
+                <AttachmentIndexRow search={status.search} />
+                <ServerSearchRow search={status.search} />
+              </>
+            )}
           </>
         )}
         <SettingsRow

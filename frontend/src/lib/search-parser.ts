@@ -33,6 +33,7 @@ const KNOWN_OPERATORS = new Set([
   "after",
   "before",
   "has",
+  "filename",
   "is",
   "tag",
 ]);
@@ -175,6 +176,8 @@ function plainFilterLabel(filter: ParsedFilter): string {
       return `has: ${filter.value}`;
     case "tag":
       return `tag: ${filter.value}`;
+    case "filename":
+      return `filename: ${filter.value}`;
     default:
       return `${filter.operator}: ${filter.value}`;
   }

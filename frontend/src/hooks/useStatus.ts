@@ -46,6 +46,20 @@ export interface ServerStatus {
     last_error_at: number | null;
     fetched_today: number;
   }[] | null;
+  /** Attachment text (Tika) and whether search still asks the mail server. */
+  search?: {
+    tika: "off" | "connected" | "unreachable";
+    /** null when Tika is off. */
+    attachments: {
+      messages: number;
+      done: number;
+      failed: number;
+      retrying: number;
+      attachments: number;
+    } | null;
+    server_search: "auto" | "always" | "off";
+    index_complete: boolean;
+  };
 }
 
 export function useServerStatus() {

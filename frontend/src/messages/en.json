@@ -516,7 +516,7 @@
       "indexDescription": "{size}, {count} messages. Rebuilding indexes the cached messages again, e.g. when search misses mail.",
       "rebuilding": "Rebuilding...",
       "rebuild": "Rebuild search index",
-      "confirmRebuild": "Rebuild the search index? Search may miss messages until it is done (usually a minute or two).",
+      "confirmRebuild": "Rebuild the search index? Search may miss messages until it is done (usually a minute or two). Attachment contents are then read again in the background.",
       "rebuildStarted": "Rebuilding the search index",
       "rebuildFailed": "Could not rebuild: {error}",
       "thisBrowser": "This browser",
@@ -536,7 +536,24 @@
       "otherAccountsLast": "Last checked {ago}",
       "otherAccountsNever": "Not checked yet",
       "otherAccountsError": "Failing since {ago}: {error}",
-      "otherAccountsOff": "Off"
+      "otherAccountsOff": "Off",
+      "attachmentText": "Attachment contents",
+      "tikaOff": "Off",
+      "tikaOffDetail": "Not set up on this server (TIKA_URL): only attachment names are searched.",
+      "tikaConnected": "Tika connected",
+      "tikaUnreachable": "Tika unreachable",
+      "tikaUnreachableDetail": "Attachment reading is paused until the Tika server answers; mail is still indexed.",
+      "attachmentProgress": "{done} of {messages} messages with attachments read, {attachments} attachments indexed",
+      "attachmentProgressDone": "All {messages} messages with attachments read, {attachments} attachments indexed",
+      "attachmentFailures": "{failed, plural, =0 {} one {# could not be read. } other {# could not be read. }}{retrying, plural, =0 {} one {# will be tried again.} other {# will be tried again.}}",
+      "serverSearch": "Mail server search",
+      "serverSearchSkipped": "Not used: Rave's own index covers the mailbox, attachments included",
+      "serverSearchUsed": "Also asked until Rave's own index covers the mailbox",
+      "serverSearchAlways": "Always asked too (SERVER_SEARCH=always)",
+      "serverSearchOff": "Not used (SERVER_SEARCH=off)",
+      "serverSearchSkippedBadge": "Not needed",
+      "serverSearchUsedBadge": "In use",
+      "serverSearchOffBadge": "Off"
     },
     "sessions": {
       "title": "Sessions",
@@ -1702,7 +1719,8 @@
       "invite": "Meeting invitations",
       "is": "Filter by read/flag state",
       "tag": "Messages with a tag",
-      "negate": "Exclude — negate any operator with -"
+      "negate": "Exclude — negate any operator with -",
+      "filename": "Words in an attachment's name"
     },
     "chooseMonth": "Choose month",
     "chooseYear": "Choose year",
@@ -1716,7 +1734,8 @@
       "monthStart": "Start of this month",
       "yearStart": "Start of this year",
       "lastYearStart": "Start of last year"
-    }
+    },
+    "matchInAttachment": "Match in attachment: {name}"
   },
   "contacts": {
     "title": "Contacts",

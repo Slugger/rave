@@ -35,6 +35,7 @@ function SearchResultRow({
   onClick: () => void;
 }) {
   const tm = useTranslations("mailList");
+  const ts = useTranslations("search");
   const sender = result.from_name || result.from_address;
   const formattedDate = formatDate(result.date);
   const isUnread = !result.flags.includes("\\Seen");
@@ -115,9 +116,21 @@ function SearchResultRow({
       </div>
 
       {/* Snippet */}
-      {result.snippet && (
+      {result.snippet && !result.attachment_match?.snippet && (
         <p className="truncate pl-3.5 text-xs text-muted-foreground">
           {result.snippet}
+        </p>
+      )}
+
+      {/* Where in the attachments it matched. The snippet is text from an
+          untrusted file: rendered as text, never as HTML. */}
+      {result.attachment_match && (
+        <p className="flex min-w-0 items-center gap-1 pl-3.5 text-xs text-muted-foreground" data-testid="attachment-match">
+          <Paperclip className="size-3 shrink-0" aria-hidden />
+          <span className="shrink-0 font-medium">{ts("matchInAttachment", { name: result.attachment_match.name })}</span>
+          {result.attachment_match.snippet && (
+            <span className="min-w-0 truncate">– {result.attachment_match.snippet}</span>
+          )}
         </p>
       )}
     </button>
