@@ -84,7 +84,7 @@ jobs:
         run: bun run build
 
       - name: Upload static export artifact
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v4
         with:
           name: frontend-static
