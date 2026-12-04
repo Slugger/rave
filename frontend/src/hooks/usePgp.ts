@@ -26,7 +26,10 @@ export function useServerCapability(cap: ServerCapability, whileLoading = true):
   const { data } = useQuery({
     queryKey: ["health"],
     queryFn: () => apiGet<HealthResponse>("/health"),
-    staleTime: Infinity,
+    // Kept in the persisted cache for a quick start, but checked again on each
+    // start: with Infinity a device kept the capabilities from before a deploy
+    // and never showed new features (Other accounts).
+    staleTime: 5 * 60_000,
   });
   return data?.capabilities.includes(cap) ?? whileLoading;
 }
