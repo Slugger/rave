@@ -30,6 +30,20 @@ vi.mock("@/hooks/useSavedSearches", () => ({
   useDeleteSavedSearch: () => ({ mutate: mockSaved.remove }),
 }));
 
+vi.mock("@/hooks/useAutocomplete", () => ({
+  useAutocomplete: (q: string) => ({
+    results: q.length >= 2 ? [{ item: { email: "olle@example.com", name: "Olle O", source: "known" }, score: 1 }] : [],
+    isLoading: false,
+    error: null,
+  }),
+}));
+vi.mock("@/hooks/useFolders", () => ({
+  useFolders: () => ({ data: { folders: [{ name: "INBOX" }, { name: "Receipts" }] } }),
+}));
+vi.mock("@tanstack/react-query", () => ({
+  useQuery: () => ({ data: { suggestions: [{ email: "maja@example.org", name: "Maja", last_sent: 5 }] } }),
+}));
+
 vi.mock("@/hooks/useRecentSearches", () => ({
   useRecentSearches: () => ({ data: mockRecent.list }),
   useRememberSearch: () => mockRecent.remember,
@@ -53,6 +67,22 @@ describe("SearchBar", () => {
     mockSaved.list = [];
     mockSaved.save.mockReset();
     mockSaved.remove.mockReset();
+  });
+
+  it("suggests people for from: and folders for in:, and fills in the value", () => {
+    render(<SearchBar />);
+    const input = screen.getByPlaceholderText("Search mail... (Ctrl+K)") as HTMLInputElement;
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "from:" } });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Majamaja@example.org"]);
+    fireEvent.change(input, { target: { value: "hej from:al" } });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("hej from:olle@example.com ");
+    fireEvent.change(input, { target: { value: "in:rec" } });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Receipts"]);
+    fireEvent.change(input, { target: { value: "after:" } });
+    expect(screen.getAllByRole("option").length).toBeGreaterThan(3);
   });
 
   it("saves the active search and shows when it is saved", () => {

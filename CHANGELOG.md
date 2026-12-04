@@ -9,6 +9,9 @@ version may change configuration or behaviour. Details of each change are in
 ### Added
 - `has:invite` (also `has:meeting`, `is:invite`) finds meeting invitations, so they
   can be a saved search.
+- The search field suggests values while you type an operator: people for
+  `from:`/`to:`/`cc:` (who you write to first), folders for `in:`, and dates for
+  `after:`/`before:`/`date:`.
 
 ### Fixed
 - Answering a meeting invitation sent to a connected Google account answers it in

@@ -7,6 +7,11 @@ import { useUiStore } from "@/stores/useUiStore";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useForgetSearch, useRecentSearches, useRememberSearch } from "@/hooks/useRecentSearches";
 import { useDeleteSavedSearch, useSaveSearch, useSavedSearches } from "@/hooks/useSavedSearches";
+import { useAutocomplete } from "@/hooks/useAutocomplete";
+import { useFolders } from "@/hooks/useFolders";
+import { useQuery } from "@tanstack/react-query";
+import { apiGet } from "@/lib/api";
+import { decodeImapUtf7 } from "@/lib/imapUtf7";
 import {
   getFilterLabel,
   isValidCommittedSearch,
@@ -29,6 +34,39 @@ const SEARCH_TIPS = [
   { operator: "is:", example: "is:unread  /  is:flagged  /  is:read", desc: "Filter by read/flag state" },
   { operator: "-operator:", example: "-from:newsletter@", desc: "Exclude — negate any operator with -" },
 ];
+
+/** A Date as YYYY-MM-DD in local time. */
+function isoDay(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** Values offered after after:/before: (relative words the server knows, and a few dates) and date:. */
+function dateSuggestions(op: string): { key: string; label: string; sub?: string; insert: string }[] {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const month = (yy: number, mm: number) => `${yy}-${String(mm + 1).padStart(2, "0")}`;
+  if (op === "date") {
+    const lastMonth = new Date(y, m - 1, 1);
+    return [
+      { key: "today", label: "Today", sub: isoDay(now), insert: isoDay(now) },
+      { key: "month", label: "This month", sub: month(y, m), insert: month(y, m) },
+      { key: "lastmonth", label: "Last month", sub: month(lastMonth.getFullYear(), lastMonth.getMonth()), insert: month(lastMonth.getFullYear(), lastMonth.getMonth()) },
+      { key: "year", label: "This year", sub: String(y), insert: String(y) },
+      { key: "lastyear", label: "Last year", sub: String(y - 1), insert: String(y - 1) },
+    ];
+  }
+  return [
+    { key: "today", label: "Today", sub: "today", insert: "today" },
+    { key: "yesterday", label: "Yesterday", sub: "yesterday", insert: "yesterday" },
+    { key: "week", label: "A week ago", sub: "last-week", insert: "last-week" },
+    { key: "month", label: "A month ago", sub: "last-month", insert: "last-month" },
+    { key: "monthstart", label: "Start of this month", sub: isoDay(new Date(y, m, 1)), insert: isoDay(new Date(y, m, 1)) },
+    { key: "yearstart", label: "Start of this year", sub: `${y}-01-01`, insert: `${y}-01-01` },
+    { key: "lastyearstart", label: "Start of last year", sub: `${y - 1}-01-01`, insert: `${y - 1}-01-01` },
+  ];
+}
 
 /**
  * `embedded`: inside the phone header (no own border or padding).
@@ -76,12 +114,57 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
   const recentShown = (recentSearches ?? [])
     .filter((q) => !typed || (q.toLowerCase().includes(typed) && q.toLowerCase() !== typed))
     .slice(0, 10);
-  const showRecent = focused && !showTips && recentShown.length > 0;
+
+  // Typing a value for from:/to:/cc: suggests people (who you write to first),
+  // and for in:/folder: your folders. The suggestion replaces the word being typed.
+  const opMatch = /(^|\s)(-?)(from|to|cc|in|folder|after|before|date):("?)([^\s"]*)$/i.exec(inputValue);
+  const op = opMatch ? opMatch[3].toLowerCase() : null;
+  const opValue = opMatch ? opMatch[5] : "";
+  const isPersonOp = op === "from" || op === "to" || op === "cc";
+  const { results: people } = useAutocomplete(isPersonOp ? opValue : "", 120, "recent");
+  const { data: everyone } = useQuery({
+    queryKey: ["contacts-all-for-autocomplete"],
+    queryFn: () =>
+      apiGet<{ suggestions: { email: string; name: string; last_sent?: number; last_received?: number }[] }>(
+        "/contacts/autocomplete/all",
+      ),
+    staleTime: 5 * 60 * 1000,
+    enabled: isPersonOp && focused,
+  });
+  const { data: folderData } = useFolders();
+  const opItems: { key: string; label: string; sub?: string; insert: string }[] | null = (() => {
+    if (!op || !focused || showTips) return null;
+    if (isPersonOp) {
+      if (opValue.length >= 2) {
+        return people.slice(0, 8).map((r) => ({
+          key: r.item.email,
+          label: r.item.name || r.item.email,
+          sub: r.item.name ? r.item.email : undefined,
+          insert: r.item.email,
+        }));
+      }
+      return [...(everyone?.suggestions ?? [])]
+        .filter((s) => (s.last_sent ?? 0) > 0 || (s.last_received ?? 0) > 0)
+        .sort((a, b) => (b.last_sent ?? 0) - (a.last_sent ?? 0) || (b.last_received ?? 0) - (a.last_received ?? 0))
+        .slice(0, 8)
+        .map((s) => ({ key: s.email, label: s.name || s.email, sub: s.name ? s.email : undefined, insert: s.email }));
+    }
+    if (op === "after" || op === "before" || op === "date") {
+      const lower = opValue.toLowerCase();
+      return dateSuggestions(op).filter((d) => !lower || d.insert.toLowerCase().startsWith(lower) || d.label.toLowerCase().includes(lower));
+    }
+    const lower = opValue.toLowerCase();
+    return (folderData?.folders ?? [])
+      .filter((f) => f.name.toLowerCase().includes(lower) || decodeImapUtf7(f.name).toLowerCase().includes(lower))
+      .slice(0, 10)
+      .map((f) => ({ key: f.name, label: decodeImapUtf7(f.name), insert: f.name }));
+  })();
+  const showOps = !!opItems && opItems.length > 0;
+  const showRecent = focused && !showTips && !showOps && recentShown.length > 0;
 
   // Debounce input changes before updating the store
-  const handleChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const value = e.target.value;
+  const updateValue = useCallback(
+    (value: string) => {
       const normalizedValue = normalizeSearchQuery(value);
 
       setInputValue(value);
@@ -104,6 +187,24 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
     },
     [cancelDebounce, clearSearch, setSearchActive, setSearchQuery],
   );
+  const handleChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => updateValue(e.target.value),
+    [updateValue],
+  );
+
+  /** Put a suggested value in place of the operator value being typed. */
+  const applyOp = useCallback(
+    (insert: string) => {
+      if (!opMatch) return;
+      const quoted = /\s/.test(insert) ? `"${insert}"` : insert;
+      const start = opMatch.index + opMatch[1].length;
+      const next = `${inputValue.slice(0, start)}${opMatch[2]}${opMatch[3]}:${quoted} `;
+      updateValue(next);
+      setHighlight(-1);
+      inputRef.current?.focus();
+    },
+    [inputValue, opMatch, updateValue],
+  );
 
   // Run a search from the recent list.
   const applyRecent = useCallback(
@@ -124,6 +225,17 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
   // Handle Enter to commit and blur, Escape to clear; arrows walk the recent list
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (showOps && opItems && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        e.preventDefault();
+        const n = opItems.length;
+        setHighlight((h) => (e.key === "ArrowDown" ? (h + 1) % n : h <= 0 ? n - 1 : h - 1));
+        return;
+      }
+      if (showOps && opItems && (e.key === "Enter" || e.key === "Tab") && highlight >= 0 && opItems[highlight]) {
+        e.preventDefault();
+        applyOp(opItems[highlight].insert);
+        return;
+      }
       if (showRecent && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
         e.preventDefault();
         const n = recentShown.length;
@@ -159,7 +271,7 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
         inputRef.current?.blur();
       }
     },
-    [applyRecent, cancelDebounce, clearSearch, forgetSearch, highlight, inputValue, recentShown, rememberSearch, setSearchActive, setSearchQuery, showRecent],
+    [applyOp, applyRecent, cancelDebounce, clearSearch, forgetSearch, highlight, inputValue, opItems, recentShown, rememberSearch, setSearchActive, setSearchQuery, showOps, showRecent],
   );
 
   // Clear button handler
@@ -304,10 +416,10 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
             onBlur={handleBlur}
             onFocus={() => setFocused(true)}
             role="combobox"
-            aria-expanded={showRecent}
+            aria-expanded={showRecent || showOps}
             aria-controls={recentId}
             aria-autocomplete="list"
-            aria-activedescendant={showRecent && highlight >= 0 ? `${recentId}-${highlight}` : undefined}
+            aria-activedescendant={(showRecent || showOps) && highlight >= 0 ? `${recentId}-${highlight}` : undefined}
             autoComplete="off"
             placeholder={isMobile ? "Search mail..." : "Search mail... (Ctrl+K)"}
             data-search-input
@@ -361,6 +473,32 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
           </div>
 
           {/* Latest searches (kept on the server). mousedown + preventDefault keeps the focus in the field. */}
+          {showOps && opItems && (
+            <div
+              id={recentId}
+              role="listbox"
+              aria-label={isPersonOp ? "People" : op === "in" || op === "folder" ? "Folders" : "Dates"}
+              className="absolute left-0 top-full z-50 mt-1 w-full overflow-hidden rounded-md border border-border bg-popover py-1 shadow-md"
+            >
+              {opItems.map((item, i) => (
+                <div
+                  key={item.key}
+                  id={`${recentId}-${i}`}
+                  role="option"
+                  aria-selected={i === highlight}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applyOp(item.insert);
+                  }}
+                  onMouseEnter={() => setHighlight(i)}
+                  className={`flex cursor-pointer flex-col px-2.5 py-1.5 text-sm ${i === highlight ? "bg-accent" : ""}`}
+                >
+                  <span className="truncate">{item.label}</span>
+                  {item.sub && <span className="truncate text-xs text-muted-foreground">{item.sub}</span>}
+                </div>
+              ))}
+            </div>
+          )}
           {showRecent && (
             <div
               id={recentId}
