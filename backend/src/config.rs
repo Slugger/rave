@@ -214,7 +214,7 @@ pub struct AppConfig {
 
     /// Ports other accounts may be reached on (comma-separated). Rave connects
     /// only to the host and port the user entered, and only to these ports.
-    #[serde(default = "default_fetch_allowed_ports")]
+    #[serde(default = "default_fetch_allowed_ports", deserialize_with = "string_or_number")]
     pub fetch_allowed_ports: String,
 
     /// Allow other accounts on private, loopback or link-local addresses
@@ -243,6 +243,21 @@ pub struct AppConfig {
     /// `{local}` the part of it before the `@` (e.g. `{local}@example.com`).
     #[serde(default = "default_lmtp_recipient")]
     pub lmtp_recipient: String,
+}
+
+/// A list like "993,143" stays text, but a single port ("3143") comes from
+/// the environment as a number.
+fn string_or_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        S(String),
+        N(u64),
+    }
+    Ok(match Either::deserialize(d)? {
+        Either::S(s) => s,
+        Either::N(n) => n.to_string(),
+    })
 }
 
 fn default_fetch_allowed_ports() -> String {
@@ -408,6 +423,7 @@ mod tests {
             .merge(("db_pool_max_connections_per_user", 8u32))
             .merge(("db_pool_idle_timeout_secs", 120u64))
             .merge(("db_pool_max_users", 50usize))
+            .merge(("fetch_allowed_ports", 3143u16))
             .extract()
             .expect("overrides should load");
 
@@ -426,6 +442,7 @@ mod tests {
         assert_eq!(config.db_pool_max_connections_per_user, 8);
         assert_eq!(config.db_pool_idle_timeout_secs, 120);
         assert_eq!(config.db_pool_max_users, 50);
+        assert_eq!(config.fetch_allowed_ports, "3143", "a single port is read as a number");
     }
 
     #[test]
