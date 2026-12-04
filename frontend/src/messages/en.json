@@ -1425,5 +1425,28 @@
       "name": "Group name",
       "namePlaceholder": "e.g. Work, Family, Friends"
     }
+  },
+  "auth": {
+    "tagline": "Sign in to your account",
+    "welcome": "Welcome back",
+    "twoFactorTitle": "Two-factor authentication",
+    "enterEmail": "Enter your email to continue",
+    "enterCode": "Enter the 6-digit code from your authenticator app.",
+    "signingInAs": "Signing in as <b>{email}</b>",
+    "email": "Email address",
+    "emailPlaceholder": "you@example.com",
+    "password": "Password",
+    "passwordPlaceholder": "Enter your password",
+    "keepSignedIn": "Keep me signed in",
+    "checking": "Checking…",
+    "signIn": "Sign in",
+    "signingIn": "Signing in…",
+    "verificationCode": "Verification code",
+    "verify": "Verify",
+    "verifying": "Verifying…",
+    "useDifferentAccount": "Use a different account",
+    "wrongPasswordOrCode": "Wrong password or verification code",
+    "footer": "Secure, private, and fast email.",
+    "addAccountDescription": "Sign in to another email account"
   }
 }

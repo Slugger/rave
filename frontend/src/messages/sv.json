@@ -1425,5 +1425,28 @@
       "name": "Gruppnamn",
       "namePlaceholder": "t.ex. Jobb, Familj, Vänner"
     }
+  },
+  "auth": {
+    "tagline": "Logga in på ditt konto",
+    "welcome": "Välkommen tillbaka",
+    "twoFactorTitle": "Tvåstegsverifiering",
+    "enterEmail": "Ange din e-postadress för att fortsätta",
+    "enterCode": "Ange den sexsiffriga koden från din autentiseringsapp.",
+    "signingInAs": "Loggar in som <b>{email}</b>",
+    "email": "E-postadress",
+    "emailPlaceholder": "du@exempel.se",
+    "password": "Lösenord",
+    "passwordPlaceholder": "Ange ditt lösenord",
+    "keepSignedIn": "Håll mig inloggad",
+    "checking": "Kontrollerar…",
+    "signIn": "Logga in",
+    "signingIn": "Loggar in…",
+    "verificationCode": "Verifieringskod",
+    "verify": "Verifiera",
+    "verifying": "Verifierar…",
+    "useDifferentAccount": "Använd ett annat konto",
+    "wrongPasswordOrCode": "Fel lösenord eller verifieringskod",
+    "footer": "Säker, privat och snabb e-post.",
+    "addAccountDescription": "Logga in på ett annat e-postkonto"
   }
 }

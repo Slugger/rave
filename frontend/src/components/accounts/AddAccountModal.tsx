@@ -15,6 +15,8 @@ import type { UiState } from "@/stores/useUiStore";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { dropCache } from "@/lib/persistCache";
+import { errorMessage } from "@/lib/apiErrors";
+import { useTranslations } from "@/lib/i18n";
 
 function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
@@ -28,6 +30,9 @@ interface AddAccountModalProps {
 }
 
 export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
+  const t = useTranslations("auth");
+  const ta = useTranslations("accounts");
+  const tc = useTranslations("common");
   const setAccounts = useAuthStore((s) => s.setAccounts);
   const setActiveAccount = useAuthStore((s) => s.setActiveAccount);
   const queryClient = useQueryClient();
@@ -78,9 +83,7 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
       queryClient.clear();
       handleClose();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "An unexpected error occurred",
-      );
+      setError(errorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -116,16 +119,16 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
                   className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-background p-6 shadow-2xl max-h-[90vh] overflow-y-auto"
                 >
           <Dialog.Title className="text-lg font-semibold mb-1">
-            Add account
+            {ta("addAccount")}
           </Dialog.Title>
           <Dialog.Description className="text-sm text-muted-foreground mb-4">
-            Sign in to another email account
+            {t("addAccountDescription")}
           </Dialog.Description>
           <Dialog.Close asChild>
             <button
               type="button"
               className="absolute right-4 top-4 rounded-md p-1 text-muted-foreground hover:text-foreground transition-colors"
-              aria-label="Close"
+              aria-label={tc("close")}
             >
               <X className="size-4" />
             </button>
@@ -139,12 +142,12 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
-              <Label htmlFor="add-email">Email</Label>
+              <Label htmlFor="add-email">{t("email")}</Label>
               <Input
                 ref={emailInputRef}
                 id="add-email"
                 type="email"
-                placeholder="you@example.com"
+                placeholder={t("emailPlaceholder")}
                 autoComplete="email"
                 required
                 disabled={loading}
@@ -153,11 +156,11 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
               />
             </div>
             <div className="flex flex-col gap-2">
-              <Label htmlFor="add-password">Password</Label>
+              <Label htmlFor="add-password">{t("password")}</Label>
               <Input
                 id="add-password"
                 type="password"
-                placeholder="Enter your password"
+                placeholder={t("passwordPlaceholder")}
                 autoComplete="current-password"
                 required
                 disabled={loading}
@@ -174,7 +177,7 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
                 disabled={loading}
                 className="size-4 rounded border-muted-foreground/40 accent-primary"
               />
-              <span className="text-sm text-muted-foreground">Keep me logged in</span>
+              <span className="text-sm text-muted-foreground">{t("keepSignedIn")}</span>
             </label>
 
             <div className="flex justify-end gap-2 mt-2">
@@ -184,14 +187,14 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
                 onClick={onClose}
                 disabled={loading}
               >
-                Cancel
+                {tc("cancel")}
               </Button>
               <Button
                 type="submit"
                 disabled={loading}
               >
                 {loading && <Loader2 className="size-4 animate-spin" />}
-                {loading ? "Signing in..." : "Sign in"}
+                {loading ? t("signingIn") : t("signIn")}
               </Button>
             </div>
           </form>

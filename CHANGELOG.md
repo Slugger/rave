@@ -27,8 +27,14 @@ version may change configuration or behaviour. Details of each change are in
   palette, keyboard shortcuts), the message list, bulk actions, the reading pane and its
   actions, the folder tree and all of Settings, with their toasts and confirmations. Dates,
   times, numbers and sizes follow the language (24-hour clock and decimal comma in Swedish;
-  the ISO date format keeps working). Compose, calendar, contacts, the search bar and the
-  login page are still in English. See [docs/translating.md](docs/translating.md).
+  the ISO date format keeps working). Contacts and the login page (with the two-factor
+  and passkey prompts, and Add account) are translated too; before sign-in the login page
+  follows the language remembered on the device, else the browser's. The errors users run
+  into most (wrong password, mail server unreachable, sending, full mailbox, folder names,
+  filters, settings checks) are shown in the language too: the server gives them a stable
+  `code` (and a `detail`) besides its English `message`. Rave's Snoozed folder is labelled
+  "Snoozade". Compose, calendar and the search bar are still in English. See
+  [docs/translating.md](docs/translating.md).
 - **Language setting** (Settings → Appearance → Language): *Automatic* (the browser's
   language, else English; the new default), English or Svenska. Applies at once, without a
   reload; the settings search also finds Swedish words (“mörkt”, “frånvaro”).
