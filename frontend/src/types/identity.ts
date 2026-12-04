@@ -6,6 +6,10 @@ export interface Identity {
   is_default: boolean;
   created_at: string;
   updated_at: string;
+  /** The connected account (Settings → Accounts) this identity belongs to; null: an address of the mailbox here. */
+  account_id?: number | null;
+  /** Reply-To for mail sent as this identity ("" = none). */
+  reply_to?: string;
   /** How mail from this identity is sent; null: Rave's default server. Never holds a password. */
   smtp?: IdentitySmtp | null;
 }
@@ -38,6 +42,8 @@ export interface CreateIdentityRequest {
   display_name?: string;
   signature_html?: string;
   is_default?: boolean;
+  account_id?: number | null;
+  reply_to?: string;
 }
 
 export interface UpdateIdentityRequest {
@@ -45,4 +51,5 @@ export interface UpdateIdentityRequest {
   display_name?: string;
   signature_html?: string;
   is_default?: boolean;
+  reply_to?: string;
 }

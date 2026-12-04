@@ -146,7 +146,10 @@
       "markRead": "Mark as read",
       "markReadDescription": "When an opened message is marked as read. Moving on before then leaves it unread.",
       "markReadOnOpen": "On open",
-      "seconds": "{count}s"
+      "seconds": "{count}s",
+      "keyboard": "Keyboard",
+      "shortcuts": "Keyboard shortcuts",
+      "shortcutsDescription": "Also shown with the ? key."
     },
     "composing": {
       "title": "Composing",
@@ -234,11 +237,7 @@
       "testFailed": "Could not send a test notification"
     },
     "identities": {
-      "title": "Identities",
-      "description": "The addresses and names you send from, each with its own signature.",
       "loading": "Loading identities...",
-      "add": "Add identity",
-      "section": "Sender identities",
       "email": "Email address",
       "emailPlaceholder": "you@example.com",
       "displayName": "Display name",
@@ -285,7 +284,11 @@
       "sendTest": "Send test message",
       "testLoggedIn": "Logged in to the SMTP server.",
       "testSent": "Test message sent to {to}.",
-      "sendThroughSaved": "Sending settings saved"
+      "sendThroughSaved": "Sending settings saved",
+      "replyTo": "Reply-To",
+      "replyToPlaceholder": "Leave empty: replies go to the address above",
+      "replyToShort": "replies to {address}",
+      "confirmDelete": "Delete {email}? Mail already sent from it is not affected."
     },
     "templates": {
       "title": "Templates",
@@ -332,18 +335,10 @@
       "saveChanges": "Save changes"
     },
     "otherAccounts": {
-      "title": "Other accounts",
-      "description": "Fetch mail from your other accounts (Gmail, Outlook.com, a work account, ...) into this mailbox, also while Rave is closed.",
-      "loading": "Loading other accounts...",
-      "loadFailed": "Could not load your other accounts.",
-      "accounts": "Accounts",
-      "none": "No other accounts yet. Add one to fetch its mail here.",
-      "add": "Add account",
       "added": "Account added. New mail will be fetched from now on.",
       "saved": "Account saved",
       "email": "Email address",
       "emailPlaceholder": "you@example.com",
-      "findServer": "Find settings",
       "foundViaIspdb": "Server settings found in Thunderbird's database of providers.",
       "foundViaAutoconfig": "Server settings found at the provider.",
       "foundViaSrv": "Server found in DNS. Check the settings.",
@@ -381,7 +376,6 @@
       "test": "Test connection",
       "testOk": "Connected: {folders, plural, one {# folder} other {# folders}} found.",
       "testSpam": "Spam folder: {folder}.",
-      "statusOk": "Fetching",
       "statusError": "Error",
       "statusOff": "Off",
       "lastFetch": "Last checked {ago}",
@@ -391,7 +385,6 @@
       "fetchNow": "Fetch now",
       "fetchedNow": "{count, plural, =0 {No new mail} one {# new message fetched} other {# new messages fetched}}",
       "confirmRemove": "Remove {name}? Mail already fetched stays here; nothing is fetched from it any more.",
-      "cleanupOn": "Cleanup: keeps {days} days at the source",
       "lastCleanup": "last run {ago}, {count} moved",
       "preview": "Preview cleanup",
       "cleanupNow": "Clean up now",
@@ -406,7 +399,6 @@
       "noSubject": "(no subject)",
       "signInWith": "Sign in with {provider}",
       "signInHint": "No password needed; Rave gets access to this mailbox only.",
-      "signedInWith": "Signed in with {provider} as {user}. To renew the access, add the account again with the same sign-in.",
       "oauthConnected": "Account connected. New mail will be fetched from now on.",
       "oauthCancelled": "Sign-in cancelled",
       "oauthExpired": "The sign-in took too long or was started in another browser. Try again.",
@@ -421,43 +413,37 @@
     },
     "calendars": {
       "title": "Calendars",
-      "description": "How the calendar is shown, and the Google calendars it shows.",
+      "description": "How the calendar is shown.",
       "view": "Calendar view",
       "weekStart": "Week starts on",
       "weekStartAuto": "Automatic ({day})",
       "monday": "Monday",
       "sunday": "Sunday",
       "weekNumbers": "Week numbers",
-      "google": "Google accounts",
-      "googleDescription": "Connect each account separately, e.g. a private and a work account; a meeting seen through both is shown once.",
-      "notConfigured": "Google calendars are not set up on this server. An administrator needs to create an OAuth client in Google Cloud and set <code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code> and <code>GOOGLE_REDIRECT_URI</code> (see the README).",
-      "disconnect": "Disconnect",
       "confirmDisconnect": "Disconnect {email}? Its calendars disappear from Rave.",
       "fetching": "Fetching calendars…",
       "primary": "primary",
       "readOnly": "read only",
-      "connect": "Connect Google account",
       "updateNow": "Update now",
-      "updated": "Calendars updated",
       "outcomeConnected": "Google account connected; its calendars are being fetched",
       "outcomeCancelled": "Connecting was cancelled",
       "outcomeExpired": "The login took too long; try again",
       "outcomeFailed": "Google did not accept the login; try again",
-      "outcomeUnavailable": "Google calendars are not set up on this server"
+      "outcomeUnavailable": "Google calendars are not set up on this server",
+      "accountsMoved": "Google calendars",
+      "accountsMovedHint": "Google accounts and their calendars are under <link>Accounts › Connected accounts</link>, with the rest of each account."
     },
     "account": {
-      "title": "Account",
-      "description": "The mail accounts signed in here, and signing out.",
-      "accounts": "Mail accounts",
+      "title": "Sign-in",
+      "description": "The mailboxes signed in to Rave in this browser, signing in to another, and signing out. Other accounts whose mail comes here are under Accounts.",
+      "accounts": "Signed in here",
       "active": "Active",
-      "addAccount": "Add account",
+      "addAccount": "Sign in to another mailbox",
       "session": "Session",
       "signOut": "Sign out",
       "signOutAllDescription": "Signs out every account in this browser. Other devices are under Security › Sessions.",
       "signOutDescription": "Signs out in this browser. Other devices are under Security › Sessions.",
-      "signOutAll": "Sign out all accounts",
-      "shortcuts": "Keyboard shortcuts",
-      "shortcutsDescription": "Also shown with the ? key."
+      "signOutAll": "Sign out all accounts"
     },
     "password": {
       "title": "Password",
@@ -793,9 +779,10 @@
     },
     "groups": {
       "general": "General",
+      "accounts": "Accounts",
       "mail": "Mail",
       "calendar": "Calendar",
-      "account": "Account"
+      "account": "Security & status"
     },
     "tabs": {
       "appearance": "Appearance",
@@ -804,13 +791,13 @@
       "mobile": "Mobile",
       "search": "Search",
       "notifications": "Notifications",
-      "identities": "Identities",
+      "mailbox": "Your mailbox",
+      "connected": "Connected accounts",
       "templates": "Templates",
       "filters": "Filters",
       "vacation": "Vacation",
-      "otherAccounts": "Other accounts",
       "calendars": "Calendars",
-      "account": "Account",
+      "signin": "Sign-in",
       "security": "Security",
       "pgp": "PGP keys",
       "status": "Status"
@@ -997,12 +984,12 @@
       },
       "identities": {
         "label": "Sender identities",
-        "description": "Addresses and names you send from",
-        "keywords": "from, alias, address, display name, signature"
+        "description": "Addresses and aliases of your mailbox you send from",
+        "keywords": "from, alias, address, display name, sender, signature, identity"
       },
       "signatures": {
         "label": "Signatures",
-        "description": "Signature of each sender identity",
+        "description": "Signature of each address",
         "keywords": "signature, sign off"
       },
       "sendThrough": {
@@ -1026,9 +1013,9 @@
         "keywords": "out of office, auto reply, autoreply, away, holiday, absence"
       },
       "otherAccounts": {
-        "label": "Other accounts",
+        "label": "Fetch mail from an account",
         "description": "Fetch mail from Gmail, Outlook.com and other IMAP accounts",
-        "keywords": "fetch, pop, imap, gmail, outlook, hotmail, import, check mail from other accounts, external account, cleanup"
+        "keywords": "fetch, pop, imap, gmail, outlook, hotmail, import, check mail from other accounts, external account, cleanup, receive"
       },
       "weekStart": {
         "label": "Week starts on",
@@ -1040,13 +1027,13 @@
       },
       "googleCalendars": {
         "label": "Google accounts",
-        "description": "Calendars of your Google accounts",
+        "description": "Calendars of your Google accounts, on their account cards",
         "keywords": "google calendar, connect, sync"
       },
       "accounts": {
-        "label": "Mail accounts",
-        "description": "Signed-in accounts",
-        "keywords": "add account, switch account, multiple"
+        "label": "Signed in here",
+        "description": "Mailboxes signed in to Rave in this browser",
+        "keywords": "add account, switch account, multiple, sign in"
       },
       "signOut": {
         "label": "Sign out",
@@ -1107,7 +1094,121 @@
       "version": {
         "label": "Version",
         "keywords": "about, release notes, changelog, build"
+      },
+      "mailbox": {
+        "label": "Your mailbox",
+        "description": "The mailbox you sign in with",
+        "keywords": "account, mailbox, login, own address"
+      },
+      "replyTo": {
+        "label": "Reply-To",
+        "description": "Where replies to an address go",
+        "keywords": "reply to, replies, answer address"
+      },
+      "connectedAccounts": {
+        "label": "Connected accounts",
+        "description": "Gmail, Outlook and other accounts with their mail, sending and calendar",
+        "keywords": "account, accounts, gmail, outlook, hotmail, google, microsoft, work account, services"
+      },
+      "addAccount": {
+        "label": "Add account",
+        "description": "Connect another account with its email address",
+        "keywords": "new account, connect, sign in with google, sign in with microsoft"
+      },
+      "accountSmtp": {
+        "label": "Send through an account",
+        "description": "Send as an account's address through its own server",
+        "keywords": "smtp, send, send as, outgoing, sender"
+      },
+      "deliverFolder": {
+        "label": "Deliver to folder",
+        "description": "Put an account's fetched mail into a folder of its own",
+        "keywords": "folder, inbox, sort, fetch, separate"
       }
+    },
+    "mailbox": {
+      "title": "Your mailbox",
+      "description": "The mailbox you sign in to Rave with, and the addresses you send from it.",
+      "mailbox": "Mailbox",
+      "thisMailbox": "This mailbox",
+      "server": "Server: {host}",
+      "signedIn": "Signed in",
+      "signInHint": "Signing in and out is under <link>Sign-in</link>.",
+      "addresses": "Addresses",
+      "addressesDescription": "The addresses and aliases of this mailbox, each with its sender name, signature and Reply-To, and the server it sends through. Addresses of connected accounts are on their cards.",
+      "addAddress": "Add address",
+      "noAddresses": "No addresses yet."
+    },
+    "accounts": {
+      "title": "Connected accounts",
+      "description": "Your other accounts (Gmail, a work account, Outlook...), each with its services: mail fetched here and sent through it, its sender identity and its calendar.",
+      "loading": "Loading accounts…",
+      "loadFailed": "Could not load your connected accounts.",
+      "connected": "Accounts",
+      "none": "No connected accounts yet. Add one with its email address.",
+      "addAccount": "Add account",
+      "continue": "Continue",
+      "addHint": "Rave looks up the servers for the address; then you choose what to use the account for and sign in once.",
+      "change": "Change",
+      "accountName": "Account name",
+      "senderName": "Your name as sender",
+      "senderNamePlaceholder": "As recipients see it",
+      "services": "Use this account for",
+      "serviceReceive": "Receive mail: fetch it into this mailbox",
+      "serviceSend": "Send mail as {email} through the account",
+      "serviceCalendar": "Calendar",
+      "serviceContacts": "Contacts",
+      "notOffered": "not on this server",
+      "comingLater": "Coming later",
+      "identityMade": "A sender identity for {email} is made for you; change its name, signature and Reply-To on the card.",
+      "signIn": "Sign in",
+      "usePassword": "Use an app password instead",
+      "oneSignIn": "One sign-in gives Rave access to both the mail and the calendar of this account.",
+      "addedNoFetch": "Account added.",
+      "sendNotOn": "Account added, but sending through it could not be turned on: {reason}",
+      "mail": "Mail",
+      "mailUnavailable": "Fetching mail from other accounts is turned off on this server.",
+      "mailAddHint": "Sign in with Google once more to fetch and send this account's mail as well.",
+      "receive": "Receive",
+      "receiveDescription": "Fetch new mail into this mailbox, also while Rave is closed.",
+      "receiveOn": "Fetching mail from this account",
+      "receiveOff": "No longer fetching mail from this account",
+      "send": "Send",
+      "sendDescription": "Mail from {email} goes out through the account's own server, with its sign-in.",
+      "sendUnavailable": "Sending through other servers is turned off on this server.",
+      "sendOn": "Mail from {email} now goes out through the account",
+      "sendOff": "Mail from this account's address goes out through this server again",
+      "identity": "Sender identity",
+      "noIdentity": "No identity for this account's address yet; turning Send on makes one.",
+      "deliverTo": "Deliver to folder",
+      "inbox": "Inbox",
+      "newFolder": "New folder…",
+      "folderName": "Folder name",
+      "folderNamePlaceholder": "e.g. Work",
+      "deliverySieve": "Your filters (Sieve) decide where fetched mail goes, as for any incoming mail; the folder above is only used with filters off. Spam goes to Junk.",
+      "deliveryFolder": "Fetched mail goes straight into this folder (made if it is missing), past your server-side filters. Spam goes to Junk.",
+      "calendar": "Calendar",
+      "calendarOn": "Its calendars are shown in Rave.",
+      "calendarOff": "Show this Google account's calendars in Rave.",
+      "calendarLater": "Calendars of other providers (CalDAV) are coming later.",
+      "calendarNotConfigured": "Google calendars are not set up on this server.",
+      "contacts": "Contacts",
+      "contactsLater": "Syncing contacts is coming later.",
+      "signInSettings": "Sign-in settings for {name}",
+      "signInSettingsShort": "Sign-in settings",
+      "signedInWith": "Signed in with {provider} as {user}.",
+      "signInAgain": "Sign in again",
+      "remove": "Remove",
+      "removeTitle": "Remove {name}",
+      "removeIdentity": "Its sender identity",
+      "removeIdentityKeep": "Keep it as an address of your mailbox (sending through this server)",
+      "removeIdentityDelete": "Delete it",
+      "removeCalendar": "Its calendar",
+      "removeCalendarKeep": "Keep showing the calendar",
+      "removeCalendarDisconnect": "Disconnect the calendar too",
+      "removeMailStays": "Mail already fetched stays in your mailbox; nothing more is fetched from the account.",
+      "removeCalendarOnly": "Its calendars disappear from Rave.",
+      "removed": "{name} removed"
     }
   },
   "mailList": {

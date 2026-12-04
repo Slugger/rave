@@ -26,7 +26,7 @@ describe("settings registry", () => {
     }
     const tabs = settingsGroups().flatMap((g) => g.tabs.map((t) => t.id));
     expect(new Set(tabs).size).toBe(tabs.length);
-    expect(settingsGroups().map((g) => g.label)).toEqual(["General", "Mail", "Calendar", "Account"]);
+    expect(settingsGroups().map((g) => g.label)).toEqual(["General", "Accounts", "Mail", "Calendar", "Security & status"]);
   });
 
   it("finds settings by label, description and synonyms", () => {
@@ -38,7 +38,11 @@ describe("settings registry", () => {
     expect(top("2fa")).toBe("Security › Authenticator app");
     expect(top("totp")).toBe("Security › Authenticator app");
     expect(top("out of office")).toBe("Vacation › Vacation responder");
-    expect(top("signature")).toBe("Identities › Signatures");
+    expect(top("signature")).toBe("Your mailbox › Signatures");
+    expect(top("gmail")).toBe("Connected accounts › Connected accounts");
+    expect(top("smtp")).toBe("Your mailbox › Send through another server");
+    expect(top("deliver folder")).toBe("Connected accounts › Deliver to folder");
+    expect(top("shortcuts")).toBe("Reading › Keyboard shortcuts");
     expect(top("Reindex")).toBe("Status › Rebuild search index");
   });
 
@@ -63,6 +67,10 @@ describe("settings registry", () => {
   it("maps old tab names to the new tabs", () => {
     expect(normalizeSettingsTab("display")).toBe("appearance");
     expect(normalizeSettingsTab("filters")).toBe("filters");
+    // Identities, Other accounts and Account moved with the accounts.
+    expect(normalizeSettingsTab("identities")).toBe("mailbox");
+    expect(normalizeSettingsTab("otherAccounts")).toBe("connected");
+    expect(normalizeSettingsTab("account")).toBe("signin");
     expect(normalizeSettingsTab(undefined)).toBeNull();
     expect(normalizeSettingsTab("")).toBeNull();
   });
@@ -72,7 +80,10 @@ describe("settings registry", () => {
 
     it("labels groups, tabs and settings in Swedish", () => {
       setTestLocale("sv");
-      expect(settingsGroups().map((g) => g.label)).toEqual(["Allmänt", "E-post", "Kalender", "Konto"]);
+      expect(settingsGroups().map((g) => g.label)).toEqual(["Allmänt", "Konton", "E-post", "Kalender", "Säkerhet och status"]);
+      expect(settingsTab("mailbox")?.label).toBe("Din brevlåda");
+      expect(settingsTab("connected")?.label).toBe("Anslutna konton");
+      expect(settingsTab("signin")?.label).toBe("Inloggning");
       expect(settingsTab("vacation")?.label).toBe("Frånvaro");
     });
 
@@ -86,6 +97,17 @@ describe("settings registry", () => {
       expect(top("lösenord")).toBe("Säkerhet › Lösenord");
       expect(top("dark")).toBe("Utseende › Tema");
       expect(top("out of office")).toBe("Frånvaro › Frånvaromeddelande");
+      // The accounts, by the words people use.
+      expect(top("konto")).toBe("Anslutna konton › Anslutna konton");
+      expect(top("gmail")).toBe("Anslutna konton › Anslutna konton");
+      expect(top("outlook")).toBe("Anslutna konton › Anslutna konton");
+      expect(top("hämta")).toBe("Anslutna konton › Hämta e-post från ett konto");
+      expect(top("skicka")?.endsWith("Skicka via en annan server")).toBe(true);
+      expect(top("skicka konto")).toBe("Anslutna konton › Skicka via ett konto");
+      expect(top("smtp")).toBe("Din brevlåda › Skicka via en annan server");
+      expect(top("alias")).toBe("Din brevlåda › Avsändaridentiteter");
+      expect(top("avsändare")).toBe("Din brevlåda › Avsändaridentiteter");
+      expect(top("signatur")).toBe("Din brevlåda › Signaturer");
     });
   });
 });

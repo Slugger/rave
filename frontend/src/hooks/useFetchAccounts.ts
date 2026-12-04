@@ -26,6 +26,8 @@ export interface FetchAccount {
   last_cleanup_at: number | null;
   last_cleanup_moved: number | null;
   fetched_today: number;
+  /** Local folder fetched mail goes into (IMAP name); null: the Inbox. */
+  deliver_folder?: string | null;
   /** Left at the source, not delivered here (refused here, or too large), and the latest reason. */
   not_delivered: number;
   last_not_delivered: string | null;
@@ -56,7 +58,16 @@ export interface FetchAccountInput {
   apply_filters: boolean;
   cleanup_days: number | null;
   backfill_days: number | null;
+  /** Local folder for fetched mail (IMAP name); null or "": the Inbox. */
+  deliver_folder?: string | null;
+  /** New accounts: also send through the account as its address. */
+  send?: boolean;
+  /** New accounts: the sender name of the account's identity. */
+  sender_name?: string;
 }
+
+/** A created account; `send_error` when sending could not be turned on. */
+export type CreatedFetchAccount = FetchAccount & { send_error?: { code: string; message: string; detail?: string | null } | null };
 
 export interface FetchTestResult {
   ok: boolean;
@@ -118,6 +129,9 @@ function useInvalidate() {
   return () => {
     void qc.invalidateQueries({ queryKey: [KEY] });
     void qc.invalidateQueries({ queryKey: ["server-status"] });
+    // An account's identity and calendar link change with it.
+    void qc.invalidateQueries({ queryKey: ["identities"] });
+    void qc.invalidateQueries({ queryKey: ["google-calendars"] });
   };
 }
 
@@ -139,16 +153,33 @@ export function useSaveFetchAccount() {
   return useMutation({
     mutationFn: ({ id, input }: { id?: number; input: FetchAccountInput }) =>
       id === undefined
-        ? apiPost<FetchAccount>("/fetch-accounts", input as unknown as Record<string, unknown>)
-        : apiPut<FetchAccount>(`/fetch-accounts/${id}`, input as unknown as Record<string, unknown>),
+        ? apiPost<CreatedFetchAccount>("/fetch-accounts", input as unknown as Record<string, unknown>)
+        : apiPut<CreatedFetchAccount>(`/fetch-accounts/${id}`, input as unknown as Record<string, unknown>),
     onSuccess: invalidate,
   });
+}
+
+/** What removing an account does with its identity and its calendar connection. */
+export interface RemoveOptions {
+  identity: "keep" | "delete";
+  calendar: "keep" | "disconnect";
 }
 
 export function useDeleteFetchAccount() {
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: (id: number) => apiDelete<{ deleted: boolean }>(`/fetch-accounts/${id}`),
+    mutationFn: ({ id, identity = "keep", calendar = "keep" }: { id: number } & Partial<RemoveOptions>) =>
+      apiDelete<{ deleted: boolean }>(`/fetch-accounts/${id}?identity=${identity}&calendar=${calendar}`),
+    onSuccess: invalidate,
+  });
+}
+
+/** Send as the account's address through its own server (tried first), or stop. */
+export function useSetSend() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: ({ id, enabled, host, port, security }: { id: number; enabled: boolean; host?: string; port?: number; security?: string }) =>
+      apiPut<{ send: boolean }>(`/fetch-accounts/${id}/send`, { enabled, host, port, security }),
     onSuccess: invalidate,
   });
 }
@@ -167,6 +198,15 @@ export interface OAuthOptions {
   apply_filters: boolean;
   cleanup_days: number | null;
   backfill_days: number | null;
+  /** Fetch mail (off: only send through the account). */
+  receive?: boolean;
+  deliver_folder?: string | null;
+  send?: boolean;
+  sender_name?: string;
+  /** Google: the calendar too, with the same sign-in. */
+  calendar?: boolean;
+  /** The address to sign in as. */
+  login_hint?: string;
 }
 
 /** Start "Sign in with Google / Microsoft": the browser goes to the provider and comes back to Settings. */
