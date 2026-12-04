@@ -152,6 +152,11 @@ pub fn record_invite_message(conn: &rusqlite::Connection, folder: &str, uid: u32
         rusqlite::params![ical_uid, folder, uid],
     )
     .map_err(|e| e.to_string())?;
+    conn.execute(
+        "UPDATE messages SET is_invite = 1 WHERE folder = ?1 AND uid = ?2",
+        rusqlite::params![folder, uid],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 

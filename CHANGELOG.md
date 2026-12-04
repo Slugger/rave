@@ -6,6 +6,10 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+- `has:invite` (also `has:meeting`, `is:invite`) finds meeting invitations, so they
+  can be a saved search.
+
 ### Fixed
 - Answering a meeting invitation sent to a connected Google account answers it in
   Google (as the calendar's Yes/Maybe/No does), so the calendar shows it and Google

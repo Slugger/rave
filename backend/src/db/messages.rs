@@ -866,6 +866,8 @@ pub struct SearchFilters<'a> {
     pub date_from: Option<i64>,
     pub date_to: Option<i64>,
     pub has_attachment: Option<bool>,
+    /// Only meeting invitations (a calendar part in the cached message).
+    pub has_invite: bool,
     pub is_read: Option<bool>,
     pub is_flagged: Option<bool>,
 }
@@ -879,7 +881,7 @@ pub fn search_messages_sqlite(
     filters: SearchFilters,
     limit: usize,
 ) -> Result<Vec<CachedMessage>, String> {
-    let SearchFilters { folder, from, to, date_from, date_to, has_attachment, is_read, is_flagged } = filters;
+    let SearchFilters { folder, from, to, date_from, date_to, has_attachment, has_invite, is_read, is_flagged } = filters;
     let mut conditions = Vec::new();
     let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
     let mut idx = 1u32;
@@ -931,6 +933,9 @@ pub fn search_messages_sqlite(
         idx += 1;
     }
 
+    if has_invite {
+        conditions.push("is_invite = 1".to_string());
+    }
     if let Some(ha) = has_attachment {
         conditions.push(format!("has_attachments = ?{idx}"));
         param_values.push(Box::new(ha as i32));

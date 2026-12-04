@@ -25,6 +25,7 @@ const SEARCH_TIPS = [
   { operator: "after:", example: "after:2024-01-01  or  after:last-week", desc: "After a date or relative period" },
   { operator: "before:", example: "before:2023  or  before:yesterday", desc: "Before a date or relative period" },
   { operator: "has:attachment", example: "has:attachment", desc: "Has attachments" },
+  { operator: "has:invite", example: "has:invite", desc: "Meeting invitations" },
   { operator: "is:", example: "is:unread  /  is:flagged  /  is:read", desc: "Filter by read/flag state" },
   { operator: "-operator:", example: "-from:newsletter@", desc: "Exclude — negate any operator with -" },
 ];

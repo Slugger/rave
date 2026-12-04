@@ -36,7 +36,7 @@ you already have.
 **Search that feels like Gmail's.** Results appear as you type, from Rave's own full-text index
 (Tantivy) of every message, and the mail server's index fills in what Rave has not fetched yet,
 including words inside PDF and Office attachments (Dovecot FTS + Tika). Operators such as
-`from:`, `to:`, `subject:`, `has:attachment`, `is:starred`, `after:`/`before:` and `-` to exclude.
+`from:`, `to:`, `subject:`, `has:attachment`, `has:invite`, `is:starred`, `after:`/`before:` and `-` to exclude.
 Save a search and it sits in the folder list like a folder; saved and recent searches follow you
 to every device.
 

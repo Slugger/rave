@@ -24,6 +24,8 @@ struct ParsedQuery {
     date_from: Option<i64>,
     date_to: Option<i64>,
     has_attachment: Option<bool>,
+    /// `has:invite` (also `has:meeting`, `is:invite`): meeting invitations.
+    has_invite: bool,
     is_read: Option<bool>,
     is_flagged: Option<bool>,
 }
@@ -42,6 +44,7 @@ fn parse_search_query(input: &str) -> ParsedQuery {
     let mut date_from: Option<i64> = None;
     let mut date_to: Option<i64> = None;
     let mut has_attachment: Option<bool> = None;
+    let mut has_invite = false;
     let mut is_read: Option<bool> = None;
     let mut is_flagged: Option<bool> = None;
 
@@ -74,10 +77,14 @@ fn parse_search_query(input: &str) -> ParsedQuery {
                 "has" if value.eq_ignore_ascii_case("attachment") => {
                     has_attachment = Some(true);
                 }
+                "has" if matches!(value.to_lowercase().as_str(), "invite" | "invitation" | "meeting") => {
+                    has_invite = true;
+                }
                 "is" => match value.to_lowercase().as_str() {
                     "read" => is_read = Some(true),
                     "unread" => is_read = Some(false),
                     "flagged" | "starred" => is_flagged = Some(true),
+                    "invite" | "invitation" | "meeting" => has_invite = true,
                     _ => text_parts.push(token),
                 },
                 _ => {
@@ -99,6 +106,7 @@ fn parse_search_query(input: &str) -> ParsedQuery {
         date_from,
         date_to,
         has_attachment,
+        has_invite,
         is_read,
         is_flagged,
     }
@@ -403,6 +411,9 @@ pub async fn search_messages(
     let has_attachment = params.has_attachment.or(parsed.has_attachment);
     let is_read = params.is_read.or(parsed.is_read);
     let is_flagged = params.is_flagged.or(parsed.is_flagged);
+    // Invitations are known from the cached message (its calendar part), which
+    // only the SQLite step can see: the index and the server search are skipped.
+    let parsed_has_invite = parsed.has_invite;
 
     let words: Vec<String> = parsed
         .text
@@ -432,6 +443,7 @@ pub async fn search_messages(
                     date_from,
                     date_to,
                     has_attachment,
+                    has_invite: parsed_has_invite,
                     is_read,
                     is_flagged,
                 },
@@ -464,7 +476,7 @@ pub async fn search_messages(
         // Secondary search: Tantivy for body text matches not found by SQLite.
         // Only add results up to the limit cap.
         // Off the async runtime: a search reads index files and can take a while.
-        let tantivy = if !parsed.text.is_empty() && results.len() < limit {
+        let tantivy = if !parsed.text.is_empty() && !parsed_has_invite && results.len() < limit {
             let search_engine = search_engine.clone();
             let user_hash = session.user_hash.clone();
             let query = SearchQuery {
@@ -532,7 +544,7 @@ pub async fn search_messages(
     // (Dovecot FTS), so mail whose body Rav has not fetched and indexed yet is
     // found too. Header filters (from/to/dates/flags) are applied to the cached
     // rows afterwards. The client drops hits it already has.
-    if params.server && !words.is_empty() && !subject_only && !server_search_paused(&session.user_hash) {
+    if params.server && !parsed_has_invite && !words.is_empty() && !subject_only && !server_search_paused(&session.user_hash) {
         let folders: Vec<String> = match server_folder {
             Some(f) => vec![f],
             None => db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
@@ -660,6 +672,16 @@ fn server_search_paused(user_hash: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn has_invite_and_aliases() {
+        for q in ["has:invite", "has:meeting", "is:invite", "HAS:Invitation albin"] {
+            assert!(super::parse_search_query(q).has_invite, "{q}");
+        }
+        let p = super::parse_search_query("has:invite albin");
+        assert_eq!(p.text, "albin");
+        assert!(!super::parse_search_query("has:attachment").has_invite);
+    }
+
     use super::*;
 
     #[test]
