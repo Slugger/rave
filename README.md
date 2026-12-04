@@ -174,6 +174,8 @@ All configuration is via environment variables. The essentials:
 | `FETCH_ALLOWED_PORTS` | `993,143` | IMAP ports other accounts may use. |
 | `FETCH_ALLOW_PRIVATE_HOSTS` | `false` | Allow other accounts and identity SMTP servers on private/loopback addresses. |
 | `FETCH_ALLOW_PLAIN_IMAP` | `false` | Testing only: allow unencrypted IMAP for other accounts. |
+| `FETCH_MAX_MESSAGE_MB` | `50` | Larger messages are not fetched; they stay at the source and are listed as not delivered. |
+| `FETCH_MAX_ACCOUNTS` | `10` | Most other accounts per user. |
 | `LMTP_HOST` | none | Deliver fetched mail over LMTP (Dovecot runs Sieve, quota, dedup); without it, IMAP APPEND. |
 | `LMTP_PORT` | `24` | LMTP port. |
 | `LMTP_RECIPIENT` | `{login}` | LMTP recipient template: `{login}` or `{local}` (before the @), e.g. `{local}@example.com`. |

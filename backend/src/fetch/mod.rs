@@ -4,9 +4,10 @@
 //!
 //! - Each user manages their own accounts (Settings → Mail → Other accounts);
 //!   the server admin can turn the feature off (`FETCH_ACCOUNTS_ENABLED`).
-//!   Passwords (app passwords) are stored AES-256-GCM encrypted with a server
-//!   key in `data_dir/fetch_account.key`, like the background login, and are
-//!   never sent back to the browser.
+//!   Passwords (app passwords) and OAuth refresh tokens are stored AES-256-GCM
+//!   encrypted with a key derived from `data_dir/fetch_account.key`, bound to
+//!   the user and the account (`crate::secret_box`); OAuth states use another
+//!   key derived from the same file. They are never sent back to the browser.
 //! - Fetching runs in the server, also while no Rave window is open: one task
 //!   per fetched remote folder (INBOX, optionally Spam) IDLEs there and checks
 //!   at least every 5 minutes, reconnecting with backoff (see `worker`).
@@ -33,6 +34,7 @@ pub mod deliver;
 #[cfg(test)]
 pub mod fake;
 pub mod lmtp;
+pub mod matching;
 pub mod oauth;
 pub mod remote;
 pub mod spam;
@@ -43,9 +45,7 @@ pub mod worker;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use aes_gcm::aead::{Aead, KeyInit};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
-use rand::RngCore;
+use crate::secret_box::SecretBox;
 
 use crate::config::AppConfig;
 use crate::db;
@@ -73,9 +73,17 @@ pub mod codes {
     pub const FOLDER_MISSING: &str = "FETCH_FOLDER_MISSING";
     /// Delivering here failed (LMTP or APPEND); `detail` has why.
     pub const DELIVERY_FAILED: &str = "FETCH_DELIVERY_FAILED";
+    /// The LMTP server refused the recipient or sender (`detail` has its
+    /// reply): LMTP_RECIPIENT or the server's userdb is wrong.
+    pub const RECIPIENT_REFUSED: &str = "FETCH_RECIPIENT_REFUSED";
     /// Without LMTP, fetched mail is appended with the user's login, which
     /// the server only has while they are signed in (or watched in the background).
     pub const NEEDS_LOGIN: &str = "FETCH_NEEDS_LOGIN";
+    /// The user has as many accounts as FETCH_MAX_ACCOUNTS allows; `detail` has the limit.
+    pub const TOO_MANY: &str = "FETCH_TOO_MANY_ACCOUNTS";
+    /// The server or login of a saved account changed: its stored password
+    /// is not sent anywhere else, it must be typed again.
+    pub const PASSWORD_REQUIRED: &str = "FETCH_PASSWORD_REQUIRED";
     /// A required field is empty or out of range; `detail` names it.
     pub const INVALID: &str = "FETCH_INVALID";
 }
@@ -152,13 +160,20 @@ type AccountLock = Arc<tokio::sync::Mutex<()>>;
 
 /// The other-accounts feature of this server.
 pub struct FetchService {
-    cipher: Aes256Gcm,
+    /// Stored passwords and refresh tokens.
+    secrets: SecretBox,
+    /// OAuth sign-in states (they travel through the browser).
+    pub(crate) states: SecretBox,
     pub db: Arc<db::pool::DbPoolManager>,
     pub connector: Arc<dyn RemoteConnector>,
     /// The local mail server (APPEND, Message-ID lookups).
     pub local_imap: Arc<dyn ImapClient>,
     pub lmtp: Option<LmtpTarget>,
     pub allow_plain: bool,
+    /// Larger messages are not fetched (FETCH_MAX_MESSAGE_MB).
+    pub max_message_bytes: u32,
+    /// FETCH_MAX_ACCOUNTS.
+    pub max_accounts: u32,
     /// Logins of open sessions, for APPEND when no background login is kept.
     session_logins: Mutex<HashMap<String, ImapCredentials>>,
     /// OAuth providers the admin set up (Google, Microsoft).
@@ -192,6 +207,8 @@ pub async fn init(
     let connector = Arc::new(remote::RealConnector { policy: remote::NetPolicy::from_config(config) });
     let mut svc = FetchService::new(&key, db, connector, local_imap, LmtpTarget::from_config(config), config.fetch_allow_plain_imap);
     svc.oauth = oauth::providers(config);
+    svc.max_message_bytes = config.fetch_max_message_mb.clamp(1, 1024).saturating_mul(1024 * 1024);
+    svc.max_accounts = config.fetch_max_accounts;
     let svc = Arc::new(svc);
     if !svc.oauth.is_empty() {
         let ids: Vec<&str> = svc.oauth.iter().map(|p| p.id).collect();
@@ -219,12 +236,15 @@ impl FetchService {
         allow_plain: bool,
     ) -> Self {
         FetchService {
-            cipher: Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key)),
+            secrets: SecretBox::derive(key, "fetch-account-secret", true),
+            states: SecretBox::derive(key, "fetch-oauth-state", false),
             db,
             connector,
             local_imap,
             lmtp,
             allow_plain,
+            max_message_bytes: 50 * 1024 * 1024,
+            max_accounts: 10,
             session_logins: Mutex::new(HashMap::new()),
             oauth: Vec::new(),
             tokens: oauth::TokenCache::default(),
@@ -234,28 +254,46 @@ impl FetchService {
         }
     }
 
-    pub fn seal(&self, plain: &[u8]) -> Vec<u8> {
-        let mut nonce = [0u8; 12];
-        rand::rng().fill_bytes(&mut nonce);
-        let mut out = nonce.to_vec();
-        out.extend(self.cipher.encrypt(Nonce::from_slice(&nonce), plain).expect("AES-GCM encrypt"));
-        out
+    fn aad(user_hash: &str, account_id: i64) -> String {
+        format!("fetch-account|{user_hash}|{account_id}")
     }
 
-    pub fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
-        if sealed.len() < 12 {
-            return None;
+    /// Seal an account's password or refresh token, bound to the user and account.
+    pub fn seal_secret(&self, user_hash: &str, account_id: i64, plain: &[u8]) -> Vec<u8> {
+        self.secrets.seal(&Self::aad(user_hash, account_id), plain)
+    }
+
+    /// A sealer for a user's accounts that can be moved into a database
+    /// closure (for a new account, whose id is known only after the insert).
+    pub fn sealer(&self, user_hash: &str) -> impl Fn(i64, &[u8]) -> Vec<u8> + Send + Sync + 'static {
+        let (secrets, user) = (self.secrets.clone(), user_hash.to_string());
+        move |id, plain| secrets.seal(&Self::aad(&user, id), plain)
+    }
+
+    /// Open an account's stored secret: the text, and whether it was stored in
+    /// the old form (it is then stored again in the new one).
+    pub fn open_secret(&self, user_hash: &str, account: &FetchAccount) -> Result<(String, bool), FetchError> {
+        self.secrets
+            .open(&Self::aad(user_hash, account.id), &account.password_enc)
+            .and_then(|(p, legacy)| String::from_utf8(p).ok().map(|p| (p, legacy)))
+            .ok_or_else(|| FetchError::new(codes::AUTH_FAILED, "The stored password cannot be read; enter it again"))
+    }
+
+    /// Store an account's secret anew, unless it was changed meanwhile
+    /// (compare-and-set against the ciphertext it replaces).
+    pub async fn store_secret(&self, user_hash: &str, account_id: i64, old: Vec<u8>, plain: &str) -> bool {
+        let new = self.seal_secret(user_hash, account_id, plain.as_bytes());
+        db::pool::with_user_db(&self.db, user_hash, move |c| db::fetch_accounts::replace_secret(c, account_id, &old, &new))
+            .await
+            .unwrap_or(false)
+    }
+
+    /// The login of a stored account (its password; OAuth: see `login_for`).
+    async fn password_login(&self, user_hash: &str, account: &FetchAccount) -> Result<RemoteLogin, FetchError> {
+        let (password, legacy) = self.open_secret(user_hash, account)?;
+        if legacy {
+            self.store_secret(user_hash, account.id, account.password_enc.clone(), &password).await;
         }
-        let (nonce, ct) = sealed.split_at(12);
-        self.cipher.decrypt(Nonce::from_slice(nonce), ct).ok()
-    }
-
-    /// The login of a stored account.
-    pub fn login_of(&self, account: &FetchAccount) -> Result<RemoteLogin, FetchError> {
-        let password = self
-            .open(&account.password_enc)
-            .and_then(|p| String::from_utf8(p).ok())
-            .ok_or_else(|| FetchError::new(codes::AUTH_FAILED, "The stored password cannot be read; enter it again"))?;
         Ok(RemoteLogin {
             host: account.host.clone(),
             port: account.port,
@@ -269,7 +307,7 @@ impl FetchService {
     /// The login to use now (OAuth accounts get a fresh access token).
     pub async fn login_for(&self, user_hash: &str, account: &FetchAccount) -> Result<RemoteLogin, FetchError> {
         if account.auth == "password" {
-            return self.login_of(account);
+            return self.password_login(user_hash, account).await;
         }
         let token = self.access_token(user_hash, account).await?;
         Ok(RemoteLogin {
@@ -293,6 +331,19 @@ impl FetchService {
         crate::realtime::background::global()
             .and_then(|w| w.creds(user_hash))
             .or_else(|| self.session_logins.lock().unwrap().get(user_hash).cloned())
+    }
+
+    /// See `user_has_accounts`.
+    pub async fn needs_login(&self, db: &db::pool::DbPoolManager, user_hash: &str) -> bool {
+        self.lmtp.is_none()
+            && db::pool::with_user_db(db, user_hash, |c| Ok(db::fetch_accounts::has_enabled(c)))
+                .await
+                .unwrap_or(false)
+    }
+
+    /// The user's last session here ended: drop the login kept from it.
+    pub fn forget_session(&self, user_hash: &str) {
+        self.session_logins.lock().unwrap().remove(user_hash);
     }
 
     /// Forget a session login the server rejected.
@@ -344,34 +395,85 @@ impl FetchService {
     }
 }
 
-/// Whether the user has an account to fetch from (keeps their background
-/// login while they do).
+/// Whether fetching needs the user's background login beyond the session
+/// timeout: only when mail is appended with it (no LMTP) and the user has an
+/// account to fetch from. Removing the last account (or signing out of the
+/// last session) lets it go as usual.
 pub async fn user_has_accounts(db: &db::pool::DbPoolManager, user_hash: &str) -> bool {
-    global().is_some()
-        && db::pool::with_user_db(db, user_hash, |c| Ok(db::fetch_accounts::has_enabled(c)))
-            .await
-            .unwrap_or(false)
+    match global() {
+        Some(svc) => svc.needs_login(db, user_hash).await,
+        None => false,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn passwords_are_sealed_and_opened() {
+    /// Secrets are bound to the user and account; one stored before is
+    /// still read, and stored again in the new form on first use.
+    #[tokio::test]
+    async fn secrets_are_bound_and_old_ones_upgraded() {
+        use aes_gcm::aead::{Aead, KeyInit};
         let tmp = tempfile::tempdir().unwrap();
-        let db = Arc::new(db::pool::DbPoolManager::new(tmp.path().to_str().unwrap().into(), 2, std::time::Duration::from_secs(60), 10));
-        let svc = fake::service(db, fake::FakeRemote::new(), None);
-        let sealed = svc.seal(b"app-password");
-        assert!(!sealed.windows(12).any(|w| w == b"app-password"));
-        assert_ne!(sealed, svc.seal(b"app-password"), "a fresh nonce each time");
-        assert_eq!(svc.open(&sealed).unwrap(), b"app-password");
-        let mut tampered = sealed.clone();
-        *tampered.last_mut().unwrap() ^= 1;
-        assert!(svc.open(&tampered).is_none());
-        // Another key cannot open it.
-        let other = FetchService::new(&[7u8; 32], Arc::clone(&svc.db), Arc::new(fake::FakeRemote::new()), Arc::new(crate::imap::client::mock::MockImapClient::new()), None, false);
-        assert!(other.open(&sealed).is_none());
+        let dir = tmp.path().to_str().unwrap().to_string();
+        crate::auth::user_data::provision_user_data(&dir, "ab12").unwrap();
+        let db = Arc::new(db::pool::DbPoolManager::new(dir, 2, std::time::Duration::from_secs(60), 10));
+        let svc = fake::service(Arc::clone(&db), fake::FakeRemote::new(), None);
+        // The old form: nonce || ciphertext under the file key ([3; 32] in fake::service).
+        let file = aes_gcm::Aes256Gcm::new(aes_gcm::Key::<aes_gcm::Aes256Gcm>::from_slice(&[3u8; 32]));
+        let mut old = vec![9u8; 12];
+        old.extend(file.encrypt(aes_gcm::Nonce::from_slice(&[9u8; 12]), &b"secret"[..]).unwrap());
+        let old2 = old.clone();
+        let id = db::pool::with_user_db(&db, "ab12", move |c| {
+            c.execute(
+                "INSERT INTO fetch_accounts (name, host, username, password_enc, created_at, updated_at) VALUES ('g', 'h', 'u', ?1, 1, 1)",
+                [old2],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(c.last_insert_rowid())
+        })
+        .await
+        .unwrap();
+        let account = svc.load("ab12", id).await.unwrap();
+        assert_eq!(svc.login_for("ab12", &account).await.unwrap().password, "secret");
+        let account = svc.load("ab12", id).await.unwrap();
+        assert_ne!(account.password_enc, old, "stored again");
+        assert_eq!(account.password_enc[0], 2);
+        assert_eq!(svc.open_secret("ab12", &account).unwrap(), ("secret".to_string(), false));
+        // Bound: another user's or account's row does not open it.
+        let mut moved = account.clone();
+        moved.id += 1;
+        assert!(svc.open_secret("ab12", &moved).is_err());
+        assert!(svc.open_secret("cd34", &account).is_err());
+    }
+
+    #[tokio::test]
+    async fn logins_are_kept_only_as_long_as_needed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_str().unwrap().to_string();
+        crate::auth::user_data::provision_user_data(&dir, "ab12").unwrap();
+        let db = Arc::new(db::pool::DbPoolManager::new(dir, 2, std::time::Duration::from_secs(60), 10));
+        let creds = ImapCredentials { host: "h".into(), port: 993, tls: true, email: "a@h".into(), password: "pw".into() };
+        let svc = fake::service(Arc::clone(&db), fake::FakeRemote::new(), None);
+        svc.note_session("ab12", creds);
+        assert!(svc.local_login("ab12").is_some());
+        svc.forget_session("ab12");
+        assert!(svc.local_login("ab12").is_none(), "gone with the last session");
+
+        assert!(!svc.needs_login(&db, "ab12").await, "no accounts");
+        db::pool::with_user_db(&db, "ab12", |c| {
+            c.execute(
+                "INSERT INTO fetch_accounts (name, host, username, password_enc, created_at, updated_at) VALUES ('g', 'h', 'u', x'00', 1, 1)",
+                [],
+            )
+            .map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap();
+        assert!(svc.needs_login(&db, "ab12").await, "APPEND needs it");
+        let with_lmtp = fake::service(Arc::clone(&db), fake::FakeRemote::new(), Some(LmtpTarget { host: "m".into(), port: 24, recipient: "{login}".into() }));
+        assert!(!with_lmtp.needs_login(&db, "ab12").await, "LMTP does not");
     }
 
     #[test]

@@ -65,11 +65,16 @@ export const SERVER_ERROR_KEYS = {
   FETCH_DELIVERY_FAILED: "fetchDeliveryFailed",
   FETCH_NEEDS_LOGIN: "fetchNeedsLogin",
   FETCH_INVALID: "fetchInvalid",
+  FETCH_RECIPIENT_REFUSED: "fetchRecipientRefused",
+  FETCH_TOO_MANY_ACCOUNTS: "fetchTooManyAccounts",
+  FETCH_PASSWORD_REQUIRED: "fetchPasswordRequired",
   IDENTITY_SMTP_DISABLED: "identitySmtpDisabled",
   IDENTITY_SMTP_INVALID: "identitySmtpInvalid",
   IDENTITY_SMTP_ACCOUNT_MISSING: "identitySmtpAccountMissing",
   IDENTITY_SMTP_PORT_NOT_ALLOWED: "identitySmtpPortNotAllowed",
   IDENTITY_SMTP_HOST_NOT_ALLOWED: "identitySmtpHostNotAllowed",
+  IDENTITY_SMTP_HOST_MISMATCH: "identitySmtpHostMismatch",
+  IDENTITY_SMTP_PASSWORD_REQUIRED: "identitySmtpPasswordRequired",
 } as const;
 
 type ServerErrorCode = keyof typeof SERVER_ERROR_KEYS;

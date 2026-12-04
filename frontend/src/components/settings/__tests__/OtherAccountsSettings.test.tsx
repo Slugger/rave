@@ -43,6 +43,8 @@ const gmail: FetchAccount = {
   last_cleanup_at: null,
   last_cleanup_moved: null,
   fetched_today: 3,
+  not_delivered: 0,
+  last_not_delivered: null,
 };
 
 let accounts: FetchAccount[] = [];
@@ -136,8 +138,12 @@ describe("OtherAccountsSettings", () => {
       folders: ["[Gmail]/All Mail"],
       by_ledger: 120,
       by_local: 30,
-      kept: 2,
-      kept_examples: [{ folder: "[Gmail]/All Mail", date: "", from: "anna@gmail.com", subject: "Sent on the web" }],
+      kept: 3,
+      not_delivered: 1,
+      kept_examples: [
+        { folder: "[Gmail]/All Mail", date: "", from: "anna@gmail.com", subject: "Sent on the web", reason: "not_here", detail: null },
+        { folder: "[Gmail]/All Mail", date: "", from: "big@x", subject: "Video", reason: "not_delivered", detail: "skipped: too large (80.0 MB)" },
+      ],
       capped: false,
       moved: 0,
     });
@@ -148,8 +154,10 @@ describe("OtherAccountsSettings", () => {
     expect(api.post).toHaveBeenCalledWith("/fetch-accounts/1/cleanup", { days: 7, execute: false });
     expect(plan.textContent).toContain("150 messages older than 7 days would move to [Gmail]/Trash.");
     expect(plan.textContent).toContain("Fetched by Rave: 120, found here: 30.");
-    expect(plan.textContent).toContain("Kept: 2 messages not on this server.");
-    expect(plan.textContent).toContain("Sent on the web");
+    expect(plan.textContent).toContain("Kept: 3 messages not on this server.");
+    expect(plan.textContent).toContain("1 of them was fetched but never delivered here, so it stays.");
+    expect(plan.textContent).toContain("Sent on the web — anna@gmail.com ([Gmail]/All Mail): not on this server");
+    expect(plan.textContent).toContain("Video — big@x ([Gmail]/All Mail): not delivered here (skipped: too large (80.0 MB))");
   });
 
   it("offers Sign in with Google for a Gmail address and carries the options", async () => {
@@ -191,9 +199,15 @@ describe("OtherAccountsSettings", () => {
     expect(window.location.search).toBe("");
   });
 
+  it("shows mail left at the source", async () => {
+    accounts = [{ ...gmail, not_delivered: 2, last_not_delivered: "rejected: 554 5.6.0 Message too big" }];
+    renderIt();
+    expect(await screen.findByText(/2 messages left at the source, not delivered here. Latest: rejected: 554 5.6.0 Message too big/)).toBeDefined();
+  });
+
   it("speaks Swedish", async () => {
     accounts = [gmail];
-    api.post.mockResolvedValue({ trash: "[Gmail]/Trash", folders: [], by_ledger: 1, by_local: 0, kept: 0, kept_examples: [], capped: false, moved: 0 });
+    api.post.mockResolvedValue({ trash: "[Gmail]/Trash", folders: [], by_ledger: 1, by_local: 0, kept: 0, not_delivered: 0, kept_examples: [], capped: false, moved: 0 });
     renderIt("sv");
     expect(await screen.findByText("Konton")).toBeDefined();
     expect(screen.getByText(/3 meddelanden i dag/)).toBeDefined();

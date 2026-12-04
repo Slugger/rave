@@ -107,16 +107,27 @@ pub fn kept_flags(meta: &RemoteMeta) -> Vec<&'static str> {
 
 impl FetchService {
     /// Deliver one fetched message. `Err` means try again later.
-    pub async fn deliver(&self, t: &Target<'_>, role: Role, meta: &RemoteMeta, raw: &[u8]) -> Result<Delivered, FetchError> {
-        let mut message = fetched_from_header(t.account_name);
-        message.extend_from_slice(raw);
+    pub async fn deliver(&self, t: &Target<'_>, role: Role, meta: &RemoteMeta, raw: Vec<u8>) -> Result<Delivered, FetchError> {
+        let sender = return_path(&raw);
+        // The header goes in front of the message in its own buffer (no copy).
+        let mut message = raw;
+        message.splice(0..0, fetched_from_header(t.account_name));
 
         let spam_by_append = role == Role::Spam && t.local_creds.is_some();
         if let Some(lmtp) = self.lmtp.as_ref().filter(|_| t.apply_filters && !spam_by_append) {
             let recipient = lmtp.recipient_for(t.local_login);
-            return match lmtp::deliver(&lmtp.host, lmtp.port, &return_path(raw), &recipient, &message).await {
+            return match lmtp::deliver(&lmtp.host, lmtp.port, &sender, &recipient, &message).await {
                 Ok(LmtpOutcome::Delivered) => Ok(Delivered::Lmtp),
                 Ok(LmtpOutcome::Rejected(why)) => Ok(Delivered::Rejected(why)),
+                // Nothing is recorded: every message would be refused alike.
+                Ok(LmtpOutcome::Refused(why)) => Err(FetchError::new(
+                    codes::RECIPIENT_REFUSED,
+                    "The mail server here refused the recipient; check LMTP_RECIPIENT",
+                )
+                .with_detail(why)),
+                Ok(LmtpOutcome::TempFail(why)) if lmtp::is_full(&why) => {
+                    Err(FetchError::new(crate::error::codes::QUOTA_EXCEEDED, "Your mailbox is full").with_detail(why))
+                }
                 Ok(LmtpOutcome::TempFail(why)) | Err(why) => {
                     Err(FetchError::new(codes::DELIVERY_FAILED, "Delivery over LMTP failed").with_detail(why))
                 }

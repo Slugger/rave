@@ -13,25 +13,26 @@
 //!   once; messages the mailbox here already has (by Message-ID, in Rave's
 //!   cache or else on the server) are recorded as `local` and not delivered.
 //! - A failed delivery stops the run where it is, so the next run retries
-//!   from that message; a message the server here refuses for good (5xx) is
-//!   recorded as rejected and skipped.
+//!   from that message (also a full mailbox, and a recipient the LMTP server
+//!   refuses: a setup error). A message the server here refuses for good
+//!   (5xx after DATA) is recorded as rejected, and one over
+//!   FETCH_MAX_MESSAGE_MB as too large: both stay at the source, are not
+//!   tried again and are never cleaned up there.
 
 use std::collections::HashSet;
 
 use chrono::{Duration as ChronoDuration, NaiveDate, TimeZone, Utc};
 
 use super::deliver::{Delivered, Role, Target};
-use super::remote::{message_key, RemoteFolder, RemoteSession};
+use super::matching::{local_copies, own_addresses, same_message};
+use super::remote::{message_key, RemoteFolder, RemoteMeta, RemoteSession};
 use super::{codes, now, FetchError, FetchService};
 use crate::db;
 use crate::db::fetch_accounts::{FetchAccount, FolderState, LedgerEntry};
-use crate::imap::client::ImapCredentials;
 
 /// Messages handled per run and folder; the rest come in the next run.
 pub const MAX_PER_RUN: usize = 500;
 const META_CHUNK: usize = 50;
-/// Server-side Message-ID searches per run when Rave's cache is incomplete.
-const MAX_LOCAL_SEARCHES: usize = 300;
 
 /// What a fetch did.
 #[derive(Debug, Default, Clone, PartialEq, serde::Serialize)]
@@ -42,6 +43,8 @@ pub struct Report {
     pub skipped: u32,
     /// Refused for good by the server here.
     pub rejected: u32,
+    /// Over FETCH_MAX_MESSAGE_MB: left at the source.
+    pub too_large: u32,
 }
 
 impl Report {
@@ -49,6 +52,7 @@ impl Report {
         self.fetched += o.fetched;
         self.skipped += o.skipped;
         self.rejected += o.rejected;
+        self.too_large += o.too_large;
     }
 }
 
@@ -197,6 +201,7 @@ pub async fn fetch_folder(
     };
     let mut report = Report::default();
     let mut local_searches = 0usize;
+    let mut own: Option<HashSet<String>> = None;
     for chunk in candidates.chunks(META_CHUNK) {
         let metas = session.fetch_meta(chunk).await?;
         let keys: Vec<String> = metas.iter().map(message_key).collect();
@@ -206,26 +211,35 @@ pub async fn fetch_folder(
                 .await
                 .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?
         };
-        // Backfilled mail the mailbox here already has is not delivered again.
+        // Backfilled mail the mailbox here already has is not delivered again
+        // (the same Message-ID, sender, date and size; see `matching`).
         let backfill_ids: Vec<String> = metas
             .iter()
             .zip(&keys)
             .filter(|(m, k)| backfill_set.contains(&m.uid) && !known.contains(*k) && m.message_id.is_some())
             .map(|(_, k)| k.clone())
             .collect();
-        let here = exists_locally(svc, user_hash, local_creds.as_ref(), &backfill_ids, &mut local_searches).await?;
+        let copies = local_copies(svc, user_hash, local_creds.as_ref(), &backfill_ids, &mut local_searches).await?;
+        if own.is_none() && !copies.is_empty() {
+            own = Some(own_addresses(svc, user_hash, account).await);
+        }
+        let here = |meta: &RemoteMeta, key: &String| {
+            copies.get(key).is_some_and(|c| same_message(meta, c, own.as_ref().unwrap_or(&HashSet::new())))
+        };
 
         for (meta, key) in metas.iter().zip(&keys) {
             let too_old = not_before > 0 && meta.internal_date.is_some_and(|d| d.timestamp() < not_before) && !backfill_set.contains(&meta.uid);
             let result = if known.contains(key) || too_old {
                 report.skipped += 1;
                 None
-            } else if here.contains(key) {
+            } else if here(meta, key) {
                 report.skipped += 1;
                 Some("local".to_string())
-            } else {
-                let raw = session.fetch_raw(meta.uid).await?;
-                match svc.deliver(&target, role, meta, &raw).await {
+            } else if meta.size > svc.max_message_bytes {
+                report.too_large += 1;
+                Some(too_large(meta.size))
+            } else if let Some(raw) = session.fetch_raw(meta.uid, svc.max_message_bytes).await? {
+                match svc.deliver(&target, role, meta, raw).await {
                     Ok(d) => {
                         if matches!(d, Delivered::Rejected(_)) {
                             tracing::warn!(account = id, uid = meta.uid, result = %d.ledger_result(), "Other accounts: message refused here");
@@ -241,6 +255,10 @@ pub async fn fetch_folder(
                         return Err(e);
                     }
                 }
+            } else {
+                // RFC822.SIZE understated the message.
+                report.too_large += 1;
+                Some(too_large(svc.max_message_bytes.saturating_add(1)))
             };
             if let Some(result) = result {
                 let entry = LedgerEntry {
@@ -276,40 +294,7 @@ async fn record(svc: &FetchService, user_hash: &str, entry: LedgerEntry) -> Resu
         .map_err(|e| FetchError::new(codes::PROTOCOL, &e))
 }
 
-/// Which of these Message-IDs the mailbox here has: Rave's cache first (it
-/// holds the headers of every folder once loaded), then, for folders whose
-/// cache is still incomplete, a `SEARCH HEADER Message-ID` on the server
-/// (at most `MAX_LOCAL_SEARCHES` per run; needs the user's login).
-pub async fn exists_locally(
-    svc: &FetchService,
-    user_hash: &str,
-    creds: Option<&ImapCredentials>,
-    message_ids: &[String],
-    searches: &mut usize,
-) -> Result<HashSet<String>, FetchError> {
-    if message_ids.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let (mut found, incomplete) = {
-        let ids = message_ids.to_vec();
-        db::pool::with_user_db(&svc.db, user_hash, move |c| {
-            Ok((db::fetch_accounts::cached_message_ids(c, &ids)?, db::fetch_accounts::incompletely_cached_folders(c)?))
-        })
-        .await
-        .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?
-    };
-    let Some(creds) = creds else { return Ok(found) };
-    for id in message_ids.iter().filter(|id| !found.contains(*id)).cloned().collect::<Vec<_>>() {
-        for folder in &incomplete {
-            if *searches >= MAX_LOCAL_SEARCHES {
-                return Ok(found);
-            }
-            *searches += 1;
-            if svc.local_imap.find_uids_by_message_id(creds, folder, &id).await.is_ok_and(|u| !u.is_empty()) {
-                found.insert(id.clone());
-                break;
-            }
-        }
-    }
-    Ok(found)
+/// The ledger result of a message over the size limit.
+fn too_large(size: u32) -> String {
+    format!("skipped: too large ({:.1} MB)", size as f64 / (1024.0 * 1024.0))
 }

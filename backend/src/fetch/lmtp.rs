@@ -9,10 +9,16 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 #[derive(Debug, PartialEq)]
 pub enum LmtpOutcome {
     Delivered,
-    /// 4xx: try again later (the server is busy, the mailbox locked, ...).
+    /// 4xx, or a full mailbox (also as 552 / 5.2.2, Dovecot's default with
+    /// `quota_full_tempfail = no`): try again later.
     TempFail(String),
-    /// 5xx: the server will not take this message (too big, over quota, ...).
+    /// 5xx after DATA: the server will not take this message (e.g. too big
+    /// for it); the message stays at the source.
     Rejected(String),
+    /// 5xx to LHLO, MAIL FROM or RCPT TO (e.g. 550 5.1.1 unknown user): the
+    /// setup is wrong (LMTP_RECIPIENT), not the message. Nothing is recorded;
+    /// fetching stops and is retried.
+    Refused(String),
 }
 
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -53,9 +59,30 @@ async fn reply<R: AsyncRead + Unpin>(r: &mut BufReader<R>) -> Result<(u16, Strin
     }
 }
 
-fn refusal(code: u16, text: String) -> LmtpOutcome {
+/// A full mailbox: 452/552 with enhanced code x.2.2, or the wording of one.
+fn is_quota(code: u16, text: &str) -> bool {
+    let t = text.trim_start();
+    ((code == 452 || code == 552) && (t.starts_with("4.2.2") || t.starts_with("5.2.2")))
+        || crate::error::mentions_quota(text)
+}
+
+/// Whether a temporary failure (as `LmtpOutcome::TempFail` gives it) is a full mailbox.
+pub fn is_full(reply: &str) -> bool {
+    let (code, text) = reply.split_once(' ').unwrap_or((reply, ""));
+    is_quota(code.parse().unwrap_or(0), text)
+}
+
+/// A refused command: before DATA the setup is at fault, after it the message.
+fn refusal(code: u16, text: String, after_data: bool) -> LmtpOutcome {
+    let quota = is_quota(code, &text);
     let msg = format!("{code} {text}");
-    if code >= 500 { LmtpOutcome::Rejected(msg) } else { LmtpOutcome::TempFail(msg) }
+    if code < 500 || quota {
+        LmtpOutcome::TempFail(msg)
+    } else if after_data {
+        LmtpOutcome::Rejected(msg)
+    } else {
+        LmtpOutcome::Refused(msg)
+    }
 }
 
 /// An address for MAIL FROM / RCPT TO: no brackets, spaces or line breaks.
@@ -63,7 +90,31 @@ fn clean_addr(a: &str) -> String {
     a.chars().filter(|c| !c.is_whitespace() && !matches!(c, '<' | '>')).collect()
 }
 
+/// Write the message as DATA (CRLF line ends, leading dots doubled, ending in
+/// `.`) straight to the connection, line by line, without a second copy.
+async fn write_data<W: AsyncWrite + Unpin>(w: &mut W, message: &[u8]) -> std::io::Result<()> {
+    let mut out = tokio::io::BufWriter::with_capacity(64 * 1024, w);
+    let mut rest = message;
+    while !rest.is_empty() {
+        let end = rest.iter().position(|&b| b == b'\n' || b == b'\r').unwrap_or(rest.len());
+        let (line, tail) = rest.split_at(end);
+        if line.first() == Some(&b'.') {
+            out.write_all(b".").await?;
+        }
+        out.write_all(line).await?;
+        out.write_all(b"\r\n").await?;
+        rest = match tail {
+            [b'\r', b'\n', more @ ..] => more,
+            [_, more @ ..] => more,
+            [] => tail,
+        };
+    }
+    out.write_all(b".\r\n").await?;
+    out.flush().await
+}
+
 /// The message as DATA: CRLF line ends, leading dots doubled, ending in `.`.
+#[cfg(test)]
 pub fn dot_stuff(message: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(message.len() + 64);
     let mut at_line_start = true;
@@ -107,7 +158,7 @@ pub async fn session<S: AsyncRead + AsyncWrite + Unpin>(
     let mut r = BufReader::new(read);
     let (code, text) = reply(&mut r).await?;
     if code != 220 {
-        return Ok(refusal(code, text));
+        return Ok(refusal(code, text, false));
     }
     let host = "rave";
     let commands = [
@@ -120,21 +171,20 @@ pub async fn session<S: AsyncRead + AsyncWrite + Unpin>(
         let (code, text) = reply(&mut r).await?;
         if !(200..300).contains(&code) {
             let _ = write.write_all(b"QUIT\r\n").await;
-            return Ok(refusal(code, text));
+            return Ok(refusal(code, text, false));
         }
     }
     write.write_all(b"DATA\r\n").await.map_err(|e| format!("LMTP write: {e}"))?;
     let (code, text) = reply(&mut r).await?;
     if code != 354 {
         let _ = write.write_all(b"QUIT\r\n").await;
-        return Ok(refusal(code, text));
+        return Ok(refusal(code, text, false));
     }
-    write.write_all(&dot_stuff(message)).await.map_err(|e| format!("LMTP write: {e}"))?;
-    write.flush().await.map_err(|e| format!("LMTP write: {e}"))?;
+    write_data(&mut write, message).await.map_err(|e| format!("LMTP write: {e}"))?;
     // One reply per accepted recipient: here exactly one.
     let (code, text) = reply(&mut r).await?;
     let _ = write.write_all(b"QUIT\r\n").await;
-    Ok(if (200..300).contains(&code) { LmtpOutcome::Delivered } else { refusal(code, text) })
+    Ok(if (200..300).contains(&code) { LmtpOutcome::Delivered } else { refusal(code, text, true) })
 }
 
 #[cfg(test)]
@@ -202,10 +252,19 @@ pub(crate) mod tests {
         (port, rx)
     }
 
-    #[test]
-    fn dot_stuffing_and_line_ends() {
-        assert_eq!(dot_stuff(b"a\n.b\r\n..c"), b"a\r\n..b\r\n...c\r\n.\r\n".to_vec());
-        assert_eq!(dot_stuff(b"x\r\n"), b"x\r\n.\r\n".to_vec());
+    #[tokio::test]
+    async fn dot_stuffing_and_line_ends() {
+        for (input, want) in [
+            (&b"a\n.b\r\n..c"[..], &b"a\r\n..b\r\n...c\r\n.\r\n"[..]),
+            (b"x\r\n", b"x\r\n.\r\n"),
+            (b"a\r\rb", b"a\r\n\r\nb\r\n.\r\n"),
+            (b"", b".\r\n"),
+        ] {
+            assert_eq!(dot_stuff(input), want.to_vec());
+            let mut streamed = Vec::new();
+            write_data(&mut streamed, input).await.unwrap();
+            assert_eq!(streamed, want.to_vec(), "streamed {input:?}");
+        }
     }
 
     #[tokio::test]
@@ -227,12 +286,17 @@ pub(crate) mod tests {
         let (port, _rx) = fake_server("452 4.2.2 Mailbox is full\r\n").await;
         let out = deliver("127.0.0.1", port, "", "anna@demo", b"x\r\n").await.unwrap();
         assert!(matches!(out, LmtpOutcome::TempFail(ref m) if m.starts_with("452")));
-        let (port, _rx) = fake_server("552 5.2.2 Quota exceeded\r\n").await;
+        // Dovecot with quota_full_tempfail = no: a full mailbox is still temporary.
+        let (port, _rx) = fake_server("552 5.2.2 <anna@demo> Mailbox is full\r\n").await;
         let out = deliver("127.0.0.1", port, "", "anna@demo", b"x\r\n").await.unwrap();
-        assert!(matches!(out, LmtpOutcome::Rejected(ref m) if m.starts_with("552")));
+        assert!(matches!(out, LmtpOutcome::TempFail(ref m) if m.starts_with("552")), "{out:?}");
+        let (port, _rx) = fake_server("554 5.6.0 Message too big for this server\r\n").await;
+        let out = deliver("127.0.0.1", port, "", "anna@demo", b"x\r\n").await.unwrap();
+        assert!(matches!(out, LmtpOutcome::Rejected(ref m) if m.starts_with("554")), "{out:?}");
+        // A refused recipient is a setup error, not a bad message.
         let (port, _rx) = fake_server("250 ok\r\n").await;
         let out = deliver("127.0.0.1", port, "", "nobody@demo", b"x\r\n").await.unwrap();
-        assert!(matches!(out, LmtpOutcome::Rejected(ref m) if m.starts_with("550")));
+        assert!(matches!(out, LmtpOutcome::Refused(ref m) if m.starts_with("550")), "{out:?}");
         // Nothing listening: an error, to be tried again.
         let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = closed.local_addr().unwrap().port();

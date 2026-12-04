@@ -45,6 +45,8 @@ export interface ServerStatus {
     last_error_code: string | null;
     last_error_at: number | null;
     fetched_today: number;
+    not_delivered: number;
+    last_not_delivered: string | null;
   }[] | null;
 }
 

@@ -71,6 +71,10 @@ pub struct AccountView {
     pub last_cleanup_at: Option<i64>,
     pub last_cleanup_moved: Option<u32>,
     pub fetched_today: u32,
+    /// Messages left at the source because they were not delivered here
+    /// (refused by the server here, or too large), and the latest reason.
+    pub not_delivered: u32,
+    pub last_not_delivered: Option<String>,
 }
 
 /// Start of today, server time (Unix seconds).
@@ -80,7 +84,7 @@ pub fn start_of_today() -> i64 {
     Local.from_local_datetime(&midnight).earliest().map(|d| d.timestamp()).unwrap_or(0)
 }
 
-pub fn view(a: FetchAccount, fetched_today: u32) -> AccountView {
+pub fn view(a: FetchAccount, fetched_today: u32, not_delivered: (u32, Option<String>)) -> AccountView {
     AccountView {
         id: a.id,
         name: a.name,
@@ -101,6 +105,8 @@ pub fn view(a: FetchAccount, fetched_today: u32) -> AccountView {
         last_cleanup_at: a.last_cleanup_at,
         last_cleanup_moved: a.last_cleanup_moved,
         fetched_today,
+        not_delivered: not_delivered.0,
+        last_not_delivered: not_delivered.1,
     }
 }
 
@@ -112,7 +118,8 @@ pub async fn list_views(dbm: &db::pool::DbPoolManager, user_hash: &str) -> Resul
             .into_iter()
             .map(|a| {
                 let n = db::fetch_accounts::fetched_since(c, a.id, since);
-                view(a, n)
+                let nd = db::fetch_accounts::not_delivered(c, a.id);
+                view(a, n, nd)
             })
             .collect())
     })
@@ -220,6 +227,18 @@ fn fields(svc: &FetchService, input: &AccountInput, local_login: &str) -> Result
     })
 }
 
+/// No more accounts than FETCH_MAX_ACCOUNTS per user.
+async fn check_limit(svc: &FetchService, user_hash: &str) -> Result<(), FetchError> {
+    let count = db::pool::with_user_db(&svc.db, user_hash, |c| Ok(db::fetch_accounts::list_accounts(c)?.len()))
+        .await
+        .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?;
+    if count as u32 >= svc.max_accounts {
+        return Err(FetchError::new(codes::TOO_MANY, "You have as many other accounts as this server allows")
+            .with_detail(svc.max_accounts.to_string()));
+    }
+    Ok(())
+}
+
 /// What a connection test found.
 #[derive(Debug, Serialize)]
 pub struct TestResult {
@@ -257,7 +276,10 @@ pub struct TestInput {
     pub id: Option<i64>,
 }
 
-/// The login for a form: its password, else the saved account's.
+/// The login for a form: its password, else the saved account's, but the
+/// stored password only goes to the stored server and login: with any of
+/// host, port, security or username changed it must be typed again, so a
+/// stolen session cannot send it to a server of its choosing.
 async fn login_from(svc: &FetchService, user_hash: &str, input: &AccountInput, id: Option<i64>, local: &str) -> Result<RemoteLogin, AppError> {
     let f = fields(svc, input, local)?;
     let password = match (input.password.as_deref().filter(|p| !p.is_empty()), id) {
@@ -265,9 +287,17 @@ async fn login_from(svc: &FetchService, user_hash: &str, input: &AccountInput, i
         (None, Some(id)) => {
             let account = svc.load(user_hash, id).await?;
             if account.auth != "password" {
+                // OAuth: always the provider's own server.
                 return Ok(svc.login_for(user_hash, &account).await?);
             }
-            svc.login_of(&account)?.password
+            let same = f.host.eq_ignore_ascii_case(&account.host)
+                && f.port == account.port
+                && f.security == account.security
+                && f.username == account.username;
+            if !same {
+                return Err(FetchError::new(codes::PASSWORD_REQUIRED, "Enter the password again: the server or login changed").into());
+            }
+            svc.login_for(user_hash, &account).await?.password
         }
         (None, None) => return Err(invalid("password")),
     };
@@ -301,16 +331,20 @@ pub async fn create(
     let svc = service(fetch)?;
     note(&svc, &session);
     let f = fields(&svc, &input, &session.email)?;
+    check_limit(&svc, &session.user_hash).await?;
     let login = login_from(&svc, &session.user_hash, &input, None, &session.email).await?;
     try_login(&svc, &login).await?;
-    let sealed = svc.seal(login.password.as_bytes());
+    let seal = svc.sealer(&session.user_hash);
+    let password = login.password.clone();
     let now = crate::fetch::now();
-    let id = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| db::fetch_accounts::insert_account(c, &f, &sealed, now))
+    let id = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| {
+        db::fetch_accounts::insert_account_sealed(c, &f, |id| seal(id, password.as_bytes()), now)
+    })
         .await
         .map_err(AppError::InternalError)?;
     svc.accounts_changed(&session.user_hash).await;
     let account = svc.load(&session.user_hash, id).await?;
-    Ok((axum::http::StatusCode::CREATED, Json(view(account, 0))).into_response())
+    Ok((axum::http::StatusCode::CREATED, Json(view(account, 0, (0, None)))).into_response())
 }
 
 /// `PUT /api/fetch-accounts/{id}`: a new password or server is tried first.
@@ -339,7 +373,7 @@ pub async fn update(
         let login = login_from(&svc, &session.user_hash, &input, Some(id), &session.email).await?;
         try_login(&svc, &login).await?;
     }
-    let sealed = new_password.map(|p| svc.seal(p.as_bytes()));
+    let sealed = new_password.map(|p| svc.seal_secret(&session.user_hash, id, p.as_bytes()));
     let now = crate::fetch::now();
     db::pool::with_user_db(&svc.db, &session.user_hash, move |c| db::fetch_accounts::update_account(c, id, &f, sealed.as_deref(), now))
         .await
@@ -347,10 +381,12 @@ pub async fn update(
     svc.accounts_changed(&session.user_hash).await;
     let account = svc.load(&session.user_hash, id).await?;
     let since = start_of_today();
-    let today = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| Ok(db::fetch_accounts::fetched_since(c, id, since)))
-        .await
-        .unwrap_or(0);
-    Ok(Json(view(account, today)).into_response())
+    let (today, nd) = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| {
+        Ok((db::fetch_accounts::fetched_since(c, id, since), db::fetch_accounts::not_delivered(c, id)))
+    })
+    .await
+    .unwrap_or((0, (0, None)));
+    Ok(Json(view(account, today, nd)).into_response())
 }
 
 /// `DELETE /api/fetch-accounts/{id}`: the ledger goes with it.
@@ -441,12 +477,12 @@ pub async fn oauth_start(
     if options.cleanup_days.is_some_and(|d| d == 0 || d > 3650) || options.backfill_days.is_some_and(|d| d == 0 || d > 365) {
         return Err(invalid("days"));
     }
-    let (url, nonce) = svc.oauth_start(&provider, &session.user_hash, &session.email, options)?;
+    let (url, cookie_val) = svc.oauth_start(&provider, &session.user_hash, &session.email, options)?;
     // Lax, so it comes back with the provider's top-level redirect.
     let secure = if config.environment != "development" { " Secure;" } else { "" };
     let base = config.base_path.clone().unwrap_or_default();
     let cookie = format!(
-        "{}={nonce}; HttpOnly;{secure} SameSite=Lax; Path={base}/api; Max-Age={}",
+        "{}={cookie_val}; HttpOnly;{secure} SameSite=Lax; Path={base}/api; Max-Age={}",
         crate::fetch::oauth::NONCE_COOKIE,
         crate::fetch::oauth::STATE_TTL_SECS
     );
@@ -482,10 +518,16 @@ pub async fn oauth_finish(
     headers: &axum::http::HeaderMap,
 ) -> Response {
     let base = config.base_path.clone().unwrap_or_default();
+    let secure = if config.environment != "development" { " Secure;" } else { "" };
+    // The nonce and PKCE verifier are single-use: the cookie goes on the way back.
+    let clear = format!("{}=; HttpOnly;{secure} SameSite=Lax; Path={base}/api; Max-Age=0", crate::fetch::oauth::NONCE_COOKIE);
     let back = |status: &str| {
         (
             axum::http::StatusCode::SEE_OTHER,
-            [(axum::http::header::LOCATION, format!("{base}/mail?fetch_oauth={status}{OAUTH_BACK}"))],
+            [
+                (axum::http::header::LOCATION, format!("{base}/mail?fetch_oauth={status}{OAUTH_BACK}")),
+                (axum::http::header::SET_COOKIE, clear.clone()),
+            ],
         )
             .into_response()
     };
@@ -494,22 +536,26 @@ pub async fn oauth_finish(
         return back("cancelled");
     }
     let (Some(code), Some(state)) = (q.code, q.state) else { return back("failed") };
-    let nonce = cookie_value(headers, crate::fetch::oauth::NONCE_COOKIE);
-    let Some(st) = svc.oauth_verify_state(&state, nonce.as_deref()) else { return back("expired") };
-    match connect_oauth(&svc, &st, &code).await {
+    let cookie = cookie_value(headers, crate::fetch::oauth::NONCE_COOKIE);
+    let Some((st, verifier)) = svc.oauth_verify_state(&state, cookie.as_deref()) else { return back("expired") };
+    match connect_oauth(&svc, &st, &code, &verifier).await {
         Ok(()) => back("connected"),
         Err(e) => {
             tracing::warn!(provider = %st.provider, error = %e, "Other accounts: OAuth sign-in failed");
-            back(if e.code == codes::AUTH_FAILED { "imap" } else { "failed" })
+            back(match e.code {
+                codes::AUTH_FAILED => "imap",
+                codes::TOO_MANY => "limit",
+                _ => "failed",
+            })
         }
     }
 }
 
 /// Exchange the code, check that IMAP accepts the token, and save the
 /// account (or the new sign-in of one already there).
-async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State, code: &str) -> Result<(), FetchError> {
+async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State, code: &str, verifier: &str) -> Result<(), FetchError> {
     let p = svc.provider(&st.provider).ok_or_else(|| FetchError::new(codes::INVALID, "not set up"))?.clone();
-    let (email, refresh, access, expires_in) = svc.oauth_exchange(&st.provider, code).await?;
+    let (email, refresh, access, expires_in) = svc.oauth_exchange(&st.provider, code, verifier).await?;
     let login = RemoteLogin {
         host: p.imap_host.to_string(),
         port: p.imap_port,
@@ -534,9 +580,10 @@ async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State,
         backfill_days: o.backfill_days,
         local_login: st.login.clone(),
     };
-    let sealed = svc.seal(refresh.as_bytes());
+    let seal = svc.sealer(&st.user);
     let now = crate::fetch::now();
     let user = st.user.clone();
+    let max_accounts = svc.max_accounts;
     let id = db::pool::with_user_db(&svc.db, &user, move |c| {
         let existing = db::fetch_accounts::list_accounts(c)?
             .into_iter()
@@ -546,16 +593,18 @@ async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State,
             Some(a) => {
                 c.execute(
                     "UPDATE fetch_accounts SET password_enc = ?2, updated_at = ?3 WHERE id = ?1",
-                    rusqlite::params![a.id, sealed, now],
+                    rusqlite::params![a.id, seal(a.id, refresh.as_bytes()), now],
                 )
                 .map_err(|e| e.to_string())?;
-                Ok(a.id)
+                Ok(Ok(a.id))
             }
-            None => db::fetch_accounts::insert_account(c, &f, &sealed, now),
+            None if db::fetch_accounts::list_accounts(c)?.len() as u32 >= max_accounts => Ok(Err(())),
+            None => db::fetch_accounts::insert_account_sealed(c, &f, |id| seal(id, refresh.as_bytes()), now).map(Ok),
         }
     })
     .await
-    .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?;
+    .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?
+    .map_err(|()| FetchError::new(codes::TOO_MANY, "You have as many other accounts as this server allows").with_detail(max_accounts.to_string()))?;
     svc.cache_token(&user, id, &access, expires_in);
     tracing::info!(provider = p.id, "Other accounts: account signed in with OAuth");
     svc.accounts_changed(&user).await;

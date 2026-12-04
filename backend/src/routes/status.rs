@@ -40,6 +40,9 @@ pub struct OtherAccountStatus {
     pub last_error_code: Option<String>,
     pub last_error_at: Option<i64>,
     pub fetched_today: u32,
+    /// Left at the source, not delivered here (refused, too large).
+    pub not_delivered: u32,
+    pub last_not_delivered: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -131,6 +134,8 @@ pub async fn get_status(
                     last_error_code: a.last_error_code,
                     last_error_at: a.last_error_at,
                     fetched_today: a.fetched_today,
+                    not_delivered: a.not_delivered,
+                    last_not_delivered: a.last_not_delivered,
                 })
                 .collect(),
         ),

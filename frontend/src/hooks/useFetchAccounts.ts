@@ -26,6 +26,9 @@ export interface FetchAccount {
   last_cleanup_at: number | null;
   last_cleanup_moved: number | null;
   fetched_today: number;
+  /** Left at the source, not delivered here (refused here, or too large), and the latest reason. */
+  not_delivered: number;
+  last_not_delivered: string | null;
 }
 
 export type FetchSecurity = "tls" | "starttls" | "plain";
@@ -75,6 +78,7 @@ export interface FetchReport {
   fetched: number;
   skipped: number;
   rejected: number;
+  too_large: number;
 }
 
 export interface CleanupPlan {
@@ -83,7 +87,16 @@ export interface CleanupPlan {
   by_ledger: number;
   by_local: number;
   kept: number;
-  kept_examples: { folder: string; date: string; from: string; subject: string }[];
+  /** Of the kept: fetched but never delivered here. */
+  not_delivered: number;
+  kept_examples: {
+    folder: string;
+    date: string;
+    from: string;
+    subject: string;
+    reason: "not_here" | "not_delivered" | "different";
+    detail: string | null;
+  }[];
   capped: boolean;
   moved: number;
 }

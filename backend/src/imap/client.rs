@@ -963,9 +963,9 @@ impl ImapClient for RealImapClient {
         folder: &str,
         message_id: &str,
     ) -> Result<Option<u32>, ImapError> {
+        let Some(quoted) = super::parse::quoted_message_id(message_id) else { return Ok(None) };
         let mut session = self.cache.acquire(creds, &self.transport.imap_connect_host, &self.transport.imap_connector).await?;
         session.examine(folder).await.map_err(map_imap_error)?;
-        let quoted = format!("\"{}\"", message_id.replace('\\', "\\\\").replace('"', "\\\""));
         let uids = session
             .uid_search(format!("HEADER Message-ID {quoted}"))
             .await
@@ -1043,9 +1043,9 @@ impl ImapClient for RealImapClient {
         folder: &str,
         message_id: &str,
     ) -> Result<Vec<u32>, ImapError> {
+        let Some(quoted) = super::parse::quoted_message_id(message_id) else { return Ok(Vec::new()) };
         let mut session = self.cache.acquire(creds, &self.transport.imap_connect_host, &self.transport.imap_connector).await?;
         session.examine(folder).await.map_err(map_imap_error)?;
-        let quoted = format!("\"{}\"", message_id.replace('\\', "\\\\").replace('"', "\\\""));
         let uids = session
             .uid_search(format!("HEADER Message-ID {quoted}"))
             .await

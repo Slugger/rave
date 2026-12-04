@@ -53,8 +53,10 @@ Options:
   fetching setup.
 - **Clean up at the source, keep N days**: see below. Off by default; 7 days is suggested.
 
-The password, or the OAuth refresh token, is stored AES-256-GCM encrypted with the server key
-`DATA_DIR/fetch_account.key` and is never sent back to the browser.
+The password, or the OAuth refresh token, is stored AES-256-GCM encrypted with a key derived (HKDF)
+from `DATA_DIR/fetch_account.key` for this purpose alone, bound to the user and the account, and is
+never sent back to the browser. A saved password is only used for the server and login it was
+entered for: change the server, port, security or username and it must be typed again.
 
 ### How fetching works
 
@@ -67,6 +69,9 @@ The password, or the OAuth refresh token, is stored AES-256-GCM encrypted with t
   Message-ID is matched on a hash of Date, From, Subject and size. This also covers a source that
   renumbers its folder (a changed UIDVALIDITY) and the copy that comes back into the source's spam
   folder after you report a message.
+- Messages over `FETCH_MAX_MESSAGE_MB` (50) are not downloaded. They stay at the source, are
+  recorded as too large (not tried again, never cleaned up) and counted under the account as
+  not delivered.
 - Each message gets one added header at the top, `X-Rave-Fetched-From: <account name>`, which
   filters can use. A header added above the others does not break DKIM.
 - Settings → Account → Status shows each account's last check, its last error and today's count.
@@ -77,7 +82,12 @@ The password, or the OAuth refresh token, is stored AES-256-GCM encrypted with t
 
 ### Delivery: LMTP (recommended) or IMAP APPEND
 
-With `LMTP_HOST` set, Rave hands fetched mail to the mail server over LMTP. Dovecot then delivers
+With `LMTP_HOST` set, Rave hands fetched mail to the mail server over LMTP. A full mailbox (also
+Dovecot's `552 5.2.2` with `quota_full_tempfail = no`) is temporary: fetching waits and tries
+again. A refused recipient or sender (e.g. `550 5.1.1` for a wrong `LMTP_RECIPIENT`) stops fetching
+with an error on the account, and nothing is recorded, so no mail is lost once it is fixed. A
+message refused for itself after DATA stays at the source and is listed as not delivered, with the
+server's reply. Dovecot then delivers
 it exactly like mail that arrived by SMTP: your active Sieve script, quota, `duplicate` checks and
 push notifications all apply. Remote spam is still put straight into Junk (with APPEND) whenever
 Rave has your login, so your filters do not pull it back into the Inbox.
@@ -150,14 +160,22 @@ once a day. The first run is a day after the setting is saved, which leaves time
 
 - Rave looks at the source's All Mail folder when it has one (`\All`, Gmail), else INBOX and the
   `\Sent` folder.
-- A message is moved only when Rave knows it reached this server: its Message-ID is in the ledger
-  (Rave fetched it, whatever you did with it here since), or the mailbox here has a message with
-  that Message-ID. Rave checks its own cache of all folders first, then searches the mail server
-  for folders whose cache is still incomplete.
+- A message is moved only when Rave knows it reached this server:
+  - the ledger says Rave delivered it (whatever you did with it here since), and its size matches;
+    or, when the ledger does not have it,
+  - the mailbox here has a copy with the same Message-ID, **and** the same sender, the same Date
+    and about the same size. Mail you sent yourself counts only with its copy in Sent here. A
+    Message-ID alone proves nothing: anyone who has received your mail can send you a message with
+    the same ID, and that must not get your real mail at the source thrown away.
+  Rave checks its own cache of all folders first, then searches the mail server (and reads the
+  headers) for folders whose cache is still incomplete.
+- Mail that Rave fetched but that was never delivered here (refused by the server here, or too
+  large) stays at the source and is listed as "kept: not delivered", with the reason.
 - Everything else stays, and the preview lists it as "kept: not on this server". Examples are mail
   you wrote in the provider's web mail, or mail from before you fetched it here.
 - Messages go to the folder marked `\Trash`. Only an account without one gets them deleted and
-  expunged. Every run moves at most 2,000 messages; the rest wait for the next run.
+  expunged. Every run moves at most 2,000 messages; the rest wait for the next run. A folder whose
+  UIDVALIDITY changed between the preview and the move is left for the next run.
 - **Gmail**: deleting a message from INBOX over IMAP only removes the Inbox label; the message
   stays in All Mail. So Rave moves it from `[Gmail]/All Mail` to the `\Trash` folder
   (`[Gmail]/Trash`, translated in localised Gmail). That removes all labels, and Gmail deletes the
@@ -184,7 +202,9 @@ phone). They are checked every minute.
 
 ### Sign in with Google / Microsoft (OAuth 2.0)
 
-The buttons appear only for providers the admin has set up. IMAP (and SMTP, for *Send through*)
+The buttons appear only for providers the admin has set up. The sign-in uses PKCE (S256); the
+code verifier and a nonce stay in an HttpOnly cookie of the browser that started, which is cleared
+when the provider sends it back. Token renewals run one at a time per account. IMAP (and SMTP, for *Send through*)
 then logs in with SASL XOAUTH2. Rave stores the refresh token encrypted and renews access tokens
 when they expire. Outlook.com and Hotmail accept nothing else.
 
@@ -228,12 +248,14 @@ In Settings → Identities, *Send through* on an identity picks how its mail goe
 
 - **This server's mail server (default)**: `SMTP_HOST` with your own login, as before.
 - **A connected account**: the account's login (app password or OAuth token) on its SMTP server.
-  The host and port are filled in from the same lookup as above (`smtp.gmail.com:465`,
-  `smtp.office365.com:587`, ...) and can be edited. Google, Microsoft, iCloud and Yahoo take the
+  For OAuth accounts and known providers the server decides it (`smtp.gmail.com:465`,
+  `smtp.office365.com:587`, ...); for others it is filled in from the same lookup as above and
+  must be in the same domain as the account's IMAP server. The login never goes anywhere else. Google, Microsoft, iCloud and Yahoo take the
   same login for SMTP as for IMAP.
 - **Another SMTP server**: host, port, SSL/TLS (465) or STARTTLS (587), username and password. Use
-  this for relays such as Mailgun. The password is stored AES-256-GCM encrypted with
-  `DATA_DIR/identity_smtp.key` and is never shown again.
+  this for relays such as Mailgun. The password is stored AES-256-GCM encrypted with a key derived
+  from `DATA_DIR/identity_smtp.key`, bound to the user and identity, is never shown again, and is
+  only used for the server and login it was entered for.
 
 *Test login* does an SMTP AUTH; *Send test message* also sends one to your own address. Saving a
 changed login tries it first.
@@ -249,7 +271,8 @@ Providers may rewrite a From address they do not know: Gmail sends as another ad
 it is set up under *Send mail as*.
 
 Only ports 465, 587 and 2525 are used, certificates are checked against the system's trusted
-roots, and servers on private networks are refused unless `FETCH_ALLOW_PRIVATE_HOSTS=true`.
+roots, and servers on private networks are refused unless `FETCH_ALLOW_PRIVATE_HOSTS=true`. Rave
+connects to the very address it checked (TLS is still verified for the host name).
 
 ## Settings for the admin
 
@@ -259,6 +282,8 @@ roots, and servers on private networks are refused unless `FETCH_ALLOW_PRIVATE_H
 | `FETCH_ALLOWED_PORTS` | `993,143` | IMAP ports other accounts may use. |
 | `FETCH_ALLOW_PRIVATE_HOSTS` | `false` | Allow other accounts and SMTP servers on private / loopback addresses (a server on the LAN). Off, so the feature cannot be used to probe the server's network. |
 | `FETCH_ALLOW_PLAIN_IMAP` | `false` | **Testing only**: allow unencrypted IMAP (e.g. a GreenMail test server). Never in production. |
+| `FETCH_MAX_MESSAGE_MB` | `50` | Larger messages are not fetched (they stay at the source). |
+| `FETCH_MAX_ACCOUNTS` | `10` | Most other accounts per user. |
 | `LMTP_HOST` | none | Deliver fetched mail over LMTP to this host (recommended; see above). |
 | `LMTP_PORT` | `24` | |
 | `LMTP_RECIPIENT` | `{login}` | The LMTP recipient: `{login}` (the user's login), `{local}` (before the @). |

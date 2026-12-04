@@ -16,13 +16,18 @@
 //! - The refresh token is stored like a password (encrypted with the server
 //!   key); access tokens are kept in memory and renewed when they are about to
 //!   expire. Microsoft may hand out a new refresh token on renewal; it is saved.
-//! - The `state` sent to the provider is sealed with the server key and holds
-//!   the user, the provider, an expiry, a nonce also set as a cookie in the
-//!   browser that started (so a link cannot attach someone else's account),
-//!   and the options chosen in the form.
+//! - The `state` sent to the provider is sealed (with its own key, see
+//!   `secret_box`) and holds the user, the provider, an expiry, a nonce also
+//!   set as a cookie in the browser that started (so a link cannot attach
+//!   someone else's account), and the options chosen in the form.
+//! - PKCE (S256): the code verifier is kept in that HttpOnly cookie, never in
+//!   the URL, so an intercepted code is useless. The cookie is cleared when the
+//!   browser comes back.
+//! - One token renewal per account at a time; a rotated refresh token is
+//!   stored only if the stored one is still the one renewed with.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -147,27 +152,61 @@ fn url_encode(s: &str) -> String {
         .collect()
 }
 
-/// Access tokens in memory: (user, account) → (token, expires at).
+type TokenKey = (String, i64);
+
+/// Access tokens in memory: (user, account) → (token, expires at), and one
+/// renewal lock per account.
 #[derive(Default)]
-pub struct TokenCache(Mutex<HashMap<(String, i64), (String, i64)>>);
+pub struct TokenCache(Mutex<HashMap<TokenKey, (String, i64)>>, Mutex<HashMap<TokenKey, Arc<tokio::sync::Mutex<()>>>>);
+
+impl TokenCache {
+    fn valid(&self, key: &TokenKey) -> Option<String> {
+        self.0.lock().unwrap().get(key).filter(|(_, exp)| *exp > now() + 120).map(|(t, _)| t.clone())
+    }
+
+    fn renewal_lock(&self, key: &TokenKey) -> Arc<tokio::sync::Mutex<()>> {
+        self.1.lock().unwrap().entry(key.clone()).or_default().clone()
+    }
+}
+
+/// A PKCE code verifier (43 characters of base64url) and its S256 challenge.
+pub fn pkce_pair() -> (String, String) {
+    use rand::RngCore;
+    use sha2::Digest;
+    let mut bytes = [0u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    let verifier = B64.encode(bytes);
+    let challenge = B64.encode(sha2::Sha256::digest(verifier.as_bytes()));
+    (verifier, challenge)
+}
+
+/// The cookie value: `<nonce>.<code verifier>` (neither has a dot).
+pub fn cookie_value(nonce: &str, verifier: &str) -> String {
+    format!("{nonce}.{verifier}")
+}
 
 impl FetchService {
     pub fn provider(&self, id: &str) -> Option<&Provider> {
         self.oauth.iter().find(|p| p.id == id)
     }
 
-    /// The provider's login page for this user, and the nonce for the cookie.
+    /// The provider's login page for this user, and the value of the cookie
+    /// (nonce and PKCE verifier) for the browser that starts.
     pub fn oauth_start(&self, provider: &str, user: &str, login: &str, options: Options) -> Result<(String, String), FetchError> {
         let p = self.provider(provider).ok_or_else(|| FetchError::new(codes::INVALID, "This sign-in is not set up").with_detail("provider"))?;
-        let nonce = crate::auth::session::SessionStore::generate_token();
+        let (nonce, _) = pkce_pair();
+        let (verifier, challenge) = pkce_pair();
         let state = State { user: user.into(), provider: p.id.into(), exp: now() + STATE_TTL_SECS, nonce: nonce.clone(), login: login.into(), options };
-        let sealed = format!("{STATE_PREFIX}{}", B64.encode(self.seal(&serde_json::to_vec(&state).expect("state json"))));
+        let sealed = self.states.seal("oauth-state", &serde_json::to_vec(&state).expect("state json"));
+        let sealed = format!("{STATE_PREFIX}{}", B64.encode(sealed));
         let mut q = vec![
             ("client_id", p.client_id.as_str()),
             ("redirect_uri", p.redirect_uri.as_str()),
             ("response_type", "code"),
             ("scope", p.scope),
             ("state", sealed.as_str()),
+            ("code_challenge", challenge.as_str()),
+            ("code_challenge_method", "S256"),
         ];
         if p.id == "google" {
             // A refresh token every time, also when the account was connected before.
@@ -176,15 +215,18 @@ impl FetchService {
             q.push(("prompt", "select_account"));
         }
         let query: Vec<String> = q.iter().map(|(k, v)| format!("{k}={}", url_encode(v))).collect();
-        Ok((format!("{}?{}", p.auth_url, query.join("&")), nonce))
+        Ok((format!("{}?{}", p.auth_url, query.join("&")), cookie_value(&nonce, &verifier)))
     }
 
-    /// A genuine, recent state that was issued to this browser.
-    pub fn oauth_verify_state(&self, state: &str, cookie_nonce: Option<&str>) -> Option<State> {
+    /// A genuine, recent state that was issued to this browser (whose cookie
+    /// holds its nonce), and the PKCE verifier from that cookie.
+    pub fn oauth_verify_state(&self, state: &str, cookie: Option<&str>) -> Option<(State, String)> {
         let raw = B64.decode(state.strip_prefix(STATE_PREFIX)?).ok()?;
-        let st: State = serde_json::from_slice(&self.open(&raw)?).ok()?;
-        let same_browser = cookie_nonce.is_some_and(|c| !c.is_empty() && c == st.nonce);
-        (st.exp >= now() && same_browser).then_some(st)
+        let (plain, _) = self.states.open("oauth-state", &raw)?;
+        let st: State = serde_json::from_slice(&plain).ok()?;
+        let (nonce, verifier) = cookie?.split_once('.')?;
+        let same_browser = !nonce.is_empty() && nonce == st.nonce && !verifier.is_empty();
+        (st.exp >= now() && same_browser).then(|| (st, verifier.to_string()))
     }
 
     async fn token_request(&self, p: &Provider, form: &[(&str, &str)]) -> Result<TokenResponse, FetchError> {
@@ -210,10 +252,13 @@ impl FetchService {
     }
 
     /// Exchange the code from the callback: (address, refresh token, access token, expires in).
-    pub async fn oauth_exchange(&self, provider: &str, code: &str) -> Result<(String, String, String, i64), FetchError> {
+    pub async fn oauth_exchange(&self, provider: &str, code: &str, verifier: &str) -> Result<(String, String, String, i64), FetchError> {
         let p = self.provider(provider).ok_or_else(|| FetchError::new(codes::INVALID, "This sign-in is not set up"))?.clone();
         let t = self
-            .token_request(&p, &[("grant_type", "authorization_code"), ("code", code), ("redirect_uri", p.redirect_uri.as_str())])
+            .token_request(
+                &p,
+                &[("grant_type", "authorization_code"), ("code", code), ("redirect_uri", p.redirect_uri.as_str()), ("code_verifier", verifier)],
+            )
             .await?;
         let email = t
             .id_token
@@ -230,31 +275,36 @@ impl FetchService {
         self.tokens.0.lock().unwrap().insert((user.into(), id), (token.into(), now() + expires_in.max(60)));
     }
 
-    /// A valid access token for an OAuth account, renewed when needed.
+    /// A valid access token for an OAuth account, renewed when needed. One
+    /// renewal per account at a time: the others wait and take its token.
     pub async fn access_token(&self, user: &str, account: &crate::db::fetch_accounts::FetchAccount) -> Result<String, FetchError> {
-        if let Some((token, exp)) = self.tokens.0.lock().unwrap().get(&(user.to_string(), account.id))
-            && *exp > now() + 120
-        {
-            return Ok(token.clone());
+        let key = (user.to_string(), account.id);
+        if let Some(token) = self.tokens.valid(&key) {
+            return Ok(token);
         }
+        let lock = self.tokens.renewal_lock(&key);
+        let _one = lock.lock().await;
+        if let Some(token) = self.tokens.valid(&key) {
+            return Ok(token);
+        }
+        // The stored refresh token as it is now (another renewal may have rotated it).
+        let account = self.load(user, account.id).await?;
         let p = self
             .provider(&account.auth)
             .ok_or_else(|| FetchError::new(codes::AUTH_FAILED, "Sign-in with this provider is no longer set up on this server"))?
             .clone();
-        let refresh = self
-            .open(&account.password_enc)
-            .and_then(|r| String::from_utf8(r).ok())
-            .ok_or_else(|| FetchError::new(codes::AUTH_FAILED, "The stored sign-in cannot be read; sign in again"))?;
+        let (refresh, legacy) = self.open_secret(user, &account)?;
         let t = self.token_request(&p, &[("grant_type", "refresh_token"), ("refresh_token", refresh.as_str())]).await?;
-        if let Some(new_refresh) = t.refresh_token.filter(|r| *r != refresh) {
-            let sealed = self.seal(new_refresh.as_bytes());
-            let id = account.id;
-            let _ = crate::db::pool::with_user_db(&self.db, user, move |c| {
-                c.execute("UPDATE fetch_accounts SET password_enc = ?2 WHERE id = ?1", rusqlite::params![id, sealed])
-                    .map(|_| ())
-                    .map_err(|e| e.to_string())
-            })
-            .await;
+        match t.refresh_token.filter(|r| *r != refresh) {
+            Some(rotated) => {
+                if !self.store_secret(user, account.id, account.password_enc.clone(), &rotated).await {
+                    tracing::warn!(account = account.id, "Other accounts: refresh token changed meanwhile, rotated one not stored");
+                }
+            }
+            None if legacy => {
+                self.store_secret(user, account.id, account.password_enc.clone(), &refresh).await;
+            }
+            None => {}
         }
         self.cache_token(user, account.id, &t.access_token, t.expires_in);
         Ok(t.access_token)
@@ -298,16 +348,22 @@ mod tests {
     fn states_are_sealed_bound_to_the_browser_and_expire() {
         let svc = svc_with_providers();
         let opts = Options { fetch_spam: true, cleanup_days: Some(7), ..Options::default() };
-        let (url, nonce) = svc.oauth_start("google", "ab12", "anna@here", opts.clone()).unwrap();
+        let (url, cookie) = svc.oauth_start("google", "ab12", "anna@here", opts.clone()).unwrap();
         assert!(url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?client_id=cid&"));
         assert!(url.contains("scope=openid%20email%20https%3A%2F%2Fmail.google.com%2F"));
         assert!(url.contains("access_type=offline"));
         let state = url.split("state=").nth(1).unwrap().split('&').next().unwrap();
         let state = state.replace("%2E", ".");
         assert!(state.starts_with(STATE_PREFIX));
-        let st = svc.oauth_verify_state(&state, Some(&nonce)).unwrap();
+        let (st, verifier) = svc.oauth_verify_state(&state, Some(&cookie)).unwrap();
         assert_eq!((st.user.as_str(), st.provider.as_str(), st.options), ("ab12", "google", opts));
-        assert!(svc.oauth_verify_state(&state, Some("other")).is_none(), "another browser");
+        // PKCE: the URL has the S256 challenge of the verifier the cookie keeps.
+        use sha2::Digest;
+        let challenge = B64.encode(sha2::Sha256::digest(verifier.as_bytes()));
+        assert!(url.contains(&format!("code_challenge={challenge}&code_challenge_method=S256")));
+        assert!(!url.contains(&verifier), "the verifier never travels in the URL");
+        assert!(svc.oauth_verify_state(&state, Some("other.x")).is_none(), "another browser");
+        assert!(svc.oauth_verify_state(&state, Some(cookie.split('.').next().unwrap())).is_none(), "no verifier");
         assert!(svc.oauth_verify_state(&state, None).is_none());
         assert!(svc.oauth_start("microsoft", "ab12", "a", Options::default()).is_err(), "not set up");
     }
