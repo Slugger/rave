@@ -14,5 +14,6 @@ pub mod notification_preferences;
 pub mod outbox;
 pub mod pgp;
 pub mod pool;
+pub mod snooze;
 pub mod tags;
 pub mod vacation;

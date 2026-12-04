@@ -991,7 +991,7 @@ pub async fn bulk_update_flags(
 ///
 /// Best-effort: the IMAP change already succeeded, so a failure here is only
 /// logged.
-async fn remove_from_search_index(
+pub(crate) async fn remove_from_search_index(
     search_engine: &Arc<SearchEngine>,
     user_hash: &str,
     folder: &str,
@@ -1060,6 +1060,9 @@ pub async fn move_message_handler(
             .map(|m| !m.flags.contains("\\Seen"))
             .unwrap_or(false);
 
+        // Moved out of the Snoozed folder by hand: no longer snoozed.
+        db::snooze::cancel_for_uids(conn, &from_folder, &[body.uid])?;
+
         // Delete from source folder cache. We don't keep the row in the
         // destination because the UID changes after an IMAP MOVE, and a
         // stale UID would cause 404s when trying to fetch the message body.
@@ -1126,6 +1129,9 @@ pub async fn bulk_move_messages(
         let found = db::messages::filter_existing_uids(&tx, &from_folder, &uids)?;
         let mut failed_uids: Vec<u32> = uids.iter().copied().filter(|u| !found.contains(u)).collect();
         failed_uids.sort_unstable();
+
+        // Moved out of the Snoozed folder by hand: no longer snoozed.
+        db::snooze::cancel_for_uids(&tx, &from_folder, &uids)?;
 
         let mut unread_moved = 0i32;
         for uid in uids.iter().filter(|u| found.contains(u)) {
@@ -1339,6 +1345,7 @@ pub async fn delete_message_handler(
 
     // Delete from SQLite cache.
     db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+        db::snooze::cancel_for_uids(conn, &folder, &[uid])?;
         db::messages::delete_message(conn, &folder, uid)?;
         // Refresh unread count for folder.
         db::folders::refresh_unread_count(conn, &folder)?;
@@ -1392,6 +1399,7 @@ pub async fn bulk_delete_messages(
         let mut failed_uids: Vec<u32> = uids.iter().copied().filter(|u| !found.contains(u)).collect();
         failed_uids.sort_unstable();
 
+        db::snooze::cancel_for_uids(&tx, &folder, &uids)?;
         for uid in uids.iter().filter(|u| found.contains(u)) {
             db::messages::delete_message(&tx, &folder, *uid)?;
         }

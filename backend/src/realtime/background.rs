@@ -9,7 +9,9 @@
 //!   Whoever has the whole data directory can decrypt it; that is the price of
 //!   watching without a browser.
 //! - Every minute each remembered user is checked: watched while they have a
-//!   push subscription or the vacation responder on, released otherwise.
+//!   push subscription, the vacation responder on or snoozed mail, released
+//!   otherwise. When a snooze is due, the user's sync worker is rung at once
+//!   (it moves the mail back, see `crate::snooze`).
 //! - A user is forgotten when the last session of the mailbox signs out, when
 //!   no Rav client has been connected for the session timeout, and when the
 //!   server rejects the stored password (changed elsewhere).
@@ -321,7 +323,8 @@ impl BackgroundWatch {
         }
     }
 
-    /// Whether the user wants mail watched without a client.
+    /// Whether the user wants mail watched without a client (push, vacation
+    /// responder, or snoozed mail to bring back).
     async fn wanted(&self, user_hash: &str) -> bool {
         let push = crate::web_push::global().is_some_and(|p| p.has_subscriptions(user_hash));
         if push {
@@ -330,7 +333,8 @@ impl BackgroundWatch {
         db::pool::with_user_db(&self.db_pool_manager, user_hash, |conn| {
             Ok(db::vacation::get_vacation(conn)
                 .map(|v| v.enabled)
-                .unwrap_or(false))
+                .unwrap_or(false)
+                || db::snooze::has_pending(conn))
         })
         .await
         .unwrap_or(false)
@@ -359,6 +363,24 @@ impl BackgroundWatch {
         } else if !wanted && watching {
             self.release(user_hash).await;
         }
+        self.ring_if_snooze_due(user_hash).await;
+    }
+
+    /// A snooze is due: let the sync worker run now (it wakes snoozes after
+    /// each cycle) rather than at its next keepalive.
+    async fn ring_if_snooze_due(&self, user_hash: &str) {
+        let due = db::pool::with_user_db(&self.db_pool_manager, user_hash, |conn| {
+            Ok(db::snooze::has_due(conn, crate::snooze::now()))
+        })
+        .await
+        .unwrap_or(false);
+        if !due {
+            return;
+        }
+        let Some(creds) = self.users.lock().unwrap().get(user_hash).map(|w| w.creds.clone()) else {
+            return;
+        };
+        self.sync_worker_manager.ensure_worker(user_hash.to_string(), creds).notify_one();
     }
 
     /// Take an IDLE subscription and ring the sync worker like an open client.

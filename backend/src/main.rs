@@ -21,6 +21,7 @@ mod realtime;
 mod routes;
 mod search;
 mod snippet;
+mod snooze;
 mod web_push;
 #[cfg(test)]
 mod test_support;
