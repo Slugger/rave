@@ -186,31 +186,41 @@ async fn wake_group(ctx: &Ctx<'_>, snoozed_folder: &str, original_folder: &str, 
 
     let uids: Vec<u32> = present.iter().flat_map(|(_, u)| u.iter().copied()).collect();
     let mut dest = original_folder.to_string();
-    if let Err(e) = ctx.imap_client.move_message_bulk(ctx.creds, snoozed_folder, &uids, &dest).await {
+    let copied = match ctx.imap_client.move_message_bulk(ctx.creds, snoozed_folder, &uids, &dest).await {
+        Ok(pairs) => pairs,
         // The folder it came from may have been deleted or renamed since.
-        if dest == "INBOX" {
+        Err(e) if dest == "INBOX" => {
             tracing::warn!(error = %e, "Snooze: could not move messages back, will retry");
             return 0;
         }
-        tracing::warn!(error = %e, folder = %dest, "Snooze: could not move back, trying INBOX");
-        dest = "INBOX".to_string();
-        if let Err(e) = ctx.imap_client.move_message_bulk(ctx.creds, snoozed_folder, &uids, &dest).await {
-            tracing::warn!(error = %e, "Snooze: could not move messages back, will retry");
-            return 0;
+        Err(e) => {
+            tracing::warn!(error = %e, folder = %dest, "Snooze: could not move back, trying INBOX");
+            dest = "INBOX".to_string();
+            match ctx.imap_client.move_message_bulk(ctx.creds, snoozed_folder, &uids, &dest).await {
+                Ok(pairs) => pairs,
+                Err(e) => {
+                    tracing::warn!(error = %e, "Snooze: could not move messages back, will retry");
+                    return 0;
+                }
+            }
         }
-    }
+    };
 
     let message_ids: Vec<String> = present.iter().map(|(s, _)| s.message_id.clone()).collect();
     mark_returned(ctx.user_hash, message_ids.iter().cloned());
 
-    // Unread again, and the new UIDs for the notification's link.
+    // Unread again, and the new UIDs for the notification's link: from the
+    // server's COPYUID, or else found by Message-ID.
     let mut new_uid: HashMap<String, u32> = HashMap::new();
     let mut new_uids: Vec<u32> = Vec::new();
-    for mid in &message_ids {
-        if let Ok(found) = ctx.imap_client.find_uids_by_message_id(ctx.creds, &dest, mid).await
-            && let Some(&uid) = found.last()
-        {
-            new_uid.insert(mid.clone(), uid);
+    for (s, old) in &present {
+        let mapped: Option<Vec<u32>> = old.iter().map(|u| crate::imap::copyuid::lookup(&copied, *u)).collect();
+        let found = match mapped {
+            Some(found) => found,
+            None => ctx.imap_client.find_uids_by_message_id(ctx.creds, &dest, &s.message_id).await.unwrap_or_default(),
+        };
+        if let Some(&uid) = found.iter().max() {
+            new_uid.insert(s.message_id.clone(), uid);
             new_uids.extend(found);
         }
     }

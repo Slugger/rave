@@ -34,8 +34,8 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 - **Mail is watched without an open window**: for users with push notifications or the vacation
   responder on, the server keeps IMAP IDLE and the sync running after the last Rav window closes, so
   notifications and out-of-office replies do not depend on a browser being open somewhere. The IMAP
-  login of the last session is kept encrypted with a server key (`DATA_DIR/background.key`, one file
-  per user) so this survives restarts; it is deleted on sign-out or after the session timeout without
+  login of the last session is kept encrypted with a server key (`DATA_DIR/background.key`) in the
+  user's database so this survives restarts; it is deleted on sign-out or after the session timeout without
   a client. Note that whoever has the whole data directory can decrypt it; `BACKGROUND_WATCH=false`
   turns this off.
 - **Message list previews**: the first line of each message, taken when bodies are cached (quoted

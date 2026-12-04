@@ -32,6 +32,14 @@ version may change configuration or behaviour. Details of each change are in
   (before any `fileinto`, so the filed copy carries the tag), and `addflag`/`setflag`
   with keywords in existing scripts (Roundcube's too) open as tag actions.
 
+### Changed
+- Push subscriptions and the background watch's (still encrypted) login are kept in
+  each user's database instead of `push.json`/`background.bin` files, which are moved
+  over on the first start.
+- After a move, the message's new UID comes from the server's `COPYUID` (UIDPLUS)
+  instead of a Message-ID search in the destination (still the fallback), also for
+  snoozed mail coming back.
+
 ### Fixed
 - Search results show the messages' tags (color dots), as the message list does.
 - Deleting a tag removes its keyword from every message on the mail server, in every

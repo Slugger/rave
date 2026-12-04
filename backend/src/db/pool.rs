@@ -167,6 +167,27 @@ where
     .map_err(|e| format!("Blocking task panicked: {e}"))?
 }
 
+/// User directories are hex hashes; anything else is not ours to read.
+pub fn valid_user_hash(user_hash: &str) -> bool {
+    !user_hash.is_empty() && user_hash.len() <= 128 && user_hash.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Users with a database under `data_dir` (one scan of the directory, for
+/// startup work that has to look at every user once).
+pub fn users_with_db(data_dir: &str) -> Vec<String> {
+    let Ok(dirs) = fs::read_dir(data_dir) else {
+        return Vec::new();
+    };
+    let mut users: Vec<String> = dirs
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| valid_user_hash(name))
+        .filter(|name| Path::new(data_dir).join(name).join("db.sqlite").exists())
+        .collect();
+    users.sort();
+    users
+}
+
 #[cfg(test)]
 const MIGRATIONS: &[(u32, &str)] = &[
     (1, include_str!("../../migrations/V001__initial_schema.sql")),
@@ -222,6 +243,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (51, include_str!("../../migrations/V051__palette.sql")),
     (52, include_str!("../../migrations/V052__tag_keywords.sql")),
     (53, include_str!("../../migrations/V053__templates.sql")),
+    (55, include_str!("../../migrations/V055__push_and_background_login.sql")),
 ];
 
 #[cfg(test)]

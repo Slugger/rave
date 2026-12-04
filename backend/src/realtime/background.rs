@@ -7,10 +7,12 @@
 //!
 //! - A user is remembered when a WebSocket connects, with the IMAP login of
 //!   that session. The login is kept AES-256-GCM encrypted with a server key
-//!   in `data_dir/background.key`, one file per user
-//!   (`data_dir/<user_hash>/background.bin`), so the watch survives restarts.
-//!   Whoever has the whole data directory can decrypt it; that is the price of
-//!   watching without a browser.
+//!   in `data_dir/background.key`, in the user's database
+//!   (`background_login`, with the last time a client was seen), so the watch
+//!   survives restarts. Whoever has the whole data directory can decrypt it;
+//!   that is the price of watching without a browser. Logins from before
+//!   (`data_dir/<user_hash>/background.bin`) are moved into the database at
+//!   startup; the file is deleted once the row is stored.
 //! - Every minute each remembered user is checked: watched while they have a
 //!   push subscription, the vacation responder on or snoozed mail, released
 //!   otherwise; the outbox worker is (re)started while they have scheduled
@@ -40,9 +42,9 @@ use crate::realtime::idle::IdleManager;
 use crate::realtime::outbox_worker::OutboxWorkerManager;
 use crate::realtime::worker::SyncWorkerManager;
 
-const FILE_NAME: &str = "background.bin";
+const LEGACY_FILE: &str = "background.bin";
 const TICK: Duration = Duration::from_secs(60);
-/// While a client stays connected, `last_seen` is written to disk this often.
+/// While a client stays connected, `last_seen` is written to the database this often.
 const SAVE_SEEN_EVERY: u64 = 3600;
 
 static GLOBAL: OnceLock<Arc<BackgroundWatch>> = OnceLock::new();
@@ -52,6 +54,7 @@ pub fn global() -> Option<&'static Arc<BackgroundWatch>> {
     GLOBAL.get()
 }
 
+/// The encrypted part of a stored login.
 #[derive(Serialize, Deserialize)]
 struct Stored {
     host: String,
@@ -59,93 +62,35 @@ struct Stored {
     tls: bool,
     email: String,
     password: String,
+}
+
+/// The old `background.bin` held `last_seen` inside the ciphertext.
+#[derive(Deserialize)]
+struct LegacyStored {
+    #[serde(flatten)]
+    login: Stored,
     /// Last time a Rav client connected (Unix seconds).
     last_seen: u64,
 }
 
-struct Watch {
-    creds: ImapCredentials,
-    last_seen: u64,
-    /// When `last_seen` was last written to disk.
-    saved_seen: u64,
-    /// Set while the watch holds an IDLE subscription and rings the worker.
-    keepalive: Option<JoinHandle<()>>,
-}
-
-pub struct BackgroundWatch {
-    data_dir: String,
-    cipher: Aes256Gcm,
-    timeout: Duration,
-    idle_manager: Arc<IdleManager>,
-    sync_worker_manager: Arc<SyncWorkerManager>,
-    outbox_worker_manager: Arc<OutboxWorkerManager>,
-    transport: Arc<MailTransport>,
-    db_pool_manager: Arc<db::pool::DbPoolManager>,
-    users: Mutex<HashMap<String, Watch>>,
-    /// One check (hold/release) at a time: the minute tick and a connecting
-    /// client could otherwise both take an IDLE subscription and leave a
-    /// keepalive task running that nothing stops.
-    check_lock: tokio::sync::Mutex<()>,
-}
-
-/// Load remembered users and start the minute loop.
-pub fn init(
-    data_dir: &str,
-    timeout: Duration,
-    idle_manager: Arc<IdleManager>,
-    sync_worker_manager: Arc<SyncWorkerManager>,
-    outbox_worker_manager: Arc<OutboxWorkerManager>,
-    transport: Arc<MailTransport>,
-    db_pool_manager: Arc<db::pool::DbPoolManager>,
-) -> Result<(), String> {
-    let key = crate::link_proxy::load_or_create_key_file(data_dir, "background.key")?;
-    let watch = Arc::new(BackgroundWatch {
-        data_dir: data_dir.to_string(),
-        cipher: Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key)),
-        timeout,
-        idle_manager,
-        sync_worker_manager,
-        outbox_worker_manager,
-        transport,
-        db_pool_manager,
-        users: Mutex::new(HashMap::new()),
-        check_lock: tokio::sync::Mutex::new(()),
-    });
-    watch.load_all();
-    let _ = GLOBAL.set(Arc::clone(&watch));
-    tokio::spawn(async move {
-        // The first tick fires at once: scheduled mail that came due while
-        // the server was down goes right after startup.
-        let mut interval = tokio::time::interval(TICK);
-        loop {
-            interval.tick().await;
-            watch.tick().await;
-        }
-    });
-    Ok(())
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-/// User directories are hex hashes; anything else is not ours to read.
-fn valid_user_hash(user_hash: &str) -> bool {
-    !user_hash.is_empty()
-        && user_hash.len() <= 128
-        && user_hash.chars().all(|c| c.is_ascii_hexdigit())
-}
-
-impl BackgroundWatch {
-    fn path(&self, user_hash: &str) -> std::path::PathBuf {
-        std::path::Path::new(&self.data_dir)
-            .join(user_hash)
-            .join(FILE_NAME)
+impl Stored {
+    fn from_creds(c: &ImapCredentials) -> Self {
+        Stored { host: c.host.clone(), port: c.port, tls: c.tls, email: c.email.clone(), password: c.password.clone() }
     }
 
+    fn into_creds(self) -> ImapCredentials {
+        ImapCredentials { host: self.host, port: self.port, tls: self.tls, email: self.email, password: self.password }
+    }
+}
+
+/// Where logins are kept: encrypted in each user's database.
+struct LoginStore {
+    data_dir: String,
+    cipher: Aes256Gcm,
+    db: Arc<db::pool::DbPoolManager>,
+}
+
+impl LoginStore {
     fn encrypt(&self, plain: &[u8]) -> Vec<u8> {
         let mut nonce = [0u8; 12];
         rand::rng().fill_bytes(&mut nonce);
@@ -166,70 +111,160 @@ impl BackgroundWatch {
         self.cipher.decrypt(Nonce::from_slice(nonce), ct).ok()
     }
 
-    fn save(&self, user_hash: &str, creds: &ImapCredentials, last_seen: u64) {
-        let stored = Stored {
-            host: creds.host.clone(),
-            port: creds.port,
-            tls: creds.tls,
-            email: creds.email.clone(),
-            password: creds.password.clone(),
-            last_seen,
+    /// Every remembered login (moving old `background.bin` files into the
+    /// databases first). Looks at each user's database once, at startup.
+    async fn load_all(&self) -> Vec<(String, ImapCredentials, u64)> {
+        let mut out = Vec::new();
+        for user_hash in db::pool::users_with_db(&self.data_dir) {
+            if let Err(e) = self.migrate_file(&user_hash).await {
+                tracing::warn!(error = %e, "Background watch: could not move the login file into the database, kept");
+            }
+            let row = match db::pool::with_user_db(&self.db, &user_hash, db::push::get_background_login).await {
+                Ok(Some(row)) => row,
+                Ok(None) => continue,
+                Err(e) => {
+                    tracing::warn!(error = %e, "Background watch: could not read the stored login");
+                    continue;
+                }
+            };
+            let Some(stored) = self.decrypt(&row.0).and_then(|p| serde_json::from_slice::<Stored>(&p).ok()) else {
+                tracing::warn!("Background watch: unreadable stored login, ignored");
+                continue;
+            };
+            out.push((user_hash, stored.into_creds(), row.1));
+        }
+        out
+    }
+
+    /// Store the login of `data_dir/<user>/background.bin` and delete the file
+    /// once the row is committed. A crash before the commit leaves the file
+    /// for the next start; one after it stores the same login again.
+    async fn migrate_file(&self, user_hash: &str) -> Result<(), String> {
+        let path = std::path::Path::new(&self.data_dir).join(user_hash).join(LEGACY_FILE);
+        let data = match std::fs::read(&path) {
+            Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("read {LEGACY_FILE}: {e}")),
         };
-        let Ok(json) = serde_json::to_vec(&stored) else {
+        let legacy = self
+            .decrypt(&data)
+            .and_then(|p| serde_json::from_slice::<LegacyStored>(&p).ok())
+            .ok_or_else(|| format!("{LEGACY_FILE} cannot be decrypted"))?;
+        let ciphertext = self.encrypt(&serde_json::to_vec(&legacy.login).map_err(|e| e.to_string())?);
+        let last_seen = legacy.last_seen;
+        db::pool::with_user_db(&self.db, user_hash, move |conn| {
+            db::push::durable_transaction(conn, |c| db::push::set_background_login(c, &ciphertext, last_seen))
+        })
+        .await?;
+        std::fs::remove_file(&path).map_err(|e| format!("delete {LEGACY_FILE}: {e}"))?;
+        tracing::info!("Background watch: login file moved into the database");
+        Ok(())
+    }
+
+    async fn save(&self, user_hash: &str, creds: &ImapCredentials, last_seen: u64) {
+        let Ok(json) = serde_json::to_vec(&Stored::from_creds(creds)) else {
             return;
         };
-        let path = self.path(user_hash);
-        let tmp = path.with_extension("tmp");
-        let written = std::fs::write(&tmp, self.encrypt(&json)).and_then(|_| {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-            }
-            std::fs::rename(&tmp, &path)
-        });
-        if let Err(e) = written {
+        let ciphertext = self.encrypt(&json);
+        let saved = db::pool::with_user_db(&self.db, user_hash, move |c| db::push::set_background_login(c, &ciphertext, last_seen)).await;
+        if let Err(e) = saved {
             tracing::warn!(error = %e, "Background watch: could not save the login");
         }
     }
 
-    fn load_all(&self) {
-        let Ok(dirs) = std::fs::read_dir(&self.data_dir) else {
-            return;
-        };
+    async fn save_last_seen(&self, user_hash: &str, last_seen: u64) {
+        let saved = db::pool::with_user_db(&self.db, user_hash, move |c| db::push::set_background_last_seen(c, last_seen)).await;
+        if let Err(e) = saved {
+            tracing::warn!(error = %e, "Background watch: could not save last_seen");
+        }
+    }
+
+    async fn delete(&self, user_hash: &str) {
+        if let Err(e) = db::pool::with_user_db(&self.db, user_hash, db::push::delete_background_login).await {
+            tracing::warn!(error = %e, "Background watch: could not delete the stored login");
+        }
+    }
+}
+
+struct Watch {
+    creds: ImapCredentials,
+    last_seen: u64,
+    /// When `last_seen` was last written to disk.
+    saved_seen: u64,
+    /// Set while the watch holds an IDLE subscription and rings the worker.
+    keepalive: Option<JoinHandle<()>>,
+}
+
+pub struct BackgroundWatch {
+    store: LoginStore,
+    timeout: Duration,
+    idle_manager: Arc<IdleManager>,
+    sync_worker_manager: Arc<SyncWorkerManager>,
+    outbox_worker_manager: Arc<OutboxWorkerManager>,
+    transport: Arc<MailTransport>,
+    db_pool_manager: Arc<db::pool::DbPoolManager>,
+    users: Mutex<HashMap<String, Watch>>,
+    /// One check (hold/release) at a time: the minute tick and a connecting
+    /// client could otherwise both take an IDLE subscription and leave a
+    /// keepalive task running that nothing stops.
+    check_lock: tokio::sync::Mutex<()>,
+}
+
+/// Load remembered users and start the minute loop.
+pub async fn init(
+    data_dir: &str,
+    timeout: Duration,
+    idle_manager: Arc<IdleManager>,
+    sync_worker_manager: Arc<SyncWorkerManager>,
+    outbox_worker_manager: Arc<OutboxWorkerManager>,
+    transport: Arc<MailTransport>,
+    db_pool_manager: Arc<db::pool::DbPoolManager>,
+) -> Result<(), String> {
+    let key = crate::link_proxy::load_or_create_key_file(data_dir, "background.key")?;
+    let watch = Arc::new(BackgroundWatch {
+        store: LoginStore {
+            data_dir: data_dir.to_string(),
+            cipher: Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key)),
+            db: Arc::clone(&db_pool_manager),
+        },
+        timeout,
+        idle_manager,
+        sync_worker_manager,
+        outbox_worker_manager,
+        transport,
+        db_pool_manager,
+        users: Mutex::new(HashMap::new()),
+        check_lock: tokio::sync::Mutex::new(()),
+    });
+    watch.load_all().await;
+    let _ = GLOBAL.set(Arc::clone(&watch));
+    tokio::spawn(async move {
+        // The first tick fires at once: scheduled mail that came due while
+        // the server was down goes right after startup.
+        let mut interval = tokio::time::interval(TICK);
+        loop {
+            interval.tick().await;
+            watch.tick().await;
+        }
+    });
+    Ok(())
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+use db::pool::valid_user_hash;
+
+impl BackgroundWatch {
+    async fn load_all(&self) {
+        let logins = self.store.load_all().await;
         let mut users = self.users.lock().unwrap();
-        for entry in dirs.flatten() {
-            let Ok(user_hash) = entry.file_name().into_string() else {
-                continue;
-            };
-            if !valid_user_hash(&user_hash) {
-                continue;
-            }
-            let Ok(data) = std::fs::read(self.path(&user_hash)) else {
-                continue;
-            };
-            let Some(stored) = self
-                .decrypt(&data)
-                .and_then(|p| serde_json::from_slice::<Stored>(&p).ok())
-            else {
-                tracing::warn!("Background watch: unreadable login file, ignored");
-                continue;
-            };
-            users.insert(
-                user_hash,
-                Watch {
-                    creds: ImapCredentials {
-                        host: stored.host,
-                        port: stored.port,
-                        tls: stored.tls,
-                        email: stored.email,
-                        password: stored.password,
-                    },
-                    last_seen: stored.last_seen,
-                    saved_seen: stored.last_seen,
-                    keepalive: None,
-                },
-            );
+        for (user_hash, creds, last_seen) in logins {
+            users.insert(user_hash, Watch { creds, last_seen, saved_seen: last_seen, keepalive: None });
         }
         tracing::info!(users = users.len(), "Background watch: logins loaded");
     }
@@ -241,7 +276,7 @@ impl BackgroundWatch {
             return;
         }
         let seen = now();
-        self.save(user_hash, &creds, seen);
+        self.store.save(user_hash, &creds, seen).await;
         let restart = {
             let mut users = self.users.lock().unwrap();
             match users.get_mut(user_hash) {
@@ -274,21 +309,20 @@ impl BackgroundWatch {
 
     /// A connected client is still there (called on its WebSocket pings), so the
     /// login is not dropped as unused while a tab stays open for days.
-    pub fn touch(&self, user_hash: &str) {
+    pub async fn touch(&self, user_hash: &str) {
         let seen = now();
         let save = {
             let mut users = self.users.lock().unwrap();
             let Some(w) = users.get_mut(user_hash) else { return };
             w.last_seen = seen;
-            if seen.saturating_sub(w.saved_seen) >= SAVE_SEEN_EVERY {
+            let due = seen.saturating_sub(w.saved_seen) >= SAVE_SEEN_EVERY;
+            if due {
                 w.saved_seen = seen;
-                Some(w.creds.clone())
-            } else {
-                None
             }
+            due
         };
-        if let Some(creds) = save {
-            self.save(user_hash, &creds, seen);
+        if save {
+            self.store.save_last_seen(user_hash, seen).await;
         }
     }
 
@@ -326,7 +360,7 @@ impl BackgroundWatch {
         }
         self.release(user_hash).await;
         self.users.lock().unwrap().remove(user_hash);
-        let _ = std::fs::remove_file(self.path(user_hash));
+        self.store.delete(user_hash).await;
     }
 
     async fn tick(self: &Arc<Self>) {
@@ -475,12 +509,105 @@ impl BackgroundWatch {
 
 #[cfg(test)]
 mod tests {
-    use super::valid_user_hash;
+    use super::*;
 
     #[test]
     fn only_hex_user_hashes() {
         assert!(valid_user_hash("156b3451d54e8f66"));
         assert!(!valid_user_hash("../etc"));
         assert!(!valid_user_hash(""));
+    }
+
+    const USER: &str = "ab12";
+
+    fn creds(password: &str) -> ImapCredentials {
+        ImapCredentials { host: "imap.example".into(), port: 993, tls: true, email: "a@example".into(), password: password.into() }
+    }
+
+    fn setup() -> (tempfile::TempDir, LoginStore) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_str().unwrap().to_string();
+        crate::auth::user_data::provision_user_data(&dir, USER).unwrap();
+        let key = crate::link_proxy::load_or_create_key_file(&dir, "background.key").unwrap();
+        let store = LoginStore {
+            data_dir: dir.clone(),
+            cipher: Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key)),
+            db: Arc::new(db::pool::DbPoolManager::new(dir, 2, Duration::from_secs(600), 50)),
+        };
+        (tmp, store)
+    }
+
+    /// A `background.bin` as the previous version wrote it.
+    fn write_legacy(store: &LoginStore, user: &str, password: &str, last_seen: u64) -> std::path::PathBuf {
+        let c = creds(password);
+        let json = serde_json::json!({
+            "host": c.host, "port": c.port, "tls": c.tls, "email": c.email, "password": c.password, "last_seen": last_seen,
+        });
+        let path = std::path::Path::new(&store.data_dir).join(user).join(LEGACY_FILE);
+        std::fs::write(&path, store.encrypt(json.to_string().as_bytes())).unwrap();
+        path
+    }
+
+    fn same(a: &ImapCredentials, b: &ImapCredentials) -> bool {
+        (a.host.as_str(), a.port, a.tls, a.email.as_str(), a.password.as_str())
+            == (b.host.as_str(), b.port, b.tls, b.email.as_str(), b.password.as_str())
+    }
+
+    async fn row(store: &LoginStore) -> Option<(Vec<u8>, u64)> {
+        db::pool::with_user_db(&store.db, USER, db::push::get_background_login).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn login_file_moves_into_the_database() {
+        let (_tmp, store) = setup();
+        let file = write_legacy(&store, USER, "secret", 1234);
+        let loaded = store.load_all().await;
+        assert!(!file.exists());
+        assert_eq!(loaded.len(), 1);
+        assert_eq!((loaded[0].0.as_str(), loaded[0].2), (USER, 1234));
+        assert!(same(&loaded[0].1, &creds("secret")));
+        // Still encrypted in the database.
+        let (ciphertext, _) = row(&store).await.unwrap();
+        assert!(!ciphertext.windows(6).any(|w| w == b"secret"));
+        // The next start reads it from the database.
+        assert_eq!(store.load_all().await.len(), 1);
+    }
+
+    /// The row was committed but the file not yet deleted: the next start
+    /// stores the same login again and deletes the file.
+    #[tokio::test]
+    async fn half_done_migration_is_finished() {
+        let (_tmp, store) = setup();
+        let file = write_legacy(&store, USER, "secret", 99);
+        store.save(USER, &creds("secret"), 99).await;
+        let loaded = store.load_all().await;
+        assert!(!file.exists());
+        assert_eq!(loaded.len(), 1);
+        assert!(same(&loaded[0].1, &creds("secret")));
+        assert_eq!(loaded[0].2, 99);
+    }
+
+    #[tokio::test]
+    async fn undecryptable_login_file_is_kept() {
+        let (_tmp, store) = setup();
+        let file = std::path::Path::new(&store.data_dir).join(USER).join(LEGACY_FILE);
+        std::fs::write(&file, b"0123456789abcdefghij").unwrap();
+        assert!(store.load_all().await.is_empty());
+        assert!(file.exists());
+    }
+
+    #[tokio::test]
+    async fn save_touch_and_forget() {
+        let (_tmp, store) = setup();
+        assert!(store.load_all().await.is_empty());
+        store.save(USER, &creds("one"), 10).await;
+        store.save(USER, &creds("two"), 20).await;
+        store.save_last_seen(USER, 30).await;
+        let loaded = store.load_all().await;
+        assert!(same(&loaded[0].1, &creds("two")));
+        assert_eq!(loaded[0].2, 30);
+        store.delete(USER).await;
+        assert!(store.load_all().await.is_empty());
+        assert!(row(&store).await.is_none());
     }
 }

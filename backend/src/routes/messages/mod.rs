@@ -1039,8 +1039,9 @@ pub async fn move_message_handler(
     let to_folder = cipher.decrypt(&body.to_folder)?;
     let creds = build_creds(&session, &config)?;
 
-    // The Message-ID lets us find the message again in the destination, where it
-    // gets a new UID; the client needs that UID to undo the move.
+    // The client needs the message's new UID in the destination to undo the
+    // move. Servers without UIDPLUS do not report it: then the Message-ID
+    // finds the message again.
     let message_id = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
         let from_folder = from_folder.clone();
         let uid = body.uid;
@@ -1050,15 +1051,17 @@ pub async fn move_message_handler(
     .ok()
     .flatten();
 
-    // Move on IMAP server.
-    imap_client
+    // Move on IMAP server. A UIDPLUS server says where the message went
+    // (COPYUID); otherwise it is looked up by Message-ID.
+    let copied_uid = imap_client
         .move_message(&creds, &from_folder, body.uid, &to_folder)
         .await
         .map_err(|e| AppError::ServiceUnavailable(format!("IMAP error: {e}")))?;
 
-    let new_uid = match message_id.as_deref().filter(|m| !m.is_empty()) {
-        Some(mid) => imap_client.find_uid_by_message_id(&creds, &to_folder, mid).await.ok().flatten(),
-        None => None,
+    let new_uid = match (copied_uid, message_id.as_deref().filter(|m| !m.is_empty())) {
+        (Some(uid), _) => Some(uid),
+        (None, Some(mid)) => imap_client.find_uid_by_message_id(&creds, &to_folder, mid).await.ok().flatten(),
+        (None, None) => None,
     };
 
     remove_from_search_index(&search_engine, &session.user_hash, &from_folder, vec![body.uid]).await;

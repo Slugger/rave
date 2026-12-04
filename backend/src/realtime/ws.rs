@@ -201,7 +201,7 @@ async fn handle_socket_multi_account(
                 }
                 if let Some(watch) = super::background::global() {
                     for session in &accounts {
-                        watch.touch(&session.user_hash);
+                        watch.touch(&session.user_hash).await;
                     }
                 }
             }

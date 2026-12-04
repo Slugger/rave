@@ -1564,6 +1564,64 @@
         );
     }
 
+    /// Move INBOX/42 (with this Message-ID) to Archive through the API; returns
+    /// the response JSON and how often the mock searched by Message-ID.
+    async fn move_42(mock: MockImapClient, message_id: Option<&str>) -> (serde_json::Value, u32) {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let config = test_config_with_imap(static_dir.path().to_str().unwrap(), data_dir.path().to_str().unwrap());
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let cipher = crate::folder_cipher::FolderCipher::from_session_token(&token);
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(data_dir.path().to_str().unwrap(), &user_hash);
+        let conn = test_open_db(data_dir.path().to_str().unwrap(), &user_hash);
+        crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name: "INBOX", delimiter: None, parent: None, flags_csv: "", is_subscribed: true, total_count: 0, unread_count: 0, uid_validity: 0, highest_modseq: 0 })
+            .unwrap();
+        crate::db::messages::upsert_message(&conn, "INBOX", 42, UpsertMessageParams { message_id, in_reply_to: None, references_header: None, subject: "Test", from_address: "a@b.com", from_name: "A", to_json: "[]", cc_json: "[]", date: "2024-01-01", date_epoch: 0, flags_csv: "", size: 0, has_attachments: false, snippet: "", reaction: None })
+            .unwrap();
+        drop(conn);
+
+        let mock = Arc::new(mock);
+        let imap_client: Arc<dyn ImapClient> = mock.clone();
+        let app = create_router(AppServices { config, store, imap_client, search_engine: test_search_engine(data_dir.path().to_str().unwrap()), db_pool_manager: test_db_pool_manager(data_dir.path().to_str().unwrap()), ..test_services("/tmp") });
+        let move_body = format!(r#"{{"from_folder":"{}","to_folder":"{}","uid":42}}"#, cipher.encrypt("INBOX"), cipher.encrypt("Archive"));
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/api/messages/move")
+            .header("x-requested-with", "XMLHttpRequest")
+            .header("content-type", "application/json");
+        for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+            req = req.header(name, value);
+        }
+        let response = app.oneshot(req.body(Body::from(move_body)).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let searches = *mock.message_id_searches.lock().unwrap();
+        (serde_json::from_slice(&body).unwrap(), searches)
+    }
+
+    #[tokio::test]
+    async fn move_takes_the_new_uid_from_copyuid() {
+        let mock = MockImapClient::new().with_copyuid(vec![(41, 900), (42, 901)]).with_message_id_uid(5);
+        let (json, searches) = move_42(mock, Some("<m@x>")).await;
+        assert_eq!(json["new_uid"], 901);
+        assert_eq!(searches, 0, "no Message-ID search when the server gave COPYUID");
+    }
+
+    #[tokio::test]
+    async fn move_without_copyuid_searches_by_message_id() {
+        let mock = MockImapClient::new().with_message_id_uid(77);
+        let (json, searches) = move_42(mock, Some("<m@x>")).await;
+        assert_eq!(json["new_uid"], 77);
+        assert_eq!(searches, 1);
+
+        // No COPYUID and no Message-ID: the new UID is unknown.
+        let (json, searches) = move_42(MockImapClient::new().with_message_id_uid(77), None).await;
+        assert!(json["new_uid"].is_null());
+        assert_eq!(searches, 0);
+    }
+
     #[tokio::test]
     async fn delete_message_returns_200() {
         let static_dir = setup_static_dir();
