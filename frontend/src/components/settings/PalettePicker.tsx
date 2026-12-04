@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -13,9 +14,17 @@ import { useUpdateDisplayPreferences, type DisplayPreferences } from "@/hooks/us
  */
 export function PalettePicker({ prefs }: { prefs: DisplayPreferences }) {
   const update = useUpdateDisplayPreferences();
+  // The accent being picked, shown at once; saved shortly after the last change
+  // (the browser's colour dialog may never blur the field, and a refetch of the
+  // settings would otherwise put the old colour back).
+  const [accent, setAccent] = useState(prefs.custom_accent ?? "#d9772b");
+  useEffect(() => {
+    setAccent(prefs.custom_accent ?? "#d9772b"); // eslint-disable-line react-hooks/set-state-in-effect -- follow the saved value
+  }, [prefs.custom_accent]);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const current: PaletteChoice = {
     palette: (prefs.palette ?? "rave") as PaletteId,
-    accent: prefs.custom_accent ?? "#d9772b",
+    accent,
     tint: (prefs.custom_tint ?? "warm") as Tint,
   };
 
@@ -70,9 +79,14 @@ export function PalettePicker({ prefs }: { prefs: DisplayPreferences }) {
             Accent
             <input
               type="color"
-              value={current.accent}
-              onChange={(e) => applyPalette({ ...current, accent: e.target.value })}
-              onBlur={(e) => choose({ accent: e.target.value })}
+              value={accent}
+              onChange={(e) => {
+                const value = e.target.value;
+                setAccent(value);
+                applyPalette({ ...current, accent: value });
+                if (saveTimer.current) clearTimeout(saveTimer.current);
+                saveTimer.current = setTimeout(() => choose({ accent: value }), 400);
+              }}
               className="h-7 w-10 cursor-pointer rounded border border-border bg-transparent"
               aria-label="Accent colour"
             />
