@@ -349,7 +349,7 @@ pub async fn remove(
         return Err(AppError::NotFound("No such account".into()));
     }
     svc.accounts_changed(&session.user_hash).await;
-    Ok(axum::http::StatusCode::NO_CONTENT.into_response())
+    Ok(Json(serde_json::json!({ "deleted": true })).into_response())
 }
 
 /// `POST /api/fetch-accounts/{id}/fetch`

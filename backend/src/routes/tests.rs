@@ -5140,8 +5140,8 @@
             assert_eq!(status, StatusCode::OK, "{plan}");
             assert_eq!(plan["trash"], "[Gmail]/Trash");
 
-            let (status, _) = call_json(s.app.clone(), "DELETE", &format!("/api/fetch-accounts/{id}"), auth(&s), "").await;
-            assert_eq!(status, StatusCode::NO_CONTENT);
+            let (status, deleted) = call_json(s.app.clone(), "DELETE", &format!("/api/fetch-accounts/{id}"), auth(&s), "").await;
+            assert_eq!((status, &deleted["deleted"]), (StatusCode::OK, &serde_json::json!(true)));
             let (_, list) = call_json(s.app.clone(), "GET", "/api/fetch-accounts", auth(&s), "").await;
             assert_eq!(list["accounts"], serde_json::json!([]));
         }

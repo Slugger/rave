@@ -24,6 +24,7 @@ export type SettingsTabId =
   | "templates"
   | "filters"
   | "vacation"
+  | "otherAccounts"
   | "calendars"
   | "account"
   | "security"
@@ -31,7 +32,7 @@ export type SettingsTabId =
   | "status";
 
 /** Server features a tab or setting needs (see /api/health capabilities). */
-export type SettingsRequirement = "pgp" | "password_change";
+export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts";
 
 export type SettingsGroupId = "general" | "mail" | "calendar" | "account";
 
@@ -63,7 +64,13 @@ const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
   },
   {
     id: "mail",
-    tabs: [{ id: "identities" }, { id: "templates" }, { id: "filters" }, { id: "vacation" }],
+    tabs: [
+      { id: "identities" },
+      { id: "templates" },
+      { id: "filters" },
+      { id: "vacation" },
+      { id: "otherAccounts", requires: "fetch_accounts" },
+    ],
   },
   {
     id: "calendar",
@@ -164,6 +171,7 @@ export const SETTINGS_INDEX: IndexDef[] = [
   { tab: "templates", id: "setting-templates", key: "templates" },
   { tab: "filters", id: "setting-filters", key: "filters" },
   { tab: "vacation", id: "setting-vacation", key: "vacation" },
+  { tab: "otherAccounts", id: "setting-other-accounts", key: "otherAccounts", requires: "fetch_accounts" },
   // Calendar
   { tab: "calendars", id: "setting-week-start", key: "weekStart" },
   { tab: "calendars", id: "setting-week-numbers", key: "weekNumbers" },

@@ -1,5 +1,11 @@
 /** Optional capability flags exposed by the server's health endpoint. */
-export type ServerCapability = 'pgp' | 'password_change' | 'image_proxy';
+export type ServerCapability =
+  | 'pgp'
+  | 'password_change'
+  | 'image_proxy'
+  | 'fetch_accounts'
+  | 'fetch_lmtp'
+  | 'fetch_plain';
 
 /** Response shape of `GET /api/health`. */
 export type HealthResponse = {

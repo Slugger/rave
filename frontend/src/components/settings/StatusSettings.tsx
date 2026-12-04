@@ -120,6 +120,31 @@ export function StatusSettings() {
         </SettingsSection>
       )}
 
+      {status?.other_accounts && status.other_accounts.length > 0 && (
+        <SettingsSection id="setting-other-accounts-status" title={t("otherAccounts")}>
+          {status.other_accounts.map((a) => {
+            const failing = a.last_error && (!a.last_ok_at || (a.last_error_at ?? 0) >= a.last_ok_at);
+            return (
+              <SettingsRow
+                key={a.id}
+                label={a.name}
+                description={
+                  !a.enabled
+                    ? t("otherAccountsOff")
+                    : failing
+                      ? t("otherAccountsError", { ago: ago(a.last_error_at ?? 0), error: a.last_error ?? "" })
+                      : a.last_ok_at
+                        ? t("otherAccountsLast", { ago: ago(a.last_ok_at) })
+                        : t("otherAccountsNever")
+                }
+              >
+                <span className="text-sm">{t("otherAccountsFetched", { count: a.fetched_today })}</span>
+              </SettingsRow>
+            );
+          })}
+        </SettingsSection>
+      )}
+
       <SettingsSection id="setting-storage" title={t("storage")}>
         <SettingsRow label={t("mailbox")} description={t("mailboxDescription")}>
           <span className="text-sm">

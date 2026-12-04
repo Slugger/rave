@@ -54,6 +54,17 @@ export const SERVER_ERROR_KEYS = {
   INVALID_CURRENT_PASSWORD: "invalidCurrentPassword",
   PASSWORD_REJECTED: "passwordRejected",
   PASSWORD_CHANGE_FAILED: "passwordChangeFailed",
+  FETCH_DISABLED: "fetchDisabled",
+  FETCH_AUTH_FAILED: "fetchAuthFailed",
+  FETCH_PORT_NOT_ALLOWED: "fetchPortNotAllowed",
+  FETCH_HOST_NOT_ALLOWED: "fetchHostNotAllowed",
+  FETCH_PLAIN_NOT_ALLOWED: "fetchPlainNotAllowed",
+  FETCH_STARTTLS_FAILED: "fetchStarttlsFailed",
+  FETCH_PROTOCOL: "fetchProtocol",
+  FETCH_FOLDER_MISSING: "fetchFolderMissing",
+  FETCH_DELIVERY_FAILED: "fetchDeliveryFailed",
+  FETCH_NEEDS_LOGIN: "fetchNeedsLogin",
+  FETCH_INVALID: "fetchInvalid",
 } as const;
 
 type ServerErrorCode = keyof typeof SERVER_ERROR_KEYS;
