@@ -14,6 +14,7 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- Calendar on phones: the header's + gave way to a Today button showing today's date (new events come from the floating button).
 - The icon rail starts with Mail, then Compose and Contacts; a line sets the calendar apart.
 - **Settings are reorganised** into groups in a sidebar: *General* (Appearance, Reading,
   Composing, Mobile, Search, Notifications), *Mail* (Identities, Templates, Filters,

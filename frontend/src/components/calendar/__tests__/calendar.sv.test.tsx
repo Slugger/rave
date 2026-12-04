@@ -94,6 +94,19 @@ describe("calendar header in Swedish", () => {
     expect(formatThreeDayRange(new Date(2026, 11, 30))).toBe("30 dec. 2026–1 jan. 2027");
   });
 
+  it("has a today button with today's date (shown on phones in place of the header +)", () => {
+    const onToday = vi.fn();
+    renderWithIntl(<CalendarHeader onPrev={noop} onNext={noop} onToday={onToday} />, { locale: "sv" });
+    const leaf = screen.getByTitle("I dag");
+    expect(leaf.textContent).toBe(String(new Date().getDate()));
+    expect(leaf.className).toContain("md:hidden");
+    fireEvent.click(leaf);
+    expect(onToday).toHaveBeenCalledOnce();
+    const add = screen.getByLabelText("Ny händelse").className.split(" ");
+    expect(add).toContain("hidden");
+    expect(add).toContain("md:inline-flex");
+  });
+
   it("is still English in English", () => {
     renderWithIntl(<CalendarHeader onPrev={noop} onNext={noop} onToday={noop} />, { locale: "en" });
     expect(screen.getByText("Today")).toBeTruthy();

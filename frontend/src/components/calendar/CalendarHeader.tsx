@@ -52,7 +52,7 @@ export function CalendarHeader({ onPrev, onNext, onToday }: CalendarHeaderProps)
 
       {/* Nav controls */}
       <div className="flex items-center gap-1">
-        <Button variant="outline" size="sm" onClick={onToday} className="hidden sm:inline-flex">
+        <Button variant="outline" size="sm" onClick={onToday} className="hidden md:inline-flex">
           {tt("today")}
         </Button>
         <Button variant="ghost" size="icon-sm" onClick={onPrev} aria-label={tc("previous")}>
@@ -87,10 +87,27 @@ export function CalendarHeader({ onPrev, onNext, onToday }: CalendarHeaderProps)
         ))}
       </div>
 
+      {/* Phones: back to today, as a calendar leaf with today's date. New
+          events come from the floating button there, so the header's + is
+          only shown on wider screens. */}
+      <Button
+        variant="outline"
+        size="icon-sm"
+        onClick={onToday}
+        aria-label={tt("today")}
+        title={tt("today")}
+        className="relative md:hidden"
+      >
+        <Calendar className="size-5" />
+        <span aria-hidden className="absolute inset-x-0 bottom-[7px] text-center text-[9px] font-bold leading-none">
+          {new Date().getDate()}
+        </span>
+      </Button>
+
       {/* Add event */}
-      <Button size="sm" onClick={() => openEventForm()} className="gap-1.5" aria-label={t("newEvent")}>
+      <Button size="sm" onClick={() => openEventForm()} className="hidden gap-1.5 md:inline-flex" aria-label={t("newEvent")}>
         <Plus className="size-4" />
-        <span className="hidden sm:inline">{t("eventButton")}</span>
+        <span>{t("eventButton")}</span>
       </Button>
     </div>
   );
