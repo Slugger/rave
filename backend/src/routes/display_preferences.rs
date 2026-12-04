@@ -13,6 +13,8 @@ fn map_update_error(message: String) -> AppError {
         || message.starts_with("Invalid theme:")
         || message.starts_with("Invalid compose_format:")
         || message.starts_with("Invalid animation_mode:")
+        || message.starts_with("Invalid swipe_right:")
+        || message.starts_with("Invalid swipe_left:")
         || message.starts_with("Invalid palette:")
         || message.starts_with("Invalid custom_accent:")
         || message.starts_with("Invalid custom_tint:");
@@ -112,6 +114,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -162,6 +166,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
