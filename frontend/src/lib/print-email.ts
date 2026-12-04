@@ -69,11 +69,13 @@ export function buildPrintFrameDocument(email: PrintableEmail): string {
     ? stripMetaRefresh(html)
     : `<pre>${escapeHtml(email.text ?? "")}</pre>`;
 
+  // Inline (cid:) images are served by Rav itself (/api/inline/...).
+  const self = typeof window !== "undefined" ? window.location.origin : "";
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: cid: https: http:; media-src data:;" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ${self} data: cid: https: http:; media-src data:;" />
 <style>${PRINT_FRAME_STYLE}</style>
 </head>
 <body>${body}</body>

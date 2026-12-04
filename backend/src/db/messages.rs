@@ -443,12 +443,18 @@ pub fn update_message_flags(
 }
 
 /// Parameters for [`cache_message_body`].
+#[derive(Default)]
 pub struct CacheMessageBodyParams<'a> {
     pub html: Option<&'a str>,
     pub text: Option<&'a str>,
     pub attachments_json: Option<&'a str>,
     pub raw_headers: Option<&'a str>,
     pub email_theme: Option<i32>,
+    /// Key of the inline parts (`""`: none). `None` only in old tests: the
+    /// body is then treated as pre-V056 and converted when opened.
+    pub inline_key: Option<&'a str>,
+    /// The inline (cid:) parts the HTML refers to, stored under `inline_key`.
+    pub inline_parts: &'a [crate::db::inline_parts::InlinePart],
 }
 
 /// Cache a message body (HTML and/or plain text) along with attachment
@@ -460,15 +466,19 @@ pub fn cache_message_body(
     p: CacheMessageBodyParams,
 ) -> Result<(), String> {
     let snippet = crate::snippet::make_snippet(p.text, p.html);
-    conn.execute(
+    let tx = conn.unchecked_transaction().map_err(|e| format!("Failed to begin: {e}"))?;
+    if let Some(key) = p.inline_key {
+        crate::db::inline_parts::store(&tx, key, p.inline_parts)?;
+    }
+    tx.execute(
         "UPDATE messages
          SET body_html = ?1, body_text = ?2, body_cached = 1,
-             attachments_json = ?3, raw_headers = ?4, email_theme = ?5, snippet = ?8
+             attachments_json = ?3, raw_headers = ?4, email_theme = ?5, snippet = ?8, inline_key = ?9
          WHERE folder = ?6 AND uid = ?7",
-        params![p.html, p.text, p.attachments_json, p.raw_headers, p.email_theme, folder, uid, snippet],
+        params![p.html, p.text, p.attachments_json, p.raw_headers, p.email_theme, folder, uid, snippet, p.inline_key],
     )
     .map_err(|e| format!("Failed to cache message body: {e}"))?;
-    Ok(())
+    tx.commit().map_err(|e| format!("Failed to commit message body: {e}"))
 }
 
 pub fn update_email_theme(
@@ -492,6 +502,8 @@ pub struct CachedBody {
     pub attachments_json: Option<String>,
     pub raw_headers: Option<String>,
     pub email_theme: Option<i32>,
+    /// See [`CacheMessageBodyParams::inline_key`]; `None` = cached before V056.
+    pub inline_key: Option<String>,
 }
 
 /// Fill in the preview of up to `limit` cached messages that have none, walking
@@ -543,7 +555,7 @@ pub fn get_cached_body(
     uid: u32,
 ) -> Result<Option<CachedBody>, String> {
     let result = conn.query_row(
-        "SELECT body_cached, body_html, body_text, attachments_json, raw_headers, email_theme
+        "SELECT body_cached, body_html, body_text, attachments_json, raw_headers, email_theme, inline_key
          FROM messages
          WHERE folder = ?1 AND uid = ?2",
         params![folder, uid],
@@ -556,6 +568,7 @@ pub fn get_cached_body(
                     attachments_json: row.get(3)?,
                     raw_headers: row.get(4)?,
                     email_theme: row.get(5)?,
+                    inline_key: row.get(6)?,
                 }))
             } else {
                 Ok(None)
@@ -1437,7 +1450,7 @@ mod tests {
         ensure_folder(&conn, "INBOX");
         insert_sample(&conn, "INBOX", 1, "2024-01-01T10:00:00Z");
 
-        cache_message_body(&conn, "INBOX", 1, CacheMessageBodyParams { html: Some("<h1>Hello</h1>"), text: Some("Hello"), attachments_json: Some(r#"[{"id":"0","filename":"test.pdf","content_type":"application/pdf","size":1024,"content_id":null}]"#), raw_headers: Some("From: alice@example.com"), email_theme: Some(0) })
+        cache_message_body(&conn, "INBOX", 1, CacheMessageBodyParams { html: Some("<h1>Hello</h1>"), text: Some("Hello"), attachments_json: Some(r#"[{"id":"0","filename":"test.pdf","content_type":"application/pdf","size":1024,"content_id":null}]"#), raw_headers: Some("From: alice@example.com"), email_theme: Some(0), ..Default::default() })
             .unwrap();
 
         let body = get_cached_body(&conn, "INBOX", 1).unwrap();
@@ -1461,7 +1474,7 @@ mod tests {
         let body = get_cached_body(&conn, "INBOX", 1).unwrap();
         assert!(body.is_none());
 
-        cache_message_body(&conn, "INBOX", 1, CacheMessageBodyParams { html: Some("<h1>Test</h1>"), text: Some("Test"), attachments_json: None, raw_headers: None, email_theme: Some(0) }).unwrap();
+        cache_message_body(&conn, "INBOX", 1, CacheMessageBodyParams { html: Some("<h1>Test</h1>"), text: Some("Test"), attachments_json: None, raw_headers: None, email_theme: Some(0), ..Default::default() }).unwrap();
 
         update_email_theme(&conn, "INBOX", 1, 1).unwrap();
 

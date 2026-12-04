@@ -221,6 +221,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (50, include_str!("../../migrations/V050__invite_flag.sql")),
     (51, include_str!("../../migrations/V051__palette.sql")),
     (52, include_str!("../../migrations/V052__tag_keywords.sql")),
+    (56, include_str!("../../migrations/V056__inline_parts.sql")),
 ];
 
 #[cfg(test)]

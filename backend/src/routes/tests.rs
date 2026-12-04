@@ -4265,3 +4265,113 @@
         let (_, res) = t.call("POST", "/api/search", Some(serde_json::json!({ "q": "-from:b.com" }))).await;
         assert_eq!(uids(&res), Vec::<u64>::new());
     }
+
+    /// Inline (cid:) images: kept out of the message JSON, served from
+    /// /api/inline, converted from pre-V056 cache rows, and sent back as cid:
+    /// parts when a reply quotes them.
+    #[tokio::test]
+    async fn inline_images_are_stored_apart_and_survive_replies() {
+        use base64::Engine;
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let data = data_dir.path().to_str().unwrap();
+        let config = test_config_with_smtp(static_dir.path().to_str().unwrap(), data);
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let inbox_id = crate::folder_cipher::FolderCipher::from_session_token(&token).encrypt("INBOX");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(data, &user_hash);
+
+        // A 1 MB screenshot.
+        let image: Vec<u8> = (0..1_000_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        let header = ImapMessageHeader {
+            uid: 42, subject: Some("Shot".into()), from: vec![EmailAddress { name: None, address: "bob@example.com".into() }],
+            to: vec![], date: Some("2024-01-01T10:00:00Z".into()), date_epoch: 0, flags: vec![], has_attachments: true,
+            size: 1_400_000, message_id: Some("<shot@example.com>".into()), in_reply_to: None, references: None, cc: vec![], reaction: None,
+        };
+        let html = r#"<p>Look:</p><img src="cid:ii_shot">"#;
+        let mock = MockImapClient::new().with_headers(vec![header]).with_bodies(vec![ImapMessageBody {
+            uid: 42, text_plain: Some("Look".into()), text_html: Some(html.into()),
+            attachments: vec![ImapAttachment { filename: Some("skärmbild.png".into()), content_type: "image/png".into(), size: image.len(), data: image.clone(), content_id: Some("ii_shot".into()) }],
+            raw_headers: "Message-ID: <shot@example.com>\r\n".into(), pgp_status: None,
+        }]);
+        let imap_client: Arc<dyn ImapClient> = Arc::new(mock);
+        let smtp = Arc::new(MockSmtpClient::new());
+        let smtp_client: Arc<dyn SmtpClient> = smtp.clone();
+        let pool = test_db_pool_manager(data);
+        let app = create_router(AppServices { config, store, imap_client, smtp_client, search_engine: test_search_engine(data), db_pool_manager: pool, ..test_services("/tmp") });
+        let call = |method: &str, uri: String, body: Option<serde_json::Value>| {
+            let mut req = Request::builder().method(method).uri(uri).header("x-requested-with", "XMLHttpRequest");
+            for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+                req = req.header(name, value);
+            }
+            let body = match body {
+                Some(b) => { req = req.header("content-type", "application/json"); Body::from(b.to_string()) }
+                None => Body::empty(),
+            };
+            let app = app.clone();
+            async move {
+                let res = app.oneshot(req.body(body).unwrap()).await.unwrap();
+                let status = res.status();
+                let headers = res.headers().clone();
+                (status, headers, res.into_body().collect().await.unwrap().to_bytes())
+            }
+        };
+
+        let (s, _, _) = call("GET", format!("/api/folders/{inbox_id}/messages"), None).await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, _, body) = call("GET", format!("/api/messages/{inbox_id}/42"), None).await;
+        assert_eq!(s, StatusCode::OK);
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let out = json["html"].as_str().unwrap();
+        let url = out.split("src=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+        assert!(url.starts_with("/api/inline/") && url.contains("/0/sk%C3%A4rmbild.png?account_id="), "{url}");
+        // What the JSON weighed when the image was a data: URI in the HTML.
+        let legacy_html = html.replace("cid:ii_shot", &format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&image)));
+        let legacy_size = body.len() - out.len() + legacy_html.len();
+        eprintln!("message JSON: {} bytes (with a data: image: {legacy_size} bytes)", body.len());
+        assert!(body.len() < 10_000 && legacy_size > 1_300_000);
+
+        // The route serves the bytes with the attachment's name.
+        let (s, headers, bytes) = call("GET", url.clone(), None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(bytes.as_ref(), image.as_slice());
+        assert_eq!(headers["content-type"], "image/png");
+        assert!(headers["content-disposition"].to_str().unwrap().contains("UTF-8''sk%C3%A4rmbild.png"));
+        let (s, _, _) = call("GET", "/api/inline/00000000000000000000000000000000/0/x.png".into(), None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+
+        // A row cached before V056 (data: image in the HTML) is converted when opened.
+        {
+            let conn = test_open_db(data, &user_hash);
+            conn.execute("UPDATE messages SET body_html = ?1, inline_key = NULL", [&legacy_html]).unwrap();
+            conn.execute("DELETE FROM inline_parts", []).unwrap();
+        }
+        let (s, _, body2) = call("GET", format!("/api/messages/{inbox_id}/42"), None).await;
+        assert_eq!(s, StatusCode::OK);
+        let json2: serde_json::Value = serde_json::from_slice(&body2).unwrap();
+        assert_eq!(json2["html"], json["html"], "the converted row answers like a fresh one");
+        {
+            let conn = test_open_db(data, &user_hash);
+            let (cached, n): (String, i64) = conn
+                .query_row("SELECT body_html, (SELECT COUNT(*) FROM inline_parts) FROM messages WHERE uid = 42", [], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap();
+            assert_eq!(cached, html);
+            assert_eq!(n, 1);
+        }
+
+        // A reply quoting the HTML sends the image as a cid: part.
+        let quoted = format!(r#"<p>Nice!</p><blockquote>{}</blockquote>"#, out.replace("&", "&amp;"));
+        let (s, _, _) = call("POST", "/api/messages/send".into(), Some(serde_json::json!({
+            "to": ["bob@example.com"], "subject": "Re: Shot", "text_body": "Nice!", "html_body": quoted,
+        }))).await;
+        assert_eq!(s, StatusCode::OK);
+        let sent = smtp.last_sent().unwrap();
+        let sent_html = sent.html_body.unwrap();
+        assert!(!sent_html.contains("/api/inline/"), "{sent_html}");
+        assert_eq!(sent.attachments.len(), 1);
+        let att = &sent.attachments[0];
+        assert_eq!(att.data, image);
+        assert_eq!(att.filename, "skärmbild.png");
+        assert!(sent_html.contains(&format!("cid:{}", att.content_id.as_deref().unwrap())));
+    }

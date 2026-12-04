@@ -393,6 +393,8 @@ async fn index_one_body(
             let att_json = prepared.attachments_json;
             let detected_theme = prepared.email_theme;
             let invite_uid = prepared.invite_uid;
+            let inline_key = prepared.inline_key;
+            let inline_parts = prepared.inline_parts;
 
             let folder = folder.clone();
             let text_html = prepared.html;
@@ -403,7 +405,7 @@ async fn index_one_body(
                 if let Some(ref ical) = invite_uid {
                     let _ = crate::calendar::invite::record_invite_message(conn, &folder, uid, ical);
                 }
-                db::messages::cache_message_body(conn, &folder, uid, CacheMessageBodyParams { html: text_html.as_deref(), text: text_plain.as_deref(), attachments_json: att_json.as_deref(), raw_headers: Some(&raw_headers), email_theme: detected_theme })
+                db::messages::cache_message_body(conn, &folder, uid, CacheMessageBodyParams { html: text_html.as_deref(), text: text_plain.as_deref(), attachments_json: att_json.as_deref(), raw_headers: Some(&raw_headers), email_theme: detected_theme, inline_key: Some(&inline_key), inline_parts: &inline_parts })
             })
             .await
             .map_err(|e| format!("DB error: {e}"))?;

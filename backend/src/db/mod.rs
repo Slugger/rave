@@ -9,6 +9,7 @@ pub mod drafts;
 pub mod filters;
 pub mod folders;
 pub mod identities;
+pub mod inline_parts;
 pub mod messages;
 pub mod notification_preferences;
 pub mod outbox;

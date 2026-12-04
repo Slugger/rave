@@ -24,6 +24,13 @@ version may change configuration or behaviour. Details of each change are in
   new keywords, tags stay in Rave and the app says so.
 - Search: `tag:name` (`tag:"to do"`) and `-tag:name`.
 
+### Changed
+- Inline (cid:) images are stored apart from the cached HTML (one row per image)
+  instead of as base64 inside it: opening a mail with a 1 MB screenshot sends about
+  1 KB of JSON instead of 1.3 MB, and the image loads from `/api/inline/…` with its
+  own filename. Replies and forwards send quoted images as real inline parts.
+  Messages cached before are converted the first time they are opened.
+
 ### Fixed
 - Negated search operators (`-from:`, `-to:`, `-subject:`, `-in:`, `-has:attachment`,
   `-has:invite`, `-is:read`/`unread`/`starred`, `-tag:`; `-after:`/`-before:` swap)

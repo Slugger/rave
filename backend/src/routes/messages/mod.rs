@@ -464,6 +464,8 @@ struct BodyData {
     raw_headers: String,
     email_theme: Option<i32>,
     pgp_status: Option<crate::imap::types::PgpMessageStatus>,
+    /// Key of the message's inline parts (`""`: none).
+    inline_key: String,
 }
 
 /// Builds a fallback `CachedMessage` by parsing `raw_headers` directly, used
@@ -592,6 +594,25 @@ pub async fn get_message(
                 .as_deref()
                 .and_then(|j| serde_json::from_str(j).ok())
                 .unwrap_or_default();
+            let mut cached = cached;
+            // Cached before V056: inline images are data: URIs in the HTML.
+            // Convert once (this runs on a blocking thread, not the runtime).
+            // If storing fails the message still shows, from the old HTML.
+            if cached.inline_key.is_none() {
+                let converted = cached.html.as_deref().and_then(|h| crate::inline_parts::convert_legacy(h, &attachments));
+                let (new_html, parts) = converted.map_or((None, Vec::new()), |(h, p)| (Some(h), p));
+                let key = crate::inline_parts::key_for(&parts);
+                match db::inline_parts::convert_legacy_body(conn, &folder, uid, new_html.as_deref(), &key, &parts) {
+                    Ok(()) => {
+                        if new_html.is_some() {
+                            cached.html = new_html;
+                        }
+                        cached.inline_key = Some(key);
+                    }
+                    Err(e) => tracing::warn!(error = %e, "Could not convert cached inline images"),
+                }
+            }
+            let inline_key = cached.inline_key.clone().unwrap_or_default();
             let theme = cached.email_theme;
             let (email_theme, html, text) = if theme.is_none() && let Some(ref html) = cached.html {
                 let detected = email_theme::detect_email_theme(html).map(|t| t.as_i32());
@@ -610,6 +631,7 @@ pub async fn get_message(
                 raw_headers: cached.raw_headers.unwrap_or_default(),
                 email_theme,
                 pgp_status: None,
+                inline_key,
             })))
         })
         .await
@@ -619,7 +641,7 @@ pub async fn get_message(
     // A cached body was indexed when it was fetched (below, or by the sync's
     // deep-index phase), so only a freshly fetched one needs indexing.
     let fetched_body = matches!(outcome, CachedBodyOutcome::NeedsFetch);
-    let BodyData { body_html, body_text, attachments, raw_headers, email_theme, pgp_status } = match outcome {
+    let BodyData { body_html, body_text, attachments, raw_headers, email_theme, pgp_status, inline_key } = match outcome {
         CachedBodyOutcome::Ready(data) => *data,
         CachedBodyOutcome::NeedsFetch => {
             // Fetch from IMAP.
@@ -653,7 +675,7 @@ pub async fn get_message(
                 }
             };
 
-            let PreparedBody { html: resolved_html, attachments: attachment_meta, attachments_json: att_json, email_theme: detected_theme, invite_uid } =
+            let PreparedBody { html: resolved_html, attachments: attachment_meta, attachments_json: att_json, email_theme: detected_theme, invite_uid, inline_key, inline_parts } =
                 prepare_body_for_cache(&body);
 
             {
@@ -661,11 +683,12 @@ pub async fn get_message(
                 let resolved_html = resolved_html.clone();
                 let text_plain = body.text_plain.clone();
                 let raw_headers = body.raw_headers.clone();
+                let inline_key = inline_key.clone();
                 db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
                     if let Some(ref ical) = invite_uid {
                         let _ = crate::calendar::invite::record_invite_message(conn, &folder, uid, ical);
                     }
-                    db::messages::cache_message_body(conn, &folder, uid, CacheMessageBodyParams { html: resolved_html.as_deref(), text: text_plain.as_deref(), attachments_json: att_json.as_deref(), raw_headers: Some(&raw_headers), email_theme: detected_theme })
+                    db::messages::cache_message_body(conn, &folder, uid, CacheMessageBodyParams { html: resolved_html.as_deref(), text: text_plain.as_deref(), attachments_json: att_json.as_deref(), raw_headers: Some(&raw_headers), email_theme: detected_theme, inline_key: Some(&inline_key), inline_parts: &inline_parts })
                 })
                 .await
                 .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
@@ -678,6 +701,7 @@ pub async fn get_message(
                 raw_headers: body.raw_headers,
                 email_theme: detected_theme,
                 pgp_status: body.pgp_status,
+                inline_key,
             }
         }
     };
@@ -773,6 +797,12 @@ pub async fn get_message(
             || a.filename.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".ics"))
     });
     let body_html = if is_invitation { body_html.map(|h| crate::calendar::invite::strip_google_rsvp(&h)) } else { body_html };
+
+    // cid: images point at the inline image route (named after the attachment).
+    let body_html = body_html.map(|h| {
+        let base = config.base_path.as_deref().unwrap_or("");
+        crate::inline_parts::link_html(&h, &attachments, &inline_key, base, session.account_id.as_ref())
+    });
 
     let body_html = match (body_html, crate::image_proxy::global()) {
         (Some(html), Some(proxy)) if !is_encrypted => {
@@ -1180,8 +1210,10 @@ pub async fn bulk_move_messages(
     Ok(Json(BulkMessageOpResponse { failed_uids }).into_response())
 }
 
-/// A fetched body in the form it is cached in: cid: images inlined as data URIs,
-/// attachment metadata (not data), and the detected email theme.
+/// A fetched body in the form it is cached in: the HTML with its cid:
+/// references, the inline parts they point at (stored apart, see
+/// `crate::inline_parts`), attachment metadata (not data), and the detected
+/// email theme.
 pub(crate) struct PreparedBody {
     pub(crate) html: Option<String>,
     pub(crate) attachments: Vec<AttachmentMeta>,
@@ -1189,11 +1221,15 @@ pub(crate) struct PreparedBody {
     pub(crate) email_theme: Option<i32>,
     /// UID of the meeting invitation the message carries, if any.
     pub(crate) invite_uid: Option<String>,
+    /// Key of `inline_parts` (`""` when there are none).
+    pub(crate) inline_key: String,
+    pub(crate) inline_parts: Vec<db::inline_parts::InlinePart>,
 }
 
 /// Prepare a fetched body for the cache and the client. Used both when a message
 /// is opened and by the sync's deep indexer, so both cache the same thing.
 pub(crate) fn prepare_body_for_cache(body: &crate::imap::client::ImapMessageBody) -> PreparedBody {
+    let cids = body.text_html.as_deref().map(crate::inline_parts::referenced_cids).unwrap_or_default();
     let attachments: Vec<AttachmentMeta> = body
         .attachments
         .iter()
@@ -1204,29 +1240,28 @@ pub(crate) fn prepare_body_for_cache(body: &crate::imap::client::ImapMessageBody
             content_type: attachment_content_type(&a.content_type, a.filename.as_deref(), &a.data),
             size: a.size,
             content_id: a.content_id.clone(),
-            inline: a.content_id.as_ref().is_some_and(|cid| {
-                body.text_html.as_deref().is_some_and(|h| h.contains(&format!("cid:{cid}")))
-            }),
+            inline: a.content_id.as_deref().is_some_and(|cid| cids.contains(cid)),
         })
         .collect();
 
-    // Rewrite cid: URLs in the HTML to inline data URIs so the sandboxed iframe
-    // can display embedded images without needing network access.
-    let html = body.text_html.clone().map(|mut html| {
-        for att in &body.attachments {
-            if let Some(ref cid) = att.content_id {
-                let cid_url = format!("cid:{cid}");
-                if html.contains(&cid_url) {
-                    use base64::Engine;
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(&att.data);
-                    let data_uri = format!("data:{};base64,{}", att.content_type, b64);
-                    html = html.replace(&cid_url, &data_uri);
-                }
-            }
-        }
-        html
-    });
+    // The parts the HTML shows inline. The HTML keeps its cid: references; the
+    // message response points them at the inline image route.
+    let inline_parts: Vec<db::inline_parts::InlinePart> = body
+        .attachments
+        .iter()
+        .zip(&attachments)
+        .filter(|(_, meta)| meta.inline)
+        .map(|(a, meta)| db::inline_parts::InlinePart {
+            part: meta.id.parse().unwrap_or_default(),
+            content_id: a.content_id.clone().unwrap_or_default(),
+            content_type: a.content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase(),
+            filename: a.filename.clone(),
+            data: a.data.clone(),
+        })
+        .collect();
+    let inline_key = crate::inline_parts::key_for(&inline_parts);
 
+    let html = body.text_html.clone();
     let attachments_json = serde_json::to_string(&attachments).ok();
     let email_theme = html
         .as_ref()
@@ -1234,7 +1269,7 @@ pub(crate) fn prepare_body_for_cache(body: &crate::imap::client::ImapMessageBody
         .map(|t| t.as_i32());
 
     let invite_uid = crate::calendar::invite::invite_uid(body);
-    PreparedBody { html, attachments, attachments_json, email_theme, invite_uid }
+    PreparedBody { html, attachments, attachments_json, email_theme, invite_uid, inline_key, inline_parts }
 }
 
 /// The media type to present an attachment as.
@@ -1463,7 +1498,7 @@ pub async fn mark_all_read(
 #[cfg(test)]
 mod attachment_content_type_tests {
     #[test]
-    fn prepared_body_inlines_cid_images_and_keeps_only_metadata() {
+    fn prepared_body_keeps_cid_references_and_only_metadata() {
         use crate::imap::types::{ImapAttachment, ImapMessageBody};
         let body = ImapMessageBody {
             uid: 1,
@@ -1480,7 +1515,12 @@ mod attachment_content_type_tests {
             pgp_status: None,
         };
         let p = super::prepare_body_for_cache(&body);
-        assert!(p.html.unwrap().contains(r#"src="data:image/png;base64,AQID""#));
+        // The HTML is cached as it came; the bytes go to inline_parts.
+        assert_eq!(p.html.as_deref(), Some(r#"<p>See:</p><img src="cid:ii_abc">"#));
+        assert_eq!(p.inline_parts.len(), 1);
+        assert_eq!(p.inline_parts[0].data, vec![1, 2, 3]);
+        assert_eq!(p.inline_parts[0].filename.as_deref(), Some("shot.png"));
+        assert_eq!(p.inline_key, crate::inline_parts::key_for(&p.inline_parts));
         let json = p.attachments_json.unwrap();
         assert!(!json.contains("\"data\""), "attachment bytes must not be cached: {json}");
         let back: Vec<super::AttachmentMeta> = serde_json::from_str(&json).unwrap();
