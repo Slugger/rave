@@ -2,6 +2,7 @@ pub mod calendar;
 pub mod mfa;
 #[cfg(feature = "stickers")]
 pub mod stickers;
+pub mod attachment_index;
 pub mod contact_groups;
 pub mod contacts;
 pub mod display_preferences;

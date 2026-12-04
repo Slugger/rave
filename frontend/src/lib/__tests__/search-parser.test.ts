@@ -53,6 +53,13 @@ describe("search-parser utilities", () => {
 });
 
 describe("parseSearchQuery", () => {
+  it("knows filename:", () => {
+    const { text, filters } = parseSearchQuery('filename:"offert 2024" budget');
+    expect(text).toBe("budget");
+    expect(filters).toHaveLength(1);
+    expect(getFilterLabel(filters[0])).toBe("filename: offert 2024");
+  });
+
   it("extracts tag filters, quoted and negated", () => {
     const parsed = parseSearchQuery('tag:work -tag:"to do" report');
     expect(parsed.text).toBe("report");

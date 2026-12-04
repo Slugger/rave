@@ -34,9 +34,11 @@ you already have.
 ## Features
 
 **Search that feels like Gmail's.** Results appear as you type, from Rave's own full-text index
-(Tantivy) of every message, and the mail server's index fills in what Rave has not fetched yet,
-including words inside PDF and Office attachments (Dovecot FTS + Tika). Operators such as
-`from:`, `to:`, `subject:`, `has:attachment`, `has:invite`, `is:starred`, `after:`/`before:` and `-` to exclude.
+(Tantivy) of every message, including words inside PDF, Office and OpenDocument attachments when
+an Apache Tika server is set up ([docs/attachment-search.md](docs/attachment-search.md)); a result
+says which attachment matched. Until Rave's index covers the mailbox, the mail server's index
+(Dovecot FTS) fills in what Rave has not fetched yet. Operators such as
+`from:`, `to:`, `subject:`, `has:attachment`, `filename:`, `has:invite`, `is:starred`, `after:`/`before:` and `-` to exclude.
 Save a search and it sits in the folder list like a folder; saved and recent searches follow you
 to every device.
 
@@ -98,8 +100,9 @@ those cookies, so the default (`development`) is what makes the quick test above
 only work on a secure origin. [docs/reverse-proxy.md](docs/reverse-proxy.md) has ready
 configurations for Caddy, Traefik and nginx.
 
-**What your mail server adds:** instant new mail in all folders (IMAP NOTIFY), search inside
-attachments (Dovecot FTS + Tika) and server-side filters (ManageSieve).
+**What your mail server adds:** instant new mail in all folders (IMAP NOTIFY), search of mail Rave
+has not indexed yet (Dovecot FTS; optional once Rave reads attachments through Tika itself) and
+server-side filters (ManageSieve).
 [docs/mail-server.md](docs/mail-server.md) lists them with Dovecot settings.
 
 **Updating:** `docker compose pull && docker compose up -d`. Database migrations run on start,
@@ -184,6 +187,11 @@ All configuration is via environment variables. The essentials:
 | `MICROSOFT_CLIENT_SECRET` | none | Its secret. |
 | `MICROSOFT_REDIRECT_URI` | none | `https://<your host>/api/fetch-accounts/oauth/microsoft/callback`. |
 | `MICROSOFT_TENANT` | `common` | `common`, `consumers`, `organizations` or a tenant id. |
+| `TIKA_URL` | none | Apache Tika server (e.g. `http://tika:9998`) for searching inside attachments (see [docs/attachment-search.md](docs/attachment-search.md)). Unset: only attachment names are indexed. |
+| `TIKA_MAX_BYTES` | `20971520` | Largest attachment (decoded bytes, 20 MB) sent to Tika. |
+| `TIKA_TIMEOUT_SECS` | `30` | Seconds Tika may take for one attachment. |
+| `TIKA_CONTENT_TYPES` | PDF, Office, OpenDocument, RTF, text, CSV, HTML, e-mail | Comma-separated content types sent to Tika (`type/prefix*` for a prefix). |
+| `SERVER_SEARCH` | `auto` | Ask the IMAP server's search (Dovecot FTS) too: `auto` until Rave's index covers the mailbox (bodies, and attachments with `TIKA_URL`), `always`, or `off`. |
 
 </details>
 

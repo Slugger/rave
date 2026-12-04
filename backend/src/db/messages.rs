@@ -1,4 +1,4 @@
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 #[cfg(test)]
@@ -1126,35 +1126,70 @@ pub struct IndexRow {
     pub body_html: Option<String>,
     pub date_epoch: i64,
     pub has_attachments: bool,
+    /// Attachment metadata of the cached body (JSON list with `filename`).
+    pub attachments_json: Option<String>,
+}
+
+impl IndexRow {
+    /// Names of the attachments in `attachments_json` (not the images the
+    /// HTML shows inline).
+    pub fn attachment_names(&self) -> Vec<String> {
+        #[derive(serde::Deserialize)]
+        struct Meta {
+            filename: Option<String>,
+            #[serde(default)]
+            inline: bool,
+        }
+        self.attachments_json
+            .as_deref()
+            .and_then(|j| serde_json::from_str::<Vec<Meta>>(j).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| !m.inline)
+            .filter_map(|m| m.filename.filter(|f| !f.trim().is_empty()))
+            .collect()
+    }
+}
+
+const INDEX_ROW_COLUMNS: &str = "rowid, uid, folder, subject, from_address, from_name, to_addresses, body_text, body_html,
+                date_epoch, has_attachments, attachments_json";
+
+fn index_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<IndexRow> {
+    Ok(IndexRow {
+        rowid: r.get(0)?,
+        uid: r.get(1)?,
+        folder: r.get(2)?,
+        subject: r.get(3)?,
+        from_address: r.get(4)?,
+        from_name: r.get(5)?,
+        to_addresses: r.get(6)?,
+        body_text: r.get(7)?,
+        body_html: r.get(8)?,
+        date_epoch: r.get(9)?,
+        has_attachments: r.get::<_, i64>(10)? != 0,
+        attachments_json: r.get(11)?,
+    })
 }
 
 /// The next `limit` cached messages after `after_rowid`, skipping folders
 /// that are not searched (junk, trash).
 pub fn index_rows_after(conn: &Connection, after_rowid: i64, limit: u32) -> Result<Vec<IndexRow>, String> {
     let sql = format!(
-        "SELECT rowid, uid, folder, subject, from_address, from_name, to_addresses, body_text, body_html,
-                date_epoch, has_attachments
+        "SELECT {INDEX_ROW_COLUMNS}
          FROM messages WHERE rowid > ?1 AND {} ORDER BY rowid LIMIT ?2",
         crate::folder_kind::sql_not_excluded(conn, "folder")
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| format!("Failed to prepare index_rows_after: {e}"))?;
-    stmt.query_map(params![after_rowid, limit], |r| {
-        Ok(IndexRow {
-            rowid: r.get(0)?,
-            uid: r.get(1)?,
-            folder: r.get(2)?,
-            subject: r.get(3)?,
-            from_address: r.get(4)?,
-            from_name: r.get(5)?,
-            to_addresses: r.get(6)?,
-            body_text: r.get(7)?,
-            body_html: r.get(8)?,
-            date_epoch: r.get(9)?,
-            has_attachments: r.get::<_, i64>(10)? != 0,
-        })
-    })
-    .and_then(|rows| rows.collect())
-    .map_err(|e| format!("Failed to read messages for indexing: {e}"))
+    stmt.query_map(params![after_rowid, limit], index_row)
+        .and_then(|rows| rows.collect())
+        .map_err(|e| format!("Failed to read messages for indexing: {e}"))
+}
+
+/// One cached message as the search index needs it.
+pub fn index_row_of(conn: &Connection, folder: &str, uid: u32) -> Result<Option<IndexRow>, String> {
+    conn.query_row(&format!("SELECT {INDEX_ROW_COLUMNS} FROM messages WHERE folder = ?1 AND uid = ?2"), params![folder, uid], index_row)
+        .optional()
+        .map_err(|e| format!("Failed to read the message for indexing: {e}"))
 }
 
 /// Messages in the cache, and how many of them have their body cached.

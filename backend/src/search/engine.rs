@@ -23,6 +23,25 @@ pub struct IndexableMessage {
     pub body_text: String,
     pub date_epoch: i64,
     pub has_attachments: bool,
+    /// Attachment names and text. `None`: keep what the index has for the
+    /// message (a re-index for another reason, such as the message being
+    /// opened, must not drop the text Tika extracted).
+    pub attachments: Option<AttachmentFields>,
+}
+
+/// The attachment part of a message's index document.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AttachmentFields {
+    pub names: Vec<String>,
+    /// Text extracted from the attachments. `None`: keep what is indexed.
+    pub texts: Option<Vec<AttachmentText>>,
+}
+
+/// The text of one attachment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttachmentText {
+    pub name: String,
+    pub text: String,
 }
 
 /// A single search result returned from a query.
@@ -31,6 +50,17 @@ pub struct SearchResult {
     pub uid: u32,
     pub folder: String,
     pub score: f32,
+    pub snippet: String,
+    /// The query matched this attachment (its text or its name).
+    pub attachment: Option<AttachmentHit>,
+}
+
+/// Where in the attachments a result matched.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AttachmentHit {
+    pub name: String,
+    /// Plain text around the match in the attachment's text (empty when only
+    /// the name matched). Not HTML: it comes from an untrusted file.
     pub snippet: String,
 }
 
@@ -45,6 +75,8 @@ pub struct SearchQuery {
     pub date_from: Option<i64>,
     pub date_to: Option<i64>,
     pub has_attachment: Option<bool>,
+    /// `filename:` - words in an attachment's name.
+    pub filename: Option<String>,
     pub limit: usize,
     pub offset: usize,
 }
@@ -55,6 +87,9 @@ pub struct SearchEngine {
     /// Indexes opened before, by user: opening one (meta.json, segment
     /// readers, a new reader) cost more than a typical search.
     open: Mutex<std::collections::HashMap<String, UserIndex>>,
+    /// Users whose index was recreated with a new schema (see
+    /// `take_rebuild_request`).
+    rebuild_requests: Mutex<std::collections::HashSet<String>>,
 }
 
 /// Most user indexes kept open; beyond that the cache starts over.
@@ -72,6 +107,10 @@ struct SchemaFields {
     body_text: Field,
     date_epoch: Field,
     has_attachments: Field,
+    attachment_names: Field,
+    attachment_text: Field,
+    /// Stored only: the attachment each `attachment_text` value came from.
+    attachment_sources: Field,
 }
 
 /// Commit, then let the merges that the commit started finish. Dropping an
@@ -131,13 +170,19 @@ fn build_schema() -> (Schema, SchemaFields) {
         .set_stored()
         .set_indexing_options(text_indexing);
 
-    let subject = builder.add_text_field("subject", text_stored);
+    let subject = builder.add_text_field("subject", text_stored.clone());
     let from_address = builder.add_text_field("from_address", STRING | STORED);
     let from_name = builder.add_text_field("from_name", TEXT | STORED);
     let to_addresses = builder.add_text_field("to_addresses", TEXT);
     let body_text = builder.add_text_field("body_text", TEXT);
     let date_epoch = builder.add_i64_field("date_epoch", INDEXED | STORED);
     let has_attachments = builder.add_u64_field("has_attachments", INDEXED);
+    // Stored, so that a re-index for another reason keeps them and a result
+    // can say which attachment matched (with a snippet). Capped per message
+    // (`attachments::MAX_TEXT_PER_MESSAGE`).
+    let attachment_names = builder.add_text_field("attachment_names", text_stored.clone());
+    let attachment_text = builder.add_text_field("attachment_text", text_stored.clone());
+    let attachment_sources = builder.add_text_field("attachment_sources", STORED);
 
     let schema = builder.build();
     let fields = SchemaFields {
@@ -150,6 +195,9 @@ fn build_schema() -> (Schema, SchemaFields) {
         body_text,
         date_epoch,
         has_attachments,
+        attachment_names,
+        attachment_text,
+        attachment_sources,
     };
 
     (schema, fields)
@@ -158,7 +206,27 @@ fn build_schema() -> (Schema, SchemaFields) {
 impl SearchEngine {
     /// Create a new search engine with the given base directory.
     pub fn new(base_dir: PathBuf) -> Self {
-        Self { base_dir, open: Mutex::new(std::collections::HashMap::new()) }
+        Self { base_dir, open: Mutex::new(std::collections::HashMap::new()), rebuild_requests: Mutex::new(std::collections::HashSet::new()) }
+    }
+
+    /// True once for a user whose index was recreated for a new schema: it
+    /// must be filled again from the cache (`rebuild::start`).
+    pub fn take_rebuild_request(&self, user_hash: &str) -> bool {
+        self.rebuild_requests.lock().unwrap_or_else(|e| e.into_inner()).remove(user_hash)
+    }
+
+    /// Marks a rebuild as unfinished, so that one cut short by a restart is
+    /// asked for again when the index is next opened.
+    fn rebuild_marker(&self, user_hash: &str) -> PathBuf {
+        self.base_dir.join(user_hash).join("search-rebuild-pending")
+    }
+
+    pub fn rebuild_started(&self, user_hash: &str) {
+        let _ = std::fs::write(self.rebuild_marker(user_hash), b"");
+    }
+
+    pub fn rebuild_finished(&self, user_hash: &str) {
+        let _ = std::fs::remove_file(self.rebuild_marker(user_hash));
     }
 
     /// The Tantivy index for a specific user, opened (or created) on first use
@@ -203,13 +271,25 @@ impl SearchEngine {
 
         let (schema, fields) = build_schema();
 
-        let index = if Index::open_in_dir(&index_dir).is_ok() {
-            Index::open_in_dir(&index_dir)
-                .map_err(|e| format!("Failed to open existing index: {e}"))?
-        } else {
-            Index::create_in_dir(&index_dir, schema.clone())
-                .map_err(|e| format!("Failed to create index: {e}"))?
+        let index = match Index::open_in_dir(&index_dir) {
+            Ok(existing) if existing.schema() == schema => existing,
+            Ok(old) => {
+                // Made by a version with other fields (before attachments were
+                // indexed): Tantivy cannot add fields to an index, so it is
+                // made again and filled from the cache in the background.
+                drop(old);
+                tracing::info!("Search index has an older schema; recreating it and rebuilding from the cache");
+                std::fs::remove_dir_all(&index_dir).map_err(|e| format!("Failed to remove the old index: {e}"))?;
+                std::fs::create_dir_all(&index_dir).map_err(|e| format!("Failed to create index directory: {e}"))?;
+                self.rebuild_started(user_hash);
+                Index::create_in_dir(&index_dir, schema.clone()).map_err(|e| format!("Failed to create index: {e}"))?
+            }
+            Err(_) => Index::create_in_dir(&index_dir, schema.clone()).map_err(|e| format!("Failed to create index: {e}"))?,
         };
+
+        if self.rebuild_marker(user_hash).exists() {
+            self.rebuild_requests.lock().unwrap_or_else(|e| e.into_inner()).insert(user_hash.to_string());
+        }
 
         let reader = index
             .reader_builder()
@@ -232,26 +312,7 @@ impl SearchEngine {
 impl UserIndex {
     /// Index a single message. Uses delete-before-insert for upsert semantics.
     pub fn index_message(&self, msg: &IndexableMessage) -> Result<(), String> {
-        let _writing = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut writer: IndexWriter = self
-            .index
-            .writer(15_000_000)
-            .map_err(|e| format!("Failed to create index writer: {e}"))?;
-
-        self.delete_existing(&mut writer, msg.uid, &msg.folder);
-
-        let doc = self.build_document(msg);
-        writer
-            .add_document(doc)
-            .map_err(|e| format!("Failed to add document: {e}"))?;
-
-        commit_and_merge(writer, "Failed to commit")?;
-
-        self.reader
-            .reload()
-            .map_err(|e| format!("Failed to reload reader: {e}"))?;
-
-        Ok(())
+        self.index_messages_batch(std::slice::from_ref(msg))
     }
 
     /// Index multiple messages in a single batch. Uses delete-before-insert for each.
@@ -262,9 +323,15 @@ impl UserIndex {
             .writer(15_000_000)
             .map_err(|e| format!("Failed to create index writer: {e}"))?;
 
+        // What is indexed now, for messages that keep their attachment fields.
+        let searcher = self.reader.searcher();
         for msg in messages {
+            let kept = match &msg.attachments {
+                Some(AttachmentFields { texts: Some(_), .. }) => None,
+                _ => self.stored_attachments(&searcher, msg.uid, &msg.folder),
+            };
             self.delete_existing(&mut writer, msg.uid, &msg.folder);
-            let doc = self.build_document(msg);
+            let doc = self.build_document(msg, kept);
             writer
                 .add_document(doc)
                 .map_err(|e| format!("Failed to add document: {e}"))?;
@@ -375,15 +442,19 @@ impl UserIndex {
 
         // Build the full-text query across subject, body_text, from_name, to_addresses.
         if !query.text.is_empty() {
-            let query_parser = QueryParser::for_index(
+            let mut query_parser = QueryParser::for_index(
                 &self.index,
                 vec![
                     self.fields.subject,
                     self.fields.body_text,
                     self.fields.from_name,
                     self.fields.to_addresses,
+                    self.fields.attachment_text,
+                    self.fields.attachment_names,
                 ],
             );
+            // The message itself ranks above a mention deep in an attachment.
+            query_parser.set_field_boost(self.fields.attachment_text, 0.5);
 
             let text_query = query_parser
                 .parse_query(&query.text)
@@ -402,6 +473,15 @@ impl UserIndex {
                 .parse_query(subject_text)
                 .map_err(|e| format!("Failed to parse subject query: {e}"))?;
             clauses.push((Occur::Must, subject_query));
+        }
+
+        // Optional attachment name search (`filename:`).
+        if let Some(ref filename) = query.filename {
+            let parser = QueryParser::for_index(&self.index, vec![self.fields.attachment_names]);
+            let filename_query = parser
+                .parse_query(filename)
+                .map_err(|e| format!("Failed to parse filename query: {e}"))?;
+            clauses.push((Occur::Must, filename_query));
         }
 
         // If no text clauses were added, use a match-all query so filters still work.
@@ -485,6 +565,22 @@ impl UserIndex {
             SnippetGenerator::create(&searcher, &combined_query, self.fields.subject)
                 .map_err(|e| format!("Failed to create snippet generator: {e}"))?;
         snippet_generator.set_max_num_chars(200);
+        // Which attachment matched, when one did (no terms: no generator).
+        let mut term_fields = std::collections::HashSet::new();
+        tantivy::query::Query::query_terms(&combined_query, &mut |term: &Term, _| {
+            term_fields.insert(term.field());
+        });
+        let attachment_generator = |field: Field| {
+            if !term_fields.contains(&field) {
+                return None;
+            }
+            SnippetGenerator::create(&searcher, &combined_query, field).ok().map(|mut g| {
+                g.set_max_num_chars(160);
+                g
+            })
+        };
+        let text_snippets = attachment_generator(self.fields.attachment_text);
+        let name_snippets = attachment_generator(self.fields.attachment_names);
 
         let mut results = Vec::new();
         for (i, (score, doc_address)) in top_docs.into_iter().enumerate() {
@@ -510,11 +606,18 @@ impl UserIndex {
             let snippet = snippet_generator.snippet_from_doc(&retrieved_doc);
             let snippet_html = snippet.to_html();
 
+            let attachment = if text_snippets.is_some() || name_snippets.is_some() {
+                self.attachment_hit(&retrieved_doc, text_snippets.as_ref(), name_snippets.as_ref())
+            } else {
+                None
+            };
+
             results.push(SearchResult {
                 uid: uid_val,
                 folder: folder_val,
                 score,
                 snippet: snippet_html,
+                attachment,
             });
         }
 
@@ -537,9 +640,35 @@ impl UserIndex {
         let _ = writer.delete_query(Box::new(delete_query));
     }
 
-    /// Build a Tantivy document from an IndexableMessage.
-    fn build_document(&self, msg: &IndexableMessage) -> TantivyDocument {
-        doc!(
+    /// The attachment fields a message has in the index now.
+    fn stored_attachments(&self, searcher: &tantivy::Searcher, uid: u32, folder: &str) -> Option<AttachmentFields> {
+        let query = BooleanQuery::new(vec![
+            (Occur::Must, Box::new(TermQuery::new(Term::from_field_u64(self.fields.uid, uid as u64), IndexRecordOption::Basic)) as Box<dyn tantivy::query::Query>),
+            (Occur::Must, Box::new(TermQuery::new(Term::from_field_text(self.fields.folder, folder), IndexRecordOption::Basic))),
+        ]);
+        let (_, address) = searcher.search(&query, &TopDocs::with_limit(1).order_by_score()).ok()?.into_iter().next()?;
+        let doc: TantivyDocument = searcher.doc(address).ok()?;
+        Some(self.attachment_fields_of(&doc))
+    }
+
+    fn attachment_fields_of(&self, doc: &TantivyDocument) -> AttachmentFields {
+        let all = |field: Field| -> Vec<String> {
+            doc.get_all(field).filter_map(|v| v.as_str().map(str::to_string)).collect()
+        };
+        let names = all(self.fields.attachment_names);
+        let sources = all(self.fields.attachment_sources);
+        let texts = all(self.fields.attachment_text)
+            .into_iter()
+            .enumerate()
+            .map(|(i, text)| AttachmentText { name: sources.get(i).cloned().unwrap_or_default(), text })
+            .collect();
+        AttachmentFields { names, texts: Some(texts) }
+    }
+
+    /// Build a Tantivy document from an IndexableMessage. `kept`: the
+    /// attachment fields indexed before, for what the message leaves as is.
+    fn build_document(&self, msg: &IndexableMessage, kept: Option<AttachmentFields>) -> TantivyDocument {
+        let mut doc = doc!(
             self.fields.uid => msg.uid as u64,
             self.fields.folder => msg.folder.as_str(),
             self.fields.subject => msg.subject.as_str(),
@@ -549,7 +678,44 @@ impl UserIndex {
             self.fields.body_text => msg.body_text.as_str(),
             self.fields.date_epoch => msg.date_epoch,
             self.fields.has_attachments => if msg.has_attachments { 1u64 } else { 0u64 }
-        )
+        );
+        let kept = kept.unwrap_or_default();
+        let names = msg.attachments.as_ref().map_or(&kept.names, |a| &a.names);
+        let texts = msg
+            .attachments
+            .as_ref()
+            .and_then(|a| a.texts.as_ref())
+            .or(kept.texts.as_ref());
+        for name in names {
+            doc.add_text(self.fields.attachment_names, name);
+        }
+        for t in texts.into_iter().flatten() {
+            doc.add_text(self.fields.attachment_text, &t.text);
+            doc.add_text(self.fields.attachment_sources, &t.name);
+        }
+        doc
+    }
+
+    /// The attachment a result matched: the first whose text holds a query
+    /// term (with the text around it), else the first whose name does.
+    fn attachment_hit(&self, doc: &TantivyDocument, text_snippets: Option<&SnippetGenerator>, name_snippets: Option<&SnippetGenerator>) -> Option<AttachmentHit> {
+        let fields = self.attachment_fields_of(doc);
+        if let Some(generator) = text_snippets {
+            for t in fields.texts.iter().flatten() {
+                let snippet = generator.snippet(&t.text);
+                if !snippet.is_empty() {
+                    return Some(AttachmentHit { name: t.name.clone(), snippet: snippet.fragment().trim().to_string() });
+                }
+            }
+        }
+        if let Some(generator) = name_snippets {
+            for name in &fields.names {
+                if !generator.snippet(name).is_empty() {
+                    return Some(AttachmentHit { name: name.clone(), snippet: String::new() });
+                }
+            }
+        }
+        None
     }
 }
 
@@ -617,7 +783,7 @@ mod tests {
         // What older versions left: a writer per write, dropped before merging.
         for uid in 1..=30u32 {
             let mut writer: IndexWriter = idx.index.writer(15_000_000).unwrap();
-            writer.add_document(idx.build_document(&make_message(uid, "INBOX", "Fragment", "body"))).unwrap();
+            writer.add_document(idx.build_document(&make_message(uid, "INBOX", "Fragment", "body"), None)).unwrap();
             writer.commit().unwrap();
         }
         idx.reader.reload().unwrap();
@@ -645,6 +811,7 @@ mod tests {
             body_text: body.to_string(),
             date_epoch: 1700000000,
             has_attachments: false,
+            attachments: None,
         }
     }
 
@@ -833,5 +1000,112 @@ mod tests {
                 "Page 2 result uid {uid} should not appear in page 1"
             );
         }
+    }
+
+    fn with_attachment(uid: u32, name: &str, text: &str) -> IndexableMessage {
+        let mut msg = make_message(uid, "INBOX", "Quote attached", "See the attachment.");
+        msg.has_attachments = true;
+        msg.attachments = Some(AttachmentFields {
+            names: vec![name.to_string(), "photo.jpg".to_string()],
+            texts: Some(vec![AttachmentText { name: name.to_string(), text: text.to_string() }]),
+        });
+        msg
+    }
+
+    fn query(text: &str) -> SearchQuery {
+        SearchQuery { text: text.to_string(), limit: 10, ..Default::default() }
+    }
+
+    #[test]
+    fn attachment_text_and_names_are_searchable_and_reported() {
+        let (_tmp, idx) = setup();
+        idx.index_messages_batch(&[
+            with_attachment(1, "offert.pdf", "Price for the <b>xylophone</b> repair: 500 kr"),
+            make_message(2, "INBOX", "Other", "No attachments here"),
+        ])
+        .unwrap();
+
+        let (results, total) = idx.search(&query("xylophone")).unwrap();
+        assert_eq!(total, 1);
+        let hit = results[0].attachment.as_ref().expect("the attachment is named");
+        assert_eq!(hit.name, "offert.pdf");
+        assert!(hit.snippet.contains("xylophone"), "{}", hit.snippet);
+        // Plain text: markup in the file is not turned into HTML here.
+        assert!(hit.snippet.contains("<b>xylophone</b>"), "{}", hit.snippet);
+
+        // A plain word matches attachment names too.
+        let (results, _) = idx.search(&query("offert")).unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].attachment.as_ref().unwrap(), &AttachmentHit { name: "offert.pdf".into(), snippet: String::new() });
+
+        // filename: looks at names only.
+        let by_name = |f: &str| idx.search(&SearchQuery { filename: Some(f.into()), limit: 10, ..Default::default() }).unwrap().1;
+        assert_eq!(by_name("offert"), 1);
+        assert_eq!(by_name("photo"), 1);
+        assert_eq!(by_name("xylophone"), 0);
+
+        // A body match is not reported as an attachment match.
+        let (results, _) = idx.search(&query("attachments")).unwrap();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].attachment.is_none());
+    }
+
+    #[test]
+    fn reindexing_without_attachments_keeps_them() {
+        let (_tmp, idx) = setup();
+        idx.index_message(&with_attachment(1, "offert.pdf", "xylophone")).unwrap();
+        // Opened in the app: the body is indexed again, attachments untouched.
+        let mut reopened = make_message(1, "INBOX", "Quote attached", "New body text");
+        reopened.has_attachments = true;
+        idx.index_message(&reopened).unwrap();
+        assert_eq!(idx.search(&query("xylophone")).unwrap().1, 1);
+        assert_eq!(idx.search(&query("new")).unwrap().1, 1);
+        assert_eq!(idx.num_docs(), 1);
+
+        // Names given, text not: the text stays.
+        let mut names_only = make_message(1, "INBOX", "Quote attached", "body");
+        names_only.attachments = Some(AttachmentFields { names: vec!["renamed.pdf".into()], texts: None });
+        idx.index_message(&names_only).unwrap();
+        assert_eq!(idx.search(&query("xylophone")).unwrap().0[0].attachment.as_ref().unwrap().name, "offert.pdf");
+        assert_eq!(idx.search(&query("renamed")).unwrap().1, 1);
+        assert_eq!(idx.search(&query("photo")).unwrap().1, 0);
+
+        // New text replaces the old.
+        idx.index_message(&with_attachment(1, "offert.pdf", "marimba")).unwrap();
+        assert_eq!(idx.search(&query("xylophone")).unwrap().1, 0);
+        assert_eq!(idx.search(&query("marimba")).unwrap().1, 1);
+    }
+
+    #[test]
+    fn an_index_with_an_older_schema_is_recreated() {
+        let tmp = TempDir::new().unwrap();
+        let dir = tmp.path().join("old").join("tantivy");
+        std::fs::create_dir_all(&dir).unwrap();
+        {
+            // The schema before attachments were indexed.
+            let mut b = Schema::builder();
+            let uid = b.add_u64_field("uid", INDEXED | STORED);
+            b.add_text_field("folder", STRING | STORED);
+            let index = Index::create_in_dir(&dir, b.build()).unwrap();
+            let mut w: IndexWriter = index.writer(15_000_000).unwrap();
+            w.add_document(doc!(uid => 1u64)).unwrap();
+            w.commit().unwrap();
+        }
+        let engine = SearchEngine::new(tmp.path().to_path_buf());
+        let ix = engine.open_user_index("old").unwrap();
+        assert_eq!(ix.num_docs(), 0);
+        ix.index_message(&with_attachment(1, "offert.pdf", "xylophone")).unwrap();
+        assert_eq!(ix.search(&query("xylophone")).unwrap().1, 1);
+        assert!(engine.take_rebuild_request("old"), "a rebuild from the cache is asked for");
+        assert!(!engine.take_rebuild_request("old"), "once");
+        assert!(!engine.take_rebuild_request("testuser"));
+        // Cut short by a restart: asked for again.
+        let engine = SearchEngine::new(tmp.path().to_path_buf());
+        engine.open_user_index("old").unwrap();
+        assert!(engine.take_rebuild_request("old"));
+        engine.rebuild_finished("old");
+        let engine = SearchEngine::new(tmp.path().to_path_buf());
+        engine.open_user_index("old").unwrap();
+        assert!(!engine.take_rebuild_request("old"));
     }
 }

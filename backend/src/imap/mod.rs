@@ -1,3 +1,4 @@
+pub(crate) mod attachment_parts;
 pub mod client;
 pub mod connection;
 pub(crate) mod copyuid;

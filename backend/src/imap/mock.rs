@@ -43,6 +43,9 @@ pub struct MockImapClient {
     message_id_uid: Mutex<Option<u32>>,
     /// How often `find_uid_by_message_id` was called.
     pub message_id_searches: Mutex<u32>,
+    /// What `search_text` finds, and how often it was asked.
+    search_hits: Mutex<Vec<(String, u32)>>,
+    pub text_searches: Mutex<u32>,
 }
 
 impl MockImapClient {
@@ -66,6 +69,8 @@ impl MockImapClient {
             copyuid: Mutex::new(Vec::new()),
             message_id_uid: Mutex::new(None),
             message_id_searches: Mutex::new(0),
+            search_hits: Mutex::new(Vec::new()),
+            text_searches: Mutex::new(0),
         }
     }
 
@@ -110,6 +115,12 @@ impl MockImapClient {
     #[allow(dead_code)]
     pub fn with_folder_status_extended(self, status: FolderStatusExtended) -> Self {
         *self.folder_status_ext.lock().unwrap() = Some(status);
+        self
+    }
+
+    /// What the server's full-text search (`search_text`) finds.
+    pub fn with_search_hits(self, hits: Vec<(String, u32)>) -> Self {
+        *self.search_hits.lock().unwrap() = hits;
         self
     }
 
@@ -179,6 +190,17 @@ fn clone_error(err: &ImapError) -> ImapError {
 
 #[async_trait]
 impl ImapClient for MockImapClient {
+    async fn search_text(
+        &self,
+        _creds: &ImapCredentials,
+        folders: &[String],
+        _words: &[String],
+        _per_folder: usize,
+    ) -> Result<Vec<(String, u32)>, ImapError> {
+        *self.text_searches.lock().unwrap() += 1;
+        Ok(self.search_hits.lock().unwrap().iter().filter(|(f, _)| folders.contains(f)).cloned().collect())
+    }
+
     async fn list_folders(
         &self,
         _creds: &ImapCredentials,

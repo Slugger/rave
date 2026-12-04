@@ -86,6 +86,38 @@ describe("search in Swedish", () => {
     expect(screen.getByTitle("Nyaste först")).toBeTruthy();
   });
 
+  it("says which attachment matched, in Swedish and English", () => {
+    const withAttachment = {
+      ...result(1, "Offert"),
+      has_attachments: true,
+      snippet: "Hej, se bifogad offert",
+      attachment_match: { name: "offert.pdf", snippet: "<b>xylofon</b> 500 kr" },
+    };
+    const nameOnly = { ...result(2, "Bilder"), attachment_match: { name: "xylofon.jpg", snippet: "" } };
+    mockUseSearch.mockReturnValue({
+      isLoading: false, isError: false, isFetchingNextPage: false, hasNextPage: false, fetchNextPage: vi.fn(),
+      data: { pages: [{ total_count: 2, results: [withAttachment, nameOnly], query: "xylofon", server_search: true }], pageParams: [0] },
+    });
+    const { unmount } = renderWithIntl(<SearchResults />, { locale: "sv" });
+    expect(screen.getByText("Träff i bilaga: offert.pdf")).toBeTruthy();
+    expect(screen.getByText("Träff i bilaga: xylofon.jpg")).toBeTruthy();
+    // The attachment's text is shown as text, not markup.
+    expect(screen.getByText("– <b>xylofon</b> 500 kr")).toBeTruthy();
+    expect(document.querySelector("[data-testid=attachment-match] b")).toBeNull();
+    unmount();
+
+    renderWithIntl(<SearchResults />, { locale: "en" });
+    expect(screen.getByText("Match in attachment: offert.pdf")).toBeTruthy();
+    expect(screen.getByText("Match in attachment: xylofon.jpg")).toBeTruthy();
+  });
+
+  it("names the filename: operator in the tips", () => {
+    renderWithIntl(<SearchBar />, { locale: "sv" });
+    fireEvent.click(screen.getByLabelText("Söktips"));
+    expect(screen.getByText("filename:")).toBeTruthy();
+    expect(screen.getByText("Ord i en bilagas namn")).toBeTruthy();
+  });
+
   it("says when nothing is found", () => {
     mockUseSearch.mockReturnValue({
       isLoading: false, isError: false, isFetchingNextPage: false, hasNextPage: false, fetchNextPage: vi.fn(),

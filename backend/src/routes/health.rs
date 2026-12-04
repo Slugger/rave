@@ -114,6 +114,11 @@ mod tests {
             microsoft_client_secret: None,
             microsoft_redirect_uri: None,
             microsoft_tenant: None,
+            tika_url: None,
+            tika_max_bytes: 20 * 1024 * 1024,
+            tika_timeout_secs: 30,
+            tika_content_types: None,
+            server_search: "auto".into(),
             identity_smtp_enabled: true,
         });
         let store = Arc::new(SessionStore::new(Duration::from_secs(3600)));

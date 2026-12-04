@@ -73,6 +73,11 @@
             microsoft_client_secret: None,
             microsoft_redirect_uri: None,
             microsoft_tenant: None,
+            tika_url: None,
+            tika_max_bytes: 20 * 1024 * 1024,
+            tika_timeout_secs: 30,
+            tika_content_types: None,
+            server_search: "auto".into(),
             identity_smtp_enabled: true,
         })
     }
@@ -133,6 +138,11 @@
             microsoft_client_secret: None,
             microsoft_redirect_uri: None,
             microsoft_tenant: None,
+            tika_url: None,
+            tika_max_bytes: 20 * 1024 * 1024,
+            tika_timeout_secs: 30,
+            tika_content_types: None,
+            server_search: "auto".into(),
             identity_smtp_enabled: true,
         })
     }
@@ -193,6 +203,11 @@
             microsoft_client_secret: None,
             microsoft_redirect_uri: None,
             microsoft_tenant: None,
+            tika_url: None,
+            tika_max_bytes: 20 * 1024 * 1024,
+            tika_timeout_secs: 30,
+            tika_content_types: None,
+            server_search: "auto".into(),
             identity_smtp_enabled: true,
         })
     }
@@ -260,6 +275,7 @@
                 body_text: "needle".into(),
                 date_epoch: 0,
                 has_attachments: false,
+                attachments: None,
             })
             .collect();
         index.index_messages_batch(&messages).unwrap();
@@ -366,6 +382,11 @@
             microsoft_client_secret: None,
             microsoft_redirect_uri: None,
             microsoft_tenant: None,
+            tika_url: None,
+            tika_max_bytes: 20 * 1024 * 1024,
+            tika_timeout_secs: 30,
+            tika_content_types: None,
+            server_search: "auto".into(),
             identity_smtp_enabled: true,
         }).expect("test PasskeyService with WebAuthn"))
     }
@@ -426,6 +447,11 @@
             microsoft_client_secret: None,
             microsoft_redirect_uri: None,
             microsoft_tenant: None,
+            tika_url: None,
+            tika_max_bytes: 20 * 1024 * 1024,
+            tika_timeout_secs: 30,
+            tika_content_types: None,
+            server_search: "auto".into(),
             identity_smtp_enabled: true,
         }).expect("test PasskeyService"))
     }
@@ -4234,6 +4260,113 @@
         assert_eq!(results[0]["folder_name"], "INBOX");
     }
 
+    /// POST /api/search with `body` for alice, against `mock`, with
+    /// SERVER_SEARCH=`mode`. Seeds INBOX 1 ("Budget Report", in the index with
+    /// an attachment) and INBOX 2 (only the server's search finds it).
+    async fn search_as_alice(mode: &str, mock: Arc<MockImapClient>, body: &str) -> serde_json::Value {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let mut config = (*test_config_with_imap(static_dir.path().to_str().unwrap(), data_dir.path().to_str().unwrap())).clone();
+        config.server_search = mode.to_string();
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        let data = data_dir.path().to_str().unwrap();
+        provision_user_db(data, &user_hash);
+        let conn = test_open_db(data, &user_hash);
+        crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name: "INBOX", delimiter: None, parent: None, flags_csv: "", is_subscribed: true, total_count: 0, unread_count: 0, uid_validity: 0, highest_modseq: 0 }).unwrap();
+        for (uid, subject) in [(1, "Budget Report"), (2, "Lunch")] {
+            crate::db::messages::upsert_message(&conn, "INBOX", uid, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject, from_address: "finance@example.com", from_name: "Finance", to_json: "[]", cc_json: "[]", date: "2024-01-01", date_epoch: 1_704_067_200 + i64::from(uid), flags_csv: "", size: 1024, has_attachments: uid == 1, snippet: "", reaction: None }).unwrap();
+        }
+        drop(conn);
+        test_search_engine(data)
+            .open_user_index(&user_hash)
+            .unwrap()
+            .index_message(&crate::search::engine::IndexableMessage {
+                uid: 1,
+                folder: "INBOX".into(),
+                subject: "Budget Report".into(),
+                from_address: "finance@example.com".into(),
+                from_name: "Finance".into(),
+                to_addresses: "[]".into(),
+                body_text: "See attached".into(),
+                date_epoch: 1_704_067_201,
+                has_attachments: true,
+                attachments: Some(crate::search::engine::AttachmentFields {
+                    names: vec!["offert.pdf".into()],
+                    texts: Some(vec![crate::search::engine::AttachmentText { name: "offert.pdf".into(), text: "The xylophone costs 500 kr".into() }]),
+                }),
+            })
+            .unwrap();
+
+        let imap_client: Arc<dyn ImapClient> = mock;
+        let app = create_router(AppServices {
+            config: Arc::new(config),
+            store,
+            imap_client,
+            search_engine: test_search_engine(data),
+            db_pool_manager: test_db_pool_manager(data),
+            ..test_services("/tmp")
+        });
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/api/search")
+            .header("x-requested-with", "XMLHttpRequest")
+            .header("content-type", "application/json");
+        for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+            req = req.header(name, value);
+        }
+        let response = app.oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn search_reports_the_attachment_that_matched() {
+        let mock = Arc::new(MockImapClient::new());
+        let json = search_as_alice("auto", mock.clone(), r#"{"q":"xylophone"}"#).await;
+        let results = json["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["uid"], 1);
+        assert_eq!(results[0]["attachment_match"]["name"], "offert.pdf");
+        assert!(results[0]["attachment_match"]["snippet"].as_str().unwrap().contains("xylophone"));
+        // Without Tika, Rave does not cover attachments: the server is still asked.
+        assert_eq!(json["server_search"], true);
+
+        // filename: finds it by the attachment's name only.
+        let json = search_as_alice("auto", mock.clone(), r#"{"q":"filename:offert"}"#).await;
+        let results = json["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1, "{json}");
+        assert_eq!(results[0]["attachment_match"]["name"], "offert.pdf");
+        assert_eq!(json["server_search"], false, "the server knows no filename:");
+        let json = search_as_alice("auto", mock, r#"{"q":"filename:budget"}"#).await;
+        assert_eq!(json["results"].as_array().unwrap().len(), 0, "the subject is not a file name");
+
+        // A header match keeps its row and is told about the attachment too.
+        let mock = Arc::new(MockImapClient::new());
+        let json = search_as_alice("auto", mock, r#"{"q":"budget"}"#).await;
+        assert_eq!(json["results"][0]["attachment_match"], serde_json::Value::Null);
+    }
+
+    #[tokio::test]
+    async fn server_search_follows_the_setting() {
+        let hits = vec![("INBOX".to_string(), 2)];
+        let mock = Arc::new(MockImapClient::new().with_search_hits(hits.clone()));
+        let json = search_as_alice("always", mock.clone(), r#"{"q":"sandwich","server":true}"#).await;
+        assert_eq!(json["results"][0]["uid"], 2);
+        assert_eq!(json["server_search"], true);
+        assert_eq!(*mock.text_searches.lock().unwrap(), 1);
+
+        let mock = Arc::new(MockImapClient::new().with_search_hits(hits));
+        let json = search_as_alice("off", mock.clone(), r#"{"q":"sandwich","server":true}"#).await;
+        assert_eq!(json["results"].as_array().unwrap().len(), 0);
+        assert_eq!(json["server_search"], false);
+        assert_eq!(*mock.text_searches.lock().unwrap(), 0, "the server is not asked");
+        let json = search_as_alice("off", mock.clone(), r#"{"q":"sandwich"}"#).await;
+        assert_eq!(json["server_search"], false, "the client is told not to ask");
+    }
+
     #[tokio::test]
     async fn search_with_raw_folder_filter_returns_bad_request() {
         // The `folder` field in the POST /api/search body expects an encrypted
@@ -5032,10 +5165,10 @@
         let conn = test_open_db(data, &user_hash);
         conn.execute("INSERT INTO folders (name) VALUES ('INBOX'), ('Trash')", []).unwrap();
         conn.execute(
-            "INSERT INTO messages (uid, folder, subject, date, body_cached, body_text) VALUES
-             (1, 'INBOX', 'Hello', '2026-01-01', 1, 'a zebra crossing'),
-             (2, 'INBOX', 'Zebra in the subject', '2026-01-01', 0, NULL),
-             (3, 'Trash', 'zebra in the bin', '2026-01-01', 1, 'zebra')",
+            "INSERT INTO messages (uid, folder, subject, date, body_cached, body_text, has_attachments, attachment_state, attachments_json) VALUES
+             (1, 'INBOX', 'Hello', '2026-01-01', 1, 'a zebra crossing', 1, 1, '[{\"id\":\"0\",\"filename\":\"giraffe.pdf\",\"inline\":false}]'),
+             (2, 'INBOX', 'Zebra in the subject', '2026-01-01', 0, NULL, 0, 0, NULL),
+             (3, 'Trash', 'zebra in the bin', '2026-01-01', 1, 'zebra', 0, 0, NULL)",
             [],
         )
         .unwrap();
@@ -5052,6 +5185,10 @@
         assert_eq!(json["storage"]["bodies_cached"], 2);
         assert!(json["storage"]["database_bytes"].as_u64().unwrap() > 0);
         assert_eq!(json["storage"]["indexed"], 0);
+        assert_eq!(json["search"]["tika"], "off");
+        assert_eq!(json["search"]["attachments"], serde_json::Value::Null);
+        assert_eq!(json["search"]["server_search"], "auto");
+        assert_eq!(json["search"]["index_complete"], false);
 
         let (status, _) = call_with(app.clone(), "POST", "/api/search/rebuild", auth, &[]).await;
         assert_eq!(status, StatusCode::ACCEPTED);
@@ -5071,6 +5208,10 @@
         let json: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(json["storage"]["indexed"], 2);
         assert!(json["storage"]["search_index_bytes"].as_u64().unwrap() > 0);
+        // Attachment names come back from the cache; their text is read again.
+        assert_eq!(ix.search(&crate::search::engine::SearchQuery { text: "giraffe".into(), limit: 10, ..Default::default() }).unwrap().1, 1);
+        let state: i64 = test_open_db(data, &user_hash).query_row("SELECT attachment_state FROM messages WHERE uid = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(state, 0, "the attachment backfill starts over");
     }
 
     // -----------------------------------------------------------------------

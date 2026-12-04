@@ -217,6 +217,9 @@ async fn worker_loop(user_hash: String, shared_creds: Arc<RwLock<ImapCredentials
         }
 
         let creds = shared_creds.read().unwrap_or_else(|e| e.into_inner()).clone();
+        // An index made by an older version (other fields) is recreated empty
+        // when opened; fill it again from the cache.
+        crate::search::rebuild::start_if_requested(&search_engine, &db_pool_manager, &user_hash);
         let max_uid_before = inbox_max_uid(&db_pool_manager, &user_hash).await;
 
         match tokio::time::timeout(

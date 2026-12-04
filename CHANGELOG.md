@@ -32,6 +32,18 @@ version may change configuration or behaviour. Details of each change are in
   arrow.
 
 ### Added
+- **Search inside attachments with Rave's own index** (`TIKA_URL`, V068): the text of PDF, Office,
+  OpenDocument, RTF, text, CSV, HTML and attached e-mail attachments is extracted by an Apache Tika
+  server and indexed with the message (at most 1 MB of text per message, not stored in the cache).
+  New mail is read by the deep indexer; mail indexed before is filled in by a low-priority backfill
+  that fetches only the attachment parts and resumes after restarts. Failures are retried with
+  backoff; an unreachable Tika pauses attachment reading without holding up body indexing.
+  Results say where they matched: *Match in attachment: offert.pdf* with the text around it, and
+  `filename:` searches attachment names. Settings → Account → Status shows Tika, the backfill's
+  progress and whether the mail server is still searched. `SERVER_SEARCH` (`auto`, `always`,
+  `off`): with `auto` Rave stops asking the IMAP server (Dovecot FTS) once its own index covers
+  the mailbox, so Dovecot can run without FTS ([docs/attachment-search.md](docs/attachment-search.md)).
+  The index gains fields, so each user's index is rebuilt from the cache on the first start.
 - **Other accounts** (Settings → Mail → Other accounts, V065): fetch new mail from other IMAP
   accounts (Gmail, Outlook.com, iCloud, a work account, ...) into this mailbox, also while Rave is
   closed: IMAP IDLE plus a 5-minute check, a ledger of Message-IDs so nothing comes twice (also when
