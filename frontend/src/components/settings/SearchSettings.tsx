@@ -4,41 +4,43 @@ import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { useUiStore } from "@/stores/useUiStore";
 import { ResetButton, SegmentedControl, SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
 import { useSavePrefs } from "./useSavePrefs";
+import { useTranslations } from "@/lib/i18n";
 
 /** Settings → Search: how messages are indexed for search. */
 export function SearchSettings() {
   const { data: prefs, isLoading } = useDisplayPreferences();
   const save = useSavePrefs();
   const setSettingsTab = useUiStore((s) => s.setSettingsTab);
+  const t = useTranslations("settings.search");
 
-  if (isLoading) return <SettingsLoading label="Loading settings..." />;
+  if (isLoading) return <SettingsLoading label={t("loading")} />;
   if (!prefs) return null;
 
   return (
-    <SettingsPage title="Search" description="How messages are indexed for search on the server.">
-      <SettingsSection title="Index">
+    <SettingsPage title={t("title")} description={t("description")}>
+      <SettingsSection title={t("index")}>
         <SettingsRow
           id="setting-search-indexing"
-          label="Search indexing"
-          description="Full text downloads message bodies in the background so their text can be found (uses more bandwidth and disk)."
+          label={t("indexing")}
+          description={t("indexingDescription")}
         >
           <SegmentedControl
-            ariaLabel="Search indexing"
+            ariaLabel={t("indexing")}
             value={prefs.deep_index ? "on" : "off"}
             options={[
-              { value: "off", label: "Headers only" },
-              { value: "on", label: "Full text" },
+              { value: "off", label: t("headersOnly") },
+              { value: "on", label: t("fullText") },
             ]}
             onChange={(v) => save({ deep_index: v === "on" })}
           />
         </SettingsRow>
-        <SettingsRow label="Index status" description="Size of the search index, and rebuilding it, are under Account › Status.">
+        <SettingsRow label={t("indexStatus")} description={t("indexStatusDescription")}>
           <button
             type="button"
             onClick={() => setSettingsTab("status")}
             className="text-sm font-medium text-primary underline-offset-4 hover:underline"
           >
-            Open Status
+            {t("openStatus")}
           </button>
         </SettingsRow>
       </SettingsSection>

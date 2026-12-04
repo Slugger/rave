@@ -9,10 +9,12 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { SettingsLoading, SettingsPage, SettingsRow, SettingsSection, fieldLabelClass, inputClass } from "./SettingsUi";
 import { DateTimeField } from "@/components/calendar/DateTimeField";
+import { useTranslations } from "@/lib/i18n";
 
 export function VacationSettings() {
   const { data: vacation, isLoading } = useVacation();
   const update = useUpdateVacation();
+  const t = useTranslations("settings.vacation");
 
   const [edits, setEdits] = useState<UpdateVacationResponder>({});
 
@@ -31,46 +33,46 @@ export function VacationSettings() {
   const handleSave = () => {
     update.mutate(edits, {
       onSuccess: () => {
-        toast.success("Vacation responder saved");
+        toast.success(t("saved"));
         setEdits({});
       },
-      onError: (e) => toast.error(`Failed to save: ${e.message}`),
+      onError: (e) => toast.error(t("saveFailed", { error: e.message })),
     });
   };
 
-  if (isLoading) return <SettingsLoading label="Loading vacation settings..." />;
+  if (isLoading) return <SettingsLoading label={t("loading")} />;
 
   return (
-    <SettingsPage title="Vacation" description="Reply automatically to incoming messages while you are away.">
-      <SettingsSection title="Vacation responder">
-        <SettingsRow id="setting-vacation" label="Vacation responder" description="Send automatic replies to new messages">
-          <Switch aria-label="Vacation responder" checked={enabled} onChange={(v) => set("enabled", v)} />
+    <SettingsPage title={t("title")} description={t("description")}>
+      <SettingsSection title={t("responder")}>
+        <SettingsRow id="setting-vacation" label={t("responder")} description={t("responderDescription")}>
+          <Switch aria-label={t("responder")} checked={enabled} onChange={(v) => set("enabled", v)} />
         </SettingsRow>
         <div className="space-y-4 p-4">
           <div>
             <label className={fieldLabelClass} htmlFor="vac-subject">
-              Subject
+              {t("subject")}
             </label>
             <input
               id="vac-subject"
               type="text"
               value={subject}
               onChange={(e) => set("subject", e.target.value)}
-              placeholder="Out of office: {subject}"
+              placeholder={t("subjectPlaceholder")}
               className={inputClass}
             />
           </div>
 
           <div>
             <label className={fieldLabelClass} htmlFor="vac-body">
-              Message
+              {t("message")}
             </label>
             <textarea
               id="vac-body"
               rows={5}
               value={body}
               onChange={(e) => set("body", e.target.value)}
-              placeholder="I am out of the office and will reply when I return."
+              placeholder={t("messagePlaceholder")}
               className={cn(inputClass, "resize-y")}
             />
           </div>
@@ -78,13 +80,13 @@ export function VacationSettings() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className={fieldLabelClass} htmlFor="vac-start">
-                Start date (optional)
+                {t("startDate")}
               </label>
               <DateTimeField id="vac-start" dateOnly value={startDate ?? ""} onChange={(v) => set("start_date", v || null)} />
             </div>
             <div>
               <label className={fieldLabelClass} htmlFor="vac-end">
-                End date (optional)
+                {t("endDate")}
               </label>
               <DateTimeField id="vac-end" dateOnly value={endDate ?? ""} onChange={(v) => set("end_date", v || null)} />
             </div>
@@ -92,7 +94,7 @@ export function VacationSettings() {
 
           <div>
             <label className={fieldLabelClass} htmlFor="vac-interval">
-              Reply interval (hours)
+              {t("interval")}
             </label>
             <input
               id="vac-interval"
@@ -103,13 +105,13 @@ export function VacationSettings() {
               onChange={(e) => set("reply_interval_hours", Number(e.target.value))}
               className={cn(inputClass, "w-24")}
             />
-            <p className="mt-1 text-xs text-muted-foreground">Minimum time between automatic replies to the same sender.</p>
+            <p className="mt-1 text-xs text-muted-foreground">{t("intervalHint")}</p>
           </div>
         </div>
       </SettingsSection>
 
       <Button onClick={handleSave} disabled={!dirty || update.isPending}>
-        {update.isPending ? "Saving..." : "Save changes"}
+        {update.isPending ? t("saving") : t("saveChanges")}
       </Button>
     </SettingsPage>
   );

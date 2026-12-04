@@ -10,6 +10,7 @@ import { AddAccountModal } from "@/components/accounts/AddAccountModal";
 import { Button } from "@/components/ui/button";
 import { pushEndpointHeader, unsubscribeThisBrowser } from "@/lib/pushSignOut";
 import { useUiStore } from "@/stores/useUiStore";
+import { useTranslations } from "@/lib/i18n";
 import { SettingsPage, SettingsRow, SettingsSection, StatusBadge } from "./SettingsUi";
 
 /**
@@ -25,6 +26,8 @@ export function AccountSettings() {
   const router = useRouter();
   const [showAdd, setShowAdd] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const t = useTranslations("settings.account");
+  const tc = useTranslations("common");
 
   const signOut = async () => {
     setSigningOut(true);
@@ -40,8 +43,8 @@ export function AccountSettings() {
   };
 
   return (
-    <SettingsPage title="Account" description="The mail accounts signed in here, and signing out.">
-      <SettingsSection id="setting-accounts" title="Mail accounts">
+    <SettingsPage title={t("title")} description={t("description")}>
+      <SettingsSection id="setting-accounts" title={t("accounts")}>
         {accounts.map((a) => (
           <div key={a.id} className="flex items-center gap-3 p-4">
             <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium">
@@ -51,33 +54,33 @@ export function AccountSettings() {
               <div className="truncate text-sm font-medium">{a.email}</div>
               <div className="truncate text-xs text-muted-foreground">{a.imapHost}</div>
             </div>
-            {a.id === activeAccountId && <StatusBadge tone="ok">Active</StatusBadge>}
+            {a.id === activeAccountId && <StatusBadge tone="ok">{t("active")}</StatusBadge>}
           </div>
         ))}
         <div className="p-4">
           <Button variant="outline" size="sm" onClick={() => setShowAdd(true)}>
-            <Plus className="size-4" /> Add account
+            <Plus className="size-4" /> {t("addAccount")}
           </Button>
         </div>
       </SettingsSection>
 
-      <SettingsSection title="Session">
+      <SettingsSection title={t("session")}>
         <SettingsRow
           id="setting-sign-out"
-          label="Sign out"
+          label={t("signOut")}
           description={
             accounts.length > 1
-              ? "Signs out every account in this browser. Other devices are under Security › Sessions."
-              : "Signs out in this browser. Other devices are under Security › Sessions."
+              ? t("signOutAllDescription")
+              : t("signOutDescription")
           }
         >
           <Button variant="outline" size="sm" onClick={signOut} disabled={signingOut}>
-            <LogOut className="size-4" /> {accounts.length > 1 ? "Sign out all accounts" : "Sign out"}
+            <LogOut className="size-4" /> {accounts.length > 1 ? t("signOutAll") : t("signOut")}
           </Button>
         </SettingsRow>
-        <SettingsRow id="setting-shortcuts" label="Keyboard shortcuts" description="Also shown with the ? key.">
+        <SettingsRow id="setting-shortcuts" label={t("shortcuts")} description={t("shortcutsDescription")}>
           <Button variant="outline" size="sm" onClick={() => useUiStore.getState().setShortcutsOpen(true)}>
-            <Keyboard className="size-4" /> Show
+            <Keyboard className="size-4" /> {tc("show")}
           </Button>
         </SettingsRow>
       </SettingsSection>

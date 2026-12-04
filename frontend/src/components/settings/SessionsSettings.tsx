@@ -14,6 +14,7 @@ import {
 } from "@/hooks/useSessions";
 import { describePushService, describeUserAgent, isMobileUserAgent } from "@/lib/userAgent";
 import { formatAgo, formatDateTime } from "./format";
+import { useTranslations } from "@/lib/i18n";
 import { SettingsLoading, SettingsSection, StatusBadge } from "./SettingsUi";
 
 /** Settings → Security → Sessions and devices. */
@@ -23,31 +24,33 @@ export function SessionsSettings() {
   const revokeOthers = useRevokeOtherSessions();
   const devices = usePushDevices();
   const removeDevice = useRemovePushDevice();
+  const t = useTranslations("settings.sessions");
+  const tc = useTranslations("common");
 
   const list = sessions.data ?? [];
   const others = list.filter((s) => !s.current).length;
 
   const signOut = (s: SessionInfo) => {
-    if (!window.confirm(`Sign out ${describeUserAgent(s.user_agent)}? It has to sign in again to be used.`)) return;
+    if (!window.confirm(t("confirmSignOut", { device: describeUserAgent(s.user_agent) }))) return;
     revoke.mutate(s.id, {
-      onSuccess: () => toast.success("Signed out"),
-      onError: (e) => toast.error(`Could not sign out: ${e.message}`),
+      onSuccess: () => toast.success(t("signedOut")),
+      onError: (e) => toast.error(t("signOutFailed", { error: e.message })),
     });
   };
 
   const signOutOthers = () => {
-    if (!window.confirm("Sign out everywhere except on this device?")) return;
+    if (!window.confirm(t("confirmSignOutOthers"))) return;
     revokeOthers.mutate(undefined, {
-      onSuccess: (r) => toast.success(r.signed_out === 1 ? "1 session signed out" : `${r.signed_out} sessions signed out`),
-      onError: (e) => toast.error(`Could not sign out: ${e.message}`),
+      onSuccess: (r) => toast.success(t("sessionsSignedOut", { count: r.signed_out })),
+      onError: (e) => toast.error(t("signOutFailed", { error: e.message })),
     });
   };
 
   const remove = (d: PushDevice) => {
-    if (!window.confirm("Stop push notifications to this device? It can turn them on again under Notifications.")) return;
+    if (!window.confirm(t("confirmRemove"))) return;
     removeDevice.mutate(d.id, {
-      onSuccess: () => toast.success("Device removed"),
-      onError: (e) => toast.error(`Could not remove: ${e.message}`),
+      onSuccess: () => toast.success(t("deviceRemoved")),
+      onError: (e) => toast.error(t("removeFailed", { error: e.message })),
     });
   };
 
@@ -55,23 +58,23 @@ export function SessionsSettings() {
     <>
       <SettingsSection
         id="setting-sessions"
-        title="Sessions"
-        description="Browsers and apps signed in to this mailbox in Rave. Signing one out ends it at once."
+        title={t("title")}
+        description={t("description")}
         actions={
           others > 0 && (
             <Button variant="outline" size="sm" onClick={signOutOthers} disabled={revokeOthers.isPending}>
               <LogOut className="size-4" />
-              Sign out all other sessions
+              {t("signOutOthers")}
             </Button>
           )
         }
       >
         {sessions.isLoading && (
           <div className="p-4">
-            <SettingsLoading label="Loading sessions..." />
+            <SettingsLoading label={t("loading")} />
           </div>
         )}
-        {sessions.isError && <p className="p-4 text-sm text-destructive">Could not load the sessions.</p>}
+        {sessions.isError && <p className="p-4 text-sm text-destructive">{t("loadFailed")}</p>}
         {list.map((s) => {
           const Icon = isMobileUserAgent(s.user_agent) ? Smartphone : Laptop;
           return (
@@ -85,13 +88,13 @@ export function SessionsSettings() {
                     <span className="text-sm font-medium" title={s.user_agent || undefined}>
                       {describeUserAgent(s.user_agent)}
                     </span>
-                    {s.current && <StatusBadge tone="ok">This device</StatusBadge>}
+                    {s.current && <StatusBadge tone="ok">{t("thisDevice")}</StatusBadge>}
                   </div>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {[
                       s.ip || null,
-                      s.created_at ? `Signed in ${formatDateTime(s.created_at)}` : null,
-                      s.current ? "Active now" : `Last active ${formatAgo(s.last_active).toLowerCase()}`,
+                      s.created_at ? t("signedIn", { time: formatDateTime(s.created_at) }) : null,
+                      s.current ? t("activeNow") : t("lastActive", { ago: formatAgo(s.last_active).toLocaleLowerCase() }),
                     ]
                       .filter(Boolean)
                       .join(" · ")}
@@ -106,7 +109,7 @@ export function SessionsSettings() {
                   onClick={() => signOut(s)}
                   disabled={revoke.isPending && revoke.variables === s.id}
                 >
-                  Sign out
+                  {t("signOut")}
                 </Button>
               )}
             </div>
@@ -116,16 +119,16 @@ export function SessionsSettings() {
 
       <SettingsSection
         id="setting-push-devices"
-        title="Push devices"
-        description="Devices that get notifications of new mail, also while Rave is closed."
+        title={t("pushDevices")}
+        description={t("pushDevicesDescription")}
       >
         {devices.isLoading && (
           <div className="p-4">
-            <SettingsLoading label="Loading devices..." />
+            <SettingsLoading label={t("loadingDevices")} />
           </div>
         )}
         {devices.data?.length === 0 && (
-          <p className="p-4 text-sm text-muted-foreground">No devices. Turn on notifications on a device to add it.</p>
+          <p className="p-4 text-sm text-muted-foreground">{t("noDevices")}</p>
         )}
         {devices.data?.map((d) => (
           <div key={d.id} className="flex items-center gap-3 p-4" data-testid="push-device-row">
@@ -135,16 +138,16 @@ export function SessionsSettings() {
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-medium">{describePushService(d.service)}</span>
-                {d.current && <StatusBadge tone="ok">This device</StatusBadge>}
+                {d.current && <StatusBadge tone="ok">{t("thisDevice")}</StatusBadge>}
               </div>
-              <p className="mt-0.5 text-xs text-muted-foreground">Added {formatDateTime(d.created_at)}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">{t("added", { time: formatDateTime(d.created_at) })}</p>
             </div>
             <button
               type="button"
               onClick={() => remove(d)}
               className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-destructive"
-              aria-label={`Remove ${describePushService(d.service)}`}
-              title="Remove"
+              aria-label={t("removeDevice", { device: describePushService(d.service) })}
+              title={tc("remove")}
             >
               <Trash2 className="size-4" />
             </button>

@@ -7,6 +7,7 @@ import { useChangePassword } from "@/hooks/usePassword";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useTranslations } from "@/lib/i18n";
 
 interface ChangePasswordCardProps {
   /** Enrolled passkeys; they are removed by a password change. */
@@ -17,6 +18,8 @@ interface ChangePasswordCardProps {
 
 export function ChangePasswordCard({ passkeyCount, passkeyOnly }: ChangePasswordCardProps) {
   const change = useChangePassword();
+  const t = useTranslations("settings.password");
+  const tc = useTranslations("common");
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -41,19 +44,15 @@ export function ChangePasswordCard({ passkeyCount, passkeyOnly }: ChangePassword
     try {
       const result = await change.mutateAsync({ current_password: current, new_password: next });
       reset();
-      toast.success("Password changed");
+      toast.success(t("changed"));
       if (!result.verified) {
-        toast.warning("The mail server does not accept the new password yet. If signing in fails, try again in a few minutes.");
+        toast.warning(t("notVerified"));
       }
       if (result.passkeysRemoved > 0) {
-        toast.info(
-          result.passkeysRemoved === 1
-            ? "Your passkey was removed. Add it again to keep signing in with it."
-            : `Your ${result.passkeysRemoved} passkeys were removed. Add them again to keep signing in with them.`,
-        );
+        toast.info(t("passkeysRemoved", { count: result.passkeysRemoved }));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "The password could not be changed.");
+      setError(err instanceof Error ? err.message : t("failed"));
     }
   }
 
@@ -64,27 +63,27 @@ export function ChangePasswordCard({ passkeyCount, passkeyOnly }: ChangePassword
           <KeyRound className="size-4" />
         </div>
         <div className="flex-1 min-w-0">
-          <div className="text-sm font-medium">Password</div>
+          <div className="text-sm font-medium">{t("title")}</div>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Change the password of your mailbox. It is also used by your other mail apps.
+            {t("description")}
           </p>
         </div>
       </div>
 
       {passkeyOnly ? (
         <p className="mt-4 text-xs text-muted-foreground">
-          Turn off passkey-only sign-in below before changing your password.
+          {t("passkeyOnly")}
         </p>
       ) : !open ? (
         <div className="mt-4">
           <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-            Change password
+            {t("change")}
           </Button>
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="mt-4 space-y-3 max-w-sm">
           <div className="space-y-1.5">
-            <Label htmlFor="current-password">Current password</Label>
+            <Label htmlFor="current-password">{t("current")}</Label>
             <Input
               id="current-password"
               type="password"
@@ -96,7 +95,7 @@ export function ChangePasswordCard({ passkeyCount, passkeyOnly }: ChangePassword
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="new-password">New password</Label>
+            <Label htmlFor="new-password">{t("new")}</Label>
             <Input
               id="new-password"
               type="password"
@@ -107,7 +106,7 @@ export function ChangePasswordCard({ passkeyCount, passkeyOnly }: ChangePassword
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="confirm-new-password">Confirm new password</Label>
+            <Label htmlFor="confirm-new-password">{t("confirm")}</Label>
             <Input
               id="confirm-new-password"
               type="password"
@@ -117,18 +116,16 @@ export function ChangePasswordCard({ passkeyCount, passkeyOnly }: ChangePassword
               disabled={change.isPending}
               aria-invalid={mismatch}
             />
-            {mismatch && <p className="text-xs text-destructive">The passwords do not match.</p>}
+            {mismatch && <p className="text-xs text-destructive">{t("mismatch")}</p>}
           </div>
 
           {passkeyCount > 0 && (
             <p className="text-xs text-muted-foreground">
-              {passkeyCount === 1
-                ? "Your passkey is tied to your current password and will be removed. You can add it again afterwards."
-                : `Your ${passkeyCount} passkeys are tied to your current password and will be removed. You can add them again afterwards.`}
+              {t("passkeysWillBeRemoved", { count: passkeyCount })}
             </p>
           )}
           <p className="text-xs text-muted-foreground">
-            Other browsers signed in to this mailbox will be signed out.
+            {t("othersSignedOut")}
           </p>
 
           {error && (
@@ -140,10 +137,10 @@ export function ChangePasswordCard({ passkeyCount, passkeyOnly }: ChangePassword
           <div className="flex gap-2">
             <Button type="submit" size="sm" disabled={!canSubmit}>
               {change.isPending && <Loader2 className="size-3.5 animate-spin" />}
-              Change password
+              {t("change")}
             </Button>
             <Button type="button" variant="ghost" size="sm" onClick={reset} disabled={change.isPending}>
-              Cancel
+              {tc("cancel")}
             </Button>
           </div>
         </form>

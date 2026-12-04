@@ -15,6 +15,7 @@ import {
 import type { Identity } from "@/types/identity";
 import { cn } from "@/lib/utils";
 import { sanitizeHtml } from "@/lib/sanitize";
+import { useTranslations } from "@/lib/i18n";
 
 const RichTextEditor = dynamic(
   () => import("@/components/mail/RichTextEditor").then((mod) => mod.RichTextEditor),
@@ -56,13 +57,15 @@ function IdentityForm({
   saving: boolean;
 }) {
   const [form, setForm] = useState<IdentityFormData>(initial);
+  const t = useTranslations("settings.identities");
+  const tc = useTranslations("common");
 
   return (
     <div className="space-y-4 rounded-lg border border-border bg-accent/30 p-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label htmlFor="identity-email" className={fieldLabelClass}>
-            Email address
+            {t("email")}
           </label>
           <input
             id="identity-email"
@@ -70,12 +73,12 @@ function IdentityForm({
             value={form.email}
             onChange={(e) => setForm({ ...form, email: e.target.value })}
             className={inputClass}
-            placeholder="you@example.com"
+            placeholder={t("emailPlaceholder")}
           />
         </div>
         <div>
           <label htmlFor="identity-name" className={fieldLabelClass}>
-            Display name
+            {t("displayName")}
           </label>
           <input
             id="identity-name"
@@ -83,27 +86,27 @@ function IdentityForm({
             value={form.display_name}
             onChange={(e) => setForm({ ...form, display_name: e.target.value })}
             className={inputClass}
-            placeholder="Your Name"
+            placeholder={t("displayNamePlaceholder")}
           />
         </div>
       </div>
       <div>
         <label className={fieldLabelClass}>
-          Signature
+          {t("signature")}
         </label>
         <div className="rounded-md border border-border bg-background">
           <RichTextEditor
             content={form.signature_html}
             onChange={(html) => setForm({ ...form, signature_html: html })}
             onImageUpload={handleSignatureImageUpload}
-            placeholder="Best regards, Your Name"
+            placeholder={t("signaturePlaceholder")}
             compact
           />
         </div>
         {form.signature_html && (
           <div className="mt-2">
             <label className={fieldLabelClass}>
-              Preview
+              {t("preview")}
             </label>
             <div
               className="rounded-md border border-border bg-background px-3 py-2 prose prose-sm dark:prose-invert max-w-none text-xs"
@@ -121,7 +124,7 @@ function IdentityForm({
           className="size-4 rounded border-border"
         />
         <label htmlFor="is-default" className="text-sm text-muted-foreground">
-          Set as default identity
+          {t("setDefault")}
         </label>
       </div>
       <div className="flex items-center gap-2">
@@ -139,13 +142,13 @@ function IdentityForm({
           ) : (
             <Check className="size-4" />
           )}
-          Save
+          {tc("save")}
         </button>
         <button
           onClick={onCancel}
           className="rounded-lg px-4 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
         >
-          Cancel
+          {tc("cancel")}
         </button>
       </div>
     </div>
@@ -160,6 +163,8 @@ export function IdentitySettings() {
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const t = useTranslations("settings.identities");
+  const tc = useTranslations("common");
 
   const handleCreate = useCallback(
     (data: IdentityFormData) => {
@@ -172,14 +177,14 @@ export function IdentitySettings() {
         },
         {
           onSuccess: () => {
-            toast.success("Identity created");
+            toast.success(t("created"));
             setShowAddForm(false);
           },
-          onError: (e) => toast.error(`Failed to create: ${e.message}`),
+          onError: (e) => toast.error(t("createFailed", { error: e.message })),
         },
       );
     },
-    [createIdentity],
+    [createIdentity, t],
   );
 
   const handleUpdate = useCallback(
@@ -196,41 +201,41 @@ export function IdentitySettings() {
         },
         {
           onSuccess: () => {
-            toast.success("Identity updated");
+            toast.success(t("updated"));
             setEditingId(null);
           },
-          onError: (e) => toast.error(`Failed to update: ${e.message}`),
+          onError: (e) => toast.error(t("updateFailed", { error: e.message })),
         },
       );
     },
-    [updateIdentity],
+    [updateIdentity, t],
   );
 
   const handleDelete = useCallback(
     (identity: Identity) => {
       if (identity.is_default) {
-        toast.error("Cannot delete the default identity");
+        toast.error(t("cannotDeleteDefault"));
         return;
       }
       deleteIdentity.mutate(identity.id, {
-        onSuccess: () => toast.success("Identity deleted"),
-        onError: (e) => toast.error(`Failed to delete: ${e.message}`),
+        onSuccess: () => toast.success(t("deleted")),
+        onError: (e) => toast.error(t("deleteFailed", { error: e.message })),
       });
     },
-    [deleteIdentity],
+    [deleteIdentity, t],
   );
 
-  if (isLoading) return <SettingsLoading label="Loading identities..." />;
+  if (isLoading) return <SettingsLoading label={t("loading")} />;
 
   return (
     <SettingsPage
-      title="Identities"
-      description="The addresses and names you send from, each with its own signature."
+      title={t("title")}
+      description={t("description")}
       actions={
         !showAddForm && (
           <Button variant="outline" size="sm" onClick={() => setShowAddForm(true)}>
             <Plus className="size-4" />
-            Add identity
+            {t("add")}
           </Button>
         )
       }
@@ -244,7 +249,7 @@ export function IdentitySettings() {
         />
       )}
 
-      <SettingsSection id="setting-identities" title="Sender identities">
+      <SettingsSection id="setting-identities" title={t("section")}>
         {identities?.map((identity) =>
           editingId === identity.id ? (
             <div key={identity.id} className="p-4">
@@ -263,13 +268,13 @@ export function IdentitySettings() {
           ) : (
             <div key={identity.id} className="flex items-center justify-between gap-3 p-4">
               <div className="flex min-w-0 items-center gap-3">
-                {identity.is_default && <Star className="size-4 shrink-0 fill-primary text-primary" aria-label="Default" />}
+                {identity.is_default && <Star className="size-4 shrink-0 fill-primary text-primary" aria-label={t("default")} />}
                 <div className="min-w-0">
                   <div className="truncate text-sm font-medium">
                     {identity.display_name ? `${identity.display_name} <${identity.email}>` : identity.email}
                   </div>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {[identity.is_default ? "Default" : null, identity.signature_html ? "Has signature" : "No signature"]
+                    {[identity.is_default ? t("default") : null, identity.signature_html ? t("hasSignature") : t("noSignature")]
                       .filter(Boolean)
                       .join(" · ")}
                   </p>
@@ -280,8 +285,8 @@ export function IdentitySettings() {
                   type="button"
                   onClick={() => setEditingId(identity.id)}
                   className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                  title="Edit"
-                  aria-label={`Edit ${identity.email}`}
+                  title={tc("edit")}
+                  aria-label={t("editItem", { name: identity.email })}
                 >
                   <Pencil className="size-4" />
                 </button>
@@ -290,8 +295,8 @@ export function IdentitySettings() {
                   onClick={() => handleDelete(identity)}
                   disabled={identity.is_default}
                   className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-destructive disabled:cursor-not-allowed disabled:opacity-30"
-                  title={identity.is_default ? "Cannot delete default identity" : "Delete"}
-                  aria-label={`Delete ${identity.email}`}
+                  title={identity.is_default ? t("cannotDeleteDefaultTitle") : tc("delete")}
+                  aria-label={t("deleteItem", { name: identity.email })}
                 >
                   <Trash2 className="size-4" />
                 </button>

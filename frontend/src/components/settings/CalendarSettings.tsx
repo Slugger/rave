@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { getEventColorClasses } from "@/components/calendar/calendarUtils";
 import { cn } from "@/lib/utils";
 import { useCalendarSettings, useUpdateCalendarSettings } from "@/hooks/useCalendar";
+import { translate, useTranslations } from "@/lib/i18n";
 import { SegmentedControl, SettingsCard, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
 
 interface GoogleCalendarItem {
@@ -31,17 +32,19 @@ interface GoogleResponse {
   accounts: GoogleAccount[];
 }
 
-const OUTCOMES: Record<string, [string, "success" | "error"]> = {
-  connected: ["Google account connected; its calendars are being fetched", "success"],
-  cancelled: ["Connecting was cancelled", "error"],
-  expired: ["The login took too long; try again", "error"],
-  failed: ["Google did not accept the login; try again", "error"],
-  unavailable: ["Google calendars are not set up on this server", "error"],
-};
+const OUTCOMES = {
+  connected: ["outcomeConnected", "success"],
+  cancelled: ["outcomeCancelled", "error"],
+  expired: ["outcomeExpired", "error"],
+  failed: ["outcomeFailed", "error"],
+  unavailable: ["outcomeUnavailable", "error"],
+} as const;
 
 /** Google accounts connected for calendars, and which of their calendars Rav shows. */
 export function CalendarSettings() {
   const queryClient = useQueryClient();
+  const t = useTranslations("settings.calendars");
+  const tc = useTranslations("common");
   const { data, isLoading, refetch } = useQuery({
     queryKey: ["google-calendars"],
     queryFn: () => apiGet<GoogleResponse>("/calendar/google"),
@@ -51,7 +54,8 @@ export function CalendarSettings() {
   useEffect(() => {
     const m = window.location.search.match(/[?&]google=(\w+)/);
     if (!m) return;
-    const [text, kind] = OUTCOMES[m[1]] ?? OUTCOMES.failed;
+    const [key, kind] = OUTCOMES[m[1] as keyof typeof OUTCOMES] ?? OUTCOMES.failed;
+    const text = translate("settings.calendars")(key);
     if (kind === "success") toast.success(text);
     else toast.error(text);
     history.replaceState(null, "", window.location.pathname + window.location.hash);
@@ -89,7 +93,7 @@ export function CalendarSettings() {
     mutationFn: () => apiPost("/calendar/google/sync", {}),
     onSuccess: () => {
       refreshAll();
-      toast.success("Calendars updated");
+      toast.success(t("updated"));
     },
     onError: (e) => toast.error(e.message),
   });
@@ -100,26 +104,26 @@ export function CalendarSettings() {
   });
 
   return (
-    <SettingsPage title="Calendars" description="How the calendar is shown, and the Google calendars it shows.">
-      <SettingsSection title="Calendar view">
-        <SettingsRow id="setting-week-start" label="Week starts on">
+    <SettingsPage title={t("title")} description={t("description")}>
+      <SettingsSection title={t("view")}>
+        <SettingsRow id="setting-week-start" label={t("weekStart")}>
           <SegmentedControl
-            ariaLabel="Week starts on"
+            ariaLabel={t("weekStart")}
             value={String(calSettings?.week_starts_on ?? 1)}
             options={[
-              { value: "1", label: "Monday" },
-              { value: "0", label: "Sunday" },
+              { value: "1", label: t("monday") },
+              { value: "0", label: t("sunday") },
             ]}
             onChange={(v) => updateCalSettings.mutate({ week_starts_on: Number(v) })}
           />
         </SettingsRow>
-        <SettingsRow id="setting-week-numbers" label="Week numbers">
+        <SettingsRow id="setting-week-numbers" label={t("weekNumbers")}>
           <SegmentedControl
-            ariaLabel="Week numbers"
+            ariaLabel={t("weekNumbers")}
             value={(calSettings?.show_week_numbers ?? true) ? "show" : "hide"}
             options={[
-              { value: "show", label: "Show" },
-              { value: "hide", label: "Hide" },
+              { value: "show", label: tc("show") },
+              { value: "hide", label: tc("hide") },
             ]}
             onChange={(v) => updateCalSettings.mutate({ show_week_numbers: v === "show" })}
           />
@@ -128,15 +132,13 @@ export function CalendarSettings() {
 
       <SettingsSection
         id="setting-google-calendars"
-        title="Google accounts"
-        description="Connect each account separately, e.g. a private and a work account; a meeting seen through both is shown once."
+        title={t("google")}
+        description={t("googleDescription")}
         card={false}
       >
         {!isLoading && data && !data.configured && (
           <div className="rounded-lg border border-border p-4 text-sm text-muted-foreground">
-            Google calendars are not set up on this server. An administrator needs to create an OAuth client in
-            Google Cloud and set <code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code> and{" "}
-            <code>GOOGLE_REDIRECT_URI</code> (see the README).
+            {t.rich("notConfigured", { code: (chunks) => <code>{chunks}</code> })}
           </div>
         )}
 
@@ -148,14 +150,14 @@ export function CalendarSettings() {
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  if (confirm(`Disconnect ${account.email}? Its calendars disappear from Rave.`)) disconnect.mutate(account.id);
+                  if (confirm(t("confirmDisconnect", { email: account.email }))) disconnect.mutate(account.id);
                 }}
               >
-                <Trash2 className="size-3.5" /> Disconnect
+                <Trash2 className="size-3.5" /> {t("disconnect")}
               </Button>
             </div>
             {account.calendars.length === 0 ? (
-              <p className="px-4 py-3 text-xs text-muted-foreground">Fetching calendars…</p>
+              <p className="px-4 py-3 text-xs text-muted-foreground">{t("fetching")}</p>
             ) : (
               <ul className="divide-y divide-border">
                 {account.calendars.map((c) => (
@@ -171,9 +173,9 @@ export function CalendarSettings() {
                       />
                       <span className={cn("size-3 shrink-0 rounded-full", getEventColorClasses(null).bg)} style={c.color ? { backgroundColor: c.color } : undefined} />
                       <span className="min-w-0 flex-1 truncate">{c.summary}</span>
-                      {c.primary && <span className="text-[11px] text-muted-foreground">primary</span>}
+                      {c.primary && <span className="text-[11px] text-muted-foreground">{t("primary")}</span>}
                       {c.access_role === "reader" || c.access_role === "freeBusyReader" ? (
-                        <span className="text-[11px] text-muted-foreground">read only</span>
+                        <span className="text-[11px] text-muted-foreground">{t("readOnly")}</span>
                       ) : null}
                     </label>
                   </li>
@@ -186,11 +188,11 @@ export function CalendarSettings() {
         {data?.configured && (
           <div className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => connect.mutate()} disabled={connect.isPending}>
-              <CalendarPlus className="size-4" /> Connect Google account
+              <CalendarPlus className="size-4" /> {t("connect")}
             </Button>
             {data.accounts.length > 0 && (
               <Button variant="outline" size="sm" onClick={() => sync.mutate()} disabled={sync.isPending}>
-                <RefreshCw className={cn("size-4", sync.isPending && "animate-spin")} /> Update now
+                <RefreshCw className={cn("size-4", sync.isPending && "animate-spin")} /> {t("updateNow")}
               </Button>
             )}
           </div>

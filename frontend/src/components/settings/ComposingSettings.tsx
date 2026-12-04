@@ -5,6 +5,7 @@ import { Code2, FileText } from "lucide-react";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { getImageSizePref, setImageSizePref, type ImageSize } from "@/lib/imageResize";
 import { useUiStore } from "@/stores/useUiStore";
+import { useTranslations } from "@/lib/i18n";
 import { ResetButton, SegmentedControl, SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
 import { useSavePrefs } from "./useSavePrefs";
 
@@ -12,6 +13,8 @@ import { useSavePrefs } from "./useSavePrefs";
 export function ComposingSettings() {
   const { data: prefs, isLoading } = useDisplayPreferences();
   const save = useSavePrefs();
+  const t = useTranslations("settings.composing");
+  const tc = useTranslations("common");
   const setComposeFormat = useUiStore((s) => s.setComposeFormat);
   const [imageSize, setImageSize] = useState<ImageSize | "ask">(() => getImageSizePref());
 
@@ -31,49 +34,47 @@ export function ComposingSettings() {
     save({ compose_format: "html", undo_send_delay: 5 });
   };
 
-  if (isLoading) return <SettingsLoading label="Loading settings..." />;
+  if (isLoading) return <SettingsLoading label={t("loading")} />;
   if (!prefs) return null;
 
   return (
-    <SettingsPage title="Composing" description="Writing and sending messages. Signatures are set per sender identity (Mail › Identities).">
-      <SettingsSection title="Writing">
-        <SettingsRow id="setting-compose-format" label="Compose format" description="Default format for new messages">
+    <SettingsPage title={t("title")} description={t("description")}>
+      <SettingsSection title={t("writing")}>
+        <SettingsRow id="setting-compose-format" label={t("composeFormat")} description={t("composeFormatDescription")}>
           <SegmentedControl
-            ariaLabel="Compose format"
+            ariaLabel={t("composeFormat")}
             value={prefs.compose_format}
             options={[
-              { value: "html", label: "HTML", icon: <Code2 className="size-3.5" /> },
-              { value: "text", label: "Plain text", icon: <FileText className="size-3.5" /> },
+              { value: "html", label: t("html"), icon: <Code2 className="size-3.5" /> },
+              { value: "text", label: t("plainText"), icon: <FileText className="size-3.5" /> },
             ]}
             onChange={changeFormat}
           />
         </SettingsRow>
-        <SettingsRow id="setting-inserted-images" label="Inserted images" description="Size of large images put in a message (this device)">
+        <SettingsRow id="setting-inserted-images" label={t("insertedImages")} description={t("insertedImagesDescription")}>
           <SegmentedControl<ImageSize | "ask">
-            ariaLabel="Inserted images"
+            ariaLabel={t("insertedImages")}
             value={imageSize}
             options={[
-              { value: "ask", label: "Ask" },
-              { value: "small", label: "S" },
-              { value: "medium", label: "M" },
-              { value: "large", label: "L" },
-              { value: "original", label: "Original" },
+              { value: "ask", label: t("imageAsk") },
+              { value: "small", label: t("imageSmall") },
+              { value: "medium", label: t("imageMedium") },
+              { value: "large", label: t("imageLarge") },
+              { value: "original", label: t("imageOriginal") },
             ]}
             onChange={changeImageSize}
           />
         </SettingsRow>
       </SettingsSection>
 
-      <SettingsSection title="Sending">
-        <SettingsRow id="setting-undo-send" label="Undo send" description="Time to cancel a message after clicking Send">
+      <SettingsSection title={t("sending")}>
+        <SettingsRow id="setting-undo-send" label={t("undoSend")} description={t("undoSendDescription")}>
           <SegmentedControl
-            ariaLabel="Undo send"
+            ariaLabel={t("undoSend")}
             value={String(prefs.undo_send_delay ?? 5)}
             options={[
-              { value: "0", label: "None" },
-              { value: "5", label: "5s" },
-              { value: "10", label: "10s" },
-              { value: "30", label: "30s" },
+              { value: "0", label: tc("none") },
+              ...[5, 10, 30].map((s) => ({ value: String(s), label: t("seconds", { count: s }) })),
             ]}
             onChange={(v) => save({ undo_send_delay: Number(v) })}
           />
