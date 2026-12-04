@@ -30,6 +30,10 @@ version may change configuration or behaviour. Details of each change are in
   1 KB of JSON instead of 1.3 MB, and the image loads from `/api/inline/…` with its
   own filename. Replies and forwards send quoted images as real inline parts.
   Messages cached before are converted the first time they are opened.
+- The app's pages carry a **Content-Security-Policy**: scripts only from Rave
+  itself and the inline bootstrap scripts the build hashes (`csp-hashes.json`),
+  no plugins, no framing, forms and `<base>` limited to Rave. `CSP_ENABLED=false`
+  turns it off.
 
 ### Fixed
 - Negated search operators (`-from:`, `-to:`, `-subject:`, `-in:`, `-has:attachment`,

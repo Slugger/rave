@@ -38,4 +38,3 @@ votes are welcome in the issues.
 - Push subscriptions and the background login in the per-user database instead of loose files;
   fewer process-wide globals.
 - Use the server's `COPYUID` after a move instead of searching for the new UID.
-- A Content-Security-Policy for the app itself.

@@ -39,6 +39,7 @@
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
+            csp_enabled: true,
             session_persist: false,
             background_watch: true,
             image_prefetch_days: 14,
@@ -84,6 +85,7 @@
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
+            csp_enabled: true,
             session_persist: false,
             background_watch: true,
             image_prefetch_days: 14,
@@ -129,6 +131,7 @@
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
+            csp_enabled: true,
             session_persist: false,
             background_watch: true,
             image_prefetch_days: 14,
@@ -287,6 +290,7 @@
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
+            csp_enabled: true,
             session_persist: false,
             background_watch: true,
             image_prefetch_days: 14,
@@ -332,6 +336,7 @@
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
+            csp_enabled: true,
             session_persist: false,
             background_watch: true,
             image_prefetch_days: 14,
@@ -4374,4 +4379,37 @@
         assert_eq!(att.data, image);
         assert_eq!(att.filename, "skärmbild.png");
         assert!(sent_html.contains(&format!("cid:{}", att.content_id.as_deref().unwrap())));
+    }
+
+    /// The pages carry the Content-Security-Policy with the build's script
+    /// hashes; the API does not; without the hash file or with CSP_ENABLED=false
+    /// there is none.
+    #[tokio::test]
+    async fn pages_carry_the_content_security_policy() {
+        let hash = "'sha256-2H6XR+xYS1CsAMWj+sn23bMF8lbAlvyIvu21PCncwqY='";
+        let get = |app: Router, uri: &'static str| async move {
+            let res = app.oneshot(Request::builder().uri(uri).header("host", "mail.example.com").body(Body::empty()).unwrap()).await.unwrap();
+            res.headers().get("content-security-policy").map(|v| v.to_str().unwrap().to_string())
+        };
+
+        let dir = setup_static_dir();
+        fs::write(dir.path().join("csp-hashes.json"), format!(r#"{{"script-src": ["{hash}"]}}"#)).unwrap();
+        let app = create_router(AppServices { config: test_config(dir.path().to_str().unwrap()), store: test_store(), ..test_services("/tmp") });
+        let csp = get(app.clone(), "/").await.expect("CSP on the start page");
+        assert!(csp.contains(&format!("script-src 'self' 'wasm-unsafe-eval' {hash};")), "{csp}");
+        assert!(csp.contains("connect-src 'self' ws://mail.example.com wss://mail.example.com;"), "{csp}");
+        assert!(csp.contains("frame-ancestors 'none'"));
+        assert!(get(app.clone(), "/mail").await.is_some(), "and on the app page");
+        assert!(get(app, "/api/health").await.is_none(), "not on the API");
+
+        // No hash file: no policy (the inline scripts could not run).
+        let bare = setup_static_dir();
+        let app = create_router(AppServices { config: test_config(bare.path().to_str().unwrap()), store: test_store(), ..test_services("/tmp") });
+        assert!(get(app, "/").await.is_none());
+
+        // Switched off.
+        let mut config = (*test_config(dir.path().to_str().unwrap())).clone();
+        config.csp_enabled = false;
+        let app = create_router(AppServices { config: Arc::new(config), store: test_store(), ..test_services("/tmp") });
+        assert!(get(app, "/").await.is_none());
     }

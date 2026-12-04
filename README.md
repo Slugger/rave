@@ -162,6 +162,7 @@ All configuration is via environment variables. The essentials:
 
 | `SIEVE_SCRIPT` | none | Edit this server-side script as the filter rules (a name, or `active`). Needs `SIEVE_HOST`. Without it, rules stay in SQLite as upstream. |
 | `IMAGE_PROXY_ENABLED` | `false` | Load remote images through the privacy proxy and drop tracking pixels. |
+| `CSP_ENABLED` | `true` | Send a Content-Security-Policy with the app's pages: scripts only from this server plus the inline scripts hashed into `csp-hashes.json` by the frontend build (`bun run build`); without that file no policy is sent. `false` turns it off. |
 | `IMAGE_PREFETCH_DAYS` | `14` | Prefetch images of messages newer than this when they are synced. |
 | `SESSION_PERSIST` | `false` | Keep sessions across restarts (encrypted under `DATA_DIR/sessions`). |
 | `BACKGROUND_WATCH` | `true` | Watch mail for push and the vacation responder while no Rave window is open. Keeps the IMAP login encrypted under `DATA_DIR`; `false` never stores it. |

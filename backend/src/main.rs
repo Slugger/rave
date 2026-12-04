@@ -2,6 +2,7 @@
 
 mod calendar;
 mod config;
+mod csp;
 mod error;
 mod db;
 mod email_theme;
