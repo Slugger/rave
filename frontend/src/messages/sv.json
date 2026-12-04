@@ -1391,7 +1391,7 @@
       "filesAttached": "{count, plural, one {# fil bifogad} other {# filer bifogade}}"
     },
     "discard": {
-      "title": "Är du säker?",
+      "title": "Släng ändringarna?",
       "description": "Meddelandet har inte skickats och har osparade ändringar. Vill du slänga ändringarna?"
     },
     "attachmentReminder": {

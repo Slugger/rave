@@ -102,7 +102,7 @@ describe("compose in Swedish", () => {
       </>,
       { locale: "sv" },
     );
-    expect(screen.getByText("Är du säker?")).toBeTruthy();
+    expect(screen.getByText("Släng ändringarna?")).toBeTruthy();
     expect(screen.getByText("Ingen bilaga")).toBeTruthy();
     expect(screen.getByText("Skicka ändå")).toBeTruthy();
     expect(screen.getByText("Gå tillbaka")).toBeTruthy();

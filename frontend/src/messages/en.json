@@ -1391,7 +1391,7 @@
       "filesAttached": "{count, plural, one {# file attached} other {# files attached}}"
     },
     "discard": {
-      "title": "Are you sure?",
+      "title": "Discard changes?",
       "description": "The message has not been sent and has unsaved changes. Do you want to discard your changes?"
     },
     "attachmentReminder": {
