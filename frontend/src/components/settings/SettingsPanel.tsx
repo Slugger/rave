@@ -9,6 +9,7 @@ import { createFadeSlideVariants } from "@/lib/motion/variants";
 import { getMotionTokens } from "@/lib/motion/config";
 import { DisplaySettings } from "./DisplaySettings";
 import { IdentitySettings } from "./IdentitySettings";
+import { TemplateSettings } from "./TemplateSettings";
 import { NotificationSettings } from "./NotificationSettings";
 import { VacationSettings } from "./VacationSettings";
 import { FiltersSettings } from "./FiltersSettings";
@@ -18,12 +19,13 @@ import { AccountSettings } from "./AccountSettings";
 import { CalendarSettings } from "./CalendarSettings";
 import { useServerCapability } from "@/hooks/usePgp";
 
-type Tab = "display" | "notifications" | "identities" | "vacation" | "filters" | "calendars" | "security" | "account" | "pgp";
+type Tab = "display" | "notifications" | "identities" | "templates" | "vacation" | "filters" | "calendars" | "security" | "account" | "pgp";
 
 const BASE_TABS: { id: Tab; label: string }[] = [
   { id: "display", label: "Display" },
   { id: "notifications", label: "Notifications" },
   { id: "identities", label: "Identities" },
+  { id: "templates", label: "Templates" },
   { id: "vacation", label: "Vacation" },
   { id: "filters", label: "Filters" },
   { id: "calendars", label: "Calendars" },
@@ -102,6 +104,7 @@ export function SettingsPanel() {
             {activeTab === "display" && <DisplaySettings />}
             {activeTab === "notifications" && <NotificationSettings />}
             {activeTab === "identities" && <IdentitySettings />}
+            {activeTab === "templates" && <TemplateSettings />}
             {activeTab === "account" && <AccountSettings />}
             {activeTab === "calendars" && <CalendarSettings />}
             {activeTab === "vacation" && <VacationSettings />}

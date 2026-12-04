@@ -19,10 +19,15 @@ import {
   Undo,
   Redo,
   Smile,
+  FileText,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { cn } from "@/lib/utils";
 import { ImageSizeDialog } from "./ImageSizeDialog";
+import { TemplateMenu } from "./TemplateMenu";
+import type { Template } from "@/hooks/useTemplates";
+import { fillPlaceholders, templateBodyFromCompose } from "@/lib/templates";
+import { removeSignatureFromBody } from "@/stores/useComposeStore";
 
 const EmojiPicker = dynamic(() => import("./EmojiPicker").then((m) => m.EmojiPicker), { ssr: false });
 import {
@@ -64,6 +69,12 @@ interface RichTextEditorProps {
   placeholder?: string;
   className?: string;
   compact?: boolean;
+  /**
+   * Compose only: shows the Templates menu (insert a canned reply at the
+   * cursor, or save the body as one). `to` fills `{name}`/`{first_name}`; a
+   * template's subject goes to `onSubject` when `subject` is empty.
+   */
+  templates?: { to: string; subject: string; onSubject: (subject: string) => void };
 }
 
 function ToolbarButton({
@@ -105,10 +116,13 @@ export function RichTextEditor({
   placeholder = "Write your message...",
   className,
   compact = false,
+  templates,
 }: RichTextEditorProps) {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const emojiAnchorRef = useRef<HTMLSpanElement>(null);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const templatesAnchorRef = useRef<HTMLSpanElement>(null);
   const [isReady, setIsReady] = useState(false);
   const [sizePrompt, setSizePrompt] = useState<{
     file: File;
@@ -278,6 +292,27 @@ export function RichTextEditor({
     [insertImageFile],
   );
 
+  const closeTemplates = useCallback(() => setTemplatesOpen(false), []);
+
+  const insertTemplate = useCallback(
+    (t: Template) => {
+      setTemplatesOpen(false);
+      if (!editor || editor.isDestroyed || !templates) return;
+      editor.chain().focus().insertContent(fillPlaceholders(t.body_html, templates.to)).run();
+      if (t.subject && !templates.subject.trim()) templates.onSubject(t.subject);
+    },
+    [editor, templates],
+  );
+
+  /** The body without the signature (and draft-only images), or null when empty. */
+  const currentTemplateBody = useCallback(() => {
+    if (!editor || !templates) return null;
+    const { html, droppedImages } = templateBodyFromCompose(removeSignatureFromBody(editor.getHTML()));
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    if (!doc.body.textContent?.trim() && !doc.body.querySelector("img")) return null;
+    return { body_html: html, subject: templates.subject.trim(), droppedImages };
+  }, [editor, templates]);
+
   if (!editor) return null;
 
   return (
@@ -336,6 +371,24 @@ export function RichTextEditor({
             onPick={(emoji) => editor.chain().focus().insertContent(emoji).run()}
             onClose={() => setEmojiOpen(false)}
           />
+        )}
+
+        {templates && (
+          <>
+            <span ref={templatesAnchorRef} className="inline-flex">
+              <ToolbarButton onClick={() => setTemplatesOpen((o) => !o)} active={templatesOpen} title="Templates">
+                <FileText className="size-4" />
+              </ToolbarButton>
+            </span>
+            {templatesOpen && (
+              <TemplateMenu
+                anchor={templatesAnchorRef}
+                onPick={insertTemplate}
+                getCurrent={currentTemplateBody}
+                onClose={closeTemplates}
+              />
+            )}
+          </>
         )}
 
         <div className="mx-1 h-4 w-px bg-border" />

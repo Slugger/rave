@@ -1208,6 +1208,7 @@ export function ComposeDialog() {
                   onImageUpload={handleImageUpload}
                   placeholder="Write your message..."
                   className="flex-1 overflow-auto"
+                  templates={{ to, subject, onSubject: (s) => setField("subject", s) }}
                 />
               ) : (
                 <textarea
