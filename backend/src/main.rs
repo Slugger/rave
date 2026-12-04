@@ -5,6 +5,7 @@ mod config;
 mod csp;
 mod error;
 mod db;
+mod fetch;
 mod email_theme;
 mod folder_cipher;
 mod folder_kind;
@@ -172,6 +173,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!(error = %e, "Background mail watch disabled");
     }
 
+    // Sending through another server per identity: the key for custom SMTP passwords.
+    if config.identity_smtp_enabled
+        && let Err(e) = smtp::identity::init(&config.data_dir)
+    {
+        tracing::warn!(error = %e, "Identity SMTP passwords cannot be stored");
+    }
+
+    // Other accounts: fetch mail from the users' other IMAP accounts.
+    let fetch_service = match fetch::init(&config, Arc::clone(&db_pool_manager), imap_client.clone()).await {
+        Ok(svc) => svc,
+        Err(e) => {
+            tracing::warn!(error = %e, "Other accounts disabled");
+            None
+        }
+    };
+
     // Load or generate the MFA encryption key from the data directory.
     let mfa_crypto = Arc::new(MfaCrypto::from_data_dir(&config.data_dir)?);
 
@@ -231,6 +248,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         link_proxy_secret,
         draft_locks: Arc::new(routes::drafts::DraftLocks::new()),
         db_pool_manager,
+        fetch: fetch_service,
     });
 
     // Bind to the configured host and port.

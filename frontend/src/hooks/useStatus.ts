@@ -35,6 +35,17 @@ export interface ServerStatus {
     indexed: number;
     rebuild_progress: number | null;
   };
+  /** Other accounts mail is fetched from; null when the server has the feature off. */
+  other_accounts?: {
+    id: number;
+    name: string;
+    enabled: boolean;
+    last_ok_at: number | null;
+    last_error: string | null;
+    last_error_code: string | null;
+    last_error_at: number | null;
+    fetched_today: number;
+  }[] | null;
 }
 
 export function useServerStatus() {

@@ -253,6 +253,17 @@ pub trait ImapClient: Send + Sync {
         message_id: Option<&str>,
     ) -> Result<Option<u32>, ImapError>;
 
+    /// Append a message with an INTERNALDATE (`date`, a quoted IMAP date-time;
+    /// `None`: the server's now). Used for mail fetched from other accounts.
+    async fn append_dated(
+        &self,
+        creds: &ImapCredentials,
+        folder: &str,
+        message_bytes: &[u8],
+        flags: &[&str],
+        date: Option<&str>,
+    ) -> Result<(), ImapError>;
+
     /// Create a new folder (mailbox) and subscribe to it.
     async fn create_folder(
         &self,
@@ -1296,6 +1307,24 @@ impl ImapClient for RealImapClient {
 
         self.cache.release(creds, session);
         Ok(uid)
+    }
+
+    async fn append_dated(
+        &self,
+        creds: &ImapCredentials,
+        folder: &str,
+        message_bytes: &[u8],
+        flags: &[&str],
+        date: Option<&str>,
+    ) -> Result<(), ImapError> {
+        let mut session = self.cache.acquire(creds, &self.transport.imap_connect_host, &self.transport.imap_connector).await?;
+        let flags = (!flags.is_empty()).then(|| format!("({})", flags.join(" ")));
+        session
+            .append(folder, flags.as_deref(), date, message_bytes)
+            .await
+            .map_err(map_imap_error)?;
+        self.cache.release(creds, session);
+        Ok(())
     }
 
     async fn create_folder(

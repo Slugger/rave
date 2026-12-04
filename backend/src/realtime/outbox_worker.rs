@@ -317,3 +317,133 @@ async fn process_entry(entry: &OutboxEntry, creds: &SendCredentials, deps: &Outb
         }
     }
 }
+
+#[cfg(test)]
+mod identity_transport_tests {
+    use super::*;
+    use crate::db::outbox::NewOutboxEntry;
+    use crate::smtp::client::mock::MockSmtpClient;
+
+    const USER: &str = "cafe01";
+
+    struct Env {
+        _tmp: tempfile::TempDir,
+        deps: OutboxDeps,
+        smtp: Arc<MockSmtpClient>,
+    }
+
+    fn env() -> Env {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_str().unwrap().to_string();
+        crate::auth::user_data::provision_user_data(&dir, USER).unwrap();
+        let config: AppConfig = figment::Figment::new()
+            .merge(("smtp_host", "smtp.local"))
+            .merge(("data_dir", dir.clone()))
+            // No DNS in tests.
+            .merge(("fetch_allow_private_hosts", true))
+            .extract()
+            .unwrap();
+        let smtp = Arc::new(MockSmtpClient::new());
+        let deps = OutboxDeps {
+            config: Arc::new(config),
+            imap_client: Arc::new(crate::imap::client::mock::MockImapClient::new()),
+            smtp_client: smtp.clone(),
+            transport: Arc::new(MailTransport {
+                imap_connector: async_native_tls::TlsConnector::new(),
+                imap_connect_host: "127.0.0.1".into(),
+                smtp_connect_host: "127.0.0.1".into(),
+                smtp_tls_params: None,
+            }),
+            event_bus: Arc::new(EventBus::new()),
+            db_pool_manager: Arc::new(db::pool::DbPoolManager::new(dir, 2, std::time::Duration::from_secs(60), 10)),
+        };
+        Env { _tmp: tmp, deps, smtp }
+    }
+
+    /// An identity sending through a Mailgun-like relay.
+    async fn relayed_identity(e: &Env) -> i64 {
+        db::pool::with_user_db(&e.deps.db_pool_manager, USER, |c| {
+            c.execute("INSERT INTO identities (display_name, email) VALUES ('Henrik', 'anna@company.example')", []).unwrap();
+            let id = c.last_insert_rowid();
+            let input = crate::smtp::identity::Input {
+                mode: "custom".into(),
+                account_id: None,
+                host: "smtp.eu.mailgun.org".into(),
+                port: 587,
+                security: "starttls".into(),
+                username: "postmaster@company.example".into(),
+                password: Some("mg".into()),
+            };
+            let s = crate::smtp::identity::settings_from(&input, None).map_err(|e| e.to_string())?;
+            crate::smtp::identity::set(c, id, s.as_ref())?;
+            Ok(id)
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn scheduled(e: &Env, from_identity_id: Option<i64>) -> OutboxEntry {
+        db::pool::with_user_db(&e.deps.db_pool_manager, USER, move |c| {
+            let to = vec!["kund@example.com".to_string()];
+            db::outbox::enqueue(
+                c,
+                &NewOutboxEntry {
+                    id: &uuid::Uuid::new_v4().to_string(),
+                    draft_id: None,
+                    to_addrs: &to,
+                    cc_addrs: &[],
+                    bcc_addrs: &[],
+                    subject: "Offert",
+                    text_body: "Hej",
+                    html_body: None,
+                    in_reply_to: None,
+                    references_hdr: None,
+                    from_identity_id,
+                    pgp_json: None,
+                    send_after: "2026-01-01T00:00:00Z",
+                    scheduled: true,
+                },
+            )
+        })
+        .await
+        .unwrap()
+    }
+
+    fn creds() -> SendCredentials {
+        SendCredentials { user_hash: USER.into(), email: "hek@ekblad.example".into(), password: "own".into() }
+    }
+
+    #[tokio::test]
+    async fn scheduled_mail_goes_through_its_identity_server() {
+        let e = env();
+        let id = relayed_identity(&e).await;
+        let entry = scheduled(&e, Some(id)).await;
+        process_entry(&entry, &creds(), &e.deps).await;
+        let used = e.smtp.used.lock().unwrap().clone();
+        assert_eq!(used, vec![("smtp.eu.mailgun.org".to_string(), 587, "postmaster@company.example".to_string(), false)]);
+        assert!(e.smtp.last_sent().unwrap().from.contains("anna@company.example"));
+        let left = db::pool::with_user_db(&e.deps.db_pool_manager, USER, move |c| db::outbox::get(c, &entry.id)).await.unwrap();
+        assert!(left.is_none(), "sent and removed from the outbox");
+    }
+
+    #[tokio::test]
+    async fn other_mail_uses_the_default_server() {
+        let e = env();
+        relayed_identity(&e).await;
+        let entry = scheduled(&e, None).await;
+        process_entry(&entry, &creds(), &e.deps).await;
+        assert_eq!(e.smtp.used.lock().unwrap()[0], ("smtp.local".to_string(), 587, "hek@ekblad.example".to_string(), false));
+    }
+
+    #[tokio::test]
+    async fn a_rejected_login_fails_the_entry_with_the_auth_code() {
+        let mut e = env();
+        let smtp = Arc::new(MockSmtpClient::new().with_error(crate::smtp::error::SmtpError::AuthenticationFailed));
+        e.deps.smtp_client = smtp;
+        let id = relayed_identity(&e).await;
+        let entry = scheduled(&e, Some(id)).await;
+        process_entry(&entry, &creds(), &e.deps).await;
+        let left = db::pool::with_user_db(&e.deps.db_pool_manager, USER, move |c| db::outbox::get(c, &entry.id)).await.unwrap().unwrap();
+        assert_eq!(left.state, "failed");
+    }
+}

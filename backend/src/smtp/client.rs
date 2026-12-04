@@ -28,7 +28,91 @@ pub trait SmtpClient: Send + Sync {
         creds: &SmtpCredentials,
         message: &SendableMessage,
     ) -> Result<String, SmtpError>;
+
+    /// Connect and log in (SMTP AUTH) without sending anything.
+    async fn test_login(&self, creds: &SmtpCredentials) -> Result<(), SmtpError>;
 }
+
+/// The SMTP transport for these credentials. The configured server uses the
+/// pre-built TLS parameters (custom CA, connect address); other servers
+/// (identities sending through another account) use the system roots.
+fn build_transport(
+    creds: &SmtpCredentials,
+) -> Result<lettre::AsyncSmtpTransport<lettre::Tokio1Executor>, SmtpError> {
+    use lettre::transport::smtp::authentication::{Credentials, Mechanism};
+    use lettre::transport::smtp::client::Tls;
+    use lettre::{AsyncSmtpTransport, Tokio1Executor};
+
+    let smtp_creds = Credentials::new(creds.email.clone(), creds.password.clone());
+    let starttls = creds.starttls.unwrap_or(creds.port == 587);
+    let builder = if creds.tls {
+        // When custom TLS params are available (including any extra trusted cert),
+        // use builder_dangerous to connect to connect_host for TCP while the
+        // params carry the correct SNI hostname and cert trust settings.
+        // Without custom params, fall back to lettre's relay helpers which use
+        // the host for both TCP and SNI with system CA roots.
+        if let Some(params) = creds.tls_params.clone() {
+            let tls_mode = if starttls { Tls::Required(params) } else { Tls::Wrapper(params) };
+            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&creds.connect_host).tls(tls_mode)
+        } else if starttls {
+            AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&creds.host).map_err(|e| {
+                warn!(error = %e, host = creds.host, "SMTP STARTTLS relay setup failed");
+                SmtpError::ConnectionFailed(ConnectError::TlsHandshake)
+            })?
+        } else {
+            AsyncSmtpTransport::<Tokio1Executor>::relay(&creds.host).map_err(|e| {
+                warn!(error = %e, host = creds.host, "SMTP TLS relay setup failed");
+                SmtpError::ConnectionFailed(ConnectError::TlsHandshake)
+            })?
+        }
+    } else {
+        AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&creds.connect_host)
+    };
+    let mut builder = builder
+        .port(creds.port)
+        .credentials(smtp_creds)
+        .timeout(Some(std::time::Duration::from_secs(60)));
+    if creds.xoauth2 {
+        builder = builder.authentication(vec![Mechanism::Xoauth2]);
+    }
+    Ok(builder.build())
+}
+
+/// Classify a lettre error.
+fn map_send_error(e: lettre::transport::smtp::Error, host: &str) -> SmtpError {
+    if e.is_tls() {
+        warn!(error = %e, host = host, "SMTP TLS error");
+        SmtpError::ConnectionFailed(ConnectError::TlsHandshake)
+    } else if e.is_timeout() {
+        warn!(host = host, "SMTP connection timed out");
+        SmtpError::ConnectionFailed(ConnectError::Timeout)
+    } else if e.is_transport_shutdown() {
+        warn!(error = %e, host = host, "SMTP transport shutdown unexpectedly");
+        SmtpError::ConnectionFailed(ConnectError::Unreachable)
+    } else {
+        let msg = e.to_string();
+        if msg.to_lowercase().contains("authentication")
+            || msg.to_lowercase().contains("credentials")
+            || msg.to_lowercase().contains("auth")
+        {
+            warn!(error = %e, host = host, "SMTP authentication failed");
+            SmtpError::AuthenticationFailed
+        } else if e.is_permanent() {
+            warn!(error = %e, host = host, "SMTP send permanently rejected");
+            SmtpError::Rejected(msg)
+        } else if msg.to_lowercase().contains("connect")
+            || msg.to_lowercase().contains("dns")
+            || msg.to_lowercase().contains("resolve")
+        {
+            warn!(error = %e, host = host, "SMTP connection failed");
+            SmtpError::ConnectionFailed(ConnectError::Unreachable)
+        } else {
+            warn!(error = %e, host = host, "SMTP send failed");
+            SmtpError::SendFailed(msg)
+        }
+    }
+}
+
 
 // ---------------------------------------------------------------------------
 // PGP/MIME wrapping helpers
@@ -198,6 +282,15 @@ pub struct RealSmtpClient;
 
 #[async_trait]
 impl SmtpClient for RealSmtpClient {
+    async fn test_login(&self, creds: &SmtpCredentials) -> Result<(), SmtpError> {
+        let transport = build_transport(creds)?;
+        match transport.test_connection().await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(SmtpError::ConnectionFailed(ConnectError::BadServerResponse)),
+            Err(e) => Err(map_send_error(e, &creds.host)),
+        }
+    }
+
     async fn send_message(
         &self,
         creds: &SmtpCredentials,
@@ -206,8 +299,7 @@ impl SmtpClient for RealSmtpClient {
         use lettre::message::{
             header::ContentType, Attachment, Mailbox, MessageBuilder, MultiPart, SinglePart,
         };
-        use lettre::transport::smtp::authentication::Credentials;
-        use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
+        use lettre::AsyncTransport;
 
         // Build the email message.
         let from_mailbox: Mailbox = message
@@ -356,54 +448,7 @@ impl SmtpClient for RealSmtpClient {
                 .map_err(|e| SmtpError::SendFailed(e.to_string()))?
         };
 
-        // Build the SMTP transport.
-        let smtp_creds =
-            Credentials::new(creds.email.clone(), creds.password.clone());
-
-        let transport: AsyncSmtpTransport<Tokio1Executor> = if creds.tls {
-            use lettre::transport::smtp::client::Tls;
-
-            // When custom TLS params are available (including any extra trusted cert),
-            // use builder_dangerous to connect to connect_host for TCP while the
-            // params carry the correct SNI hostname and cert trust settings.
-            // Without custom params, fall back to lettre's relay helpers which use
-            // the host for both TCP and SNI with system CA roots.
-            if let Some(params) = creds.tls_params.clone() {
-                let tls_mode = if creds.port == 587 {
-                    Tls::Required(params)   // STARTTLS
-                } else {
-                    Tls::Wrapper(params)    // implicit TLS (port 465)
-                };
-                AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&creds.connect_host)
-                    .port(creds.port)
-                    .credentials(smtp_creds)
-                    .tls(tls_mode)
-                    .build()
-            } else if creds.port == 587 {
-                AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&creds.host)
-                    .map_err(|e| {
-                        warn!(error = %e, host = creds.host, "SMTP STARTTLS relay setup failed");
-                        SmtpError::ConnectionFailed(ConnectError::TlsHandshake)
-                    })?
-                    .port(creds.port)
-                    .credentials(smtp_creds)
-                    .build()
-            } else {
-                AsyncSmtpTransport::<Tokio1Executor>::relay(&creds.host)
-                    .map_err(|e| {
-                        warn!(error = %e, host = creds.host, "SMTP TLS relay setup failed");
-                        SmtpError::ConnectionFailed(ConnectError::TlsHandshake)
-                    })?
-                    .port(creds.port)
-                    .credentials(smtp_creds)
-                    .build()
-            }
-        } else {
-            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&creds.connect_host)
-                .port(creds.port)
-                .credentials(smtp_creds)
-                .build()
-        };
+        let transport = build_transport(creds)?;
 
         // Send the message, wrapping in PGP/MIME if requested.
         let send_result = if let Some(ref pgp) = message.pgp {
@@ -416,39 +461,7 @@ impl SmtpClient for RealSmtpClient {
             transport.send(email).await
         };
 
-        send_result.map_err(|e| {
-            if e.is_tls() {
-                warn!(error = %e, host = creds.host, "SMTP TLS error");
-                SmtpError::ConnectionFailed(ConnectError::TlsHandshake)
-            } else if e.is_timeout() {
-                warn!(host = creds.host, "SMTP connection timed out");
-                SmtpError::ConnectionFailed(ConnectError::Timeout)
-            } else if e.is_transport_shutdown() {
-                warn!(error = %e, host = creds.host, "SMTP transport shutdown unexpectedly");
-                SmtpError::ConnectionFailed(ConnectError::Unreachable)
-            } else {
-                let msg = e.to_string();
-                if msg.to_lowercase().contains("authentication")
-                    || msg.to_lowercase().contains("credentials")
-                    || msg.to_lowercase().contains("auth")
-                {
-                    warn!(error = %e, host = creds.host, "SMTP authentication failed");
-                    SmtpError::AuthenticationFailed
-                } else if e.is_permanent() {
-                    warn!(error = %e, host = creds.host, "SMTP send permanently rejected");
-                    SmtpError::Rejected(msg)
-                } else if msg.to_lowercase().contains("connect")
-                    || msg.to_lowercase().contains("dns")
-                    || msg.to_lowercase().contains("resolve")
-                {
-                    warn!(error = %e, host = creds.host, "SMTP connection failed");
-                    SmtpError::ConnectionFailed(ConnectError::Unreachable)
-                } else {
-                    warn!(error = %e, host = creds.host, "SMTP send failed");
-                    SmtpError::SendFailed(msg)
-                }
-            }
-        })?;
+        send_result.map_err(|e| map_send_error(e, &creds.host))?;
 
         Ok(message_id)
     }
@@ -567,5 +580,79 @@ mod wrap_tests {
         };
         // 0xFF is not valid UTF-8.
         assert!(wrap_pgp_mime(&[0xFF, 0xFE], &params).is_err());
+    }
+}
+
+#[cfg(test)]
+mod auth_tests {
+    use super::*;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    /// A fake SMTP server (no TLS) that accepts AUTH PLAIN for user/pass and
+    /// AUTH XOAUTH2 for user/token; it reports the AUTH lines it got.
+    async fn fake_smtp() -> (u16, tokio::sync::mpsc::UnboundedReceiver<String>) {
+        use base64::Engine;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((sock, _)) = listener.accept().await {
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let (r, mut w) = tokio::io::split(sock);
+                    let mut lines = BufReader::new(r).lines();
+                    w.write_all(b"220 fake ESMTP\r\n").await.unwrap();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        let upper = line.to_ascii_uppercase();
+                        let reply: &[u8] = if upper.starts_with("EHLO") {
+                            b"250-fake\r\n250 AUTH PLAIN LOGIN XOAUTH2\r\n"
+                        } else if upper.starts_with("AUTH") {
+                            let _ = tx.send(line.clone());
+                            let arg = line.split(' ').nth(2).unwrap_or("");
+                            let decoded = base64::engine::general_purpose::STANDARD.decode(arg).unwrap_or_default();
+                            let ok = decoded == b"\0user\0pass" || decoded == b"user=user\x01auth=Bearer token\x01\x01";
+                            if ok { b"235 2.7.0 Accepted\r\n" } else { b"535 5.7.8 Authentication credentials invalid\r\n" }
+                        } else if upper.starts_with("QUIT") {
+                            let _ = w.write_all(b"221 bye\r\n").await;
+                            break;
+                        } else {
+                            b"250 OK\r\n"
+                        };
+                        w.write_all(reply).await.unwrap();
+                    }
+                });
+            }
+        });
+        (port, rx)
+    }
+
+    fn creds(port: u16, password: &str, xoauth2: bool) -> SmtpCredentials {
+        SmtpCredentials {
+            host: "127.0.0.1".into(),
+            connect_host: "127.0.0.1".into(),
+            port,
+            tls: false,
+            email: "user".into(),
+            password: password.into(),
+            tls_params: None,
+            starttls: None,
+            xoauth2,
+        }
+    }
+
+    #[tokio::test]
+    async fn auth_success_and_failure() {
+        let (port, mut seen) = fake_smtp().await;
+        RealSmtpClient.test_login(&creds(port, "pass", false)).await.unwrap();
+        assert!(seen.recv().await.unwrap().starts_with("AUTH PLAIN"));
+        let err = RealSmtpClient.test_login(&creds(port, "wrong", false)).await.unwrap_err();
+        assert!(matches!(err, SmtpError::AuthenticationFailed), "{err}");
+    }
+
+    #[tokio::test]
+    async fn oauth_logins_use_xoauth2() {
+        let (port, mut seen) = fake_smtp().await;
+        RealSmtpClient.test_login(&creds(port, "token", true)).await.unwrap();
+        assert!(seen.recv().await.unwrap().starts_with("AUTH XOAUTH2"));
     }
 }

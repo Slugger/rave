@@ -1,0 +1,254 @@
+//! An in-memory IMAP server standing in for the other account in tests.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use tokio::sync::Notify;
+
+use super::remote::{RemoteConnector, RemoteFolder, RemoteLogin, RemoteMeta, RemoteSession, Selected};
+use super::{codes, FetchError, FetchService, LmtpTarget};
+use crate::db;
+
+#[derive(Clone, Debug)]
+pub struct FakeMessage {
+    pub raw: Vec<u8>,
+    pub flags: Vec<String>,
+    pub internal_date: chrono::DateTime<chrono::FixedOffset>,
+}
+
+#[derive(Default, Debug)]
+pub struct FakeFolder {
+    pub attributes: Vec<String>,
+    pub uid_validity: u32,
+    pub next_uid: u32,
+    pub messages: BTreeMap<u32, FakeMessage>,
+}
+
+#[derive(Default, Debug)]
+pub struct FakeState {
+    pub folders: BTreeMap<String, FakeFolder>,
+    pub password: String,
+    pub logins: u32,
+    /// (from folder, uids, to folder) of every move.
+    pub moves: Vec<(String, Vec<u32>, String)>,
+    pub deletes: Vec<(String, Vec<u32>)>,
+}
+
+/// A fake server; clones share it.
+#[derive(Clone, Default)]
+pub struct FakeRemote {
+    pub state: Arc<Mutex<FakeState>>,
+}
+
+impl FakeRemote {
+    /// INBOX only; password "secret".
+    pub fn new() -> Self {
+        let r = FakeRemote::default();
+        {
+            let mut s = r.state.lock().unwrap();
+            s.password = "secret".into();
+        }
+        r.folder("INBOX", &[]);
+        r
+    }
+
+    /// A Gmail-like server: INBOX, [Gmail]/All Mail (\All), Spam (\Junk), Trash (\Trash).
+    pub fn gmail() -> Self {
+        let r = FakeRemote::new();
+        r.folder("[Gmail]", &["\\Noselect"]);
+        r.folder("[Gmail]/All Mail", &["\\All"]);
+        r.folder("[Gmail]/Spam", &["\\Junk"]);
+        r.folder("[Gmail]/Trash", &["\\Trash"]);
+        r.folder("[Gmail]/Sent Mail", &["\\Sent"]);
+        r
+    }
+
+    pub fn folder(&self, name: &str, attrs: &[&str]) {
+        self.state.lock().unwrap().folders.insert(
+            name.to_string(),
+            FakeFolder { attributes: attrs.iter().map(|a| a.to_string()).collect(), uid_validity: 1, next_uid: 1, messages: BTreeMap::new() },
+        );
+    }
+
+    /// Add a message; returns its UID. `days_ago` sets its arrival.
+    pub fn add(&self, folder: &str, message_id: Option<&str>, subject: &str, days_ago: i64, flags: &[&str]) -> u32 {
+        let date = chrono::Utc::now() - chrono::Duration::days(days_ago);
+        let mut raw = format!("From: Sender <sender@example.com>\r\nSubject: {subject}\r\nDate: {}\r\n", date.to_rfc2822());
+        if let Some(id) = message_id {
+            raw.push_str(&format!("Message-ID: {id}\r\n"));
+        }
+        raw.push_str("\r\nHello\r\n");
+        let mut s = self.state.lock().unwrap();
+        let f = s.folders.get_mut(folder).expect("folder");
+        let uid = f.next_uid;
+        f.next_uid += 1;
+        f.messages.insert(
+            uid,
+            FakeMessage { raw: raw.into_bytes(), flags: flags.iter().map(|f| f.to_string()).collect(), internal_date: date.fixed_offset() },
+        );
+        uid
+    }
+
+    /// Renumber a folder (as after a server rebuild): new UIDVALIDITY, new UIDs.
+    pub fn renumber(&self, folder: &str) {
+        let mut s = self.state.lock().unwrap();
+        let f = s.folders.get_mut(folder).unwrap();
+        f.uid_validity += 1;
+        let msgs: Vec<_> = std::mem::take(&mut f.messages).into_values().collect();
+        f.next_uid = 1000;
+        for m in msgs {
+            f.messages.insert(f.next_uid, m);
+            f.next_uid += 1;
+        }
+    }
+
+    pub fn uids(&self, folder: &str) -> Vec<u32> {
+        self.state.lock().unwrap().folders[folder].messages.keys().copied().collect()
+    }
+}
+
+#[async_trait]
+impl RemoteConnector for FakeRemote {
+    async fn connect(&self, login: &RemoteLogin) -> Result<Box<dyn RemoteSession>, FetchError> {
+        let mut s = self.state.lock().unwrap();
+        if login.password != s.password {
+            return Err(FetchError::new(codes::AUTH_FAILED, "rejected"));
+        }
+        s.logins += 1;
+        Ok(Box::new(FakeSession { server: self.clone(), selected: None }))
+    }
+}
+
+pub struct FakeSession {
+    server: FakeRemote,
+    selected: Option<String>,
+}
+
+impl FakeSession {
+    fn with<T>(&self, f: impl FnOnce(&mut FakeFolder) -> T) -> Result<T, FetchError> {
+        let mut s = self.server.state.lock().unwrap();
+        let name = self.selected.as_ref().ok_or_else(|| FetchError::new(codes::PROTOCOL, "nothing selected"))?;
+        Ok(f(s.folders.get_mut(name).unwrap()))
+    }
+}
+
+#[async_trait]
+impl RemoteSession for FakeSession {
+    async fn list_folders(&mut self) -> Result<Vec<RemoteFolder>, FetchError> {
+        let s = self.server.state.lock().unwrap();
+        Ok(s.folders.iter().map(|(n, f)| RemoteFolder { name: n.clone(), attributes: f.attributes.clone() }).collect())
+    }
+
+    async fn select(&mut self, folder: &str) -> Result<Selected, FetchError> {
+        let s = self.server.state.lock().unwrap();
+        let f = s.folders.get(folder).ok_or_else(|| FetchError::new(codes::PROTOCOL, "NO no such folder"))?;
+        let sel = Selected { uid_validity: f.uid_validity, uid_next: f.next_uid, exists: f.messages.len() as u32 };
+        drop(s);
+        self.selected = Some(folder.to_string());
+        Ok(sel)
+    }
+
+    async fn uids_after(&mut self, last_uid: u32) -> Result<Vec<u32>, FetchError> {
+        self.with(|f| f.messages.keys().copied().filter(|&u| u > last_uid).collect())
+    }
+
+    async fn uids_since(&mut self, day: chrono::NaiveDate) -> Result<Vec<u32>, FetchError> {
+        self.with(|f| f.messages.iter().filter(|(_, m)| m.internal_date.date_naive() >= day).map(|(u, _)| *u).collect())
+    }
+
+    async fn uids_before(&mut self, day: chrono::NaiveDate) -> Result<Vec<u32>, FetchError> {
+        self.with(|f| f.messages.iter().filter(|(_, m)| m.internal_date.date_naive() < day).map(|(u, _)| *u).collect())
+    }
+
+    async fn fetch_meta(&mut self, uids: &[u32]) -> Result<Vec<RemoteMeta>, FetchError> {
+        self.with(|f| {
+            uids.iter()
+                .filter_map(|u| f.messages.get(u).map(|m| (u, m)))
+                .map(|(u, m)| {
+                    let p = mail_parser::MessageParser::default().parse_headers(&m.raw).unwrap();
+                    RemoteMeta {
+                        uid: *u,
+                        size: m.raw.len() as u32,
+                        internal_date: Some(m.internal_date),
+                        flags: m.flags.clone(),
+                        message_id: p.message_id().map(|s| format!("<{s}>")),
+                        date: p.header_raw("Date").unwrap_or("").trim().into(),
+                        from: p.header_raw("From").unwrap_or("").trim().into(),
+                        subject: p.header_raw("Subject").unwrap_or("").trim().into(),
+                    }
+                })
+                .collect()
+        })
+    }
+
+    async fn search_message_id(&mut self, message_id: &str) -> Result<Vec<u32>, FetchError> {
+        let needle = format!("Message-ID: {message_id}\r\n");
+        self.with(|f| {
+            f.messages
+                .iter()
+                .filter(|(_, m)| m.raw.windows(needle.len()).any(|w| w == needle.as_bytes()))
+                .map(|(u, _)| *u)
+                .collect()
+        })
+    }
+
+    async fn fetch_raw(&mut self, uid: u32) -> Result<Vec<u8>, FetchError> {
+        self.with(|f| f.messages.get(&uid).map(|m| m.raw.clone()))?
+            .ok_or_else(|| FetchError::new(codes::PROTOCOL, "gone"))
+    }
+
+    async fn move_to(&mut self, uids: &[u32], folder: &str) -> Result<(), FetchError> {
+        let from = self.selected.clone().unwrap();
+        let mut s = self.server.state.lock().unwrap();
+        let mut moved = Vec::new();
+        for u in uids {
+            if let Some(m) = s.folders.get_mut(&from).unwrap().messages.remove(u) {
+                moved.push(m);
+            }
+        }
+        let to = s.folders.get_mut(folder).ok_or_else(|| FetchError::new(codes::PROTOCOL, "no such folder"))?;
+        for m in moved {
+            to.messages.insert(to.next_uid, m);
+            to.next_uid += 1;
+        }
+        s.moves.push((from, uids.to_vec(), folder.to_string()));
+        Ok(())
+    }
+
+    async fn delete(&mut self, uids: &[u32]) -> Result<(), FetchError> {
+        let from = self.selected.clone().unwrap();
+        let mut s = self.server.state.lock().unwrap();
+        for u in uids {
+            s.folders.get_mut(&from).unwrap().messages.remove(u);
+        }
+        s.deletes.push((from, uids.to_vec()));
+        Ok(())
+    }
+
+    async fn idle(&mut self, timeout: Duration, wake: &Notify) -> Result<bool, FetchError> {
+        tokio::select! {
+            _ = tokio::time::sleep(timeout) => {}
+            _ = wake.notified() => {}
+        }
+        Ok(false)
+    }
+
+    async fn logout(&mut self) {}
+}
+
+/// A service over a fresh key with `remote` as the other server and the
+/// mock IMAP client as the server here.
+pub fn service(db: Arc<db::pool::DbPoolManager>, remote: FakeRemote, lmtp: Option<LmtpTarget>) -> FetchService {
+    service_with(db, remote, lmtp, Arc::new(crate::imap::client::mock::MockImapClient::new()))
+}
+
+pub fn service_with(
+    db: Arc<db::pool::DbPoolManager>,
+    remote: FakeRemote,
+    lmtp: Option<LmtpTarget>,
+    local: Arc<dyn crate::imap::client::ImapClient>,
+) -> FetchService {
+    FetchService::new(&[3u8; 32], db, Arc::new(remote), local, lmtp, false)
+}

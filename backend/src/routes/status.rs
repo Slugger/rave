@@ -26,6 +26,20 @@ pub struct StatusResponse {
     pub background: BackgroundStatus,
     pub push: PushStatus,
     pub storage: StorageStatus,
+    /// Other accounts mail is fetched from; `None` when the feature is off.
+    pub other_accounts: Option<Vec<OtherAccountStatus>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OtherAccountStatus {
+    pub id: i64,
+    pub name: String,
+    pub enabled: bool,
+    pub last_ok_at: Option<i64>,
+    pub last_error: Option<String>,
+    pub last_error_code: Option<String>,
+    pub last_error_at: Option<i64>,
+    pub fetched_today: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -99,8 +113,29 @@ pub async fn get_status(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Extension(sync_worker_manager): Extension<Arc<SyncWorkerManager>>,
     Extension(search_engine): Extension<Arc<SearchEngine>>,
+    Extension(fetch): Extension<Option<Arc<crate::fetch::FetchService>>>,
 ) -> Result<Response, AppError> {
     let user = session.user_hash.clone();
+    let other_accounts = match fetch {
+        Some(_) => Some(
+            crate::routes::fetch_accounts::list_views(&db_pool_manager, &user)
+                .await
+                .map_err(AppError::InternalError)?
+                .into_iter()
+                .map(|a| OtherAccountStatus {
+                    id: a.id,
+                    name: a.name,
+                    enabled: a.enabled,
+                    last_ok_at: a.last_ok_at,
+                    last_error: a.last_error,
+                    last_error_code: a.last_error_code,
+                    last_error_at: a.last_error_at,
+                    fetched_today: a.fetched_today,
+                })
+                .collect(),
+        ),
+        None => None,
+    };
 
     let (idle, idle_since, idle_error) = match crate::realtime::idle::idle_state(&user) {
         Some(IdleState::Connected { since }) => ("connected", Some(since), None),
@@ -163,6 +198,7 @@ pub async fn get_status(
             indexed,
             rebuild_progress: crate::search::rebuild::progress(&user),
         },
+        other_accounts,
     };
     Ok(Json(status).into_response())
 }

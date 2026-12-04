@@ -1,0 +1,267 @@
+# Other accounts and sending through other servers
+
+Two related features let one Rave mailbox stand in for several accounts, like Gmail's *Check mail
+from other accounts* and *Send mail as*:
+
+- **Other accounts** (Settings → Mail → Other accounts): Rave fetches new mail from your other
+  IMAP accounts (Gmail, Outlook.com, iCloud, a work account, ...) into this mailbox, also while no
+  Rave window is open. It can clean up old mail at the source and teaches the source's spam filter
+  what you mark as spam here.
+- **Send through** (Settings → Identities): mail from an identity can go out through one of those
+  accounts or through any SMTP server (e.g. a Mailgun relay) instead of the server Rave is set up
+  with.
+
+Each user manages their own accounts. Rave does no account administration on the mail server.
+
+## Other accounts
+
+### Adding an account
+
+Type the address and press *Find settings*. Rave looks the server up in this order, each with a
+5-second limit:
+
+1. Thunderbird's database of providers (`https://autoconfig.thunderbird.net/v1.1/<domain>`). It
+   covers the big providers and many smaller ones (One.com, Binero, ...).
+2. The domain's own autoconfig file (`https://autoconfig.<domain>/mail/config-v1.1.xml`, then
+   `https://<domain>/.well-known/autoconfig/mail/config-v1.1.xml`).
+3. DNS SRV records `_imaps._tcp` / `_imap._tcp` (RFC 6186).
+
+If nothing turns up (e.g. Loopia), enter the IMAP server by hand. The domain lookups run on the
+server, so they are guarded: https only, no redirects, only public addresses, at most 256 KB.
+
+Then enter the **password or app password** and press *Test connection*. Most big providers no
+longer accept the normal password for IMAP:
+
+| Provider | Login |
+|---|---|
+| Gmail / Google Workspace | An [app password](https://myaccount.google.com/apppasswords) (needs 2-step verification), or *Sign in with Google* |
+| Outlook.com / Hotmail / Microsoft 365 | Only *Sign in with Microsoft* (OAuth); passwords are refused |
+| iCloud | An app-specific password (appleid.apple.com → Sign-In and Security) |
+| Yahoo | An app password (Account security → Generate app password) |
+| Most hosting companies (One.com, Loopia, Binero, ...) | The mailbox password |
+
+Options:
+
+- **Also fetch its spam folder**: the source's spam folder (`\Junk`, or one named Spam, Junk,
+  "Junk Email", ...) is fetched into Junk here.
+- **Apply my filters**: with LMTP set up (below), fetched mail runs through your Sieve script like
+  any incoming mail. Without LMTP, mail goes straight into Inbox (spam into Junk), and server-side
+  filters do not run on it.
+- **Also fetch existing mail from the last N days**: by default only mail that arrives from now on
+  is fetched. With this option, mail of the last N days is fetched once, skipping what this
+  mailbox already has (matched by Message-ID). This is what you want when moving from another
+  fetching setup.
+- **Clean up at the source, keep N days**: see below. Off by default; 7 days is suggested.
+
+The password, or the OAuth refresh token, is stored AES-256-GCM encrypted with the server key
+`DATA_DIR/fetch_account.key` and is never sent back to the browser.
+
+### How fetching works
+
+- For each fetched folder (INBOX, and the spam folder if chosen), a server task keeps an IMAP IDLE
+  connection to the source. It also checks every 5 minutes, in case IDLE misses something or the
+  server has no IDLE. Dropped connections are retried with backoff (5 s up to 10 min). A rejected
+  login waits 30 minutes, so the provider does not lock the account.
+- What has been fetched is kept in a ledger: account, remote folder and UID, Message-ID, size and
+  time. A message whose Message-ID is already in the ledger is never fetched again. Mail without a
+  Message-ID is matched on a hash of Date, From, Subject and size. This also covers a source that
+  renumbers its folder (a changed UIDVALIDITY) and the copy that comes back into the source's spam
+  folder after you report a message.
+- Each message gets one added header at the top, `X-Rave-Fetched-From: <account name>`, which
+  filters can use. A header added above the others does not break DKIM.
+- Settings → Account → Status shows each account's last check, its last error and today's count.
+  *Fetch now* runs a fetch at once.
+- Without LMTP, fetched mail is stored with your own IMAP login. The server keeps it while you have
+  other accounts (with `BACKGROUND_WATCH`, the default), so fetching goes on when no window is
+  open. With LMTP, Rave needs no login of yours.
+
+### Delivery: LMTP (recommended) or IMAP APPEND
+
+With `LMTP_HOST` set, Rave hands fetched mail to the mail server over LMTP. Dovecot then delivers
+it exactly like mail that arrived by SMTP: your active Sieve script, quota, `duplicate` checks and
+push notifications all apply. Remote spam is still put straight into Junk (with APPEND) whenever
+Rave has your login, so your filters do not pull it back into the Inbox.
+
+Without LMTP, Rave uses IMAP APPEND into INBOX (or Junk). It keeps the original arrival time
+(INTERNALDATE) and the `\Seen`, `\Flagged` and `\Answered` flags. Rave's own filter rules apply
+when they are kept in Rave (no `SIEVE_SCRIPT`). Server-side Sieve scripts do not.
+
+#### Dovecot 2.4: an LMTP listener for Rave
+
+```
+# conf.d/20-lmtp.conf (or wherever service lmtp is set)
+service lmtp {
+  unix_listener lmtp {
+  }
+  # Reachable from Rave only: listen on the address Rave connects to, and
+  # allow port 24 from the Rave host alone in the firewall (LMTP has no login).
+  inet_listener lmtp {
+    listen = 192.0.2.10
+    port = 24
+  }
+}
+
+protocol lmtp {
+  mail_plugins {
+    sieve = yes
+  }
+  # LMTP looks the recipient up in the userdb (no password). If people sign in
+  # to Rave with user@domain but the userdb knows "user", drop the domain:
+  auth_username_format = %{user | username | lower}
+}
+```
+
+LMTP needs a **userdb** that can look up the recipient. `userdb passwd` (system users), SQL and
+LDAP all work. `passdb`-only setups such as PAM alone need a userdb next to them:
+
+```
+userdb passwd {
+}
+```
+
+Firewall example (nftables, Rave on 192.0.2.20):
+
+```
+tcp dport 24 ip saddr 192.0.2.20 accept
+tcp dport 24 drop
+```
+
+In Rave's `.env`:
+
+```
+LMTP_HOST=mail.example.com
+LMTP_PORT=24
+# The recipient Rave gives LMTP; {login} is the user's Rave/IMAP login,
+# {local} the part before the @ (e.g. {local}@example.com).
+LMTP_RECIPIENT={login}
+```
+
+Only the **active** Sieve script runs on delivery (`~/.dovecot.sieve`, set with
+`doveadm sieve activate -u USER NAME` or any ManageSieve client). With `SIEVE_SCRIPT=active`, Rave's
+filter editor edits that script. If no script is active, Rave creates and activates `rav-filters`
+on the first save. With `SIEVE_SCRIPT=<name>`, Rave edits that script and never activates it. So
+activate it yourself if delivered mail should be filtered by it.
+
+### Cleanup at the source
+
+With **Clean up at the source** on, mail older than N days is moved to the other account's trash
+once a day. The first run is a day after the setting is saved, which leaves time to press
+*Preview cleanup*. *Clean up now* runs it at once.
+
+- Rave looks at the source's All Mail folder when it has one (`\All`, Gmail), else INBOX and the
+  `\Sent` folder.
+- A message is moved only when Rave knows it reached this server: its Message-ID is in the ledger
+  (Rave fetched it, whatever you did with it here since), or the mailbox here has a message with
+  that Message-ID. Rave checks its own cache of all folders first, then searches the mail server
+  for folders whose cache is still incomplete.
+- Everything else stays, and the preview lists it as "kept: not on this server". Examples are mail
+  you wrote in the provider's web mail, or mail from before you fetched it here.
+- Messages go to the folder marked `\Trash`. Only an account without one gets them deleted and
+  expunged. Every run moves at most 2,000 messages; the rest wait for the next run.
+- **Gmail**: deleting a message from INBOX over IMAP only removes the Inbox label; the message
+  stays in All Mail. So Rave moves it from `[Gmail]/All Mail` to the `\Trash` folder
+  (`[Gmail]/Trash`, translated in localised Gmail). That removes all labels, and Gmail deletes the
+  message for good after 30 days. Spam and Trash are not part of All Mail and are left alone.
+- **Sent copies**: Gmail and Outlook keep a copy of everything sent through them, also when you
+  send through them from Rave (below). Rave saves its own copy in Sent here with the same
+  Message-ID, so cleanup recognises those copies as present here.
+
+### Spam, both ways
+
+When a message Rave fetched is moved into Junk here, Rave moves it into the spam folder at the
+source. When it is moved out of Junk again (not to Trash), Rave moves it back to the source's
+INBOX. The provider's spam filter learns both ways. Rave finds these moves in its cache of the
+mailbox, which the sync keeps current whichever mail program made the move (Rave, Thunderbird, a
+phone). They are checked every minute.
+
+- Only changes are reported. A message is first seen where delivery put it, so mail that the mail
+  server's own filter delivered into Junk is not reported as spam.
+- The message is found at the source by Message-ID, in the folder it was fetched from (or last
+  moved to), else in All Mail. Mail without a Message-ID is not reported.
+- The message that the report puts in the source's spam folder is not fetched again: the ledger
+  already has its Message-ID.
+- Only mail fetched in the last 90 days is reported.
+
+### Sign in with Google / Microsoft (OAuth 2.0)
+
+The buttons appear only for providers the admin has set up. IMAP (and SMTP, for *Send through*)
+then logs in with SASL XOAUTH2. Rave stores the refresh token encrypted and renews access tokens
+when they expire. Outlook.com and Hotmail accept nothing else.
+
+**Google** reuses the calendar's OAuth client (see [google-calendar.md](google-calendar.md)) and
+its redirect URI, `https://<your host>/api/calendar/google/callback`:
+
+1. In Google Cloud Console, enable the **Gmail API** for the project too (IMAP access is granted
+   by the `https://mail.google.com/` scope).
+2. Add the scope `https://mail.google.com/` to the OAuth consent screen. It is a *restricted*
+   scope: for your own server, keep the app in *Testing* and add your users as test users, or
+   publish it and accept the "unverified app" warning (Google may ask for verification above 100
+   users).
+3. `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI` as for calendars.
+
+**Microsoft** (Outlook.com, Hotmail, Microsoft 365):
+
+1. In the [Azure portal](https://portal.azure.com) → Microsoft Entra ID → App registrations → *New
+   registration*. Supported account types: *Accounts in any organizational directory and personal
+   Microsoft accounts*. Redirect URI (Web):
+   `https://<your host>/api/fetch-accounts/oauth/microsoft/callback`.
+2. Certificates & secrets → *New client secret*. Note its value, which is shown once.
+3. API permissions → *Add a permission* → APIs my organization uses → **Office 365 Exchange Online**
+   (or Microsoft Graph's delegated `IMAP.AccessAsUser.All` and `SMTP.Send`) → delegated permissions
+   `IMAP.AccessAsUser.All` and `SMTP.Send`, plus `offline_access`, `openid` and `email`.
+4. In `.env`:
+
+   ```
+   MICROSOFT_CLIENT_ID=<Application (client) ID>
+   MICROSOFT_CLIENT_SECRET=<the secret's value>
+   MICROSOFT_REDIRECT_URI=https://<your host>/api/fetch-accounts/oauth/microsoft/callback
+   # common (default: personal and work accounts), consumers, organizations or a tenant id
+   MICROSOFT_TENANT=common
+   ```
+
+Microsoft 365 tenants must allow IMAP (and authenticated SMTP, for sending) for the mailbox. If the
+sign-in works but IMAP refuses, Rave says so.
+
+## Send through (per identity)
+
+In Settings → Identities, *Send through* on an identity picks how its mail goes out:
+
+- **This server's mail server (default)**: `SMTP_HOST` with your own login, as before.
+- **A connected account**: the account's login (app password or OAuth token) on its SMTP server.
+  The host and port are filled in from the same lookup as above (`smtp.gmail.com:465`,
+  `smtp.office365.com:587`, ...) and can be edited. Google, Microsoft, iCloud and Yahoo take the
+  same login for SMTP as for IMAP.
+- **Another SMTP server**: host, port, SSL/TLS (465) or STARTTLS (587), username and password. Use
+  this for relays such as Mailgun. The password is stored AES-256-GCM encrypted with
+  `DATA_DIR/identity_smtp.key` and is never shown again.
+
+*Test login* does an SMTP AUTH; *Send test message* also sends one to your own address. Saving a
+changed login tries it first.
+
+Every way of sending uses it: send now, undo send, *Send later* (the outbox worker sends with the
+identity's server too), replies and forwards. The From identity decides, and so does the address
+when no identity was chosen. Errors are shown like other send errors (wrong login, refused
+message, ...).
+
+Rave still saves the sent message in Sent here. Gmail and Outlook also keep a copy in the account's
+own Sent folder; cleanup at the source treats those copies as present here (same Message-ID).
+Providers may rewrite a From address they do not know: Gmail sends as another address only when
+it is set up under *Send mail as*.
+
+Only ports 465, 587 and 2525 are used, certificates are checked against the system's trusted
+roots, and servers on private networks are refused unless `FETCH_ALLOW_PRIVATE_HOSTS=true`.
+
+## Settings for the admin
+
+| Variable | Default | |
+|---|---|---|
+| `FETCH_ACCOUNTS_ENABLED` | `true` | Offer Other accounts. `false` hides the tab and stops all fetching. |
+| `FETCH_ALLOWED_PORTS` | `993,143` | IMAP ports other accounts may use. |
+| `FETCH_ALLOW_PRIVATE_HOSTS` | `false` | Allow other accounts and SMTP servers on private / loopback addresses (a server on the LAN). Off, so the feature cannot be used to probe the server's network. |
+| `FETCH_ALLOW_PLAIN_IMAP` | `false` | **Testing only**: allow unencrypted IMAP (e.g. a GreenMail test server). Never in production. |
+| `LMTP_HOST` | none | Deliver fetched mail over LMTP to this host (recommended; see above). |
+| `LMTP_PORT` | `24` | |
+| `LMTP_RECIPIENT` | `{login}` | The LMTP recipient: `{login}` (the user's login), `{local}` (before the @). |
+| `IDENTITY_SMTP_ENABLED` | `true` | Offer *Send through* on identities. |
+| `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_REDIRECT_URI`, `MICROSOFT_TENANT` | none, `common` | *Sign in with Microsoft*. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | none | *Sign in with Google* (shared with calendars). |

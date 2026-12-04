@@ -12,11 +12,13 @@ pub mod saved_searches;
 pub mod templates;
 mod draft_paths;
 pub mod drafts;
+pub mod fetch_accounts;
 pub mod filters;
 pub mod folder_mgmt;
 pub mod folders;
 pub mod health;
 pub mod identities;
+pub mod identity_smtp;
 pub mod image_proxy;
 pub mod link_proxy;
 pub mod messages;
@@ -195,6 +197,8 @@ pub struct AppServices {
     pub link_proxy_secret: Option<Arc<LinkProxySecret>>,
     pub draft_locks: Arc<drafts::DraftLocks>,
     pub db_pool_manager: Arc<crate::db::pool::DbPoolManager>,
+    /// Other accounts; `None` when FETCH_ACCOUNTS_ENABLED is off.
+    pub fetch: Option<Arc<crate::fetch::FetchService>>,
 }
 
 /// Lets handlers take a single `AppServices` param instead of one `Extension<Arc<X>>`
@@ -241,6 +245,7 @@ where
                 .map(|Extension(v)| v),
             draft_locks: ext!(Arc<drafts::DraftLocks>),
             db_pool_manager: ext!(Arc<crate::db::pool::DbPoolManager>),
+            fetch: ext!(Option<Arc<crate::fetch::FetchService>>),
         })
     }
 }
@@ -263,6 +268,7 @@ pub fn create_router(svc: AppServices) -> Router {
         link_proxy_secret,
         draft_locks,
         db_pool_manager,
+        fetch,
     } = svc;
     let key_extractor = RealIpKeyExtractor {
         trusted: parse_trusted_proxies(&config.trusted_proxies),
@@ -494,6 +500,11 @@ pub fn create_router(svc: AppServices) -> Router {
             get(identities::list_identities_handler).post(identities::create_identity_handler),
         )
         .route(
+            "/identities/smtp/test",
+            post(identity_smtp::test),
+        )
+        .route("/identities/{id}/smtp", put(identity_smtp::save))
+        .route(
             "/identities/{id}",
             get(identities::get_identity_handler)
                 .put(identities::update_identity_handler)
@@ -558,6 +569,13 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/search/rebuild", post(status::rebuild_search_index))
         .route("/filters/{id}", put(filters::update_filter_handler).delete(filters::delete_filter_handler))
         .route("/settings/vacation", get(vacation::get_vacation_handler).put(vacation::update_vacation_handler))
+        .route("/fetch-accounts", get(fetch_accounts::list).post(fetch_accounts::create))
+        .route("/fetch-accounts/test", post(fetch_accounts::test_connection))
+        .route("/fetch-accounts/autoconfig", get(fetch_accounts::autoconfig))
+        .route("/fetch-accounts/oauth/{provider}/start", post(fetch_accounts::oauth_start))
+        .route("/fetch-accounts/{id}", put(fetch_accounts::update).delete(fetch_accounts::remove))
+        .route("/fetch-accounts/{id}/fetch", post(fetch_accounts::fetch_now))
+        .route("/fetch-accounts/{id}/cleanup", post(fetch_accounts::cleanup))
         .route("/quota", get(quota::get_quota))
         .route("/pgp/keys", get(pgp::list_keys).post(pgp::store_key))
         .route("/pgp/keys/{id}", get(pgp::get_key).delete(pgp::delete_key))
@@ -598,6 +616,8 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/link/{user}", get(link_proxy::redirect))
         // Google returns the browser here after login; the user comes from the signed state.
         .route("/calendar/google/callback", get(google_calendar::callback))
+        // Microsoft returns the browser here after "Sign in with Microsoft" (Other accounts).
+        .route("/fetch-accounts/oauth/microsoft/callback", get(fetch_accounts::oauth_callback))
         .nest("/auth", auth_router)
         .merge(ws_route)
         .merge(protected_data)
@@ -647,6 +667,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .layer(Extension(passkey_service))
         .layer(Extension(draft_locks))
         .layer(Extension(db_pool_manager))
+        .layer(Extension(fetch))
         .layer(Extension(config.clone()))
         .layer(compression_layer())
         .layer(TraceLayer::new_for_http());

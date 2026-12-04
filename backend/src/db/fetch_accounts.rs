@@ -1,0 +1,483 @@
+//! Other accounts (see `crate::fetch`): the accounts, where fetching stands in
+//! each of their folders, and the ledger of fetched messages.
+
+use std::collections::HashSet;
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+/// One connected account as stored (the password still encrypted).
+#[derive(Debug, Clone)]
+pub struct FetchAccount {
+    pub id: i64,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    /// "tls", "starttls" or "plain".
+    pub security: String,
+    pub username: String,
+    /// "password", "google" or "microsoft".
+    pub auth: String,
+    /// The password or OAuth refresh token, encrypted.
+    pub password_enc: Vec<u8>,
+    pub fetch_spam: bool,
+    pub enabled: bool,
+    pub apply_filters: bool,
+    pub cleanup_days: Option<u32>,
+    pub backfill_days: Option<u32>,
+    pub local_login: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub last_ok_at: Option<i64>,
+    pub last_error: Option<String>,
+    pub last_error_code: Option<String>,
+    pub last_error_at: Option<i64>,
+    pub last_cleanup_at: Option<i64>,
+    pub last_cleanup_moved: Option<u32>,
+}
+
+/// The settings of an account, as saved from Settings.
+#[derive(Debug, Clone)]
+pub struct AccountFields {
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub security: String,
+    pub username: String,
+    pub auth: String,
+    pub fetch_spam: bool,
+    pub enabled: bool,
+    pub apply_filters: bool,
+    pub cleanup_days: Option<u32>,
+    pub backfill_days: Option<u32>,
+    pub local_login: String,
+}
+
+const COLUMNS: &str = "id, name, host, port, security, username, auth, password_enc, fetch_spam, enabled, apply_filters,
+     cleanup_days, backfill_days, local_login, created_at, updated_at, last_ok_at, last_error, last_error_code,
+     last_error_at, last_cleanup_at, last_cleanup_moved";
+
+fn row_to_account(row: &rusqlite::Row<'_>) -> rusqlite::Result<FetchAccount> {
+    Ok(FetchAccount {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        host: row.get(2)?,
+        port: row.get(3)?,
+        security: row.get(4)?,
+        username: row.get(5)?,
+        auth: row.get(6)?,
+        password_enc: row.get(7)?,
+        fetch_spam: row.get::<_, i64>(8)? != 0,
+        enabled: row.get::<_, i64>(9)? != 0,
+        apply_filters: row.get::<_, i64>(10)? != 0,
+        cleanup_days: row.get(11)?,
+        backfill_days: row.get(12)?,
+        local_login: row.get(13)?,
+        created_at: row.get(14)?,
+        updated_at: row.get(15)?,
+        last_ok_at: row.get(16)?,
+        last_error: row.get(17)?,
+        last_error_code: row.get(18)?,
+        last_error_at: row.get(19)?,
+        last_cleanup_at: row.get(20)?,
+        last_cleanup_moved: row.get(21)?,
+    })
+}
+
+fn err(what: &str) -> impl Fn(rusqlite::Error) -> String + '_ {
+    move |e| format!("{what}: {e}")
+}
+
+pub fn list_accounts(conn: &Connection) -> Result<Vec<FetchAccount>, String> {
+    let mut stmt = conn
+        .prepare(&format!("SELECT {COLUMNS} FROM fetch_accounts ORDER BY id"))
+        .map_err(err("list fetch accounts"))?;
+    let rows = stmt.query_map([], row_to_account).map_err(err("list fetch accounts"))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(err("list fetch accounts"))
+}
+
+pub fn get_account(conn: &Connection, id: i64) -> Result<Option<FetchAccount>, String> {
+    conn.query_row(&format!("SELECT {COLUMNS} FROM fetch_accounts WHERE id = ?1"), [id], row_to_account)
+        .optional()
+        .map_err(err("get fetch account"))
+}
+
+pub fn insert_account(conn: &Connection, f: &AccountFields, password_enc: &[u8], now: i64) -> Result<i64, String> {
+    conn.execute(
+        "INSERT INTO fetch_accounts (name, host, port, security, username, password_enc, fetch_spam, enabled,
+             apply_filters, cleanup_days, backfill_days, local_login, created_at, updated_at, auth)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)",
+        params![
+            f.name, f.host, f.port, f.security, f.username, password_enc, f.fetch_spam, f.enabled,
+            f.apply_filters, f.cleanup_days, f.backfill_days, f.local_login, now, f.auth
+        ],
+    )
+    .map_err(err("insert fetch account"))?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Save an account's settings; `password_enc` only when a new password was
+/// given. A changed server or login starts the account over (only new mail
+/// from now on), since the folder state belongs to the old one. Returns
+/// whether the account exists.
+pub fn update_account(
+    conn: &Connection,
+    id: i64,
+    f: &AccountFields,
+    password_enc: Option<&[u8]>,
+    now: i64,
+) -> Result<bool, String> {
+    let Some(old) = get_account(conn, id)? else { return Ok(false) };
+    conn.execute(
+        "UPDATE fetch_accounts SET name = ?2, host = ?3, port = ?4, security = ?5, username = ?6,
+             fetch_spam = ?7, enabled = ?8, apply_filters = ?9, cleanup_days = ?10,
+             backfill_days = COALESCE(?11, backfill_days), local_login = ?12, updated_at = ?13,
+             password_enc = COALESCE(?14, password_enc), auth = ?15
+         WHERE id = ?1",
+        params![
+            id, f.name, f.host, f.port, f.security, f.username, f.fetch_spam, f.enabled, f.apply_filters,
+            f.cleanup_days, f.backfill_days, f.local_login, now, password_enc, f.auth
+        ],
+    )
+    .map_err(err("update fetch account"))?;
+    if !old.host.eq_ignore_ascii_case(&f.host) || old.port != f.port || old.username != f.username {
+        conn.execute("DELETE FROM fetch_folders WHERE account_id = ?1", [id])
+            .map_err(err("reset fetch folders"))?;
+    }
+    Ok(true)
+}
+
+pub fn delete_account(conn: &Connection, id: i64) -> Result<bool, String> {
+    // The ledger and folder state go with it (ON DELETE CASCADE).
+    let n = conn.execute("DELETE FROM fetch_accounts WHERE id = ?1", [id]).map_err(err("delete fetch account"))?;
+    Ok(n > 0)
+}
+
+/// Whether the user has an account to fetch from.
+pub fn has_enabled(conn: &Connection) -> bool {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM fetch_accounts WHERE enabled = 1)", [], |r| r.get::<_, bool>(0))
+        .unwrap_or(false)
+}
+
+pub fn set_ok(conn: &Connection, id: i64, at: i64) -> Result<(), String> {
+    conn.execute(
+        "UPDATE fetch_accounts SET last_ok_at = ?2, last_error = NULL, last_error_code = NULL, last_error_at = NULL
+         WHERE id = ?1",
+        params![id, at],
+    )
+    .map(|_| ())
+    .map_err(err("fetch status"))
+}
+
+pub fn set_error(conn: &Connection, id: i64, code: &str, message: &str, at: i64) -> Result<(), String> {
+    conn.execute(
+        "UPDATE fetch_accounts SET last_error = ?2, last_error_code = ?3, last_error_at = ?4 WHERE id = ?1",
+        params![id, message, code, at],
+    )
+    .map(|_| ())
+    .map_err(err("fetch status"))
+}
+
+pub fn clear_backfill(conn: &Connection, id: i64) -> Result<(), String> {
+    conn.execute("UPDATE fetch_accounts SET backfill_days = NULL WHERE id = ?1", [id])
+        .map(|_| ())
+        .map_err(err("clear backfill"))
+}
+
+pub fn set_cleanup_result(conn: &Connection, id: i64, at: i64, moved: u32) -> Result<(), String> {
+    conn.execute(
+        "UPDATE fetch_accounts SET last_cleanup_at = ?2, last_cleanup_moved = ?3 WHERE id = ?1",
+        params![id, at, moved],
+    )
+    .map(|_| ())
+    .map_err(err("cleanup status"))
+}
+
+// ---------------------------------------------------------------------------
+// Folder state
+// ---------------------------------------------------------------------------
+
+/// Where fetching stands in one remote folder.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FolderState {
+    pub remote_name: String,
+    pub uid_validity: u32,
+    pub last_uid: u32,
+}
+
+pub fn get_folder_state(conn: &Connection, account_id: i64, role: &str) -> Result<Option<FolderState>, String> {
+    conn.query_row(
+        "SELECT remote_name, uid_validity, last_uid FROM fetch_folders WHERE account_id = ?1 AND role = ?2",
+        params![account_id, role],
+        |r| Ok(FolderState { remote_name: r.get(0)?, uid_validity: r.get(1)?, last_uid: r.get(2)? }),
+    )
+    .optional()
+    .map_err(err("get fetch folder"))
+}
+
+pub fn set_folder_state(conn: &Connection, account_id: i64, role: &str, state: &FolderState) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO fetch_folders (account_id, role, remote_name, uid_validity, last_uid) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(account_id, role) DO UPDATE SET remote_name = ?3, uid_validity = ?4, last_uid = ?5",
+        params![account_id, role, state.remote_name, state.uid_validity, state.last_uid],
+    )
+    .map(|_| ())
+    .map_err(err("set fetch folder"))
+}
+
+// ---------------------------------------------------------------------------
+// Ledger
+// ---------------------------------------------------------------------------
+
+/// One row of the ledger.
+#[derive(Debug, Clone)]
+pub struct LedgerEntry {
+    pub account_id: i64,
+    pub remote_folder: String,
+    pub remote_uid: u32,
+    pub uid_validity: u32,
+    pub message_key: String,
+    pub size: u32,
+    pub fetched_at: i64,
+    pub result: String,
+}
+
+/// Record a message; false when its key was already recorded for the account.
+pub fn ledger_insert(conn: &Connection, e: &LedgerEntry) -> Result<bool, String> {
+    let n = conn
+        .execute(
+            "INSERT OR IGNORE INTO fetch_ledger
+                 (account_id, remote_folder, remote_uid, uid_validity, message_key, size, fetched_at, result)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![e.account_id, e.remote_folder, e.remote_uid, e.uid_validity, e.message_key, e.size, e.fetched_at, e.result],
+        )
+        .map_err(err("ledger insert"))?;
+    Ok(n > 0)
+}
+
+/// Which of `keys` the ledger has for the account.
+pub fn ledger_known(conn: &Connection, account_id: i64, keys: &[String]) -> Result<HashSet<String>, String> {
+    let mut stmt = conn
+        .prepare_cached("SELECT 1 FROM fetch_ledger WHERE account_id = ?1 AND message_key = ?2")
+        .map_err(err("ledger lookup"))?;
+    let mut out = HashSet::new();
+    for k in keys {
+        if stmt.exists(params![account_id, k]).map_err(err("ledger lookup"))? {
+            out.insert(k.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// Messages fetched for the account since `since` (Unix seconds), not
+/// counting ones that were already here.
+pub fn fetched_since(conn: &Connection, account_id: i64, since: i64) -> u32 {
+    conn.query_row(
+        "SELECT COUNT(*) FROM fetch_ledger WHERE account_id = ?1 AND fetched_at >= ?2 AND result IN ('lmtp', 'append')",
+        params![account_id, since],
+        |r| r.get(0),
+    )
+    .unwrap_or(0)
+}
+
+/// A fetched message that moved into or out of Junk here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpamChange {
+    pub ledger_id: i64,
+    pub account_id: i64,
+    pub remote_folder: String,
+    pub message_id: String,
+    /// Moved into Junk (true) or out of it (false).
+    pub to_spam: bool,
+}
+
+/// Fetched messages (of the last `days`) whose place here changed between
+/// Junk and the other folders since last looked at. A message seen for the
+/// first time only sets where it is (mail the server's own filter put in
+/// Junk is not reported); one with copies in and out of Junk, or only in
+/// Trash, is left as it is.
+pub fn spam_changes(conn: &Connection, since: i64) -> Result<Vec<SpamChange>, String> {
+    let junk = local_junk_folder(conn);
+    let trash: HashSet<String> = crate::db::folders::get_all_folders(conn)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|f| {
+            f.flags.split(',').any(|fl| fl.trim().eq_ignore_ascii_case("\\Trash"))
+                || ["trash", "deleted items", "deleted messages"].contains(&f.name.to_lowercase().as_str())
+        })
+        .map(|f| f.name)
+        .collect();
+    let mut stmt = conn
+        .prepare(
+            "SELECT l.id, l.account_id, l.remote_folder, l.message_key, l.local_state, group_concat(m.folder, char(31))
+             FROM fetch_ledger l JOIN messages m ON m.message_id = l.message_key
+             WHERE l.fetched_at >= ?1 AND l.message_key NOT LIKE 'hash:%'
+             GROUP BY l.id",
+        )
+        .map_err(err("spam changes"))?;
+    let rows: Vec<(i64, i64, String, String, Option<String>, String)> = stmt
+        .query_map([since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+        .map_err(err("spam changes"))?
+        .collect::<Result<_, _>>()
+        .map_err(err("spam changes"))?;
+    let mut out = Vec::new();
+    for (id, account_id, remote_folder, message_id, state, folders) in rows {
+        let folders: Vec<&str> = folders.split('\u{1f}').collect();
+        let in_junk = folders.iter().any(|f| *f == junk);
+        let elsewhere = folders.iter().any(|f| *f != junk && !trash.contains(*f));
+        let now_state = match (in_junk, elsewhere) {
+            (true, false) => "spam",
+            (false, true) => "ham",
+            _ => continue,
+        };
+        match state.as_deref() {
+            None => set_local_state(conn, id, now_state)?,
+            Some(s) if s != now_state => {
+                out.push(SpamChange { ledger_id: id, account_id, remote_folder, message_id, to_spam: now_state == "spam" })
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+pub fn set_local_state(conn: &Connection, ledger_id: i64, state: &str) -> Result<(), String> {
+    conn.execute("UPDATE fetch_ledger SET local_state = ?2 WHERE id = ?1", params![ledger_id, state])
+        .map(|_| ())
+        .map_err(err("set local state"))
+}
+
+/// A reported message is now in `folder` at the source (UID 0: unknown).
+pub fn set_remote_place(conn: &Connection, ledger_id: i64, folder: &str, uid: u32, uid_validity: u32, state: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE fetch_ledger SET remote_folder = ?2, remote_uid = ?3, uid_validity = ?4, local_state = ?5 WHERE id = ?1",
+        params![ledger_id, folder, uid, uid_validity, state],
+    )
+    .map(|_| ())
+    .map_err(err("set remote place"))
+}
+
+/// Which of these Message-IDs Rave's cache of the local mailbox has (any folder).
+pub fn cached_message_ids(conn: &Connection, message_ids: &[String]) -> Result<HashSet<String>, String> {
+    let mut stmt = conn
+        .prepare_cached("SELECT 1 FROM messages WHERE message_id = ?1 LIMIT 1")
+        .map_err(err("message-id lookup"))?;
+    let mut out = HashSet::new();
+    for id in message_ids {
+        if stmt.exists([id]).map_err(err("message-id lookup"))? {
+            out.insert(id.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// Cached folders whose cache does not hold every message the server has
+/// (still loading, or never opened): Message-IDs not found in the cache are
+/// looked up on the server in these.
+pub fn incompletely_cached_folders(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT f.name FROM folders f
+             WHERE f.total_count > (SELECT COUNT(*) FROM messages m WHERE m.folder = f.name)
+             ORDER BY f.name",
+        )
+        .map_err(err("cache coverage"))?;
+    let rows = stmt.query_map([], |r| r.get(0)).map_err(err("cache coverage"))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(err("cache coverage"))
+}
+
+/// The local folder that takes spam: the one marked `\Junk`, else a folder
+/// named Junk or Spam, else "Junk".
+pub fn local_junk_folder(conn: &Connection) -> String {
+    let folders = crate::db::folders::get_all_folders(conn).unwrap_or_default();
+    folders
+        .iter()
+        .find(|f| f.flags.split(',').any(|fl| fl.trim().eq_ignore_ascii_case("\\Junk")))
+        .or_else(|| folders.iter().find(|f| f.name.eq_ignore_ascii_case("Junk")))
+        .or_else(|| folders.iter().find(|f| f.name.eq_ignore_ascii_case("Spam")))
+        .map(|f| f.name.clone())
+        .unwrap_or_else(|| "Junk".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::pool::open_test_db;
+
+    fn fields() -> AccountFields {
+        AccountFields {
+            name: "Gmail".into(),
+            host: "imap.gmail.com".into(),
+            port: 993,
+            security: "tls".into(),
+            username: "me@gmail.com".into(),
+            auth: "password".into(),
+            fetch_spam: true,
+            enabled: true,
+            apply_filters: true,
+            cleanup_days: Some(7),
+            backfill_days: None,
+            local_login: "me@example.com".into(),
+        }
+    }
+
+    fn entry(account_id: i64, key: &str) -> LedgerEntry {
+        LedgerEntry {
+            account_id,
+            remote_folder: "INBOX".into(),
+            remote_uid: 5,
+            uid_validity: 1,
+            message_key: key.into(),
+            size: 100,
+            fetched_at: 1000,
+            result: "append".into(),
+        }
+    }
+
+    #[test]
+    fn account_crud_and_cascade() {
+        let conn = open_test_db();
+        assert!(!has_enabled(&conn));
+        let id = insert_account(&conn, &fields(), b"sealed", 10).unwrap();
+        assert!(has_enabled(&conn));
+        let a = get_account(&conn, id).unwrap().unwrap();
+        assert_eq!((a.name.as_str(), a.port, a.cleanup_days, a.password_enc.as_slice()), ("Gmail", 993, Some(7), &b"sealed"[..]));
+
+        set_folder_state(&conn, id, "inbox", &FolderState { remote_name: "INBOX".into(), uid_validity: 1, last_uid: 9 }).unwrap();
+        // Saving without a new password keeps the old one; same server keeps the folder state.
+        let mut f = fields();
+        f.name = "Private".into();
+        assert!(update_account(&conn, id, &f, None, 20).unwrap());
+        let a = get_account(&conn, id).unwrap().unwrap();
+        assert_eq!((a.name.as_str(), a.password_enc.as_slice()), ("Private", &b"sealed"[..]));
+        assert!(get_folder_state(&conn, id, "inbox").unwrap().is_some());
+        // Another login starts over.
+        f.username = "other@gmail.com".into();
+        update_account(&conn, id, &f, Some(b"new"), 30).unwrap();
+        assert!(get_folder_state(&conn, id, "inbox").unwrap().is_none());
+        assert_eq!(get_account(&conn, id).unwrap().unwrap().password_enc, b"new");
+
+        assert!(ledger_insert(&conn, &entry(id, "<a@x>")).unwrap());
+        assert!(delete_account(&conn, id).unwrap());
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM fetch_ledger", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert!(!update_account(&conn, id, &f, None, 40).unwrap());
+    }
+
+    #[test]
+    fn ledger_dedups_per_account() {
+        let conn = open_test_db();
+        let a = insert_account(&conn, &fields(), b"x", 1).unwrap();
+        let b = insert_account(&conn, &fields(), b"x", 1).unwrap();
+        assert!(ledger_insert(&conn, &entry(a, "<m@x>")).unwrap());
+        assert!(!ledger_insert(&conn, &entry(a, "<m@x>")).unwrap());
+        // Another account may have fetched the same message.
+        assert!(ledger_insert(&conn, &entry(b, "<m@x>")).unwrap());
+        let known = ledger_known(&conn, a, &["<m@x>".into(), "<n@x>".into()]).unwrap();
+        assert_eq!(known, HashSet::from(["<m@x>".to_string()]));
+        assert_eq!(fetched_since(&conn, a, 0), 1);
+        assert_eq!(fetched_since(&conn, a, 2000), 0);
+        let mut local = entry(a, "<l@x>");
+        local.result = "local".into();
+        ledger_insert(&conn, &local).unwrap();
+        assert_eq!(fetched_since(&conn, a, 0), 1, "mail that was already here is not counted");
+    }
+}

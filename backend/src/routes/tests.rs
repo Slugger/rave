@@ -60,6 +60,18 @@
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            fetch_accounts_enabled: true,
+            fetch_allowed_ports: "993,143".to_string(),
+            fetch_allow_private_hosts: false,
+            fetch_allow_plain_imap: false,
+            lmtp_host: None,
+            lmtp_port: 24,
+            lmtp_recipient: "{login}".to_string(),
+            microsoft_client_id: None,
+            microsoft_client_secret: None,
+            microsoft_redirect_uri: None,
+            microsoft_tenant: None,
+            identity_smtp_enabled: true,
         })
     }
 
@@ -106,6 +118,18 @@
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            fetch_accounts_enabled: true,
+            fetch_allowed_ports: "993,143".to_string(),
+            fetch_allow_private_hosts: false,
+            fetch_allow_plain_imap: false,
+            lmtp_host: None,
+            lmtp_port: 24,
+            lmtp_recipient: "{login}".to_string(),
+            microsoft_client_id: None,
+            microsoft_client_secret: None,
+            microsoft_redirect_uri: None,
+            microsoft_tenant: None,
+            identity_smtp_enabled: true,
         })
     }
 
@@ -152,6 +176,18 @@
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            fetch_accounts_enabled: true,
+            fetch_allowed_ports: "993,143".to_string(),
+            fetch_allow_private_hosts: false,
+            fetch_allow_plain_imap: false,
+            lmtp_host: None,
+            lmtp_port: 24,
+            lmtp_recipient: "{login}".to_string(),
+            microsoft_client_id: None,
+            microsoft_client_secret: None,
+            microsoft_redirect_uri: None,
+            microsoft_tenant: None,
+            identity_smtp_enabled: true,
         })
     }
 
@@ -311,6 +347,18 @@
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            fetch_accounts_enabled: true,
+            fetch_allowed_ports: "993,143".to_string(),
+            fetch_allow_private_hosts: false,
+            fetch_allow_plain_imap: false,
+            lmtp_host: None,
+            lmtp_port: 24,
+            lmtp_recipient: "{login}".to_string(),
+            microsoft_client_id: None,
+            microsoft_client_secret: None,
+            microsoft_redirect_uri: None,
+            microsoft_tenant: None,
+            identity_smtp_enabled: true,
         }).expect("test PasskeyService with WebAuthn"))
     }
 
@@ -357,6 +405,18 @@
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            fetch_accounts_enabled: true,
+            fetch_allowed_ports: "993,143".to_string(),
+            fetch_allow_private_hosts: false,
+            fetch_allow_plain_imap: false,
+            lmtp_host: None,
+            lmtp_port: 24,
+            lmtp_recipient: "{login}".to_string(),
+            microsoft_client_id: None,
+            microsoft_client_secret: None,
+            microsoft_redirect_uri: None,
+            microsoft_tenant: None,
+            identity_smtp_enabled: true,
         }).expect("test PasskeyService"))
     }
 
@@ -401,6 +461,7 @@
             link_proxy_secret: None,
             draft_locks: Arc::new(crate::routes::drafts::DraftLocks::new()),
             db_pool_manager,
+            fetch: None,
         }
     }
 
@@ -5000,4 +5061,404 @@
         let json: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(json["storage"]["indexed"], 2);
         assert!(json["storage"]["search_index_bytes"].as_u64().unwrap() > 0);
+    }
+
+    // -----------------------------------------------------------------------
+    // Other accounts (fetch accounts)
+    // -----------------------------------------------------------------------
+
+    mod fetch_accounts {
+        use super::*;
+        use crate::fetch::fake::{service, FakeRemote};
+
+        async fn call_json(app: axum::Router, method: &str, uri: &str, auth: (&str, &str, &str), body: &str) -> (StatusCode, serde_json::Value) {
+            let mut req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("x-requested-with", "XMLHttpRequest")
+                .header("content-type", "application/json");
+            for (name, value) in auth_headers(auth.0, auth.1, auth.2) {
+                req = req.header(name, value);
+            }
+            let response = app.oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+        }
+
+        struct Setup {
+            _data: TempDir,
+            app: axum::Router,
+            auth: (String, String, String),
+            remote: FakeRemote,
+        }
+
+        fn setup(enabled: bool) -> Setup {
+            let data = TempDir::new().unwrap();
+            let dir = data.path().to_str().unwrap().to_string();
+            let store = test_store();
+            let auth = setup_test_account(&store, "anna@example.com");
+            provision_user_db(&dir, &crate::auth::user_data::hash_email("anna@example.com"));
+            let pool = test_db_pool_manager(&dir);
+            let remote = FakeRemote::gmail();
+            let fetch = enabled.then(|| Arc::new(service(Arc::clone(&pool), remote.clone(), None)));
+            let app = create_router(AppServices {
+                config: test_config_with_imap("/tmp", &dir),
+                store,
+                db_pool_manager: pool,
+                search_engine: test_search_engine(&dir),
+                fetch,
+                ..test_services("/tmp")
+            });
+            Setup { _data: data, app, auth, remote }
+        }
+
+        fn auth(s: &Setup) -> (&str, &str, &str) {
+            (&s.auth.0, &s.auth.1, &s.auth.2)
+        }
+
+        const NEW: &str = r#"{"name":"Gmail","host":"imap.gmail.com","port":993,"security":"tls","username":"anna@gmail.com","password":"secret","fetch_spam":true,"cleanup_days":7}"#;
+
+        #[tokio::test]
+        async fn crud_never_returns_the_password() {
+            let s = setup(true);
+            let (status, list) = call_json(s.app.clone(), "GET", "/api/fetch-accounts", auth(&s), "").await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(list["accounts"], serde_json::json!([]));
+            assert_eq!(list["lmtp"], false);
+
+            let (status, test) = call_json(s.app.clone(), "POST", "/api/fetch-accounts/test", auth(&s), NEW).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(test["spam_folder"], "[Gmail]/Spam");
+            assert_eq!(test["trash_folder"], "[Gmail]/Trash");
+            assert_eq!(test["all_mail"], true);
+
+            let (status, created) = call_json(s.app.clone(), "POST", "/api/fetch-accounts", auth(&s), NEW).await;
+            assert_eq!(status, StatusCode::CREATED, "{created}");
+            let id = created["id"].as_i64().unwrap();
+            assert_eq!(created["cleanup_days"], 7);
+            assert_eq!(created["username"], "anna@gmail.com");
+
+            // Saved without a password: the stored one is kept.
+            let edit = r#"{"name":"Private","host":"imap.gmail.com","port":993,"security":"tls","username":"anna@gmail.com","fetch_spam":false}"#;
+            let (status, updated) = call_json(s.app.clone(), "PUT", &format!("/api/fetch-accounts/{id}"), auth(&s), edit).await;
+            assert_eq!(status, StatusCode::OK, "{updated}");
+            assert_eq!(updated["name"], "Private");
+            // Testing a saved account without typing the password again.
+            let (status, _) = call_json(s.app.clone(), "POST", "/api/fetch-accounts/test", auth(&s), &edit.replace('{', &format!("{{\"id\":{id},"))).await;
+            assert_eq!(status, StatusCode::OK);
+
+            let (_, list) = call_json(s.app.clone(), "GET", "/api/fetch-accounts", auth(&s), "").await;
+            let text = list.to_string();
+            assert!(!text.contains("secret") && !text.contains("password_enc") && !text.contains("\"password\":"), "{text}");
+            assert_eq!(list["accounts"][0]["name"], "Private");
+
+            let (status, status_json) = call_json(s.app.clone(), "GET", "/api/status", auth(&s), "").await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(status_json["other_accounts"][0]["name"], "Private");
+
+            let (status, report) = call_json(s.app.clone(), "POST", &format!("/api/fetch-accounts/{id}/fetch"), auth(&s), "").await;
+            assert_eq!(status, StatusCode::OK, "{report}");
+            assert_eq!(report["fetched"], 0);
+
+            let (status, plan) = call_json(s.app.clone(), "POST", &format!("/api/fetch-accounts/{id}/cleanup"), auth(&s), r#"{"days":7}"#).await;
+            assert_eq!(status, StatusCode::OK, "{plan}");
+            assert_eq!(plan["trash"], "[Gmail]/Trash");
+
+            let (status, deleted) = call_json(s.app.clone(), "DELETE", &format!("/api/fetch-accounts/{id}"), auth(&s), "").await;
+            assert_eq!((status, &deleted["deleted"]), (StatusCode::OK, &serde_json::json!(true)));
+            let (_, list) = call_json(s.app.clone(), "GET", "/api/fetch-accounts", auth(&s), "").await;
+            assert_eq!(list["accounts"], serde_json::json!([]));
+        }
+
+        #[tokio::test]
+        async fn a_wrong_password_or_plain_imap_is_refused_with_a_code() {
+            let s = setup(true);
+            let wrong = NEW.replace("secret", "nope");
+            let (status, body) = call_json(s.app.clone(), "POST", "/api/fetch-accounts", auth(&s), &wrong).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(body["error"]["code"], "FETCH_AUTH_FAILED");
+            let plain = NEW.replace("\"tls\"", "\"plain\"");
+            let (_, body) = call_json(s.app.clone(), "POST", "/api/fetch-accounts/test", auth(&s), &plain).await;
+            assert_eq!(body["error"]["code"], "FETCH_PLAIN_NOT_ALLOWED");
+            let (_, body) = call_json(s.app.clone(), "POST", "/api/fetch-accounts/test", auth(&s), &NEW.replace("imap.gmail.com", "")).await;
+            assert_eq!(body["error"]["code"], "FETCH_INVALID");
+            assert_eq!(body["error"]["detail"], "host");
+            assert_eq!(s.remote.state.lock().unwrap().logins, 0);
+        }
+
+        /// A token endpoint answering every request with `body` (JSON).
+        async fn fake_token_endpoint(body: String) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/token", listener.local_addr().unwrap());
+            let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let log = seen.clone();
+            tokio::spawn(async move {
+                while let Ok((mut sock, _)) = listener.accept().await {
+                    let mut buf = vec![0u8; 8192];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    log.lock().unwrap().push(String::from_utf8_lossy(&buf[..n]).to_string());
+                    let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                }
+            });
+            (url, seen)
+        }
+
+        #[tokio::test]
+        async fn sign_in_with_google_creates_an_oauth_account() {
+            use base64::Engine;
+            let data = TempDir::new().unwrap();
+            let dir = data.path().to_str().unwrap().to_string();
+            let store = test_store();
+            let auth = setup_test_account(&store, "anna@example.com");
+            provision_user_db(&dir, &crate::auth::user_data::hash_email("anna@example.com"));
+            let pool = test_db_pool_manager(&dir);
+            let remote = FakeRemote::gmail();
+            remote.state.lock().unwrap().password = "access-1".into();
+            let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"email":"anna@gmail.com"}"#);
+            let (token_url, seen) = fake_token_endpoint(format!(
+                r#"{{"access_token":"access-1","expires_in":3600,"refresh_token":"refresh-1","id_token":"h.{claims}.s"}}"#
+            ))
+            .await;
+            let mut svc = service(Arc::clone(&pool), remote.clone(), None);
+            svc.oauth = vec![crate::fetch::oauth::Provider {
+                id: "google",
+                client_id: "cid".into(),
+                client_secret: "csecret".into(),
+                redirect_uri: "https://rave.example/api/calendar/google/callback".into(),
+                auth_url: "https://accounts.google.com/o/oauth2/v2/auth".into(),
+                token_url,
+                scope: "openid email https://mail.google.com/",
+                imap_host: "imap.gmail.com",
+                imap_port: 993,
+            }];
+            let svc = Arc::new(svc);
+            let app = create_router(AppServices {
+                config: test_config_with_imap("/tmp", &dir),
+                store,
+                db_pool_manager: pool,
+                search_engine: test_search_engine(&dir),
+                fetch: Some(Arc::clone(&svc)),
+                ..test_services("/tmp")
+            });
+            let a = (auth.0.as_str(), auth.1.as_str(), auth.2.as_str());
+
+            let (_, list) = call_json(app.clone(), "GET", "/api/fetch-accounts", a, "").await;
+            assert_eq!(list["oauth"], serde_json::json!(["google"]));
+
+            // Start: the login URL and the nonce cookie.
+            let mut req = Request::builder()
+                .method("POST")
+                .uri("/api/fetch-accounts/oauth/google/start")
+                .header("x-requested-with", "XMLHttpRequest")
+                .header("content-type", "application/json");
+            for (name, value) in auth_headers(a.0, a.1, a.2) {
+                req = req.header(name, value);
+            }
+            let res = app.clone().oneshot(req.body(Body::from(r#"{"fetch_spam":true,"cleanup_days":7}"#)).unwrap()).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let cookie = res.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+            assert!(cookie.starts_with("rav_mail_oauth="));
+            let body: serde_json::Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+            let url = body["url"].as_str().unwrap();
+            let state = url.split("state=").nth(1).unwrap().split('&').next().unwrap().to_string();
+
+            // Google returns the browser to the calendar callback, which hands it over.
+            let callback = |cookie: Option<String>| {
+                let mut r = Request::builder().uri(format!("/api/calendar/google/callback?code=the-code&state={state}"));
+                if let Some(c) = cookie {
+                    r = r.header("cookie", c);
+                }
+                app.clone().oneshot(r.body(Body::empty()).unwrap())
+            };
+            let res = callback(None).await.unwrap();
+            assert_eq!(res.status(), StatusCode::SEE_OTHER);
+            assert!(res.headers()["location"].to_str().unwrap().contains("fetch_oauth=expired"), "another browser");
+            let res = callback(Some(cookie)).await.unwrap();
+            assert_eq!(res.headers()["location"].to_str().unwrap(), "/mail?fetch_oauth=connected#/settings/otherAccounts");
+            assert!(seen.lock().unwrap()[0].contains("grant_type=authorization_code"));
+
+            let (_, list) = call_json(app.clone(), "GET", "/api/fetch-accounts", a, "").await;
+            let acct = &list["accounts"][0];
+            assert_eq!((acct["auth"].as_str(), acct["username"].as_str(), acct["host"].as_str()), (Some("google"), Some("anna@gmail.com"), Some("imap.gmail.com")));
+            assert_eq!((acct["fetch_spam"].as_bool(), acct["cleanup_days"].as_u64()), (Some(true), Some(7)));
+            assert!(!list.to_string().contains("refresh-1"));
+
+            // Fetching logs in with XOAUTH2 and the access token.
+            let id = acct["id"].as_i64().unwrap();
+            let (status, _) = call_json(app.clone(), "POST", &format!("/api/fetch-accounts/{id}/fetch"), a, "").await;
+            assert_eq!(status, StatusCode::OK);
+            // An expired token is renewed with the refresh token.
+            svc.cache_token(&crate::auth::user_data::hash_email("anna@example.com"), id, "stale", -1000);
+            remote.state.lock().unwrap().password = "access-1".into();
+            let (status, _) = call_json(app.clone(), "POST", &format!("/api/fetch-accounts/{id}/fetch"), a, "").await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(seen.lock().unwrap().iter().any(|r| r.contains("grant_type=refresh_token") && r.contains("refresh_token=refresh-1")));
+        }
+
+        #[tokio::test]
+        async fn the_feature_can_be_turned_off() {
+            let s = setup(false);
+            let (status, body) = call_json(s.app.clone(), "GET", "/api/fetch-accounts", auth(&s), "").await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(body["error"]["code"], "FETCH_DISABLED");
+            let (status, _) = call_json(s.app.clone(), "POST", "/api/fetch-accounts", auth(&s), NEW).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            let (_, status_json) = call_json(s.app.clone(), "GET", "/api/status", auth(&s), "").await;
+            assert!(status_json["other_accounts"].is_null());
+            let (_, health) = call_json(s.app.clone(), "GET", "/api/health", auth(&s), "").await;
+            assert!(!health["capabilities"].as_array().unwrap().iter().any(|c| c == "fetch_accounts"));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Sending through another server per identity
+    // -----------------------------------------------------------------------
+
+    mod identity_smtp {
+        use super::*;
+        use crate::fetch::fake::{service, FakeRemote};
+
+        async fn call(app: axum::Router, method: &str, uri: &str, auth: (&str, &str, &str), body: &str) -> (StatusCode, serde_json::Value) {
+            let mut req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("x-requested-with", "XMLHttpRequest")
+                .header("content-type", "application/json");
+            for (name, value) in auth_headers(auth.0, auth.1, auth.2) {
+                req = req.header(name, value);
+            }
+            let response = app.oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+        }
+
+        struct Setup {
+            _data: TempDir,
+            app: axum::Router,
+            auth: (String, String, String),
+            smtp: Arc<MockSmtpClient>,
+            remote: FakeRemote,
+            pool: Arc<crate::db::pool::DbPoolManager>,
+        }
+
+        fn setup(smtp: MockSmtpClient, enabled: bool) -> Setup {
+            let data = TempDir::new().unwrap();
+            let dir = data.path().to_str().unwrap().to_string();
+            let store = test_store();
+            let auth = setup_test_account(&store, "hek@ekblad.example");
+            provision_user_db(&dir, &crate::auth::user_data::hash_email("hek@ekblad.example"));
+            let pool = test_db_pool_manager(&dir);
+            let mut config = (*test_config_with_smtp("/tmp", &dir)).clone();
+            config.fetch_allow_private_hosts = true; // no DNS in tests
+            config.identity_smtp_enabled = enabled;
+            let smtp = Arc::new(smtp);
+            let remote = FakeRemote::gmail();
+            let fetch = Arc::new(service(Arc::clone(&pool), remote.clone(), None));
+            let app = create_router(AppServices {
+                config: Arc::new(config),
+                store,
+                smtp_client: smtp.clone(),
+                db_pool_manager: Arc::clone(&pool),
+                search_engine: test_search_engine(&dir),
+                fetch: Some(fetch),
+                ..test_services("/tmp")
+            });
+            Setup { _data: data, app, auth, smtp, remote, pool }
+        }
+
+        fn a(s: &Setup) -> (&str, &str, &str) {
+            (&s.auth.0, &s.auth.1, &s.auth.2)
+        }
+
+        async fn identity(s: &Setup, email: &str) -> i64 {
+            let (status, body) = call(s.app.clone(), "POST", "/api/identities", a(s), &format!(r#"{{"email":"{email}","display_name":"Henrik"}}"#)).await;
+            assert_eq!(status, StatusCode::CREATED);
+            body["id"].as_i64().unwrap()
+        }
+
+        const MAILGUN: &str = r#"{"mode":"custom","host":"smtp.eu.mailgun.org","port":587,"security":"starttls","username":"postmaster@company.example","password":"mg-secret"}"#;
+
+        #[tokio::test]
+        async fn custom_server_is_saved_tested_and_used_for_sending() {
+            let s = setup(MockSmtpClient::new(), true);
+            let id = identity(&s, "anna@company.example").await;
+            let (status, saved) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), MAILGUN).await;
+            assert_eq!(status, StatusCode::OK, "{saved}");
+            assert_eq!(saved["smtp"]["has_password"], true);
+            // The login was tried before saving.
+            assert_eq!(s.smtp.used.lock().unwrap().len(), 1);
+
+            let (_, list) = call(s.app.clone(), "GET", "/api/identities", a(&s), "").await;
+            let text = list.to_string();
+            assert!(!text.contains("mg-secret") && !text.contains("password_enc"), "{text}");
+            assert_eq!(list["identities"][0]["smtp"]["host"], "smtp.eu.mailgun.org");
+
+            // Send test: a message to the user's own address through that server.
+            let body = format!(r#"{{"identity_id":{id},"send":true,"mode":"custom","host":"smtp.eu.mailgun.org","port":587,"security":"starttls","username":"postmaster@company.example"}}"#);
+            let (status, res) = call(s.app.clone(), "POST", "/api/identities/smtp/test", a(&s), &body).await;
+            assert_eq!(status, StatusCode::OK, "{res}");
+            assert_eq!(res["sent_to"], "hek@ekblad.example");
+            assert_eq!(s.smtp.last_sent().unwrap().to, vec!["hek@ekblad.example".to_string()]);
+
+            // Sending as the identity goes through it; without it, the default server.
+            let (status, _) = call(s.app.clone(), "POST", "/api/messages/send", a(&s), &format!(r#"{{"to":["kund@example.com"],"subject":"Offert","text_body":"Hej","from_identity_id":{id}}}"#)).await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, _) = call(s.app.clone(), "POST", "/api/messages/send", a(&s), r#"{"to":["kund@example.com"],"subject":"Privat","text_body":"Hej"}"#).await;
+            assert_eq!(status, StatusCode::OK);
+            let used = s.smtp.used.lock().unwrap().clone();
+            let hosts: Vec<&str> = used.iter().map(|u| u.0.as_str()).collect();
+            assert_eq!(hosts, vec!["smtp.eu.mailgun.org", "smtp.eu.mailgun.org", "smtp.eu.mailgun.org", "smtp.example.com"]);
+
+            // Back to the default server.
+            let (status, saved) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), r#"{"mode":"default"}"#).await;
+            assert_eq!((status, saved["smtp"].is_null()), (StatusCode::OK, true));
+        }
+
+        #[tokio::test]
+        async fn a_rejected_login_is_not_saved() {
+            let s = setup(MockSmtpClient::new().with_error(crate::smtp::error::SmtpError::AuthenticationFailed), true);
+            let id = identity(&s, "anna@company.example").await;
+            let (status, body) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), MAILGUN).await;
+            assert!(!status.is_success());
+            assert_eq!(body["error"]["code"], "SMTP_AUTH_FAILED");
+            let (_, list) = call(s.app.clone(), "GET", "/api/identities", a(&s), "").await;
+            assert!(list["identities"][0]["smtp"].is_null());
+            let (_, body) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), &MAILGUN.replace("587", "25")).await;
+            assert_eq!(body["error"]["code"], "IDENTITY_SMTP_PORT_NOT_ALLOWED");
+        }
+
+        #[tokio::test]
+        async fn a_connected_account_lends_its_login() {
+            let s = setup(MockSmtpClient::new(), true);
+            let user = crate::auth::user_data::hash_email("hek@ekblad.example");
+            let svc = service(Arc::clone(&s.pool), s.remote.clone(), None);
+            let sealed = svc.seal(b"secret");
+            let account = crate::db::pool::with_user_db(&s.pool, &user, move |c| {
+                crate::db::fetch_accounts::insert_account(c, &crate::db::fetch_accounts::AccountFields {
+                    name: "Jobb".into(), host: "imap.gmail.com".into(), port: 993, security: "tls".into(),
+                    username: "anna@work.example".into(), auth: "password".into(), fetch_spam: false, enabled: false,
+                    apply_filters: true, cleanup_days: None, backfill_days: None, local_login: "hek@ekblad.example".into(),
+                }, &sealed, 1)
+            }).await.unwrap();
+            let id = identity(&s, "anna@work.example").await;
+            let body = format!(r#"{{"mode":"account","account_id":{account},"host":"smtp.gmail.com","port":465,"security":"tls"}}"#);
+            let (status, saved) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), &body).await;
+            assert_eq!(status, StatusCode::OK, "{saved}");
+            assert_eq!(s.smtp.used.lock().unwrap()[0], ("smtp.gmail.com".to_string(), 465, "anna@work.example".to_string(), false));
+            let body = format!(r#"{{"mode":"account","account_id":{},"host":"smtp.gmail.com","port":465,"security":"tls"}}"#, account + 99);
+            let (_, err) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), &body).await;
+            assert_eq!(err["error"]["code"], "IDENTITY_SMTP_ACCOUNT_MISSING");
+        }
+
+        #[tokio::test]
+        async fn the_feature_can_be_turned_off() {
+            let s = setup(MockSmtpClient::new(), false);
+            let id = identity(&s, "anna@company.example").await;
+            let (status, body) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), MAILGUN).await;
+            assert_eq!((status, &body["error"]["code"]), (StatusCode::NOT_FOUND, &serde_json::json!("IDENTITY_SMTP_DISABLED")));
+        }
     }

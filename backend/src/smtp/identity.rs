@@ -1,0 +1,429 @@
+//! Sending through another server, per identity (Settings → Identities →
+//! Send through):
+//!
+//! - **Default**: Rave's configured SMTP server with the user's own login (no
+//!   row in `identity_smtp`).
+//! - **A connected account** (Other accounts): its login, the app password or
+//!   the OAuth token (SASL XOAUTH2), which Google, Microsoft, iCloud and Yahoo
+//!   take for SMTP as for IMAP. Host and port are stored on the identity
+//!   (filled in from the autoconfig lookup, editable).
+//! - **A custom server** (e.g. a Mailgun relay): host, port, implicit TLS (465)
+//!   or STARTTLS (587), username and password. The password is stored
+//!   AES-256-GCM encrypted with the server key `data_dir/identity_smtp.key`
+//!   and never sent back to the browser.
+//!
+//! Every send path (send now, undo send and scheduled send through the outbox
+//! worker, replies and forwards) goes through `routes::send::perform_send`,
+//! which asks `credentials` for the transport of the From identity. The copy
+//! in Sent is saved here as before; Gmail and Outlook also keep their own copy
+//! in the account's Sent folder.
+//!
+//! Only ports 465, 587 and 2525 are used, the TLS certificate is checked
+//! against the system roots, and (unless `FETCH_ALLOW_PRIVATE_HOSTS`) hosts on
+//! private networks are refused. `IDENTITY_SMTP_ENABLED=false` turns the
+//! feature off (identities then send through the default server).
+
+use std::sync::OnceLock;
+
+use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::{Aes256Gcm, Key, Nonce};
+use rand::RngCore;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+use super::types::SmtpCredentials;
+use crate::error::AppError;
+
+/// Ports an identity may send through.
+pub const ALLOWED_PORTS: [u16; 3] = [465, 587, 2525];
+
+/// Error codes (translated in the frontend, `errors.server`).
+pub mod codes {
+    pub const DISABLED: &str = "IDENTITY_SMTP_DISABLED";
+    /// A field is missing or wrong; `detail` names it.
+    pub const INVALID: &str = "IDENTITY_SMTP_INVALID";
+    /// The identity sends through an account that was removed.
+    pub const ACCOUNT_MISSING: &str = "IDENTITY_SMTP_ACCOUNT_MISSING";
+    /// `detail` has the port.
+    pub const PORT_NOT_ALLOWED: &str = "IDENTITY_SMTP_PORT_NOT_ALLOWED";
+    pub const HOST_NOT_ALLOWED: &str = "IDENTITY_SMTP_HOST_NOT_ALLOWED";
+}
+
+static CIPHER: OnceLock<Aes256Gcm> = OnceLock::new();
+
+/// Load (or create) the server key for custom SMTP passwords.
+pub fn init(data_dir: &str) -> Result<(), String> {
+    let key = crate::link_proxy::load_or_create_key_file(data_dir, "identity_smtp.key")?;
+    let _ = CIPHER.set(Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key)));
+    Ok(())
+}
+
+fn cipher() -> Option<&'static Aes256Gcm> {
+    #[cfg(test)]
+    return Some(CIPHER.get_or_init(|| Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&[9u8; 32]))));
+    #[cfg(not(test))]
+    CIPHER.get()
+}
+
+pub fn seal(plain: &[u8]) -> Result<Vec<u8>, String> {
+    let c = cipher().ok_or("identity SMTP key not loaded")?;
+    let mut nonce = [0u8; 12];
+    rand::rng().fill_bytes(&mut nonce);
+    let mut out = nonce.to_vec();
+    out.extend(c.encrypt(Nonce::from_slice(&nonce), plain).map_err(|_| "encrypt failed")?);
+    Ok(out)
+}
+
+pub fn open(sealed: &[u8]) -> Option<Vec<u8>> {
+    if sealed.len() < 12 {
+        return None;
+    }
+    let (nonce, ct) = sealed.split_at(12);
+    cipher()?.decrypt(Nonce::from_slice(nonce), ct).ok()
+}
+
+/// How an identity sends, as stored.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// "account" or "custom".
+    pub mode: String,
+    pub account_id: Option<i64>,
+    pub host: String,
+    pub port: u16,
+    /// "tls" or "starttls".
+    pub security: String,
+    pub username: String,
+    pub password_enc: Option<Vec<u8>>,
+}
+
+/// What the browser sees: no password.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct View {
+    pub mode: String,
+    pub account_id: Option<i64>,
+    pub host: String,
+    pub port: u16,
+    pub security: String,
+    pub username: String,
+    pub has_password: bool,
+}
+
+impl From<&Settings> for View {
+    fn from(s: &Settings) -> Self {
+        View {
+            mode: s.mode.clone(),
+            account_id: s.account_id,
+            host: s.host.clone(),
+            port: s.port,
+            security: s.security.clone(),
+            username: s.username.clone(),
+            has_password: s.password_enc.is_some(),
+        }
+    }
+}
+
+fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Settings> {
+    Ok(Settings {
+        mode: r.get(0)?,
+        account_id: r.get(1)?,
+        host: r.get(2)?,
+        port: r.get(3)?,
+        security: r.get(4)?,
+        username: r.get(5)?,
+        password_enc: r.get(6)?,
+    })
+}
+
+const COLS: &str = "mode, account_id, host, port, security, username, password_enc";
+
+pub fn get(conn: &Connection, identity_id: i64) -> Result<Option<Settings>, String> {
+    conn.query_row(&format!("SELECT {COLS} FROM identity_smtp WHERE identity_id = ?1"), [identity_id], row)
+        .optional()
+        .map_err(|e| format!("identity smtp: {e}"))
+}
+
+/// Every identity's settings: identity id → settings.
+pub fn all(conn: &Connection) -> Result<std::collections::HashMap<i64, Settings>, String> {
+    let mut stmt = conn
+        .prepare(&format!("SELECT identity_id, {COLS} FROM identity_smtp"))
+        .map_err(|e| format!("identity smtp: {e}"))?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                Settings {
+                    mode: r.get(1)?,
+                    account_id: r.get(2)?,
+                    host: r.get(3)?,
+                    port: r.get(4)?,
+                    security: r.get(5)?,
+                    username: r.get(6)?,
+                    password_enc: r.get(7)?,
+                },
+            ))
+        })
+        .map_err(|e| format!("identity smtp: {e}"))?;
+    rows.collect::<Result<_, _>>().map_err(|e| format!("identity smtp: {e}"))
+}
+
+/// Save (or with `None`, remove: back to the default server).
+pub fn set(conn: &Connection, identity_id: i64, s: Option<&Settings>) -> Result<(), String> {
+    match s {
+        None => conn.execute("DELETE FROM identity_smtp WHERE identity_id = ?1", [identity_id]),
+        Some(s) => conn.execute(
+            "INSERT INTO identity_smtp (identity_id, mode, account_id, host, port, security, username, password_enc, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, strftime('%s', 'now'))
+             ON CONFLICT(identity_id) DO UPDATE SET mode = ?2, account_id = ?3, host = ?4, port = ?5, security = ?6,
+                 username = ?7, password_enc = ?8, updated_at = strftime('%s', 'now')",
+            params![identity_id, s.mode, s.account_id, s.host, s.port, s.security, s.username, s.password_enc],
+        ),
+    }
+    .map(|_| ())
+    .map_err(|e| format!("identity smtp: {e}"))
+}
+
+/// The identity a send goes out as: the chosen one, else the one whose
+/// address is the From address.
+pub fn identity_for(conn: &Connection, identity_id: Option<i64>, from: &str) -> Result<Option<i64>, String> {
+    if identity_id.is_some() {
+        return Ok(identity_id);
+    }
+    conn.query_row("SELECT id FROM identities WHERE lower(email) = lower(?1) LIMIT 1", [from], |r| r.get(0))
+        .optional()
+        .map_err(|e| format!("identity lookup: {e}"))
+}
+
+fn err(code: &'static str, msg: &str) -> AppError {
+    AppError::BadRequest(msg.to_string()).with_code(code)
+}
+
+/// Check a server before it is used: allowed port, and (unless allowed) a
+/// host that resolves to public addresses only.
+pub async fn check_server(host: &str, port: u16, allow_private: bool) -> Result<(), AppError> {
+    if !ALLOWED_PORTS.contains(&port) {
+        return Err(err(codes::PORT_NOT_ALLOWED, "This port is not allowed for sending").with_detail(port.to_string()));
+    }
+    if host.trim().is_empty() || host.chars().any(|c| c.is_whitespace() || c == '/' || c == '@') {
+        return Err(err(codes::INVALID, "Check the server").with_detail("host"));
+    }
+    if !allow_private {
+        let addrs = tokio::time::timeout(std::time::Duration::from_secs(10), tokio::net::lookup_host((host, port)))
+            .await
+            .map_err(|_| AppError::BadRequest("timeout".into()).with_code(crate::error::codes::SERVER_TIMEOUT))?
+            .map_err(|_| AppError::BadRequest("unreachable".into()).with_code(crate::error::codes::SERVER_UNREACHABLE))?;
+        if addrs.into_iter().any(|a| crate::net_guard::is_non_public_ip(a.ip())) {
+            return Err(err(codes::HOST_NOT_ALLOWED, "This server is on a private network"));
+        }
+    }
+    Ok(())
+}
+
+/// SMTP credentials for a server and login (system TLS roots).
+pub fn smtp_credentials(host: &str, port: u16, security: &str, username: &str, password: String, xoauth2: bool) -> SmtpCredentials {
+    SmtpCredentials {
+        host: host.to_string(),
+        connect_host: host.to_string(),
+        port,
+        tls: true,
+        email: username.to_string(),
+        password,
+        tls_params: None,
+        starttls: Some(security == "starttls"),
+        xoauth2,
+    }
+}
+
+/// The login for an identity's settings (custom password, or the connected
+/// account's password / OAuth token).
+pub async fn credentials_from(
+    s: &Settings,
+    user_hash: &str,
+    fetch: Option<&crate::fetch::FetchService>,
+) -> Result<SmtpCredentials, AppError> {
+    match s.mode.as_str() {
+        "account" => {
+            let fetch = fetch.ok_or_else(|| err(codes::ACCOUNT_MISSING, "Other accounts are turned off on this server"))?;
+            let id = s.account_id.ok_or_else(|| err(codes::ACCOUNT_MISSING, "The account this identity sends through was removed"))?;
+            let account = fetch
+                .load(user_hash, id)
+                .await
+                .map_err(|_| err(codes::ACCOUNT_MISSING, "The account this identity sends through was removed"))?;
+            let login = fetch.login_for(user_hash, &account).await?;
+            Ok(smtp_credentials(&s.host, s.port, &s.security, &login.username, login.password, login.xoauth2))
+        }
+        _ => {
+            let password = s
+                .password_enc
+                .as_deref()
+                .and_then(open)
+                .and_then(|p| String::from_utf8(p).ok())
+                .ok_or_else(|| err(codes::INVALID, "The stored SMTP password cannot be read; enter it again").with_detail("password"))?;
+            Ok(smtp_credentials(&s.host, s.port, &s.security, &s.username, password, false))
+        }
+    }
+}
+
+/// The transport for a send as `identity_id` / `from`: `None` for the default server.
+pub async fn credentials(
+    db: &crate::db::pool::DbPoolManager,
+    user_hash: &str,
+    identity_id: Option<i64>,
+    from: &str,
+    config: &crate::config::AppConfig,
+    fetch: Option<&crate::fetch::FetchService>,
+) -> Result<Option<SmtpCredentials>, AppError> {
+    if !config.identity_smtp_enabled {
+        return Ok(None);
+    }
+    let from = from.to_string();
+    let settings = crate::db::pool::with_user_db(db, user_hash, move |c| match identity_for(c, identity_id, &from)? {
+        Some(id) => get(c, id),
+        None => Ok(None),
+    })
+    .await
+    .map_err(AppError::InternalError)?;
+    let Some(s) = settings else { return Ok(None) };
+    check_server(&s.host, s.port, config.fetch_allow_private_hosts).await?;
+    credentials_from(&s, user_hash, fetch).await.map(Some)
+}
+
+/// What Settings sends for an identity.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Input {
+    /// "default", "account" or "custom".
+    pub mode: String,
+    #[serde(default)]
+    pub account_id: Option<i64>,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default)]
+    pub security: String,
+    #[serde(default)]
+    pub username: String,
+    /// Custom servers: omitted to keep the stored one.
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
+/// Turn the form into settings (`None`: the default server), keeping the
+/// stored password when none is given.
+pub fn settings_from(input: &Input, old: Option<&Settings>) -> Result<Option<Settings>, AppError> {
+    let invalid = |f: &str| err(codes::INVALID, "Check this field").with_detail(f);
+    if input.mode == "default" {
+        return Ok(None);
+    }
+    if !["account", "custom"].contains(&input.mode.as_str()) {
+        return Err(invalid("mode"));
+    }
+    if !["tls", "starttls"].contains(&input.security.as_str()) {
+        return Err(invalid("security"));
+    }
+    let host = input.host.trim().to_ascii_lowercase();
+    if host.is_empty() {
+        return Err(invalid("host"));
+    }
+    let mut s = Settings {
+        mode: input.mode.clone(),
+        account_id: None,
+        host,
+        port: input.port,
+        security: input.security.clone(),
+        username: String::new(),
+        password_enc: None,
+    };
+    if s.mode == "account" {
+        s.account_id = Some(input.account_id.ok_or_else(|| invalid("account"))?);
+    } else {
+        s.username = input.username.trim().to_string();
+        if s.username.is_empty() {
+            return Err(invalid("username"));
+        }
+        s.password_enc = match input.password.as_deref().filter(|p| !p.is_empty()) {
+            Some(p) => Some(seal(p.as_bytes()).map_err(AppError::InternalError)?),
+            None => old.filter(|o| o.mode == "custom").and_then(|o| o.password_enc.clone()),
+        };
+        if s.password_enc.is_none() {
+            return Err(invalid("password"));
+        }
+    }
+    Ok(Some(s))
+}
+
+/// Outgoing servers of the providers that share their login with IMAP, for
+/// an identity sending through a connected account: (host, port, security).
+pub fn provider_smtp(imap_host: &str) -> Option<(&'static str, u16, &'static str)> {
+    match imap_host.to_ascii_lowercase().as_str() {
+        "imap.gmail.com" => Some(("smtp.gmail.com", 465, "tls")),
+        "outlook.office365.com" | "imap-mail.outlook.com" => Some(("smtp.office365.com", 587, "starttls")),
+        "imap.mail.me.com" => Some(("smtp.mail.me.com", 587, "starttls")),
+        "imap.mail.yahoo.com" => Some(("smtp.mail.yahoo.com", 465, "tls")),
+        "imap.fastmail.com" => Some(("smtp.fastmail.com", 465, "tls")),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::pool::open_test_db;
+
+    fn custom(password: Option<&str>) -> Input {
+        Input {
+            mode: "custom".into(),
+            account_id: None,
+            host: "smtp.eu.mailgun.org".into(),
+            port: 587,
+            security: "starttls".into(),
+            username: "postmaster@company.example".into(),
+            password: password.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn passwords_are_sealed_and_kept() {
+        let s = settings_from(&custom(Some("mg-secret")), None).unwrap().unwrap();
+        let sealed = s.password_enc.clone().unwrap();
+        assert!(!sealed.windows(9).any(|w| w == b"mg-secret"));
+        assert_eq!(open(&sealed).unwrap(), b"mg-secret");
+        // Saved again without a password: the stored one stays.
+        let again = settings_from(&custom(None), Some(&s)).unwrap().unwrap();
+        assert_eq!(again.password_enc, s.password_enc);
+        // A new custom server needs one.
+        assert!(settings_from(&custom(None), None).is_err());
+        assert_eq!(settings_from(&Input { mode: "default".into(), ..custom(None) }, Some(&s)).unwrap(), None);
+        assert!(!format!("{:?}", View::from(&s)).contains("mg-secret"));
+    }
+
+    #[test]
+    fn stored_per_identity_and_found_by_from_address() {
+        let conn = open_test_db();
+        conn.execute("INSERT INTO identities (display_name, email) VALUES ('', 'anna@company.example')", []).unwrap();
+        let id = conn.last_insert_rowid();
+        assert_eq!(identity_for(&conn, None, "ANNA@company.example").unwrap(), Some(id));
+        assert_eq!(identity_for(&conn, None, "other@x").unwrap(), None);
+        let s = settings_from(&custom(Some("p")), None).unwrap().unwrap();
+        set(&conn, id, Some(&s)).unwrap();
+        assert_eq!(get(&conn, id).unwrap().unwrap(), s);
+        assert_eq!(all(&conn).unwrap().len(), 1);
+        set(&conn, id, None).unwrap();
+        assert!(get(&conn, id).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn ports_and_private_hosts_are_checked() {
+        assert!(check_server("smtp.example.com", 25, true).await.is_err());
+        let e = check_server("127.0.0.1", 587, false).await.unwrap_err();
+        assert_eq!(e.error_code(), codes::HOST_NOT_ALLOWED);
+        assert!(check_server("127.0.0.1", 587, true).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn custom_credentials_use_the_chosen_tls_mode() {
+        let s = settings_from(&custom(Some("p")), None).unwrap().unwrap();
+        let c = credentials_from(&s, "u", None).await.unwrap();
+        assert_eq!((c.host.as_str(), c.port, c.starttls, c.xoauth2, c.password.as_str()), ("smtp.eu.mailgun.org", 587, Some(true), false, "p"));
+        assert!(c.tls_params.is_none(), "system roots, not the local server's CA");
+    }
+}

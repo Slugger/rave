@@ -27,6 +27,7 @@ import { IdentitySettings } from "./IdentitySettings";
 import { TemplateSettings } from "./TemplateSettings";
 import { FiltersSettings } from "./FiltersSettings";
 import { VacationSettings } from "./VacationSettings";
+import { OtherAccountsSettings } from "./OtherAccountsSettings";
 import { CalendarSettings } from "./CalendarSettings";
 import { AccountSettings } from "./AccountSettings";
 import { SecuritySettings } from "./SecuritySettings";
@@ -44,6 +45,7 @@ const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
   templates: () => <TemplateSettings />,
   filters: () => <FiltersSettings />,
   vacation: () => <VacationSettings />,
+  otherAccounts: () => <OtherAccountsSettings />,
   calendars: () => <CalendarSettings />,
   account: () => <AccountSettings />,
   security: () => <SecuritySettings />,
@@ -64,7 +66,10 @@ export function SettingsPanel() {
   const setSettingsTab = useUiStore((s) => s.setSettingsTab);
   const pgp = useServerCapability("pgp");
   const passwordChange = useServerCapability("password_change", false);
-  const has = (r: SettingsRequirement) => (r === "pgp" ? pgp : passwordChange);
+  const fetchAccounts = useServerCapability("fetch_accounts", false);
+  const identitySmtp = useServerCapability("identity_smtp", false);
+  const has = (r: SettingsRequirement) =>
+    r === "pgp" ? pgp : r === "fetch_accounts" ? fetchAccounts : r === "identity_smtp" ? identitySmtp : passwordChange;
 
   const tabs = availableGroups(has).flatMap((g) => g.tabs);
   // "" (or a tab this server does not offer): the phone shows the list of tabs,

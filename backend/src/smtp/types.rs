@@ -18,6 +18,10 @@ pub struct SmtpCredentials {
     /// Pre-built TLS parameters from MailTransport. Includes any custom CA cert.
     /// None falls back to lettre's default relay builders (system roots).
     pub tls_params: Option<lettre::transport::smtp::client::TlsParameters>,
+    /// STARTTLS (true) or implicit TLS (false); `None`: by port (587 is STARTTLS).
+    pub starttls: Option<bool>,
+    /// Log in with SASL XOAUTH2 (`password` holds the OAuth access token).
+    pub xoauth2: bool,
 }
 
 // Manual Debug impl: TlsParameters doesn't implement Debug, and we omit password.
@@ -28,6 +32,8 @@ impl std::fmt::Debug for SmtpCredentials {
             .field("connect_host", &self.connect_host)
             .field("port", &self.port)
             .field("tls", &self.tls)
+            .field("starttls", &self.starttls)
+            .field("xoauth2", &self.xoauth2)
             .field("email", &self.email)
             .field("tls_params", &self.tls_params.as_ref().map(|_| "TlsParameters(..)"))
             .finish()

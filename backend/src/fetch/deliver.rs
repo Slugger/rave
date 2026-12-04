@@ -1,0 +1,175 @@
+//! Delivering a fetched message into the user's mailbox here.
+//!
+//! - LMTP (when `LMTP_HOST` is set and the account applies filters): Dovecot
+//!   delivers it like any incoming mail, running the user's active Sieve
+//!   script, quota and duplicate checks.
+//! - IMAP APPEND otherwise, with the user's own login: into INBOX, or Junk for
+//!   remote spam, keeping the remote arrival time (INTERNALDATE) and the
+//!   `\Seen`, `\Flagged` and `\Answered` flags. No server-side filters run then
+//!   (Rave's own rules do, when they are kept in Rave rather than in Sieve).
+//! - Remote spam goes to Junk by APPEND when a login is at hand, so the
+//!   user's filters do not pull it back into the inbox; without one it goes
+//!   over LMTP like the rest.
+//!
+//! One header is added at the top, `X-Rave-Fetched-From: <account name>`.
+//! Headers added above the existing ones do not break DKIM: a signature
+//! covers only the headers its `h=` lists, found from the bottom up.
+
+use super::lmtp::{self, LmtpOutcome};
+use super::remote::RemoteMeta;
+use super::{codes, FetchError, FetchService};
+use crate::imap::client::ImapCredentials;
+
+/// Which remote folder a message came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Inbox,
+    Spam,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Inbox => "inbox",
+            Role::Spam => "spam",
+        }
+    }
+}
+
+/// How a message was delivered (the ledger's `result`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Delivered {
+    Lmtp,
+    Append,
+    /// Refused for good (5xx), e.g. too large; not tried again.
+    Rejected(String),
+}
+
+impl Delivered {
+    pub fn ledger_result(&self) -> String {
+        match self {
+            Delivered::Lmtp => "lmtp".into(),
+            Delivered::Append => "append".into(),
+            Delivered::Rejected(why) => format!("rejected: {why}"),
+        }
+    }
+}
+
+/// Everything delivery needs about the user and the account.
+pub struct Target<'a> {
+    pub user_hash: &'a str,
+    /// The account's display name, for the added header.
+    pub account_name: &'a str,
+    pub apply_filters: bool,
+    /// The user's login here (LMTP recipient).
+    pub local_login: &'a str,
+    /// The user's IMAP login for APPEND, when the server has one.
+    pub local_creds: Option<&'a ImapCredentials>,
+}
+
+/// The header line added at the top: printable ASCII only, no line breaks.
+pub fn fetched_from_header(account_name: &str) -> Vec<u8> {
+    let name: String = account_name
+        .chars()
+        .map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' })
+        .take(200)
+        .collect();
+    format!("X-Rave-Fetched-From: {}\r\n", name.trim()).into_bytes()
+}
+
+/// The envelope sender for LMTP: the message's Return-Path, else empty.
+pub fn return_path(raw: &[u8]) -> String {
+    let head_end = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(raw.len().min(64 * 1024));
+    let head = String::from_utf8_lossy(&raw[..head_end]);
+    for line in head.lines() {
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("Return-Path")
+        {
+            let v = value.trim().trim_start_matches('<').trim_end_matches('>');
+            return v.to_string();
+        }
+    }
+    String::new()
+}
+
+/// IMAP INTERNALDATE (`"01-Feb-2026 10:00:00 +0100"`).
+pub fn imap_internal_date(d: &chrono::DateTime<chrono::FixedOffset>) -> String {
+    format!("\"{}\"", d.format("%d-%b-%Y %H:%M:%S %z"))
+}
+
+/// The remote flags that carry over.
+pub fn kept_flags(meta: &RemoteMeta) -> Vec<&'static str> {
+    ["\\Seen", "\\Flagged", "\\Answered"]
+        .into_iter()
+        .filter(|f| meta.flags.iter().any(|g| g.eq_ignore_ascii_case(f)))
+        .collect()
+}
+
+impl FetchService {
+    /// Deliver one fetched message. `Err` means try again later.
+    pub async fn deliver(&self, t: &Target<'_>, role: Role, meta: &RemoteMeta, raw: &[u8]) -> Result<Delivered, FetchError> {
+        let mut message = fetched_from_header(t.account_name);
+        message.extend_from_slice(raw);
+
+        let spam_by_append = role == Role::Spam && t.local_creds.is_some();
+        if let Some(lmtp) = self.lmtp.as_ref().filter(|_| t.apply_filters && !spam_by_append) {
+            let recipient = lmtp.recipient_for(t.local_login);
+            return match lmtp::deliver(&lmtp.host, lmtp.port, &return_path(raw), &recipient, &message).await {
+                Ok(LmtpOutcome::Delivered) => Ok(Delivered::Lmtp),
+                Ok(LmtpOutcome::Rejected(why)) => Ok(Delivered::Rejected(why)),
+                Ok(LmtpOutcome::TempFail(why)) | Err(why) => {
+                    Err(FetchError::new(codes::DELIVERY_FAILED, "Delivery over LMTP failed").with_detail(why))
+                }
+            };
+        }
+        let Some(creds) = t.local_creds else {
+            return Err(FetchError::new(
+                codes::NEEDS_LOGIN,
+                "Fetched mail is stored with your login, which this server keeps only while you are signed in",
+            ));
+        };
+        let folder = match role {
+            Role::Inbox => "INBOX".to_string(),
+            Role::Spam => {
+                crate::db::pool::with_user_db(&self.db, t.user_hash, |c| Ok(crate::db::fetch_accounts::local_junk_folder(c)))
+                    .await
+                    .unwrap_or_else(|_| "Junk".into())
+            }
+        };
+        let date = meta.internal_date.as_ref().map(imap_internal_date);
+        match self.local_imap.append_dated(creds, &folder, &message, &kept_flags(meta), date.as_deref()).await {
+            Ok(()) => Ok(Delivered::Append),
+            Err(crate::imap::error::ImapError::AuthenticationFailed) => {
+                self.session_rejected(t.user_hash, &creds.password);
+                Err(FetchError::new(codes::NEEDS_LOGIN, "This server rejected your stored login"))
+            }
+            Err(e) => {
+                let text = e.to_string();
+                if crate::error::mentions_quota(&text) {
+                    // A full mailbox: try again later rather than drop it.
+                    return Err(FetchError::new(crate::error::codes::QUOTA_EXCEEDED, "Your mailbox is full"));
+                }
+                Err(FetchError::new(codes::DELIVERY_FAILED, "Storing the message here failed").with_detail(text))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_is_one_clean_line() {
+        assert_eq!(fetched_from_header("Gmail\r\nBcc: x"), b"X-Rave-Fetched-From: Gmail??Bcc: x\r\n".to_vec());
+        assert_eq!(fetched_from_header("Jobb åäö"), b"X-Rave-Fetched-From: Jobb ???\r\n".to_vec());
+    }
+
+    #[test]
+    fn return_path_and_dates() {
+        assert_eq!(return_path(b"Received: x\r\nReturn-Path: <bounce@list.example>\r\nFrom: a\r\n\r\nbody"), "bounce@list.example");
+        assert_eq!(return_path(b"From: a\r\n\r\nReturn-Path: <no@body>"), "");
+        let d = chrono::DateTime::parse_from_rfc3339("2026-02-01T09:05:03+01:00").unwrap();
+        assert_eq!(imap_internal_date(&d), "\"01-Feb-2026 09:05:03 +0100\"");
+    }
+}

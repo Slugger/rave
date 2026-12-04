@@ -6,6 +6,8 @@ import type {
   Identity,
   CreateIdentityRequest,
   UpdateIdentityRequest,
+  IdentitySmtp,
+  IdentitySmtpInput,
 } from "@/types/identity";
 
 export function useIdentities() {
@@ -48,5 +50,25 @@ export function useDeleteIdentity() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["identities"] });
     },
+  });
+}
+
+/** Save how an identity sends (the server tries the login first). */
+export function useSaveIdentitySmtp() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: number; input: IdentitySmtpInput }) =>
+      apiPut<{ smtp: IdentitySmtp | null }>(`/identities/${id}/smtp`, input as unknown as Record<string, unknown>),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["identities"] });
+    },
+  });
+}
+
+/** SMTP AUTH with the form's settings; with `send`, also a test message to yourself. */
+export function useTestIdentitySmtp() {
+  return useMutation({
+    mutationFn: (body: IdentitySmtpInput & { identity_id: number; send: boolean }) =>
+      apiPost<{ ok: boolean; sent_to: string | null }>("/identities/smtp/test", body as unknown as Record<string, unknown>),
   });
 }

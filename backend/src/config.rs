@@ -206,6 +206,90 @@ pub struct AppConfig {
     /// Seconds the password change helper may run before it is killed.
     #[serde(default = "default_password_change_timeout_secs")]
     pub password_change_timeout_secs: u64,
+
+    /// Let users fetch mail from their other IMAP accounts (Settings → Other
+    /// accounts) into their mailbox here. Set to false to turn the feature off.
+    #[serde(default = "default_true")]
+    pub fetch_accounts_enabled: bool,
+
+    /// Ports other accounts may be reached on (comma-separated). Rave connects
+    /// only to the host and port the user entered, and only to these ports.
+    #[serde(default = "default_fetch_allowed_ports", deserialize_with = "string_or_number")]
+    pub fetch_allowed_ports: String,
+
+    /// Allow other accounts on private, loopback or link-local addresses
+    /// (a mail server on the LAN). Off: such hosts are refused, so the feature
+    /// cannot be used to probe the server's own network.
+    #[serde(default)]
+    pub fetch_allow_private_hosts: bool,
+
+    /// FOR TESTING ONLY: allow other accounts over unencrypted IMAP (e.g. a
+    /// GreenMail test server). Never set this in production: the password and
+    /// all mail would cross the network in clear text.
+    #[serde(default)]
+    pub fetch_allow_plain_imap: bool,
+
+    /// LMTP server that fetched mail is delivered to (e.g. Dovecot's LMTP
+    /// listener), so the server's Sieve filters, quota and duplicate checks run
+    /// as for any incoming mail. Unset: fetched mail is APPENDed over IMAP.
+    #[serde(default)]
+    pub lmtp_host: Option<String>,
+
+    /// LMTP server port.
+    #[serde(default = "default_lmtp_port")]
+    pub lmtp_port: u16,
+
+    /// LMTP recipient for a user: `{login}` is the user's IMAP login name,
+    /// `{local}` the part of it before the `@` (e.g. `{local}@example.com`).
+    #[serde(default = "default_lmtp_recipient")]
+    pub lmtp_recipient: String,
+
+    /// Let users send mail from an identity through another SMTP server (a
+    /// connected other account, or a server they enter) instead of SMTP_HOST.
+    #[serde(default = "default_true")]
+    pub identity_smtp_enabled: bool,
+
+    /// Microsoft OAuth app (Azure app registration) for "Sign in with
+    /// Microsoft" in Other accounts (Outlook.com / Hotmail / Microsoft 365
+    /// IMAP). All three must be set; see docs/other-accounts.md.
+    #[serde(default)]
+    pub microsoft_client_id: Option<String>,
+    #[serde(default)]
+    pub microsoft_client_secret: Option<String>,
+    /// e.g. `https://mail.example.com/api/fetch-accounts/oauth/microsoft/callback`.
+    #[serde(default)]
+    pub microsoft_redirect_uri: Option<String>,
+    /// Directory tenant: `common` (default: personal and work accounts),
+    /// `consumers`, `organizations` or a tenant id.
+    #[serde(default)]
+    pub microsoft_tenant: Option<String>,
+}
+
+/// A list like "993,143" stays text, but a single port ("3143") comes from
+/// the environment as a number.
+fn string_or_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        S(String),
+        N(u64),
+    }
+    Ok(match Either::deserialize(d)? {
+        Either::S(s) => s,
+        Either::N(n) => n.to_string(),
+    })
+}
+
+fn default_fetch_allowed_ports() -> String {
+    "993,143".to_string()
+}
+
+fn default_lmtp_port() -> u16 {
+    24
+}
+
+fn default_lmtp_recipient() -> String {
+    "{login}".to_string()
 }
 
 fn default_pgp_enabled() -> bool {
@@ -330,6 +414,13 @@ mod tests {
         assert!(config.password_change_command.is_none());
         assert_eq!(config.password_min_length, 8);
         assert_eq!(config.password_change_timeout_secs, 10);
+        assert!(config.fetch_accounts_enabled);
+        assert_eq!(config.fetch_allowed_ports, "993,143");
+        assert!(!config.fetch_allow_private_hosts);
+        assert!(!config.fetch_allow_plain_imap);
+        assert!(config.lmtp_host.is_none());
+        assert_eq!(config.lmtp_port, 24);
+        assert_eq!(config.lmtp_recipient, "{login}");
     }
 
     #[test]
@@ -352,6 +443,7 @@ mod tests {
             .merge(("db_pool_max_connections_per_user", 8u32))
             .merge(("db_pool_idle_timeout_secs", 120u64))
             .merge(("db_pool_max_users", 50usize))
+            .merge(("fetch_allowed_ports", 3143u16))
             .extract()
             .expect("overrides should load");
 
@@ -370,6 +462,7 @@ mod tests {
         assert_eq!(config.db_pool_max_connections_per_user, 8);
         assert_eq!(config.db_pool_idle_timeout_secs, 120);
         assert_eq!(config.db_pool_max_users, 50);
+        assert_eq!(config.fetch_allowed_ports, "3143", "a single port is read as a number");
     }
 
     #[test]

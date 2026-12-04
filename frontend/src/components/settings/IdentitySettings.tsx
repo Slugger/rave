@@ -16,6 +16,9 @@ import type { Identity } from "@/types/identity";
 import { cn } from "@/lib/utils";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { useTranslations } from "@/lib/i18n";
+import { useServerCapability } from "@/hooks/usePgp";
+import { useFetchAccounts } from "@/hooks/useFetchAccounts";
+import { SendThroughForm, sendThroughSummary } from "./SendThrough";
 
 const RichTextEditor = dynamic(
   () => import("@/components/mail/RichTextEditor").then((mod) => mod.RichTextEditor),
@@ -163,6 +166,12 @@ export function IdentitySettings() {
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [sendThroughId, setSendThroughId] = useState<number | null>(null);
+  const identitySmtp = useServerCapability("identity_smtp", false);
+  const fetchEnabled = useServerCapability("fetch_accounts", false);
+  const { data: fetchData } = useFetchAccounts();
+  const accountName = (id: number | null | undefined) =>
+    fetchEnabled ? fetchData?.accounts.find((a) => a.id === id)?.name : undefined;
   const t = useTranslations("settings.identities");
   const tc = useTranslations("common");
 
@@ -266,7 +275,8 @@ export function IdentitySettings() {
               />
             </div>
           ) : (
-            <div key={identity.id} className="flex items-center justify-between gap-3 p-4">
+            <div key={identity.id}>
+            <div className="flex items-center justify-between gap-3 p-4">
               <div className="flex min-w-0 items-center gap-3">
                 {identity.is_default && <Star className="size-4 shrink-0 fill-primary text-primary" aria-label={t("default")} />}
                 <div className="min-w-0">
@@ -274,13 +284,28 @@ export function IdentitySettings() {
                     {identity.display_name ? `${identity.display_name} <${identity.email}>` : identity.email}
                   </div>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {[identity.is_default ? t("default") : null, identity.signature_html ? t("hasSignature") : t("noSignature")]
+                    {[
+                      identity.is_default ? t("default") : null,
+                      identity.signature_html ? t("hasSignature") : t("noSignature"),
+                      identitySmtp ? sendThroughSummary(identity, t, accountName(identity.smtp?.account_id)) : null,
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                   </p>
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1">
+                {identitySmtp && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setSendThroughId(sendThroughId === identity.id ? null : identity.id)}
+                    aria-label={t("sendThroughFor", { name: identity.email })}
+                  >
+                    {t("sendThrough")}
+                  </Button>
+                )}
                 <button
                   type="button"
                   onClick={() => setEditingId(identity.id)}
@@ -301,6 +326,12 @@ export function IdentitySettings() {
                   <Trash2 className="size-4" />
                 </button>
               </div>
+            </div>
+            {sendThroughId === identity.id && (
+              <div className="px-4 pb-4">
+                <SendThroughForm identity={identity} onDone={() => setSendThroughId(null)} />
+              </div>
+            )}
             </div>
           ),
         )}
