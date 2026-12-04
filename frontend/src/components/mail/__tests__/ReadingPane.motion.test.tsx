@@ -107,6 +107,7 @@ vi.mock("../ReadingPane/index", () => ({
   BodySkeleton: () => <div data-testid="body-skeleton" />,
   formatFileSize: (size: number) => `${size} B`,
   humanizeDate: () => "date",
+  UnsubscribeButton: () => null,
 }));
 
 import { ReadingPane } from "../ReadingPane";

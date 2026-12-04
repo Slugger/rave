@@ -1,0 +1,137 @@
+"use client";
+
+import { useState } from "react";
+import { AlertDialog } from "radix-ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { Loader2, MailX } from "lucide-react";
+import { toast } from "sonner";
+import { apiPost } from "@/lib/api";
+import { resolveFolderId } from "@/lib/folders";
+import { cn } from "@/lib/utils";
+import type { MessageDetail } from "@/types/message";
+
+type UnsubscribeMethod = "one_click" | "mailto" | "link";
+
+/** Junk and deleted mail: unsubscribing would confirm the address to a spammer. */
+const JUNK_OR_TRASH = /(^|[/.])(trash|spam|junk|bin|deleted items|deleted messages|papperskorg|skräppost)$/i;
+
+/**
+ * How this message's list can be left, or null when no button is shown.
+ * The server already leaves `unsubscribe` out for Junk/Trash; the folder name
+ * is checked here as well.
+ */
+export function unsubscribeMethod(message: Pick<MessageDetail, "unsubscribe" | "folder_name">): UnsubscribeMethod | null {
+  const info = message.unsubscribe;
+  if (!info || JUNK_OR_TRASH.test(message.folder_name)) return null;
+  if (info.one_click) return "one_click";
+  if (info.mailto) return "mailto";
+  if (info.http) return "link";
+  return null;
+}
+
+function openLink(url: string) {
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+function mailtoAddress(uri: string): string {
+  try {
+    return decodeURIComponent(uri.slice(7).split("?")[0].split(",")[0]);
+  } catch {
+    return uri.slice(7).split("?")[0];
+  }
+}
+
+/**
+ * "Unsubscribe" in the reading header for mail with a `List-Unsubscribe` header.
+ * - One-click (RFC 8058): the server POSTs to the list.
+ * - mailto: the server sends the unsubscribe mail from the default identity.
+ * - Otherwise the list's web page opens in a new tab.
+ */
+export function UnsubscribeButton({ message, className }: { message: MessageDetail; className?: string }) {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const method = unsubscribeMethod(message);
+  if (!method) return null;
+
+  const key = `${message.folder_name}:${message.uid}`;
+  const isDone = done === key;
+  const sender = message.from_name || message.from_address || "this list";
+  const http = message.unsubscribe?.http ?? null;
+  const description =
+    method === "one_click"
+      ? "The sender is asked to remove you from this list."
+      : method === "mailto"
+        ? `An unsubscribe email is sent to ${mailtoAddress(message.unsubscribe?.mailto ?? "")} from your default address.`
+        : "The sender's unsubscribe page opens in a new tab.";
+
+  const confirm = async () => {
+    setOpen(false);
+    if (method === "link") {
+      if (http) openLink(http);
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await apiPost<{ method: "one_click" | "mailto"; to: string | null }>(
+        `/messages/${encodeURIComponent(resolveFolderId(queryClient, message.folder_name))}/${message.uid}/unsubscribe`,
+        {},
+      );
+      setDone(key);
+      toast.success(
+        res.method === "mailto" ? `Unsubscribe email sent to ${res.to ?? "the list"}` : `Unsubscribed from ${sender}`,
+      );
+    } catch (e) {
+      toast.error(`Could not unsubscribe: ${(e as Error).message}`, {
+        action: http ? { label: "Open page", onClick: () => openLink(http) } : undefined,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AlertDialog.Root open={open} onOpenChange={setOpen}>
+      <AlertDialog.Trigger asChild>
+        <button
+          type="button"
+          disabled={busy || isDone}
+          aria-label={isDone ? "Unsubscribed" : "Unsubscribe"}
+          title={isDone ? "Unsubscribed" : "Unsubscribe from this mailing list"}
+          className={cn(
+            "inline-flex shrink-0 items-center justify-center gap-1 rounded-md px-2 py-0.5 max-md:size-7 max-md:px-0 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:bg-accent/70 disabled:opacity-60 disabled:hover:bg-transparent",
+            className,
+          )}
+        >
+          {busy ? <Loader2 className="size-3.5 animate-spin" /> : <MailX className="size-3.5" />}
+          <span className="hidden md:inline">{isDone ? "Unsubscribed" : "Unsubscribe"}</span>
+        </button>
+      </AlertDialog.Trigger>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="fixed inset-0 z-50 bg-black/40" />
+        <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-background p-6 shadow-2xl">
+          <AlertDialog.Title className="text-base font-semibold break-words">Unsubscribe from {sender}?</AlertDialog.Title>
+          <AlertDialog.Description className="mt-2 text-sm text-muted-foreground break-words">
+            {description}
+          </AlertDialog.Description>
+          <div className="mt-6 flex justify-end gap-3">
+            <AlertDialog.Cancel asChild>
+              <button className="rounded-lg px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground">
+                Cancel
+              </button>
+            </AlertDialog.Cancel>
+            <AlertDialog.Action asChild>
+              <button
+                onClick={() => void confirm()}
+                className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+              >
+                Unsubscribe
+              </button>
+            </AlertDialog.Action>
+          </div>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  );
+}

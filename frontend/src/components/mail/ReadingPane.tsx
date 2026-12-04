@@ -48,6 +48,7 @@ import {
   BodySkeleton,
   formatFileSize,
   humanizeDate,
+  UnsubscribeButton,
 } from "./ReadingPane/index";
 
 type HeaderMode = "summary" | "details";
@@ -482,6 +483,7 @@ export function ReadingPane() {
               />
               <span className="text-muted-foreground"> · {humanizeDate(data.date)}</span>
             </div>
+            <UnsubscribeButton message={data} />
             {mobileHeaderControls}
           </div>
         ) : (
@@ -494,6 +496,7 @@ export function ReadingPane() {
                   name={data.from_name || null}
                 />
               </div>
+              <UnsubscribeButton message={data} />
               {mobileHeaderControls}
             </div>
 

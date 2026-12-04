@@ -98,6 +98,11 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   25 / 50 / 100 % width buttons. Pasted images are sent as inline attachments, not data URIs.
 - **Conversations as a tree**: the thread shows replies under what they answer, including your own
   replies from Sent (marked *You*); it stays open while you move between its messages.
+- **Unsubscribe**: mail with a `List-Unsubscribe` header gets an *Unsubscribe* button next to the
+  sender (desktop and phone). After a confirmation the server sends the RFC 8058 one-click POST
+  (re-read from the stored message, LAN and loopback targets refused, no redirects followed), or else
+  the unsubscribe mail to the list's `mailto:` address from the default identity; a list with only a
+  web page opens it in a new tab. Not shown in Junk or Trash.
 - **Settings → Account** holds the account list, *Add account* and *Sign out* (the keyboard shortcuts
   are under Display);
   the account switcher only appears with more than one account, and the side rail is reduced to the

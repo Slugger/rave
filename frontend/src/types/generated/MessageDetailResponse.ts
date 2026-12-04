@@ -5,6 +5,7 @@ import type { EmailTheme } from "./EmailTheme";
 import type { FolderId } from "./FolderId";
 import type { PgpMessageStatus } from "./PgpMessageStatus";
 import type { ThreadMessage } from "./ThreadMessage";
+import type { UnsubscribeInfo } from "./UnsubscribeInfo";
 
 /**
  * Response for `GET /api/messages/:folder/:uid`.
@@ -17,4 +18,9 @@ folder_id: FolderId,
 /**
  * Plaintext, stable folder name - see `MessageSummary::folder_name`.
  */
-folder_name: string, subject: string, from_address: string, from_name: string, to_addresses: Array<AddressEntry>, cc_addresses: Array<AddressEntry>, date: string, flags: Array<string>, has_attachments: boolean, html: string | null, text: string | null, raw_headers: string, attachments: Array<AttachmentMeta>, thread: Array<ThreadMessage>, email_theme: EmailTheme | null, pgp_status: PgpMessageStatus | null, };
+folder_name: string, subject: string, from_address: string, from_name: string, to_addresses: Array<AddressEntry>, cc_addresses: Array<AddressEntry>, date: string, flags: Array<string>, has_attachments: boolean, html: string | null, text: string | null, raw_headers: string, 
+/**
+ * Mailing-list unsubscribe options from `List-Unsubscribe`; `None` when
+ * the message has none or is in Junk/Trash.
+ */
+unsubscribe: UnsubscribeInfo | null, attachments: Array<AttachmentMeta>, thread: Array<ThreadMessage>, email_theme: EmailTheme | null, pgp_status: PgpMessageStatus | null, };
