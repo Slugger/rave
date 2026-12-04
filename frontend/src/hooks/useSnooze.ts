@@ -72,6 +72,9 @@ export function useSnooze() {
         until: until.toISOString(),
       }),
     onMutate: async ({ folder, uids }) => {
+      // Snoozed again from the Snoozed folder: only the time changes, the rows stay.
+      const snoozed = queryClient.getQueryData<SnoozeList>(["snoozes"])?.folder ?? DEFAULT_SNOOZED_FOLDER;
+      if (folder === snoozed) return { prev: undefined };
       // Like a move: the rows leave the list at once, and the next one opens.
       const { selectedMessageUid, selectMessage } = useUiStore.getState();
       const prev = queryClient.getQueryData<InfiniteData<MessagesResponse>>(["messages", folder]);
