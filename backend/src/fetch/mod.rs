@@ -82,6 +82,9 @@ pub mod codes {
     pub const NEEDS_LOGIN: &str = "FETCH_NEEDS_LOGIN";
     /// The user has as many accounts as FETCH_MAX_ACCOUNTS allows; `detail` has the limit.
     pub const TOO_MANY: &str = "FETCH_TOO_MANY_ACCOUNTS";
+    /// The server or login of a saved account changed: its stored password
+    /// is not sent anywhere else, it must be typed again.
+    pub const PASSWORD_REQUIRED: &str = "FETCH_PASSWORD_REQUIRED";
     /// A required field is empty or out of range; `detail` names it.
     pub const INVALID: &str = "FETCH_INVALID";
 }

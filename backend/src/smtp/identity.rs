@@ -47,6 +47,11 @@ pub mod codes {
     /// `detail` has the port.
     pub const PORT_NOT_ALLOWED: &str = "IDENTITY_SMTP_PORT_NOT_ALLOWED";
     pub const HOST_NOT_ALLOWED: &str = "IDENTITY_SMTP_HOST_NOT_ALLOWED";
+    /// A connected account's login only goes to that account's own SMTP
+    /// server (its provider's, or one in the same domain as its IMAP server).
+    pub const HOST_MISMATCH: &str = "IDENTITY_SMTP_HOST_MISMATCH";
+    /// The server or login changed: the stored password must be typed again.
+    pub const PASSWORD_REQUIRED: &str = "IDENTITY_SMTP_PASSWORD_REQUIRED";
 }
 
 static CIPHER: OnceLock<Aes256Gcm> = OnceLock::new();
@@ -233,6 +238,49 @@ pub fn smtp_credentials(host: &str, port: u16, security: &str, username: &str, p
     }
 }
 
+/// The registrable part of a host name, roughly: the last two labels, or
+/// three under a two-letter country code with a generic second level
+/// (`example.co.uk`). Used only to keep a login within its provider.
+pub fn registrable_domain(host: &str) -> String {
+    let labels: Vec<&str> = host.trim_end_matches('.').split('.').collect();
+    let n = labels.len();
+    if n < 2 {
+        return host.to_ascii_lowercase();
+    }
+    let take = if n >= 3 && labels[n - 1].len() == 2 && ["co", "com", "net", "org", "ac", "gov", "edu", "or", "ne"].contains(&labels[n - 2]) {
+        3
+    } else {
+        2
+    };
+    labels[n - take..].join(".").to_ascii_lowercase()
+}
+
+/// The SMTP server a connected account's login may be used on. OAuth
+/// accounts and known providers: only the provider's own server, whatever
+/// was asked for. Others: the asked-for server, if it is in the same domain
+/// as the account's IMAP server.
+pub fn account_smtp(
+    account: &crate::db::fetch_accounts::FetchAccount,
+    host: &str,
+    port: u16,
+    security: &str,
+) -> Result<(String, u16, String), AppError> {
+    let fixed = match account.auth.as_str() {
+        "google" => Some(("smtp.gmail.com", 465, "tls")),
+        "microsoft" => Some(("smtp.office365.com", 587, "starttls")),
+        _ => provider_smtp(&account.host),
+    };
+    if let Some((h, p, s)) = fixed {
+        return Ok((h.to_string(), p, s.to_string()));
+    }
+    let host = host.trim().to_ascii_lowercase();
+    if host.is_empty() || registrable_domain(&host) != registrable_domain(&account.host) {
+        return Err(err(codes::HOST_MISMATCH, "This account's login can only be used on its own SMTP server")
+            .with_detail(registrable_domain(&account.host)));
+    }
+    Ok((host, port, security.to_string()))
+}
+
 /// The login for an identity's settings (custom password, or the connected
 /// account's password / OAuth token).
 pub async fn credentials_from(
@@ -248,8 +296,14 @@ pub async fn credentials_from(
                 .load(user_hash, id)
                 .await
                 .map_err(|_| err(codes::ACCOUNT_MISSING, "The account this identity sends through was removed"))?;
+            // Stored settings are checked again: the login only goes to the
+            // account's own server.
+            let (host, port, security) = account_smtp(&account, &s.host, s.port, &s.security)?;
+            if !host.eq_ignore_ascii_case(&s.host) {
+                return Err(err(codes::HOST_MISMATCH, "This account's login can only be used on its own SMTP server"));
+            }
             let login = fetch.login_for(user_hash, &account).await?;
-            Ok(smtp_credentials(&s.host, s.port, &s.security, &login.username, login.password, login.xoauth2))
+            Ok(smtp_credentials(&host, port, &security, &login.username, login.password, login.xoauth2))
         }
         _ => {
             let password = s
@@ -307,9 +361,14 @@ pub struct Input {
     pub password: Option<String>,
 }
 
-/// Turn the form into settings (`None`: the default server), keeping the
-/// stored password when none is given.
-pub fn settings_from(input: &Input, old: Option<&Settings>) -> Result<Option<Settings>, AppError> {
+/// Turn the form into settings (`None`: the default server). The stored
+/// password is kept when none is given, but only for the same server and
+/// login. In account mode the server comes from `account` (`account_smtp`).
+pub fn settings_from(
+    input: &Input,
+    old: Option<&Settings>,
+    account: Option<&crate::db::fetch_accounts::FetchAccount>,
+) -> Result<Option<Settings>, AppError> {
     let invalid = |f: &str| err(codes::INVALID, "Check this field").with_detail(f);
     if input.mode == "default" {
         return Ok(None);
@@ -334,7 +393,12 @@ pub fn settings_from(input: &Input, old: Option<&Settings>) -> Result<Option<Set
         password_enc: None,
     };
     if s.mode == "account" {
-        s.account_id = Some(input.account_id.ok_or_else(|| invalid("account"))?);
+        let account = account.ok_or_else(|| err(codes::ACCOUNT_MISSING, "No such account"))?;
+        if input.account_id != Some(account.id) {
+            return Err(invalid("account"));
+        }
+        s.account_id = Some(account.id);
+        (s.host, s.port, s.security) = account_smtp(account, &s.host, s.port, &s.security)?;
     } else {
         s.username = input.username.trim().to_string();
         if s.username.is_empty() {
@@ -342,7 +406,16 @@ pub fn settings_from(input: &Input, old: Option<&Settings>) -> Result<Option<Set
         }
         s.password_enc = match input.password.as_deref().filter(|p| !p.is_empty()) {
             Some(p) => Some(seal(p.as_bytes()).map_err(AppError::InternalError)?),
-            None => old.filter(|o| o.mode == "custom").and_then(|o| o.password_enc.clone()),
+            None => {
+                // Only to the server and login it was given for.
+                let same = old.filter(|o| {
+                    o.mode == "custom" && o.host == s.host && o.port == s.port && o.security == s.security && o.username == s.username
+                });
+                if old.is_some_and(|o| o.mode == "custom" && o.password_enc.is_some()) && same.is_none() {
+                    return Err(err(codes::PASSWORD_REQUIRED, "Enter the password again: the server or login changed"));
+                }
+                same.and_then(|o| o.password_enc.clone())
+            }
         };
         if s.password_enc.is_none() {
             return Err(invalid("password"));
@@ -383,16 +456,16 @@ mod tests {
 
     #[test]
     fn passwords_are_sealed_and_kept() {
-        let s = settings_from(&custom(Some("mg-secret")), None).unwrap().unwrap();
+        let s = settings_from(&custom(Some("mg-secret")), None, None).unwrap().unwrap();
         let sealed = s.password_enc.clone().unwrap();
         assert!(!sealed.windows(9).any(|w| w == b"mg-secret"));
         assert_eq!(open(&sealed).unwrap(), b"mg-secret");
         // Saved again without a password: the stored one stays.
-        let again = settings_from(&custom(None), Some(&s)).unwrap().unwrap();
+        let again = settings_from(&custom(None), Some(&s), None).unwrap().unwrap();
         assert_eq!(again.password_enc, s.password_enc);
         // A new custom server needs one.
-        assert!(settings_from(&custom(None), None).is_err());
-        assert_eq!(settings_from(&Input { mode: "default".into(), ..custom(None) }, Some(&s)).unwrap(), None);
+        assert!(settings_from(&custom(None), None, None).is_err());
+        assert_eq!(settings_from(&Input { mode: "default".into(), ..custom(None) }, Some(&s), None).unwrap(), None);
         assert!(!format!("{:?}", View::from(&s)).contains("mg-secret"));
     }
 
@@ -403,12 +476,20 @@ mod tests {
         let id = conn.last_insert_rowid();
         assert_eq!(identity_for(&conn, None, "ANNA@company.example").unwrap(), Some(id));
         assert_eq!(identity_for(&conn, None, "other@x").unwrap(), None);
-        let s = settings_from(&custom(Some("p")), None).unwrap().unwrap();
+        let s = settings_from(&custom(Some("p")), None, None).unwrap().unwrap();
         set(&conn, id, Some(&s)).unwrap();
         assert_eq!(get(&conn, id).unwrap().unwrap(), s);
         assert_eq!(all(&conn).unwrap().len(), 1);
         set(&conn, id, None).unwrap();
         assert!(get(&conn, id).unwrap().is_none());
+    }
+
+    #[test]
+    fn registrable_domains() {
+        assert_eq!(registrable_domain("imap.mail.example.org"), "example.org");
+        assert_eq!(registrable_domain("smtp.example.co.uk"), "example.co.uk");
+        assert_eq!(registrable_domain("mail.loopia.se"), "loopia.se");
+        assert_ne!(registrable_domain("smtp.evil-example.org"), registrable_domain("imap.example.org"));
     }
 
     #[tokio::test]
@@ -421,7 +502,7 @@ mod tests {
 
     #[tokio::test]
     async fn custom_credentials_use_the_chosen_tls_mode() {
-        let s = settings_from(&custom(Some("p")), None).unwrap().unwrap();
+        let s = settings_from(&custom(Some("p")), None, None).unwrap().unwrap();
         let c = credentials_from(&s, "u", None).await.unwrap();
         assert_eq!((c.host.as_str(), c.port, c.starttls, c.xoauth2, c.password.as_str()), ("smtp.eu.mailgun.org", 587, Some(true), false, "p"));
         assert!(c.tls_params.is_none(), "system roots, not the local server's CA");

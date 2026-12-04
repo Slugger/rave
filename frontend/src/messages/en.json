@@ -1531,7 +1531,10 @@
       "identitySmtpPortNotAllowed": "Port {detail} is not allowed for sending; use 465, 587 or 2525",
       "identitySmtpHostNotAllowed": "That SMTP server is on a private network, which this server does not allow",
       "fetchRecipientRefused": "The mail server here refused the recipient of fetched mail ({detail}); the administrator should check LMTP_RECIPIENT",
-      "fetchTooManyAccounts": "You already have the most other accounts this server allows ({detail})"
+      "fetchTooManyAccounts": "You already have the most other accounts this server allows ({detail})",
+      "fetchPasswordRequired": "Enter the password again: the server or username changed, and the saved password is only used for the server it was given for",
+      "identitySmtpHostMismatch": "This account's login can only be used on its own SMTP server (in {detail})",
+      "identitySmtpPasswordRequired": "Enter the password again: the server or username changed, and the saved password is only used for the server it was given for"
     }
   },
   "compose": {

@@ -276,7 +276,10 @@ pub struct TestInput {
     pub id: Option<i64>,
 }
 
-/// The login for a form: its password, else the saved account's.
+/// The login for a form: its password, else the saved account's, but the
+/// stored password only goes to the stored server and login: with any of
+/// host, port, security or username changed it must be typed again, so a
+/// stolen session cannot send it to a server of its choosing.
 async fn login_from(svc: &FetchService, user_hash: &str, input: &AccountInput, id: Option<i64>, local: &str) -> Result<RemoteLogin, AppError> {
     let f = fields(svc, input, local)?;
     let password = match (input.password.as_deref().filter(|p| !p.is_empty()), id) {
@@ -284,7 +287,15 @@ async fn login_from(svc: &FetchService, user_hash: &str, input: &AccountInput, i
         (None, Some(id)) => {
             let account = svc.load(user_hash, id).await?;
             if account.auth != "password" {
+                // OAuth: always the provider's own server.
                 return Ok(svc.login_for(user_hash, &account).await?);
+            }
+            let same = f.host.eq_ignore_ascii_case(&account.host)
+                && f.port == account.port
+                && f.security == account.security
+                && f.username == account.username;
+            if !same {
+                return Err(FetchError::new(codes::PASSWORD_REQUIRED, "Enter the password again: the server or login changed").into());
             }
             svc.login_of(&account)?.password
         }

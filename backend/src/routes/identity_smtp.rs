@@ -48,13 +48,18 @@ async fn load(
     .map_err(AppError::InternalError)
 }
 
-/// An account the user has (for "a connected account").
-async fn check_account(fetch: Option<&crate::fetch::FetchService>, user: &str, s: &Settings) -> Result<(), AppError> {
-    if let Some(id) = s.account_id {
-        let fetch = fetch.ok_or_else(|| AppError::BadRequest("off".into()).with_code(codes::ACCOUNT_MISSING))?;
-        fetch.load(user, id).await.map_err(|_| AppError::BadRequest("no such account".into()).with_code(codes::ACCOUNT_MISSING))?;
+/// The connected account a form sends through (account mode), if the user has it.
+async fn account_for(
+    fetch: Option<&crate::fetch::FetchService>,
+    user: &str,
+    input: &Input,
+) -> Result<Option<crate::db::fetch_accounts::FetchAccount>, AppError> {
+    if input.mode != "account" {
+        return Ok(None);
     }
-    Ok(())
+    let missing = || AppError::BadRequest("no such account".into()).with_code(codes::ACCOUNT_MISSING);
+    let (fetch, id) = (fetch.ok_or_else(missing)?, input.account_id.ok_or_else(missing)?);
+    fetch.load(user, id).await.map(Some).map_err(|_| missing())
 }
 
 /// Log in with the settings; with `send_to`, also send a short test message.
@@ -104,9 +109,9 @@ pub async fn save(
 ) -> Result<Response, AppError> {
     enabled(&config)?;
     let (email, old) = load(&dbm, &session.user_hash, id).await?;
-    let settings = identity::settings_from(&input, old.as_ref())?;
+    let account = account_for(fetch.as_deref(), &session.user_hash, &input).await?;
+    let settings = identity::settings_from(&input, old.as_ref(), account.as_ref())?;
     if let Some(s) = &settings {
-        check_account(fetch.as_deref(), &session.user_hash, s).await?;
         // A changed login is tried before it is saved.
         let same = old.as_ref().is_some_and(|o| o.host == s.host && o.port == s.port && o.security == s.security
             && o.username == s.username && o.password_enc == s.password_enc && o.account_id == s.account_id);
@@ -143,10 +148,10 @@ pub async fn test(
 ) -> Result<Response, AppError> {
     enabled(&config)?;
     let (email, old) = load(&dbm, &session.user_hash, input.identity_id).await?;
-    let Some(s) = identity::settings_from(&input.settings, old.as_ref())? else {
+    let account = account_for(fetch.as_deref(), &session.user_hash, &input.settings).await?;
+    let Some(s) = identity::settings_from(&input.settings, old.as_ref(), account.as_ref())? else {
         return Err(AppError::BadRequest("Nothing to test".into()).with_code(codes::INVALID).with_detail("mode"));
     };
-    check_account(fetch.as_deref(), &session.user_hash, &s).await?;
     let to = input.send.then_some(session.email.as_str());
     try_settings(&s, &email, to, &session, &config, fetch.as_deref(), &smtp).await?;
     Ok(Json(serde_json::json!({ "ok": true, "sent_to": to })).into_response())
