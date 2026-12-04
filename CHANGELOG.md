@@ -6,6 +6,10 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Fixed
+
+- The search index never merged its segments: every indexed message left one behind (28 000 for one mailbox), costing CPU on every search and write and filling the file system cache. Writes now let their merges finish, and an index with more than 200 segments is compacted to one when it is first opened.
+
 ### Changed
 
 - The icon rail starts with Mail, then Compose and Contacts; a line sets the calendar apart.

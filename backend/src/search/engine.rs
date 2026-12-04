@@ -74,6 +74,21 @@ struct SchemaFields {
     has_attachments: Field,
 }
 
+/// Commit, then let the merges that the commit started finish. Dropping an
+/// `IndexWriter` kills its merge threads, so with a writer per write and no
+/// wait, segments were never merged: every write left a segment behind
+/// (28 000 of them for one mailbox, slowing every search and write).
+fn commit_and_merge(mut writer: IndexWriter, what: &str) -> Result<(), String> {
+    writer.commit().map_err(|e| format!("{what}: {e}"))?;
+    writer.wait_merging_threads().map_err(|e| format!("{what} (merging): {e}"))
+}
+
+/// More segments than this when an index is opened: merge them (see
+/// `UserIndex::compact`). The merge policy keeps a healthy index far below it.
+const FRAGMENTED_SEGMENTS: usize = 200;
+/// Segments merged in one step while compacting.
+const COMPACT_CHUNK: usize = 200;
+
 /// One writer lock per user index. Tantivy allows a single `IndexWriter` per
 /// index and refuses a second one at once, so a message opened while the deep
 /// indexer committed lost its index write (logged, or ignored). Writers now
@@ -162,6 +177,22 @@ impl SearchEngine {
             open.clear();
         }
         open.insert(user_hash.to_string(), ix.clone());
+        drop(open);
+        if ix.segment_count() > FRAGMENTED_SEGMENTS {
+            let compacting = ix.clone();
+            std::thread::spawn(move || {
+                let started = std::time::Instant::now();
+                match compacting.compact() {
+                    Ok((before, after)) => tracing::info!(
+                        before,
+                        after,
+                        seconds = started.elapsed().as_secs(),
+                        "Search index compacted"
+                    ),
+                    Err(e) => tracing::warn!(error = %e, "Search index compaction failed"),
+                }
+            });
+        }
         Ok(ix)
     }
 
@@ -214,9 +245,7 @@ impl UserIndex {
             .add_document(doc)
             .map_err(|e| format!("Failed to add document: {e}"))?;
 
-        writer
-            .commit()
-            .map_err(|e| format!("Failed to commit: {e}"))?;
+        commit_and_merge(writer, "Failed to commit")?;
 
         self.reader
             .reload()
@@ -241,9 +270,7 @@ impl UserIndex {
                 .map_err(|e| format!("Failed to add document: {e}"))?;
         }
 
-        writer
-            .commit()
-            .map_err(|e| format!("Failed to commit batch: {e}"))?;
+        commit_and_merge(writer, "Failed to commit batch")?;
 
         self.reader
             .reload()
@@ -262,9 +289,49 @@ impl UserIndex {
         writer
             .delete_all_documents()
             .map_err(|e| format!("Failed to clear the index: {e}"))?;
-        writer.commit().map_err(|e| format!("Failed to commit: {e}"))?;
+        commit_and_merge(writer, "Failed to commit")?;
         self.reader.reload().map_err(|e| format!("Failed to reload reader: {e}"))?;
         Ok(())
+    }
+
+    /// Merge a fragmented index (left by versions that never merged) down
+    /// to a single segment, a chunk at a time, then drop the old files.
+    /// Returns the number of segments before and after. Blocks: run it off
+    /// the async runtime.
+    pub fn compact(&self) -> Result<(usize, usize), String> {
+        let _writing = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let before = self.index.searchable_segment_ids().map_err(|e| e.to_string())?.len();
+        if before <= 1 {
+            return Ok((before, before));
+        }
+        let mut writer: IndexWriter = self
+            .index
+            .writer(15_000_000)
+            .map_err(|e| format!("Failed to create index writer: {e}"))?;
+        loop {
+            let ids = self.index.searchable_segment_ids().map_err(|e| e.to_string())?;
+            if ids.len() <= 1 {
+                break;
+            }
+            for chunk in ids.chunks(COMPACT_CHUNK) {
+                if chunk.len() > 1 {
+                    writer.merge(chunk).wait().map_err(|e| format!("Failed to merge segments: {e}"))?;
+                }
+            }
+            if ids.len() <= COMPACT_CHUNK {
+                break;
+            }
+        }
+        writer.garbage_collect_files().wait().map_err(|e| format!("Failed to remove old index files: {e}"))?;
+        writer.wait_merging_threads().map_err(|e| format!("Failed to finish merging: {e}"))?;
+        self.reader.reload().map_err(|e| format!("Failed to reload reader: {e}"))?;
+        let after = self.index.searchable_segment_ids().map_err(|e| e.to_string())?.len();
+        Ok((before, after))
+    }
+
+    /// Number of segments the index is made of.
+    pub fn segment_count(&self) -> usize {
+        self.index.searchable_segment_ids().map(|ids| ids.len()).unwrap_or(0)
     }
 
     /// Number of documents in the index.
@@ -289,9 +356,7 @@ impl UserIndex {
             self.delete_existing(&mut writer, *uid, folder);
         }
 
-        writer
-            .commit()
-            .map_err(|e| format!("Failed to commit delete: {e}"))?;
+        commit_and_merge(writer, "Failed to commit delete")?;
 
         self.reader
             .reload()
@@ -532,6 +597,41 @@ mod tests {
         for h in handles {
             h.join().expect("a writer failed");
         }
+    }
+
+    #[test]
+    fn single_writes_are_merged_instead_of_piling_up() {
+        let (_tmp, idx) = setup();
+        for uid in 1..=60 {
+            idx.index_message(&make_message(uid, "INBOX", &format!("Subject {uid}"), "body")).unwrap();
+        }
+        // LogMergePolicy merges 8 similar segments at a time: 60 writes used
+        // to leave 60 segments.
+        assert!(idx.segment_count() < 20, "{} segments", idx.segment_count());
+        assert_eq!(idx.num_docs(), 60);
+    }
+
+    #[test]
+    fn compact_merges_a_fragmented_index_into_one_segment() {
+        let (tmp, idx) = setup();
+        // What older versions left: a writer per write, dropped before merging.
+        for uid in 1..=30u32 {
+            let mut writer: IndexWriter = idx.index.writer(15_000_000).unwrap();
+            writer.add_document(idx.build_document(&make_message(uid, "INBOX", "Fragment", "body"))).unwrap();
+            writer.commit().unwrap();
+        }
+        idx.reader.reload().unwrap();
+        assert!(idx.segment_count() >= 25, "{} segments", idx.segment_count());
+
+        let (before, after) = idx.compact().unwrap();
+        assert!(before >= 25);
+        assert_eq!(after, 1);
+        assert_eq!(idx.num_docs(), 30);
+        let query = SearchQuery { text: "fragment".to_string(), limit: 50, ..Default::default() };
+        assert_eq!(idx.search(&query).unwrap().1, 30);
+        // The merged-away segments' files are gone.
+        let files = std::fs::read_dir(tmp.path().join("testuser").join("tantivy")).unwrap().count();
+        assert!(files < 20, "{files} files left");
     }
 
     fn make_message(uid: u32, folder: &str, subject: &str, body: &str) -> IndexableMessage {
