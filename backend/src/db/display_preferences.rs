@@ -22,9 +22,14 @@ pub struct DisplayPreferences {
     /// Accent of the custom palette (#rrggbb) and its background tone (warm/neutral/cool).
     pub custom_accent: String,
     pub custom_tint: String,
+    /// Layout (V057): reading pane right, bottom or off; conversations in the
+    /// list on/off; mark read after N seconds (0 = when opened, -1 = never).
+    pub reading_pane: String,
+    pub conversation_view: bool,
+    pub mark_read_delay: i64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct UpdateDisplayPreferences {
     pub density: Option<String>,
     pub theme: Option<String>,
@@ -45,6 +50,12 @@ pub struct UpdateDisplayPreferences {
     pub custom_accent: Option<String>,
     #[serde(default)]
     pub custom_tint: Option<String>,
+    #[serde(default)]
+    pub reading_pane: Option<String>,
+    #[serde(default)]
+    pub conversation_view: Option<bool>,
+    #[serde(default)]
+    pub mark_read_delay: Option<i64>,
 }
 
 fn deserialize_animation_mode_field<'de, D>(
@@ -63,7 +74,8 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
     let result = conn.query_row(
         "SELECT density, theme, language, compose_format, deep_index, animation_mode, updated_at,
                 mobile_nav_style, mobile_nav_tabs, mobile_compose, undo_send_delay, date_format,
-                palette, custom_accent, custom_tint
+                palette, custom_accent, custom_tint,
+                reading_pane, conversation_view, mark_read_delay
          FROM display_preferences WHERE id = 1",
         [],
         |row| {
@@ -84,6 +96,9 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 palette: row.get::<_, Option<String>>(12)?.unwrap_or_else(|| "rave".to_string()),
                 custom_accent: row.get::<_, Option<String>>(13)?.unwrap_or_else(|| "#d9772b".to_string()),
                 custom_tint: row.get::<_, Option<String>>(14)?.unwrap_or_else(|| "warm".to_string()),
+                reading_pane: row.get::<_, Option<String>>(15)?.unwrap_or_else(|| "right".to_string()),
+                conversation_view: row.get::<_, Option<i64>>(16)?.unwrap_or(1) != 0,
+                mark_read_delay: row.get::<_, Option<i64>>(17)?.unwrap_or(0),
             })
         },
     );
@@ -106,6 +121,9 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             palette: "rave".to_string(),
             custom_accent: "#d9772b".to_string(),
             custom_tint: "warm".to_string(),
+            reading_pane: "right".to_string(),
+            conversation_view: true,
+            mark_read_delay: 0,
         }),
         Err(e) => Err(format!("Failed to get display preferences: {e}")),
     }
@@ -229,6 +247,27 @@ pub fn update_preferences(
         values.push(Box::new(v.clone()));
         idx += 1;
     }
+    if let Some(ref v) = data.reading_pane {
+        if !matches!(v.as_str(), "right" | "bottom" | "off") {
+            return Err(format!("Invalid reading_pane: {v}"));
+        }
+        sets.push(format!("reading_pane = ?{idx}"));
+        values.push(Box::new(v.clone()));
+        idx += 1;
+    }
+    if let Some(v) = data.conversation_view {
+        sets.push(format!("conversation_view = ?{idx}"));
+        values.push(Box::new(v as i32));
+        idx += 1;
+    }
+    if let Some(v) = data.mark_read_delay {
+        if !(-1..=60).contains(&v) {
+            return Err(format!("Invalid mark_read_delay: {v} (must be -1-60)"));
+        }
+        sets.push(format!("mark_read_delay = ?{idx}"));
+        values.push(Box::new(v));
+        idx += 1;
+    }
     if let Some(delay) = data.undo_send_delay {
         if !(0..=60).contains(&delay) {
             return Err(format!("Invalid undo_send_delay: {delay} (must be 0-60)"));
@@ -292,6 +331,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -322,6 +362,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -351,6 +392,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -381,6 +423,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             },
         );
 
@@ -409,6 +452,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             },
         );
 
@@ -437,6 +481,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -466,6 +511,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             },
         );
 
@@ -494,6 +540,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -531,6 +578,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -559,6 +607,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             },
         );
 
@@ -587,6 +636,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -609,6 +659,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -637,6 +688,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -659,6 +711,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -668,22 +721,7 @@ mod tests {
     }
 
     fn blank() -> UpdateDisplayPreferences {
-        UpdateDisplayPreferences {
-            density: None,
-            theme: None,
-            language: None,
-            compose_format: None,
-            deep_index: None,
-            animation_mode: None,
-            mobile_nav_style: None,
-            mobile_nav_tabs: None,
-            mobile_compose: None,
-            date_format: None,
-            undo_send_delay: None,
-            palette: None,
-            custom_accent: None,
-            custom_tint: None,
-        }
+        UpdateDisplayPreferences::default()
     }
 
     #[test]
@@ -715,5 +753,57 @@ mod tests {
         update_preferences(&conn, &UpdateDisplayPreferences { undo_send_delay: Some(10), ..blank() }).unwrap();
         let prefs = update_preferences(&conn, &UpdateDisplayPreferences { density: Some("compact".to_string()), ..blank() }).unwrap();
         assert_eq!(prefs.undo_send_delay, 10);
+    }
+
+    #[test]
+    fn test_layout_defaults() {
+        let conn = open_test_db();
+        let prefs = get_preferences(&conn).unwrap();
+        assert_eq!(prefs.reading_pane, "right");
+        assert!(prefs.conversation_view);
+        assert_eq!(prefs.mark_read_delay, 0);
+        // Also once the row exists (the column defaults of V057).
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { density: Some("compact".to_string()), ..blank() }).unwrap();
+        assert_eq!(prefs.reading_pane, "right");
+        assert!(prefs.conversation_view);
+        assert_eq!(prefs.mark_read_delay, 0);
+    }
+
+    #[test]
+    fn test_reading_pane_round_trip_and_validation() {
+        let conn = open_test_db();
+        for pane in ["bottom", "off", "right"] {
+            let prefs = update_preferences(&conn, &UpdateDisplayPreferences { reading_pane: Some(pane.to_string()), ..blank() }).unwrap();
+            assert_eq!(prefs.reading_pane, pane);
+        }
+        let err = update_preferences(&conn, &UpdateDisplayPreferences { reading_pane: Some("left".to_string()), ..blank() }).unwrap_err();
+        assert!(err.starts_with("Invalid reading_pane"), "{err}");
+        assert_eq!(get_preferences(&conn).unwrap().reading_pane, "right");
+    }
+
+    #[test]
+    fn test_conversation_view_round_trip() {
+        let conn = open_test_db();
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { conversation_view: Some(false), ..blank() }).unwrap();
+        assert!(!prefs.conversation_view);
+        // Other updates leave it alone.
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { theme: Some("dark".to_string()), ..blank() }).unwrap();
+        assert!(!prefs.conversation_view);
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { conversation_view: Some(true), ..blank() }).unwrap();
+        assert!(prefs.conversation_view);
+    }
+
+    #[test]
+    fn test_mark_read_delay_round_trip_and_validation() {
+        let conn = open_test_db();
+        for delay in [-1_i64, 0, 2, 5, 10, 60] {
+            let prefs = update_preferences(&conn, &UpdateDisplayPreferences { mark_read_delay: Some(delay), ..blank() }).unwrap();
+            assert_eq!(prefs.mark_read_delay, delay);
+        }
+        for bad in [-2_i64, 61] {
+            let err = update_preferences(&conn, &UpdateDisplayPreferences { mark_read_delay: Some(bad), ..blank() }).unwrap_err();
+            assert!(err.starts_with("Invalid mark_read_delay"), "{err}");
+        }
+        assert_eq!(get_preferences(&conn).unwrap().mark_read_delay, 60);
     }
 }

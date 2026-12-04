@@ -315,16 +315,26 @@ pub async fn list_messages(
     let PageResult { threaded, total_count, tags_map } = {
         let folder = folder.clone();
         db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-            let threaded = db::messages::get_threaded_messages(conn, &folder, query.page, query.per_page)?;
-            let total_count = db::messages::count_threads(conn, &folder)?;
+            let (threaded, total_count) = if query.threads {
+                let threaded = db::messages::get_threaded_messages(conn, &folder, query.page, query.per_page)?;
+                let total_count = db::messages::count_threads(conn, &folder)?;
 
-            // For Drafts, keep total_count in sync with thread count so the folder
-            // badge matches the list (raw IMAP EXISTS inflates it when phantom
-            // copies exist).
-            if let Ok(Some(f)) = db::folders::get_folder(conn, &folder)
-                && f.flags.contains("\\Drafts") {
-                    let _ = db::folders::set_folder_total_count(conn, &folder, total_count);
-                }
+                // For Drafts, keep total_count in sync with thread count so the folder
+                // badge matches the list (raw IMAP EXISTS inflates it when phantom
+                // copies exist).
+                if let Ok(Some(f)) = db::folders::get_folder(conn, &folder)
+                    && f.flags.contains("\\Drafts") {
+                        let _ = db::folders::set_folder_total_count(conn, &folder, total_count);
+                    }
+                (threaded, total_count)
+            } else {
+                // Conversation view off: every message on its own row.
+                let threaded = db::messages::get_messages(conn, &folder, query.page, query.per_page)?
+                    .into_iter()
+                    .map(db::messages::ThreadedMessage::single)
+                    .collect();
+                (threaded, db::messages::count_messages(conn, &folder)?)
+            };
 
             // Batch-fetch tags for all messages in this page.
             let message_refs: Vec<(u32, &str, &str)> =

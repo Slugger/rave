@@ -8,4 +8,9 @@ export type ListMessagesQuery = { page: number, per_page: number,
  * Check the server now, even if the folder was checked recently
  * (pull-to-refresh, the Refresh button).
  */
-refresh: boolean, };
+refresh: boolean, 
+/**
+ * Group the list into conversations (one row per thread, the default),
+ * or list every message on its own row (`threads=false`).
+ */
+threads: boolean, };

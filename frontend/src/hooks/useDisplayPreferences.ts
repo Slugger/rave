@@ -3,6 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiPut } from "@/lib/api";
 import type { AnimationMode } from "@/lib/motion/config";
+import type { ReadingPanePosition } from "@/stores/useUiStore";
 
 export interface DisplayPreferences {
   density: "compact" | "comfortable";
@@ -23,6 +24,11 @@ export interface DisplayPreferences {
   palette?: string;
   custom_accent?: string;
   custom_tint?: string;
+  /** Layout: where the reading pane sits, conversations in the list, and
+   *  when an opened message is marked read (0 = when opened, -1 = never). */
+  reading_pane?: ReadingPanePosition;
+  conversation_view?: boolean;
+  mark_read_delay?: number;
 }
 
 interface UpdateDisplayPreferences {
@@ -40,6 +46,9 @@ interface UpdateDisplayPreferences {
   palette?: string;
   custom_accent?: string;
   custom_tint?: string;
+  reading_pane?: ReadingPanePosition;
+  conversation_view?: boolean;
+  mark_read_delay?: number;
 }
 
 /** Safely parse the mobile_nav_tabs JSON array. Malformed input returns []. */

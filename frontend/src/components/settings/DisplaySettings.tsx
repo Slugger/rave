@@ -3,7 +3,20 @@
 import { getImageSizePref, setImageSizePref, type ImageSize } from "@/lib/imageResize";
 import { getDateFormat, setDateFormat, type DateFormat } from "@/lib/dateLocale";
 import { useCallback, useState } from "react";
-import { Code2, FileText, Keyboard, Loader2, Monitor, Moon, Search, Sun } from "lucide-react";
+import {
+  Code2,
+  FileText,
+  Keyboard,
+  Loader2,
+  Monitor,
+  Moon,
+  PanelBottom,
+  PanelRight,
+  Search,
+  Sun,
+  Square,
+} from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,6 +30,17 @@ import type { ThemeMode } from "@/stores/useUiStore";
 import type { AnimationMode } from "@/lib/motion/config";
 import { cn } from "@/lib/utils";
 import { PalettePicker } from "./PalettePicker";
+import { useLayoutPrefs } from "@/hooks/useLayoutPrefs";
+import { applyConversationView } from "@/lib/layoutPrefs";
+
+/** Mark-as-read choices: seconds, 0 = when opened, -1 = never. */
+const MARK_READ_OPTIONS: { value: string; label: string }[] = [
+  { value: "0", label: "On open" },
+  { value: "2", label: "2s" },
+  { value: "5", label: "5s" },
+  { value: "10", label: "10s" },
+  { value: "-1", label: "Never" },
+];
 
 function SegmentedControl<T extends string>({
   label,
@@ -68,6 +92,8 @@ export function DisplaySettings() {
   const setTheme = useUiStore((s) => s.setTheme);
   const setComposeFormat = useUiStore((s) => s.setComposeFormat);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
+  const layout = useLayoutPrefs();
+  const queryClient = useQueryClient();
 
   const handleDensityChange = useCallback(
     (density: "compact" | "comfortable") => {
@@ -121,6 +147,9 @@ export function DisplaySettings() {
     setDensity("comfortable");
     setTheme("system");
     setComposeFormat("html");
+    useUiStore.getState().setReadingPane("right");
+    useUiStore.getState().setMarkReadDelay(0);
+    applyConversationView(queryClient, true);
     updatePrefs.mutate(
       {
         density: "comfortable",
@@ -132,10 +161,13 @@ export function DisplaySettings() {
         mobile_nav_tabs: null,
         mobile_compose: null,
         palette: "rave",
+        reading_pane: "right",
+        conversation_view: true,
+        mark_read_delay: 0,
       },
       { onError: (e) => toast.error(`Failed to reset: ${e.message}`) },
     );
-  }, [setDensity, setTheme, setComposeFormat, updatePrefs]);
+  }, [setDensity, setTheme, setComposeFormat, updatePrefs, queryClient]);
 
   if (isLoading) {
     return (
@@ -196,6 +228,43 @@ export function DisplaySettings() {
           onChange={handleAnimationModeChange}
         />
 
+      </div>
+
+      <div className="space-y-3">
+        <div>
+          <h3 className="text-sm font-semibold">Reading</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            How messages are listed and opened (all devices).
+          </p>
+        </div>
+        <SegmentedControl
+          label="Reading pane"
+          description="Where an opened message is shown. Phones always show it full screen."
+          value={prefs.reading_pane ?? "right"}
+          options={[
+            { value: "right", label: "Right", icon: <PanelRight className="size-3.5" /> },
+            { value: "bottom", label: "Bottom", icon: <PanelBottom className="size-3.5" /> },
+            { value: "off", label: "Off", icon: <Square className="size-3.5" /> },
+          ]}
+          onChange={layout.setReadingPane}
+        />
+        <SegmentedControl
+          label="Conversation view"
+          description="Group messages of the same conversation into one row"
+          value={prefs.conversation_view === false ? "off" : "on"}
+          options={[
+            { value: "on", label: "On" },
+            { value: "off", label: "Off" },
+          ]}
+          onChange={(v) => layout.setConversationView(v === "on")}
+        />
+        <SegmentedControl
+          label="Mark as read"
+          description="When an opened message is marked as read. Moving on before then leaves it unread."
+          value={String(prefs.mark_read_delay ?? 0)}
+          options={MARK_READ_OPTIONS}
+          onChange={(v) => layout.setMarkReadDelay(Number(v))}
+        />
       </div>
 
       <div className="space-y-3">

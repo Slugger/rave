@@ -16,17 +16,21 @@ const { mockUiState } = vi.hoisted(() => ({
     selectedMessageUids: [] as number[],
     bulkSelectMode: false,
     keyboardNav: false,
-    readingPaneVisible: true,
+    readingPane: "right" as "right" | "bottom" | "off",
+    lastReadingPane: "right" as "right" | "bottom",
     effectiveAnimationMode: "off" as "rich" | "medium" | "subtle" | "off",
     selectMessage: vi.fn(),
     toggleBulkSelect: vi.fn(),
     selectAllMessages: vi.fn(),
     clearBulkSelection: vi.fn(),
-    setReadingPaneVisible: vi.fn(),
     setKeyboardNav: vi.fn(),
     setOutboxOpen: vi.fn(),
     setMobilePanelView: vi.fn(),
   },
+}));
+
+vi.mock("@/hooks/useLayoutPrefs", () => ({
+  useLayoutPrefs: () => ({ setReadingPane: vi.fn(), setConversationView: vi.fn(), setMarkReadDelay: vi.fn() }),
 }));
 
 vi.mock("@tanstack/react-virtual", () => ({

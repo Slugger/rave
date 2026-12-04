@@ -6,28 +6,50 @@ import type { AnimationMode } from "@/lib/motion/config";
 
 const STORAGE_KEY = "rav-ui-settings";
 
+export type ReadingPanePosition = "right" | "bottom" | "off";
+
 interface PersistedSettings {
   sidebarWidth: number;
   messageListWidth: number;
+  /** Height of the message list when the reading pane is below it. */
+  messageListHeight: number;
+  /** The account's layout settings as last seen here, so a reload draws the
+   *  right layout before the preferences have loaded from the server. */
+  readingPane: ReadingPanePosition;
+  /** Where the pane goes when it is shown again (the list's pane button). */
+  lastReadingPane: "right" | "bottom";
+  conversationView: boolean;
 }
 
+const DEFAULT_SETTINGS: PersistedSettings = {
+  sidebarWidth: 200,
+  messageListWidth: 420,
+  messageListHeight: 320,
+  readingPane: "right",
+  lastReadingPane: "right",
+  conversationView: true,
+};
+
 function loadSettings(): PersistedSettings {
-  if (typeof window === "undefined") {
-    return { sidebarWidth: 200, messageListWidth: 420 };
-  }
+  if (typeof window === "undefined") return DEFAULT_SETTINGS;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
+      const pane = parsed.readingPane;
       return {
-        sidebarWidth: parsed.sidebarWidth ?? 200,
-        messageListWidth: parsed.messageListWidth ?? 420,
+        sidebarWidth: parsed.sidebarWidth ?? DEFAULT_SETTINGS.sidebarWidth,
+        messageListWidth: parsed.messageListWidth ?? DEFAULT_SETTINGS.messageListWidth,
+        messageListHeight: parsed.messageListHeight ?? DEFAULT_SETTINGS.messageListHeight,
+        readingPane: pane === "bottom" || pane === "off" ? pane : "right",
+        lastReadingPane: parsed.lastReadingPane === "bottom" ? "bottom" : "right",
+        conversationView: parsed.conversationView !== false,
       };
     }
   } catch {
     // ignore
   }
-  return { sidebarWidth: 200, messageListWidth: 420 };
+  return DEFAULT_SETTINGS;
 }
 
 function saveSettings(settings: Partial<PersistedSettings>) {
@@ -58,7 +80,14 @@ export interface UiState {
   selectedAutoOpened: boolean;
   sidebarWidth: number;
   messageListWidth: number;
-  readingPaneVisible: boolean;
+  messageListHeight: number;
+  /** Reading pane right of the list, below it, or off (a message opens in place of the list). */
+  readingPane: ReadingPanePosition;
+  lastReadingPane: "right" | "bottom";
+  /** The list groups messages into conversations (else one row per message). */
+  conversationView: boolean;
+  /** Seconds before an opened message is marked read: 0 = when opened, -1 = never. */
+  markReadDelay: number;
   density: "compact" | "comfortable";
   theme: ThemeMode;
   searchQuery: string;
@@ -96,7 +125,10 @@ export interface UiState {
   autoOpenMessage: (uid: number) => void;
   setSidebarWidth: (width: number) => void;
   setMessageListWidth: (width: number) => void;
-  setReadingPaneVisible: (visible: boolean) => void;
+  setMessageListHeight: (height: number) => void;
+  setReadingPane: (position: ReadingPanePosition) => void;
+  setConversationView: (on: boolean) => void;
+  setMarkReadDelay: (seconds: number) => void;
   setDensity: (density: "compact" | "comfortable") => void;
   setTheme: (theme: ThemeMode) => void;
   setSearchQuery: (query: string) => void;
@@ -133,7 +165,11 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   selectedAutoOpened: false,
   sidebarWidth: initial.sidebarWidth,
   messageListWidth: initial.messageListWidth,
-  readingPaneVisible: true,
+  messageListHeight: initial.messageListHeight,
+  readingPane: initial.readingPane,
+  lastReadingPane: initial.lastReadingPane,
+  conversationView: initial.conversationView,
+  markReadDelay: 0,
   density: "comfortable",
   theme: "system",
   searchQuery: "",
@@ -172,7 +208,20 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
     saveSettings({ messageListWidth: width });
     set({ messageListWidth: width });
   },
-  setReadingPaneVisible: (visible) => set({ readingPaneVisible: visible }),
+  setMessageListHeight: (height) => {
+    saveSettings({ messageListHeight: height });
+    set({ messageListHeight: height });
+  },
+  setReadingPane: (position) => {
+    const last = position === "off" ? undefined : position;
+    saveSettings({ readingPane: position, ...(last ? { lastReadingPane: last } : {}) });
+    set({ readingPane: position, ...(last ? { lastReadingPane: last } : {}) });
+  },
+  setConversationView: (on) => {
+    saveSettings({ conversationView: on });
+    set({ conversationView: on });
+  },
+  setMarkReadDelay: (seconds) => set({ markReadDelay: seconds }),
   setDensity: (density) => set({ density }),
   setTheme: (theme) => set({ theme }),
   setSearchQuery: (query) => set({ searchQuery: query }),

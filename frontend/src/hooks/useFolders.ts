@@ -5,6 +5,7 @@ import type { InfiniteData } from "@tanstack/react-query";
 import { apiGet, apiPost, apiPatch, apiDelete } from "@/lib/api";
 import { useWsStatus } from "@/lib/ws-context";
 import { resolveFolderId } from "@/lib/folders";
+import { useUiStore } from "@/stores/useUiStore";
 import type { FoldersResponse } from "@/types/folder";
 import type { MessagesResponse } from "@/types/message";
 
@@ -26,8 +27,10 @@ export function useFolders() {
       const data = await apiGet<FoldersResponse>(previewsLoaded ? "/folders?previews=false" : "/folders");
       previewsLoaded = true;
       // Seed each folder's message cache with the preview data so clicking a
-      // folder shows content immediately without a separate round trip.
-      for (const folder of data.folders) {
+      // folder shows content immediately without a separate round trip. The
+      // previews are conversations: not used when the list shows every message.
+      const seed = useUiStore.getState().conversationView;
+      for (const folder of seed ? data.folders : []) {
         if (folder.recent_messages.length === 0) continue;
         queryClient.setQueryData<InfiniteData<MessagesResponse>>(
           ["messages", folder.name],

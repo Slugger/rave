@@ -1,4 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DisplaySettings } from "../DisplaySettings";
@@ -14,6 +16,15 @@ vi.mock("@/hooks/useDisplayPreferences", async (importOriginal) => ({
   useDisplayPreferences: mockUseDisplayPreferences,
   useUpdateDisplayPreferences: mockUseUpdateDisplayPreferences,
 }));
+
+function render(ui: ReactElement) {
+  return rtlRender(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
+}
+
+/** The Animations row (other rows have an "Off" button too). */
+function animationsRow() {
+  return within(screen.getByText("Animations").closest(".rounded-lg") as HTMLElement);
+}
 
 describe("DisplaySettings animation mode", () => {
   beforeEach(() => {
@@ -36,7 +47,7 @@ describe("DisplaySettings animation mode", () => {
   it("shows the existing animation mode selected", () => {
     render(<DisplaySettings />);
 
-    const subtleButton = screen.getByRole("button", { name: "Subtle" });
+    const subtleButton = animationsRow().getByRole("button", { name: "Subtle" });
     expect(subtleButton.className).toContain("bg-background");
   });
 
@@ -51,7 +62,7 @@ describe("DisplaySettings animation mode", () => {
     ];
 
     for (const option of options) {
-      fireEvent.click(screen.getByRole("button", { name: option.label }));
+      fireEvent.click(animationsRow().getByRole("button", { name: option.label }));
       expect(mockMutate).toHaveBeenCalledWith(
         { animation_mode: option.value },
         expect.objectContaining({ onError: expect.any(Function) }),
