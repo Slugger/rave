@@ -1,0 +1,42 @@
+import { screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { renderWithIntl } from "@/test/intl";
+import { ReadingSettings } from "../ReadingSettings";
+import { ChangePasswordCard } from "../ChangePasswordCard";
+
+vi.mock("@/hooks/useDisplayPreferences", () => ({
+  useDisplayPreferences: () => ({
+    data: { reading_pane: "right", conversation_view: true, mark_read_delay: 0 },
+    isLoading: false,
+  }),
+}));
+vi.mock("@/hooks/useLayoutPrefs", () => ({
+  useLayoutPrefs: () => ({ setReadingPane: vi.fn(), setConversationView: vi.fn(), setMarkReadDelay: vi.fn() }),
+}));
+vi.mock("@/hooks/usePassword", () => ({
+  useChangePassword: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+
+describe("settings in Swedish", () => {
+  it("Reading tab", () => {
+    renderWithIntl(<ReadingSettings />, { locale: "sv" });
+    expect(screen.getByText("Läsfönster")).toBeDefined();
+    expect(screen.getByText("Konversationsvy")).toBeDefined();
+    expect(screen.getByText("När det öppnas")).toBeDefined();
+    expect(screen.getByText("5 s")).toBeDefined();
+    expect(screen.getByText("Aldrig")).toBeDefined();
+  });
+
+  it("Reading tab in English keeps its wording", () => {
+    renderWithIntl(<ReadingSettings />);
+    expect(screen.getByText("On open")).toBeDefined();
+    expect(screen.getByText("5s")).toBeDefined();
+    expect(screen.getByText("Never")).toBeDefined();
+  });
+
+  it("password card uses Swedish plurals", () => {
+    renderWithIntl(<ChangePasswordCard passkeyCount={2} passkeyOnly={false} />, { locale: "sv" });
+    screen.getByRole("button", { name: "Byt lösenord" }).click();
+    return screen.findByText(/Dina 2 nycklar är kopplade/).then((el) => expect(el).toBeDefined());
+  });
+});

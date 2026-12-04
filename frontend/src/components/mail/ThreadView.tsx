@@ -1,6 +1,7 @@
 "use client";
 
 import { appLocale } from "@/lib/dateLocale";
+import { useTranslations } from "@/lib/i18n";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { ChevronDown, ChevronRight, Paperclip } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -103,6 +104,7 @@ function formatThreadDate(dateStr: string): string {
 }
 
 export function ThreadView({ thread, currentUid, currentFolder }: ThreadViewProps) {
+  const t = useTranslations("reader.thread");
   const selectMessage = useUiStore((s) => s.selectMessage);
   const setActiveFolder = useUiStore((s) => s.setActiveFolder);
   const { data: identities } = useIdentities();
@@ -165,7 +167,7 @@ export function ThreadView({ thread, currentUid, currentFolder }: ThreadViewProp
         className="flex w-full items-center gap-2 border-b border-border px-4 py-2 text-left hover:bg-accent/50 active:bg-accent/70"
       >
         <span className="text-xs font-medium text-muted-foreground">
-          Conversation
+          {t("conversation")}
         </span>
         <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-[11px] font-semibold text-muted-foreground">
           {thread.length}
@@ -182,7 +184,7 @@ export function ThreadView({ thread, currentUid, currentFolder }: ThreadViewProp
           // The open message shows its card in full; the others are one line.
           const isExpanded = isCurrent;
           const isMine = myAddresses.has(msg.from_address.toLowerCase());
-          const sender = isMine ? "You" : msg.from_name || msg.from_address;
+          const sender = isMine ? t("you") : msg.from_name || msg.from_address;
           const otherFolder = currentFolder && msg.folder_name !== currentFolder ? formatFolderName(msg.folder_name) : null;
           const initials = getInitials(msg.from_name, msg.from_address);
           const color = avatarColor(msg.from_address);
@@ -269,13 +271,13 @@ export function ThreadView({ thread, currentUid, currentFolder }: ThreadViewProp
                     {msg.has_attachments && (
                       <div className="flex items-center gap-1 pt-0.5 text-xs text-muted-foreground">
                         <Paperclip className="size-3" />
-                        <span>Attachment</span>
+                        <span>{t("attachment")}</span>
                       </div>
                     )}
 
                     {isCurrent && (
                       <div className="pt-0.5 text-[11px] font-medium text-primary">
-                        Currently viewing
+                        {t("currentlyViewing")}
                       </div>
                     )}
                   </div>

@@ -1,3 +1,4 @@
+import { translate } from "@/lib/i18n/runtime";
 export interface PrintableEmail {
   subject: string;
   html: string | null;
@@ -104,7 +105,7 @@ export function openPrintWindow(email: PrintableEmail): boolean {
 
   const frame = doc.createElement("iframe");
   frame.setAttribute("sandbox", PRINT_IFRAME_SANDBOX);
-  frame.setAttribute("title", "Printable email");
+  frame.setAttribute("title", translate("reader.renderer")("printable"));
   frame.srcdoc = buildPrintFrameDocument(email);
   frame.addEventListener(
     "load",

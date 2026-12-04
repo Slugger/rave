@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { translate } from "@/lib/i18n";
 import { ensureMessage, useDeleteMessage, useMoveMessage, useUpdateFlags } from "@/hooks/useMessages";
 import { useFolders } from "@/hooks/useFolders";
 import { useReportHam, useReportSpam } from "@/hooks/useSpamReport";
@@ -101,7 +102,7 @@ export function useSwipeActions(): {
       const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
       if (failed) {
         const reason = failed.reason instanceof Error ? failed.reason.message : String(failed.reason);
-        toast.error(`Failed: ${reason}`);
+        toast.error(translate("mailList")("actionFailed", { error: reason }));
       }
       const newUids = results.flatMap((r) => (r.status === "fulfilled" && r.value?.new_uid ? [r.value.new_uid] : []));
       if (newUids.length === 0 && failed) return;
@@ -109,12 +110,12 @@ export function useSwipeActions(): {
         duration: 5000,
         action: newUids.length
           ? {
-              label: "Undo",
+              label: translate("common")("undo"),
               onClick: () => {
                 for (const uid of newUids) {
                   undoExtra?.(uid);
                   move({ fromFolder: toFolder, toFolder: from, uid }).catch((e: Error) =>
-                    toast.error(`Undo failed: ${e.message}`),
+                    toast.error(translate("mailList")("undoFailed", { error: e.message })),
                   );
                 }
               },
@@ -145,7 +146,7 @@ export function useSwipeActions(): {
           return;
         }
         case "archive":
-          if (folders.archive) await moveConversation(row, folders.archive, "Archived");
+          if (folders.archive) await moveConversation(row, folders.archive, translate("mailList")("archived"));
           return;
         case "spam": {
           if (!folders.spam) return;
@@ -153,17 +154,17 @@ export function useSwipeActions(): {
           const uids = conversationUids(row, await loadConversation(row));
           for (const uid of uids) spam({ folder, uid });
           // Undo also tells the server it was not spam after all.
-          await moveConversation(row, spamFolder, "Moved to spam", (uid) => ham({ folder: spamFolder, uid }));
+          await moveConversation(row, spamFolder, translate("mailList")("movedToSpam"), (uid) => ham({ folder: spamFolder, uid }));
           return;
         }
         case "delete": {
           if (folders.trash && folder !== folders.trash) {
-            await moveConversation(row, folders.trash, "Moved to trash");
+            await moveConversation(row, folders.trash, translate("mailList")("movedToTrash"));
             return;
           }
           // Already in Trash (or no Trash): gone for good, like the phone's delete button.
           for (const uid of conversationUids(row, await loadConversation(row))) {
-            remove({ folder, uid }, { onError: (e) => toast.error(`Failed: ${e.message}`) });
+            remove({ folder, uid }, { onError: (e) => toast.error(translate("mailList")("actionFailed", { error: e.message })) });
           }
           return;
         }

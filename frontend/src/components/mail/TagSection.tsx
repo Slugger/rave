@@ -9,6 +9,7 @@ import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/v
 import { useUiStore } from "@/stores/useUiStore";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { useTranslations } from "@/lib/i18n";
 
 const PRESET_COLORS = [
   "#ef4444", // red
@@ -23,6 +24,8 @@ const PRESET_COLORS = [
 ];
 
 export function TagSection() {
+  const t = useTranslations("folderTree.tags");
+  const tc = useTranslations("common");
   const { data, isLoading } = useTags();
   const createTag = useCreateTag();
   const deleteTag = useDeleteTag();
@@ -86,7 +89,7 @@ export function TagSection() {
             className="size-2.5 shrink-0 rounded-full"
             style={{ backgroundColor: tag.color }}
           />
-          <span className="flex-1 truncate text-left" title={`IMAP keyword: ${tag.keyword}`}>
+          <span className="flex-1 truncate text-left" title={t("imapKeyword", { keyword: tag.keyword })}>
             {tag.name}
           </span>
           {tag.message_count > 0 && (
@@ -104,7 +107,7 @@ export function TagSection() {
               if (
                 tag.message_count > 0 &&
                 !window.confirm(
-                  `Delete the tag "${tag.name}"? It is removed from all its messages on the mail server (${tag.message_count} here), also in other mail programs.`,
+                  t("confirmDelete", { name: tag.name, count: tag.message_count }),
                 )
               ) {
                 return;
@@ -113,15 +116,15 @@ export function TagSection() {
                 onSuccess: (res) => {
                   if (res?.status === "removing") {
                     toast.info(
-                      `Tag "${tag.name}" deleted. It is still being removed from messages on the mail server, in the background.`,
+                      t("deletedInBackground", { name: tag.name }),
                     );
                   }
                 },
-                onError: (e) => toast.error(`Could not delete the tag: ${e.message}`),
+                onError: (e) => toast.error(t("deleteFailed", { error: e.message })),
               });
             }}
             className="hidden rounded p-0.5 text-muted-foreground hover:text-destructive group-hover:block"
-            title="Delete tag"
+            title={t("deleteTag")}
           >
             <X className="size-3" />
           </button>
@@ -153,7 +156,7 @@ export function TagSection() {
                     setNewName("");
                   }
                 }}
-                placeholder="Tag name"
+                placeholder={t("tagName")}
                 className="min-w-0 flex-1 truncate rounded border border-input bg-background px-2 py-1 text-sm outline-none focus:border-ring focus:ring-1 focus:ring-ring/50"
                 autoComplete="off"
                 spellCheck={false}
@@ -199,7 +202,7 @@ export function TagSection() {
                 "hover:bg-primary/90",
               )}
             >
-              {createTag.isPending ? "Creating..." : "Create"}
+              {createTag.isPending ? t("creating") : tc("create")}
             </button>
           </AnimatedDiv>
         )}
@@ -222,7 +225,7 @@ export function TagSection() {
               !isCollapsed && "rotate-90",
             )}
           />
-          <span className="flex-1 text-left">Tags</span>
+          <span className="flex-1 text-left">{t("title")}</span>
         </button>
         <button
           type="button"
@@ -231,7 +234,7 @@ export function TagSection() {
             setIsCollapsed(false);
           }}
           className="rounded p-0.5 hover:bg-sidebar-accent"
-          title="Create tag"
+          title={t("createTag")}
         >
           <Plus className="size-3" />
         </button>

@@ -6,6 +6,7 @@ import { fetchAccounts } from "@/lib/api";
 import { loginUrlKeepingView } from "@/lib/urlState";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { ComposeDialog } from "@/components/shared/LazyPanels";
+import { useTranslations } from "@/lib/i18n";
 
 export default function AuthLayout({
   children,
@@ -13,6 +14,7 @@ export default function AuthLayout({
   children: React.ReactNode;
 }) {
   const router = useRouter();
+  const t = useTranslations("shell");
   const setAccounts = useAuthStore((s) => s.setAccounts);
   const existingAccounts = useAuthStore((s) => s.accounts);
   // With an account remembered from last time, show the app at once (from the
@@ -58,7 +60,7 @@ export default function AuthLayout({
       <div className="flex h-screen items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-3">
           <div className="size-8 animate-spin rounded-full border-4 border-muted border-t-primary" />
-          <p className="text-sm text-muted-foreground">Loading...</p>
+          <p className="text-sm text-muted-foreground">{t("loading")}</p>
         </div>
       </div>
     );

@@ -6,6 +6,7 @@ import { useMobileNav } from "@/hooks/useMobileNav";
 import { useDisplayPreferences, parseMobileNavTabs } from "@/hooks/useDisplayPreferences";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 
 const OPTIONAL_TAB_ORDER = ["calendar", "contacts", "search", "compose"] as const;
 
@@ -22,16 +23,13 @@ function tabIcon(tab: string) {
   }
 }
 
-function tabLabel(tab: string) {
-  switch (tab) {
-    case "mail": return "Mail";
-    case "calendar": return "Calendar";
-    case "contacts": return "Contacts";
-    case "search": return "Search";
-    case "compose": return "Compose";
-    default: return tab;
-  }
-}
+const TAB_LABELS = {
+  mail: "mail",
+  calendar: "calendar",
+  contacts: "contacts",
+  search: "search",
+  compose: "compose",
+} as const;
 
 /**
  * The tabs the mobile bar shows: Mail first, then the optional ones in a fixed order.
@@ -53,6 +51,8 @@ export function useBottomTabs(): string[] {
 }
 
 export function BottomTabBar() {
+  const t = useTranslations("nav");
+  const tabLabel = (tab: string) => (tab in TAB_LABELS ? t(TAB_LABELS[tab as keyof typeof TAB_LABELS]) : tab);
   const viewMode = useUiStore((s) => s.viewMode);
   const setViewMode = useUiStore((s) => s.setViewMode);
   const setSearchActive = useUiStore((s) => s.setSearchActive);
@@ -98,7 +98,7 @@ export function BottomTabBar() {
     <nav
       className="md:hidden fixed bottom-0 left-0 right-0 z-20 flex items-stretch border-t border-border bg-background"
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
-      aria-label="Bottom navigation"
+      aria-label={t("bottomNavigation")}
     >
       {visibleTabs.map((tab) => (
         <button

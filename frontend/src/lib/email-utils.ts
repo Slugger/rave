@@ -1,6 +1,10 @@
 import { appLocale } from "@/lib/dateLocale";
+import { translate } from "@/lib/i18n/runtime";
 /**
  * Email utility functions for reply, reply-all, and forward.
+ *
+ * The quote line ("On <date>, X wrote:") and the forward header are written in
+ * the language shown (reader.quote), as Gmail does.
  */
 
 /**
@@ -45,7 +49,7 @@ export function buildReplyQuoteText(
   date: string,
 ): string {
   const formattedDate = formatQuoteDate(date);
-  return `On ${formattedDate}, ${from} wrote:\n${quoteText(text ?? "")}`;
+  return `${wroteLine(formattedDate, from)}\n${quoteText(text ?? "")}`;
 }
 
 /**
@@ -58,7 +62,7 @@ export function buildReplyQuoteHtml(
   date: string,
 ): string {
   const formattedDate = formatQuoteDate(date);
-  return `<p>On ${formattedDate}, ${from} wrote:</p><blockquote style="margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex">${html}</blockquote>`;
+  return `<p>${wroteLine(formattedDate, from)}</p><blockquote style="margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex">${html}</blockquote>`;
 }
 
 /**
@@ -70,7 +74,7 @@ export function buildReplyBody(
   date: string,
 ): string {
   const formattedDate = formatQuoteDate(date);
-  const header = `\nOn ${formattedDate}, ${from} wrote:\n`;
+  const header = `\n${wroteLine(formattedDate, from)}\n`;
   const quoted = quoteText(text ?? "");
   return `\n${header}${quoted}`;
 }
@@ -86,13 +90,14 @@ export function buildForwardBody(
   to: string,
 ): string {
   const formattedDate = formatQuoteDate(date);
+  const t = translate("reader.quote");
   const lines = [
     "",
-    "---------- Forwarded message ----------",
-    `From: ${from}`,
-    `Date: ${formattedDate}`,
-    `Subject: ${subject}`,
-    `To: ${to}`,
+    t("forwardedMessage"),
+    t("from", { from }),
+    t("date", { date: formattedDate }),
+    t("subject", { subject }),
+    t("to", { to }),
     "",
     text ?? "",
   ];
@@ -123,7 +128,7 @@ export function buildReplyBodyHtml(
   const formattedDate = formatQuoteDate(date);
   return [
     '<p></p>',
-    `<p>On ${formattedDate}, ${from} wrote:</p>`,
+    `<p>${wroteLine(formattedDate, from)}</p>`,
     `<blockquote style="margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex">${html}</blockquote>`,
   ].join("");
 }
@@ -139,19 +144,24 @@ export function buildForwardBodyHtml(
   to: string,
 ): string {
   const formattedDate = formatQuoteDate(date);
+  const t = translate("reader.quote");
   return [
     '<p></p>',
-    '<p>---------- Forwarded message ----------</p>',
-    `<p>From: ${from}<br>`,
-    `Date: ${formattedDate}<br>`,
-    `Subject: ${subject}<br>`,
-    `To: ${to}</p>`,
+    `<p>${t("forwardedMessage")}</p>`,
+    `<p>${t("from", { from })}<br>`,
+    `${t("date", { date: formattedDate })}<br>`,
+    `${t("subject", { subject })}<br>`,
+    `${t("to", { to })}</p>`,
     '<hr>',
     html,
   ].join("");
 }
 
 // --- Internal helpers ---
+
+function wroteLine(date: string, from: string): string {
+  return translate("reader.quote")("wrote", { date, from });
+}
 
 function quoteText(text: string): string {
   return text

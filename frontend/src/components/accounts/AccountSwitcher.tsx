@@ -15,8 +15,10 @@ import { createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { pushEndpointHeader, unsubscribeThisBrowser } from "@/lib/pushSignOut";
 import { dropCache } from "@/lib/persistCache";
+import { useTranslations } from "@/lib/i18n";
 
 export function AccountSwitcher() {
+  const t = useTranslations("accounts");
   const accounts = useAuthStore((s) => s.accounts);
   const activeAccountId = useAuthStore((s) => s.activeAccountId);
   const setActiveAccount = useAuthStore((s) => s.setActiveAccount);
@@ -229,7 +231,7 @@ export function AccountSwitcher() {
                               "p-1.5 rounded-md hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors",
                               isLoggingOut && "opacity-50 cursor-not-allowed"
                             )}
-                            title="Sign out this account"
+                            title={t("signOutAccount")}
                           >
                             <X className="size-4" />
                           </button>
@@ -252,7 +254,7 @@ export function AccountSwitcher() {
                   <div className="size-8 rounded-full bg-muted flex items-center justify-center shrink-0">
                     <Plus className="size-4" />
                   </div>
-                  <span className="font-medium">Add account</span>
+                  <span className="font-medium">{t("addAccount")}</span>
                 </button>
 
                 {accounts.length > 0 && (
@@ -269,7 +271,7 @@ export function AccountSwitcher() {
                       <LogOut className="size-4" />
                     </div>
                     <span className="font-medium">
-                      {accounts.length > 1 ? "Sign out all accounts" : "Sign out"}
+                      {accounts.length > 1 ? t("signOutAll") : t("signOut")}
                     </span>
                   </button>
                 )}

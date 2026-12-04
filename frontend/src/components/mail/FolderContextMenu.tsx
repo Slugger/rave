@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { createScaleFadeVariants } from "@/lib/motion/variants";
+import { useTranslations } from "@/lib/i18n";
 
 /** System folders that cannot be renamed or deleted. */
 const SYSTEM_FOLDERS = new Set([
@@ -46,6 +47,8 @@ export function FolderContextMenu({
   onDrop,
   onOpenMenu,
 }: FolderContextMenuProps) {
+  const t = useTranslations("folderTree");
+  const tc = useTranslations("common");
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(
     null,
   );
@@ -165,7 +168,7 @@ export function FolderContextMenu({
             className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70"
           >
             <MailOpen className="size-3.5" />
-            {markAllRead.isPending ? "Marking..." : "Mark all as read"}
+            {markAllRead.isPending ? t("marking") : t("markAllRead")}
           </button>
           {!isSystem && (
           <button
@@ -174,7 +177,7 @@ export function FolderContextMenu({
             className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70"
           >
             <Pencil className="size-3.5" />
-            Rename
+            {tc("rename")}
           </button>
           )}
           {!isSystem && (
@@ -191,10 +194,10 @@ export function FolderContextMenu({
           >
             <Trash2 className="size-3.5" />
             {deleteFolder.isPending
-              ? "Deleting..."
+              ? t("deleting")
               : confirmDelete
-                ? "Confirm delete?"
-                : "Delete"}
+                ? t("confirmDelete")
+                : tc("delete")}
           </button>
           )}
         </AnimatedDiv>

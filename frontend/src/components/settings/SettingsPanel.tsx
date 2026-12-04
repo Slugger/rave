@@ -15,6 +15,7 @@ import {
   type SettingsRequirement,
   type SettingsTabId,
 } from "@/lib/settingsRegistry";
+import { useTranslations } from "@/lib/i18n";
 import { SettingsNav } from "./SettingsNav";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { ReadingSettings } from "./ReadingSettings";
@@ -56,6 +57,7 @@ const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
  * (#/settings/<tab>) with a back arrow.
  */
 export function SettingsPanel() {
+  const t = useTranslations("settings.panel");
   const setViewMode = useUiStore((s) => s.setViewMode);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const storedTab = useUiStore((s) => s.settingsTab);
@@ -111,7 +113,7 @@ export function SettingsPanel() {
   return (
     <div className="flex min-w-0 flex-1 overflow-hidden">
       <aside className="hidden w-60 shrink-0 flex-col border-r border-border md:flex lg:w-64">
-        <h1 className="px-5 pb-3 pt-5 text-lg font-semibold">Settings</h1>
+        <h1 className="px-5 pb-3 pt-5 text-lg font-semibold">{t("title")}</h1>
         <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">{nav("sidebar")}</div>
       </aside>
 
@@ -120,13 +122,13 @@ export function SettingsPanel() {
         <div className="flex items-center gap-2 border-b border-border px-4 py-2 md:hidden">
           <button
             type="button"
-            aria-label="Back"
+            aria-label={t("back")}
             onClick={() => (openTab ? setSettingsTab("") : setViewMode("mail"))}
             className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent/70"
           >
             <ChevronLeft className="size-5" />
           </button>
-          <h1 className="text-lg font-semibold">{openTab ? settingsTab(openTab)?.label : "Settings"}</h1>
+          <h1 className="text-lg font-semibold">{openTab ? settingsTab(openTab)?.label : t("title")}</h1>
         </div>
 
         <div data-settings-scroll className="flex-1 overflow-y-auto px-4 pb-24 pt-5 md:px-8 md:pb-16 md:pt-8">

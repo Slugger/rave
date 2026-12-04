@@ -93,6 +93,7 @@ vi.mock("@/lib/motion/theme-spread", () => ({
 }));
 
 import { CommandPalette } from "../CommandPalette";
+import { renderWithIntl } from "@/test/intl";
 
 describe("CommandPalette", () => {
   beforeEach(() => {
@@ -123,5 +124,12 @@ describe("CommandPalette", () => {
     expect(document.activeElement).toBe(searchInput);
     expect(mockUiState.setSearchActive).not.toHaveBeenCalled();
     expect(mockUiState.setCommandPaletteOpen).toHaveBeenCalledWith(false);
+  });
+
+  it("shows its commands in Swedish", () => {
+    renderWithIntl(<CommandPalette />, { locale: "sv" });
+    expect(screen.getByPlaceholderText("Skriv ett kommando…")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Gå till Inkorgen" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Kortkommandon" })).toBeTruthy();
   });
 });

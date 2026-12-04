@@ -8,10 +8,13 @@ import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { useBottomTabs } from "./BottomTabBar";
+import { useTranslations } from "@/lib/i18n";
 
 export function ComposeFab() {
   const isMobile = useIsMobile();
   const { data: prefs } = useDisplayPreferences();
+  const t = useTranslations("shell");
+  const tn = useTranslations("nav");
   const openCompose = useComposeStore((s) => s.openCompose);
   const hasTabBar = useBottomTabs().length > 1;
   const drawerOpen = useUiStore((s) => s.mobilePanelView === "sidebar");
@@ -36,7 +39,7 @@ export function ComposeFab() {
     <button
       type="button"
       onClick={() => (inCalendar ? openEventForm() : replying ? reply() : openCompose())}
-      aria-label={inCalendar ? "New event" : replying ? "Reply" : "Compose"}
+      aria-label={inCalendar ? t("newEvent") : replying ? t("reply") : tn("compose")}
       className="md:hidden fixed z-30 flex items-center justify-center size-14 rounded-full bg-primary text-primary-foreground shadow-lg"
       style={{ bottom: `calc(env(safe-area-inset-bottom) + ${hasTabBar ? 72 : 16}px)`, right: "1rem" }}
     >

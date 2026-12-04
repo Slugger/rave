@@ -3,21 +3,24 @@
 import { PanelBottom, PanelRight, Square } from "lucide-react";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { useLayoutPrefs } from "@/hooks/useLayoutPrefs";
+import { useTranslations } from "@/lib/i18n";
 import { ResetButton, SegmentedControl, SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
 
 /** Mark-as-read choices: seconds, 0 = when opened, -1 = never. */
-const MARK_READ_OPTIONS: { value: string; label: string }[] = [
-  { value: "0", label: "On open" },
-  { value: "2", label: "2s" },
-  { value: "5", label: "5s" },
-  { value: "10", label: "10s" },
-  { value: "-1", label: "Never" },
-];
+const MARK_READ_SECONDS = [2, 5, 10];
 
 /** Settings → Reading: how messages are listed and opened (all devices). */
 export function ReadingSettings() {
   const { data: prefs, isLoading } = useDisplayPreferences();
   const layout = useLayoutPrefs();
+  const t = useTranslations("settings.reading");
+  const tt = useTranslations("time");
+  const tc = useTranslations("common");
+  const markReadOptions = [
+    { value: "0", label: t("markReadOnOpen") },
+    ...MARK_READ_SECONDS.map((s) => ({ value: String(s), label: t("seconds", { count: s }) })),
+    { value: "-1", label: tt("never") },
+  ];
 
   const reset = () => {
     layout.setReadingPane("right");
@@ -25,40 +28,40 @@ export function ReadingSettings() {
     layout.setMarkReadDelay(0);
   };
 
-  if (isLoading) return <SettingsLoading label="Loading settings..." />;
+  if (isLoading) return <SettingsLoading label={t("loading")} />;
   if (!prefs) return null;
 
   return (
-    <SettingsPage title="Reading" description="How messages are listed and opened. Saved with your account.">
-      <SettingsSection title="Message list">
-        <SettingsRow id="setting-reading-pane" label="Reading pane" description="Where an opened message is shown. Phones always show it full screen.">
+    <SettingsPage title={t("title")} description={t("description")}>
+      <SettingsSection title={t("messageList")}>
+        <SettingsRow id="setting-reading-pane" label={t("readingPane")} description={t("readingPaneDescription")}>
           <SegmentedControl
-            ariaLabel="Reading pane"
+            ariaLabel={t("readingPane")}
             value={prefs.reading_pane ?? "right"}
             options={[
-              { value: "right", label: "Right", icon: <PanelRight className="size-3.5" /> },
-              { value: "bottom", label: "Bottom", icon: <PanelBottom className="size-3.5" /> },
-              { value: "off", label: "Off", icon: <Square className="size-3.5" /> },
+              { value: "right", label: t("paneRight"), icon: <PanelRight className="size-3.5" /> },
+              { value: "bottom", label: t("paneBottom"), icon: <PanelBottom className="size-3.5" /> },
+              { value: "off", label: t("paneOff"), icon: <Square className="size-3.5" /> },
             ]}
             onChange={layout.setReadingPane}
           />
         </SettingsRow>
-        <SettingsRow id="setting-conversation-view" label="Conversation view" description="Group messages of the same conversation into one row">
+        <SettingsRow id="setting-conversation-view" label={t("conversationView")} description={t("conversationViewDescription")}>
           <SegmentedControl
-            ariaLabel="Conversation view"
+            ariaLabel={t("conversationView")}
             value={prefs.conversation_view === false ? "off" : "on"}
             options={[
-              { value: "on", label: "On" },
-              { value: "off", label: "Off" },
+              { value: "on", label: tc("on") },
+              { value: "off", label: tc("off") },
             ]}
             onChange={(v) => layout.setConversationView(v === "on")}
           />
         </SettingsRow>
-        <SettingsRow id="setting-mark-read" label="Mark as read" description="When an opened message is marked as read. Moving on before then leaves it unread.">
+        <SettingsRow id="setting-mark-read" label={t("markRead")} description={t("markReadDescription")}>
           <SegmentedControl
-            ariaLabel="Mark as read"
+            ariaLabel={t("markRead")}
             value={String(prefs.mark_read_delay ?? 0)}
-            options={MARK_READ_OPTIONS}
+            options={markReadOptions}
             onChange={(v) => layout.setMarkReadDelay(Number(v))}
           />
         </SettingsRow>

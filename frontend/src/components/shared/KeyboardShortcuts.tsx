@@ -6,26 +6,29 @@ import { AnimatePresence } from "framer-motion";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { useUiStore } from "@/stores/useUiStore";
+import { useTranslations } from "@/lib/i18n";
 
 const shortcuts = [
-  { keys: ["⌘", "K"], description: "Search" },
-  { keys: ["⌘", "P"], description: "Command palette" },
-  { keys: ["⌘", "K"], description: "In Settings: search settings (also the / key)" },
-  { keys: ["C"], description: "Compose new message" },
-  { keys: ["R"], description: "Reply to message" },
-  { keys: ["F"], description: "Forward message" },
-  { keys: ["J", "/", "↓"], description: "Next message" },
-  { keys: ["K", "/", "↑"], description: "Previous message" },
-  { keys: ["E"], description: "Archive message" },
-  { keys: ["B"], description: "Snooze" },
-  { keys: ["S"], description: "Toggle star" },
-  { keys: ["U"], description: "Toggle read/unread" },
-  { keys: ["Delete"], description: "Delete / move to trash" },
-  { keys: ["Escape"], description: "Close panel / clear search" },
-  { keys: ["?"], description: "Show this reference" },
-];
+  { keys: ["⌘", "K"], description: "search" },
+  { keys: ["⌘", "P"], description: "commandPalette" },
+  { keys: ["⌘", "K"], description: "searchSettings" },
+  { keys: ["C"], description: "compose" },
+  { keys: ["R"], description: "reply" },
+  { keys: ["F"], description: "forward" },
+  { keys: ["J", "/", "↓"], description: "nextMessage" },
+  { keys: ["K", "/", "↑"], description: "previousMessage" },
+  { keys: ["E"], description: "archive" },
+  { keys: ["B"], description: "snooze" },
+  { keys: ["S"], description: "toggleStar" },
+  { keys: ["U"], description: "toggleRead" },
+  { keys: ["Delete"], description: "delete" },
+  { keys: ["Escape"], description: "close" },
+  { keys: ["?"], description: "showReference" },
+] as const;
 
 export function KeyboardShortcuts() {
+  const t = useTranslations("shortcuts");
+  const tc = useTranslations("common");
   const open = useUiStore((s) => s.shortcutsOpen);
   const setOpen = useUiStore((s) => s.setShortcutsOpen);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
@@ -58,10 +61,10 @@ export function KeyboardShortcuts() {
                   className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-background p-6 shadow-2xl"
                 >
                   <Dialog.Title className="mb-4 text-lg font-semibold">
-                    Keyboard Shortcuts
+                    {t("title")}
                   </Dialog.Title>
                   <Dialog.Description className="sr-only">
-                    Available keyboard shortcuts for navigating and acting on mail.
+                    {t("description")}
                   </Dialog.Description>
                   <div className="space-y-2">
                     {shortcuts.map((s) => (
@@ -69,7 +72,7 @@ export function KeyboardShortcuts() {
                         key={s.description}
                         className="flex items-center justify-between py-1.5"
                       >
-                        <span className="text-sm text-foreground">{s.description}</span>
+                        <span className="text-sm text-foreground">{t(`actions.${s.description}`)}</span>
                         <div className="flex items-center gap-1">
                           {s.keys.map((key, i) => (
                             <span key={i}>
@@ -88,7 +91,7 @@ export function KeyboardShortcuts() {
                   </div>
                   <Dialog.Close asChild>
                     <button className="mt-4 w-full rounded-lg bg-accent py-2 text-sm text-accent-foreground hover:bg-accent/80">
-                      Close
+                      {tc("close")}
                     </button>
                   </Dialog.Close>
                 </AnimatedDiv>

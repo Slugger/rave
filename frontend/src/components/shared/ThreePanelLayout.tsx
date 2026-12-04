@@ -15,6 +15,7 @@ import { MobileHeader } from "@/components/shared/MobileHeader";
 import { PhoneReaderSwipe } from "@/components/mail/ReaderSwipe";
 import { ArrowLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 
 interface ThreePanelLayoutProps {
   sidebar: React.ReactNode;
@@ -50,6 +51,7 @@ function ResizeHandle({
   setSize: (size: number) => void;
   axis?: "x" | "y";
 }) {
+  const t = useTranslations("shell");
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLButtonElement>) => {
       if (e.button !== 0) return;
@@ -105,7 +107,7 @@ function ResizeHandle({
   return (
     <button
       type="button"
-      aria-label="Resize panel (arrow keys)"
+      aria-label={t("resizePanel")}
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
       className={cn(
@@ -129,6 +131,7 @@ export function ThreePanelLayout({
   messageList,
   readingPane,
 }: ThreePanelLayoutProps) {
+  const t = useTranslations("shell");
   const containerRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
   const mobilePanelView = useUiStore((s) => s.mobilePanelView);
@@ -420,8 +423,8 @@ export function ThreePanelLayout({
               <div className="flex shrink-0 items-center border-b border-border">
                 <button
                   type="button"
-                  aria-label="Back to list"
-                  title="Back to list (Esc)"
+                  aria-label={t("backToList")}
+                  title={t("backToListEsc")}
                   onClick={() => useUiStore.getState().selectMessage(null)}
                   className="ml-2 flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
                 >

@@ -5,6 +5,14 @@
  */
 
 import type { MessageHeader } from "@/types/message";
+import { translate } from "@/lib/i18n/runtime";
+
+/** An object whose values are looked up (translated) when read, so they follow the language. */
+function liveLabels<K extends string>(keys: readonly K[], label: (key: K) => string): Record<K, string> {
+  const out = {} as Record<K, string>;
+  for (const key of keys) Object.defineProperty(out, key, { enumerable: true, get: () => label(key) });
+  return out;
+}
 
 /** What a swipe can do. Same list as SWIPE_ACTIONS in the backend. */
 export const SWIPE_ACTIONS = ["none", "archive", "delete", "read", "star", "spam", "snooze"] as const;
@@ -13,16 +21,13 @@ export type SwipeAction = (typeof SWIPE_ACTIONS)[number];
 export const DEFAULT_SWIPE_RIGHT: SwipeAction = "read";
 export const DEFAULT_SWIPE_LEFT: SwipeAction = "archive";
 
-/** Labels for the settings selects. */
-export const SWIPE_ACTION_LABELS: Record<SwipeAction, string> = {
-  none: "Nothing",
-  archive: "Archive",
-  delete: "Delete",
-  read: "Mark as read / unread",
-  star: "Star / unstar",
-  spam: "Move to spam",
-  snooze: "Snooze",
-};
+/** Label of a swipe action (settings selects), in the language shown. */
+export function swipeActionLabel(action: SwipeAction): string {
+  return translate("swipe.actions")(action);
+}
+
+/** Labels for the settings selects (translated when read). */
+export const SWIPE_ACTION_LABELS: Record<SwipeAction, string> = liveLabels(SWIPE_ACTIONS, swipeActionLabel);
 
 export function parseSwipeAction(value: unknown, fallback: SwipeAction): SwipeAction {
   return SWIPE_ACTIONS.includes(value as SwipeAction) ? (value as SwipeAction) : fallback;
@@ -35,12 +40,15 @@ export type ReaderSwipeAction = (typeof READER_SWIPE_ACTIONS)[number];
 export const DEFAULT_READER_SWIPE_RIGHT: ReaderSwipeAction = "back";
 export const DEFAULT_READER_SWIPE_LEFT: ReaderSwipeAction = "next";
 
-export const READER_SWIPE_ACTION_LABELS: Record<ReaderSwipeAction, string> = {
-  none: "Nothing",
-  back: "Back to the list",
-  previous: "Previous message",
-  next: "Next message",
-};
+export function readerSwipeActionLabel(action: ReaderSwipeAction): string {
+  return translate("swipe.reader")(action);
+}
+
+/** Labels of the reader swipe actions (translated when read). */
+export const READER_SWIPE_ACTION_LABELS: Record<ReaderSwipeAction, string> = liveLabels(
+  READER_SWIPE_ACTIONS,
+  readerSwipeActionLabel,
+);
 
 export function parseReaderSwipeAction(value: unknown, fallback: ReaderSwipeAction): ReaderSwipeAction {
   return READER_SWIPE_ACTIONS.includes(value as ReaderSwipeAction) ? (value as ReaderSwipeAction) : fallback;

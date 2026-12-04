@@ -119,6 +119,14 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   on its own row (`threads=false` on the list endpoint). *Mark as read* when opened, after 2/5/10
   seconds, or never; moving on before then leaves the message unread. Phones keep their own
   layout.
+- **Translations** (use-intl, ICU MessageFormat): one messages file per language
+  (`frontend/src/messages/en.json` and `sv.json`), with typed keys and a test that every language has
+  exactly English's keys, valid messages and the same placeholders. Swedish so far covers the app
+  shell, the message list, the reader, the folder tree and Settings. The language is a setting of the
+  account (`display_preferences.language`: `auto`, `en`, `sv`; V062 moves the old `en` default to
+  `auto`), remembered on the device so a reload starts in it; *Automatic* follows the browser. Only the
+  shown language's messages are loaded. Dates and numbers follow the language and the date format
+  setting. How to translate more, or add a language: [translating.md](translating.md).
 - **Settings layout**: a sidebar with grouped tabs and a search field (on phones a list of tabs, each
   opening as a page with a back arrow; `#/settings` is that list, `#/settings/<tab>` a tab):
   - *General*: **Appearance** (theme, colours, density, animations, date format), **Reading**

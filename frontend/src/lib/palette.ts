@@ -12,15 +12,16 @@
 export type PaletteId = "rave" | "nordic" | "forest" | "ocean" | "rose" | "graphite" | "contrast" | "custom";
 export type Tint = "warm" | "neutral" | "cool";
 
-export const PALETTES: { id: PaletteId; name: string; hint: string }[] = [
-  { id: "rave", name: "Rave", hint: "Warm orange (default)" },
-  { id: "nordic", name: "Nordic", hint: "Cool blue-grey" },
-  { id: "forest", name: "Forest", hint: "Moss green" },
-  { id: "ocean", name: "Ocean", hint: "Indigo and deep blue" },
-  { id: "rose", name: "Rosé", hint: "Muted rose and plum" },
-  { id: "graphite", name: "Graphite", hint: "Neutral grey, minimal accent" },
-  { id: "contrast", name: "High contrast", hint: "Sharp edges, strong focus" },
-  { id: "custom", name: "Custom", hint: "Your accent colour and tone" },
+/** The palettes, in the picker's order. Names and hints: settings.palette in the messages. */
+export const PALETTES: { id: PaletteId }[] = [
+  { id: "rave" },
+  { id: "nordic" },
+  { id: "forest" },
+  { id: "ocean" },
+  { id: "rose" },
+  { id: "graphite" },
+  { id: "contrast" },
+  { id: "custom" },
 ];
 
 interface Params {

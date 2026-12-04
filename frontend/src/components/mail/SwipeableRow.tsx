@@ -5,28 +5,30 @@ import { AlarmClock, Archive, Mail, MailOpen, ShieldAlert, Star, StarOff, Trash2
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { removesRow, type SwipeAction } from "@/lib/swipe";
 import { cn } from "@/lib/utils";
+import { translate } from "@/lib/i18n";
 
 /** How long the row takes to slide out or spring back (ms). */
 const SETTLE_MS = 200;
 
 function actionLook(action: SwipeAction, unread: boolean, flagged: boolean) {
+  const t = translate("mailList");
   switch (action) {
     case "archive":
-      return { label: "Archive", icon: Archive, color: "bg-emerald-600" };
+      return { label: t("archive"), icon: Archive, color: "bg-emerald-600" };
     case "delete":
-      return { label: "Delete", icon: Trash2, color: "bg-red-600" };
+      return { label: t("delete"), icon: Trash2, color: "bg-red-600" };
     case "read":
       return unread
-        ? { label: "Mark as read", icon: MailOpen, color: "bg-sky-600" }
-        : { label: "Mark as unread", icon: Mail, color: "bg-sky-600" };
+        ? { label: t("markAsRead"), icon: MailOpen, color: "bg-sky-600" }
+        : { label: t("markAsUnread"), icon: Mail, color: "bg-sky-600" };
     case "star":
       return flagged
-        ? { label: "Unstar", icon: StarOff, color: "bg-amber-500" }
-        : { label: "Star", icon: Star, color: "bg-amber-500" };
+        ? { label: t("unstar"), icon: StarOff, color: "bg-amber-500" }
+        : { label: t("star"), icon: Star, color: "bg-amber-500" };
     case "spam":
-      return { label: "Spam", icon: ShieldAlert, color: "bg-orange-600" };
+      return { label: t("spam"), icon: ShieldAlert, color: "bg-orange-600" };
     case "snooze":
-      return { label: "Snooze", icon: AlarmClock, color: "bg-violet-600" };
+      return { label: t("snooze"), icon: AlarmClock, color: "bg-violet-600" };
     default:
       return null;
   }

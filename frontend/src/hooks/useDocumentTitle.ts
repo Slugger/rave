@@ -7,6 +7,7 @@ import { formatFolderName } from "@/components/mail/FolderTree";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { setFaviconBadge, totalUnread } from "@/lib/unreadBadge";
+import { useTranslations } from "@/lib/i18n";
 
 /**
  * Window title: open folder and owner. Shows the unread count of all subscribed folders (except spam and trash) in the
@@ -18,13 +19,14 @@ export function useDocumentTitle() {
   const accountEmail = useAuthStore((s) => s.activeAccount()?.email);
   const viewMode = useUiStore((s) => s.viewMode);
   const activeFolder = useUiStore((s) => s.activeFolder);
+  // Also re-renders on a change of language, so the title follows it.
+  const tn = useTranslations("nav");
 
   // "(3) Inbox – Anna Berg": what is open, and whose mail (the default
   // identity's name, else the account), as the window title of the installed app.
   const owner =
     identities?.find((i) => i.is_default)?.display_name || identities?.[0]?.display_name || accountEmail || "Rave";
-  const place =
-    viewMode === "mail" ? formatFolderName(activeFolder) : viewMode.charAt(0).toUpperCase() + viewMode.slice(1);
+  const place = viewMode === "mail" ? formatFolderName(activeFolder) : tn(viewMode);
 
   useEffect(() => {
     const unread = data ? totalUnread(data.folders) : 0;

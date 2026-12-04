@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { CheckRow, SettingsBlock, SettingsLoading, SettingsPage, SettingsRow, SettingsSection, fieldLabelClass } from "./SettingsUi";
 import { decodeImapUtf7 } from "@/lib/imapUtf7";
 import { DateTimeField } from "@/components/calendar/DateTimeField";
+import { useTranslations } from "@/lib/i18n";
 
 export function NotificationSettings() {
   const { data: prefs, isLoading } = useNotificationPreferences();
@@ -22,15 +23,16 @@ export function NotificationSettings() {
   const { data: foldersData } = useFolders();
   const { permission: browserPermission, requestPermission } = useNotifications();
   const { prefs: quietHours, update: updateQuietHours } = useQuietHours();
+  const t = useTranslations("settings.notifications");
 
   const handleToggle = useCallback(
     (field: "enabled" | "sound", value: boolean) => {
       updatePrefs.mutate(
         { [field]: value },
-        { onError: (e) => toast.error(`Failed to update: ${e.message}`) },
+        { onError: (e) => toast.error(t("updateFailed", { error: e.message })) },
       );
     },
-    [updatePrefs],
+    [updatePrefs, t],
   );
 
   const handleFolderToggle = useCallback(
@@ -41,25 +43,25 @@ export function NotificationSettings() {
         : prefs.folders.filter((f) => f !== folderName);
       updatePrefs.mutate(
         { folders: next },
-        { onError: (e) => toast.error(`Failed to update: ${e.message}`) },
+        { onError: (e) => toast.error(t("updateFailed", { error: e.message })) },
       );
     },
-    [prefs, updatePrefs],
+    [prefs, updatePrefs, t],
   );
 
-  if (isLoading) return <SettingsLoading label="Loading notification settings..." />;
+  if (isLoading) return <SettingsLoading label={t("loading")} />;
 
   if (!prefs) return null;
 
   const folders = foldersData?.folders ?? [];
 
   return (
-    <SettingsPage title="Notifications" description="Notifications when new mail arrives, on this and your other devices.">
+    <SettingsPage title={t("title")} description={t("description")}>
       {browserPermission === "default" && (
         <SettingsSection card>
-          <SettingsRow label="Browser permission required" description="Allow this browser to show notifications.">
+          <SettingsRow label={t("permissionRequired")} description={t("permissionDescription")}>
             <Button size="sm" onClick={requestPermission}>
-              Allow
+              {t("allow")}
             </Button>
           </SettingsRow>
         </SettingsSection>
@@ -67,22 +69,22 @@ export function NotificationSettings() {
 
       {browserPermission === "denied" && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-700 dark:text-amber-400">
-          Notifications are blocked in this browser. Allow them in the browser&apos;s site settings to get alerts here.
+          {t("blocked")}
         </div>
       )}
 
-      <SettingsSection title="New mail">
-        <SettingsRow id="setting-notifications" label="Desktop notifications" description="Show a notification when new mail arrives">
-          <Switch aria-label="Desktop notifications" checked={prefs.enabled} onChange={(v) => handleToggle("enabled", v)} />
+      <SettingsSection title={t("newMail")}>
+        <SettingsRow id="setting-notifications" label={t("desktop")} description={t("desktopDescription")}>
+          <Switch aria-label={t("desktop")} checked={prefs.enabled} onChange={(v) => handleToggle("enabled", v)} />
         </SettingsRow>
         <SettingsRow
           id="setting-notification-sound"
-          label="Notification sound"
-          description={prefs.enabled ? "Play a sound when a notification is shown" : "Turn on notifications to use a sound"}
+          label={t("sound")}
+          description={prefs.enabled ? t("soundOn") : t("soundOff")}
         >
-          <Switch aria-label="Notification sound" checked={prefs.sound} onChange={(v) => handleToggle("sound", v)} disabled={!prefs.enabled} />
+          <Switch aria-label={t("sound")} checked={prefs.sound} onChange={(v) => handleToggle("sound", v)} disabled={!prefs.enabled} />
         </SettingsRow>
-        <SettingsBlock id="setting-notify-folders" label="Notify for folders" description="Which folders notify. Spam and Trash never do.">
+        <SettingsBlock id="setting-notify-folders" label={t("folders")} description={t("foldersDescription")}>
           <div className="divide-y divide-border">
             {folders.map((folder) => {
               const isChecked = prefs.folders.includes(folder.name);
@@ -101,10 +103,10 @@ export function NotificationSettings() {
         </SettingsBlock>
       </SettingsSection>
 
-      <SettingsSection id="setting-quiet-hours" title="Quiet hours" description="No notifications during a time window. Messages inside Rave still show.">
-        <SettingsRow label="Quiet hours" description="Silence notifications between the times below">
+      <SettingsSection id="setting-quiet-hours" title={t("quietHours")} description={t("quietHoursSectionDescription")}>
+        <SettingsRow label={t("quietHours")} description={t("quietHoursDescription")}>
           <Switch
-            aria-label="Quiet hours"
+            aria-label={t("quietHours")}
             checked={quietHours.enabled}
             onChange={(v) => updateQuietHours({ enabled: v })}
             disabled={!prefs.enabled}
@@ -113,14 +115,14 @@ export function NotificationSettings() {
         {quietHours.enabled && (
           <div className="flex flex-wrap items-end gap-4 p-4">
             <div className="flex min-w-32 flex-1 flex-col gap-1">
-              <label className={fieldLabelClass}>From</label>
-              <DateTimeField timeOnly ariaLabel="From" value={quietHours.start} onChange={(v) => updateQuietHours({ start: v })} />
+              <label className={fieldLabelClass}>{t("from")}</label>
+              <DateTimeField timeOnly ariaLabel={t("from")} value={quietHours.start} onChange={(v) => updateQuietHours({ start: v })} />
             </div>
             <div className="flex min-w-32 flex-1 flex-col gap-1">
-              <label className={fieldLabelClass}>To</label>
-              <DateTimeField timeOnly ariaLabel="To" value={quietHours.end} onChange={(v) => updateQuietHours({ end: v })} />
+              <label className={fieldLabelClass}>{t("to")}</label>
+              <DateTimeField timeOnly ariaLabel={t("to")} value={quietHours.end} onChange={(v) => updateQuietHours({ end: v })} />
             </div>
-            <p className="pb-2 text-xs text-muted-foreground">{quietHours.start > quietHours.end ? "Overnight" : "Same day"}</p>
+            <p className="pb-2 text-xs text-muted-foreground">{quietHours.start > quietHours.end ? t("overnight") : t("sameDay")}</p>
           </div>
         )}
       </SettingsSection>
@@ -133,25 +135,26 @@ export function NotificationSettings() {
 /** Sends a push to all your devices after a delay, so you can lock the phone
  *  and see how long it takes to arrive (the body says when it was sent). */
 function TestNotification() {
+  const t = useTranslations("settings.notifications");
   const send = useCallback(async (delay: number) => {
     try {
       await apiPost("/push/test", { delay_secs: delay });
-      toast.success(delay ? `Test notification in ${delay / 60} min, lock the phone now` : "Test notification sent");
+      toast.success(delay ? t("testScheduled", { count: delay / 60 }) : t("testSent"));
     } catch {
-      toast.error("Could not send a test notification");
+      toast.error(t("testFailed"));
     }
-  }, []);
+  }, [t]);
   return (
-    <SettingsSection title="Test">
+    <SettingsSection title={t("test")}>
       <SettingsRow
         id="setting-test-notification"
-        label="Test notification"
-        description="Sent to all your devices. Send one later and lock the phone to see how long it takes."
+        label={t("testNotification")}
+        description={t("testDescription")}
       >
         <div className="flex flex-wrap gap-2">
           {[0, 60, 300].map((d) => (
             <Button key={d} variant="outline" size="sm" onClick={() => send(d)}>
-              {d === 0 ? "Send now" : `In ${d / 60} min`}
+              {d === 0 ? t("sendNow") : t("inMinutes", { count: d / 60 })}
             </Button>
           ))}
         </div>

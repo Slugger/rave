@@ -14,12 +14,15 @@ import {
   useSavedSearches,
   useUpdateSavedSearch,
 } from "@/hooks/useSavedSearches";
+import { useTranslations } from "@/lib/i18n";
 
 /**
  * Saved searches in the folder list: a click runs the search, double-click
  * renames, × removes. + saves the current search (or a typed one).
  */
 export function SavedSearchSection() {
+  const t = useTranslations("folderTree.savedSearches");
+  const tc = useTranslations("common");
   const { data } = useSavedSearches();
   const save = useSaveSearch();
   const update = useUpdateSavedSearch();
@@ -94,8 +97,8 @@ export function SavedSearchSection() {
                       if (e.key === "Enter") submit();
                       if (e.key === "Escape") close();
                     }}
-                    placeholder="Name"
-                    aria-label="Name"
+                    placeholder={tc("name")}
+                    aria-label={tc("name")}
                     className={inputClass}
                   />
                   <input
@@ -105,8 +108,8 @@ export function SavedSearchSection() {
                       if (e.key === "Enter") submit();
                       if (e.key === "Escape") close();
                     }}
-                    placeholder="Search, e.g. from:shop has:attachment"
-                    aria-label="Search"
+                    placeholder={t("queryPlaceholder")}
+                    aria-label={tc("search")}
                     className={cn(inputClass, "font-mono text-xs")}
                   />
                   <div className="flex gap-1.5">
@@ -116,14 +119,14 @@ export function SavedSearchSection() {
                       disabled={!query.trim() || save.isPending}
                       className="flex-1 rounded-md bg-primary px-2 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                     >
-                      {editing !== null ? "Save changes" : "Save"}
+                      {editing !== null ? t("saveChanges") : tc("save")}
                     </button>
                     <button
                       type="button"
                       onClick={() => close()}
                       className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
                     >
-                      Cancel
+                      {tc("cancel")}
                     </button>
                   </div>
                   {save.isError && <p className="text-xs text-destructive">{(save.error as Error).message}</p>}
@@ -140,9 +143,9 @@ export function SavedSearchSection() {
           className="flex min-w-0 flex-1 items-center gap-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"
         >
           <ChevronRight className={cn("size-3 transition-transform", !collapsed && "rotate-90")} />
-          <span className="flex-1 text-left">Saved searches</span>
+          <span className="flex-1 text-left">{t("title")}</span>
         </button>
-        <button type="button" onClick={startCreate} className="rounded p-0.5 hover:bg-sidebar-accent" title="Save a search">
+        <button type="button" onClick={startCreate} className="rounded p-0.5 hover:bg-sidebar-accent" title={t("saveSearch")}>
           <Plus className="size-3" />
         </button>
       </div>
@@ -189,8 +192,8 @@ export function SavedSearchSection() {
                         startEdit(s);
                       }}
                       className="rounded p-0.5 text-muted-foreground opacity-0 hover:text-foreground focus:opacity-100 group-hover:opacity-100 max-md:opacity-60"
-                      title="Edit saved search"
-                      aria-label={`Edit saved search ${s.name}`}
+                      title={t("edit")}
+                      aria-label={t("editNamed", { name: s.name })}
                     >
                       <Pencil className="size-3" />
                     </button>
@@ -201,8 +204,8 @@ export function SavedSearchSection() {
                         remove.mutate(s.id);
                       }}
                       className="rounded p-0.5 text-muted-foreground opacity-0 hover:text-destructive focus:opacity-100 group-hover:opacity-100 max-md:opacity-60"
-                      title="Remove saved search"
-                      aria-label={`Remove saved search ${s.name}`}
+                      title={t("remove")}
+                      aria-label={t("removeNamed", { name: s.name })}
                     >
                       <X className="size-3" />
                     </button>

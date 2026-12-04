@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { formatFolderName } from "@/components/mail/FolderTree";
 import { DEFAULT_VIEW, viewToHash } from "@/lib/urlState";
 import { apiGet, apiPost } from "@/lib/api";
+import { translate } from "@/lib/i18n";
 import { useNotificationPreferences } from "./useNotificationPreferences";
 import { useQuietHours, isQuietTime } from "./useQuietHours";
 import type { MailEvent } from "./useWebSocket";
@@ -73,7 +74,8 @@ export function useNotifications() {
       const count = event.data?.count ?? 0;
       const address = event.data?.latest_sender;
       const sender = event.data?.latest_from_name || address;
-      const subject = event.data?.latest_subject || "(no subject)";
+      const t = translate("notifications");
+      const subject = event.data?.latest_subject || t("noSubject");
       const uid = event.data?.latest_uid ?? null;
       const folderLabel = formatFolderName(folder);
 
@@ -81,7 +83,7 @@ export function useNotifications() {
       // Sender and subject in the title: on Linux, Chrome puts the site's address
       // in front of the body text, which leaves little room there.
       const latest = sender ? `${sender} – ${subject}` : subject;
-      const title = count > 1 ? `${count} new emails in ${folderLabel}` : latest;
+      const title = count > 1 ? t("newMessages", { count, folder: folderLabel }) : latest;
       const body = count > 1 ? latest : folderLabel;
 
       const open = () => {
@@ -105,7 +107,7 @@ export function useNotifications() {
         // Tab is visible and focused — show in-app toast.
         toast(title, {
           description: body,
-          action: { label: "View", onClick: open },
+          action: { label: t("view"), onClick: open },
         });
       }
     },

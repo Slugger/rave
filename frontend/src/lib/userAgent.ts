@@ -1,9 +1,12 @@
+import { translate } from "@/lib/i18n/runtime";
+
 /**
  * A short name for the browser and system in a user agent string, as shown in
  * Settings → Security → Sessions: "Firefox on Linux", "Safari on iPhone".
  */
 export function describeUserAgent(ua: string): string {
-  if (!ua.trim()) return "Unknown browser";
+  const t = translate("settings.sessions.agent");
+  if (!ua.trim()) return t("unknownBrowser");
   const browser = (() => {
     if (/Edg(e|A|iOS)?\//.test(ua)) return "Edge";
     if (/OPR\/|Opera/.test(ua)) return "Opera";
@@ -11,8 +14,8 @@ export function describeUserAgent(ua: string): string {
     if (/Firefox\/|FxiOS\//.test(ua)) return "Firefox";
     if (/Chrome\/|CriOS\//.test(ua)) return "Chrome";
     if (/Safari\//.test(ua) && /Version\//.test(ua)) return "Safari";
-    if (/curl|Wget|python|okhttp/i.test(ua)) return "Script";
-    return "Browser";
+    if (/curl|Wget|python|okhttp/i.test(ua)) return t("script");
+    return t("browser");
   })();
   const system = (() => {
     if (/iPhone/.test(ua)) return "iPhone";
@@ -24,7 +27,7 @@ export function describeUserAgent(ua: string): string {
     if (/Linux/.test(ua)) return "Linux";
     return null;
   })();
-  return system ? `${browser} on ${system}` : browser;
+  return system ? t("browserOnSystem", { browser, system }) : browser;
 }
 
 /** Whether a user agent is a phone or tablet (for the icon). */
@@ -34,9 +37,10 @@ export function isMobileUserAgent(ua: string): boolean {
 
 /** A push service host as a name: "Google (Chrome, Android)" etc. */
 export function describePushService(host: string): string {
-  if (host.endsWith("googleapis.com")) return "Chrome or Android";
+  const t = translate("settings.sessions.agent");
+  if (host.endsWith("googleapis.com")) return t("chromeOrAndroid");
   if (host.endsWith("mozilla.com")) return "Firefox";
-  if (host.endsWith("push.apple.com")) return "Safari or iPhone";
-  if (host.endsWith("notify.windows.com")) return "Edge on Windows";
-  return host || "Unknown service";
+  if (host.endsWith("push.apple.com")) return t("safariOrIphone");
+  if (host.endsWith("notify.windows.com")) return t("browserOnSystem", { browser: "Edge", system: "Windows" });
+  return host || t("unknownService");
 }

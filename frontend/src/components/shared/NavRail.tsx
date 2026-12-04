@@ -18,6 +18,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import { useUpdateDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { ConnectionStatus } from "@/components/shared/ConnectionStatus";
 import { useWsStatus } from "@/lib/ws-context";
+import { useTranslations } from "@/lib/i18n";
 
 type NavButtonClickEvent = MouseEvent<Element>;
 
@@ -34,7 +35,8 @@ function NavButton({
   disabled?: boolean;
   onClick?: (event: NavButtonClickEvent) => void;
 }) {
-  const tooltipLabel = disabled ? `${label} (coming soon)` : label;
+  const tc = useTranslations("common");
+  const tooltipLabel = disabled ? tc("comingSoon", { label }) : label;
   const shouldAnimate = useUiStore((s) => s.effectiveAnimationMode) !== "off";
 
   return (
@@ -83,6 +85,7 @@ function useResolvedTheme() {
 const THEME_STORAGE_KEY = "rav-theme";
 
 export function NavRail() {
+  const t = useTranslations("nav");
   const { status: wsStatus, failCount: wsFailCount } = useWsStatus();
   const viewMode = useUiStore((s) => s.viewMode);
   const setViewMode = useUiStore((s) => s.setViewMode);
@@ -112,8 +115,8 @@ export function NavRail() {
         {/* The logo goes to the inbox, as in most mail apps. */}
         <button
           type="button"
-          aria-label="Inbox"
-          title="Inbox"
+          aria-label={t("inbox")}
+          title={t("inbox")}
           onClick={() => {
             setViewMode("mail");
             useUiStore.getState().setActiveFolder("INBOX");
@@ -128,7 +131,7 @@ export function NavRail() {
         <div className="flex flex-col items-center gap-1">
           <NavButton
             icon={<Mail className="size-5" />}
-            label="Mail"
+            label={t("mail")}
             active={viewMode === "mail"}
             onClick={() => setViewMode("mail")}
           />
@@ -138,7 +141,7 @@ export function NavRail() {
               <button
                 type="button"
                 onClick={() => useComposeStore.getState().openCompose()}
-                aria-label="Compose new message"
+                aria-label={t("composeNewMessage")}
                 className="group my-1 flex size-10 items-center justify-center rounded-full bg-primary/15 text-primary transition-colors hover:bg-primary/25 active:bg-primary/30"
               >
                 <PenSquare className="size-5" />
@@ -153,13 +156,13 @@ export function NavRail() {
                   effectiveAnimationMode !== "off" && "animate-in fade-in-0 zoom-in-95",
                 )}
               >
-                Compose new message (C)
+                {t("composeNewMessageShortcut")}
               </Tooltip.Content>
             </Tooltip.Portal>
           </Tooltip.Root>
           <NavButton
             icon={<Users className="size-5" />}
-            label="Contacts"
+            label={t("contacts")}
             active={viewMode === "contacts"}
             onClick={() => setViewMode(viewMode === "contacts" ? "mail" : "contacts")}
           />
@@ -167,7 +170,7 @@ export function NavRail() {
           <div aria-hidden className="my-1.5 h-px w-8 bg-border" />
           <NavButton
             icon={<Calendar className="size-5" />}
-            label="Calendar"
+            label={t("calendar")}
             active={viewMode === "calendar"}
             onClick={() => setViewMode(viewMode === "calendar" ? "mail" : "calendar")}
           />
@@ -188,13 +191,13 @@ export function NavRail() {
                 <Moon className="size-5" />
               )
             }
-            label={resolvedTheme === "dark" ? "Light mode" : "Dark mode"}
+            label={resolvedTheme === "dark" ? t("lightMode") : t("darkMode")}
             onClick={toggleTheme}
           />
           {/* Keyboard shortcuts and sign-out live under Settings → Account. */}
           <NavButton
             icon={<Settings className="size-5" />}
-            label="Settings"
+            label={t("settings")}
             active={viewMode === "settings"}
             onClick={() => setViewMode(viewMode === "settings" ? "mail" : "settings")}
           />

@@ -1,6 +1,5 @@
 "use client";
 
-import { appLocale } from "@/lib/dateLocale";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence } from "framer-motion";
@@ -45,6 +44,8 @@ import type {
   PasskeyRegisterCompleteResponse,
 } from "@/types/mfa";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
+import { formatDate } from "@/lib/i18n/format";
 
 // ---------------------------------------------------------------------------
 // WebAuthn helpers for registration ceremony
@@ -141,6 +142,8 @@ type TotpStep = "idle" | "setup";
 type PkStep = "idle" | "naming" | "confirm_delete";
 
 export function SecuritySettings() {
+  const t = useTranslations("settings.security");
+  const tc = useTranslations("common");
   const queryClient = useQueryClient();
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const overlayMotionProps = useMemo(
@@ -205,7 +208,7 @@ export function SecuritySettings() {
       setCode("");
       setStep("setup");
     } catch {
-      toast.error("Failed to generate setup code. Try again.");
+      toast.error(t("setupCodeFailed"));
     }
   }
 
@@ -213,12 +216,12 @@ export function SecuritySettings() {
     if (!setupData || code.replace(/\s/g, "").length !== 6) return;
     try {
       await confirm.mutateAsync({ secret: setupData.secret, code: code.replace(/\s/g, "") });
-      toast.success("Authenticator app enabled");
+      toast.success(t("totpEnabledToast"));
       setStep("idle");
       setSetupData(null);
       setCode("");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Invalid code. Check your app and try again.");
+      toast.error(err instanceof Error ? err.message : t("invalidCode"));
     }
   }
 
@@ -226,18 +229,18 @@ export function SecuritySettings() {
     if (removeCode.length !== 6) return;
     try {
       await remove.mutateAsync(removeCode);
-      toast.success("Authenticator app removed");
+      toast.success(t("totpRemovedToast"));
       setShowRemoveDialog(false);
       setRemoveCode("");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Invalid code. Check your app and try again.");
+      toast.error(err instanceof Error ? err.message : t("invalidCode"));
     }
   }
 
   function copySecret() {
     if (!setupData) return;
     navigator.clipboard.writeText(setupData.secret).then(() => {
-      toast.success("Secret copied");
+      toast.success(t("secretCopied"));
     });
   }
 
@@ -255,13 +258,13 @@ export function SecuritySettings() {
           publicKey: prepareCreationOptions(begin.options.publicKey),
         })) as PublicKeyCredential;
       } catch {
-        setPkError("Passkey enrollment was cancelled or your browser did not complete the request.");
+        setPkError(t("passkeyCancelled"));
         setPkLoading(false);
         return;
       }
 
       if (!cred) {
-        setPkError("No credential returned. Try again.");
+        setPkError(t("noCredential"));
         setPkLoading(false);
         return;
       }
@@ -271,13 +274,13 @@ export function SecuritySettings() {
         credential: serializeCreationCredential(cred) as unknown as Record<string, unknown>,
       });
 
-      toast.success(`Passkey "${newKeyName.trim() || "Passkey"}" added`);
+      toast.success(t("passkeyAdded", { name: newKeyName.trim() || t("passkeyDefaultName") }));
       setNewKeyName("");
       setPkStep("idle");
       queryClient.invalidateQueries({ queryKey: ["mfa", "passkeys"] });
       queryClient.invalidateQueries({ queryKey: ["mfa", "status"] });
     } catch (err) {
-      setPkError(err instanceof Error ? err.message : "Failed to add passkey.");
+      setPkError(err instanceof Error ? err.message : t("passkeyAddFailed"));
     } finally {
       setPkLoading(false);
     }
@@ -286,24 +289,24 @@ export function SecuritySettings() {
   async function handleDeletePasskey(id: string) {
     try {
       await pkDelete.mutateAsync(id);
-      toast.success("Passkey removed");
+      toast.success(t("passkeyRemovedToast"));
       setConfirmDeleteId(null);
       setPkStep("idle");
     } catch {
-      toast.error("Failed to remove passkey.");
+      toast.error(t("passkeyRemoveFailed"));
     }
   }
 
   async function handleSetPasskeyOnly(enabled: boolean) {
     try {
       await pkSetOnly.mutateAsync(enabled);
-      toast.success(enabled ? "Passkey-only mode enabled" : "Passkey-only mode disabled");
+      toast.success(enabled ? t("passkeyOnlyEnabledToast") : t("passkeyOnlyDisabledToast"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to update setting.");
+      toast.error(err instanceof Error ? err.message : t("updateFailed"));
     }
   }
 
-  if (isLoading) return <SettingsLoading label="Loading security settings..." />;
+  if (isLoading) return <SettingsLoading label={t("loading")} />;
 
   const totpEnabled = status?.totp_enabled ?? false;
   const passkeyCount = status?.passkey_count ?? 0;
@@ -311,16 +314,16 @@ export function SecuritySettings() {
 
   return (
     <SettingsPage
-      title="Security"
+      title={t("title")}
       description={
         canChangePassword
-          ? "Your password, two-factor authentication, and where you are signed in."
-          : "Two-factor authentication for Rave, and where you are signed in."
+          ? t("descriptionWithPassword")
+          : t("description")
       }
     >
       <SettingsSection
-        title="Sign-in"
-        description="Two-factor authentication protects your Rave sign-in only. Mail apps (iOS Mail, Thunderbird, ...) connect directly over IMAP and are not affected."
+        title={t("signIn")}
+        description={t("signInDescription")}
       >
       {canChangePassword && (
         <ChangePasswordCard passkeyCount={passkeyCount} passkeyOnly={status?.passkey_only ?? false} />
@@ -336,14 +339,14 @@ export function SecuritySettings() {
             {totpEnabled ? <ShieldCheck className="size-4" /> : <ShieldOff className="size-4" />}
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-medium">Authenticator app</div>
+            <div className="text-sm font-medium">{t("authenticatorApp")}</div>
             <p className="mt-0.5 text-xs text-muted-foreground">
               {totpEnabled
-                ? "Two-factor authentication is active. You will need your app to sign in."
-                : "Add a second factor to protect your webmail account. Requires an app like Google Authenticator or Authy."}
+                ? t("totpActiveDescription")
+                : t("totpOffDescription")}
             </p>
           </div>
-          <StatusBadge tone={totpEnabled ? "ok" : "muted"}>{totpEnabled ? "Active" : "Off"}</StatusBadge>
+          <StatusBadge tone={totpEnabled ? "ok" : "muted"}>{totpEnabled ? t("active") : tc("off")}</StatusBadge>
         </div>
 
         {/* Action area */}
@@ -356,7 +359,7 @@ export function SecuritySettings() {
                 onClick={() => { setRemoveCode(""); setShowRemoveDialog(true); }}
               >
                 <Trash2 className="size-3.5" />
-                Disable
+                {t("disable")}
               </Button>
             ) : (
               <button
@@ -370,7 +373,7 @@ export function SecuritySettings() {
                 ) : (
                   <KeyRound className="size-3.5" />
                 )}
-                Set up authenticator app
+                {t("setUpAuthenticator")}
               </button>
             )}
           </div>
@@ -380,26 +383,26 @@ export function SecuritySettings() {
         {step === "setup" && setupData && (
           <div className="mt-4 ml-3 mr-3 mb-3 space-y-6 pt-3 border-t border-border">
             <div className="space-y-3">
-              <h3 className="text-sm font-medium">Complete your setup</h3>
+              <h3 className="text-sm font-medium">{t("completeSetup")}</h3>
               <div className="flex flex-col sm:flex-row gap-6">
                 <div className="shrink-0 rounded-md bg-white p-3 self-start">
                   <QRCode value={setupData.url} size={128} level="M" />
                 </div>
                 <div className="space-y-3 flex-1">
                   <p className="text-xs text-muted-foreground">
-                    1. Scan the QR code, or enter the secret manually.
+                    {t("setupStep1")}
                   </p>
                   <div className="flex items-center gap-2 max-w-md">
                     <code className="flex-1 rounded-md border bg-muted px-3 py-1.5 font-mono text-xs break-all">
                       {setupData.secret}
                     </code>
-                    <button onClick={copySecret} className="p-1.5 rounded-md border hover:bg-accent">
+                    <button onClick={copySecret} aria-label={t("copySecret")} title={t("copySecret")} className="p-1.5 rounded-md border hover:bg-accent">
                       <Copy className="size-4" />
                     </button>
                   </div>
                   <div className="flex flex-col gap-2">
                     <p className="text-xs font-medium text-muted-foreground">
-                      2. Enter the 6-digit code from your app to activate.
+                      {t("setupStep2")}
                     </p>
                     <div className="flex gap-2">
                       <input
@@ -421,14 +424,14 @@ export function SecuritySettings() {
                         className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50 transition-colors"
                       >
                         {confirm.isPending && <Loader2 className="size-3.5 animate-spin" />}
-                        Activate
+                        {t("activate")}
                       </button>
                       <button
                         type="button"
                         onClick={() => { setStep("idle"); setSetupData(null); setCode(""); }}
                         className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
                       >
-                        Cancel
+                        {tc("cancel")}
                       </button>
                     </div>
                   </div>
@@ -451,14 +454,14 @@ export function SecuritySettings() {
             <Fingerprint className="size-4" />
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-medium">Passkeys</div>
+            <div className="text-sm font-medium">{t("passkeys")}</div>
             <p className="mt-0.5 text-xs text-muted-foreground">
               {passkeyCount > 0
-                ? "Sign in with a biometric or hardware key, without entering your password."
-                : "Add a passkey to sign in using Touch ID, Face ID, Windows Hello, or a hardware key."}
+                ? t("passkeysActiveDescription")
+                : t("passkeysOffDescription")}
             </p>
           </div>
-          <StatusBadge tone={passkeyCount > 0 ? "ok" : "muted"}>{passkeyCount > 0 ? `${passkeyCount} active` : "None"}</StatusBadge>
+          <StatusBadge tone={passkeyCount > 0 ? "ok" : "muted"}>{passkeyCount > 0 ? t("passkeysActiveCount", { count: passkeyCount }) : tc("none")}</StatusBadge>
         </div>
 
         {/* Passkey list */}
@@ -470,7 +473,7 @@ export function SecuritySettings() {
                   <div className="flex flex-col gap-0.5">
                     <span className="text-sm font-medium">{pk.name}</span>
                     <span className="text-xs text-muted-foreground">
-                      Enrolled {new Date(pk.created_at).toLocaleDateString(appLocale())}
+                      {t("enrolledOn", { date: formatDate(pk.created_at) })}
                     </span>
                   </div>
                   <Button
@@ -484,16 +487,16 @@ export function SecuritySettings() {
                     disabled={pkDelete.isPending && confirmDeleteId === pk.id}
                   >
                     <Trash2 />
-                    Remove
+                    {tc("remove")}
                   </Button>
                 </div>
                 {pkStep === "confirm_delete" && confirmDeleteId === pk.id && (
                   <div className="mt-1 rounded-md bg-destructive/10 p-3">
-                    <p className="text-sm text-destructive font-medium">Remove &quot;{pk.name}&quot;?</p>
+                    <p className="text-sm text-destructive font-medium">{t("removePasskeyConfirm", { name: pk.name })}</p>
                     <p className="mt-1 text-xs text-destructive/80">
-                      You will no longer be able to sign in with this key.
+                      {t("removePasskeyWarning")}
                       {status?.passkey_only && passkeyCount === 1 && (
-                        " Passkey-only mode is on - removing your last key may lock you out."
+                        ` ${t("removeLastPasskeyWarning")}`
                       )}
                     </p>
                     <div className="mt-3 flex gap-2">
@@ -504,7 +507,7 @@ export function SecuritySettings() {
                         disabled={pkDelete.isPending}
                       >
                         {pkDelete.isPending && <Loader2 className="size-3.5 animate-spin" />}
-                        Remove
+                        {tc("remove")}
                       </Button>
                       <button
                         type="button"
@@ -512,7 +515,7 @@ export function SecuritySettings() {
                         disabled={pkDelete.isPending}
                         className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
                       >
-                        Cancel
+                        {tc("cancel")}
                       </button>
                     </div>
                   </div>
@@ -538,7 +541,7 @@ export function SecuritySettings() {
               className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
             >
               <Plus className="size-3.5" />
-              Add passkey
+              {t("addPasskey")}
             </button>
           </div>
         )}
@@ -547,7 +550,8 @@ export function SecuritySettings() {
           <div className="mt-4 flex gap-2">
             <input
               type="text"
-              placeholder="Name (e.g. YubiKey, MacBook)"
+              placeholder={t("passkeyNamePlaceholder")}
+              aria-label={t("passkeyName")}
               value={newKeyName}
               onChange={(e) => setNewKeyName(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") handleEnrollPasskey(); }}
@@ -561,7 +565,7 @@ export function SecuritySettings() {
               className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50 transition-colors"
             >
               {pkLoading && <Loader2 className="size-3.5 animate-spin" />}
-              {pkLoading ? "Enrolling..." : "Enroll"}
+              {pkLoading ? t("enrolling") : t("enroll")}
             </button>
             <button
               type="button"
@@ -569,7 +573,7 @@ export function SecuritySettings() {
               disabled={pkLoading}
               className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
             >
-              Cancel
+              {tc("cancel")}
             </button>
           </div>
         )}
@@ -586,9 +590,9 @@ export function SecuritySettings() {
                 className="mt-0.5 size-4 rounded border-muted-foreground/40 accent-primary"
               />
               <div>
-                <div className="text-sm font-medium">Passkey-only sign-in</div>
+                <div className="text-sm font-medium">{t("passkeyOnly")}</div>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  Disables password and TOTP login. Recovery requires an admin to reset your account.
+                  {t("passkeyOnlyDescription")}
                 </p>
               </div>
             </label>
@@ -622,24 +626,25 @@ export function SecuritySettings() {
                   className="relative z-10 w-full max-w-sm rounded-lg border border-border bg-background p-6 shadow-xl"
                 >
                   <div className="flex items-center justify-between mb-4">
-                    <h2 className="text-base font-semibold">Disable authenticator app</h2>
+                    <h2 className="text-base font-semibold">{t("disableTotpTitle")}</h2>
                     <Button
                       variant="ghost"
                       size="icon-sm"
                       onClick={() => setShowRemoveDialog(false)}
                       className="text-muted-foreground"
+                      aria-label={tc("close")}
                     >
                       <X className="size-4" />
                     </Button>
                   </div>
 
                   <p className="text-sm text-muted-foreground mb-4">
-                    Enter your current 6-digit code to confirm. Your account will only be protected by your password after this.
+                    {t("disableTotpDescription")}
                   </p>
 
                   <div className="space-y-4">
                     <div className="space-y-1.5">
-                      <Label htmlFor="remove-totp-code">Verification code</Label>
+                      <Label htmlFor="remove-totp-code">{t("verificationCode")}</Label>
                       <Input
                         ref={removeCodeInputRef}
                         id="remove-totp-code"
@@ -664,14 +669,14 @@ export function SecuritySettings() {
                         disabled={remove.isPending || removeCode.length !== 6}
                       >
                         {remove.isPending && <Loader2 className="size-4 animate-spin" />}
-                        Disable
+                        {t("disable")}
                       </Button>
                       <Button
                         variant="outline"
                         onClick={() => setShowRemoveDialog(false)}
                         disabled={remove.isPending}
                       >
-                        Cancel
+                        {tc("cancel")}
                       </Button>
                     </div>
                   </div>

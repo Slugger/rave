@@ -1,3 +1,4 @@
+import { formatFileSize } from "@/lib/i18n/format";
 /**
  * Shrinking images before they are put in a message: done in the browser, so
  * the upload is small too. Re-encoding drops EXIF metadata (GPS position,
@@ -95,7 +96,5 @@ export async function resizeImage(file: File, maxSide: number): Promise<File> {
 }
 
 export function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} kB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return formatFileSize(n, [0, 1, 1, 1]);
 }

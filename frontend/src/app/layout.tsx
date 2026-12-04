@@ -4,6 +4,7 @@ import { Providers } from "@/components/providers";
 import "./globals.css";
 import "@/lib/inert-polyfill";
 import { PALETTE_BOOT_SCRIPT } from "@/lib/palette";
+import { LANGUAGE_BOOT_SCRIPT } from "@/lib/i18n/languages";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -50,6 +51,8 @@ export default function RootLayout({
       <head>
         {/* The saved colour palette before the first paint (no flash of the default colours). */}
         <script dangerouslySetInnerHTML={{ __html: PALETTE_BOOT_SCRIPT }} />
+        {/* <html lang> from the saved language (or the browser's) before the first paint. */}
+        <script dangerouslySetInnerHTML={{ __html: LANGUAGE_BOOT_SCRIPT }} />
       </head>
       <body
         className={`${inter.variable} ${jetbrainsMono.variable} font-sans antialiased`}

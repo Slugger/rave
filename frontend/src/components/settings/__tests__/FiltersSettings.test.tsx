@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FiltersSettings } from "../FiltersSettings";
 import type { FilterRule } from "@/types/filter";
+import { renderWithIntl } from "@/test/intl";
 
 // ---------------------------------------------------------------------------
 // Hook mocks
@@ -277,5 +278,15 @@ describe("FiltersSettings", () => {
     const select = screen.getAllByRole("combobox").find((el) => (el as HTMLSelectElement).value === "tag") as HTMLSelectElement;
     expect(select).toBeDefined();
     expect(Array.from(select.options).map((o) => o.value)).toContain("tag");
+  });
+
+  it("is in Swedish, with the rule described in Swedish", () => {
+    setup([ruleA, ruleB]);
+    renderWithIntl(<FiltersSettings />, { locale: "sv" });
+    expect(screen.getByText("Filterregler")).toBeDefined();
+    expect(screen.getByText("Tillämpa på inkorgen")).toBeDefined();
+    expect(screen.getByText("Från innehåller ”spammer” -> Flytta till mapp Junk")).toBeDefined();
+    expect(screen.getByText(/ELLER/).textContent).toContain("Markera som läst, Flytta till mapp Archive");
+    expect(screen.getAllByLabelText("Flytta upp regeln")).toHaveLength(2);
   });
 });

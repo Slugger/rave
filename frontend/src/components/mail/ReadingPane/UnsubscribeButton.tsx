@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { apiPost } from "@/lib/api";
 import { resolveFolderId } from "@/lib/folders";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 import type { MessageDetail } from "@/types/message";
 
 type UnsubscribeMethod = "one_click" | "mailto" | "link";
@@ -52,19 +53,21 @@ export function UnsubscribeButton({ message, className }: { message: MessageDeta
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const t = useTranslations("reader.unsubscribe");
+  const tc = useTranslations("common");
   const method = unsubscribeMethod(message);
   if (!method) return null;
 
   const key = `${message.folder_name}:${message.uid}`;
   const isDone = done === key;
-  const sender = message.from_name || message.from_address || "this list";
+  const sender = message.from_name || message.from_address || t("thisList");
   const http = message.unsubscribe?.http ?? null;
   const description =
     method === "one_click"
-      ? "The sender is asked to remove you from this list."
+      ? t("oneClick")
       : method === "mailto"
-        ? `An unsubscribe email is sent to ${mailtoAddress(message.unsubscribe?.mailto ?? "")} from your default address.`
-        : "The sender's unsubscribe page opens in a new tab.";
+        ? t("mailto", { address: mailtoAddress(message.unsubscribe?.mailto ?? "") })
+        : t("link");
 
   const confirm = async () => {
     setOpen(false);
@@ -80,11 +83,11 @@ export function UnsubscribeButton({ message, className }: { message: MessageDeta
       );
       setDone(key);
       toast.success(
-        res.method === "mailto" ? `Unsubscribe email sent to ${res.to ?? "the list"}` : `Unsubscribed from ${sender}`,
+        res.method === "mailto" ? t("sentTo", { to: res.to ?? t("theList") }) : t("unsubscribedFrom", { sender }),
       );
     } catch (e) {
-      toast.error(`Could not unsubscribe: ${(e as Error).message}`, {
-        action: http ? { label: "Open page", onClick: () => openLink(http) } : undefined,
+      toast.error(t("failed", { error: (e as Error).message }), {
+        action: http ? { label: t("openPage"), onClick: () => openLink(http) } : undefined,
       });
     } finally {
       setBusy(false);
@@ -97,28 +100,28 @@ export function UnsubscribeButton({ message, className }: { message: MessageDeta
         <button
           type="button"
           disabled={busy || isDone}
-          aria-label={isDone ? "Unsubscribed" : "Unsubscribe"}
-          title={isDone ? "Unsubscribed" : "Unsubscribe from this mailing list"}
+          aria-label={isDone ? t("unsubscribed") : t("unsubscribe")}
+          title={isDone ? t("unsubscribed") : t("tooltip")}
           className={cn(
             "inline-flex shrink-0 items-center justify-center gap-1 rounded-md px-2 py-0.5 max-md:size-7 max-md:px-0 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:bg-accent/70 disabled:opacity-60 disabled:hover:bg-transparent",
             className,
           )}
         >
           {busy ? <Loader2 className="size-3.5 animate-spin" /> : <MailX className="size-3.5" />}
-          <span className="hidden md:inline">{isDone ? "Unsubscribed" : "Unsubscribe"}</span>
+          <span className="hidden md:inline">{isDone ? t("unsubscribed") : t("unsubscribe")}</span>
         </button>
       </AlertDialog.Trigger>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="fixed inset-0 z-50 bg-black/40" />
         <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-background p-6 shadow-2xl">
-          <AlertDialog.Title className="text-base font-semibold break-words">Unsubscribe from {sender}?</AlertDialog.Title>
+          <AlertDialog.Title className="text-base font-semibold break-words">{t("confirmTitle", { sender })}</AlertDialog.Title>
           <AlertDialog.Description className="mt-2 text-sm text-muted-foreground break-words">
             {description}
           </AlertDialog.Description>
           <div className="mt-6 flex justify-end gap-3">
             <AlertDialog.Cancel asChild>
               <button className="rounded-lg px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground">
-                Cancel
+                {tc("cancel")}
               </button>
             </AlertDialog.Cancel>
             <AlertDialog.Action asChild>
@@ -126,7 +129,7 @@ export function UnsubscribeButton({ message, className }: { message: MessageDeta
                 onClick={() => void confirm()}
                 className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
               >
-                Unsubscribe
+                {t("unsubscribe")}
               </button>
             </AlertDialog.Action>
           </div>

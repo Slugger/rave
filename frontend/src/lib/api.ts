@@ -2,6 +2,7 @@ import { toast } from "sonner";
 
 import { useAuthStore } from "@/stores/useAuthStore";
 import { dropCache } from "@/lib/persistCache";
+import { translate } from "@/lib/i18n/runtime";
 
 const API_BASE = (process.env.NEXT_PUBLIC_BASE_PATH || "") + "/api";
 
@@ -30,7 +31,7 @@ function handleAccountSessionExpired(error: ApiError): void {
   if (error.code === "ACCOUNT_SESSION_EXPIRED" && error.accountId) {
     useAuthStore.getState().removeAccount(error.accountId);
     void dropCache(error.accountId);
-    toast.error(error.message ?? "Account session expired");
+    toast.error(translate("errors")("accountSessionExpired"));
     fetch(`${API_BASE}/auth/accounts/${error.accountId}`, {
       method: "DELETE",
       headers: { "X-Requested-With": "XMLHttpRequest" },
@@ -76,7 +77,7 @@ async function parseErrorResponse(res: Response): Promise<Error> {
   const wasLoggedIn = useAuthStore.getState().accounts.length > 0;
   handleAccountSessionExpired(error);
   handleUnauthorized(res.status, wasLoggedIn);
-  return new Error(error.message ?? "An unexpected error occurred");
+  return new Error(error.message ?? translate("errors")("unexpected"));
 }
 
 function getActiveAccountHeader(): Record<string, string> {

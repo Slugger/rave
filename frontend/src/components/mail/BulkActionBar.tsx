@@ -31,8 +31,11 @@ import { ActionTooltip, ActionTooltipProvider } from "./ActionTooltip";
 import type { BulkMessageOpResponse } from "@/types/generated/BulkMessageOpResponse";
 import { SnoozePicker, useSnoozeWithUndo, useUnsnoozeNow } from "./SnoozeMenu";
 import { useSnoozedFolder } from "@/hooks/useSnooze";
+import { useTranslations } from "@/lib/i18n";
+import { formatFolderName } from "./FolderTree";
 
 export function BulkActionBar() {
+  const t = useTranslations("bulk");
   const selectedUids = useUiStore((s) => s.selectedMessageUids);
   const activeFolder = useUiStore((s) => s.activeFolder);
   const clearBulkSelection = useUiStore((s) => s.clearBulkSelection);
@@ -76,18 +79,14 @@ export function BulkActionBar() {
       try {
         const result = await action();
         if (result.failed_uids.length > 0) {
-          toast.warning(
-            result.failed_uids.length === 1
-              ? "1 message could not be found and was skipped"
-              : `${result.failed_uids.length} messages could not be found and were skipped`,
-          );
+          toast.warning(t("skipped", { count: result.failed_uids.length }));
         }
       } finally {
         setIsBusy(false);
         clearBulkSelection();
       }
     },
-    [clearBulkSelection],
+    [clearBulkSelection, t],
   );
 
   const handleMarkRead = useCallback(() => {
@@ -167,7 +166,7 @@ export function BulkActionBar() {
     <>
       {/* Selection count */}
       <span className="mr-2 text-sm font-medium text-foreground">
-        {selectedUids.length} selected
+        {t("selected", { count: selectedUids.length })}
       </span>
 
       {isBusy && (
@@ -175,10 +174,10 @@ export function BulkActionBar() {
       )}
 
       {/* Mark read */}
-      <ActionTooltip label="Mark as read">
+      <ActionTooltip label={t("markAsRead")}>
         <button
           type="button"
-          aria-label="Mark as read"
+          aria-label={t("markAsRead")}
           disabled={isBusy}
           onClick={handleMarkRead}
           className={cn(
@@ -191,10 +190,10 @@ export function BulkActionBar() {
       </ActionTooltip>
 
       {/* Mark unread */}
-      <ActionTooltip label="Mark as unread">
+      <ActionTooltip label={t("markAsUnread")}>
         <button
           type="button"
-          aria-label="Mark as unread"
+          aria-label={t("markAsUnread")}
           disabled={isBusy}
           onClick={handleMarkUnread}
           className={cn(
@@ -207,10 +206,10 @@ export function BulkActionBar() {
       </ActionTooltip>
 
       {/* Star */}
-      <ActionTooltip label="Star">
+      <ActionTooltip label={t("star")}>
         <button
           type="button"
-          aria-label="Star"
+          aria-label={t("star")}
           disabled={isBusy}
           onClick={handleStar}
           className={cn(
@@ -223,10 +222,10 @@ export function BulkActionBar() {
       </ActionTooltip>
 
       {/* Delete */}
-      <ActionTooltip label="Delete">
+      <ActionTooltip label={t("delete")}>
         <button
           type="button"
-          aria-label="Delete"
+          aria-label={t("delete")}
           disabled={isBusy}
           onClick={handleDelete}
           className={cn(
@@ -240,10 +239,10 @@ export function BulkActionBar() {
 
       {/* Move to folder */}
       <div className="relative" ref={moveMenuRef}>
-        <ActionTooltip label="Move to folder">
+        <ActionTooltip label={t("moveToFolder")}>
         <button
           type="button"
-          aria-label="Move to folder"
+          aria-label={t("moveToFolder")}
           disabled={isBusy}
           onClick={() => setMoveMenuOpen((prev) => !prev)}
           className={cn(
@@ -274,12 +273,12 @@ export function BulkActionBar() {
                   onClick={() => handleMoveTo(f.name)}
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70"
                 >
-                  {f.name}
+                  {formatFolderName(f.name)}
                 </button>
               ))}
             {folders.filter((f) => f.name !== activeFolder).length === 0 && (
               <span className="block px-3 py-1.5 text-sm text-muted-foreground">
-                No other folders
+                {t("noOtherFolders")}
               </span>
             )}
           </AnimatedDiv>
@@ -290,10 +289,10 @@ export function BulkActionBar() {
       {/* Snooze */}
       {activeFolder !== "Trash" && (
         <div className="relative" ref={snoozeMenuRef}>
-          <ActionTooltip label="Snooze">
+          <ActionTooltip label={t("snooze")}>
             <button
               type="button"
-              aria-label="Snooze"
+              aria-label={t("snooze")}
               disabled={isBusy}
               onClick={() => setSnoozeMenuOpen((prev) => !prev)}
               className={cn(
@@ -320,10 +319,10 @@ export function BulkActionBar() {
 
       {/* Unsnooze */}
       {activeFolder === snoozedFolder && (
-        <ActionTooltip label="Unsnooze - move back now">
+        <ActionTooltip label={t("unsnoozeTooltip")}>
           <button
             type="button"
-            aria-label="Unsnooze"
+            aria-label={t("unsnooze")}
             disabled={isBusy}
             onClick={() => {
               unsnoozeNow(selectedUids);
@@ -341,10 +340,10 @@ export function BulkActionBar() {
 
       {/* Tag */}
       <div className="relative" ref={tagMenuRef}>
-        <ActionTooltip label="Add tag">
+        <ActionTooltip label={t("addTag")}>
         <button
           type="button"
-          aria-label="Add tag"
+          aria-label={t("addTag")}
           disabled={isBusy}
           onClick={() => setTagMenuOpen((prev) => !prev)}
           className={cn(
@@ -382,7 +381,7 @@ export function BulkActionBar() {
             ))}
             {allTags.length === 0 && (
               <span className="block px-3 py-1.5 text-sm text-muted-foreground">
-                No tags
+                {t("noTags")}
               </span>
             )}
           </AnimatedDiv>
@@ -394,10 +393,10 @@ export function BulkActionBar() {
       <div className="flex-1" />
 
       {/* Clear selection */}
-      <ActionTooltip label="Clear selection">
+      <ActionTooltip label={t("clearSelection")}>
         <button
           type="button"
-          aria-label="Clear selection"
+          aria-label={t("clearSelection")}
           onClick={clearBulkSelection}
           className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-foreground"
         >

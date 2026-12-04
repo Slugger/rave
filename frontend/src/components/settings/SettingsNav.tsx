@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 import {
   availableGroups,
   searchSettings,
@@ -66,6 +67,8 @@ export function SettingsNav({
   onSelectTab: (tab: SettingsTabId) => void;
   onChoose: (entry: SettingsEntry) => void;
 }) {
+  // Also re-renders the labels (from the registry) on a change of language.
+  const t = useTranslations("settings.panel");
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const results = searchSettings(query, has);
@@ -115,8 +118,8 @@ export function SettingsNav({
             setActive(0);
           }}
           onKeyDown={onKeyDown}
-          placeholder="Search settings"
-          aria-label="Search settings"
+          placeholder={t("searchPlaceholder")}
+          aria-label={t("searchPlaceholder")}
           role="combobox"
           aria-expanded={query.length > 0}
           aria-controls={listId}
@@ -129,7 +132,7 @@ export function SettingsNav({
         {query && (
           <button
             type="button"
-            aria-label="Clear search"
+            aria-label={t("clearSearch")}
             onClick={() => setQuery("")}
             className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
           >
@@ -139,11 +142,11 @@ export function SettingsNav({
       </div>
 
       {query ? (
-        <ul id={listId} role="listbox" aria-label="Matching settings" className={cn(page && "divide-y divide-border rounded-lg border border-border")}>
-          {results.length === 0 && <li className="px-2 py-3 text-sm text-muted-foreground">No settings match “{query}”.</li>}
+        <ul id={listId} role="listbox" aria-label={t("matching")} className={cn(page && "divide-y divide-border rounded-lg border border-border")}>
+          {results.length === 0 && <li className="px-2 py-3 text-sm text-muted-foreground">{t("noMatch", { query })}</li>}
           {results.map((entry, i) => (
             <li
-              key={`${entry.tab}-${entry.label}`}
+              key={`${entry.tab}-${entry.key}`}
               id={`${listId}-${i}`}
               role="option"
               aria-selected={i === active}
@@ -165,9 +168,9 @@ export function SettingsNav({
           ))}
         </ul>
       ) : (
-        <nav aria-label="Settings" className={cn("flex flex-col", page ? "gap-6" : "gap-4")}>
+        <nav aria-label={t("title")} className={cn("flex flex-col", page ? "gap-6" : "gap-4")}>
           {groups.map((group) => (
-            <div key={group.label}>
+            <div key={group.id}>
               <div
                 className={cn(
                   "text-xs font-medium uppercase tracking-wide text-muted-foreground",

@@ -53,6 +53,7 @@ import { openPrintWindow } from "@/lib/print-email";
 import { useJunkSender } from "@/hooks/useFilters";
 import { useSnoozedFolder } from "@/hooks/useSnooze";
 import { SnoozeMenu, useSnoozeWithUndo, useUnsnoozeNow } from "./SnoozeMenu";
+import { useTranslations } from "@/lib/i18n";
 
 /** Find the identity whose email matches one of the To/CC addresses. */
 function findMatchingIdentity(
@@ -77,6 +78,9 @@ function formatAddressList(addresses: EmailAddress[]): string {
 }
 
 export function MessageActionBar() {
+  const t = useTranslations("reader.actions");
+  const tt = useTranslations("reader.toasts");
+  const tc = useTranslations("common");
   const activeFolder = useUiStore((s) => s.activeFolder);
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
   const updateFlags = useUpdateFlags();
@@ -106,6 +110,7 @@ export function MessageActionBar() {
   const snoozeWithUndo = useSnoozeWithUndo();
   const unsnoozeNow = useUnsnoozeNow();
 
+  const deleteLabel = activeFolder === "Trash" ? t("deletePermanently") : t("moveToTrash");
   const isSeen = data?.flags.includes("\\Seen") ?? false;
   const isFlagged = data?.flags.includes("\\Flagged") ?? false;
 
@@ -248,17 +253,17 @@ export function MessageActionBar() {
             duration: 5000,
             action: newUid
               ? {
-                  label: "Undo",
+                  label: tc("undo"),
                   onClick: () =>
                     moveMessage.mutate(
                       { fromFolder: toFolder, toFolder: folder, uid: newUid },
-                      { onError: (e) => toast.error(`Undo failed: ${e.message}`) },
+                      { onError: (e) => toast.error(tt("undoFailed", { error: e.message })) },
                     ),
                 }
               : undefined,
           });
         },
-        onError: (e) => toast.error(`Failed: ${e.message}`),
+        onError: (e) => toast.error(tt("failed", { error: e.message })),
       },
     );
   };
@@ -267,17 +272,17 @@ export function MessageActionBar() {
     if (!data) return;
     setActionFeedback("delete");
     if (activeFolder !== "Trash") {
-      moveWithUndo("Trash", "Moved to trash");
+      moveWithUndo("Trash", tt("movedToTrash"));
       return;
     }
     // Deleting from Trash is permanent, so it still waits a moment for Undo.
     const uid = data.uid;
     const folder = activeFolder;
     let cancelled = false;
-    toast("Permanently deleted", {
+    toast(tt("permanentlyDeleted"), {
       duration: 5000,
       action: {
-        label: "Undo",
+        label: tc("undo"),
         onClick: () => { cancelled = true; setActionFeedback(null); },
       },
     });
@@ -293,7 +298,7 @@ export function MessageActionBar() {
   const handleArchive = () => {
     if (!data) return;
     setActionFeedback("archive");
-    moveWithUndo("Archive", "Archived");
+    moveWithUndo("Archive", tt("archived"));
   };
 
   const handleJunk = () => {
@@ -303,18 +308,18 @@ export function MessageActionBar() {
     const sender = data.from_address;
     reportSpam.mutate({ folder, uid });
     moveMessage.mutate({ fromFolder: folder, toFolder: "Spam", uid });
-    toast("Moved to Spam", {
+    toast(tt("movedToSpam"), {
       duration: 8000,
-      description: sender ? `From ${sender}` : undefined,
+      description: sender ? tt("fromSender", { sender }) : undefined,
       action: sender
         ? {
-            label: "Always junk sender",
+            label: tt("alwaysJunkSender"),
             onClick: () =>
               junkSender.mutate(
                 { address: sender, blocked: true },
                 {
-                  onSuccess: () => toast.success(`Mail from ${sender} will go to Spam`),
-                  onError: (e) => toast.error(`Could not add the sender: ${e.message}`),
+                  onSuccess: () => toast.success(tt("senderJunked", { sender })),
+                  onError: (e) => toast.error(tt("couldNotAddSender", { error: e.message })),
                 },
               ),
           }
@@ -332,7 +337,7 @@ export function MessageActionBar() {
     if (sender) {
       junkSender.mutate(
         { address: sender, blocked: false },
-        { onSuccess: (r) => { if (r.changed) toast(`Mail from ${sender} is no longer sent to Spam`); } },
+        { onSuccess: (r) => { if (r.changed) toast(tt("senderUnjunked", { sender })); } },
       );
     }
   };
@@ -368,34 +373,34 @@ export function MessageActionBar() {
       className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border px-2 py-1"
     >
       {/* Reply */}
-      <ActionTooltip label="Reply">
-        <Button aria-label="Reply" variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleReply}>
+      <ActionTooltip label={t("reply")}>
+        <Button aria-label={t("reply")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleReply}>
           <Reply className="size-4" />
-          <span className="hidden xl:inline">Reply</span>
+          <span className="hidden xl:inline">{t("reply")}</span>
         </Button>
       </ActionTooltip>
 
       {/* Reply All — disabled for 1-to-1 conversations */}
-      <ActionTooltip label="Reply all">
-        <Button aria-label="Reply all" variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled || isDirectConversation} onClick={handleReplyAll}>
+      <ActionTooltip label={t("replyAll")}>
+        <Button aria-label={t("replyAll")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled || isDirectConversation} onClick={handleReplyAll}>
           <ReplyAll className="size-4" />
-          <span className="hidden xl:inline">Reply all</span>
+          <span className="hidden xl:inline">{t("replyAll")}</span>
         </Button>
       </ActionTooltip>
 
       {/* Forward */}
-      <ActionTooltip label="Forward">
-        <Button aria-label="Forward" variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleForward}>
+      <ActionTooltip label={t("forward")}>
+        <Button aria-label={t("forward")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleForward}>
           <Forward className="size-4" />
-          <span className="hidden xl:inline">Forward</span>
+          <span className="hidden xl:inline">{t("forward")}</span>
         </Button>
       </ActionTooltip>
 
       <div className="mx-0.5 h-5 w-px shrink-0 bg-border" />
 
       {/* Delete */}
-      <ActionTooltip label={activeFolder === "Trash" ? "Delete permanently" : "Move to Trash"}>
-      <Button aria-label={activeFolder === "Trash" ? "Delete permanently" : "Move to Trash"} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleDelete}>
+      <ActionTooltip label={deleteLabel}>
+      <Button aria-label={deleteLabel} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleDelete}>
         {shouldAnimate ? (
           <AnimatePresence mode="wait" initial={false}>
             <motion.span
@@ -418,13 +423,13 @@ export function MessageActionBar() {
         ) : (
           <Trash2 className="size-4" />
         )}
-        <span className="hidden xl:inline">{activeFolder === "Trash" ? "Delete permanently" : "Move to Trash"}</span>
+        <span className="hidden xl:inline">{deleteLabel}</span>
       </Button>
       </ActionTooltip>
 
       {/* Archive */}
-      <ActionTooltip label="Archive">
-      <Button aria-label="Archive" variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled || activeFolder === "Archive"} onClick={handleArchive}>
+      <ActionTooltip label={t("archive")}>
+      <Button aria-label={t("archive")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled || activeFolder === "Archive"} onClick={handleArchive}>
         {shouldAnimate ? (
           <AnimatePresence mode="wait" initial={false}>
             <motion.span
@@ -447,7 +452,7 @@ export function MessageActionBar() {
         ) : (
           <Archive className="size-4" />
         )}
-        <span className="hidden xl:inline">Archive</span>
+        <span className="hidden xl:inline">{t("archive")}</span>
       </Button>
       </ActionTooltip>
 
@@ -462,10 +467,10 @@ export function MessageActionBar() {
         }}
       />
       {inSnoozed && (
-        <ActionTooltip label="Unsnooze - move back now">
-          <Button aria-label="Unsnooze" variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={() => data && unsnoozeNow([data.uid])}>
+        <ActionTooltip label={t("unsnoozeHint")}>
+          <Button aria-label={t("unsnooze")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={() => data && unsnoozeNow([data.uid])}>
             <AlarmClockOff className="size-4" />
-            <span className="hidden xl:inline">Unsnooze</span>
+            <span className="hidden xl:inline">{t("unsnooze")}</span>
           </Button>
         </ActionTooltip>
       )}
@@ -486,11 +491,11 @@ export function MessageActionBar() {
             {actionFeedback === "move" ? (
               <Button variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled>
                 <Loader2 className="size-4 animate-spin" />
-                <span className="hidden xl:inline">Move to...</span>
+                <span className="hidden xl:inline">{t("moveTo")}</span>
               </Button>
             ) : disabled ? (
               <Button variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled>
-                <span className="hidden xl:inline">Move to...</span>
+                <span className="hidden xl:inline">{t("moveTo")}</span>
               </Button>
             ) : (
               <MoveToFolderMenu
@@ -508,7 +513,7 @@ export function MessageActionBar() {
         </AnimatePresence>
       ) : disabled ? (
         <Button variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled>
-          <span className="hidden xl:inline">Move to...</span>
+          <span className="hidden xl:inline">{t("moveTo")}</span>
         </Button>
       ) : (
         <MoveToFolderMenu
@@ -521,24 +526,24 @@ export function MessageActionBar() {
 
       {/* Junk / Not Junk */}
       {activeFolder === "Spam" ? (
-        <ActionTooltip label="Not junk - move to Inbox">
-          <Button aria-label="Not junk" variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleNotJunk}>
+        <ActionTooltip label={t("notJunkHint")}>
+          <Button aria-label={t("notJunk")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleNotJunk}>
             <ShieldCheck className="size-4" />
-            <span className="hidden xl:inline">Not Junk</span>
+            <span className="hidden xl:inline">{t("notJunkShort")}</span>
           </Button>
         </ActionTooltip>
       ) : (
-        <ActionTooltip label="Mark as junk">
-          <Button aria-label="Mark as junk" variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleJunk}>
+        <ActionTooltip label={t("markAsJunk")}>
+          <Button aria-label={t("markAsJunk")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleJunk}>
             <ShieldOff className="size-4" />
-            <span className="hidden xl:inline">Junk</span>
+            <span className="hidden xl:inline">{t("junk")}</span>
           </Button>
         </ActionTooltip>
       )}
 
       {/* Star/Unstar */}
-      <ActionTooltip label={isFlagged ? "Unstar" : "Star"}>
-      <Button aria-label={isFlagged ? "Unstar" : "Star"} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleToggleStar}>
+      <ActionTooltip label={isFlagged ? t("unstar") : t("star")}>
+      <Button aria-label={isFlagged ? t("unstar") : t("star")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleToggleStar}>
         {shouldAnimate ? (
           <AnimatePresence mode="wait" initial={false}>
             <motion.span
@@ -563,13 +568,13 @@ export function MessageActionBar() {
         ) : (
           <Star className="size-4" />
         )}
-        <span className="hidden xl:inline">{isFlagged ? "Unstar" : "Star"}</span>
+        <span className="hidden xl:inline">{isFlagged ? t("unstar") : t("star")}</span>
       </Button>
       </ActionTooltip>
 
       {/* Mark read/unread */}
-      <ActionTooltip label={isSeen ? "Mark as unread" : "Mark as read"}>
-      <Button aria-label={isSeen ? "Mark as unread" : "Mark as read"} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleToggleRead}>
+      <ActionTooltip label={isSeen ? t("markAsUnread") : t("markAsRead")}>
+      <Button aria-label={isSeen ? t("markAsUnread") : t("markAsRead")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleToggleRead}>
         {shouldAnimate ? (
           <AnimatePresence mode="wait" initial={false}>
             <motion.span
@@ -594,14 +599,14 @@ export function MessageActionBar() {
         ) : (
           <Mail className="size-4" />
         )}
-        <span className="hidden xl:inline">{isSeen ? "Unread" : "Read"}</span>
+        <span className="hidden xl:inline">{isSeen ? t("unread") : t("read")}</span>
       </Button>
       </ActionTooltip>
 
       {/* Print */}
-      <ActionTooltip label="Print">
+      <ActionTooltip label={t("print")}>
       <Button
-        aria-label="Print"
+        aria-label={t("print")}
         variant="ghost"
         size="sm"
         className="shrink-0 gap-1.5"
@@ -616,7 +621,7 @@ export function MessageActionBar() {
         }}
       >
         <Printer className="size-4" />
-        <span className="hidden xl:inline">Print</span>
+        <span className="hidden xl:inline">{t("print")}</span>
       </Button>
       </ActionTooltip>
 

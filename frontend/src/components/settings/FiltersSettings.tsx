@@ -11,44 +11,54 @@ import { cn } from "@/lib/utils";
 import { decodeImapUtf7 } from "@/lib/imapUtf7";
 import { Button } from "@/components/ui/button";
 import { SettingsCard, SettingsLoading, SettingsPage, SettingsSection } from "./SettingsUi";
+import { useTranslations } from "@/lib/i18n";
+import { formatNumber } from "@/lib/i18n/format";
 
 // ---------------------------------------------------------------------------
 // Label maps
 // ---------------------------------------------------------------------------
 
-const FIELD_LABELS: Record<string, string> = {
-  from: "From",
-  to: "To",
-  cc: "CC",
-  subject: "Subject",
-  body: "Body (preview)",
-  has_attachment: "Has attachment",
-  is_reply: "Is a reply",
-  size: "Size",
-};
+type FiltersT = ReturnType<typeof useTranslations<"settings.filters">>;
 
-const OP_LABELS: Record<string, string> = {
+const FIELD_KEYS = {
+  from: "from",
+  to: "to",
+  cc: "cc",
+  subject: "subject",
+  body: "body",
+  has_attachment: "hasAttachment",
+  is_reply: "isReply",
+  size: "size",
+} as const;
+
+const OP_KEYS = {
   contains: "contains",
-  not_contains: "does not contain",
+  not_contains: "notContains",
   equals: "equals",
-  not_equals: "does not equal",
-  starts_with: "starts with",
-  ends_with: "ends with",
-  matches_regex: "matches regex",
-  greater_than: "is greater than",
-  less_than: "is less than",
-  domain_contains: "domain contains",
-  domain_equals: "domain is",
-};
+  not_equals: "notEquals",
+  starts_with: "startsWith",
+  ends_with: "endsWith",
+  matches_regex: "matchesRegex",
+  greater_than: "greaterThan",
+  less_than: "lessThan",
+  domain_contains: "domainContains",
+  domain_equals: "domainEquals",
+} as const;
 
-const ACTION_LABELS: Record<string, string> = {
-  move: "Move to folder",
-  mark_read: "Mark as read",
-  mark_starred: "Mark as starred",
-  delete: "Delete",
-  tag: "Tag with",
-  forward: "Forward to",
-};
+const ACTION_KEYS = {
+  move: "move",
+  mark_read: "markRead",
+  mark_starred: "markStarred",
+  delete: "delete",
+  tag: "tag",
+  forward: "forward",
+} as const;
+
+const fieldLabel = (t: FiltersT, field: string) =>
+  field in FIELD_KEYS ? t(`fields.${FIELD_KEYS[field as keyof typeof FIELD_KEYS]}`) : field;
+const opLabel = (t: FiltersT, op: string) => (op in OP_KEYS ? t(`ops.${OP_KEYS[op as keyof typeof OP_KEYS]}`) : op);
+const actionLabel = (t: FiltersT, action: string) =>
+  action in ACTION_KEYS ? t(`actions.${ACTION_KEYS[action as keyof typeof ACTION_KEYS]}`) : action;
 
 // Fields that have no op/value inputs (boolean checks)
 const BOOLEAN_FIELDS = new Set(["has_attachment", "is_reply"]);
@@ -90,6 +100,7 @@ function ConditionRow({
   /** Server-side Sieve: only what Sieve can test on headers is offered. */
   sieveMode: boolean;
 }) {
+  const t = useTranslations("settings.filters");
   const isBoolean = BOOLEAN_FIELDS.has(condition.field);
   const isNumeric = NUMERIC_FIELDS.has(condition.field);
 
@@ -110,16 +121,17 @@ function ConditionRow({
               : "contains";
           onChange({ field, op, value: NUMERIC_FIELDS.has(field) ? "1048576" : "" });
         }}
+        aria-label={t("field")}
         className="rounded-md border border-border bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
       >
-        <option value="from">From</option>
-        <option value="to">To</option>
-        <option value="cc">CC</option>
-        <option value="subject">Subject</option>
-        {!sieveMode && <option value="body">Body (preview)</option>}
-        <option value="has_attachment">Has attachment</option>
-        <option value="is_reply">Is a reply</option>
-        <option value="size">Size</option>
+        <option value="from">{t("fields.from")}</option>
+        <option value="to">{t("fields.to")}</option>
+        <option value="cc">{t("fields.cc")}</option>
+        <option value="subject">{t("fields.subject")}</option>
+        {!sieveMode && <option value="body">{t("fields.body")}</option>}
+        <option value="has_attachment">{t("fields.hasAttachment")}</option>
+        <option value="is_reply">{t("fields.isReply")}</option>
+        <option value="size">{t("fields.size")}</option>
       </select>
 
       {/* Operator - string fields only */}
@@ -129,15 +141,15 @@ function ConditionRow({
           onChange={(e) => onChange({ ...condition, op: e.target.value as FilterCondition["op"] })}
           className="rounded-md border border-border bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
         >
-          <option value="contains">contains</option>
-          <option value="not_contains">does not contain</option>
-          <option value="equals">equals</option>
-          <option value="not_equals">does not equal</option>
-          <option value="starts_with">starts with</option>
-          <option value="ends_with">ends with</option>
-          {ADDRESS_FIELDS.has(condition.field) && <option value="domain_contains">domain contains</option>}
-          {ADDRESS_FIELDS.has(condition.field) && <option value="domain_equals">domain is</option>}
-          {!sieveMode && <option value="matches_regex">matches regex</option>}
+          <option value="contains">{t("ops.contains")}</option>
+          <option value="not_contains">{t("ops.notContains")}</option>
+          <option value="equals">{t("ops.equals")}</option>
+          <option value="not_equals">{t("ops.notEquals")}</option>
+          <option value="starts_with">{t("ops.startsWith")}</option>
+          <option value="ends_with">{t("ops.endsWith")}</option>
+          {ADDRESS_FIELDS.has(condition.field) && <option value="domain_contains">{t("ops.domainContains")}</option>}
+          {ADDRESS_FIELDS.has(condition.field) && <option value="domain_equals">{t("ops.domainEquals")}</option>}
+          {!sieveMode && <option value="matches_regex">{t("ops.matchesRegex")}</option>}
         </select>
       )}
 
@@ -148,8 +160,8 @@ function ConditionRow({
           onChange={(e) => onChange({ ...condition, op: e.target.value as FilterCondition["op"] })}
           className="rounded-md border border-border bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
         >
-          <option value="greater_than">is greater than</option>
-          <option value="less_than">is less than</option>
+          <option value="greater_than">{t("ops.greaterThan")}</option>
+          <option value="less_than">{t("ops.lessThan")}</option>
         </select>
       )}
 
@@ -159,7 +171,8 @@ function ConditionRow({
           type="text"
           value={condition.value}
           onChange={(e) => onChange({ ...condition, value: e.target.value })}
-          placeholder={condition.op === "matches_regex" ? "regex pattern" : "value"}
+          placeholder={condition.op === "matches_regex" ? t("regexPlaceholder") : t("valuePlaceholder")}
+          aria-label={t("value")}
           className="flex-1 min-w-32 rounded-md border border-border bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
         />
       )}
@@ -186,7 +199,7 @@ function ConditionRow({
             }}
             className="rounded-md border border-border bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
           >
-            <option value="KB">KB</option>
+            <option value="KB">kB</option>
             <option value="MB">MB</option>
           </select>
         </>
@@ -196,7 +209,7 @@ function ConditionRow({
         type="button"
         onClick={onRemove}
         className="text-muted-foreground hover:text-destructive"
-        aria-label="Remove condition"
+        aria-label={t("removeCondition")}
       >
         <Trash2 className="size-3.5" />
       </button>
@@ -223,6 +236,7 @@ function ActionRow({
   onRemove: () => void;
   canRemove: boolean;
 }) {
+  const t = useTranslations("settings.filters");
   return (
     <div className="flex flex-wrap items-center gap-2">
       <select
@@ -232,13 +246,13 @@ function ActionRow({
         }
         className="rounded-md border border-border bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
       >
-        <option value="move">Move to folder</option>
-        <option value="mark_read">Mark as read</option>
-        <option value="mark_starred">Mark as starred</option>
-        <option value="delete">Delete</option>
+        <option value="move">{t("actions.move")}</option>
+        <option value="mark_read">{t("actions.markRead")}</option>
+        <option value="mark_starred">{t("actions.markStarred")}</option>
+        <option value="delete">{t("actions.delete")}</option>
         {/* In Sieve mode a tag is written as `addflag "<keyword>"`. */}
-        <option value="tag">Tag with</option>
-        <option value="forward">Forward to</option>
+        <option value="tag">{t("actions.tag")}</option>
+        <option value="forward">{t("actions.forward")}</option>
       </select>
 
       {action.action_type === "move" && (
@@ -247,7 +261,7 @@ function ActionRow({
           onChange={(e) => onChange({ ...action, action_value: e.target.value || null })}
           className="rounded-md border border-border bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
         >
-          <option value="">Select folder...</option>
+          <option value="">{t("selectFolder")}</option>
           {folders.map((f) => (
             <option key={f} value={f}>{decodeImapUtf7(f)}</option>
           ))}
@@ -260,9 +274,9 @@ function ActionRow({
           onChange={(e) => onChange({ ...action, action_value: e.target.value || null })}
           className="rounded-md border border-border bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
         >
-          <option value="">Select tag...</option>
-          {tags.map((t) => (
-            <option key={t.id} value={t.id}>{t.name}</option>
+          <option value="">{t("selectTag")}</option>
+          {tags.map((tag) => (
+            <option key={tag.id} value={tag.id}>{tag.name}</option>
           ))}
         </select>
       )}
@@ -282,7 +296,7 @@ function ActionRow({
           type="button"
           onClick={onRemove}
           className="text-muted-foreground hover:text-destructive"
-          aria-label="Remove action"
+          aria-label={t("removeAction")}
         >
           <Trash2 className="size-3.5" />
         </button>
@@ -310,6 +324,8 @@ function FilterRuleDialog({
   onClose: () => void;
   sieveMode: boolean;
 }) {
+  const t = useTranslations("settings.filters");
+  const tc = useTranslations("common");
   const createFilter = useCreateFilter();
   const updateFilter = useUpdateFilter();
 
@@ -347,13 +363,13 @@ function FilterRuleDialog({
     setActions((p) => p.filter((_, idx) => idx !== i));
 
   const handleSave = () => {
-    if (!name.trim()) { toast.error("Rule name is required"); return; }
+    if (!name.trim()) { toast.error(t("nameRequired")); return; }
     if (rawText !== null) {
-      if (!rawText.trim()) { toast.error("The Sieve text is empty"); return; }
+      if (!rawText.trim()) { toast.error(t("sieveEmpty")); return; }
       const data = { name, raw: rawText };
       const opts = {
-        onSuccess: () => { toast.success("Filter rule saved"); onClose(); },
-        onError: (e: Error) => toast.error(`Failed: ${e.message}`),
+        onSuccess: () => { toast.success(t("savedToast")); onClose(); },
+        onError: (e: Error) => toast.error(t("failed", { reason: e.message })),
       };
       if (mode.type === "create") {
         createFilter.mutate({ ...data, conditions: [], actions: [] }, opts);
@@ -363,16 +379,16 @@ function FilterRuleDialog({
       return;
     }
     // In Sieve mode a rule without conditions applies to every message (`if true`).
-    if (conditions.length === 0 && !sieveMode) { toast.error("At least one condition is required"); return; }
+    if (conditions.length === 0 && !sieveMode) { toast.error(t("conditionRequired")); return; }
     for (const action of actions) {
       if ((action.action_type === "move" || action.action_type === "tag") && !action.action_value) {
-        toast.error(`${ACTION_LABELS[action.action_type]} requires a selection`);
+        toast.error(t("actionNeedsSelection", { action: actionLabel(t, action.action_type) }));
         return;
       }
       if (action.action_type === "forward") {
         const addr = action.action_value ?? "";
         if (!addr || !addr.includes("@")) {
-          toast.error("Forward action requires a valid email address");
+          toast.error(t("forwardNeedsAddress"));
           return;
         }
       }
@@ -382,13 +398,13 @@ function FilterRuleDialog({
 
     if (mode.type === "create") {
       createFilter.mutate(payload, {
-        onSuccess: () => { toast.success("Filter rule created"); onClose(); },
-        onError: (e) => toast.error(`Failed: ${e.message}`),
+        onSuccess: () => { toast.success(t("createdToast")); onClose(); },
+        onError: (e) => toast.error(t("failed", { reason: e.message })),
       });
     } else {
       updateFilter.mutate({ id: mode.rule.id, data: payload }, {
-        onSuccess: () => { toast.success("Filter rule updated"); onClose(); },
-        onError: (e) => toast.error(`Failed: ${e.message}`),
+        onSuccess: () => { toast.success(t("updatedToast")); onClose(); },
+        onError: (e) => toast.error(t("failed", { reason: e.message })),
       });
     }
   };
@@ -400,20 +416,20 @@ function FilterRuleDialog({
       <div className="w-full max-w-lg rounded-xl border border-border bg-background shadow-xl">
         <div className="border-b border-border px-5 py-4">
           <h2 className="text-base font-semibold">
-            {mode.type === "create" ? "New filter rule" : "Edit filter rule"}
+            {mode.type === "create" ? t("newRuleTitle") : t("editRuleTitle")}
           </h2>
         </div>
 
         <div className="space-y-5 p-5 max-h-[70vh] overflow-y-auto">
           {/* Name */}
           <div>
-            <label className="block text-sm font-medium mb-1" htmlFor="rule-name">Name</label>
+            <label className="block text-sm font-medium mb-1" htmlFor="rule-name">{tc("name")}</label>
             <input
               id="rule-name"
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Rule name"
+              placeholder={t("ruleNamePlaceholder")}
               className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
             />
             {sieveMode && mode.type === "create" && (
@@ -424,7 +440,7 @@ function FilterRuleDialog({
                   onChange={(e) => setRawText(e.target.checked ? "if header :contains \"subject\" \"\" {\n    keep;\n}" : null)}
                   className="rounded border-border"
                 />
-                Write the rule as Sieve text
+                {t("writeAsSieve")}
               </label>
             )}
           </div>
@@ -441,7 +457,7 @@ function FilterRuleDialog({
                 className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-primary/50"
               />
               <p className="mt-1 text-xs text-muted-foreground">
-                This rule uses Sieve features the editor cannot show, so it is edited as text. The mail server checks it when you save.
+                {t("sieveTextHelp")}
               </p>
             </div>
           ) : (<>
@@ -449,7 +465,7 @@ function FilterRuleDialog({
           <div>
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
-                <span className="text-sm font-medium">Conditions</span>
+                <span className="text-sm font-medium">{t("conditions")}</span>
                 <div className="flex items-center rounded-md border border-border overflow-hidden text-xs">
                   <button
                     type="button"
@@ -458,7 +474,7 @@ function FilterRuleDialog({
                       "px-2 py-1 transition-colors",
                       matchMode === "all" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
                     )}
-                  >All</button>
+                  >{t("matchAll")}</button>
                   <button
                     type="button"
                     onClick={() => setMatchMode("any")}
@@ -466,12 +482,12 @@ function FilterRuleDialog({
                       "px-2 py-1 transition-colors",
                       matchMode === "any" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
                     )}
-                  >Any</button>
+                  >{t("matchAny")}</button>
                 </div>
-                <span className="text-xs text-muted-foreground">must match</span>
+                <span className="text-xs text-muted-foreground">{t("mustMatch")}</span>
               </div>
               <button type="button" onClick={addCondition} className="flex items-center gap-1 text-xs text-primary hover:underline">
-                <Plus className="size-3" /> Add
+                <Plus className="size-3" /> {tc("add")}
               </button>
             </div>
             <div className="space-y-2">
@@ -479,7 +495,7 @@ function FilterRuleDialog({
                 <ConditionRow key={i} condition={c} sieveMode={sieveMode} onChange={(u) => updateCondition(i, u)} onRemove={() => removeCondition(i)} />
               ))}
               {conditions.length === 0 && (
-                <p className="text-xs text-muted-foreground">No conditions: the rule applies to every message.</p>
+                <p className="text-xs text-muted-foreground">{t("noConditions")}</p>
               )}
             </div>
           </div>
@@ -487,9 +503,9 @@ function FilterRuleDialog({
           {/* Actions */}
           <div>
             <div className="flex items-center justify-between mb-2">
-              <span className="text-sm font-medium">Actions</span>
+              <span className="text-sm font-medium">{t("actionsTitle")}</span>
               <button type="button" onClick={addAction} className="flex items-center gap-1 text-xs text-primary hover:underline">
-                <Plus className="size-3" /> Add
+                <Plus className="size-3" /> {tc("add")}
               </button>
             </div>
             <div className="space-y-2">
@@ -505,13 +521,13 @@ function FilterRuleDialog({
           <div className="space-y-2">
             <label className="flex items-center gap-2 text-sm cursor-pointer">
               <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} className="rounded border-border" />
-              Enabled
+              {t("enabled")}
             </label>
             <label className="flex items-center gap-2 text-sm cursor-pointer">
               <input type="checkbox" checked={stopProcessing} onChange={(e) => setStopProcessing(e.target.checked)} className="rounded border-border" />
               <span>
-                Stop processing further rules
-                <span className="ml-1 text-xs text-muted-foreground">(when this rule matches)</span>
+                {t("stopProcessing")}
+                <span className="ml-1 text-xs text-muted-foreground">{t("stopProcessingHint")}</span>
               </span>
             </label>
           </div>
@@ -519,13 +535,13 @@ function FilterRuleDialog({
 
         <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-4">
           <button type="button" onClick={onClose} className="rounded-md px-4 py-2 text-sm text-muted-foreground hover:text-foreground">
-            Cancel
+            {tc("cancel")}
           </button>
           <button
             type="button" onClick={handleSave} disabled={isPending}
             className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
           >
-            {isPending ? "Saving..." : "Save rule"}
+            {isPending ? t("saving") : t("saveRule")}
           </button>
         </div>
       </div>
@@ -537,32 +553,33 @@ function FilterRuleDialog({
 // Rule description
 // ---------------------------------------------------------------------------
 
-function ruleDescription(rule: FilterRule, tagNames: Map<string, string>): string {
+function ruleDescription(rule: FilterRule, tagNames: Map<string, string>, t: FiltersT): string {
   if (rule.raw !== undefined) {
     const first = rule.raw.split("\n").find((l) => l.trim() && !l.trim().startsWith("#")) ?? "";
-    return `Sieve: ${first.trim()}`;
+    return t("describe.sieve", { text: first.trim() });
   }
+  const actions = actionsDescription(rule, tagNames, t);
   if (rule.conditions.length === 0) {
-    return `Every message -> ${actionsDescription(rule, tagNames)}`;
+    return t("describe.everyMessage", { actions });
   }
-  const sep = rule.match_mode === "any" ? " OR " : " AND ";
+  const sep = rule.match_mode === "any" ? t("describe.or") : t("describe.and");
   const conds = rule.conditions.map((c) => {
-    if (c.field === "has_attachment") return "has attachment";
-    if (c.field === "is_reply") return "is a reply";
+    if (c.field === "has_attachment") return t("describe.hasAttachment");
+    if (c.field === "is_reply") return t("describe.isReply");
     if (c.field === "size") {
       const bytes = parseInt(c.value, 10) || 0;
-      const display = bytes >= 1_000_000 ? `${bytes / 1_000_000} MB` : `${Math.round(bytes / 1024)} KB`;
-      return `size ${OP_LABELS[c.op] ?? c.op} ${display}`;
+      const size = bytes >= 1_000_000 ? `${formatNumber(bytes / 1_000_000)} MB` : `${formatNumber(Math.round(bytes / 1024))} kB`;
+      return t("describe.size", { op: opLabel(t, c.op), size });
     }
-    return `${FIELD_LABELS[c.field] ?? c.field} ${OP_LABELS[c.op] ?? c.op} "${c.value}"`;
-  }).join(sep);
+    return t("describe.condition", { field: fieldLabel(t, c.field), op: opLabel(t, c.op), value: c.value });
+  }).join(` ${sep} `);
 
-  return `${conds} -> ${actionsDescription(rule, tagNames)}`;
+  return t("describe.rule", { conditions: conds, actions });
 }
 
-function actionsDescription(rule: FilterRule, tagNames: Map<string, string>): string {
+function actionsDescription(rule: FilterRule, tagNames: Map<string, string>, t: FiltersT): string {
   return rule.actions.map((a) => {
-    const label = ACTION_LABELS[a.action_type] ?? a.action_type;
+    const label = actionLabel(t, a.action_type);
     const value =
       a.action_type === "move" && a.action_value ? decodeImapUtf7(a.action_value)
       : a.action_type === "tag" && a.action_value ? (tagNames.get(a.action_value) ?? a.action_value)
@@ -576,6 +593,7 @@ function actionsDescription(rule: FilterRule, tagNames: Map<string, string>): st
 // ---------------------------------------------------------------------------
 
 export function FiltersSettings() {
+  const t = useTranslations("settings.filters");
   const { data, isLoading } = useFilters();
   const { data: foldersData } = useFolders();
   const { data: tagsData } = useTags();
@@ -587,20 +605,20 @@ export function FiltersSettings() {
   const [dialogMode, setDialogMode] = useState<DialogMode | null>(null);
 
   const folders = (foldersData?.folders ?? []).map((f) => f.name);
-  const tags = (tagsData?.tags ?? []).map((t) => ({ id: t.id, name: t.name }));
+  const tags = (tagsData?.tags ?? []).map((tag) => ({ id: tag.id, name: tag.name }));
   const tagNames = new Map(tags.map((t) => [t.id, t.name]));
 
   const handleDelete = (rule: FilterRule) => {
     deleteFilter.mutate(rule.id, {
-      onSuccess: () => toast.success(`Deleted rule "${rule.name}"`),
-      onError: (e) => toast.error(`Failed: ${e.message}`),
+      onSuccess: () => toast.success(t("deletedToast", { name: rule.name })),
+      onError: (e) => toast.error(t("failed", { reason: e.message })),
     });
   };
 
   const handleToggleEnabled = (rule: FilterRule) => {
     updateFilter.mutate(
       { id: rule.id, data: { enabled: !rule.enabled } },
-      { onError: (e) => toast.error(`Failed: ${e.message}`) },
+      { onError: (e) => toast.error(t("failed", { reason: e.message })) },
     );
   };
 
@@ -611,7 +629,7 @@ export function FiltersSettings() {
     [reordered[index], reordered[next]] = [reordered[next], reordered[index]];
     reorderFilters.mutate(
       { ids: reordered.map((r) => r.id) },
-      { onError: (e) => toast.error(`Failed to reorder: ${e.message}`) },
+      { onError: (e) => toast.error(t("reorderFailed", { reason: e.message })) },
     );
   };
 
@@ -619,17 +637,17 @@ export function FiltersSettings() {
     applyFilters.mutate(undefined, {
       onSuccess: (data) => {
         if (data.errors.length > 0) {
-          toast.warning(`Applied to ${data.applied} message(s) with ${data.errors.length} error(s)`);
+          toast.warning(t("appliedWithErrors", { count: data.applied, errors: data.errors.length }));
         } else {
-          toast.success(`Applied rules to ${data.applied} matching message(s)`);
+          toast.success(t("applied", { count: data.applied }));
         }
       },
-      onError: (e) => toast.error(`Failed: ${e.message}`),
+      onError: (e) => toast.error(t("failed", { reason: e.message })),
     });
   };
 
   if (isLoading) {
-    return <SettingsLoading label="Loading filters..." />;
+    return <SettingsLoading label={t("loading")} />;
   }
 
   const rules = data?.rules ?? [];
@@ -637,33 +655,33 @@ export function FiltersSettings() {
 
   return (
     <SettingsPage
-      title="Filters"
+      title={t("title")}
       description={
         sieveMode
-          ? "Act on incoming messages automatically. Stored in the Sieve script on your mail server, which filters new mail; changes made there with other Sieve editors show up here."
-          : "Act on incoming messages automatically, based on conditions."
+          ? t("descriptionSieve")
+          : t("description")
       }
       actions={
         <>
           {rules.length > 0 && (
-            <Button variant="outline" size="sm" onClick={handleApply} disabled={applyFilters.isPending} title="Run all rules against existing inbox messages">
+            <Button variant="outline" size="sm" onClick={handleApply} disabled={applyFilters.isPending} title={t("applyHint")}>
               {applyFilters.isPending ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
-              Apply to inbox
+              {t("applyToInbox")}
             </Button>
           )}
           <Button size="sm" onClick={() => setDialogMode({ type: "create" })}>
             <Plus className="size-4" />
-            New rule
+            {t("newRule")}
           </Button>
         </>
       }
     >
-      <SettingsSection id="setting-filters" title="Filter rules" description="Run from top to bottom; a rule marked “stops” ends the run." card={false}>
+      <SettingsSection id="setting-filters" title={t("rulesTitle")} description={t("rulesDescription")} card={false}>
       {rules.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border p-8 text-center">
-          <p className="text-sm text-muted-foreground">No filter rules yet.</p>
+          <p className="text-sm text-muted-foreground">{t("empty")}</p>
           <button type="button" onClick={() => setDialogMode({ type: "create" })} className="mt-2 text-sm text-primary hover:underline">
-            Create your first rule
+            {t("createFirst")}
           </button>
         </div>
       ) : (
@@ -677,7 +695,7 @@ export function FiltersSettings() {
                   onClick={() => handleMove(rules, index, -1)}
                   disabled={index === 0 || reorderFilters.isPending}
                   className="text-muted-foreground hover:text-foreground disabled:opacity-25"
-                  aria-label="Move rule up"
+                  aria-label={t("moveUp")}
                 >
                   <ChevronUp className="size-3.5" />
                 </button>
@@ -686,7 +704,7 @@ export function FiltersSettings() {
                   onClick={() => handleMove(rules, index, 1)}
                   disabled={index === rules.length - 1 || reorderFilters.isPending}
                   className="text-muted-foreground hover:text-foreground disabled:opacity-25"
-                  aria-label="Move rule down"
+                  aria-label={t("moveDown")}
                 >
                   <ChevronDown className="size-3.5" />
                 </button>
@@ -697,26 +715,26 @@ export function FiltersSettings() {
                 checked={rule.enabled}
                 onChange={() => handleToggleEnabled(rule)}
                 disabled={rule.raw !== undefined}
-                title={rule.raw !== undefined ? "Edit the Sieve text to change this rule" : undefined}
+                title={rule.raw !== undefined ? t("editSieveToChange") : undefined}
                 className="rounded border-border disabled:opacity-40"
-                aria-label={`${rule.enabled ? "Disable" : "Enable"} rule ${rule.name}`}
+                aria-label={rule.enabled ? t("disableRule", { name: rule.name }) : t("enableRule", { name: rule.name })}
               />
 
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium truncate">{rule.name}</span>
                   {rule.stop_processing && (
-                    <span className="shrink-0 rounded px-1 py-0.5 text-xs bg-muted text-muted-foreground">stops</span>
+                    <span className="shrink-0 rounded px-1 py-0.5 text-xs bg-muted text-muted-foreground">{t("stops")}</span>
                   )}
                 </div>
-                <div className="text-xs text-muted-foreground truncate">{ruleDescription(rule, tagNames)}</div>
+                <div className="text-xs text-muted-foreground truncate">{ruleDescription(rule, tagNames, t)}</div>
               </div>
 
               <button
                 type="button"
                 onClick={() => setDialogMode({ type: "edit", rule })}
                 className="text-muted-foreground hover:text-foreground"
-                aria-label="Edit rule"
+                aria-label={t("editRule")}
               >
                 <Pencil className="size-4" />
               </button>
@@ -724,7 +742,7 @@ export function FiltersSettings() {
                 type="button"
                 onClick={() => handleDelete(rule)}
                 className={cn("text-muted-foreground hover:text-destructive", deleteFilter.isPending && "opacity-50 pointer-events-none")}
-                aria-label="Delete rule"
+                aria-label={t("deleteRule")}
               >
                 <Trash2 className="size-4" />
               </button>

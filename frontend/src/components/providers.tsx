@@ -4,6 +4,7 @@ import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { LazyMotion, domAnimation } from "framer-motion";
 import { useEffect, useState } from "react";
 import { Toaster } from "sonner";
+import { I18nProvider } from "@/components/I18nProvider";
 import { MotionProvider } from "@/lib/motion/MotionProvider";
 import { clearThemeTransitionArtifacts } from "@/lib/motion/theme-spread";
 import { makeQueryClient } from "@/lib/query-client";
@@ -92,20 +93,22 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(() => makeQueryClient());
   return (
     <QueryClientProvider client={queryClient}>
-      <ThemeInitializer />
-      <ServiceWorkerRegistrar />
-      <LazyMotion features={domAnimation}>
-        <MotionProvider>
-          <CachePersistence>{children}</CachePersistence>
-        </MotionProvider>
-      </LazyMotion>
-      <Toaster
-        position="bottom-center"
-        toastOptions={{
-          className:
-            "!bg-foreground !text-background !border-border !shadow-lg !rounded-lg !text-sm",
-        }}
-      />
+      <I18nProvider>
+        <ThemeInitializer />
+        <ServiceWorkerRegistrar />
+        <LazyMotion features={domAnimation}>
+          <MotionProvider>
+            <CachePersistence>{children}</CachePersistence>
+          </MotionProvider>
+        </LazyMotion>
+        <Toaster
+          position="bottom-center"
+          toastOptions={{
+            className:
+              "!bg-foreground !text-background !border-border !shadow-lg !rounded-lg !text-sm",
+          }}
+        />
+      </I18nProvider>
     </QueryClientProvider>
   );
 }
