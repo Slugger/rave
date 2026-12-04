@@ -24,6 +24,11 @@ version may change configuration or behaviour. Details of each change are in
   new keywords, tags stay in Rave and the app says so.
 - Search: `tag:name` (`tag:"to do"`) and `-tag:name`.
 
+### Changed
+- Push subscriptions and the background watch's (still encrypted) login are kept in
+  each user's database instead of `push.json`/`background.bin` files, which are moved
+  over on the first start.
+
 ### Fixed
 - Negated search operators (`-from:`, `-to:`, `-subject:`, `-in:`, `-has:attachment`,
   `-has:invite`, `-is:read`/`unread`/`starred`, `-tag:`; `-after:`/`-before:` swap)

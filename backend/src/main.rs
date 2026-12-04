@@ -123,7 +123,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Web Push: notifications while Rav is not open.
-    if let Err(e) = web_push::init(&config.data_dir, config.push_subject.clone(), Arc::clone(&db_pool_manager)) {
+    if let Err(e) = web_push::init(&config.data_dir, config.push_subject.clone(), Arc::clone(&db_pool_manager)).await {
         tracing::warn!(error = %e, "Web Push disabled");
     }
 
@@ -164,7 +164,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Arc::clone(&outbox_worker_manager),
         transport.clone(),
         Arc::clone(&db_pool_manager),
-    ) {
+    )
+    .await
+    {
         tracing::warn!(error = %e, "Background mail watch disabled");
     }
 

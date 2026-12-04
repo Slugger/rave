@@ -7,12 +7,16 @@
 //! - Message encryption (RFC 8291, `aes128gcm`): the payload is encrypted for
 //!   the subscribing browser, so the push service (Google, Mozilla, Apple)
 //!   only carries ciphertext.
-//! - Subscriptions are kept per user in `data_dir/<user_hash>/push.json`. A
+//! - Subscriptions are kept in each user's database (`push_subscriptions`);
+//!   which users have any is kept in memory, read once at startup. A
 //!   subscription the push service reports gone (404/410) is dropped.
+//!   Subscriptions from before (`data_dir/<user_hash>/push.json`) are moved
+//!   into the database at startup; the file is deleted once they are stored.
 //!
 //! Pushes are sent for new mail in INBOX (after filtering) and for new mail in
 //! the other folders picked under Notifications, when notifications are on.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -40,21 +44,20 @@ use crate::realtime::events::MailEvent;
 const MAX_PUSH_COUNT: u32 = 20;
 
 pub struct WebPush {
-    data_dir: PathBuf,
+    store: PushStore,
     vapid: SigningKey,
     /// Uncompressed public key, base64url: the browser's `applicationServerKey`.
     public_key_b64: String,
     subject: String,
     client: reqwest::Client,
     db_pool_manager: Arc<db::pool::DbPoolManager>,
-    /// Serialises reads and writes of the subscription files.
-    store_lock: Mutex<()>,
 }
 
 static GLOBAL: OnceLock<Arc<WebPush>> = OnceLock::new();
 
-/// Set up Web Push at startup.
-pub fn init(data_dir: &str, subject: String, db_pool_manager: Arc<db::pool::DbPoolManager>) -> Result<(), String> {
+/// Set up Web Push at startup (moves subscriptions from old `push.json`
+/// files into the users' databases first).
+pub async fn init(data_dir: &str, subject: String, db_pool_manager: Arc<db::pool::DbPoolManager>) -> Result<(), String> {
     let secret = crate::link_proxy::load_or_create_key_file(data_dir, "vapid.key")?;
     let secret = SecretKey::from_slice(&secret).map_err(|_| "vapid.key is not a valid P-256 key".to_string())?;
     let public = secret.public_key().to_encoded_point(false);
@@ -64,14 +67,15 @@ pub fn init(data_dir: &str, subject: String, db_pool_manager: Arc<db::pool::DbPo
         .https_only(true)
         .build()
         .map_err(|e| format!("Web Push HTTP client: {e}"))?;
+    let store = PushStore::new(data_dir, Arc::clone(&db_pool_manager));
+    store.load_all().await;
     let _ = GLOBAL.set(Arc::new(WebPush {
-        data_dir: PathBuf::from(data_dir),
+        store,
         vapid: SigningKey::from(secret),
         public_key_b64: B64.encode(public.as_bytes()),
         subject,
         client,
         db_pool_manager,
-        store_lock: Mutex::new(()),
     }));
     Ok(())
 }
@@ -117,50 +121,159 @@ struct Payload {
     location: Option<String>,
 }
 
+/// Where subscriptions are kept: each user's database, plus the set of users
+/// with at least one (read once at startup, kept up to date on every change),
+/// so finding who to push to does not open every database.
+struct PushStore {
+    data_dir: PathBuf,
+    db: Arc<db::pool::DbPoolManager>,
+    subscribed: std::sync::Mutex<HashSet<String>>,
+    /// Serialises changes, so the set follows the databases.
+    write_lock: Mutex<()>,
+}
+
+const LEGACY_FILE: &str = "push.json";
+
+impl PushStore {
+    fn new(data_dir: &str, db: Arc<db::pool::DbPoolManager>) -> Self {
+        Self {
+            data_dir: PathBuf::from(data_dir),
+            db,
+            subscribed: std::sync::Mutex::new(HashSet::new()),
+            write_lock: Mutex::new(()),
+        }
+    }
+
+    /// Move old subscription files into the databases and note which users
+    /// have subscriptions.
+    async fn load_all(&self) {
+        let data_dir = self.data_dir.to_string_lossy().into_owned();
+        for user in db::pool::users_with_db(&data_dir) {
+            if let Err(e) = self.migrate_file(&user).await {
+                tracing::warn!(error = %e, "Web Push: could not move push.json into the database, kept");
+            }
+            match db::pool::with_user_db(&self.db, &user, db::push::count_subscriptions).await {
+                Ok(0) => {}
+                Ok(_) => {
+                    self.subscribed.lock().unwrap().insert(user);
+                }
+                Err(e) => tracing::warn!(error = %e, "Web Push: could not read subscriptions"),
+            }
+        }
+        tracing::info!(users = self.subscribed.lock().unwrap().len(), "Web Push: subscriptions loaded");
+    }
+
+    /// Store the subscriptions of `data_dir/<user>/push.json` and delete the
+    /// file once they are committed. A crash before the commit leaves the
+    /// file for the next start; one after it stores the same rows again.
+    async fn migrate_file(&self, user_hash: &str) -> Result<(), String> {
+        let path = self.data_dir.join(user_hash).join(LEGACY_FILE);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("read {LEGACY_FILE}: {e}")),
+        };
+        let subs: Vec<Subscription> = serde_json::from_str(&text).map_err(|e| format!("parse {LEGACY_FILE}: {e}"))?;
+        let count = subs.len();
+        db::pool::with_user_db(&self.db, user_hash, move |conn| {
+            db::push::durable_transaction(conn, |c| subs.iter().try_for_each(|s| db::push::upsert_subscription(c, &s.to_row())))
+        })
+        .await?;
+        std::fs::remove_file(&path).map_err(|e| format!("delete {LEGACY_FILE}: {e}"))?;
+        tracing::info!(subscriptions = count, "Web Push: push.json moved into the database");
+        Ok(())
+    }
+
+    fn users(&self) -> Vec<String> {
+        let mut users: Vec<String> = self.subscribed.lock().unwrap().iter().cloned().collect();
+        users.sort();
+        users
+    }
+
+    fn has(&self, user_hash: &str) -> bool {
+        self.subscribed.lock().unwrap().contains(user_hash)
+    }
+
+    /// The user's subscriptions (none when the database cannot be read).
+    async fn list(&self, user_hash: &str) -> Vec<Subscription> {
+        if !self.has(user_hash) {
+            return Vec::new();
+        }
+        match db::pool::with_user_db(&self.db, user_hash, db::push::list_subscriptions).await {
+            Ok(rows) => rows.into_iter().map(Subscription::from_row).collect(),
+            Err(e) => {
+                tracing::warn!(error = %e, "Web Push: could not read subscriptions");
+                Vec::new()
+            }
+        }
+    }
+
+    async fn add(&self, user_hash: &str, sub: Subscription) -> Result<(), String> {
+        let _guard = self.write_lock.lock().await;
+        let row = sub.to_row();
+        db::pool::with_user_db(&self.db, user_hash, move |c| db::push::upsert_subscription(c, &row))
+            .await
+            .map_err(|e| format!("push store: {e}"))?;
+        self.subscribed.lock().unwrap().insert(user_hash.to_string());
+        Ok(())
+    }
+
+    async fn remove(&self, user_hash: &str, endpoint: &str) -> Result<(), String> {
+        let _guard = self.write_lock.lock().await;
+        if !self.has(user_hash) {
+            return Ok(());
+        }
+        let endpoint = endpoint.to_string();
+        let left = db::pool::with_user_db(&self.db, user_hash, move |c| db::push::delete_subscription(c, &endpoint))
+            .await
+            .map_err(|e| format!("push store: {e}"))?;
+        if left == 0 {
+            self.subscribed.lock().unwrap().remove(user_hash);
+        }
+        Ok(())
+    }
+
+    async fn remove_all(&self, user_hash: &str) {
+        let _guard = self.write_lock.lock().await;
+        if !self.has(user_hash) {
+            return;
+        }
+        match db::pool::with_user_db(&self.db, user_hash, db::push::delete_all_subscriptions).await {
+            Ok(()) => {
+                self.subscribed.lock().unwrap().remove(user_hash);
+            }
+            Err(e) => tracing::warn!(error = %e, "Web Push: could not remove subscriptions"),
+        }
+    }
+}
+
+impl Subscription {
+    fn to_row(&self) -> db::push::PushSubscriptionRow {
+        db::push::PushSubscriptionRow {
+            endpoint: self.endpoint.clone(),
+            p256dh: self.keys.p256dh.clone(),
+            auth: self.keys.auth.clone(),
+        }
+    }
+
+    fn from_row(row: db::push::PushSubscriptionRow) -> Self {
+        Subscription { endpoint: row.endpoint, keys: SubscriptionKeys { p256dh: row.p256dh, auth: row.auth } }
+    }
+}
+
 impl WebPush {
-    /// Users with at least one push subscription (their data directories).
+    /// Users with at least one push subscription.
     pub fn subscribed_users(&self) -> Vec<String> {
-        std::fs::read_dir(&self.data_dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.path().join("push.json").exists())
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect()
+        self.store.users()
     }
 
     /// Whether the user has at least one push subscription.
     pub fn has_subscriptions(&self, user_hash: &str) -> bool {
-        !self.load(user_hash).is_empty()
+        self.store.has(user_hash)
     }
 
     pub fn public_key(&self) -> &str {
         &self.public_key_b64
-    }
-
-    fn store_path(&self, user_hash: &str) -> PathBuf {
-        self.data_dir.join(user_hash).join("push.json")
-    }
-
-    fn load(&self, user_hash: &str) -> Vec<Subscription> {
-        std::fs::read_to_string(self.store_path(user_hash))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    }
-
-    fn save(&self, user_hash: &str, subs: &[Subscription]) -> Result<(), String> {
-        let path = self.store_path(user_hash);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("push store: {e}"))?;
-        }
-        let json = serde_json::to_string_pretty(subs).map_err(|e| format!("push store: {e}"))?;
-        // Write a temporary file and rename it, so a crash mid-write cannot
-        // leave a truncated store (read as "no subscriptions").
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, json)
-            .and_then(|_| std::fs::rename(&tmp, &path))
-            .map_err(|e| format!("push store: {e}"))
     }
 
     /// Add or refresh a subscription (the same endpoint replaces the old keys).
@@ -170,28 +283,16 @@ impl WebPush {
         }
         decode_key(&sub.keys.p256dh, 65)?;
         decode_key(&sub.keys.auth, 16)?;
-        let _guard = self.store_lock.lock().await;
-        let mut subs = self.load(user_hash);
-        subs.retain(|s| s.endpoint != sub.endpoint);
-        subs.push(sub);
-        self.save(user_hash, &subs)
+        self.store.add(user_hash, sub).await
     }
 
     pub async fn unsubscribe(&self, user_hash: &str, endpoint: &str) -> Result<(), String> {
-        let _guard = self.store_lock.lock().await;
-        let mut subs = self.load(user_hash);
-        let before = subs.len();
-        subs.retain(|s| s.endpoint != endpoint);
-        if subs.len() != before {
-            self.save(user_hash, &subs)?;
-        }
-        Ok(())
+        self.store.remove(user_hash, endpoint).await
     }
 
     /// Remove every subscription of the user (the last session signed out).
     pub async fn unsubscribe_all(&self, user_hash: &str) {
-        let _guard = self.store_lock.lock().await;
-        let _ = std::fs::remove_file(self.store_path(user_hash));
+        self.store.remove_all(user_hash).await
     }
 
     /// Decide whether an event is mail to tell the user about, and if so push
@@ -228,10 +329,7 @@ impl WebPush {
         subject: Option<String>,
         uid: Option<u32>,
     ) -> Result<(), String> {
-        let subs = {
-            let _guard = self.store_lock.lock().await;
-            self.load(user_hash)
-        };
+        let subs = self.store.list(user_hash).await;
         if subs.is_empty() {
             return Ok(());
         }
@@ -251,10 +349,7 @@ impl WebPush {
     /// Push a calendar reminder to all of a user's subscriptions (when
     /// notifications are on).
     pub async fn push_reminder(&self, user_hash: &str, r: &crate::calendar::google::DueReminder) -> Result<(), String> {
-        let subs = {
-            let _guard = self.store_lock.lock().await;
-            self.load(user_hash)
-        };
+        let subs = self.store.list(user_hash).await;
         if subs.is_empty() {
             return Ok(());
         }
@@ -283,10 +378,7 @@ impl WebPush {
     /// A snoozed conversation is back (when notifications are on): "Snoozed:
     /// <subject>", opening the message where it now is.
     pub async fn push_snoozed(&self, user_hash: &str, group_id: &str, folder: &str, uid: Option<u32>, subject: &str) -> Result<(), String> {
-        let subs = {
-            let _guard = self.store_lock.lock().await;
-            self.load(user_hash)
-        };
+        let subs = self.store.list(user_hash).await;
         if subs.is_empty() {
             return Ok(());
         }
@@ -304,10 +396,7 @@ impl WebPush {
     /// A test notification to all of the user's devices (Settings → Notifications),
     /// stamped with the send time so delivery delay can be measured.
     pub async fn push_test(&self, user_hash: &str) -> Result<usize, String> {
-        let subs = {
-            let _guard = self.store_lock.lock().await;
-            self.load(user_hash)
-        };
+        let subs = self.store.list(user_hash).await;
         let sent = chrono::Utc::now();
         let payload = Payload {
             title: "Rave test notification".to_string(),
@@ -576,5 +665,97 @@ mod tests {
         assert_eq!(p.title, "3 new emails in Köp");
         assert_eq!(p.body, "A – S");
         assert_eq!(p.hash, "#/mail/K%26APY-p");
+    }
+
+    const USER: &str = "ab12";
+
+    fn sub(endpoint: &str, p256dh: &str) -> Subscription {
+        Subscription { endpoint: endpoint.into(), keys: SubscriptionKeys { p256dh: p256dh.into(), auth: "auth".into() } }
+    }
+
+    /// A data directory with a provisioned user and a pool over it.
+    fn setup() -> (tempfile::TempDir, String, Arc<db::pool::DbPoolManager>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_str().unwrap().to_string();
+        crate::auth::user_data::provision_user_data(&dir, USER).unwrap();
+        let pool = Arc::new(db::pool::DbPoolManager::new(dir.clone(), 2, Duration::from_secs(600), 50));
+        (tmp, dir, pool)
+    }
+
+    fn write_legacy(dir: &str, user: &str, subs: &[Subscription]) -> PathBuf {
+        let path = PathBuf::from(dir).join(user).join(LEGACY_FILE);
+        std::fs::write(&path, serde_json::to_string(subs).unwrap()).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn push_json_moves_into_the_database() {
+        let (_tmp, dir, pool) = setup();
+        let file = write_legacy(&dir, USER, &[sub("https://a", "k1"), sub("https://b", "k2")]);
+        let store = PushStore::new(&dir, pool);
+        store.load_all().await;
+        assert!(!file.exists());
+        assert_eq!(store.users(), vec![USER.to_string()]);
+        assert_eq!(store.list(USER).await, vec![sub("https://a", "k1"), sub("https://b", "k2")]);
+        // A second start finds nothing to move and the same subscriptions.
+        let again = PushStore::new(&dir, Arc::clone(&store.db));
+        again.load_all().await;
+        assert_eq!(again.list(USER).await.len(), 2);
+    }
+
+    /// The rows were committed but the process died before deleting the file:
+    /// the next start stores them again (no duplicates) and deletes it.
+    #[tokio::test]
+    async fn half_done_migration_is_finished_without_duplicates() {
+        let (_tmp, dir, pool) = setup();
+        let store = PushStore::new(&dir, Arc::clone(&pool));
+        store.add(USER, sub("https://a", "k1")).await.unwrap();
+        let file = write_legacy(&dir, USER, &[sub("https://a", "k1"), sub("https://b", "k2")]);
+        let store = PushStore::new(&dir, pool);
+        store.load_all().await;
+        assert!(!file.exists());
+        assert_eq!(store.list(USER).await, vec![sub("https://a", "k1"), sub("https://b", "k2")]);
+    }
+
+    #[tokio::test]
+    async fn unreadable_push_json_is_kept() {
+        let (_tmp, dir, pool) = setup();
+        let file = PathBuf::from(&dir).join(USER).join(LEGACY_FILE);
+        std::fs::write(&file, "{ not json").unwrap();
+        // A user directory without a database is left alone.
+        std::fs::create_dir_all(PathBuf::from(&dir).join("cd34")).unwrap();
+        let orphan = write_legacy(&dir, "cd34", &[sub("https://c", "k")]);
+        let store = PushStore::new(&dir, pool);
+        store.load_all().await;
+        assert!(file.exists());
+        assert!(orphan.exists());
+        assert!(store.users().is_empty());
+    }
+
+    #[tokio::test]
+    async fn subscribed_users_follow_subscribe_and_unsubscribe() {
+        let (_tmp, dir, pool) = setup();
+        crate::auth::user_data::provision_user_data(&dir, "cd34").unwrap();
+        let store = PushStore::new(&dir, pool);
+        store.load_all().await;
+        assert!(!store.has(USER));
+        store.add(USER, sub("https://a", "k1")).await.unwrap();
+        store.add(USER, sub("https://a", "k2")).await.unwrap();
+        store.add(USER, sub("https://b", "k3")).await.unwrap();
+        store.add("cd34", sub("https://c", "k4")).await.unwrap();
+        assert_eq!(store.users(), vec![USER.to_string(), "cd34".to_string()]);
+        assert_eq!(store.list(USER).await, vec![sub("https://a", "k2"), sub("https://b", "k3")]);
+        store.remove(USER, "https://a").await.unwrap();
+        assert!(store.has(USER));
+        store.remove(USER, "https://b").await.unwrap();
+        assert!(!store.has(USER));
+        assert!(store.list(USER).await.is_empty());
+        store.remove_all("cd34").await;
+        assert!(store.users().is_empty());
+        // The index read at startup matches the databases.
+        store.add(USER, sub("https://a", "k1")).await.unwrap();
+        let fresh = PushStore::new(&dir, Arc::clone(&store.db));
+        fresh.load_all().await;
+        assert_eq!(fresh.users(), vec![USER.to_string()]);
     }
 }

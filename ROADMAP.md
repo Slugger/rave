@@ -35,8 +35,6 @@ votes are welcome in the issues.
 
 ## Under the hood
 
-- Push subscriptions and the background login in the per-user database instead of loose files;
-  fewer process-wide globals.
 - Inline images stored apart from the cached HTML (smaller payloads, no regex passes over
   megabytes).
 - Use the server's `COPYUID` after a move instead of searching for the new UID.
