@@ -47,7 +47,11 @@ import {
   parseSwipeAction,
   SWIPE_ACTION_LABELS,
   SWIPE_ACTIONS,
-  type SwipeAction,
+  DEFAULT_READER_SWIPE_LEFT,
+  DEFAULT_READER_SWIPE_RIGHT,
+  parseReaderSwipeAction,
+  READER_SWIPE_ACTION_LABELS,
+  READER_SWIPE_ACTIONS,
 } from "@/lib/swipe";
 
 function SegmentedControl<T extends string>({
@@ -170,6 +174,8 @@ export function DisplaySettings() {
         mobile_compose: null,
         swipe_right: DEFAULT_SWIPE_RIGHT,
         swipe_left: DEFAULT_SWIPE_LEFT,
+        reader_swipe_right: DEFAULT_READER_SWIPE_RIGHT,
+        reader_swipe_left: DEFAULT_READER_SWIPE_LEFT,
         palette: "rave",
         reading_pane: "right",
         conversation_view: true,
@@ -400,16 +406,24 @@ function SwipeSection({
   prefs: NonNullable<ReturnType<typeof useDisplayPreferences>["data"]>;
   updatePrefs: ReturnType<typeof useUpdateDisplayPreferences>;
 }) {
+  const options = (actions: readonly string[], labels: Record<string, string>) =>
+    actions.map((a) => ({ value: a, label: labels[a] }));
+  const listOptions = options(SWIPE_ACTIONS, SWIPE_ACTION_LABELS);
+  const readerOptions = options(READER_SWIPE_ACTIONS, READER_SWIPE_ACTION_LABELS);
   const sides = [
+    { key: "swipe_right", label: "Swipe right", value: parseSwipeAction(prefs.swipe_right, DEFAULT_SWIPE_RIGHT), options: listOptions },
+    { key: "swipe_left", label: "Swipe left", value: parseSwipeAction(prefs.swipe_left, DEFAULT_SWIPE_LEFT), options: listOptions },
     {
-      key: "swipe_right",
-      label: "Swipe right",
-      value: parseSwipeAction(prefs.swipe_right, DEFAULT_SWIPE_RIGHT),
+      key: "reader_swipe_right",
+      label: "Swipe right (open message)",
+      value: parseReaderSwipeAction(prefs.reader_swipe_right, DEFAULT_READER_SWIPE_RIGHT),
+      options: readerOptions,
     },
     {
-      key: "swipe_left",
-      label: "Swipe left",
-      value: parseSwipeAction(prefs.swipe_left, DEFAULT_SWIPE_LEFT),
+      key: "reader_swipe_left",
+      label: "Swipe left (open message)",
+      value: parseReaderSwipeAction(prefs.reader_swipe_left, DEFAULT_READER_SWIPE_LEFT),
+      options: readerOptions,
     },
   ] as const;
 
@@ -418,8 +432,9 @@ function SwipeSection({
       <div>
         <h3 className="text-sm font-semibold">Swipe actions</h3>
         <p className="mt-0.5 text-xs text-muted-foreground">
-          What swiping a message in the list does on a phone or other small touch screen.
-          Archive deletes instead when the account has no archive folder.
+          What swiping a message in the list, or an open message, does on a phone or other small
+          touch screen. Archive deletes instead when the account has no archive folder; previous
+          and next follow the order of the list.
         </p>
       </div>
       <div className="divide-y divide-border rounded-lg border border-border">
@@ -430,15 +445,15 @@ function SwipeSection({
               value={side.value}
               onChange={(e) =>
                 updatePrefs.mutate(
-                  { [side.key]: e.target.value as SwipeAction },
+                  { [side.key]: e.target.value },
                   { onError: (err) => toast.error(`Failed to update: ${err.message}`) },
                 )
               }
               className="rounded-md border border-border bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
             >
-              {SWIPE_ACTIONS.map((a) => (
-                <option key={a} value={a}>
-                  {SWIPE_ACTION_LABELS[a]}
+              {side.options.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
                 </option>
               ))}
             </select>

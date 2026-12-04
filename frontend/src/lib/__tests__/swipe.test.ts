@@ -5,6 +5,9 @@ import {
   EDGE_GUARD_PX,
   effectiveSwipeAction,
   findSpecialFolder,
+  listNeighbour,
+  parseReaderSwipeAction,
+  swipeSidesFreeOfScrolling,
   parseSwipeAction,
   removesRow,
   swipeEnd,
@@ -151,5 +154,42 @@ describe("findSpecialFolder", () => {
   it("finds common names, and null when there is none", () => {
     expect(findSpecialFolder([{ name: "Junk" }], "spam")).toBe("Junk");
     expect(findSpecialFolder([{ name: "INBOX" }, { name: "Sent" }], "archive")).toBeNull();
+  });
+});
+
+describe("reader swipes", () => {
+  it("parses settings with a fallback", () => {
+    expect(parseReaderSwipeAction("previous", "next")).toBe("previous");
+    expect(parseReaderSwipeAction("archive", "back")).toBe("back");
+  });
+
+  it("finds the neighbours in list order, null at the ends", () => {
+    const list = [1, 2, 3];
+    expect(listNeighbour(list, (n) => n === 2, "next")).toBe(3);
+    expect(listNeighbour(list, (n) => n === 2, "previous")).toBe(1);
+    expect(listNeighbour(list, (n) => n === 3, "next")).toBeNull();
+    expect(listNeighbour(list, (n) => n === 1, "previous")).toBeNull();
+    expect(listNeighbour(list, (n) => n === 9, "next")).toBeNull();
+  });
+
+  it("a side that cannot commit moves but never arms (end of the list)", () => {
+    const sides = { ...BOTH, canCommitRight: false };
+    const s = drag([[215, 300], [390, 300]], sides);
+    expect(s.phase).toBe("swiping");
+    expect(s.dx).toBeGreaterThan(150);
+    expect(s.armed).toBe(false);
+    expect(swipeEnd(s)).toBeNull();
+    expect(swipeEnd(drag([[185, 300], [20, 300]], sides))).toBe("left");
+  });
+
+  it("leaves sideways scrolling content alone until it is at its edge", () => {
+    const narrow = { scrollLeft: 0, scrollWidth: 300, clientWidth: 300 };
+    expect(swipeSidesFreeOfScrolling([narrow])).toEqual({ right: true, left: true });
+    // A wide mail at its left edge: the finger moving right may swipe, moving left scrolls.
+    expect(swipeSidesFreeOfScrolling([{ scrollLeft: 0, scrollWidth: 900, clientWidth: 300 }])).toEqual({ right: true, left: false });
+    expect(swipeSidesFreeOfScrolling([{ scrollLeft: 250, scrollWidth: 900, clientWidth: 300 }])).toEqual({ right: false, left: false });
+    expect(swipeSidesFreeOfScrolling([{ scrollLeft: 600, scrollWidth: 900, clientWidth: 300 }])).toEqual({ right: false, left: true });
+    // Every box under the finger counts.
+    expect(swipeSidesFreeOfScrolling([narrow, { scrollLeft: 600, scrollWidth: 900, clientWidth: 300 }])).toEqual({ right: false, left: true });
   });
 });

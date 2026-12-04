@@ -12,6 +12,7 @@ import { MessageActionBar } from "@/components/mail/MessageActionBar";
 import { isValidCommittedSearch } from "@/lib/search-parser";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { MobileHeader } from "@/components/shared/MobileHeader";
+import { PhoneReaderSwipe } from "@/components/mail/ReaderSwipe";
 import { ArrowLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -273,7 +274,7 @@ export function ThreePanelLayout({
           className="flex flex-col"
         >
           <MobileHeader panel="reading" />
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{readingPane}</div>
+          <PhoneReaderSwipe active={view === "reading"}>{readingPane}</PhoneReaderSwipe>
         </div>
 
         {/* Tap outside the drawer to close it */}

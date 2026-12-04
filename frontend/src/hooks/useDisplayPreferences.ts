@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiPut } from "@/lib/api";
 import type { AnimationMode } from "@/lib/motion/config";
 import type { ReadingPanePosition } from "@/stores/useUiStore";
-import type { SwipeAction } from "@/lib/swipe";
+import type { ReaderSwipeAction, SwipeAction } from "@/lib/swipe";
 
 export interface DisplayPreferences {
   density: "compact" | "comfortable";
@@ -20,6 +20,9 @@ export interface DisplayPreferences {
   /** What swiping a message row right / left does on a phone (lib/swipe.ts). */
   swipe_right?: SwipeAction;
   swipe_left?: SwipeAction;
+  /** The same for an opened message: back to the list, previous or next message. */
+  reader_swipe_right?: ReaderSwipeAction;
+  reader_swipe_left?: ReaderSwipeAction;
   /** Seconds to wait before actually sending (0 = send immediately). */
   undo_send_delay: number;
   /** How dates are written: the browser's way or ISO (2026-12-03 14:00). */
@@ -47,6 +50,8 @@ interface UpdateDisplayPreferences {
   mobile_compose?: string | null;
   swipe_right?: SwipeAction;
   swipe_left?: SwipeAction;
+  reader_swipe_right?: ReaderSwipeAction;
+  reader_swipe_left?: ReaderSwipeAction;
   undo_send_delay?: number;
   date_format?: "browser" | "iso";
   palette?: string;
