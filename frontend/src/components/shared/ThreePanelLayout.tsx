@@ -12,6 +12,8 @@ import { MessageActionBar } from "@/components/mail/MessageActionBar";
 import { isValidCommittedSearch } from "@/lib/search-parser";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { MobileHeader } from "@/components/shared/MobileHeader";
+import { ArrowLeft } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 interface ThreePanelLayoutProps {
   sidebar: React.ReactNode;
@@ -25,22 +27,27 @@ const MAX_SIDEBAR_WIDTH = 400;
 const MIN_MESSAGE_LIST_WIDTH = 280;
 const MAX_MESSAGE_LIST_WIDTH = 700;
 const MIN_READING_PANE_WIDTH = 420;
+const MIN_MESSAGE_LIST_HEIGHT = 120;
+const MIN_READING_PANE_HEIGHT = 200;
 const RESIZE_HANDLE_BUDGET = 8;
 
 /**
  * A draggable divider between two panels. Like the floating windows
  * (useFloatingWindow): the pointer is captured, so the drag follows the mouse
  * over the message's frame and outside the window and always ends on release;
- * the width is the start width plus the distance moved (so hitting a limit and
+ * the size is the start size plus the distance moved (so hitting a limit and
  * coming back does not drift); and the panel is resized at most once a frame.
- * Arrow keys move it too.
+ * Arrow keys move it too. `axis` "x" sizes the panel to its left (a width),
+ * "y" the panel above it (a height).
  */
 function ResizeHandle({
-  getWidth,
-  setWidth,
+  getSize,
+  setSize,
+  axis = "x",
 }: {
-  getWidth: () => number;
-  setWidth: (width: number) => void;
+  getSize: () => number;
+  setSize: (size: number) => void;
+  axis?: "x" | "y";
 }) {
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -48,16 +55,17 @@ function ResizeHandle({
       e.preventDefault();
       const handle = e.currentTarget;
       handle.setPointerCapture(e.pointerId);
-      const startX = e.clientX;
-      const startWidth = getWidth();
-      let pending = startWidth;
+      const coord = (ev: { clientX: number; clientY: number }) => (axis === "x" ? ev.clientX : ev.clientY);
+      const start = coord(e);
+      const startSize = getSize();
+      let pending = startSize;
       let frame = 0;
       const paint = () => {
         frame = 0;
-        setWidth(pending);
+        setSize(pending);
       };
       const move = (ev: PointerEvent) => {
-        pending = startWidth + (ev.clientX - startX);
+        pending = startSize + (coord(ev) - start);
         if (!frame) frame = requestAnimationFrame(paint);
       };
       const end = () => {
@@ -66,30 +74,31 @@ function ResizeHandle({
         handle.removeEventListener("pointercancel", end);
         handle.removeEventListener("lostpointercapture", end);
         if (frame) cancelAnimationFrame(frame);
-        setWidth(pending);
+        setSize(pending);
         document.documentElement.classList.remove("rav-window-dragging");
         document.body.style.cursor = "";
       };
       // Same class as window drags: no text selection, frames ignore the pointer.
       document.documentElement.classList.add("rav-window-dragging");
-      document.body.style.cursor = "col-resize";
+      document.body.style.cursor = axis === "x" ? "col-resize" : "row-resize";
       handle.addEventListener("pointermove", move);
       handle.addEventListener("pointerup", end);
       handle.addEventListener("pointercancel", end);
       handle.addEventListener("lostpointercapture", end);
     },
-    [getWidth, setWidth],
+    [axis, getSize, setSize],
   );
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       const step = e.shiftKey ? 64 : 16;
-      if (e.key === "ArrowLeft") setWidth(getWidth() - step);
-      else if (e.key === "ArrowRight") setWidth(getWidth() + step);
+      const [less, more] = axis === "x" ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
+      if (e.key === less) setSize(getSize() - step);
+      else if (e.key === more) setSize(getSize() + step);
       else return;
       e.preventDefault();
     },
-    [getWidth, setWidth],
+    [axis, getSize, setSize],
   );
 
   return (
@@ -98,10 +107,18 @@ function ResizeHandle({
       aria-label="Resize panel (arrow keys)"
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
-      className="group relative z-10 w-0 cursor-col-resize touch-none outline-none"
+      className={cn(
+        "group relative z-10 touch-none outline-none",
+        axis === "x" ? "w-0 cursor-col-resize" : "h-0 w-full shrink-0 cursor-row-resize",
+      )}
     >
       {/* Invisible wider hit area */}
-      <div className="absolute inset-y-0 -left-1 w-2 group-hover:bg-primary/20 group-focus-visible:bg-primary/30 group-active:bg-primary/30" />
+      <div
+        className={cn(
+          "absolute group-hover:bg-primary/20 group-focus-visible:bg-primary/30 group-active:bg-primary/30",
+          axis === "x" ? "inset-y-0 -left-1 w-2" : "inset-x-0 -top-1 h-2",
+        )}
+      />
     </button>
   );
 }
@@ -117,6 +134,8 @@ export function ThreePanelLayout({
   const isAnimating = useRef(false);
   const sidebarWidth = useUiStore((s) => s.sidebarWidth);
   const messageListWidth = useUiStore((s) => s.messageListWidth);
+  const messageListHeight = useUiStore((s) => s.messageListHeight);
+  const setMessageListHeight = useUiStore((s) => s.setMessageListHeight);
   const setSidebarWidth = useUiStore((s) => s.setSidebarWidth);
   const setMessageListWidth = useUiStore((s) => s.setMessageListWidth);
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
@@ -126,22 +145,27 @@ export function ThreePanelLayout({
   const motionTokens = useMemo(() => getMotionTokens(effectiveAnimationMode), [effectiveAnimationMode]);
   const centerTransition = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "x"), [effectiveAnimationMode]);
   const readingPaneTransition = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "x"), [effectiveAnimationMode]);
-  const readingPaneVisible = useUiStore((s) => s.readingPaneVisible);
+  const readingPanePosition = useUiStore((s) => s.readingPane);
+  const readingPaneVisible = readingPanePosition === "right";
   const hasValidCommittedSearch = isValidCommittedSearch(searchQuery);
   const showSearchResults = searchActive && hasValidCommittedSearch;
   const [containerWidth, setContainerWidth] = useState<number | null>(null);
+  const [containerHeight, setContainerHeight] = useState<number | null>(null);
 
   useEffect(() => {
     const node = containerRef.current;
     if (!node) return;
 
-    setContainerWidth(node.getBoundingClientRect().width);
+    const rect = node.getBoundingClientRect();
+    setContainerWidth(rect.width);
+    setContainerHeight(rect.height);
     if (typeof ResizeObserver === "undefined") return;
 
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry) return;
       setContainerWidth(entry.contentRect.width);
+      setContainerHeight(entry.contentRect.height);
     });
 
     observer.observe(node);
@@ -189,6 +213,25 @@ export function ThreePanelLayout({
     (width: number) =>
       setMessageListWidth(Math.max(MIN_MESSAGE_LIST_WIDTH, Math.min(maxMessageListWidth, Math.round(width)))),
     [maxMessageListWidth, setMessageListWidth],
+  );
+
+  // Reading pane below the list: the list's height, leaving the pane room.
+  const maxMessageListHeight = useMemo(() => {
+    if (!containerHeight) return Number.POSITIVE_INFINITY;
+    return Math.max(MIN_MESSAGE_LIST_HEIGHT, Math.floor(containerHeight - MIN_READING_PANE_HEIGHT));
+  }, [containerHeight]);
+  const resolvedMessageListHeight = Math.max(
+    MIN_MESSAGE_LIST_HEIGHT,
+    Math.min(messageListHeight, maxMessageListHeight),
+  );
+  const getMessageListHeight = useCallback(
+    () => Math.min(useUiStore.getState().messageListHeight, maxMessageListHeight),
+    [maxMessageListHeight],
+  );
+  const resizeMessageListHeight = useCallback(
+    (height: number) =>
+      setMessageListHeight(Math.max(MIN_MESSAGE_LIST_HEIGHT, Math.min(maxMessageListHeight, Math.round(height)))),
+    [maxMessageListHeight, setMessageListHeight],
   );
 
   // Track animation state to let consumers avoid expensive work during transitions
@@ -266,8 +309,58 @@ export function ThreePanelLayout({
     );
   }
 
-  return (
-    <div ref={containerRef} className="flex h-full min-h-0 w-full overflow-hidden">
+  // Search bar + message list or search results.
+  const center = (
+    <>
+      <SearchBar />
+      <AnimatePresence mode="wait" initial={false}>
+        {showSearchResults ? (
+          <AnimatedDiv
+            key="search"
+            data-testid="three-panel-search-transition"
+            variants={centerTransition}
+            initial={centerTransition.initial}
+            animate={centerTransition.animate}
+            exit={centerTransition.exit}
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <SearchResults />
+          </AnimatedDiv>
+        ) : (
+          <AnimatedDiv
+            key="list"
+            data-testid="three-panel-list-transition"
+            variants={centerTransition}
+            initial={centerTransition.initial}
+            animate={centerTransition.animate}
+            exit={centerTransition.exit}
+            className="flex-1 overflow-y-auto"
+          >
+            {messageList}
+          </AnimatedDiv>
+        )}
+      </AnimatePresence>
+    </>
+  );
+
+  // Action bar + the open message, or the empty pane.
+  const reading = (
+    <>
+      <MessageActionBar />
+      {selectedMessageUid !== null ? (
+        <div className="flex min-h-0 flex-1">{readingPane}</div>
+      ) : (
+        <div className="flex h-full w-full items-center justify-center">
+          <span className="text-2xl font-bold tracking-tight text-muted-foreground/40 select-none">
+            Rave
+          </span>
+        </div>
+      )}
+    </>
+  );
+
+  const sidebarPanel = (
+    <>
       {/* Folder sidebar */}
       <aside
         className="shrink-0 overflow-x-hidden overflow-y-auto bg-sidebar"
@@ -277,74 +370,102 @@ export function ThreePanelLayout({
       </aside>
 
       {/* Resize handle: sidebar | message list */}
-      <ResizeHandle getWidth={getSidebarWidth} setWidth={resizeSidebar} />
+      <ResizeHandle getSize={getSidebarWidth} setSize={resizeSidebar} />
+    </>
+  );
+
+  // Reading pane below the list, with a divider to drag between them.
+  if (readingPanePosition === "bottom") {
+    return (
+      <div ref={containerRef} className="flex h-full min-h-0 w-full overflow-hidden">
+        {sidebarPanel}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
+          <main
+            data-testid="three-panel-list-top"
+            className="flex shrink-0 flex-col overflow-hidden"
+            style={{ height: resolvedMessageListHeight }}
+          >
+            {center}
+          </main>
+          <ResizeHandle axis="y" getSize={getMessageListHeight} setSize={resizeMessageListHeight} />
+          <section
+            data-testid="three-panel-reading-bottom"
+            className="flex min-h-0 min-w-0 flex-1 flex-col border-t border-border"
+          >
+            {reading}
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  // No reading pane: the list fills the space and an opened message is shown
+  // in its place (over it, so the list keeps its scroll position), with a way
+  // back (the button, or Escape).
+  if (readingPanePosition === "off") {
+    const open = selectedMessageUid !== null;
+    return (
+      <div ref={containerRef} className="flex h-full min-h-0 w-full overflow-hidden">
+        {sidebarPanel}
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
+          <main className="flex min-h-0 flex-1 flex-col overflow-hidden" {...(open ? { inert: true } : {})}>
+            {center}
+          </main>
+          {open && (
+            <section
+              data-testid="three-panel-reading-full"
+              className="absolute inset-0 z-10 flex min-h-0 flex-col bg-background"
+            >
+              <div className="flex shrink-0 items-center border-b border-border">
+                <button
+                  type="button"
+                  aria-label="Back to list"
+                  title="Back to list (Esc)"
+                  onClick={() => useUiStore.getState().selectMessage(null)}
+                  className="ml-2 flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  <ArrowLeft className="size-4" />
+                </button>
+                <div className="min-w-0 flex-1 [&>*]:border-b-0">
+                  <MessageActionBar />
+                </div>
+              </div>
+              <div className="flex min-h-0 flex-1">{readingPane}</div>
+            </section>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div ref={containerRef} className="flex h-full min-h-0 w-full overflow-hidden">
+      {sidebarPanel}
 
       {/* Center panel — search bar + message list or search results */}
       <main
-        className={
-          readingPaneVisible
-            ? "flex shrink-0 flex-col overflow-hidden border-x border-border"
-            : "flex min-w-0 flex-1 flex-col overflow-hidden border-l border-border"
-        }
-        style={readingPaneVisible ? { width: resolvedMessageListWidth ?? messageListWidth } : undefined}
+        className="flex shrink-0 flex-col overflow-hidden border-x border-border"
+        style={{ width: resolvedMessageListWidth ?? messageListWidth }}
       >
-        <SearchBar />
-        <AnimatePresence mode="wait" initial={false}>
-          {showSearchResults ? (
-            <AnimatedDiv
-              key="search"
-              data-testid="three-panel-search-transition"
-              variants={centerTransition}
-              initial={centerTransition.initial}
-              animate={centerTransition.animate}
-              exit={centerTransition.exit}
-              className="flex min-h-0 flex-1 flex-col"
-            >
-              <SearchResults />
-            </AnimatedDiv>
-          ) : (
-            <AnimatedDiv
-              key="list"
-              data-testid="three-panel-list-transition"
-              variants={centerTransition}
-              initial={centerTransition.initial}
-              animate={centerTransition.animate}
-              exit={centerTransition.exit}
-              className="flex-1 overflow-y-auto"
-            >
-              {messageList}
-            </AnimatedDiv>
-          )}
-        </AnimatePresence>
+        {center}
       </main>
 
       {/* Resize handle: message list | reading pane */}
       <AnimatePresence initial={false}>
-        {readingPaneVisible && (
-          <AnimatedDiv
-            key="reading-pane"
-            data-testid="three-panel-reading-pane-transition"
-            variants={readingPaneTransition}
-            initial={readingPaneTransition.initial}
-            animate={readingPaneTransition.animate}
-            exit={readingPaneTransition.exit}
-            className="flex min-h-0 min-w-0 flex-1"
-          >
-            <ResizeHandle getWidth={getMessageListWidth} setWidth={resizeMessageList} />
-            <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <MessageActionBar />
-              {selectedMessageUid !== null ? (
-                <div className="flex min-h-0 flex-1">{readingPane}</div>
-              ) : (
-                <div className="flex h-full w-full items-center justify-center">
-                  <span className="text-2xl font-bold tracking-tight text-muted-foreground/40 select-none">
-                    Rave
-                  </span>
-                </div>
-              )}
-            </section>
-          </AnimatedDiv>
-        )}
+        <AnimatedDiv
+          key="reading-pane"
+          data-testid="three-panel-reading-pane-transition"
+          variants={readingPaneTransition}
+          initial={readingPaneTransition.initial}
+          animate={readingPaneTransition.animate}
+          exit={readingPaneTransition.exit}
+          className="flex min-h-0 min-w-0 flex-1"
+        >
+          <ResizeHandle getSize={getMessageListWidth} setSize={resizeMessageList} />
+          <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {reading}
+          </section>
+        </AnimatedDiv>
       </AnimatePresence>
     </div>
   );

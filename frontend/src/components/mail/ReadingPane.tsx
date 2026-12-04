@@ -34,6 +34,7 @@ import { useIsMobile } from "@/hooks/useIsMobile";
 import { prefetchNextMessage, useMessage, useUpdateFlags } from "@/hooks/useMessages";
 import { createFadeSlideVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
+import { markReadDelayMs } from "@/lib/layoutPrefs";
 import { EmailRenderer, hasRemoteResources } from "./EmailRenderer";
 import { ThreadView } from "./ThreadView";
 import { Button } from "@/components/ui/button";
@@ -276,6 +277,8 @@ export function ReadingPane() {
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
   const mobilePanelView = useUiStore((s) => s.mobilePanelView);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
+  const conversationView = useUiStore((s) => s.conversationView);
+  const markReadDelay = useUiStore((s) => s.markReadDelay);
   const isMobile = useIsMobile();
   const activeAccountId = useAuthStore((s) => s.activeAccountId);
   // Phones start with the one-line summary: screen space is scarce.
@@ -353,24 +356,29 @@ export function ReadingPane() {
     }
   }, [data?.uid, data?.html, data?.text]);
 
-  // Auto-mark unread messages as read after a 1.5s dwell timer (so stepping
-  // through the list with the keyboard does not mark everything read). On
-  // phones a message is opened by tapping it, so it is marked read at once.
+  // Mark an unread message read once it has been shown for the time set in
+  // Settings (markReadDelayMs: "when opened" is a 1.5s dwell on computers so
+  // stepping through the list with the keyboard does not mark everything
+  // read, at once on phones; or after N seconds; or never). Moving on to
+  // another message (or back to the list) before then cancels it.
   // On mobile, only start the timer when the reading pane is visible.
   // All mutable values (data, mutate fn, folder) are accessed via refs so that
   // flag changes (e.g. starring) do not restart the timer.
   // Like Gmail, reading a conversation marks all of it read: an older unread
   // message in the same thread (e.g. two notifications a second apart) kept
-  // the row unread although the conversation had been opened.
+  // the row unread although the conversation had been opened. Not with
+  // conversation view off: then each message is read on its own.
   useEffect(() => {
     if (isMobile && mobilePanelView !== "reading") return;
+    const delay = markReadDelayMs(markReadDelay, isMobile);
+    if (delay === null) return;
     const current = dataRef.current;
     if (!current) return;
     const unreadSelf = !current.flags.includes("\\Seen");
     const knownFolders = new Set(
       (queryClient.getQueryData<{ folders: { name: string }[] }>(["folders"])?.folders ?? []).map((f) => f.name),
     );
-    const unreadOthers = (current.thread ?? []).filter(
+    const unreadOthers = (conversationView ? (current.thread ?? []) : []).filter(
       (m) =>
         !(m.uid === current.uid && m.folder_name === current.folder_name) &&
         !m.flags.includes("\\Seen") &&
@@ -386,9 +394,9 @@ export function ReadingPane() {
       for (const m of unreadOthers) {
         updateFlagsMutateRef.current({ folder: m.folder_name, uid: m.uid, flags: ["\\Seen"], add: true });
       }
-    }, isMobile ? 0 : 1500);
+    }, delay);
     return () => clearTimeout(timer);
-  }, [data?.uid, data?.folder_name, mobilePanelView, isMobile, queryClient]);
+  }, [data?.uid, data?.folder_name, mobilePanelView, isMobile, queryClient, markReadDelay, conversationView]);
 
   // No message selected
   if (selectedMessageUid === null) {
@@ -627,8 +635,9 @@ export function ReadingPane() {
         />
       )}
 
-      {/* Thread view — only shown when there are multiple messages in the thread */}
-      {data.thread && data.thread.length > 1 && (() => {
+      {/* Thread view — only shown when there are multiple messages in the thread
+          (and conversation view is on: else each message is shown on its own) */}
+      {conversationView && data.thread && data.thread.length > 1 && (() => {
         // Every folder except trash and spam, so replies in Sent show too; a
         // message stored in two folders is listed once (this folder's copy first).
         const skip = /(^|[/.])(trash|spam|junk)$/i;

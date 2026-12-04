@@ -30,9 +30,13 @@ export function useMessages(folder: string) {
   const foldersLoaded = !!useFolders().data;
   return useInfiniteQuery({
     queryKey: ["messages", folder],
+    // Conversation view off: one row per message. Read when fetching; a
+    // change of the setting drops the cached lists (applyConversationView).
     queryFn: ({ pageParam = 0 }) =>
       apiGet<MessagesResponse>(
-        `/folders/${encodeURIComponent(resolveFolderId(queryClient, folder))}/messages?page=${pageParam}&per_page=${PER_PAGE}`,
+        `/folders/${encodeURIComponent(resolveFolderId(queryClient, folder))}/messages?page=${pageParam}&per_page=${PER_PAGE}${
+          useUiStore.getState().conversationView ? "" : "&threads=false"
+        }`,
       ),
     initialPageParam: 0,
     getNextPageParam: (lastPage) => {

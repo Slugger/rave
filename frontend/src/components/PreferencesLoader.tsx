@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { resolveMotionConfig } from "@/lib/motion/config";
 import { clearThemeTransitionArtifacts } from "@/lib/motion/theme-spread";
@@ -8,6 +9,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import type { ThemeMode } from "@/stores/useUiStore";
 import { getDateFormat, setDateFormat } from "@/lib/dateLocale";
 import { applyPalette, type PaletteId, type Tint } from "@/lib/palette";
+import { applyConversationView } from "@/lib/layoutPrefs";
 
 function applyTheme(theme: ThemeMode) {
   const root = document.documentElement;
@@ -30,6 +32,7 @@ export function PreferencesLoader() {
   const setComposeFormat = useUiStore((s) => s.setComposeFormat);
   const setAnimationModeState = useUiStore((s) => s.setAnimationModeState);
   const theme = useUiStore((s) => s.theme);
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     clearThemeTransitionArtifacts();
@@ -53,6 +56,20 @@ export function PreferencesLoader() {
       tint: (data.custom_tint ?? "warm") as Tint,
     });
   }, [data, data?.palette, data?.custom_accent, data?.custom_tint]);
+
+  // Layout: reading pane position, conversations, mark-read delay.
+  const readingPane = data?.reading_pane;
+  const conversationView = data?.conversation_view;
+  const markReadDelay = data?.mark_read_delay;
+  useEffect(() => {
+    if (readingPane) useUiStore.getState().setReadingPane(readingPane);
+  }, [readingPane]);
+  useEffect(() => {
+    if (conversationView !== undefined) applyConversationView(queryClient, conversationView);
+  }, [conversationView, queryClient]);
+  useEffect(() => {
+    if (markReadDelay !== undefined) useUiStore.getState().setMarkReadDelay(markReadDelay);
+  }, [markReadDelay]);
 
   useEffect(() => {
     if (!data) return;

@@ -167,7 +167,11 @@ export function useKeyboardShortcuts() {
       }
 
       if (e.key === "Escape") {
-        if (searchActive) {
+        // Without a reading pane the open message covers the list (or the
+        // search results): back to them first.
+        if (selectedMessageUid !== null && useUiStore.getState().readingPane === "off") {
+          selectMessage(null);
+        } else if (searchActive) {
           clearSearch();
         } else if (selectedMessageUid !== null) {
           selectMessage(null);

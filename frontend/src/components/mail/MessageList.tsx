@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnimatePresence } from "framer-motion";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
-import { PenLine, PanelRight, Inbox, Tag, RefreshCw } from "lucide-react";
+import { PenLine, PanelBottom, PanelRight, Inbox, Tag, RefreshCw } from "lucide-react";
 import { useMessages, useMessage, useMessageByMessageId, useRefreshFolder } from "@/hooks/useMessages";
 import { usePullToRefresh } from "@/hooks/usePullToRefresh";
 import { useSnoozedFolder, useSnoozeTimes } from "@/hooks/useSnooze";
@@ -18,6 +18,7 @@ import type { AnimationMode } from "@/lib/motion/config";
 import { ANIMATION_MODES } from "@/lib/motion/config";
 import { useUiStore } from "@/stores/useUiStore";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { useLayoutPrefs } from "@/hooks/useLayoutPrefs";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { MessageListItem } from "./MessageListItem";
 import { formatFolderName, isDraftsFolder } from "./FolderTree";
@@ -69,21 +70,25 @@ function parseDraftUuid(rawHeaders: string): string | null {
   return match ? match[1] : null;
 }
 
+/** Turns the reading pane off, or back on where it was (Settings → Display). */
 function ToggleReadingPaneButton() {
-  const visible = useUiStore((s) => s.readingPaneVisible);
-  const setVisible = useUiStore((s) => s.setReadingPaneVisible);
+  const position = useUiStore((s) => s.readingPane);
+  const last = useUiStore((s) => s.lastReadingPane);
+  const { setReadingPane } = useLayoutPrefs();
+  const visible = position !== "off";
+  const Icon = (visible ? position : last) === "bottom" ? PanelBottom : PanelRight;
 
   return (
     <button
       type="button"
       aria-label={visible ? "Hide reading pane" : "Show reading pane"}
-      onClick={() => setVisible(!visible)}
+      onClick={() => setReadingPane(visible ? "off" : last)}
       className={cn(
         "hidden md:flex size-6 items-center justify-center rounded transition-colors hover:bg-accent active:bg-accent/70",
         !visible && "text-primary",
       )}
     >
-      <PanelRight className="size-3.5" />
+      <Icon className="size-3.5" />
     </button>
   );
 }
@@ -158,8 +163,9 @@ export function MessageList() {
     if (isTagView || phone || newestUid === undefined) return;
     if (autoOpenedFor.current === activeFolder) return;
     autoOpenedFor.current = activeFolder;
-    const { selectedMessageUid: current, readingPaneVisible, bulkSelectMode: bulk } = useUiStore.getState();
-    if (current !== null || !readingPaneVisible || bulk) return;
+    // Not without a reading pane: the message would cover the list.
+    const { selectedMessageUid: current, readingPane, bulkSelectMode: bulk } = useUiStore.getState();
+    if (current !== null || readingPane === "off" || bulk) return;
     if (isDraftsFolder(activeFolder)) return;
     autoOpenMessage(newestUid);
   }, [activeFolder, newestUid, isTagView, isMobile, autoOpenMessage]);

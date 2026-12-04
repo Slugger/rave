@@ -8,7 +8,10 @@ const { mockUiState } = vi.hoisted(() => ({
     selectedMessageUid: null as number | null,
     searchActive: false,
     searchQuery: "",
-    readingPaneVisible: true,
+    readingPane: "right" as "right" | "bottom" | "off",
+    messageListHeight: 320,
+    setMessageListHeight: vi.fn(),
+    selectMessage: vi.fn(),
     effectiveAnimationMode: "medium" as "rich" | "medium" | "subtle" | "off",
     setSidebarWidth: vi.fn(),
     setMessageListWidth: vi.fn(),
@@ -48,7 +51,7 @@ function renderLayout() {
 describe("ThreePanelLayout motion transitions", () => {
   it("animates reading pane enter path for non-off modes", () => {
     mockUiState.effectiveAnimationMode = "medium";
-    mockUiState.readingPaneVisible = true;
+    mockUiState.readingPane = "right";
     mockUiState.searchActive = false;
 
     renderLayout();
@@ -58,7 +61,7 @@ describe("ThreePanelLayout motion transitions", () => {
 
   it("uses a concrete wrapper for reading pane motion", () => {
     mockUiState.effectiveAnimationMode = "medium";
-    mockUiState.readingPaneVisible = true;
+    mockUiState.readingPane = "right";
     mockUiState.searchActive = false;
 
     renderLayout();
@@ -71,7 +74,7 @@ describe("ThreePanelLayout motion transitions", () => {
 
   it("animates search/list swap for non-off modes", async () => {
     mockUiState.effectiveAnimationMode = "medium";
-    mockUiState.readingPaneVisible = true;
+    mockUiState.readingPane = "right";
     mockUiState.searchActive = false;
     mockUiState.searchQuery = "";
 
@@ -95,7 +98,7 @@ describe("ThreePanelLayout motion transitions", () => {
 
   it("renders static paths without motion wrappers in off mode", () => {
     mockUiState.effectiveAnimationMode = "off";
-    mockUiState.readingPaneVisible = true;
+    mockUiState.readingPane = "right";
     mockUiState.searchActive = true;
     mockUiState.searchQuery = "from:alice";
 
@@ -109,7 +112,7 @@ describe("ThreePanelLayout motion transitions", () => {
 
   it("keeps message-list as fallback when committed search is invalid", () => {
     mockUiState.effectiveAnimationMode = "medium";
-    mockUiState.readingPaneVisible = true;
+    mockUiState.readingPane = "right";
     mockUiState.searchActive = true;
     mockUiState.searchQuery = "   ";
 
@@ -122,7 +125,7 @@ describe("ThreePanelLayout motion transitions", () => {
 
   it("uses transform/opacity-only transition declarations", () => {
     mockUiState.effectiveAnimationMode = "medium";
-    mockUiState.readingPaneVisible = true;
+    mockUiState.readingPane = "right";
     mockUiState.searchActive = false;
 
     renderLayout();
@@ -142,7 +145,7 @@ describe("ThreePanelLayout motion transitions", () => {
 
   it("animated search wrapper has flex layout for scroll containment", async () => {
     mockUiState.effectiveAnimationMode = "medium";
-    mockUiState.readingPaneVisible = true;
+    mockUiState.readingPane = "right";
     mockUiState.searchActive = false;
     mockUiState.searchQuery = "";
 

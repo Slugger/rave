@@ -15,6 +15,7 @@ const { mockUiState, mockSearchData } = vi.hoisted(() => ({
     setShortcutsOpen: vi.fn(),
     setCommandPaletteOpen: vi.fn(),
     setKeyboardNav: vi.fn(),
+    readingPane: "right" as "right" | "bottom" | "off",
   },
   mockSearchData: {
     results: [],
@@ -107,5 +108,48 @@ describe("useKeyboardShortcuts", () => {
     mockUiState.searchActive = false;
     mockUiState.searchQuery = "";
     document.body.removeChild(searchInput);
+  });
+
+  it("Escape without a reading pane goes back from the open message to the search results", () => {
+    mockUiState.readingPane = "off";
+    mockUiState.selectedMessageUid = 7;
+    mockUiState.searchActive = true;
+    mockUiState.searchQuery = "world";
+    mockUiState.selectMessage.mockClear();
+    mockUiState.clearSearch.mockClear();
+
+    renderHook(() => useKeyboardShortcuts());
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+
+    expect(mockUiState.selectMessage).toHaveBeenCalledWith(null);
+    expect(mockUiState.clearSearch).not.toHaveBeenCalled();
+
+    mockUiState.readingPane = "right";
+    mockUiState.selectedMessageUid = null;
+    mockUiState.searchActive = false;
+    mockUiState.searchQuery = "";
+  });
+
+  it("Escape with a reading pane still clears the search first", () => {
+    mockUiState.readingPane = "right";
+    mockUiState.selectedMessageUid = 7;
+    mockUiState.searchActive = true;
+    mockUiState.searchQuery = "world";
+    mockUiState.selectMessage.mockClear();
+    mockUiState.clearSearch.mockClear();
+
+    renderHook(() => useKeyboardShortcuts());
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+
+    expect(mockUiState.clearSearch).toHaveBeenCalled();
+    expect(mockUiState.selectMessage).not.toHaveBeenCalled();
+
+    mockUiState.selectedMessageUid = null;
+    mockUiState.searchActive = false;
+    mockUiState.searchQuery = "";
   });
 });
