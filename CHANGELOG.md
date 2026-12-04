@@ -27,6 +27,26 @@ version may change configuration or behaviour. Details of each change are in
   arrow.
 
 ### Added
+- **Other accounts** (Settings → Mail → Other accounts, V065): fetch new mail from other IMAP
+  accounts (Gmail, Outlook.com, iCloud, a work account, ...) into this mailbox, also while Rave is
+  closed: IMAP IDLE plus a 5-minute check, a ledger of Message-IDs so nothing comes twice (also when
+  the source renumbers its folders), and only new mail unless the last N days are asked for (skipping
+  what is already here). Delivery over LMTP (`LMTP_HOST`: the server's Sieve, quota and duplicate
+  checks run) or IMAP APPEND with the original arrival time and flags. Optional fetching of the
+  source's spam folder into Junk, and spam reporting both ways: moving a fetched message into or out
+  of Junk here, in any mail program, moves it at the source too. Optional cleanup at the source
+  (keep N days, with a preview): only mail known to have reached this server goes to the source's
+  trash (Gmail: from All Mail). The server is found from the address (Thunderbird's ISPDB, the
+  domain's autoconfig, DNS SRV). Passwords are stored encrypted. *Sign in with Google / Microsoft*
+  (OAuth, SASL XOAUTH2) when the admin sets up the apps; Outlook.com and Hotmail need it. Status per
+  account in the tab and under Settings → Account → Status. See
+  [docs/other-accounts.md](docs/other-accounts.md); `FETCH_ACCOUNTS_ENABLED`, `FETCH_ALLOWED_PORTS`,
+  `FETCH_ALLOW_PRIVATE_HOSTS`, `FETCH_ALLOW_PLAIN_IMAP` (tests only), `LMTP_*`, `MICROSOFT_*`.
+- **Send through** (Settings → Identities, V066): an identity can send through a connected account
+  (its app password or OAuth token) or another SMTP server (host, port, SSL/TLS or STARTTLS, login;
+  e.g. a Mailgun relay) instead of the default server, with *Test login* and *Send test message*.
+  Send now, undo send, Send later, replies and forwards all use the From identity's server. The
+  password is stored encrypted and never shown again. `IDENTITY_SMTP_ENABLED`.
 - **Swedish translation** of the app shell and navigation (icon rail, bottom tabs, command
   palette, keyboard shortcuts), the message list, bulk actions, the reading pane and its
   actions, the folder tree and all of Settings, compose (editor, recipients, templates,

@@ -11,6 +11,7 @@ its own: people sign in with their normal mail login.
 | Full-text search (FTS) | Search also finds mail Rave has not indexed yet, and words inside attachments | Rave's own index only (it fills in the background) |
 | ManageSieve | Filters and the vacation responder run on the server, also when no Rave window is open | Rules are kept in Rave and applied while Rave is watching the mailbox |
 | Special-use folders (`\Sent`, `\Drafts`, `\Junk`, `\Trash`, `\Archive`) | Rave finds them whatever they are called | Common names are guessed |
+| LMTP | Mail fetched from other accounts is delivered like incoming mail (Sieve, quota, duplicates) | It is appended to Inbox / Junk without server-side filters |
 
 ## Dovecot 2.4
 
@@ -92,6 +93,12 @@ With `SIEVE_SCRIPT` Rave edits the user's active Sieve script itself, so rules m
 Roundcube's managesieve plugin or Thunderbird's Sieve add-on are one set of rules. Rules Rave's
 editor cannot show are kept untouched and can be edited as Sieve text. The vacation responder
 writes a `vacation` rule into the same script.
+
+### LMTP for other accounts
+
+Mail Rave fetches from other accounts (Settings → Other accounts) is best delivered over LMTP,
+so the user's active Sieve script runs on it. See [other-accounts.md](other-accounts.md#dovecot-24-an-lmtp-listener-for-rave)
+for the listener, the userdb it needs and `LMTP_HOST`.
 
 ### Learning spam from *Mark as Junk*
 

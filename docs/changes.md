@@ -12,6 +12,16 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 
 *Server side*
 
+- **Other accounts** ([other-accounts.md](other-accounts.md)): fetch mail from other IMAP accounts
+  into the mailbox, in the background with IDLE, deduplicated by a ledger of Message-IDs, delivered
+  over LMTP (so Sieve, quota and duplicate checks run) or IMAP APPEND. Spam folder fetching and spam
+  reporting back to the source both ways, found from the cache so moves in any client count.
+  Cleanup at the source moves only mail known to be here into the source's trash (Gmail: All Mail →
+  Trash, as Gmail IMAP only drops a label otherwise). Server found by ISPDB/autoconfig/SRV; *Sign in
+  with Google / Microsoft* with XOAUTH2.
+- **Send through, per identity**: send through a connected account or any SMTP server (relay),
+  chosen by the From identity on every send path including the outbox worker.
+
 - **Server-side Sieve as the source of truth** (`SIEVE_SCRIPT`): the filter editor reads and writes
   the Sieve script on the server over ManageSieve, so rules made in Roundcube, Thunderbird or by hand
   show up in Rav and survive. Unchanged rules keep their exact text (an untouched script round-trips

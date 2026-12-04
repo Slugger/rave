@@ -169,7 +169,19 @@ All configuration is via environment variables. The essentials:
 | `PUSH_SUBJECT` | project URL | Contact sent to push services with each push (a `mailto:` or `https:` URL). |
 | `GOOGLE_CLIENT_ID` | none | OAuth client for Google calendars (all three `GOOGLE_*` must be set). |
 | `GOOGLE_CLIENT_SECRET` | none | Its secret. |
-| `GOOGLE_REDIRECT_URI` | none | `https://<your host>/api/calendar/google/callback` (see [docs/google-calendar.md](docs/google-calendar.md)). |
+| `GOOGLE_REDIRECT_URI` | none | `https://<your host>/api/calendar/google/callback` (see [docs/google-calendar.md](docs/google-calendar.md)). Also used for *Sign in with Google* in Other accounts. |
+| `FETCH_ACCOUNTS_ENABLED` | `true` | Settings → Other accounts: fetch mail from other IMAP accounts (see [docs/other-accounts.md](docs/other-accounts.md)). `false` turns it off. |
+| `FETCH_ALLOWED_PORTS` | `993,143` | IMAP ports other accounts may use. |
+| `FETCH_ALLOW_PRIVATE_HOSTS` | `false` | Allow other accounts and identity SMTP servers on private/loopback addresses. |
+| `FETCH_ALLOW_PLAIN_IMAP` | `false` | Testing only: allow unencrypted IMAP for other accounts. |
+| `LMTP_HOST` | none | Deliver fetched mail over LMTP (Dovecot runs Sieve, quota, dedup); without it, IMAP APPEND. |
+| `LMTP_PORT` | `24` | LMTP port. |
+| `LMTP_RECIPIENT` | `{login}` | LMTP recipient template: `{login}` or `{local}` (before the @), e.g. `{local}@example.com`. |
+| `IDENTITY_SMTP_ENABLED` | `true` | Settings → Identities → Send through: send an identity's mail through a connected account or another SMTP server. |
+| `MICROSOFT_CLIENT_ID` | none | Azure app for *Sign in with Microsoft* (Outlook.com/Hotmail need it); all three must be set. |
+| `MICROSOFT_CLIENT_SECRET` | none | Its secret. |
+| `MICROSOFT_REDIRECT_URI` | none | `https://<your host>/api/fetch-accounts/oauth/microsoft/callback`. |
+| `MICROSOFT_TENANT` | `common` | `common`, `consumers`, `organizations` or a tenant id. |
 
 </details>
 
