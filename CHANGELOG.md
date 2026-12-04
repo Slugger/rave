@@ -1,0 +1,51 @@
+# Changelog
+
+Rave's releases. Versions follow [SemVer](https://semver.org/); before 1.0 a minor
+version may change configuration or behaviour. Details of each change are in
+[docs/changes.md](docs/changes.md).
+
+## [0.3.0] – 2026-12-04
+
+The first release of Rave, the fork of [Rav](https://github.com/naust-mail/rav)
+(0.2.4) used daily against a Dovecot server with a 100k+ message archive.
+
+### Mail
+- Search that answers at once from Rave's own index, with the mail server's
+  full-text search (including words in attachments) added afterwards; operators,
+  recent searches and **saved searches** in the folder list.
+- **Snooze** (back in the inbox at the chosen time, with a push), **send later**,
+  **one-click unsubscribe**, an **attachment reminder**, undo send.
+- Conversations as a tree; opening one marks all of it read; previews without
+  links; stars in search results.
+- Compose: emoji picker (English/Swedish search), recipient suggestions ordered by
+  who you last wrote to (or A–Z), contacts marked, image sizing, saved image names.
+- Server-side Sieve filters as the source of truth (Roundcube/Thunderbird rules
+  kept), "always junk from this sender", vacation responder on the server.
+
+### Everywhere
+- Web Push notifications, also with no Rave window open (the background watch),
+  installable app, unread count on the app icon (`contrib/linux-badge` for Linux).
+- Google Calendar sync both ways, reminders as push notifications, meeting
+  invitation cards.
+- Phone layout: pull to refresh, the floating button replies while reading.
+- Privacy image proxy with tracker removal; signed link proxy.
+
+### Speed
+- Instant start from a cache kept in IndexedDB and a service-worker app shell;
+  thread lists that read one page instead of the whole folder; compressed
+  responses; lazy-loaded calendar, contacts, settings and composer; next message
+  fetched ahead.
+
+### Security and fixes
+- Fixes from a code review: sanitized mail HTML in the app (reply quote,
+  signatures), escaped recipient suggestions, WebSocket bound to the session
+  cookie, ManageSieve only over TLS, Google OAuth bound to the browser, no data
+  loss when a draft save fails, push subscriptions removed on sign-out, search
+  index writes no longer lost, junk/trash recognised by special-use flags.
+
+### Running it
+- Image `ghcr.io/henrikekblad/rave` (`latest`, `0.3.0`, `0.3`, `sha-…`);
+  `docker-compose.yml` and `.env.example`; docs for reverse proxies and for what
+  Rave uses from the mail server; `BASE_PATH` works; `BACKGROUND_WATCH=false`.
+- Internal names (cookies, storage keys, the `rav-email-server` binary) are
+  unchanged, so a Rav installation upgrades without signing anyone out.

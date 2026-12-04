@@ -63,7 +63,7 @@ tags, stars, undo for trash and archive, keyboard shortcuts, several accounts si
 **Light to run.** One Docker image: a Rust server with a per-user SQLite cache in front of any
 IMAP/SMTP server. No database server, no mail server bundled.
 
-More detail: [what Rave adds to Rav](docs/changes.md) · [mail server features](docs/mail-server.md)
+More detail: [changelog](CHANGELOG.md) · [what Rave adds to Rav](docs/changes.md) · [mail server features](docs/mail-server.md)
 · [reverse proxy](docs/reverse-proxy.md) · [Google calendars](docs/google-calendar.md)
 · [roadmap](ROADMAP.md)
 
@@ -72,7 +72,7 @@ More detail: [what Rave adds to Rav](docs/changes.md) · [mail server features](
 ### Docker (recommended)
 
 The image `ghcr.io/henrikekblad/rave` is built from this fork on every push (`latest`, plus a
-`sha-<commit>` tag for each build). You need an IMAP/SMTP server; people sign in with their own
+`sha-<commit>` tag for each build); releases also get version tags such as `0.3.0`. You need an IMAP/SMTP server; people sign in with their own
 mail login.
 
 ```bash
