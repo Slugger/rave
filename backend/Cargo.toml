@@ -49,6 +49,7 @@ r2d2_sqlite = { version = "0.27", features = ["bundled"] }
 p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
 hkdf = "0.12"
 sha2_10 = { package = "sha2", version = "0.10" }
+psl = "2"
 
 [features]
 default = ["stickers"]

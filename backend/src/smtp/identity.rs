@@ -242,21 +242,32 @@ pub fn smtp_credentials(host: &str, port: u16, security: &str, username: &str, p
     }
 }
 
-/// The registrable part of a host name, roughly: the last two labels, or
-/// three under a two-letter country code with a generic second level
-/// (`example.co.uk`). Used only to keep a login within its provider.
-pub fn registrable_domain(host: &str) -> String {
-    let labels: Vec<&str> = host.trim_end_matches('.').split('.').collect();
-    let n = labels.len();
-    if n < 2 {
-        return host.to_ascii_lowercase();
+/// The registrable domain (eTLD+1) of a host by the Public Suffix List
+/// (the `psl` crate, ICANN and private suffixes such as duckdns.org or
+/// herokuapp.com): `smtp.example.co.uk` → `example.co.uk`. `None` for an IP
+/// address or a host under a suffix the list does not know: then only the
+/// very same host counts. Used only to keep a login within its provider.
+pub fn registrable_domain(host: &str) -> Option<String> {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if host.parse::<std::net::IpAddr>().is_ok() || host.starts_with('[') {
+        return None;
     }
-    let take = if n >= 3 && labels[n - 1].len() == 2 && ["co", "com", "net", "org", "ac", "gov", "edu", "or", "ne"].contains(&labels[n - 2]) {
-        3
-    } else {
-        2
-    };
-    labels[n - take..].join(".").to_ascii_lowercase()
+    let domain = psl::domain(host.as_bytes())?;
+    if !domain.suffix().is_known() {
+        return None;
+    }
+    String::from_utf8(domain.as_bytes().to_vec()).ok()
+}
+
+/// Whether an SMTP host may receive a login that belongs to `imap_host`: the
+/// same registrable domain, or exactly the same host when there is none.
+pub fn same_provider(smtp_host: &str, imap_host: &str) -> bool {
+    let smtp = smtp_host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let imap = imap_host.trim().trim_end_matches('.').to_ascii_lowercase();
+    match registrable_domain(&imap) {
+        Some(d) => registrable_domain(&smtp).as_deref() == Some(d.as_str()),
+        None => smtp == imap,
+    }
 }
 
 /// The SMTP server a connected account's login may be used on. OAuth
@@ -278,9 +289,9 @@ pub fn account_smtp(
         return Ok((h.to_string(), p, s.to_string()));
     }
     let host = host.trim().to_ascii_lowercase();
-    if host.is_empty() || registrable_domain(&host) != registrable_domain(&account.host) {
+    if host.is_empty() || !same_provider(&host, &account.host) {
         return Err(err(codes::HOST_MISMATCH, "This account's login can only be used on its own SMTP server")
-            .with_detail(registrable_domain(&account.host)));
+            .with_detail(registrable_domain(&account.host).unwrap_or_else(|| account.host.to_ascii_lowercase())));
     }
     Ok((host, port, security.to_string()))
 }
@@ -554,10 +565,26 @@ mod tests {
 
     #[test]
     fn registrable_domains() {
-        assert_eq!(registrable_domain("imap.mail.example.org"), "example.org");
-        assert_eq!(registrable_domain("smtp.example.co.uk"), "example.co.uk");
-        assert_eq!(registrable_domain("mail.loopia.se"), "loopia.se");
-        assert_ne!(registrable_domain("smtp.evil-example.org"), registrable_domain("imap.example.org"));
+        let d = |h: &str| registrable_domain(h);
+        assert_eq!(d("imap.mail.example.org").as_deref(), Some("example.org"));
+        assert_eq!(d("smtp.example.co.uk").as_deref(), Some("example.co.uk"));
+        assert_eq!(d("mail.loopia.se").as_deref(), Some("loopia.se"));
+        // Shared suffixes: each customer's name is its own registrable domain.
+        assert_eq!(d("imap.anna.duckdns.org").as_deref(), Some("anna.duckdns.org"));
+        assert_eq!(d("203.0.113.5"), None);
+        assert_eq!(d("mail.example.notatld"), None);
+
+        assert!(same_provider("smtp.mail.example.org", "imap.example.org"));
+        assert!(!same_provider("smtp.evil-example.org", "imap.example.org"));
+        assert!(!same_provider("attacker.duckdns.org", "imap.anna.duckdns.org"));
+        assert!(same_provider("smtp.anna.duckdns.org", "imap.anna.duckdns.org"));
+        assert!(!same_provider("attacker.herokuapp.com", "mail.myapp.herokuapp.com"));
+        assert!(!same_provider("evil.ltd.uk", "mail.shop.ltd.uk"));
+        // An IP address or an unknown suffix: only the very same host.
+        assert!(!same_provider("113.5", "203.0.113.5"));
+        assert!(!same_provider("198.51.113.5", "203.0.113.5"));
+        assert!(same_provider("203.0.113.5", "203.0.113.5"));
+        assert!(!same_provider("other.example.notatld", "mail.example.notatld"));
     }
 
     #[tokio::test]
