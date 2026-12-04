@@ -263,6 +263,63 @@ pub struct AppConfig {
     /// `consumers`, `organizations` or a tenant id.
     #[serde(default)]
     pub microsoft_tenant: Option<String>,
+
+    /// Apache Tika server (e.g. `http://tika:9998`) that extracts the text of
+    /// attachments (PDF, Office, OpenDocument, ...) for Rave's search index.
+    /// Unset: attachment contents are not indexed (their names still are).
+    #[serde(default)]
+    pub tika_url: Option<String>,
+
+    /// Largest attachment (decoded bytes) sent to Tika.
+    #[serde(default = "default_tika_max_bytes")]
+    pub tika_max_bytes: u64,
+
+    /// Seconds Tika may take for one attachment.
+    #[serde(default = "default_tika_timeout_secs")]
+    pub tika_timeout_secs: u64,
+
+    /// Content types sent to Tika, comma-separated; `type/prefix*` matches a
+    /// prefix. Unset: PDF, MS Office and OOXML, OpenDocument, RTF, plain text,
+    /// CSV, HTML and attached messages (see `search::tika::DEFAULT_TYPES`).
+    #[serde(default)]
+    pub tika_content_types: Option<String>,
+
+    /// When search also asks the IMAP server (Dovecot FTS) for body matches:
+    /// `auto` (default) until Rave's own index covers the mailbox (bodies and,
+    /// with TIKA_URL, attachments), `always`, or `off`.
+    #[serde(default = "default_server_search")]
+    pub server_search: String,
+}
+
+fn default_tika_max_bytes() -> u64 {
+    20 * 1024 * 1024
+}
+
+fn default_tika_timeout_secs() -> u64 {
+    30
+}
+
+fn default_server_search() -> String {
+    "auto".to_string()
+}
+
+/// `SERVER_SEARCH`: when search asks the IMAP server for body matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerSearchMode {
+    /// Until Rave's own index covers the mailbox.
+    Auto,
+    Always,
+    Off,
+}
+
+impl AppConfig {
+    pub fn server_search_mode(&self) -> ServerSearchMode {
+        match self.server_search.trim().to_ascii_lowercase().as_str() {
+            "always" | "on" | "true" => ServerSearchMode::Always,
+            "off" | "never" | "false" => ServerSearchMode::Off,
+            _ => ServerSearchMode::Auto,
+        }
+    }
 }
 
 /// A list like "993,143" stays text, but a single port ("3143") comes from
@@ -421,6 +478,18 @@ mod tests {
         assert!(config.lmtp_host.is_none());
         assert_eq!(config.lmtp_port, 24);
         assert_eq!(config.lmtp_recipient, "{login}");
+        assert!(config.tika_url.is_none());
+        assert_eq!(config.tika_max_bytes, 20 * 1024 * 1024);
+        assert_eq!(config.tika_timeout_secs, 30);
+        assert_eq!(config.server_search_mode(), ServerSearchMode::Auto);
+    }
+
+    #[test]
+    fn server_search_modes() {
+        for (value, mode) in [("auto", ServerSearchMode::Auto), ("ALWAYS", ServerSearchMode::Always), ("off", ServerSearchMode::Off), ("junk", ServerSearchMode::Auto)] {
+            let config: AppConfig = Figment::new().merge(("server_search", value)).extract().unwrap();
+            assert_eq!(config.server_search_mode(), mode, "{value}");
+        }
     }
 
     #[test]

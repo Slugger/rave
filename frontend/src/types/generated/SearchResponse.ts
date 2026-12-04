@@ -4,4 +4,10 @@ import type { SearchResultItem } from "./SearchResultItem";
 /**
  * Response envelope for `POST /api/search`.
  */
-export type SearchResponse = { results: Array<SearchResultItem>, total_count: number, query: string, };
+export type SearchResponse = { results: Array<SearchResultItem>, total_count: number, query: string, 
+/**
+ * Whether asking the IMAP server too (`server: true`) can add anything:
+ * false when `SERVER_SEARCH=off`, or (`auto`) once Rave's own index
+ * covers the mailbox, bodies and attachments.
+ */
+server_search: boolean, };

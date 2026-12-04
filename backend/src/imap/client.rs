@@ -348,6 +348,37 @@ pub trait ImapClient: Send + Sync {
         folder: &str,
         uid: u32,
     ) -> Result<Vec<u8>, ImapError>;
+
+    /// A message's attachments for the search index: every attachment, with
+    /// its data (decoded) only where `want(content_type, filename, size)`
+    /// says so; the others come with empty data. The default fetches the
+    /// whole message; the real client fetches only the wanted parts.
+    async fn fetch_attachments(
+        &self,
+        creds: &ImapCredentials,
+        folder: &str,
+        uid: u32,
+        want: &WantPart<'_>,
+    ) -> Result<Vec<ImapAttachment>, ImapError> {
+        let body = self.fetch_body(creds, folder, uid).await?;
+        Ok(keep_wanted(body.attachments, want))
+    }
+}
+
+/// Which attachment parts to fetch: `(content_type, filename, decoded size)`.
+pub type WantPart<'w> = dyn for<'a, 'b> Fn(&'a str, Option<&'b str>, u64) -> bool + Send + Sync + 'w;
+
+/// `attachments` with the data of those `want` does not accept dropped.
+fn keep_wanted(attachments: Vec<ImapAttachment>, want: &WantPart<'_>) -> Vec<ImapAttachment> {
+    attachments
+        .into_iter()
+        .map(|mut a| {
+            if !want(&a.content_type, a.filename.as_deref(), a.data.len() as u64) {
+                a.data = Vec::new();
+            }
+            a
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1647,6 +1678,82 @@ impl ImapClient for RealImapClient {
             return Err(ImapError::MessageNotFound { uid, folder: folder.to_string() });
         }
         Ok(raw)
+    }
+
+    async fn fetch_attachments(
+        &self,
+        creds: &ImapCredentials,
+        folder: &str,
+        uid: u32,
+        want: &WantPart<'_>,
+    ) -> Result<Vec<ImapAttachment>, ImapError> {
+        use super::attachment_parts::{attachment_parts, decode};
+        let mut session = self.cache.acquire(creds, &self.transport.imap_connect_host, &self.transport.imap_connector).await?;
+        session.select(folder).await.map_err(map_imap_error)?;
+        let uid_str = uid.to_string();
+
+        let structure = {
+            let mut stream = session.uid_fetch(&uid_str, "(UID BODYSTRUCTURE)").await.map_err(map_imap_error)?;
+            let mut structure = None;
+            while let Some(result) = stream.next().await {
+                let fetch = result.map_err(map_imap_error)?;
+                if let Some(bs) = fetch.bodystructure() {
+                    structure = Some(attachment_parts(bs));
+                }
+            }
+            structure
+        };
+        let parts = match structure {
+            Some(Some(parts)) => parts,
+            // The whole message is one attachment: fetch it as a whole.
+            Some(None) => {
+                self.cache.release(creds, session);
+                let body = self.fetch_body(creds, folder, uid).await?;
+                return Ok(keep_wanted(body.attachments, want));
+            }
+            None => {
+                self.cache.release(creds, session);
+                return Err(ImapError::MessageNotFound { uid, folder: folder.to_string() });
+            }
+        };
+
+        let wanted: Vec<usize> = parts
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| want(&p.content_type, p.filename.as_deref(), p.size))
+            .map(|(i, _)| i)
+            .collect();
+        let mut data: Vec<Vec<u8>> = vec![Vec::new(); parts.len()];
+        if !wanted.is_empty() {
+            let items = format!(
+                "(UID {})",
+                wanted.iter().map(|&i| format!("BODY.PEEK[{}]", parts[i].section)).collect::<Vec<_>>().join(" ")
+            );
+            let mut stream = session.uid_fetch(&uid_str, &items).await.map_err(map_imap_error)?;
+            while let Some(result) = stream.next().await {
+                let fetch = result.map_err(map_imap_error)?;
+                for &i in &wanted {
+                    let path: Vec<u32> = parts[i].section.split('.').filter_map(|n| n.parse().ok()).collect();
+                    let section = async_imap::imap_proto::types::SectionPath::Part(path, None);
+                    if let Some(raw) = fetch.section(&section) {
+                        data[i] = decode(raw, parts[i].encoding);
+                    }
+                }
+            }
+        }
+        self.cache.release(creds, session);
+
+        Ok(parts
+            .into_iter()
+            .zip(data)
+            .map(|(p, data)| ImapAttachment {
+                size: if data.is_empty() { p.size as usize } else { data.len() },
+                filename: p.filename,
+                content_type: p.content_type,
+                data,
+                content_id: p.content_id,
+            })
+            .collect())
     }
 }
 

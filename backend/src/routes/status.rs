@@ -28,6 +28,21 @@ pub struct StatusResponse {
     pub storage: StorageStatus,
     /// Other accounts mail is fetched from; `None` when the feature is off.
     pub other_accounts: Option<Vec<OtherAccountStatus>>,
+    pub search: SearchStatus,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SearchStatus {
+    /// The Tika server for attachment text: "off" (no TIKA_URL),
+    /// "connected" or "unreachable".
+    pub tika: &'static str,
+    /// How far attachment indexing has come; `None` when Tika is off.
+    pub attachments: Option<db::attachment_index::Progress>,
+    /// SERVER_SEARCH: "auto", "always" or "off".
+    pub server_search: &'static str,
+    /// Rave's own index covers the mailbox (bodies and attachments): with
+    /// `auto`, search no longer asks the IMAP server.
+    pub index_complete: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -168,6 +183,37 @@ pub async fn get_status(
     };
     let indexed = search_engine.open_user_index(&user).map(|ix| ix.num_docs()).unwrap_or(0);
 
+    let tika = crate::search::tika::global();
+    let tika_state = match tika {
+        None => "off",
+        Some(t) if t.reachable().await => "connected",
+        Some(_) => "unreachable",
+    };
+    let attachments = match tika {
+        Some(_) => {
+            let uh = user.clone();
+            Some(
+                db::pool::with_user_db(&db_pool_manager, &user, move |c| {
+                    crate::folder_kind::load_flags(&uh, c);
+                    db::attachment_index::progress(c)
+                })
+                .await
+                .map_err(AppError::InternalError)?,
+            )
+        }
+        None => None,
+    };
+    let search = SearchStatus {
+        tika: tika_state,
+        attachments,
+        server_search: match config.server_search_mode() {
+            crate::config::ServerSearchMode::Auto => "auto",
+            crate::config::ServerSearchMode::Always => "always",
+            crate::config::ServerSearchMode::Off => "off",
+        },
+        index_complete: crate::routes::search::rave_index_complete(&db_pool_manager, &user).await,
+    };
+
     let status = StatusResponse {
         version: env!("CARGO_PKG_VERSION"),
         sync: SyncStatus {
@@ -199,6 +245,7 @@ pub async fn get_status(
             rebuild_progress: crate::search::rebuild::progress(&user),
         },
         other_accounts,
+        search,
     };
     Ok(Json(status).into_response())
 }

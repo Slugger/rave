@@ -25,6 +25,8 @@ struct ParsedQuery {
     date_from: Option<i64>,
     date_to: Option<i64>,
     has_attachment: Option<bool>,
+    /// `filename:` - words in an attachment's name (Rave's index only).
+    filename: Option<String>,
     /// `has:invite` (also `has:meeting`, `is:invite`): meeting invitations;
     /// `Some(false)` for `-has:invite`.
     has_invite: Option<bool>,
@@ -43,7 +45,7 @@ struct ParsedQuery {
 
 /// Parse a search query string extracting structured operators like `from:`,
 /// `to:`, `subject:`, `in:`/`folder:`, `date:`, `after:`, `before:`,
-/// `has:attachment`, `is:` and `tag:`. Remaining text becomes the free-text
+/// `has:attachment`, `filename:`, `is:` and `tag:`. Remaining text becomes the free-text
 /// query.
 ///
 /// Supports quoted values: `from:"John Doe"`, `tag:"to do"`. A leading `-`
@@ -72,6 +74,7 @@ fn parse_search_query(input: &str) -> ParsedQuery {
             ("to", true) => { p.not_to.push(value); true }
             ("subject", false) => { p.subject_only = Some(value); true }
             ("subject", true) => { p.not_subject.push(value); true }
+            ("filename", false) => { p.filename = Some(value); true }
             ("in" | "folder", false) => { p.folder = Some(value); true }
             ("in" | "folder", true) => { p.not_folders.push(value); true }
             ("tag", false) => { p.tags.push(value); true }
@@ -341,6 +344,10 @@ pub struct SearchResponse {
     pub results: Vec<SearchResultItem>,
     pub total_count: usize,
     pub query: String,
+    /// Whether asking the IMAP server too (`server: true`) can add anything:
+    /// false when `SERVER_SEARCH=off`, or (`auto`) once Rave's own index
+    /// covers the mailbox, bodies and attachments.
+    pub server_search: bool,
 }
 
 /// A single search result item enriched with message metadata from SQLite.
@@ -365,6 +372,20 @@ pub struct SearchResultItem {
     pub snippet: String,
     /// The message's tags, as in the message list.
     pub tags: Vec<crate::db::tags::MessageTag>,
+    /// The query matched in this attachment (its text or its name).
+    pub attachment_match: Option<AttachmentMatch>,
+}
+
+/// Where in a message's attachments a search matched.
+#[derive(Serialize, Clone)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+pub struct AttachmentMatch {
+    /// The attachment's file name.
+    pub name: String,
+    /// Plain text around the match in the attachment (empty when the name
+    /// matched). Untrusted: show it as text, never as HTML.
+    pub snippet: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -464,6 +485,8 @@ pub async fn search_messages(
     let server_to = to.clone();
     let mut seen = std::collections::HashSet::new();
     let mut results: Vec<SearchResultItem> = Vec::new();
+    let filename = parsed.filename.clone();
+    let server_search = server_search_wanted(&config, &db_pool_manager, &session.user_hash).await;
     if !params.server {
         let text_clone = parsed.text.clone();
         let folder_clone = folder.clone();
@@ -471,7 +494,12 @@ pub async fn search_messages(
         let to_clone = to.clone();
         let subject_clone = parsed.subject_only.clone();
         let post_clone = post.clone();
+        // `filename:` only Rave's index knows: the header search would ignore it.
+        let header_search = filename.is_none();
         let sqlite_results = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+            if !header_search {
+                return Ok(Vec::new());
+            }
             db::messages::search_messages_sqlite(
                 conn,
                 &text_clone,
@@ -508,13 +536,14 @@ pub async fn search_messages(
                 has_attachments: msg.has_attachments,
                 snippet: msg.snippet,
                 tags: Vec::new(),
+                attachment_match: None,
             }
         }));
 
         // Secondary search: Tantivy for body text matches not found by SQLite.
         // Only add results up to the limit cap.
         // Off the async runtime: a search reads index files and can take a while.
-        let tantivy = if !parsed.text.is_empty() && !parsed_has_invite && results.len() < limit {
+        let tantivy = if (!parsed.text.is_empty() || filename.is_some()) && !parsed_has_invite && results.len() < limit {
             let search_engine = search_engine.clone();
             let user_hash = session.user_hash.clone();
             let query = SearchQuery {
@@ -526,6 +555,7 @@ pub async fn search_messages(
                 date_from,
                 date_to,
                 has_attachment,
+                filename: filename.clone(),
                 limit,
                 offset: params.offset,
             };
@@ -550,7 +580,8 @@ pub async fn search_messages(
                         continue;
                     }
                     if let Ok(Some(msg)) = db::messages::get_single_message(conn, &sr.folder, sr.uid) {
-                        items.push((sr.score, sr.snippet.clone(), msg));
+                        let attachment = sr.attachment.as_ref().map(|a| AttachmentMatch { name: a.name.clone(), snippet: a.snippet.clone() });
+                        items.push((sr.score, sr.snippet.clone(), attachment, msg));
                     }
                 }
                 Ok(items)
@@ -558,8 +589,12 @@ pub async fn search_messages(
             .await
             .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
 
-            for (score, snippet, msg) in tantivy_enriched {
+            for (score, snippet, attachment, msg) in tantivy_enriched {
                 if seen.contains(&(msg.folder.clone(), msg.uid)) {
+                    // Found by its headers too: still say which attachment matched.
+                    if let Some(existing) = results.iter_mut().find(|r| r.uid == msg.uid && r.folder_name == msg.folder) {
+                        existing.attachment_match = existing.attachment_match.take().or(attachment);
+                    }
                     continue;
                 }
                 seen.insert((msg.folder.clone(), msg.uid));
@@ -578,6 +613,7 @@ pub async fn search_messages(
                     has_attachments: msg.has_attachments,
                     snippet: if snippet.is_empty() { msg.snippet } else { snippet },
                     tags: Vec::new(),
+                    attachment_match: attachment,
                 });
             }
         }
@@ -587,7 +623,14 @@ pub async fn search_messages(
     // (Dovecot FTS), so mail whose body Rav has not fetched and indexed yet is
     // found too. Header filters (from/to/dates/flags) are applied to the cached
     // rows afterwards. The client drops hits it already has.
-    if params.server && !parsed_has_invite && !words.is_empty() && !subject_only && !server_search_paused(&session.user_hash) {
+    if params.server
+        && server_search
+        && filename.is_none()
+        && !parsed_has_invite
+        && !words.is_empty()
+        && !subject_only
+        && !server_search_paused(&session.user_hash)
+    {
         let folders: Vec<String> = match server_folder {
             Some(f) => vec![f],
             None => db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
@@ -667,6 +710,7 @@ pub async fn search_messages(
                 has_attachments: msg.has_attachments,
                 snippet: msg.snippet,
                 tags: Vec::new(),
+                attachment_match: None,
             });
         }
     }
@@ -701,6 +745,7 @@ pub async fn search_messages(
         total_count: results.len(),
         results,
         query: query_text,
+        server_search: server_search && filename.is_none(),
     })
     .into_response())
 }
@@ -708,6 +753,39 @@ pub async fn search_messages(
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+/// Whether search should also ask the IMAP server (`SERVER_SEARCH`).
+async fn server_search_wanted(config: &crate::config::AppConfig, db_pool_manager: &db::pool::DbPoolManager, user_hash: &str) -> bool {
+    let tika = crate::search::tika::global().is_some();
+    match config.server_search_mode() {
+        crate::config::ServerSearchMode::Always => true,
+        crate::config::ServerSearchMode::Off => false,
+        crate::config::ServerSearchMode::Auto => !index_complete_with(db_pool_manager, user_hash, tika).await,
+    }
+}
+
+/// Rave's own index covers the user's mailbox: every body is indexed (deep
+/// indexing on), attachments too (Tika configured, backfill done), and no
+/// rebuild is running. Then the IMAP server's search has nothing to add.
+pub async fn rave_index_complete(db_pool_manager: &db::pool::DbPoolManager, user_hash: &str) -> bool {
+    index_complete_with(db_pool_manager, user_hash, crate::search::tika::global().is_some()).await
+}
+
+async fn index_complete_with(db_pool_manager: &db::pool::DbPoolManager, user_hash: &str, tika: bool) -> bool {
+    if !tika || crate::search::rebuild::progress(user_hash).is_some() {
+        return false;
+    }
+    let uh = user_hash.to_string();
+    db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+        crate::folder_kind::load_flags(&uh, conn);
+        if !db::display_preferences::get_preferences(conn)?.deep_index {
+            return Ok(false);
+        }
+        db::attachment_index::index_complete(conn, true)
+    })
+    .await
+    .unwrap_or(false)
+}
 
 /// A server search slower than this pauses server search for the user.
 const SLOW_SERVER_SEARCH: std::time::Duration = std::time::Duration::from_secs(4);
@@ -853,6 +931,42 @@ mod tests {
         assert_eq!(p.date_from, Some(1_704_067_200));
         // 2024-06-01 = 1717200000
         assert_eq!(p.date_to, Some(1_717_200_000));
+    }
+
+    #[tokio::test]
+    async fn index_coverage_needs_bodies_attachments_and_tika() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let data = tmp.path().to_str().unwrap();
+        let user = crate::auth::user_data::hash_email("alice@example.com");
+        crate::auth::user_data::provision_user_data(data, &user).unwrap();
+        let pool = db::pool::DbPoolManager::new(data.to_string(), 4, std::time::Duration::from_secs(60), 10);
+        let run = |sql: &'static str| {
+            let pool = &pool;
+            let user = user.clone();
+            async move { db::pool::with_user_db(pool, &user, move |c| c.execute_batch(sql).map_err(|e| e.to_string())).await.unwrap() }
+        };
+        run("INSERT INTO folders (name) VALUES ('INBOX');
+             INSERT INTO messages (uid, folder, subject, date, has_attachments, body_cached) VALUES (1, 'INBOX', 's', '', 1, 0);").await;
+        assert!(!index_complete_with(&pool, &user, true).await, "deep indexing is off");
+        run("INSERT OR REPLACE INTO display_preferences (id, deep_index) VALUES (1, 1);").await;
+        assert!(!index_complete_with(&pool, &user, true).await, "a body to fetch");
+        run("UPDATE messages SET body_cached = 1;").await;
+        assert!(!index_complete_with(&pool, &user, true).await, "an attachment to read");
+        run("UPDATE messages SET attachment_state = 1;").await;
+        assert!(index_complete_with(&pool, &user, true).await);
+        assert!(!index_complete_with(&pool, &user, false).await, "without Tika attachments are the server's");
+    }
+
+    #[test]
+    fn parse_filename() {
+        let p = parse_search_query("filename:offert from:anna budget");
+        assert_eq!(p.filename.as_deref(), Some("offert"));
+        assert_eq!(p.text, "budget");
+        assert_eq!(parse_search_query("filename:\"offert 2024\"").filename.as_deref(), Some("offert 2024"));
+        // Not negatable: plain text.
+        let p = parse_search_query("-filename:x");
+        assert!(p.filename.is_none());
+        assert_eq!(p.text, "-filename:x");
     }
 
     #[test]

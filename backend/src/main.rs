@@ -105,6 +105,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .expect("HTTP client should build"),
     );
 
+    // Attachment text for the search index, when TIKA_URL is set.
+    search::tika::init(&config);
+
     // Create the Tantivy search engine for full-text indexing.
     let search_engine = Arc::new(search::engine::SearchEngine::new(
         std::path::PathBuf::from(&config.data_dir),

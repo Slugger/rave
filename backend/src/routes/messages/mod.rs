@@ -451,6 +451,7 @@ pub(crate) fn upsert_and_index_headers(
                     body_text: String::new(),
                     date_epoch: h.date_epoch,
                     has_attachments: h.has_attachments,
+                    attachments: None,
                 }
             })
             .collect();
@@ -757,6 +758,7 @@ pub async fn get_message(
             body_text: text.clone(),
             date_epoch: msg.date_epoch,
             has_attachments: msg.has_attachments,
+            attachments: None,
         };
         let search_engine = Arc::clone(&search_engine);
         let user_hash = session.user_hash.clone();
