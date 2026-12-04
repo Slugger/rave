@@ -8,6 +8,7 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- Every sync (30 s) scanned the whole messages table looking for messages to index, reading hundreds of MB each time on a large mailbox; a partial index (V063) makes it nearly free.
 - The search index never merged its segments: every indexed message left one behind (28 000 for one mailbox), costing CPU on every search and write and filling the file system cache. Writes now let their merges finish, and an index with more than 200 segments is compacted to one when it is first opened.
 
 ### Changed

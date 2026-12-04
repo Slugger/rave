@@ -1210,6 +1210,27 @@ mod tests {
     }
 
     #[test]
+    fn unindexed_query_uses_its_partial_index() {
+        // A scan of the whole table per sync cost hundreds of MB on a big mailbox (V063).
+        let conn = open_test_db();
+        let sql = format!(
+            "EXPLAIN QUERY PLAN SELECT folder, uid FROM messages
+             WHERE body_cached = 0 AND index_failures < 3 AND {}
+             ORDER BY date_epoch DESC LIMIT 50 OFFSET 0",
+            crate::folder_kind::sql_not_excluded(&conn, "folder")
+        );
+        let plan: Vec<String> = conn
+            .prepare(&sql)
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert!(plan.iter().any(|p| p.contains("idx_messages_unindexed")), "{plan:?}");
+        assert!(!plan.iter().any(|p| p.contains("TEMP B-TREE")), "{plan:?}");
+    }
+
+    #[test]
     fn search_post_filters_tags_and_negations() {
         let conn = open_test_db();
         insert_search_sample(&conn, "INBOX", 1, "alice@example.com", "Weekly digest", "\\Seen,$label2");
