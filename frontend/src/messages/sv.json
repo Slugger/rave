@@ -74,10 +74,10 @@
     "now": "Nu",
     "seconds": "{count, plural, one {# sekund} other {# sekunder}}",
     "thisWeek": "Den här veckan",
-    "today": "I dag",
-    "tomorrow": "I morgon",
+    "today": "Idag",
+    "tomorrow": "Imorgon",
     "weeks": "{count, plural, one {# vecka} other {# veckor}}",
-    "yesterday": "I går"
+    "yesterday": "Igår"
   },
   "folders": {
     "archive": "Arkiv",
@@ -310,6 +310,7 @@
       "description": "Hur kalendern visas och vilka Google-kalendrar den visar.",
       "view": "Kalendervy",
       "weekStart": "Veckan börjar på",
+      "weekStartAuto": "Automatiskt ({day})",
       "monday": "Måndag",
       "sunday": "Söndag",
       "weekNumbers": "Veckonummer",
@@ -1010,7 +1011,7 @@
     "unsnoozeTooltip": "Avsluta snooze – flytta tillbaka nu"
   },
   "snooze": {
-    "laterToday": "Senare i dag",
+    "laterToday": "Senare idag",
     "nextWeek": "Nästa vecka",
     "noSubject": "(inget ämne)",
     "nothingToUnsnooze": "Inget var snoozat",
@@ -1022,7 +1023,7 @@
     "snoozeUntilEllipsis": "Snooza till…",
     "snoozedUntil": "Snoozat till {time}",
     "thisWeekend": "I helgen",
-    "tomorrow": "I morgon",
+    "tomorrow": "Imorgon",
     "undoFailed": "Det gick inte att ångra: {error}",
     "unsnoozeFailed": "Det gick inte att avsluta snooze: {error}",
     "unsnoozed": "Snooze avslutad",
@@ -1449,7 +1450,7 @@
     },
     "sendLater": {
       "title": "Skicka senare",
-      "tomorrow": "I morgon 08:00",
+      "tomorrow": "Imorgon 08:00",
       "monday": "Måndag 08:00",
       "hour": "Om 1 timme",
       "pickDateTime": "Välj datum och tid…",

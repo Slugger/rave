@@ -12,7 +12,7 @@ describe("message list in Swedish", () => {
     setTestLocale("sv");
     // A Tuesday morning: every pick is offered.
     const labels = snoozeOptions(new Date(2026, 11, 1, 9, 0)).map((o) => o.label);
-    expect(labels).toEqual(["Senare i dag", "I morgon", "I helgen", "Nästa vecka"]);
+    expect(labels).toEqual(["Senare idag", "Imorgon", "I helgen", "Nästa vecka"]);
   });
 
   it("renders the snooze picker in Swedish", () => {

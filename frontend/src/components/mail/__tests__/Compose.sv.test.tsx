@@ -111,7 +111,7 @@ describe("compose in Swedish", () => {
   it("offers send-later times in Swedish", () => {
     renderWithIntl(<SendLaterMenu onPick={() => {}} />, { locale: "sv" });
     fireEvent.click(screen.getByLabelText("Skicka senare"));
-    expect(screen.getByText("I morgon 08:00")).toBeTruthy();
+    expect(screen.getByText("Imorgon 08:00")).toBeTruthy();
     expect(screen.getByText("Måndag 08:00")).toBeTruthy();
     expect(screen.getByText("Om 1 timme")).toBeTruthy();
     expect(screen.getByText("Välj datum och tid…")).toBeTruthy();

@@ -1,3 +1,4 @@
+import { appLocale } from "@/lib/dateLocale";
 import { capitalizeFirst, formatCalendarDate, formatClock, formatDateRange, formatWeekday } from "@/lib/i18n/format";
 /**
  * Calendar utility functions for date manipulation and formatting.
@@ -390,4 +391,24 @@ export function shiftEnd(oldStart: string, oldEnd: string, newStart: string): st
   if (!s0 || !e0 || !s1) return oldEnd;
   const length = Math.max(0, e0.getTime() - s0.getTime());
   return formatLocalInput(new Date(s1.getTime() + length), !newStart.includes("T"));
+}
+
+/**
+ * The first day of the week from the setting (0 Sunday, 1 Monday, 6 Saturday),
+ * or, for -1 (Automatic, the default), from the language and region: Monday in
+ * Swedish and most of Europe, Sunday in en-US.
+ */
+export function resolveWeekStart(setting: number | undefined, locale: string = appLocale()): number {
+  if (setting !== undefined && setting >= 0 && setting <= 6) return setting;
+  try {
+    const loc = new Intl.Locale(locale) as Intl.Locale & {
+      getWeekInfo?: () => { firstDay: number };
+      weekInfo?: { firstDay: number };
+    };
+    const first = loc.getWeekInfo?.().firstDay ?? loc.weekInfo?.firstDay;
+    if (first) return first % 7;
+  } catch {
+    // Older engines: fall through.
+  }
+  return /^en(-(US|CA|PH))?$/i.test(locale) ? 0 : 1;
 }

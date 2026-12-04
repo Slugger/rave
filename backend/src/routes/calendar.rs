@@ -356,7 +356,13 @@ pub async fn update_calendar_settings(
         db::calendar::update_calendar_settings(conn, &body)
     })
     .await
-    .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
+    .map_err(|e| {
+        if e.starts_with("Invalid ") {
+            AppError::BadRequest(e).with_code(crate::error::codes::INVALID_SETTING).with_detail("week_starts_on")
+        } else {
+            AppError::InternalError(format!("Database error: {e}"))
+        }
+    })?;
 
     Ok(Json(settings).into_response())
 }

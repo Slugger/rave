@@ -6,7 +6,8 @@ import { CalendarPlus, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { getEventColorClasses } from "@/components/calendar/calendarUtils";
+import { getEventColorClasses, resolveWeekStart } from "@/components/calendar/calendarUtils";
+import { formatWeekday } from "@/lib/i18n/format";
 import { cn } from "@/lib/utils";
 import { useCalendarSettings, useUpdateCalendarSettings } from "@/hooks/useCalendar";
 import { translate, useTranslations } from "@/lib/i18n";
@@ -109,8 +110,9 @@ export function CalendarSettings() {
         <SettingsRow id="setting-week-start" label={t("weekStart")}>
           <SegmentedControl
             ariaLabel={t("weekStart")}
-            value={String(calSettings?.week_starts_on ?? 1)}
+            value={String(calSettings?.week_starts_on ?? -1)}
             options={[
+              { value: "-1", label: t("weekStartAuto", { day: formatWeekday(resolveWeekStart(-1), "long") }) },
               { value: "1", label: t("monday") },
               { value: "0", label: t("sunday") },
             ]}

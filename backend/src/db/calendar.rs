@@ -111,7 +111,7 @@ pub struct CalendarSettings {
 }
 
 /// Fields for updating calendar settings. All optional.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct UpdateCalendarSettings {
     pub default_view: Option<String>,
     pub week_starts_on: Option<i64>,
@@ -517,7 +517,8 @@ const SETTINGS_SELECT_COLS: &str = "default_view, week_starts_on, working_hours_
 pub fn get_calendar_settings(conn: &Connection) -> Result<CalendarSettings, String> {
     // Ensure the singleton row exists.
     conn.execute(
-        "INSERT OR IGNORE INTO calendar_settings (id) VALUES (1)",
+        // -1 = the week starts as the language does (V064); SQLite can't change the column default.
+        "INSERT OR IGNORE INTO calendar_settings (id, week_starts_on) VALUES (1, -1)",
         [],
     )
     .map_err(|e| format!("Failed to ensure calendar_settings row: {e}"))?;
@@ -536,7 +537,8 @@ pub fn update_calendar_settings(
 ) -> Result<CalendarSettings, String> {
     // Ensure the singleton row exists.
     conn.execute(
-        "INSERT OR IGNORE INTO calendar_settings (id) VALUES (1)",
+        // -1 = the week starts as the language does (V064); SQLite can't change the column default.
+        "INSERT OR IGNORE INTO calendar_settings (id, week_starts_on) VALUES (1, -1)",
         [],
     )
     .map_err(|e| format!("Failed to ensure calendar_settings row: {e}"))?;
@@ -567,6 +569,9 @@ pub fn update_calendar_settings(
     maybe_set!(caldav_password, "caldav_password");
 
     if let Some(v) = data.week_starts_on {
+        if !(-1..=6).contains(&v) {
+            return Err(format!("Invalid week_starts_on: {v}"));
+        }
         sets.push(format!("week_starts_on = ?{idx}"));
         values.push(Box::new(v));
         idx += 1;
@@ -661,6 +666,22 @@ pub fn delete_meeting_template(conn: &Connection, id: i64) -> Result<bool, Strin
 mod tests {
     use super::*;
     use crate::db::pool::open_test_db;
+
+    #[test]
+    fn week_start_is_automatic_by_default_and_checked() {
+        let conn = open_test_db();
+        assert_eq!(get_calendar_settings(&conn).unwrap().week_starts_on, -1);
+        for v in [-1, 0, 1, 6] {
+            let s = update_calendar_settings(&conn, &UpdateCalendarSettings { week_starts_on: Some(v), ..Default::default() }).unwrap();
+            assert_eq!(s.week_starts_on, v);
+        }
+        let err = update_calendar_settings(&conn, &UpdateCalendarSettings { week_starts_on: Some(7), ..Default::default() }).unwrap_err();
+        assert!(err.starts_with("Invalid week_starts_on"), "{err}");
+        // V064: a row still on the old default (Sunday) becomes Automatic.
+        conn.execute("UPDATE calendar_settings SET week_starts_on = 0", []).unwrap();
+        conn.execute_batch(include_str!("../../migrations/V064__week_start_auto.sql")).unwrap();
+        assert_eq!(get_calendar_settings(&conn).unwrap().week_starts_on, -1);
+    }
 
     #[test]
     fn test_create_and_get_event() {
@@ -850,7 +871,7 @@ mod tests {
 
         let settings = get_calendar_settings(&conn).unwrap();
         assert_eq!(settings.default_view, "month");
-        assert_eq!(settings.week_starts_on, 0);
+        assert_eq!(settings.week_starts_on, -1, "Automatic: follows the language");
         assert_eq!(settings.time_format, "12h");
 
         let update = UpdateCalendarSettings {

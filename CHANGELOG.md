@@ -14,6 +14,7 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- The week's first day is Automatic by default: it follows the language and region (Monday in Swedish, Sunday in US English). Settings still on the old default, Sunday, move to Automatic (V064).
 - Calendar on phones: the header's + gave way to a Today button showing today's date (new events come from the floating button).
 - The icon rail starts with Mail, then Compose and Contacts; a line sets the calendar apart.
 - **Settings are reorganised** into groups in a sidebar: *General* (Appearance, Reading,

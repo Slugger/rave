@@ -1,5 +1,6 @@
 "use client";
 
+import { resolveWeekStart } from "./calendarUtils";
 import { useEffect, useLayoutEffect, useMemo, useRef, useCallback, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, animate, useReducedMotion } from "framer-motion";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
@@ -54,7 +55,7 @@ export function CalendarPanel() {
   const touchOnly = useTouchOnly();
   const prefersReducedMotion = useReducedMotion();
 
-  const weekStartsOn = settings?.week_starts_on ?? 0;
+  const weekStartsOn = resolveWeekStart(settings?.week_starts_on);
   const showWeekNumbers = settings?.show_week_numbers ?? true;
   const timeFormat = settings?.time_format ?? "auto";
 

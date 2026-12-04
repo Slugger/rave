@@ -70,7 +70,7 @@ describe("search in Swedish", () => {
 
     fireEvent.change(input, { target: { value: "after:" } });
     fireEvent.focus(input);
-    expect(screen.getByText("I går")).toBeTruthy();
+    expect(screen.getByText("Igår")).toBeTruthy();
     expect(screen.getByText("För en vecka sedan")).toBeTruthy();
   });
 

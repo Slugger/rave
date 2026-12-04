@@ -75,7 +75,7 @@ describe("calendar header in Swedish", () => {
   it("names the views, today and the month", () => {
     renderWithIntl(<CalendarHeader onPrev={noop} onNext={noop} onToday={noop} />, { locale: "sv" });
     expect(screen.getByText("Kalender")).toBeTruthy();
-    expect(screen.getByText("I dag")).toBeTruthy();
+    expect(screen.getByText("Idag")).toBeTruthy();
     expect(screen.getByText("Månad")).toBeTruthy();
     expect(screen.getByText("Vecka")).toBeTruthy();
     expect(screen.getByText("Dag")).toBeTruthy();
@@ -97,7 +97,7 @@ describe("calendar header in Swedish", () => {
   it("has a today button with today's date (shown on phones in place of the header +)", () => {
     const onToday = vi.fn();
     renderWithIntl(<CalendarHeader onPrev={noop} onNext={noop} onToday={onToday} />, { locale: "sv" });
-    const leaf = screen.getByTitle("I dag");
+    const leaf = screen.getByTitle("Idag");
     expect(leaf.textContent).toBe(String(new Date().getDate()));
     expect(leaf.className).toContain("md:hidden");
     fireEvent.click(leaf);
