@@ -116,7 +116,7 @@ export function SwipeableRow({
   const Icon = look?.icon;
 
   return (
-    <div ref={ref} className="relative overflow-hidden" style={{ touchAction: "pan-y" }}>
+    <div ref={ref} className="relative overflow-hidden" style={{ touchAction: "pan-y pinch-zoom" }}>
       {look && Icon && (
         <div
           aria-hidden

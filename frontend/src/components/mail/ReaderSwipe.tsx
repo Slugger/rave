@@ -46,6 +46,19 @@ export function scrollBoxesAt(target: EventTarget | null, stopAt?: Node | null):
   return boxes;
 }
 
+/** Whether the page is pinch-zoomed in. */
+function useVisualViewportZoomed(): boolean {
+  const [zoomed, setZoomed] = useState(false);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () => setZoomed(vv.scale > 1.01);
+    vv.addEventListener("resize", update);
+    return () => vv.removeEventListener("resize", update);
+  }, []);
+  return zoomed;
+}
+
 /**
  * Swiping an opened message on a phone: the actions set for each side in
  * Settings (back to the list, previous or next message in the list's order).
@@ -101,6 +114,28 @@ export function ReaderSwipe({
       setFrameDoc(null);
     };
   }, [enabled]);
+
+  // touch-action: pan-y keeps Chrome from starting a scroll on a sideways
+  // drag (it would then send the touches late and uncancellable). Not while
+  // zoomed in, where a sideways drag has to pan the page, and not on a mail
+  // that scrolls sideways, which needs pan-x.
+  const zoomed = useVisualViewportZoomed();
+  useEffect(() => {
+    if (!frameDoc) return;
+    const update = () => {
+      // The mail's body (or its page) scrolls sideways.
+      const wide = scrollBoxesAt(frameDoc.body).length > 0;
+      frameDoc.documentElement.style.touchAction = wide ? "" : "pan-y pinch-zoom";
+    };
+    update();
+    // Images can make a mail wider after it loaded.
+    frameDoc.addEventListener("load", update, true);
+    frameDoc.addEventListener("touchend", update, { passive: true });
+    return () => {
+      frameDoc.removeEventListener("load", update, true);
+      frameDoc.removeEventListener("touchend", update);
+    };
+  }, [frameDoc]);
 
   const actionFor = useCallback((side: "right" | "left") => (side === "right" ? right : left), [right, left]);
   const possible = (action: ReaderSwipeAction) =>
@@ -179,7 +214,11 @@ export function ReaderSwipe({
     gesture.dragging || reducedMotion || (settle && !settle.animate) ? "none" : `transform ${SETTLE_MS}ms ease-out`;
 
   return (
-    <div ref={ref} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div
+      ref={ref}
+      className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+      style={{ touchAction: enabled && !zoomed ? "pan-y pinch-zoom" : undefined }}
+    >
       {gesture.dragging && action && (
         <div
           aria-hidden

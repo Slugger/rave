@@ -77,6 +77,11 @@ export function useSwipeGesture(
         setGesture(IDLE);
         return;
       }
+      // Zoomed in (pinch): a sideways drag pans the page, it is not a swipe.
+      if ((window.visualViewport?.scale ?? 1) > 1.01) {
+        state = null;
+        return;
+      }
       const p = point(e);
       state = swipeStart(p.x, p.y, window.innerWidth);
       sides = opts.current.sidesAt?.(e.target) ?? { right: true, left: true };

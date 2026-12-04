@@ -144,4 +144,17 @@ describe("SwipeableRow", () => {
     act(() => row.click());
     expect(onClick).toHaveBeenCalledTimes(1);
   });
+
+  it("does not swipe while the page is pinch-zoomed in (the drag pans it)", () => {
+    Object.defineProperty(window, "visualViewport", { value: { scale: 2 }, configurable: true });
+    try {
+      const { row, onAction, content } = setup();
+      const moves = swipe(row, [[215, 100], [370, 100]]);
+      expect(moves.some((e) => e.defaultPrevented)).toBe(false);
+      expect(content.style.transform).toBe("");
+      expect(onAction).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "visualViewport", { value: undefined, configurable: true });
+    }
+  });
 });
