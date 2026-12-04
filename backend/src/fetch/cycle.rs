@@ -224,7 +224,7 @@ pub async fn fetch_folder(
             own = Some(own_addresses(svc, user_hash, account).await);
         }
         let here = |meta: &RemoteMeta, key: &String| {
-            copies.get(key).is_some_and(|c| same_message(meta, c, own.as_ref().unwrap_or(&HashSet::new())))
+            copies.get(key).is_some_and(|c| same_message(meta, c, own.as_ref().unwrap_or(&HashSet::new()), false))
         };
 
         for (meta, key) in metas.iter().zip(&keys) {

@@ -112,7 +112,14 @@ pub async fn plan(
     let (sources, trash) = cleanup_folders(&folders);
     let before = chrono::Utc::now().date_naive() - ChronoDuration::days(days as i64);
     let creds = svc.local_login(user_hash);
-    let own = own_addresses(svc, user_hash, account).await;
+    let mut own = own_addresses(svc, user_hash, account).await;
+    // All Mail (Gmail) mixes sent and received mail: the addresses the user
+    // sends as at the source (aliases too) come from its Sent folder.
+    if let Some(sent) = folders.iter().find(|f| f.has("\\Sent") && !f.has("\\Noselect"))
+        && sources.iter().any(|s| folders.iter().any(|f| &f.name == s && f.has("\\All")))
+    {
+        own.extend(super::matching::sent_senders(session, &sent.name).await?);
+    }
     let mut p = Plan { trash, folders: sources.clone(), ..Plan::default() };
     let mut searches = 0usize;
     let mut total = 0usize;
@@ -121,6 +128,8 @@ pub async fn plan(
             continue;
         }
         let selected = session.select(folder).await?;
+        // Mail in the source's Sent folder was sent: its copy here must be in Sent.
+        let in_sent = folders.iter().any(|f| &f.name == folder && f.has("\\Sent"));
         let uids = session.uids_before(before).await?;
         let mut chosen = Vec::new();
         for chunk in uids.chunks(META_CHUNK) {
@@ -153,7 +162,7 @@ pub async fn plan(
                         p.by_ledger += 1;
                         None
                     }
-                    None if copies.get(k).is_some_and(|c| same_message(m, c, &own)) => {
+                    None if copies.get(k).is_some_and(|c| same_message(m, c, &own, in_sent)) => {
                         p.by_local += 1;
                         None
                     }

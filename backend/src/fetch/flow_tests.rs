@@ -575,3 +575,37 @@ async fn downloads_wait_for_the_server_wide_limit() {
     drop(held);
     assert_eq!(run_account(&svc, USER, &account).await.unwrap().fetched, 1);
 }
+
+/// A send-as alias that is no Rave identity: Gmail's All Mail mixes sent and
+/// received mail, so the senders of the source's Sent folder count as the
+/// user's own, and a forged copy here in the Inbox does not count.
+#[tokio::test]
+async fn an_alias_seen_in_the_source_sent_folder_needs_a_sent_copy() {
+    let e = env();
+    let remote = FakeRemote::gmail();
+    let svc = service(Arc::clone(&e.db), remote.clone(), None);
+    let account = add_account(&svc, fields(false, None)).await;
+    remote.add_from("[Gmail]/Sent Mail", "Henrik <henrik@alias.example>", "<recent@x>", "Recent", 1);
+    let sent = remote.add_from("[Gmail]/All Mail", "Henrik <henrik@alias.example>", "<old@x>", "Old offer", 20);
+    cache_copy(&svc, &remote, "[Gmail]/All Mail", sent, "INBOX", 1, "<old@x>").await;
+    let p = svc.cleanup_now(USER, account.id, 7, false).await.unwrap();
+    assert_eq!((p.by_local, p.kept), (0, 1), "{p:?}");
+    cache_copy(&svc, &remote, "[Gmail]/All Mail", sent, "Sent", 2, "<old@x>").await;
+    let p = svc.cleanup_now(USER, account.id, 7, false).await.unwrap();
+    assert_eq!((p.by_local, p.kept), (1, 0));
+}
+
+/// Without All Mail: whatever is in the source's Sent folder needs its copy
+/// in Sent here, also from an address Rave does not know.
+#[tokio::test]
+async fn mail_in_the_source_sent_folder_needs_a_sent_copy() {
+    let e = env();
+    let remote = FakeRemote::new();
+    remote.folder("Sent", &["\\Sent"]);
+    let svc = service(Arc::clone(&e.db), remote.clone(), None);
+    let account = add_account(&svc, fields(false, None)).await;
+    let m = remote.add_from("Sent", "Someone <someone@unknown.example>", "<s@x>", "Sent from the web", 20);
+    cache_copy(&svc, &remote, "Sent", m, "INBOX", 1, "<s@x>").await;
+    let p = svc.cleanup_now(USER, account.id, 7, false).await.unwrap();
+    assert_eq!((p.by_local, p.kept), (0, 1));
+}
