@@ -1,23 +1,104 @@
 "use client";
 
 import { Popover } from "radix-ui";
-import { Send, X, RotateCcw, AlertTriangle, Clock } from "lucide-react";
-import { useOutboxList, useCancelOutbox, useRetryOutbox } from "@/hooks/useCompose";
+import { Send, X, RotateCcw, AlertTriangle, Clock, CalendarClock, FilePen, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import {
+  useOutboxList,
+  useCancelOutbox,
+  useRetryOutbox,
+  useSendNowOutbox,
+  useDeleteDraft,
+} from "@/hooks/useCompose";
 import type { OutboxEntry } from "@/hooks/useCompose";
+import { forgetDraft } from "@/lib/recentDrafts";
+import { formatSendTime } from "@/lib/sendLater";
 import { useUiStore } from "@/stores/useUiStore";
 import { cn } from "@/lib/utils";
+
+/** Server send time ("2026-12-07T07:00:00Z", UTC) as a local Date. */
+function sendAfterDate(entry: OutboxEntry): Date {
+  return new Date(entry.send_after);
+}
+
+const iconButton =
+  "rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50";
+
+/** Actions for a message scheduled with "Send later". */
+function ScheduledActions({ entry }: { entry: OutboxEntry }) {
+  const cancelMutation = useCancelOutbox();
+  const sendNowMutation = useSendNowOutbox();
+  const deleteDraftMutation = useDeleteDraft();
+  const busy = cancelMutation.isPending || sendNowMutation.isPending || entry.state === "sending";
+
+  const fail = (error: Error) => toast.error(error.message);
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => sendNowMutation.mutate(entry.id, { onError: fail })}
+        disabled={busy}
+        aria-label="Send now"
+        title="Send now"
+        className={iconButton}
+      >
+        <Send className="size-4" />
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          cancelMutation.mutate(entry.id, {
+            onSuccess: () => toast.success("Moved to Drafts"),
+            onError: fail,
+          })
+        }
+        disabled={busy}
+        aria-label="Cancel and move to Drafts"
+        title="Cancel and move to Drafts (edit it there)"
+        className={iconButton}
+      >
+        <FilePen className="size-4" />
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          cancelMutation.mutate(entry.id, {
+            onSuccess: () => {
+              if (entry.draft_id) {
+                forgetDraft(entry.draft_id);
+                deleteDraftMutation.mutate(entry.draft_id);
+              }
+              toast.success("Scheduled message discarded");
+            },
+            onError: fail,
+          })
+        }
+        disabled={busy}
+        aria-label="Discard"
+        title="Discard"
+        className={iconButton}
+      >
+        <Trash2 className="size-4" />
+      </button>
+    </>
+  );
+}
 
 function OutboxRow({ entry }: { entry: OutboxEntry }) {
   const cancelMutation = useCancelOutbox();
   const retryMutation = useRetryOutbox();
   const recipient = entry.to_addrs[0] ?? "(no recipient)";
   const extra = entry.to_addrs.length - 1;
+  const scheduled = entry.scheduled && entry.state !== "failed";
 
   return (
     <div className="flex items-start gap-2 border-b border-border px-3 py-2 last:border-b-0">
       <div className="mt-0.5 shrink-0 text-muted-foreground">
         {entry.state === "failed" ? (
           <AlertTriangle className="size-4 text-destructive" />
+        ) : scheduled ? (
+          <CalendarClock className="size-4" />
         ) : (
           <Clock className="size-4" />
         )}
@@ -29,6 +110,11 @@ function OutboxRow({ entry }: { entry: OutboxEntry }) {
         <p className="truncate text-xs text-muted-foreground">
           To: {recipient}{extra > 0 ? ` +${extra} more` : ""}
         </p>
+        {scheduled && (
+          <p className="truncate text-xs text-muted-foreground">
+            {entry.state === "sending" ? "Sending…" : `Scheduled: ${formatSendTime(sendAfterDate(entry))}`}
+          </p>
+        )}
         {entry.state === "failed" && entry.fail_reason && (
           <p className="mt-1 truncate text-xs text-destructive" title={entry.fail_reason}>
             {entry.fail_reason}
@@ -36,33 +122,40 @@ function OutboxRow({ entry }: { entry: OutboxEntry }) {
         )}
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        {entry.state === "failed" ? (
-          <button
-            type="button"
-            onClick={() => retryMutation.mutate(entry.id)}
-            disabled={retryMutation.isPending}
-            aria-label="Retry send"
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
-          >
-            <RotateCcw className="size-4" />
-          </button>
-        ) : null}
-        <button
-          type="button"
-          onClick={() => cancelMutation.mutate(entry.id)}
-          disabled={cancelMutation.isPending || entry.state === "sending"}
-          aria-label={entry.state === "failed" ? "Discard" : "Cancel send"}
-          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
-        >
-          <X className="size-4" />
-        </button>
+        {scheduled ? (
+          <ScheduledActions entry={entry} />
+        ) : (
+          <>
+            {entry.state === "failed" ? (
+              <button
+                type="button"
+                onClick={() => retryMutation.mutate(entry.id)}
+                disabled={retryMutation.isPending}
+                aria-label="Retry send"
+                className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+              >
+                <RotateCcw className="size-4" />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => cancelMutation.mutate(entry.id)}
+              disabled={cancelMutation.isPending || entry.state === "sending"}
+              aria-label={entry.state === "failed" ? "Discard" : "Cancel send"}
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+            >
+              <X className="size-4" />
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
 }
 
 /** Row + panel showing outbox entries still scheduled or permanently failed -
- * lets the user cancel a queued send or retry a failed one. Rendered inline
+ * lets the user cancel a queued send or retry a failed one, and send a
+ * message scheduled for later now, move it back to Drafts, or discard it. Rendered inline
  * in the folder sidebar (like Drafts/Sent), only while non-empty, since it's
  * staged/not-yet-real mail rather than a top-level app. */
 export function OutboxFolderRow() {

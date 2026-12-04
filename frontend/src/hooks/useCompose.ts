@@ -153,6 +153,17 @@ export function useRetryOutbox() {
   });
 }
 
+/** Send a scheduled ("Send later") message right away. */
+export function useSendNowOutbox() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiPost<StatusResponse>(`/outbox/${id}/send-now`, {}),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["outbox"] });
+    },
+  });
+}
+
 export function useUploadAttachment() {
   const queryClient = useQueryClient();
   return useMutation({

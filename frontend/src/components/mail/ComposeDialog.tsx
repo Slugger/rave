@@ -60,7 +60,11 @@ import {
   generateId,
   DiscardAlertDialog,
   AttachmentPreviewDialog,
+  AttachmentReminderDialog,
+  SendLaterMenu,
 } from "./ComposeDialog/index";
+import { needsAttachmentReminder } from "@/lib/attachmentReminder";
+import { formatSendTime } from "@/lib/sendLater";
 import { RecipientInput } from "./ComposeDialog/RecipientInput";
 import dynamic from "next/dynamic";
 import { sanitizeHtml } from "@/lib/sanitize";
@@ -124,6 +128,11 @@ export function ComposeDialog() {
   const { data: displayPrefs } = useDisplayPreferences();
   const [draftSaved, setDraftSaved] = useState(false);
   const [showDiscardAlert, setShowDiscardAlert] = useState(false);
+  // Send / Send later held back by the attachment reminder (sendAt null = now).
+  const [attachmentReminder, setAttachmentReminder] = useState<{ sendAt: Date | null } | null>(null);
+  // "Send later" time of the send in progress, read by doSend (also after
+  // the PGP passphrase prompt in between).
+  const sendAtRef = useRef<Date | null>(null);
   const [missingKeysPending, setMissingKeysPending] = useState<{
     recipients: string[];
     pubKeys: string[];
@@ -341,6 +350,8 @@ export function ComposeDialog() {
   // Compose fields aren't cleared until the undo window passes, so
   // clicking Undo reopens the dialog with the original content intact.
   const doSend = useCallback((pgpParams?: PgpSendRequest | null) => {
+    const sendAt = sendAtRef.current;
+    sendAtRef.current = null;
     let plainText: string;
     let sendHtml: string | null;
     if (isHtml) {
@@ -355,8 +366,29 @@ export function ComposeDialog() {
       plainText = body + (quotedText ? "\n" + quotedText : "");
       sendHtml = null;
     }
+    // A message sent later is first saved as a draft, so cancelling it in
+    // the Outbox puts it back in Drafts (it stays there until sent, like an
+    // undoable send).
+    const saveForLater = async (): Promise<string | null> => {
+      if (!sendAt) return draftId;
+      const id = draftId ?? generateId();
+      if (!draftId) setDraftId(id);
+      rememberDraft(id, { to, cc, bcc, subject, body, isHtml });
+      await saveDraftMutation.mutateAsync({
+        uuid: id,
+        to,
+        cc,
+        bcc,
+        subject,
+        textBody: isHtml ? stripHtml(body) : body,
+        htmlBody: isHtml ? body : null,
+        inReplyTo,
+        references,
+      });
+      return id;
+    };
     // Removed inline images must not go along as attachments.
-    void pruneRemovedInlineImages().then(() => enqueueMutation.mutate(
+    void pruneRemovedInlineImages().then(saveForLater).then((sendDraftId) => enqueueMutation.mutate(
       {
         to,
         cc,
@@ -366,12 +398,34 @@ export function ComposeDialog() {
         htmlBody: sendHtml,
         inReplyTo,
         references,
-        draftId,
+        draftId: sendDraftId,
         fromIdentityId,
         pgp: pgpParams ?? undefined,
+        sendAt,
       },
       {
         onSuccess: (data) => {
+          if (sendAt) {
+            // Undo for a few seconds reopens the message as it was; after
+            // that it is cancelled from the Outbox.
+            const clearTimer = setTimeout(() => {
+              toast.dismiss(`outbox-${data.id}`);
+              reset();
+            }, 6000);
+            toast.success(`Scheduled for ${formatSendTime(sendAt)}`, {
+              id: `outbox-${data.id}`,
+              duration: 6500,
+              action: {
+                label: "Undo",
+                onClick: () => {
+                  clearTimeout(clearTimer);
+                  cancelMutation.mutate(data.id);
+                  useComposeStore.setState({ isOpen: true });
+                },
+              },
+            });
+            return;
+          }
           const delayMs = (displayPrefs?.undo_send_delay ?? 5) * 1000;
           if (delayMs === 0) {
             toast.success("Message sent");
@@ -402,9 +456,14 @@ export function ComposeDialog() {
         },
         onError: (error) => {
           toast.error(`Failed to queue send: ${error.message}`);
+          if (sendAt) useComposeStore.setState({ isOpen: true });
         },
       }
-    ));
+    )).catch((error: unknown) => {
+      // Saving the draft for a later send failed: nothing was queued.
+      toast.error(`Could not save the message for later: ${error instanceof Error ? error.message : String(error)}`);
+      useComposeStore.setState({ isOpen: true });
+    });
   }, [
     pruneRemovedInlineImages,
     to,
@@ -418,6 +477,8 @@ export function ComposeDialog() {
     inReplyTo,
     references,
     draftId,
+    setDraftId,
+    saveDraftMutation,
     fromIdentityId,
     displayPrefs,
     enqueueMutation,
@@ -518,8 +579,9 @@ export function ComposeDialog() {
     }
   }, [pgpMode, pgpKeys, body, quotedText, to, cc, bcc, closeCompose, doSend, doEncryptAndSend, fromIdentityId, identities]);
 
-  const handleSend = useCallback(() => {
-    if (!to.trim() && !cc.trim() && !bcc.trim()) return;
+  // Send now (sendAt null) or later, once the attachment reminder is past.
+  const proceedSend = useCallback((sendAt: Date | null) => {
+    sendAtRef.current = sendAt;
 
     // If PGP mode is active and we have keys, prompt for passphrase first.
     if (pgpMode !== "off" && hasPgpKeys) {
@@ -529,7 +591,17 @@ export function ComposeDialog() {
 
     closeCompose();
     doSend();
-  }, [to, cc, bcc, closeCompose, doSend, pgpMode, hasPgpKeys]);
+  }, [closeCompose, doSend, pgpMode, hasPgpKeys]);
+
+  const handleSend = useCallback((sendAt: Date | null = null) => {
+    if (!to.trim() && !cc.trim() && !bcc.trim()) return;
+
+    if (needsAttachmentReminder(body, isHtml, attachments.length)) {
+      setAttachmentReminder({ sendAt });
+      return;
+    }
+    proceedSend(sendAt);
+  }, [to, cc, bcc, body, isHtml, attachments.length, proceedSend]);
 
   const handleDiscard = useCallback(() => {
     if (hasContent()) {
@@ -1184,14 +1256,15 @@ export function ComposeDialog() {
             {/* Footer */}
             <div className="flex items-center justify-between border-t border-border px-4 py-3">
               <div className="flex items-center gap-2">
+                <div className="inline-flex items-stretch">
                 <button
-                  onClick={handleSend}
+                  onClick={() => handleSend()}
                   disabled={
                     enqueueMutation.isPending ||
                     (!to.trim() && !cc.trim() && !bcc.trim())
                   }
                   className={cn(
-                    "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors",
+                    "inline-flex items-center gap-2 rounded-l-lg px-4 py-2 text-sm font-medium transition-colors",
                     "bg-primary text-primary-foreground hover:bg-primary/90",
                     "disabled:cursor-not-allowed disabled:opacity-50"
                   )}
@@ -1233,6 +1306,14 @@ export function ComposeDialog() {
                     </>
                   )}
                 </button>
+                <SendLaterMenu
+                  disabled={
+                    enqueueMutation.isPending ||
+                    (!to.trim() && !cc.trim() && !bcc.trim())
+                  }
+                  onPick={(at) => handleSend(at)}
+                />
+                </div>
                 <button
                   onClick={handleAttachFiles}
                   disabled={uploadMutation.isPending}
@@ -1346,6 +1427,18 @@ export function ComposeDialog() {
         open={showDiscardAlert}
         onOpenChange={setShowDiscardAlert}
         onConfirm={confirmDiscard}
+      />
+
+      <AttachmentReminderDialog
+        open={attachmentReminder !== null}
+        onOpenChange={(open) => {
+          if (!open) setAttachmentReminder(null);
+        }}
+        onConfirm={() => {
+          const pending = attachmentReminder;
+          setAttachmentReminder(null);
+          if (pending) proceedSend(pending.sendAt);
+        }}
       />
 
 
