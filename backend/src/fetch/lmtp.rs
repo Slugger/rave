@@ -161,14 +161,24 @@ pub async fn session<S: AsyncRead + AsyncWrite + Unpin>(
         return Ok(refusal(code, text, false));
     }
     let host = "rave";
-    let commands = [
+    let sender = clean_addr(sender);
+    for (i, cmd) in [
         format!("LHLO {host}\r\n"),
-        format!("MAIL FROM:<{}>\r\n", clean_addr(sender)),
+        format!("MAIL FROM:<{sender}>\r\n"),
         format!("RCPT TO:<{}>\r\n", clean_addr(recipient)),
-    ];
-    for cmd in &commands {
+    ]
+    .iter()
+    .enumerate()
+    {
         write.write_all(cmd.as_bytes()).await.map_err(|e| format!("LMTP write: {e}"))?;
-        let (code, text) = reply(&mut r).await?;
+        let (mut code, mut text) = reply(&mut r).await?;
+        // The sender comes from the message (its Return-Path): one the server
+        // does not take is the message's fault, not the setup's. Try once
+        // more with the null sender.
+        if i == 1 && code >= 500 && !sender.is_empty() {
+            write.write_all(b"MAIL FROM:<>\r\n").await.map_err(|e| format!("LMTP write: {e}"))?;
+            (code, text) = reply(&mut r).await?;
+        }
         if !(200..300).contains(&code) {
             let _ = write.write_all(b"QUIT\r\n").await;
             return Ok(refusal(code, text, false));
@@ -219,6 +229,8 @@ pub(crate) mod tests {
                         let upper = cmd.to_ascii_uppercase();
                         if upper.starts_with("LHLO") {
                             write.write_all(b"250-fake\r\n250-PIPELINING\r\n250 ENHANCEDSTATUSCODES\r\n").await.unwrap();
+                        } else if upper.starts_with("MAIL") && upper.contains("BAD") {
+                            write.write_all(b"501 5.5.4 Invalid FROM: address\r\n").await.unwrap();
                         } else if upper.starts_with("RCPT") && upper.contains("NOBODY") {
                             write.write_all(b"550 5.1.1 <nobody> User doesn't exist\r\n").await.unwrap();
                         } else if upper.starts_with("DATA") {
@@ -297,6 +309,13 @@ pub(crate) mod tests {
         let (port, _rx) = fake_server("250 ok\r\n").await;
         let out = deliver("127.0.0.1", port, "", "nobody@demo", b"x\r\n").await.unwrap();
         assert!(matches!(out, LmtpOutcome::Refused(ref m) if m.starts_with("550")), "{out:?}");
+        // A Return-Path the server will not take: sent again with <>, delivered.
+        let (port, mut rx) = fake_server("250 ok\r\n").await;
+        let out = deliver("127.0.0.1", port, "bad\"\\x@[", "anna@demo", b"x\r\n").await.unwrap();
+        assert_eq!(out, LmtpOutcome::Delivered);
+        let (commands, _) = rx.recv().await.unwrap();
+        assert!(commands[1].starts_with("MAIL FROM:<bad"));
+        assert_eq!(commands[2], "MAIL FROM:<>");
         // Nothing listening: an error, to be tried again.
         let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = closed.local_addr().unwrap().port();
