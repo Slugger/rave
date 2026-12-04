@@ -35,7 +35,7 @@ version may change configuration or behaviour. Details of each change are in
     and back on.
   - *Conversation view* off lists every message on its own row instead of one row
     per conversation, and the reading pane shows just that message.
-  - *Mark as read*: when opened (as before), after 2, 5 or 10 seconds, or never
+  - *Mark as read*: on open (as before), after 2, 5 or 10 seconds, or never
     (then only *Mark as read* or `U`). Moving on before the delay leaves the
     message unread.
 - Server-side Sieve filters can tag: "Tag with" writes `addflag "<keyword>"`

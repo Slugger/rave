@@ -35,7 +35,7 @@ import { applyConversationView } from "@/lib/layoutPrefs";
 
 /** Mark-as-read choices: seconds, 0 = when opened, -1 = never. */
 const MARK_READ_OPTIONS: { value: string; label: string }[] = [
-  { value: "0", label: "When opened" },
+  { value: "0", label: "On open" },
   { value: "2", label: "2s" },
   { value: "5", label: "5s" },
   { value: "10", label: "10s" },
