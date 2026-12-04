@@ -28,6 +28,10 @@ version may change configuration or behaviour. Details of each change are in
   with keywords in existing scripts (Roundcube's too) open as tag actions.
 
 ### Fixed
+- Deleting a tag removes its keyword from every message on the mail server, in every
+  folder (`UID SEARCH KEYWORD`, then batched `UID STORE -FLAGS`), not only from the
+  messages Rave had cached. A long removal goes on in the background, and the app
+  says so; until it is done the keyword does not come back as a tag.
 - A draft scheduled with "Send later" could be opened from Drafts and sent again, so
   the mail went twice. Such a draft now shows "Scheduled for …" in Drafts and opens
   the Outbox (send it now, or cancel it to edit) instead of the editor; and sending a

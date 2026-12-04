@@ -8,6 +8,7 @@ import { useTags, useCreateTag, useDeleteTag } from "@/hooks/useTags";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { useUiStore } from "@/stores/useUiStore";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 
 const PRESET_COLORS = [
   "#ef4444", // red
@@ -97,17 +98,27 @@ export function TagSection() {
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              // The tag is an IMAP keyword: deleting it takes it off its
-              // messages on the server, so other mail programs lose it too.
+              // The tag is an IMAP keyword: deleting it takes it off all its
+              // messages on the server (in every folder, also ones Rave hasn't
+              // loaded), so other mail programs lose it too.
               if (
                 tag.message_count > 0 &&
                 !window.confirm(
-                  `Delete the tag "${tag.name}"? It is removed from ${tag.message_count} message${tag.message_count === 1 ? "" : "s"} on the mail server, also in other mail programs.`,
+                  `Delete the tag "${tag.name}"? It is removed from all its messages on the mail server (${tag.message_count} here), also in other mail programs.`,
                 )
               ) {
                 return;
               }
-              deleteTag.mutate(tag.id);
+              deleteTag.mutate(tag.id, {
+                onSuccess: (res) => {
+                  if (res?.status === "removing") {
+                    toast.info(
+                      `Tag "${tag.name}" deleted. It is still being removed from messages on the mail server, in the background.`,
+                    );
+                  }
+                },
+                onError: (e) => toast.error(`Could not delete the tag: ${e.message}`),
+              });
             }}
             className="hidden rounded p-0.5 text-muted-foreground hover:text-destructive group-hover:block"
             title="Delete tag"

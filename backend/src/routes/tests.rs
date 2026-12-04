@@ -10,7 +10,7 @@
     use tempfile::TempDir;
     use tower::ServiceExt;
 
-    use crate::imap::client::mock::MockImapClient;
+    use crate::imap::client::mock::{KeywordStore, MockImapClient};
     use crate::imap::client::{
         EmailAddress, ImapAttachment, ImapError, ImapFolder, ImapMessageBody, ImapMessageHeader,
     };
@@ -4184,7 +4184,18 @@
                     .unwrap();
             }
             drop(conn);
-            let mock = Arc::new(MockImapClient::new().with_keywordless_folders(&["Archive"]));
+            let folder = |name: &str, attrs: &[&str]| crate::imap::client::ImapFolder {
+                name: name.to_string(),
+                delimiter: Some("/".to_string()),
+                attributes: attrs.iter().map(|a| a.to_string()).collect(),
+            };
+            let mock = Arc::new(
+                MockImapClient::new()
+                    .with_keywordless_folders(&["Archive"])
+                    .with_folders(vec![folder("INBOX", &[]), folder("Archive", &[]), folder("Lists", &["\\Noselect"])])
+                    // Tagged by another program, never cached by Rav.
+                    .with_server_keyword("Archive", "$label2", [40, 41]),
+            );
             let imap_client: Arc<dyn ImapClient> = mock.clone();
             let app = create_router(AppServices {
                 config,
@@ -4301,11 +4312,18 @@
             Some(serde_json::json!({ "messages": [{ "uid": 1, "folder": t.folder_id }, { "uid": 2, "folder": t.folder_id }] })),
         )
         .await;
-        let (status, _) = t.call("DELETE", &format!("/api/tags/{id}"), None).await;
+        let (status, res) = t.call("DELETE", &format!("/api/tags/{id}"), None).await;
         assert_eq!(status, StatusCode::OK);
+        assert_eq!(res["status"], "deleted");
+        // Removed on the server in every selectable folder, also from messages Rav never cached.
+        let removals: Vec<KeywordStore> =
+            t.mock.keyword_stores.lock().unwrap().iter().filter(|s| !s.3).cloned().collect();
         assert_eq!(
-            t.mock.keyword_stores.lock().unwrap().last().unwrap(),
-            &("INBOX".to_string(), vec![1, 2], vec!["$label2".to_string()], false)
+            removals,
+            [
+                ("INBOX".to_string(), vec![1, 2], vec!["$label2".to_string()], false),
+                ("Archive".to_string(), vec![40, 41], vec!["$label2".to_string()], false),
+            ]
         );
         assert_eq!(t.flags("INBOX", 1), "\\Seen");
         let (_, tags) = t.call("GET", "/api/tags", None).await;

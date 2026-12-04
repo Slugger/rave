@@ -97,7 +97,11 @@ fn taken_keywords(conn: &Connection) -> Result<HashSet<String>, String> {
     let rows = stmt
         .query_map([], |row| row.get::<_, String>(0))
         .map_err(|e| format!("Failed to query keywords: {e}"))?;
-    rows.collect::<Result<_, _>>().map_err(|e| format!("Failed to read keyword: {e}"))
+    let mut taken: HashSet<String> = rows.collect::<Result<_, _>>().map_err(|e| format!("Failed to read keyword: {e}"))?;
+    // A deleted tag's keyword is not reused while it is still being removed
+    // from the server: the removal would strip it from the new tag's messages.
+    taken.extend(removing_keywords(conn)?);
+    Ok(taken)
 }
 
 /// Give tags from before V052 their keyword.
@@ -213,6 +217,8 @@ pub fn ensure_tags_for_keywords<'a>(
 ) -> Result<bool, String> {
     let tags = all_tags(conn)?;
     let mut known: HashSet<String> = tags.iter().map(|t| t.keyword.to_ascii_lowercase()).collect();
+    // Keywords of deleted tags that are still on some messages don't come back as tags.
+    known.extend(removing_keywords(conn)?);
     let mut names: HashSet<String> = tags.iter().map(|t| t.name.to_lowercase()).collect();
     let mut created = false;
     for kw in keywords {
@@ -312,6 +318,61 @@ pub fn delete_tag(conn: &Connection, id: &str) -> Result<bool, String> {
         .execute("DELETE FROM tags WHERE id = ?1", params![id])
         .map_err(|e| format!("Failed to delete tag: {e}"))?;
     Ok(deleted > 0)
+}
+
+// ---------------------------------------------------------------------------
+// Deleting a tag everywhere
+// ---------------------------------------------------------------------------
+
+/// `user_meta` key prefix marking a deleted tag's keyword that is still being
+/// removed from the server; the value is the keyword as stored.
+const REMOVING_PREFIX: &str = "tag_removing:";
+
+/// Lowercase keywords of deleted tags still being removed from the server.
+fn removing_keywords(conn: &Connection) -> Result<HashSet<String>, String> {
+    Ok(pending_tag_removals(conn)?.into_iter().map(|k| k.to_ascii_lowercase()).collect())
+}
+
+/// Keywords of deleted tags still to be removed from the server.
+pub fn pending_tag_removals(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT value FROM user_meta WHERE key LIKE ?1 ORDER BY key")
+        .map_err(|e| format!("Failed to prepare pending removals: {e}"))?;
+    let rows = stmt
+        .query_map(params![format!("{REMOVING_PREFIX}%")], |row| row.get::<_, String>(0))
+        .map_err(|e| format!("Failed to query pending removals: {e}"))?;
+    rows.collect::<Result<_, _>>().map_err(|e| format!("Failed to read pending removal: {e}"))
+}
+
+/// Delete a tag at once in Rav: its keyword leaves the cached flags, its
+/// local rows and record go, and the keyword is marked for removal from the
+/// server (see [`finish_tag_removal`]), so it does not come back as a tag
+/// from messages not yet cleaned. Returns the keyword, or None when there is
+/// no such tag.
+pub fn start_tag_removal(conn: &Connection, id: &str) -> Result<Option<String>, String> {
+    let Some(tag) = get_tag(conn, id)? else { return Ok(None) };
+    let tx = conn.unchecked_transaction().map_err(|e| format!("Failed to begin: {e}"))?;
+    for (folder, uids) in uids_with_keyword(&tx, &tag.keyword)? {
+        set_keyword_in_cache(&tx, &folder, &uids, &tag.keyword, false)?;
+    }
+    tx.execute(
+        "INSERT OR REPLACE INTO user_meta (key, value) VALUES (?1, ?2)",
+        params![format!("{REMOVING_PREFIX}{}", tag.keyword.to_ascii_lowercase()), tag.keyword],
+    )
+    .map_err(|e| format!("Failed to mark keyword for removal: {e}"))?;
+    delete_tag(&tx, id)?;
+    tx.commit().map_err(|e| format!("Failed to commit tag delete: {e}"))?;
+    Ok(Some(tag.keyword))
+}
+
+/// The keyword is gone from every folder on the server.
+pub fn finish_tag_removal(conn: &Connection, keyword: &str) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM user_meta WHERE key = ?1",
+        params![format!("{REMOVING_PREFIX}{}", keyword.to_ascii_lowercase())],
+    )
+    .map_err(|e| format!("Failed to clear removal mark: {e}"))?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -619,6 +680,28 @@ mod tests {
     fn tag_ref(conn: &Connection, id: &str) -> TagRef {
         let t = get_tag(conn, id).unwrap().unwrap();
         TagRef { id: t.id, keyword: t.keyword }
+    }
+
+    #[test]
+    fn a_deleted_tag_stays_gone_while_its_keyword_is_removed() {
+        let conn = open_test_db();
+        let kw = create_tag(&conn, "t1", "Kvitton", "#fff").unwrap();
+        insert_message(&conn, "INBOX", 1, &format!("\\Seen,{kw}"));
+        assert_eq!(start_tag_removal(&conn, "t1").unwrap().as_deref(), Some(kw.as_str()));
+        assert_eq!(start_tag_removal(&conn, "t1").unwrap(), None);
+        let flags: String = conn.query_row("SELECT flags FROM messages WHERE uid = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(flags, "\\Seen");
+        assert_eq!(pending_tag_removals(&conn).unwrap(), std::slice::from_ref(&kw));
+
+        // Messages the cache hadn't cleaned yet (a sync racing the removal) don't recreate it,
+        // and a new tag of the same name gets another keyword.
+        insert_message(&conn, "Archive", 7, &kw);
+        assert!(!discover_keyword_tags(&conn).unwrap());
+        assert!(list_tags(&conn).unwrap().is_empty());
+        assert_ne!(create_tag(&conn, "t2", "Kvitton", "#fff").unwrap(), kw);
+
+        finish_tag_removal(&conn, &kw).unwrap();
+        assert!(pending_tag_removals(&conn).unwrap().is_empty());
     }
 
     #[test]

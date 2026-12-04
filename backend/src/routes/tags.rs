@@ -294,11 +294,93 @@ pub async fn update_tag_handler(
     }
 }
 
+/// UIDs per `UID STORE` when a keyword is removed from a whole folder.
+pub(crate) const KEYWORD_STORE_BATCH: usize = 500;
+
+/// How long deleting a tag waits for the server before answering; the
+/// removal goes on in the background after that.
+const DELETE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Attempts at removing a deleted tag's keyword from the server.
+const REMOVAL_ATTEMPTS: u32 = 3;
+
+/// Remove `keyword` from every message in `folder` on the server: `UID
+/// SEARCH KEYWORD`, then `UID STORE -FLAGS.SILENT` in batches of
+/// [`KEYWORD_STORE_BATCH`]. Returns the UIDs it was removed from.
+pub(crate) async fn remove_keyword_in_folder(
+    imap_client: &dyn ImapClient,
+    creds: &ImapCredentials,
+    folder: &str,
+    keyword: &str,
+) -> Result<Vec<u32>, crate::imap::client::ImapError> {
+    let uids = imap_client.search_keyword(creds, folder, keyword).await?;
+    for batch in uids.chunks(KEYWORD_STORE_BATCH) {
+        imap_client.store_keywords(creds, folder, batch, &[keyword], false).await?;
+    }
+    Ok(uids)
+}
+
+/// Remove a deleted tag's keyword from every selectable folder on the server
+/// and from those messages' cached flags. When every folder is done, the
+/// keyword's removal mark is cleared. Returns whether it was.
+pub(crate) async fn remove_keyword_everywhere(
+    imap_client: &dyn ImapClient,
+    creds: &ImapCredentials,
+    db_pool_manager: &db::pool::DbPoolManager,
+    user_hash: &str,
+    keyword: &str,
+) -> bool {
+    let folders = match imap_client.list_folders(creds).await {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::warn!(error = %e, "Removing a deleted tag: listing folders failed");
+            return false;
+        }
+    };
+    let mut complete = true;
+    let mut removed = 0usize;
+    for folder in folders.iter().filter(|f| {
+        !f.attributes.iter().any(|a| a.eq_ignore_ascii_case("\\Noselect") || a.eq_ignore_ascii_case("\\NonExistent"))
+    }) {
+        match remove_keyword_in_folder(imap_client, creds, &folder.name, keyword).await {
+            Ok(uids) if uids.is_empty() => {}
+            Ok(uids) => {
+                removed += uids.len();
+                // A sync may have brought the keyword back into the cache meanwhile.
+                let (folder_name, kw) = (folder.name.clone(), keyword.to_string());
+                if let Err(e) = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+                    db::tags::set_keyword_in_cache(conn, &folder_name, &uids, &kw, false)
+                })
+                .await
+                {
+                    tracing::debug!(error = %e, "Removing a deleted tag: cache update failed");
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, folder = %folder.name, "Removing a deleted tag's keyword failed here");
+                complete = false;
+            }
+        }
+    }
+    if complete {
+        let kw = keyword.to_string();
+        if let Err(e) = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| db::tags::finish_tag_removal(conn, &kw)).await {
+            tracing::warn!(error = %e, "Removing a deleted tag: clearing the mark failed");
+            return false;
+        }
+        tracing::info!(keyword = %keyword, messages = removed, "Deleted tag's keyword removed from the server");
+    }
+    complete
+}
+
 /// `DELETE /api/tags/{id}`
 ///
-/// Removes the tag's keyword from every cached message that has it (one
-/// `UID STORE -FLAGS` per folder) and from the cache, then the tag itself.
-/// If the server fails, the tag stays so the delete can be retried.
+/// Deletes the tag in Rav at once (record, local rows, keyword in the cached
+/// flags), then removes its keyword from every message on the server, also
+/// ones Rav never cached: per selectable folder `UID SEARCH KEYWORD` and
+/// batched `UID STORE -FLAGS`. Answers `"deleted"` when that finished within
+/// a few seconds, else `"removing"` while it goes on in the background (with
+/// retries). Until it is done the keyword does not come back as a tag.
 pub async fn delete_tag_handler(
     Extension(session): Extension<SessionState>,
     Extension(config): Extension<Arc<AppConfig>>,
@@ -306,35 +388,31 @@ pub async fn delete_tag_handler(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {
-    let tag = load_tag(&db_pool_manager, &session.user_hash, &id).await?;
-    let keyword = tag.keyword.clone();
-    let tagged = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-        db::tags::uids_with_keyword(conn, &keyword)
-    })
-    .await
-    .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
-    if !tagged.is_empty() {
-        let creds = crate::routes::messages::build_creds(&session, &config)?;
-        for (folder, uids) in tagged {
-            let ctx = TagCtx { imap_client: imap_client.as_ref(), creds: &creds, db_pool_manager: &db_pool_manager, user_hash: &session.user_hash };
-            set_tag_on_messages(ctx, &tag, &folder, uids, false)
-                .await
-                .map_err(AppError::ServiceUnavailable)?;
-        }
-    }
-
-    let deleted = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
+    let creds = crate::routes::messages::build_creds(&session, &config)?;
+    let keyword = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
         let id = id.clone();
-        move |conn| db::tags::delete_tag(conn, &id)
+        move |conn| db::tags::start_tag_removal(conn, &id)
     })
     .await
-    .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
+    .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?
+    .ok_or_else(|| AppError::NotFound(format!("Tag '{id}' not found")))?;
 
-    if deleted {
-        Ok(Json(serde_json::json!({ "status": "deleted" })).into_response())
-    } else {
-        Err(AppError::NotFound(format!("Tag '{id}' not found")))
-    }
+    let user_hash = session.user_hash.clone();
+    let mut task = tokio::spawn(async move {
+        for attempt in 1..=REMOVAL_ATTEMPTS {
+            if remove_keyword_everywhere(imap_client.as_ref(), &creds, &db_pool_manager, &user_hash, &keyword).await {
+                return true;
+            }
+            if attempt < REMOVAL_ATTEMPTS {
+                tokio::time::sleep(std::time::Duration::from_secs(30 * u64::from(attempt))).await;
+            }
+        }
+        tracing::warn!(keyword = %keyword, "Gave up removing a deleted tag's keyword from the server");
+        false
+    });
+    let done = matches!(tokio::time::timeout(DELETE_WAIT, &mut task).await, Ok(Ok(true)));
+    let status = if done { "deleted" } else { "removing" };
+    Ok(Json(serde_json::json!({ "status": status })).into_response())
 }
 
 /// `POST /api/tags/{id}/messages`
@@ -465,4 +543,32 @@ pub async fn get_message_tags_handler(
     .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
 
     Ok(Json(MessageTagsResponse { tags }).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::imap::client::mock::MockImapClient;
+
+    fn creds() -> ImapCredentials {
+        ImapCredentials { host: "imap.example.com".into(), port: 993, tls: true, email: "a@example.com".into(), password: "x".into() }
+    }
+
+    #[tokio::test]
+    async fn keyword_removal_searches_then_stores_in_batches() {
+        let mock = MockImapClient::new().with_server_keyword("INBOX", "kvitton", 1..=1200).with_server_keyword("INBOX", "other", [3]);
+        let uids = remove_keyword_in_folder(&mock, &creds(), "INBOX", "kvitton").await.unwrap();
+        assert_eq!(uids.len(), 1200);
+        let stores = mock.keyword_stores.lock().unwrap().clone();
+        let sizes: Vec<usize> = stores.iter().map(|s| s.1.len()).collect();
+        assert_eq!(sizes, [KEYWORD_STORE_BATCH, KEYWORD_STORE_BATCH, 200]);
+        assert!(stores.iter().all(|s| s.0 == "INBOX" && s.2 == ["kvitton"] && !s.3));
+        assert_eq!(stores[1].1.first(), Some(&501));
+        // Gone now; other keywords untouched.
+        assert!(mock.search_keyword(&creds(), "INBOX", "kvitton").await.unwrap().is_empty());
+        assert_eq!(mock.search_keyword(&creds(), "INBOX", "other").await.unwrap(), [3]);
+        // Nothing to do: no STORE at all.
+        assert!(remove_keyword_in_folder(&mock, &creds(), "INBOX", "kvitton").await.unwrap().is_empty());
+        assert_eq!(mock.keyword_stores.lock().unwrap().len(), 3);
+    }
 }

@@ -27,6 +27,9 @@ pub struct MockImapClient {
     keywordless_folders: Mutex<Vec<String>>,
     /// Every `store_keywords` call that stored: (folder, uids, keywords, add).
     pub keyword_stores: Mutex<Vec<KeywordStore>>,
+    /// Keywords on the "server": (folder, lowercase keyword) -> UIDs. Kept
+    /// up to date by `store_keywords`; `search_keyword` reads it.
+    server_keywords: Mutex<std::collections::HashMap<(String, String), std::collections::BTreeSet<u32>>>,
 }
 
 impl MockImapClient {
@@ -44,7 +47,20 @@ impl MockImapClient {
             unparseable_uids: Mutex::new(Vec::new()),
             keywordless_folders: Mutex::new(Vec::new()),
             keyword_stores: Mutex::new(Vec::new()),
+            server_keywords: Mutex::new(std::collections::HashMap::new()),
         }
+    }
+
+    /// Messages in `folder` that carry `keyword` on the server (whether or
+    /// not Rav has them cached).
+    pub fn with_server_keyword(self, folder: &str, keyword: &str, uids: impl IntoIterator<Item = u32>) -> Self {
+        self.server_keywords
+            .lock()
+            .unwrap()
+            .entry((folder.to_string(), keyword.to_ascii_lowercase()))
+            .or_default()
+            .extend(uids);
+        self
     }
 
     /// Pre-load folders that `list_folders` will return.
@@ -329,7 +345,36 @@ impl ImapClient for MockImapClient {
             keywords.iter().map(|k| k.to_string()).collect(),
             add,
         ));
+        let mut server = self.server_keywords.lock().unwrap();
+        for kw in keywords {
+            let set = server.entry((folder.to_string(), kw.to_ascii_lowercase())).or_default();
+            for uid in uids {
+                if add {
+                    set.insert(*uid);
+                } else {
+                    set.remove(uid);
+                }
+            }
+        }
         Ok(true)
+    }
+
+    async fn search_keyword(
+        &self,
+        _creds: &ImapCredentials,
+        folder: &str,
+        keyword: &str,
+    ) -> Result<Vec<u32>, ImapError> {
+        if let Some(ref err) = *self.should_fail.lock().unwrap() {
+            return Err(clone_error(err));
+        }
+        Ok(self
+            .server_keywords
+            .lock()
+            .unwrap()
+            .get(&(folder.to_string(), keyword.to_ascii_lowercase()))
+            .map(|s| s.iter().copied().collect())
+            .unwrap_or_default())
     }
 
     async fn move_message_bulk(
