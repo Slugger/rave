@@ -4,10 +4,6 @@ What Rave is missing compared with the clients people switch from (Gmail, Fastma
 Proton, Thunderbird, Roundcube, SnappyMail), roughly in the order it would be built. Ideas and
 votes are welcome in the issues.
 
-## Next
-
-- **Templates**: canned replies per account, picked from compose.
-
 ## Later
 
 - **Gmail mode**: OAuth2 sign-in for Gmail accounts, labels shown either as tags (through

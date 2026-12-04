@@ -97,6 +97,11 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   setting that all devices follow; every date and time in Rav uses it, including the event form.
 - **The view is in the URL**: a reload keeps the open folder, message, search or settings tab, and the
   browser's Back/Forward move between views.
+- **Templates** (canned replies): the Templates button in the compose toolbar lists them and inserts
+  the picked one at the cursor, filling the subject if it is still empty; *Save as template…* keeps
+  the current text (without the signature) and subject under a name. Settings → Templates lists,
+  renames, edits (same editor) and deletes them. `{name}`/`{first_name}` are replaced with the first
+  To recipient's display name when there is one. Stored per user on the server (`/api/templates`).
 - **Saved searches**: the bookmark in the search field saves the search; saved searches are listed
   under the folders (click runs it, double-click renames, × removes) and kept on the server.
 - **Search by tag and negated operators**: `tag:name` (`tag:"to do"`, by name or keyword) and

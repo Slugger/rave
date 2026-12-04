@@ -7,6 +7,11 @@ version may change configuration or behaviour. Details of each change are in
 ## [Unreleased]
 
 ### Added
+- **Templates** (canned replies): the Templates button in the compose toolbar inserts a
+  template at the cursor (its subject fills an empty subject) and saves the current text
+  and subject as a new one; Settings → Templates lists, renames, edits and deletes them.
+  `{name}` and `{first_name}` become the first To recipient's name when it is known.
+  Saved with the account.
 - `has:invite` (also `has:meeting`, `is:invite`) finds meeting invitations, so they
   can be a saved search.
 - The search field suggests values while you type an operator: people for
