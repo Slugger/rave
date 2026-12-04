@@ -79,6 +79,15 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   once. The bottom tab bar only appears when it has more than one tab. The reading header has a
   trash button (with *Undo*); the floating button writes mail in the mail view, creates an event in
   the calendar and is hidden in contacts and settings. The logo goes to the inbox.
+- **Swipe actions** (phones): swipe a message row right or left to act on it. The row follows the
+  finger over a coloured strip with the action; past about 40% of the width letting go performs it
+  (with a short vibration where the phone supports it), less springs back. Settings → Display →
+  *Swipe actions* picks each side: nothing, archive, delete, mark as read/unread, star/unstar, move
+  to spam or snooze (opens the snooze picker as a sheet). Defaults: right marks read/unread, left
+  archives (deletes when the account has no archive folder). Archive, delete and spam take the
+  whole conversation of the row in that folder, slide the row out and offer *Undo*. Vertical
+  scrolling is not affected (the first 10 px decide the direction), touches at the screen edge are
+  left to the back gesture, and with reduced motion the row does not slide. Saved with the account.
 - **Snooze** (*Snooze* in the reading pane, the phone's *More* menu and the selection bar, or `B`):
   *Later today*, *Tomorrow*, *This weekend*, *Next week* or a chosen date and time. The
   conversation moves to a *Snoozed* folder on the server (created on first use, listed after Inbox

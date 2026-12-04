@@ -2055,6 +2055,48 @@
         (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
     }
 
+    async fn send_json(app: axum::Router, method: &str, uri: &str, body: Option<String>, auth: (&str, &str, &str)) -> (StatusCode, serde_json::Value) {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("x-requested-with", "XMLHttpRequest")
+            .header("content-type", "application/json");
+        for (name, value) in auth_headers(auth.0, auth.1, auth.2) {
+            req = req.header(name, value);
+        }
+        let body = body.map(Body::from).unwrap_or_else(Body::empty);
+        let response = app.oneshot(req.body(body).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    #[tokio::test]
+    async fn swipe_actions_are_saved_with_the_display_preferences() {
+        let data_dir = TempDir::new().unwrap();
+        let (app, _folder_id, browser_id, account_id, token, _user_hash) = setup_bulk_test_messages(&data_dir, "INBOX");
+        let auth = (browser_id.as_str(), account_id.as_str(), token.as_str());
+
+        let (status, json) = send_json(app.clone(), "GET", "/api/settings/display", None, auth).await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+        assert_eq!(json["swipe_right"], "read");
+        assert_eq!(json["swipe_left"], "archive");
+
+        let body = r#"{"swipe_right":"star","swipe_left":"snooze"}"#.to_string();
+        let (status, json) = send_json(app.clone(), "PUT", "/api/settings/display", Some(body), auth).await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+        assert_eq!(json["swipe_right"], "star");
+        assert_eq!(json["swipe_left"], "snooze");
+
+        let body = r#"{"swipe_left":"launch"}"#.to_string();
+        let (status, json) = send_json(app.clone(), "PUT", "/api/settings/display", Some(body), auth).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+
+        let (_, json) = send_json(app, "GET", "/api/settings/display", None, auth).await;
+        assert_eq!(json["swipe_right"], "star");
+        assert_eq!(json["swipe_left"], "snooze", "a rejected value leaves the saved one");
+    }
+
     #[tokio::test]
     async fn snoozing_moves_the_conversation_and_records_it() {
         let data_dir = TempDir::new().unwrap();

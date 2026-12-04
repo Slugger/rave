@@ -41,6 +41,14 @@ const MARK_READ_OPTIONS: { value: string; label: string }[] = [
   { value: "10", label: "10s" },
   { value: "-1", label: "Never" },
 ];
+import {
+  DEFAULT_SWIPE_LEFT,
+  DEFAULT_SWIPE_RIGHT,
+  parseSwipeAction,
+  SWIPE_ACTION_LABELS,
+  SWIPE_ACTIONS,
+  type SwipeAction,
+} from "@/lib/swipe";
 
 function SegmentedControl<T extends string>({
   label,
@@ -160,6 +168,8 @@ export function DisplaySettings() {
         deep_index: false,
         mobile_nav_tabs: null,
         mobile_compose: null,
+        swipe_right: DEFAULT_SWIPE_RIGHT,
+        swipe_left: DEFAULT_SWIPE_LEFT,
         palette: "rave",
         reading_pane: "right",
         conversation_view: true,
@@ -367,6 +377,8 @@ export function DisplaySettings() {
         />
       </div>
 
+      <SwipeSection prefs={prefs} updatePrefs={updatePrefs} />
+
       <MobileNavSection prefs={prefs} updatePrefs={updatePrefs} />
 
       <button
@@ -376,6 +388,63 @@ export function DisplaySettings() {
       >
         Reset to defaults
       </button>
+    </div>
+  );
+}
+
+/** What swiping a message row does on a phone. */
+function SwipeSection({
+  prefs,
+  updatePrefs,
+}: {
+  prefs: NonNullable<ReturnType<typeof useDisplayPreferences>["data"]>;
+  updatePrefs: ReturnType<typeof useUpdateDisplayPreferences>;
+}) {
+  const sides = [
+    {
+      key: "swipe_right",
+      label: "Swipe right",
+      value: parseSwipeAction(prefs.swipe_right, DEFAULT_SWIPE_RIGHT),
+    },
+    {
+      key: "swipe_left",
+      label: "Swipe left",
+      value: parseSwipeAction(prefs.swipe_left, DEFAULT_SWIPE_LEFT),
+    },
+  ] as const;
+
+  return (
+    <div className="space-y-3">
+      <div>
+        <h3 className="text-sm font-semibold">Swipe actions</h3>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          What swiping a message in the list does on a phone or other small touch screen.
+          Archive deletes instead when the account has no archive folder.
+        </p>
+      </div>
+      <div className="divide-y divide-border rounded-lg border border-border">
+        {sides.map((side) => (
+          <label key={side.key} className="flex items-center justify-between gap-4 p-4">
+            <span className="text-sm font-medium">{side.label}</span>
+            <select
+              value={side.value}
+              onChange={(e) =>
+                updatePrefs.mutate(
+                  { [side.key]: e.target.value as SwipeAction },
+                  { onError: (err) => toast.error(`Failed to update: ${err.message}`) },
+                )
+              }
+              className="rounded-md border border-border bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
+            >
+              {SWIPE_ACTIONS.map((a) => (
+                <option key={a} value={a}>
+                  {SWIPE_ACTION_LABELS[a]}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+      </div>
     </div>
   );
 }

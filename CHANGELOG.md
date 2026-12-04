@@ -7,6 +7,11 @@ version may change configuration or behaviour. Details of each change are in
 ## [Unreleased]
 
 ### Added
+- **Swipe actions on phones**: swipe a message right or left to act on it. Each side is
+  set in Settings → Display → Swipe actions (nothing, archive, delete, mark as
+  read/unread, star/unstar, move to spam, snooze); by default right marks read/unread
+  and left archives (or deletes when there is no archive folder). Archive, delete and
+  spam act on the whole conversation and can be undone. Saved with the account.
 - **Templates** (canned replies): the Templates button in the compose toolbar inserts a
   template at the cursor (its subject fills an empty subject) and saves the current text
   and subject as a new one; Settings → Templates lists, renames, edits and deletes them.

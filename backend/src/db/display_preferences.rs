@@ -1,6 +1,11 @@
 use rusqlite::Connection;
 use serde::{Deserialize, Deserializer, Serialize};
 
+/// What a swipe on a message row can do (Settings → Display, phones).
+pub const SWIPE_ACTIONS: &[&str] = &["none", "archive", "delete", "read", "star", "spam", "snooze"];
+pub const DEFAULT_SWIPE_RIGHT: &str = "read";
+pub const DEFAULT_SWIPE_LEFT: &str = "archive";
+
 #[derive(Debug, Clone, Serialize)]
 pub struct DisplayPreferences {
     pub density: String,
@@ -13,6 +18,9 @@ pub struct DisplayPreferences {
     pub mobile_nav_style: Option<String>,
     pub mobile_nav_tabs: Option<String>,
     pub mobile_compose: Option<String>,
+    /// What swiping a message row right / left does on a phone (see SWIPE_ACTIONS).
+    pub swipe_right: String,
+    pub swipe_left: String,
     /// Seconds to wait before actually sending (0 = send immediately).
     pub undo_send_delay: i64,
     /// 'browser' or 'iso' (Swedish style: 2026-12-03 14:00).
@@ -41,6 +49,10 @@ pub struct UpdateDisplayPreferences {
     pub mobile_nav_style: Option<String>,
     pub mobile_nav_tabs: Option<String>,
     pub mobile_compose: Option<String>,
+    #[serde(default)]
+    pub swipe_right: Option<String>,
+    #[serde(default)]
+    pub swipe_left: Option<String>,
     #[serde(default)]
     pub date_format: Option<String>,
     pub undo_send_delay: Option<i64>,
@@ -75,7 +87,8 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
         "SELECT density, theme, language, compose_format, deep_index, animation_mode, updated_at,
                 mobile_nav_style, mobile_nav_tabs, mobile_compose, undo_send_delay, date_format,
                 palette, custom_accent, custom_tint,
-                reading_pane, conversation_view, mark_read_delay
+                reading_pane, conversation_view, mark_read_delay,
+                swipe_right, swipe_left
          FROM display_preferences WHERE id = 1",
         [],
         |row| {
@@ -91,6 +104,8 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 mobile_nav_style: row.get(7)?,
                 mobile_nav_tabs: row.get(8)?,
                 mobile_compose: row.get(9)?,
+                swipe_right: row.get::<_, Option<String>>("swipe_right")?.unwrap_or_else(|| DEFAULT_SWIPE_RIGHT.to_string()),
+                swipe_left: row.get::<_, Option<String>>("swipe_left")?.unwrap_or_else(|| DEFAULT_SWIPE_LEFT.to_string()),
                 undo_send_delay: row.get::<_, Option<i64>>(10)?.unwrap_or(5),
                 date_format: row.get::<_, Option<String>>(11)?.unwrap_or_else(|| "browser".to_string()),
                 palette: row.get::<_, Option<String>>(12)?.unwrap_or_else(|| "rave".to_string()),
@@ -116,6 +131,8 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             mobile_nav_style: None,
             mobile_nav_tabs: None,
             mobile_compose: None,
+            swipe_right: DEFAULT_SWIPE_RIGHT.to_string(),
+            swipe_left: DEFAULT_SWIPE_LEFT.to_string(),
             undo_send_delay: 5,
             date_format: "browser".to_string(),
             palette: "rave".to_string(),
@@ -213,6 +230,16 @@ pub fn update_preferences(
         sets.push(format!("mobile_compose = ?{idx}"));
         values.push(Box::new(v.clone()));
         idx += 1;
+    }
+    for (column, value) in [("swipe_right", &data.swipe_right), ("swipe_left", &data.swipe_left)] {
+        if let Some(v) = value {
+            if !SWIPE_ACTIONS.contains(&v.as_str()) {
+                return Err(format!("Invalid {column}: {v}"));
+            }
+            sets.push(format!("{column} = ?{idx}"));
+            values.push(Box::new(v.clone()));
+            idx += 1;
+        }
     }
     if let Some(ref v) = data.date_format {
         if v != "browser" && v != "iso" {
@@ -326,6 +353,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -357,6 +386,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -387,6 +418,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -418,6 +451,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -447,6 +482,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -476,6 +513,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -506,6 +545,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -535,6 +576,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -573,6 +616,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -602,6 +647,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -631,6 +678,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -654,6 +703,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -683,6 +734,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -706,6 +759,8 @@ mod tests {
                 mobile_nav_style: None,
                 mobile_nav_tabs: None,
                 mobile_compose: None,
+                swipe_right: None,
+                swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -805,5 +860,35 @@ mod tests {
             assert!(err.starts_with("Invalid mark_read_delay"), "{err}");
         }
         assert_eq!(get_preferences(&conn).unwrap().mark_read_delay, 60);
+    }
+
+    #[test]
+    fn swipe_actions_default_and_round_trip() {
+        let conn = open_test_db();
+        let prefs = get_preferences(&conn).unwrap();
+        assert_eq!((prefs.swipe_right.as_str(), prefs.swipe_left.as_str()), ("read", "archive"));
+
+        let prefs = update_preferences(
+            &conn,
+            &UpdateDisplayPreferences { swipe_right: Some("snooze".into()), swipe_left: Some("none".into()), ..blank() },
+        )
+        .unwrap();
+        assert_eq!((prefs.swipe_right.as_str(), prefs.swipe_left.as_str()), ("snooze", "none"));
+
+        // Other fields leave them alone.
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { density: Some("compact".into()), ..blank() }).unwrap();
+        assert_eq!((prefs.swipe_right.as_str(), prefs.swipe_left.as_str()), ("snooze", "none"));
+    }
+
+    #[test]
+    fn swipe_actions_reject_unknown_values() {
+        let conn = open_test_db();
+        let err = update_preferences(&conn, &UpdateDisplayPreferences { swipe_left: Some("explode".into()), ..blank() }).unwrap_err();
+        assert!(err.starts_with("Invalid swipe_left:"), "{err}");
+        let err = update_preferences(&conn, &UpdateDisplayPreferences { swipe_right: Some("".into()), ..blank() }).unwrap_err();
+        assert!(err.starts_with("Invalid swipe_right:"), "{err}");
+        // A rejected update changes nothing.
+        let prefs = get_preferences(&conn).unwrap();
+        assert_eq!((prefs.swipe_right.as_str(), prefs.swipe_left.as_str()), ("read", "archive"));
     }
 }

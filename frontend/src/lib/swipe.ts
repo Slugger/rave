@@ -1,0 +1,176 @@
+/**
+ * Swipe actions on message rows (phone layout): the settings values, the
+ * gesture as a pure state machine, and which action a swipe really does in a
+ * given folder. Kept free of React so the rules can be tested on their own.
+ */
+
+import type { MessageHeader } from "@/types/message";
+
+/** What a swipe can do. Same list as SWIPE_ACTIONS in the backend. */
+export const SWIPE_ACTIONS = ["none", "archive", "delete", "read", "star", "spam", "snooze"] as const;
+export type SwipeAction = (typeof SWIPE_ACTIONS)[number];
+
+export const DEFAULT_SWIPE_RIGHT: SwipeAction = "read";
+export const DEFAULT_SWIPE_LEFT: SwipeAction = "archive";
+
+/** Labels for the settings selects. */
+export const SWIPE_ACTION_LABELS: Record<SwipeAction, string> = {
+  none: "Nothing",
+  archive: "Archive",
+  delete: "Delete",
+  read: "Mark as read / unread",
+  star: "Star / unstar",
+  spam: "Move to spam",
+  snooze: "Snooze",
+};
+
+export function parseSwipeAction(value: unknown, fallback: SwipeAction): SwipeAction {
+  return SWIPE_ACTIONS.includes(value as SwipeAction) ? (value as SwipeAction) : fallback;
+}
+
+/** Actions that take the row out of the list (it slides away first). */
+export function removesRow(action: SwipeAction): boolean {
+  return action === "archive" || action === "delete" || action === "spam";
+}
+
+// ---------------------------------------------------------------------------
+// Folders
+// ---------------------------------------------------------------------------
+
+export interface FolderLike {
+  name: string;
+  attributes?: string[];
+}
+
+type SpecialKind = "archive" | "trash" | "spam";
+
+const SPECIAL_USE: Record<SpecialKind, string> = {
+  archive: "\\archive",
+  trash: "\\trash",
+  spam: "\\junk",
+};
+
+const SPECIAL_NAMES: Record<SpecialKind, string[]> = {
+  archive: ["archive", "archives"],
+  trash: ["trash", "[gmail]/trash", "deleted items", "deleted messages"],
+  spam: ["spam", "junk", "[gmail]/spam", "junk e-mail"],
+};
+
+/**
+ * The account's Archive / Trash / Spam folder: the plain name the rest of the
+ * app uses first ("Archive", "Trash", "Spam"), then the special-use attribute,
+ * then other common names. Null when the account has none.
+ */
+export function findSpecialFolder(folders: FolderLike[], kind: SpecialKind): string | null {
+  const plain = { archive: "Archive", trash: "Trash", spam: "Spam" }[kind];
+  if (folders.some((f) => f.name === plain)) return plain;
+  const byFlag = folders.find((f) => f.attributes?.some((a) => a.toLowerCase() === SPECIAL_USE[kind]));
+  if (byFlag) return byFlag.name;
+  const byName = folders.find((f) => SPECIAL_NAMES[kind].includes(f.name.toLowerCase()));
+  return byName?.name ?? null;
+}
+
+export interface SwipeFolders {
+  archive: string | null;
+  trash: string | null;
+  spam: string | null;
+  snoozed: string;
+}
+
+/**
+ * What a configured action does on a row of `folder`: archive without an
+ * archive folder deletes instead; actions that would leave the message where
+ * it is (archive in Archive, spam in Spam, snooze in Trash) do nothing.
+ */
+export function effectiveSwipeAction(action: SwipeAction, folder: string, folders: SwipeFolders): SwipeAction {
+  switch (action) {
+    case "archive":
+      if (!folders.archive) return effectiveSwipeAction("delete", folder, folders);
+      return folder === folders.archive ? "none" : "archive";
+    case "spam":
+      return !folders.spam || folder === folders.spam ? "none" : "spam";
+    case "snooze":
+      return folder === folders.trash ? "none" : "snooze";
+    default:
+      return action;
+  }
+}
+
+/** Swipe actions of the phone layout, the same for every row of a list. */
+export interface RowSwipe {
+  /** The configured actions; each row works out what they mean in its folder. */
+  right: SwipeAction;
+  left: SwipeAction;
+  folders: SwipeFolders;
+  reducedMotion: boolean;
+  onAction: (action: SwipeAction, message: MessageHeader) => Promise<unknown> | void;
+}
+
+// ---------------------------------------------------------------------------
+// Gesture
+// ---------------------------------------------------------------------------
+
+/** Movement (px) before the gesture decides between swiping and scrolling. */
+export const DIRECTION_LOCK_PX = 10;
+/** Share of the row's width past which letting go performs the action. */
+export const COMMIT_RATIO = 0.38;
+/** Touches this close to a screen edge are left to the browser (edge back gesture). */
+export const EDGE_GUARD_PX = 16;
+
+export type SwipePhase =
+  /** Not decided yet: less than DIRECTION_LOCK_PX of movement. */
+  | "pending"
+  /** Horizontal: the row follows the finger. */
+  | "swiping"
+  /** Vertical (or a side without an action): the list scrolls, the row stays. */
+  | "ignored";
+
+export interface SwipeState {
+  phase: SwipePhase;
+  startX: number;
+  startY: number;
+  /** Offset of the row; positive = swiped right. */
+  dx: number;
+  /** Past the threshold: letting go now performs the action. */
+  armed: boolean;
+}
+
+export interface SwipeSides {
+  /** Width of the row (px). */
+  width: number;
+  canSwipeRight: boolean;
+  canSwipeLeft: boolean;
+}
+
+export function swipeStart(x: number, y: number, viewportWidth: number): SwipeState {
+  const nearEdge = x < EDGE_GUARD_PX || x > viewportWidth - EDGE_GUARD_PX;
+  return { phase: nearEdge ? "ignored" : "pending", startX: x, startY: y, dx: 0, armed: false };
+}
+
+export function swipeThreshold(width: number): number {
+  return width * COMMIT_RATIO;
+}
+
+export function swipeMove(state: SwipeState, x: number, y: number, sides: SwipeSides): SwipeState {
+  if (state.phase === "ignored") return state;
+  const rawDx = x - state.startX;
+  if (state.phase === "pending") {
+    const ady = Math.abs(y - state.startY);
+    const adx = Math.abs(rawDx);
+    if (Math.max(adx, ady) < DIRECTION_LOCK_PX) return state;
+    const side = rawDx > 0 ? sides.canSwipeRight : sides.canSwipeLeft;
+    if (adx <= ady || !side) return { ...state, phase: "ignored" };
+  }
+  // The row moves only towards a side that has an action, never past the row.
+  let dx = rawDx;
+  if (dx > 0 && !sides.canSwipeRight) dx = 0;
+  if (dx < 0 && !sides.canSwipeLeft) dx = 0;
+  dx = Math.max(-sides.width, Math.min(sides.width, dx));
+  return { ...state, phase: "swiping", dx, armed: Math.abs(dx) >= swipeThreshold(sides.width) };
+}
+
+/** On release: which side's action to perform, or null to spring back. */
+export function swipeEnd(state: SwipeState): "right" | "left" | null {
+  if (state.phase !== "swiping" || !state.armed) return null;
+  return state.dx > 0 ? "right" : "left";
+}

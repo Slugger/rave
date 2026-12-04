@@ -105,6 +105,15 @@ export function prefetchMessage(queryClient: QueryClient, folder: string, uid: n
   });
 }
 
+/** A message's details from the cache, or loaded now (e.g. to act on its whole conversation). */
+export function ensureMessage(queryClient: QueryClient, folder: string, uid: number): Promise<MessageDetail> {
+  return queryClient.fetchQuery({
+    queryKey: ["message", folder, uid],
+    queryFn: () => fetchMessage(queryClient, folder, uid),
+    staleTime: 60_000,
+  });
+}
+
 /** `prefetchMessage` bound to the app's query client. */
 export function usePrefetchMessage(): (folder: string, uid: number) => void {
   const queryClient = useQueryClient();

@@ -56,7 +56,7 @@ responder is just another rule. *Mark as junk* can block the sender for good.
 tracking pixels are dropped. In-browser PGP, passkey and TOTP login.
 
 **Built for both screens.** A three-pane desktop with movable compose windows, and a phone layout
-with pull-to-refresh, large touch targets and a dark theme. Conversations as a tree,
+with pull-to-refresh, swipe actions, large touch targets and a dark theme. Conversations as a tree,
 tags, stars, undo for trash and archive, keyboard shortcuts, several accounts side by side
 (each with its own identities and signatures).
 

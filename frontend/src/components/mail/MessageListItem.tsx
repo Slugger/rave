@@ -13,6 +13,8 @@ import type { MessageHeader } from "@/types/message";
 import { avatarColor, avatarInitial } from "@/lib/avatar";
 import { formatSnoozeTime } from "@/lib/snooze";
 import { formatSendTime } from "@/lib/sendLater";
+import { effectiveSwipeAction, type RowSwipe, type SwipeAction } from "@/lib/swipe";
+import { SwipeableRow } from "./SwipeableRow";
 
 
 interface MessageListItemProps {
@@ -31,6 +33,8 @@ interface MessageListItemProps {
   snoozedUntil?: Date;
   /** A draft scheduled with "Send later": when it goes (shown instead of the date). */
   scheduledFor?: Date;
+  /** Phone layout: swiping the row right or left (off in bulk selection). */
+  swipe?: RowSwipe;
 }
 
 function formatDate(dateStr: string): string {
@@ -100,6 +104,7 @@ export const MessageListItem = memo(function MessageListItem({
   mobile = false,
   snoozedUntil,
   scheduledFor,
+  swipe,
 }: MessageListItemProps) {
   const isUnread = message.unread_count > 0;
   const isFlagged = message.flags.includes("\\Flagged");
@@ -169,8 +174,28 @@ export const MessageListItem = memo(function MessageListItem({
     setIsDragging(false);
   }, []);
 
+  const onSwipeAction = useCallback(
+    (action: SwipeAction) => swipe?.onAction(action, message),
+    [swipe, message],
+  );
+  const withSwipe = (row: React.ReactElement) => {
+    if (!mobile || !swipe || bulkSelectMode) return row;
+    return (
+      <SwipeableRow
+        right={effectiveSwipeAction(swipe.right, message.folder_name, swipe.folders)}
+        left={effectiveSwipeAction(swipe.left, message.folder_name, swipe.folders)}
+        unread={isUnread}
+        flagged={isFlagged}
+        reducedMotion={swipe.reducedMotion}
+        onAction={onSwipeAction}
+      >
+        {row}
+      </SwipeableRow>
+    );
+  };
+
   if (density === "compact") {
-    const compactRow = (
+    const compactRow = withSwipe(
       <div
         role="row"
         aria-selected={isSelected}
@@ -278,7 +303,7 @@ export const MessageListItem = memo(function MessageListItem({
         <span className={cn("shrink-0 text-xs", isFlagged ? "text-primary" : "text-muted-foreground")}>
           {formattedDate}
         </span>
-      </div>
+      </div>,
     );
 
     if (!shouldAnimateSelection) {
@@ -300,7 +325,7 @@ export const MessageListItem = memo(function MessageListItem({
 
   // Phone layout: avatar, then sender / subject / preview.
   if (mobile) {
-    const mobileRow = (
+    const mobileRow = withSwipe(
       <div
         role="row"
         aria-selected={isSelected}
@@ -372,7 +397,7 @@ export const MessageListItem = memo(function MessageListItem({
           {/* Preview */}
           <p className="truncate text-[13px] text-muted-foreground">{message.snippet || "\u00a0"}</p>
         </div>
-      </div>
+      </div>,
     );
 
     if (!shouldAnimateSelection) return mobileRow;
