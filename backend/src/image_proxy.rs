@@ -222,7 +222,10 @@ impl ImageProxy {
                 .unwrap_or("")
                 .trim()
                 .to_ascii_lowercase();
-            if !ct.starts_with("image/") {
+            // Some servers send images as a generic download type; those are
+            // accepted when the bytes turn out to be an image (checked below).
+            let generic = matches!(ct.as_str(), "" | "application/octet-stream" | "binary/octet-stream" | "application/binary");
+            if !ct.starts_with("image/") && !generic {
                 return Err(FetchError::NotAllowed(format!("not an image: {ct}")));
             }
             if resp.content_length().is_some_and(|n| n as usize > MAX_BYTES) {
@@ -236,6 +239,11 @@ impl ImageProxy {
                     return Err(FetchError::NotAllowed("too large".into()));
                 }
                 bytes.extend_from_slice(&chunk);
+            }
+            if generic {
+                let sniffed = sniff_image_type(&bytes)
+                    .ok_or_else(|| FetchError::NotAllowed(format!("not an image: {ct}")))?;
+                return Ok((bytes, sniffed.to_string()));
             }
             return Ok((bytes, ct));
         }
@@ -467,6 +475,28 @@ fn rewrite_html_with(html: &str, proxy: impl Fn(&str) -> String) -> Rewritten {
     Rewritten { html: html.into_owned(), urls, trackers_removed }
 }
 
+/// The image type of `bytes` by their signature (raster formats only; SVG is
+/// never guessed: it is a document that can carry script).
+fn sniff_image_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" && (&bytes[8..12] == b"avif" || &bytes[8..12] == b"avis") {
+        Some("image/avif")
+    } else if bytes.starts_with(b"BM") && bytes.len() > 14 {
+        Some("image/bmp")
+    } else if bytes.starts_with(&[0, 0, 1, 0]) {
+        Some("image/x-icon")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,5 +579,14 @@ mod tests {
         assert!(is_safe_user_hash("156b3451d54e8f66"));
         assert!(!is_safe_user_hash("../etc"));
         assert!(!is_safe_user_hash(""));
+    }
+
+    #[test]
+    fn sniffs_images_sent_as_downloads() {
+        assert_eq!(super::sniff_image_type(b"\x89PNG\r\n\x1a\nrest"), Some("image/png"));
+        assert_eq!(super::sniff_image_type(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
+        assert_eq!(super::sniff_image_type(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(super::sniff_image_type(b"<svg xmlns=..."), None);
+        assert_eq!(super::sniff_image_type(b"<html>"), None);
     }
 }
