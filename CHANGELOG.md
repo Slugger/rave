@@ -16,6 +16,8 @@ version may change configuration or behaviour. Details of each change are in
 - The image proxy accepts images that a server sends as a generic download
   (`application/octet-stream`) when the bytes are an image (PNG, JPEG, GIF, WebP,
   AVIF, BMP, ICO); they showed as broken.
+- Panel dividers follow fast drags, end on release even over a message (pointer
+  capture), do not drift at their limits, and move with the arrow keys.
 
 ## [0.3.0] – 2026-12-04
 

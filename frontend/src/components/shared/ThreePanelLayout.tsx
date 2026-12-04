@@ -27,52 +27,81 @@ const MAX_MESSAGE_LIST_WIDTH = 700;
 const MIN_READING_PANE_WIDTH = 420;
 const RESIZE_HANDLE_BUDGET = 8;
 
+/**
+ * A draggable divider between two panels. Like the floating windows
+ * (useFloatingWindow): the pointer is captured, so the drag follows the mouse
+ * over the message's frame and outside the window and always ends on release;
+ * the width is the start width plus the distance moved (so hitting a limit and
+ * coming back does not drift); and the panel is resized at most once a frame.
+ * Arrow keys move it too.
+ */
 function ResizeHandle({
-  onDrag,
+  getWidth,
+  setWidth,
 }: {
-  onDrag: (deltaX: number) => void;
+  getWidth: () => number;
+  setWidth: (width: number) => void;
 }) {
-  const dragging = useRef(false);
-  const lastX = useRef(0);
-
-  const onMouseDown = useCallback(
-    (e: React.MouseEvent) => {
+  const onPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (e.button !== 0) return;
       e.preventDefault();
-      dragging.current = true;
-      lastX.current = e.clientX;
-
-      const onMouseMove = (ev: MouseEvent) => {
-        if (!dragging.current) return;
-        const delta = ev.clientX - lastX.current;
-        lastX.current = ev.clientX;
-        onDrag(delta);
+      const handle = e.currentTarget;
+      handle.setPointerCapture(e.pointerId);
+      const startX = e.clientX;
+      const startWidth = getWidth();
+      let pending = startWidth;
+      let frame = 0;
+      const paint = () => {
+        frame = 0;
+        setWidth(pending);
       };
-
-      const onMouseUp = () => {
-        dragging.current = false;
-        document.removeEventListener("mousemove", onMouseMove);
-        document.removeEventListener("mouseup", onMouseUp);
+      const move = (ev: PointerEvent) => {
+        pending = startWidth + (ev.clientX - startX);
+        if (!frame) frame = requestAnimationFrame(paint);
+      };
+      const end = () => {
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", end);
+        handle.removeEventListener("pointercancel", end);
+        handle.removeEventListener("lostpointercapture", end);
+        if (frame) cancelAnimationFrame(frame);
+        setWidth(pending);
+        document.documentElement.classList.remove("rav-window-dragging");
         document.body.style.cursor = "";
-        document.body.style.userSelect = "";
       };
-
-      document.addEventListener("mousemove", onMouseMove);
-      document.addEventListener("mouseup", onMouseUp);
+      // Same class as window drags: no text selection, frames ignore the pointer.
+      document.documentElement.classList.add("rav-window-dragging");
       document.body.style.cursor = "col-resize";
-      document.body.style.userSelect = "none";
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", end);
+      handle.addEventListener("pointercancel", end);
+      handle.addEventListener("lostpointercapture", end);
     },
-    [onDrag],
+    [getWidth, setWidth],
+  );
+
+  const onKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      const step = e.shiftKey ? 64 : 16;
+      if (e.key === "ArrowLeft") setWidth(getWidth() - step);
+      else if (e.key === "ArrowRight") setWidth(getWidth() + step);
+      else return;
+      e.preventDefault();
+    },
+    [getWidth, setWidth],
   );
 
   return (
     <button
       type="button"
-      aria-label="Resize panel"
-      onMouseDown={onMouseDown}
-      className="group relative z-10 w-0 cursor-col-resize outline-none"
+      aria-label="Resize panel (arrow keys)"
+      onPointerDown={onPointerDown}
+      onKeyDown={onKeyDown}
+      className="group relative z-10 w-0 cursor-col-resize touch-none outline-none"
     >
       {/* Invisible wider hit area */}
-      <div className="absolute inset-y-0 -left-1 w-2 group-hover:bg-primary/20 group-active:bg-primary/30" />
+      <div className="absolute inset-y-0 -left-1 w-2 group-hover:bg-primary/20 group-focus-visible:bg-primary/30 group-active:bg-primary/30" />
     </button>
   );
 }
@@ -145,21 +174,20 @@ export function ThreePanelLayout({
     ? Math.max(MIN_MESSAGE_LIST_WIDTH, Math.min(messageListWidth, maxMessageListWidth))
     : null;
 
-  const handleSidebarDrag = useCallback(
-    (delta: number) => {
-      const current = useUiStore.getState().sidebarWidth;
-      setSidebarWidth(Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, current + delta)));
-    },
+  const getSidebarWidth = useCallback(() => useUiStore.getState().sidebarWidth, []);
+  const resizeSidebar = useCallback(
+    (width: number) => setSidebarWidth(Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(width)))),
     [setSidebarWidth],
   );
 
-  const handleMessageListDrag = useCallback(
-    (delta: number) => {
-      const current = useUiStore.getState().messageListWidth;
-      setMessageListWidth(
-        Math.max(MIN_MESSAGE_LIST_WIDTH, Math.min(maxMessageListWidth, current + delta)),
-      );
-    },
+  // Start from the width actually shown (it may be capped by the window size).
+  const getMessageListWidth = useCallback(
+    () => Math.min(useUiStore.getState().messageListWidth, maxMessageListWidth),
+    [maxMessageListWidth],
+  );
+  const resizeMessageList = useCallback(
+    (width: number) =>
+      setMessageListWidth(Math.max(MIN_MESSAGE_LIST_WIDTH, Math.min(maxMessageListWidth, Math.round(width)))),
     [maxMessageListWidth, setMessageListWidth],
   );
 
@@ -249,7 +277,7 @@ export function ThreePanelLayout({
       </aside>
 
       {/* Resize handle: sidebar | message list */}
-      <ResizeHandle onDrag={handleSidebarDrag} />
+      <ResizeHandle getWidth={getSidebarWidth} setWidth={resizeSidebar} />
 
       {/* Center panel — search bar + message list or search results */}
       <main
@@ -302,7 +330,7 @@ export function ThreePanelLayout({
             exit={readingPaneTransition.exit}
             className="flex min-h-0 min-w-0 flex-1"
           >
-            <ResizeHandle onDrag={handleMessageListDrag} />
+            <ResizeHandle getWidth={getMessageListWidth} setWidth={resizeMessageList} />
             <section className="flex min-h-0 min-w-0 flex-1 flex-col">
               <MessageActionBar />
               {selectedMessageUid !== null ? (
