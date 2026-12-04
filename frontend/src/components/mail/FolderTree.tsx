@@ -29,6 +29,7 @@ import { CreateFolderDialog } from "@/components/mail/CreateFolderDialog";
 import { AccountSwitcher } from "@/components/accounts/AccountSwitcher";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { cn } from "@/lib/utils";
+import { formatFileSize } from "@/lib/i18n/format";
 import { decodeImapUtf7, encodeImapUtf7 } from "@/lib/imapUtf7";
 import { TagSection } from "@/components/mail/TagSection";
 import { SavedSearchSection } from "@/components/mail/SavedSearchSection";
@@ -566,12 +567,7 @@ function FolderTreeNodeItem({
 // Mailbox space indicator
 // ---------------------------------------------------------------------------
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
-}
+const formatBytes = (bytes: number) => formatFileSize(bytes);
 
 function MailboxSpace({
   usageBytes,

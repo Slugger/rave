@@ -1,6 +1,6 @@
 "use client";
 
-import { appLocale } from "@/lib/dateLocale";
+import { formatListDate } from "@/lib/i18n/format";
 import { memo, useState, useCallback, useMemo, useRef } from "react";
 import { motion } from "framer-motion";
 import { Star, Paperclip } from "lucide-react";
@@ -37,58 +37,7 @@ interface MessageListItemProps {
   swipe?: RowSwipe;
 }
 
-function formatDate(dateStr: string): string {
-  const date = new Date(dateStr);
-  const now = new Date();
-
-  // Guard against invalid dates
-  if (isNaN(date.getTime())) return dateStr;
-
-  const isToday =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
-
-  if (isToday) {
-    return date.toLocaleTimeString(appLocale(), {
-      hour: "numeric",
-      minute: "2-digit",
-    });
-  }
-
-  // Check if same week (within last 7 days)
-  const msPerDay = 86_400_000;
-  const daysDiff = Math.floor(
-    (now.getTime() - date.getTime()) / msPerDay,
-  );
-
-  const time = date.toLocaleTimeString(appLocale(), {
-    hour: "numeric",
-    minute: "2-digit",
-  });
-
-  if (daysDiff < 7 && daysDiff >= 0) {
-    const day = date.toLocaleDateString(appLocale(), { weekday: "short" });
-    return `${day} ${time}`;
-  }
-
-  // Same year
-  if (date.getFullYear() === now.getFullYear()) {
-    const day = date.toLocaleDateString(appLocale(), {
-      month: "short",
-      day: "numeric",
-    });
-    return `${day} ${time}`;
-  }
-
-  // Older
-  const day = date.toLocaleDateString(appLocale(), {
-    month: "2-digit",
-    day: "2-digit",
-    year: "2-digit",
-  });
-  return `${day} ${time}`;
-}
+const formatDate = (dateStr: string) => formatListDate(dateStr);
 
 
 export const MessageListItem = memo(function MessageListItem({

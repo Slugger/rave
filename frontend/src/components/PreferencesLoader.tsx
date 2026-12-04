@@ -10,6 +10,8 @@ import type { ThemeMode } from "@/stores/useUiStore";
 import { getDateFormat, setDateFormat } from "@/lib/dateLocale";
 import { applyPalette, type PaletteId, type Tint } from "@/lib/palette";
 import { applyConversationView } from "@/lib/layoutPrefs";
+import { getI18nState, setLanguagePref } from "@/lib/i18n/runtime";
+import { isLanguagePref } from "@/lib/i18n/languages";
 
 function applyTheme(theme: ThemeMode) {
   const root = document.documentElement;
@@ -46,6 +48,15 @@ export function PreferencesLoader() {
     setDateFormat(wanted);
     window.location.reload();
   }, [data?.date_format]);
+
+  // The account's language ("auto" follows the browser). Applied in place;
+  // this device remembers it so the next load starts in it.
+  const language = data?.language;
+  useEffect(() => {
+    if (!language) return;
+    const pref = isLanguagePref(language) ? language : "auto";
+    if (pref !== getI18nState().pref) void setLanguagePref(pref);
+  }, [language]);
 
   // The account's colour palette (it follows light/dark on its own).
   useEffect(() => {
