@@ -33,7 +33,8 @@ const SEARCH_TIPS = [
   { operator: "has:attachment", example: "has:attachment", desc: "Has attachments" },
   { operator: "has:invite", example: "has:invite", desc: "Meeting invitations" },
   { operator: "is:", example: "is:unread  /  is:flagged  /  is:read", desc: "Filter by read/flag state" },
-  { operator: "-operator:", example: "-from:newsletter@", desc: "Exclude — negate any operator with -" },
+  { operator: "tag:", example: 'tag:work  or  tag:"to do"', desc: "Messages with a tag" },
+  { operator: "-operator:", example: "-from:newsletter@  /  -tag:work  /  -is:read", desc: "Exclude — negate any operator with -" },
 ];
 
 /** A Date as YYYY-MM-DD in local time. */

@@ -1,10 +1,14 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { apiGet, apiPost, apiPut, apiDelete } from "@/lib/api";
 import { resolveFolderId } from "@/lib/folders";
+import { noteOwnFlagChange } from "@/lib/ownFlagChanges";
 import type { Tag, MessageTag } from "@/types/tag";
-import type { MessageHeader } from "@/types/message";
+import type { TagMessagesResult } from "@/types/generated/TagMessagesResult";
+import type { MessageDetail, MessageHeader, MessagesResponse } from "@/types/message";
 
 interface ListTagsResponse {
   tags: Tag[];
@@ -19,6 +23,101 @@ interface TagMessagesResponse {
   total_count: number;
   page: number;
   per_page: number;
+}
+
+/** Flags in a cached flag list (`\\Seen,$label2`). */
+function splitFlags(flags: string): string[] {
+  return flags.split(/[ ,]+/).filter(Boolean);
+}
+
+/** Add or remove a keyword in a flag list (IMAP compares keywords case-insensitively). */
+export function withKeyword(flags: string[], keyword: string, add: boolean): string[] {
+  const rest = flags.filter((f) => f.toLowerCase() !== keyword.toLowerCase());
+  return add ? [...rest, keyword] : rest;
+}
+
+/** Add or remove a tag in a message's tag list, kept sorted by name. */
+export function withTag(tags: MessageTag[], tag: MessageTag, add: boolean): MessageTag[] {
+  const rest = tags.filter((t) => t.id !== tag.id);
+  if (!add) return rest;
+  return [...rest, tag].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+}
+
+function toMessageTag(tag: Tag): MessageTag {
+  return { id: tag.id, name: tag.name, color: tag.color, keyword: tag.keyword };
+}
+
+/**
+ * Show a tag change at once, like star and read: the list rows, the open
+ * message and its tag picker are patched before the server answers (it
+ * stores the tag as an IMAP keyword). Errors reload from the server.
+ */
+function patchTagged(
+  queryClient: QueryClient,
+  tagId: string,
+  messages: { uid: number; folder: string }[],
+  add: boolean,
+): void {
+  const tag = queryClient.getQueryData<ListTagsResponse>(["tags"])?.tags.find((t) => t.id === tagId);
+  if (!tag) return;
+  const messageTag = toMessageTag(tag);
+  const byFolder = new Map<string, Set<number>>();
+  for (const { uid, folder } of messages) {
+    if (!byFolder.has(folder)) byFolder.set(folder, new Set());
+    byFolder.get(folder)!.add(uid);
+  }
+  for (const [folder, uids] of byFolder) {
+    noteOwnFlagChange(folder);
+    queryClient.setQueryData<InfiniteData<MessagesResponse>>(["messages", folder], (old) =>
+      old && {
+        ...old,
+        pages: old.pages.map((page) => ({
+          ...page,
+          messages: page.messages.map((m) =>
+            uids.has(m.uid)
+              ? {
+                  ...m,
+                  flags: withKeyword(splitFlags(m.flags), tag.keyword, add).join(","),
+                  tags: withTag(m.tags, messageTag, add),
+                }
+              : m,
+          ),
+        })),
+      },
+    );
+    for (const uid of uids) {
+      queryClient.setQueryData<MessageDetail>(["message", folder, uid], (old) =>
+        old && { ...old, flags: withKeyword(old.flags, tag.keyword, add) },
+      );
+      queryClient.setQueryData<MessageTagsResponse>(["message-tags", folder, uid], (old) =>
+        old && { tags: withTag(old.tags, messageTag, add) },
+      );
+    }
+  }
+}
+
+function noteLocalOnly(result: TagMessagesResult | undefined): void {
+  if (result?.local_only) {
+    toast.info(
+      "This mail server does not allow tags (IMAP keywords) in this folder. The tag is kept in Rave only; other mail programs won't see it.",
+    );
+  }
+}
+
+/** After a tag change: counts and the tag view come from the server. */
+function refreshTagViews(queryClient: QueryClient, tagId: string): void {
+  void queryClient.invalidateQueries({ queryKey: ["tags"] });
+  void queryClient.invalidateQueries({ queryKey: ["tag-messages", tagId] });
+}
+
+/** Undo optimistic tag patches by reloading what the server has. */
+function reloadTagged(queryClient: QueryClient, tagId: string, messages: { uid: number; folder: string }[]): void {
+  for (const folder of new Set(messages.map((m) => m.folder))) {
+    void queryClient.invalidateQueries({ queryKey: ["messages", folder] });
+  }
+  void queryClient.invalidateQueries({ queryKey: ["message"] });
+  void queryClient.invalidateQueries({ queryKey: ["message-tags"] });
+  refreshTagViews(queryClient, tagId);
 }
 
 export function useTags() {
@@ -65,8 +164,11 @@ export function useDeleteTag() {
   return useMutation({
     mutationFn: (id: string) => apiDelete(`/tags/${id}`),
     onSuccess: () => {
+      // The tag's keyword was removed from every message on the server.
       queryClient.invalidateQueries({ queryKey: ["tags"] });
       queryClient.invalidateQueries({ queryKey: ["message-tags"] });
+      queryClient.invalidateQueries({ queryKey: ["messages"] });
+      queryClient.invalidateQueries({ queryKey: ["message"] });
     },
   });
 }
@@ -95,18 +197,18 @@ export function useAddTagToMessage() {
       messageUid: number;
       messageFolder: string;
     }) =>
-      apiPost(`/tags/${tagId}/messages`, {
+      apiPost<TagMessagesResult>(`/tags/${tagId}/messages`, {
         message_uid: messageUid,
         message_folder: resolveFolderId(queryClient, messageFolder),
       }),
-    onSuccess: (_, { tagId, messageUid, messageFolder }) => {
-      queryClient.invalidateQueries({
-        queryKey: ["message-tags", messageFolder, messageUid],
-      });
-      queryClient.invalidateQueries({ queryKey: ["tags"] });
-      queryClient.invalidateQueries({ queryKey: ["tag-messages", tagId] });
-      queryClient.invalidateQueries({ queryKey: ["messages", messageFolder] });
+    onMutate: ({ tagId, messageUid, messageFolder }) =>
+      patchTagged(queryClient, tagId, [{ uid: messageUid, folder: messageFolder }], true),
+    onSuccess: (result, { tagId }) => {
+      noteLocalOnly(result);
+      refreshTagViews(queryClient, tagId);
     },
+    onError: (_err, { tagId, messageUid, messageFolder }) =>
+      reloadTagged(queryClient, tagId, [{ uid: messageUid, folder: messageFolder }]),
   });
 }
 
@@ -125,14 +227,11 @@ export function useRemoveTagFromMessage() {
       apiDelete(
         `/tags/${tagId}/messages/${encodeURIComponent(resolveFolderId(queryClient, messageFolder))}/${messageUid}`,
       ),
-    onSuccess: (_, { tagId, messageUid, messageFolder }) => {
-      queryClient.invalidateQueries({
-        queryKey: ["message-tags", messageFolder, messageUid],
-      });
-      queryClient.invalidateQueries({ queryKey: ["tags"] });
-      queryClient.invalidateQueries({ queryKey: ["tag-messages", tagId] });
-      queryClient.invalidateQueries({ queryKey: ["messages", messageFolder] });
-    },
+    onMutate: ({ tagId, messageUid, messageFolder }) =>
+      patchTagged(queryClient, tagId, [{ uid: messageUid, folder: messageFolder }], false),
+    onSuccess: (_, { tagId }) => refreshTagViews(queryClient, tagId),
+    onError: (_err, { tagId, messageUid, messageFolder }) =>
+      reloadTagged(queryClient, tagId, [{ uid: messageUid, folder: messageFolder }]),
   });
 }
 
@@ -146,22 +245,18 @@ export function useBulkAddTag() {
       tagId: string;
       messages: { uid: number; folder: string }[];
     }) =>
-      apiPost(`/tags/${tagId}/messages/bulk`, {
+      apiPost<TagMessagesResult>(`/tags/${tagId}/messages/bulk`, {
         messages: messages.map((m) => ({
           uid: m.uid,
           folder: resolveFolderId(queryClient, m.folder),
         })),
       }),
-    onSuccess: (_, { tagId, messages }) => {
-      queryClient.invalidateQueries({ queryKey: ["tags"] });
-      queryClient.invalidateQueries({ queryKey: ["tag-messages", tagId] });
-      // Invalidate message-tags and message list for each affected folder.
-      const folders = new Set(messages.map((m) => m.folder));
-      for (const folder of folders) {
-        queryClient.invalidateQueries({ queryKey: ["messages", folder] });
-      }
-      queryClient.invalidateQueries({ queryKey: ["message-tags"] });
+    onMutate: ({ tagId, messages }) => patchTagged(queryClient, tagId, messages, true),
+    onSuccess: (result, { tagId }) => {
+      noteLocalOnly(result);
+      refreshTagViews(queryClient, tagId);
     },
+    onError: (_err, { tagId, messages }) => reloadTagged(queryClient, tagId, messages),
   });
 }
 

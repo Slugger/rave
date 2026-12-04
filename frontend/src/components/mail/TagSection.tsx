@@ -85,7 +85,9 @@ export function TagSection() {
             className="size-2.5 shrink-0 rounded-full"
             style={{ backgroundColor: tag.color }}
           />
-          <span className="flex-1 truncate text-left">{tag.name}</span>
+          <span className="flex-1 truncate text-left" title={`IMAP keyword: ${tag.keyword}`}>
+            {tag.name}
+          </span>
           {tag.message_count > 0 && (
             <span className="text-xs text-muted-foreground">
               {tag.message_count}
@@ -95,6 +97,16 @@ export function TagSection() {
             type="button"
             onClick={(e) => {
               e.stopPropagation();
+              // The tag is an IMAP keyword: deleting it takes it off its
+              // messages on the server, so other mail programs lose it too.
+              if (
+                tag.message_count > 0 &&
+                !window.confirm(
+                  `Delete the tag "${tag.name}"? It is removed from ${tag.message_count} message${tag.message_count === 1 ? "" : "s"} on the mail server, also in other mail programs.`,
+                )
+              ) {
+                return;
+              }
               deleteTag.mutate(tag.id);
             }}
             className="hidden rounded p-0.5 text-muted-foreground hover:text-destructive group-hover:block"

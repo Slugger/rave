@@ -431,11 +431,21 @@ pub async fn apply_filters_handler(
                     }
                     "tag" => {
                         if let Some(ref tag_id) = action.action_value {
-                            let uid = msg.uid;
                             let tag_id = tag_id.clone();
-                            let result = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-                                db::tags::add_tag_to_message(conn, &tag_id, uid, "INBOX")
+                            let tag = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+                                db::tags::get_tag(conn, &tag_id)
                             }).await;
+                            let ctx = crate::routes::tags::TagCtx {
+                                imap_client: imap_client.as_ref(),
+                                creds: &creds,
+                                db_pool_manager: &db_pool_manager,
+                                user_hash: &session.user_hash,
+                            };
+                            let result = match tag {
+                                Ok(Some(tag)) => crate::routes::tags::set_tag_on_messages(ctx, &tag, "INBOX", vec![msg.uid], true).await.map(|_| ()),
+                                Ok(None) => Ok(()),
+                                Err(e) => Err(e),
+                            };
                             if let Err(e) = result {
                                 errors.push(format!("uid {} tag: {e}", msg.uid));
                             }

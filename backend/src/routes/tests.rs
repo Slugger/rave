@@ -4087,3 +4087,181 @@
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert!(json["capabilities"].as_array().unwrap().contains(&serde_json::json!("password_change")));
     }
+
+    // ---- Tags as IMAP keywords -------------------------------------------
+
+    struct TagTestApp {
+        app: axum::Router,
+        mock: Arc<MockImapClient>,
+        folder_id: crate::folder_cipher::FolderId,
+        archive_id: crate::folder_cipher::FolderId,
+        auth: Vec<(&'static str, String)>,
+        data_dir: TempDir,
+        user_hash: String,
+    }
+
+    impl TagTestApp {
+        /// INBOX uid 1 and 2, Archive uid 5 (a folder that refuses new keywords).
+        fn new() -> Self {
+            let data_dir = TempDir::new().unwrap();
+            let static_dir = setup_static_dir();
+            let config = test_config_with_imap(static_dir.path().to_str().unwrap(), data_dir.path().to_str().unwrap());
+            let store = test_store();
+            let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+            let cipher = crate::folder_cipher::FolderCipher::from_session_token(&token);
+            let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+            provision_user_db(data_dir.path().to_str().unwrap(), &user_hash);
+            let conn = test_open_db(data_dir.path().to_str().unwrap(), &user_hash);
+            for (folder, uid) in [("INBOX", 1), ("INBOX", 2), ("Archive", 5)] {
+                conn.execute("INSERT OR IGNORE INTO folders (name) VALUES (?1)", [folder]).unwrap();
+                crate::db::messages::upsert_message(&conn, folder, uid, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "Hi", from_address: "a@b.com", from_name: "A", to_json: "[]", cc_json: "[]", date: "2024-01-01", date_epoch: i64::from(uid), flags_csv: "\\Seen", size: 0, has_attachments: false, snippet: "", reaction: None })
+                    .unwrap();
+            }
+            drop(conn);
+            let mock = Arc::new(MockImapClient::new().with_keywordless_folders(&["Archive"]));
+            let imap_client: Arc<dyn ImapClient> = mock.clone();
+            let app = create_router(AppServices {
+                config,
+                store,
+                imap_client,
+                search_engine: test_search_engine(data_dir.path().to_str().unwrap()),
+                db_pool_manager: test_db_pool_manager(data_dir.path().to_str().unwrap()),
+                ..test_services("/tmp")
+            });
+            TagTestApp {
+                app,
+                mock,
+                folder_id: cipher.encrypt("INBOX"),
+                archive_id: cipher.encrypt("Archive"),
+                auth: auth_headers(&browser_id, &account_id, &token),
+                data_dir,
+                user_hash,
+            }
+        }
+
+        async fn call(&self, method: &str, uri: &str, body: Option<serde_json::Value>) -> (StatusCode, serde_json::Value) {
+            let mut req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("x-requested-with", "XMLHttpRequest")
+                .header("content-type", "application/json");
+            for (name, value) in &self.auth {
+                req = req.header(*name, value);
+            }
+            let body = body.map_or_else(Body::empty, |b| Body::from(b.to_string()));
+            let response = self.app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+        }
+
+        fn flags(&self, folder: &str, uid: u32) -> String {
+            test_open_db(self.data_dir.path().to_str().unwrap(), &self.user_hash)
+                .query_row("SELECT flags FROM messages WHERE folder = ?1 AND uid = ?2", rusqlite::params![folder, uid], |r| r.get(0))
+                .unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn tags_are_stored_as_imap_keywords() {
+        let t = TagTestApp::new();
+        let (status, created) = t.call("POST", "/api/tags", Some(serde_json::json!({ "name": "Kund A" }))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(created["keyword"], "kund_a");
+        let id = created["id"].as_str().unwrap().to_string();
+
+        let (status, res) = t
+            .call("POST", &format!("/api/tags/{id}/messages"), Some(serde_json::json!({ "message_uid": 1, "message_folder": t.folder_id })))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(res["local_only"], false);
+        assert_eq!(t.flags("INBOX", 1), "\\Seen,kund_a");
+        assert_eq!(
+            t.mock.keyword_stores.lock().unwrap().last().unwrap(),
+            &("INBOX".to_string(), vec![1], vec!["kund_a".to_string()], true)
+        );
+
+        // The list rows and the tag view read it from the flags.
+        let (_, list) = t.call("GET", &format!("/api/folders/{}/messages", t.folder_id), None).await;
+        let row = list["messages"].as_array().unwrap().iter().find(|m| m["uid"] == 1).unwrap();
+        assert_eq!(row["tags"][0]["name"], "Kund A");
+        let (_, view) = t.call("GET", &format!("/api/tags/{id}/messages"), None).await;
+        assert_eq!(view["total_count"], 1);
+
+        // Renaming keeps the keyword.
+        let (status, _) = t.call("PUT", &format!("/api/tags/{id}"), Some(serde_json::json!({ "name": "Customer A", "color": "#000" }))).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, tags) = t.call("GET", "/api/tags", None).await;
+        assert_eq!(tags["tags"][0]["keyword"], "kund_a");
+        assert_eq!(tags["tags"][0]["message_count"], 1);
+
+        // Untag.
+        let (status, _) = t.call("DELETE", &format!("/api/tags/{id}/messages/{}/1", t.folder_id), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(t.flags("INBOX", 1), "\\Seen");
+    }
+
+    #[tokio::test]
+    async fn folders_without_keywords_keep_tags_locally() {
+        let t = TagTestApp::new();
+        let (_, created) = t.call("POST", "/api/tags", Some(serde_json::json!({ "name": "Urgent" }))).await;
+        let id = created["id"].as_str().unwrap().to_string();
+        let (status, res) = t
+            .call(
+                "POST",
+                &format!("/api/tags/{id}/messages/bulk"),
+                Some(serde_json::json!({ "messages": [{ "uid": 2, "folder": t.folder_id }, { "uid": 5, "folder": t.archive_id }] })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(res["local_only"], true);
+        assert_eq!(t.flags("INBOX", 2), "\\Seen,urgent");
+        assert_eq!(t.flags("Archive", 5), "\\Seen");
+        let (_, tags) = t.call("GET", &format!("/api/messages/{}/5/tags", t.archive_id), None).await;
+        assert_eq!(tags["tags"][0]["name"], "Urgent");
+        let (_, view) = t.call("GET", &format!("/api/tags/{id}/messages"), None).await;
+        assert_eq!(view["total_count"], 2);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_tag_removes_its_keyword_everywhere() {
+        let t = TagTestApp::new();
+        let (_, created) = t.call("POST", "/api/tags", Some(serde_json::json!({ "name": "Work" }))).await;
+        assert_eq!(created["keyword"], "$label2");
+        let id = created["id"].as_str().unwrap().to_string();
+        t.call(
+            "POST",
+            &format!("/api/tags/{id}/messages/bulk"),
+            Some(serde_json::json!({ "messages": [{ "uid": 1, "folder": t.folder_id }, { "uid": 2, "folder": t.folder_id }] })),
+        )
+        .await;
+        let (status, _) = t.call("DELETE", &format!("/api/tags/{id}"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            t.mock.keyword_stores.lock().unwrap().last().unwrap(),
+            &("INBOX".to_string(), vec![1, 2], vec!["$label2".to_string()], false)
+        );
+        assert_eq!(t.flags("INBOX", 1), "\\Seen");
+        let (_, tags) = t.call("GET", "/api/tags", None).await;
+        assert_eq!(tags["tags"], serde_json::json!([]));
+    }
+
+    #[tokio::test]
+    async fn search_by_tag_and_negations() {
+        let t = TagTestApp::new();
+        let (_, created) = t.call("POST", "/api/tags", Some(serde_json::json!({ "name": "To Do" }))).await;
+        let id = created["id"].as_str().unwrap().to_string();
+        t.call("POST", &format!("/api/tags/{id}/messages"), Some(serde_json::json!({ "message_uid": 2, "message_folder": t.folder_id })))
+            .await;
+        let uids = |json: &serde_json::Value| -> Vec<u64> {
+            let mut u: Vec<u64> = json["results"].as_array().unwrap().iter().map(|r| r["uid"].as_u64().unwrap()).collect();
+            u.sort_unstable();
+            u
+        };
+        let (_, res) = t.call("POST", "/api/search", Some(serde_json::json!({ "q": "tag:\"to do\"" }))).await;
+        assert_eq!(uids(&res), [2]);
+        let (_, res) = t.call("POST", "/api/search", Some(serde_json::json!({ "q": "-tag:\"To Do\" -in:archive" }))).await;
+        assert_eq!(uids(&res), [1]);
+        let (_, res) = t.call("POST", "/api/search", Some(serde_json::json!({ "q": "-from:b.com" }))).await;
+        assert_eq!(uids(&res), Vec::<u64>::new());
+    }

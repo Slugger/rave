@@ -16,8 +16,20 @@ version may change configuration or behaviour. Details of each change are in
   Graphite, High contrast, and Custom (an accent colour and a warm/neutral/cool
   background, kept readable), each in light and dark; saved with the account.
 - Saved searches can be edited (name and search) with the pencil next to them.
+- **Tags are IMAP keywords** on the mail server, so Thunderbird and other mail
+  programs see the same tags (Thunderbird's Important/Work/Personal/To Do/Later are
+  `$label1`–`$label5`). Keywords other programs set show up as tags; renaming a tag
+  keeps its keyword, deleting it removes the keyword from its messages. Tags given
+  before are moved to the server on the next sync. On a server that does not allow
+  new keywords, tags stay in Rave and the app says so.
+- Search: `tag:name` (`tag:"to do"`) and `-tag:name`.
 
 ### Fixed
+- Negated search operators (`-from:`, `-to:`, `-subject:`, `-in:`, `-has:attachment`,
+  `-has:invite`, `-is:read`/`unread`/`starred`, `-tag:`; `-after:`/`-before:` swap)
+  work; they were searched as plain text although the search tips offered them.
+  `subject:` alone no longer lists all mail, and `is:` filters also apply to hits
+  from the full-text index and the mail server's search.
 - Answering a meeting invitation sent to a connected Google account answers it in
   Google (as the calendar's Yes/Maybe/No does), so the calendar shows it and Google
   tells the organizer; other accepted invitations are added to Rave's own calendar.

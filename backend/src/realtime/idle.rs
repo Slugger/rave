@@ -585,12 +585,17 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
                     }
                     "tag" => {
                         if let Some(ref tag_id) = action.action_value {
-                            let uid = msg.uid;
                             let tag_id = tag_id.clone();
-                            let _ = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
-                                db::tags::add_tag_to_message(conn, &tag_id, uid, "INBOX")
+                            let tag = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+                                db::tags::get_tag(conn, &tag_id)
                             })
                             .await;
+                            if let Ok(Some(tag)) = tag {
+                                let ctx = crate::routes::tags::TagCtx { imap_client: imap_client.as_ref(), creds, db_pool_manager, user_hash };
+                                if let Err(e) = crate::routes::tags::set_tag_on_messages(ctx, &tag, "INBOX", vec![msg.uid], true).await {
+                                    tracing::warn!(error = %e, uid = msg.uid, "filter tag failed");
+                                }
+                            }
                         }
                     }
                     "forward" => {

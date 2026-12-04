@@ -1,9 +1,17 @@
-use std::collections::HashMap;
+//! Tags. A tag is an IMAP keyword on the server (see `crate::tag_keywords`);
+//! a message has the tag when its cached flags contain the keyword. Only the
+//! display name and color live here.
+//!
+//! `message_tags` holds tags only for folders whose server refuses new
+//! keywords (no `\*` in PERMANENTFLAGS): there they stay local to Rav.
 
-use rusqlite::{params, Connection};
+use std::collections::{HashMap, HashSet};
+
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::db::messages::CachedMessage;
+use crate::tag_keywords;
 
 /// A tag record, mirroring the `tags` table.
 #[derive(Debug, Clone, Serialize)]
@@ -13,67 +21,256 @@ pub struct Tag {
     pub id: String,
     pub name: String,
     pub color: String,
+    /// The IMAP keyword that stands for this tag on the server.
+    pub keyword: String,
     pub message_count: i64,
     pub created_at: String,
     pub updated_at: String,
 }
 
 /// Lightweight tag info returned alongside messages.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(export))]
 pub struct MessageTag {
     pub id: String,
     pub name: String,
     pub color: String,
+    pub keyword: String,
+}
+
+/// A tag as a search filter or tag view needs it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TagRef {
+    /// Empty for a name no tag has (matches only messages with that keyword).
+    pub id: String,
+    pub keyword: String,
+}
+
+/// `user_meta` key set by V052 while `message_tags` has rows from before tags
+/// were keywords; the sync worker pushes them to the server once.
+pub const TAGS_TO_PUSH_KEY: &str = "tags_to_push";
+
+// ---------------------------------------------------------------------------
+// Membership
+// ---------------------------------------------------------------------------
+
+/// SQL condition: the row of `messages` has the tag whose lowercase
+/// `,keyword,` is parameter `kw_param` (see [`keyword_needle`]) and whose id
+/// is parameter `id_param`. Whole flags only: `work` never matches `$label2`
+/// or `network`.
+pub(crate) fn has_tag_sql(kw_param: usize, id_param: usize) -> String {
+    format!(
+        "(instr(',' || lower(replace(messages.flags, ' ', ',')) || ',', ?{kw_param}) > 0 \
+         OR EXISTS (SELECT 1 FROM message_tags mt WHERE mt.tag_id = ?{id_param} \
+         AND mt.message_uid = messages.uid AND mt.message_folder = messages.folder))"
+    )
+}
+
+/// The parameter [`has_tag_sql`] looks for in the flags.
+pub(crate) fn keyword_needle(keyword: &str) -> String {
+    format!(",{},", keyword.to_ascii_lowercase())
 }
 
 // ---------------------------------------------------------------------------
-// Public API
+// Tag records
 // ---------------------------------------------------------------------------
 
-/// Create a new tag.
-pub fn create_tag(conn: &Connection, id: &str, name: &str, color: &str) -> Result<(), String> {
+/// Create a new tag; returns its keyword (derived from the name, unique).
+pub fn create_tag(conn: &Connection, id: &str, name: &str, color: &str) -> Result<String, String> {
+    backfill_keywords(conn)?;
+    let taken = taken_keywords(conn)?;
+    let keyword = tag_keywords::derive_keyword(name, |k| taken.contains(k));
     conn.execute(
-        "INSERT INTO tags (id, name, color) VALUES (?1, ?2, ?3)",
-        params![id, name, color],
+        "INSERT INTO tags (id, name, color, keyword) VALUES (?1, ?2, ?3, ?4)",
+        params![id, name, color, keyword],
     )
     .map_err(|e| format!("Failed to create tag: {e}"))?;
+    Ok(keyword)
+}
+
+/// Lowercase keywords of all tags.
+fn taken_keywords(conn: &Connection) -> Result<HashSet<String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT lower(keyword) FROM tags WHERE keyword IS NOT NULL")
+        .map_err(|e| format!("Failed to prepare taken_keywords: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| format!("Failed to query keywords: {e}"))?;
+    rows.collect::<Result<_, _>>().map_err(|e| format!("Failed to read keyword: {e}"))
+}
+
+/// Give tags from before V052 their keyword.
+fn backfill_keywords(conn: &Connection) -> Result<(), String> {
+    let missing: Vec<(String, String)> = {
+        let mut stmt = conn
+            .prepare("SELECT id, name FROM tags WHERE keyword IS NULL ORDER BY created_at, name")
+            .map_err(|e| format!("Failed to prepare backfill: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| format!("Failed to query tags: {e}"))?;
+        rows.collect::<Result<_, _>>().map_err(|e| format!("Failed to read tag: {e}"))?
+    };
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let mut taken = taken_keywords(conn)?;
+    for (id, name) in missing {
+        let keyword = tag_keywords::derive_keyword(&name, |k| taken.contains(k));
+        conn.execute("UPDATE tags SET keyword = ?1 WHERE id = ?2", params![keyword, id])
+            .map_err(|e| format!("Failed to set tag keyword: {e}"))?;
+        taken.insert(keyword.to_ascii_lowercase());
+    }
     Ok(())
 }
 
-/// List all tags with their message counts.
+/// All tags (without counts), by name.
+pub fn all_tags(conn: &Connection) -> Result<Vec<MessageTag>, String> {
+    backfill_keywords(conn)?;
+    let mut stmt = conn
+        .prepare("SELECT id, name, color, keyword FROM tags ORDER BY name COLLATE NOCASE ASC")
+        .map_err(|e| format!("Failed to prepare all_tags: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(MessageTag { id: row.get(0)?, name: row.get(1)?, color: row.get(2)?, keyword: row.get(3)? })
+        })
+        .map_err(|e| format!("Failed to query tags: {e}"))?;
+    rows.collect::<Result<_, _>>().map_err(|e| format!("Failed to read tag row: {e}"))
+}
+
+/// One tag by id.
+pub fn get_tag(conn: &Connection, id: &str) -> Result<Option<MessageTag>, String> {
+    Ok(all_tags(conn)?.into_iter().find(|t| t.id == id))
+}
+
+/// The tag a search names: by name (case-insensitive) or by keyword. A name
+/// no tag has is taken as a keyword, which only messages with exactly that
+/// keyword match.
+pub fn resolve_tag(conn: &Connection, name: &str) -> Result<TagRef, String> {
+    let tags = all_tags(conn)?;
+    let found = tags
+        .iter()
+        .find(|t| t.name.to_lowercase() == name.to_lowercase())
+        .or_else(|| tags.iter().find(|t| t.keyword.eq_ignore_ascii_case(name)));
+    Ok(match found {
+        Some(t) => TagRef { id: t.id.clone(), keyword: t.keyword.clone() },
+        None => TagRef { id: String::new(), keyword: name.to_string() },
+    })
+}
+
+/// Message counts per tag keyword (lowercase) over the whole cache, with the
+/// keyword as the server spells it. Reads each distinct flag list once.
+fn keyword_counts(conn: &Connection) -> Result<HashMap<String, (String, i64)>, String> {
+    let mut stmt = conn
+        .prepare("SELECT flags, COUNT(*) FROM messages WHERE flags <> '' GROUP BY flags")
+        .map_err(|e| format!("Failed to prepare keyword scan: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+        .map_err(|e| format!("Failed to scan flags: {e}"))?;
+    let mut counts: HashMap<String, (String, i64)> = HashMap::new();
+    for row in rows {
+        let (flags, n) = row.map_err(|e| format!("Failed to read flags: {e}"))?;
+        let mut seen = HashSet::new();
+        for kw in tag_keywords::split_flags(&flags).filter(|f| tag_keywords::is_tag_keyword(f)) {
+            let lower = kw.to_ascii_lowercase();
+            if seen.insert(lower.clone()) {
+                counts.entry(lower).or_insert_with(|| (kw.to_string(), 0)).1 += n;
+            }
+        }
+    }
+    Ok(counts)
+}
+
+/// Create tags for keywords other clients set that no tag has yet. Returns
+/// whether any tag was created.
+pub fn ensure_tags_for_keywords<'a>(
+    conn: &Connection,
+    keywords: impl IntoIterator<Item = &'a str>,
+) -> Result<bool, String> {
+    let tags = all_tags(conn)?;
+    let mut known: HashSet<String> = tags.iter().map(|t| t.keyword.to_ascii_lowercase()).collect();
+    let mut names: HashSet<String> = tags.iter().map(|t| t.name.to_lowercase()).collect();
+    let mut created = false;
+    for kw in keywords {
+        if !tag_keywords::is_tag_keyword(kw) || !known.insert(kw.to_ascii_lowercase()) {
+            continue;
+        }
+        let base = match tag_keywords::keyword_to_name(kw) {
+            n if n.is_empty() => kw.to_string(),
+            n => n,
+        };
+        let mut name = base.clone();
+        let mut n = 2;
+        while names.contains(&name.to_lowercase()) {
+            name = format!("{base} ({n})");
+            n += 1;
+        }
+        names.insert(name.to_lowercase());
+        let color = tag_keywords::builtin_color(kw).unwrap_or(tag_keywords::DEFAULT_TAG_COLOR);
+        conn.execute(
+            "INSERT INTO tags (id, name, color, keyword) VALUES (?1, ?2, ?3, ?4)",
+            params![uuid::Uuid::new_v4().to_string(), name, color, kw],
+        )
+        .map_err(|e| format!("Failed to create tag for keyword: {e}"))?;
+        tracing::info!(keyword = %kw, name = %name, "Created tag for a keyword set by another client");
+        created = true;
+    }
+    Ok(created)
+}
+
+/// Scan the cached flags for keywords other clients set and create tags for
+/// them. Cheap: one pass over the distinct flag lists.
+pub fn discover_keyword_tags(conn: &Connection) -> Result<bool, String> {
+    let counts = keyword_counts(conn)?;
+    ensure_tags_for_keywords(conn, counts.values().map(|(kw, _)| kw.as_str()))
+}
+
+/// List all tags with their message counts. Also creates tags for keywords
+/// set by other clients.
 pub fn list_tags(conn: &Connection) -> Result<Vec<Tag>, String> {
+    let counts = keyword_counts(conn)?;
+    ensure_tags_for_keywords(conn, counts.values().map(|(kw, _)| kw.as_str()))?;
+    let local: HashMap<String, i64> = {
+        let mut stmt = conn
+            .prepare("SELECT tag_id, COUNT(*) FROM message_tags GROUP BY tag_id")
+            .map_err(|e| format!("Failed to prepare local counts: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| format!("Failed to count local tags: {e}"))?;
+        rows.collect::<Result<_, _>>().map_err(|e| format!("Failed to read count: {e}"))?
+    };
+
     let mut stmt = conn
         .prepare(
-            "SELECT t.id, t.name, t.color, t.created_at, t.updated_at,
-                    (SELECT COUNT(*) FROM message_tags mt WHERE mt.tag_id = t.id) AS message_count
-             FROM tags t
-             ORDER BY t.name ASC",
+            "SELECT id, name, color, keyword, created_at, updated_at FROM tags
+             ORDER BY name COLLATE NOCASE ASC",
         )
         .map_err(|e| format!("Failed to prepare list_tags: {e}"))?;
-
     let rows = stmt
         .query_map([], |row| {
             Ok(Tag {
                 id: row.get(0)?,
                 name: row.get(1)?,
                 color: row.get(2)?,
-                created_at: row.get(3)?,
-                updated_at: row.get(4)?,
-                message_count: row.get(5)?,
+                keyword: row.get(3)?,
+                created_at: row.get(4)?,
+                updated_at: row.get(5)?,
+                message_count: 0,
             })
         })
         .map_err(|e| format!("Failed to query tags: {e}"))?;
-
     let mut tags = Vec::new();
     for row in rows {
-        tags.push(row.map_err(|e| format!("Failed to read tag row: {e}"))?);
+        let mut tag = row.map_err(|e| format!("Failed to read tag row: {e}"))?;
+        tag.message_count = counts.get(&tag.keyword.to_ascii_lowercase()).map_or(0, |(_, n)| *n)
+            + local.get(&tag.id).copied().unwrap_or(0);
+        tags.push(tag);
     }
     Ok(tags)
 }
 
-/// Update a tag's name and/or color.
+/// Update a tag's name and/or color. The keyword stays: other clients and
+/// tagged messages keep matching.
 pub fn update_tag(conn: &Connection, id: &str, name: &str, color: &str) -> Result<bool, String> {
     let updated = conn
         .execute(
@@ -84,7 +281,8 @@ pub fn update_tag(conn: &Connection, id: &str, name: &str, color: &str) -> Resul
     Ok(updated > 0)
 }
 
-/// Delete a tag. CASCADE handles junction rows.
+/// Delete a tag record. CASCADE removes its local rows; the caller removes
+/// the keyword from the server and the cache first.
 pub fn delete_tag(conn: &Connection, id: &str) -> Result<bool, String> {
     let deleted = conn
         .execute("DELETE FROM tags WHERE id = ?1", params![id])
@@ -92,7 +290,67 @@ pub fn delete_tag(conn: &Connection, id: &str) -> Result<bool, String> {
     Ok(deleted > 0)
 }
 
-/// Add a tag to a message (INSERT OR IGNORE to avoid duplicates).
+// ---------------------------------------------------------------------------
+// Tagging messages
+// ---------------------------------------------------------------------------
+
+/// Add or remove a keyword in the cached flags of messages (after the server
+/// stored it).
+pub fn set_keyword_in_cache(
+    conn: &Connection,
+    folder: &str,
+    uids: &[u32],
+    keyword: &str,
+    add: bool,
+) -> Result<(), String> {
+    for uid in uids {
+        let flags: Option<String> = conn
+            .query_row(
+                "SELECT flags FROM messages WHERE folder = ?1 AND uid = ?2",
+                params![folder, uid],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Failed to read flags: {e}"))?;
+        let Some(flags) = flags else { continue };
+        let mut list: Vec<&str> = tag_keywords::split_flags(&flags)
+            .filter(|f| !f.eq_ignore_ascii_case(keyword))
+            .collect();
+        if add {
+            list.push(keyword);
+        }
+        let new_flags = list.join(",");
+        if new_flags != flags {
+            crate::db::messages::update_message_flags(conn, folder, *uid, &new_flags)?;
+        }
+    }
+    Ok(())
+}
+
+/// Folders and UIDs of cached messages that carry `keyword`.
+pub fn uids_with_keyword(conn: &Connection, keyword: &str) -> Result<Vec<(String, Vec<u32>)>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT folder, uid FROM messages
+             WHERE instr(',' || lower(replace(flags, ' ', ',')) || ',', ?1) > 0
+             ORDER BY folder, uid",
+        )
+        .map_err(|e| format!("Failed to prepare uids_with_keyword: {e}"))?;
+    let rows = stmt
+        .query_map(params![keyword_needle(keyword)], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?)))
+        .map_err(|e| format!("Failed to query keyword uids: {e}"))?;
+    let mut out: Vec<(String, Vec<u32>)> = Vec::new();
+    for row in rows {
+        let (folder, uid) = row.map_err(|e| format!("Failed to read uid: {e}"))?;
+        match out.last_mut() {
+            Some((f, uids)) if *f == folder => uids.push(uid),
+            _ => out.push((folder, vec![uid])),
+        }
+    }
+    Ok(out)
+}
+
+/// Add a tag to a message locally (folders whose server refuses keywords).
 pub fn add_tag_to_message(
     conn: &Connection,
     tag_id: &str,
@@ -107,7 +365,7 @@ pub fn add_tag_to_message(
     Ok(())
 }
 
-/// Remove a tag from a message.
+/// Remove a local tag from a message.
 pub fn remove_tag_from_message(
     conn: &Connection,
     tag_id: &str,
@@ -123,116 +381,162 @@ pub fn remove_tag_from_message(
     Ok(deleted > 0)
 }
 
-/// Get all tags for a specific message.
-pub fn get_message_tags(conn: &Connection, uid: u32, folder: &str) -> Result<Vec<MessageTag>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT t.id, t.name, t.color
-             FROM tags t
-             JOIN message_tags mt ON mt.tag_id = t.id
-             WHERE mt.message_uid = ?1 AND mt.message_folder = ?2
-             ORDER BY t.name ASC",
-        )
-        .map_err(|e| format!("Failed to prepare get_message_tags: {e}"))?;
-
-    let rows = stmt
-        .query_map(params![uid, folder], |row| {
-            Ok(MessageTag {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                color: row.get(2)?,
-            })
-        })
-        .map_err(|e| format!("Failed to query message tags: {e}"))?;
-
-    let mut tags = Vec::new();
-    for row in rows {
-        tags.push(row.map_err(|e| format!("Failed to read message tag row: {e}"))?);
-    }
-    Ok(tags)
+/// Local tags of one tag in one folder, to push to the server as a keyword.
+#[derive(Debug, PartialEq)]
+pub struct PendingPush {
+    pub tag_id: String,
+    pub keyword: String,
+    pub folder: String,
+    pub uids: Vec<u32>,
 }
 
-/// Batch-fetch tags for multiple messages (efficient for list view).
+/// Local rows waiting to be pushed to the server as keywords (left from
+/// before V051), grouped by tag and folder. Empty when there is nothing to
+/// push.
+pub fn pending_keyword_pushes(conn: &Connection) -> Result<Vec<PendingPush>, String> {
+    let pending: Option<String> = conn
+        .query_row("SELECT value FROM user_meta WHERE key = ?1", params![TAGS_TO_PUSH_KEY], |row| row.get(0))
+        .optional()
+        .map_err(|e| format!("Failed to read user_meta: {e}"))?;
+    if pending.is_none() {
+        return Ok(Vec::new());
+    }
+    backfill_keywords(conn)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT mt.tag_id, t.keyword, mt.message_folder, mt.message_uid
+             FROM message_tags mt JOIN tags t ON t.id = mt.tag_id
+             ORDER BY mt.tag_id, mt.message_folder, mt.message_uid",
+        )
+        .map_err(|e| format!("Failed to prepare pending pushes: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, u32>(3)?))
+        })
+        .map_err(|e| format!("Failed to query pending pushes: {e}"))?;
+    let mut out: Vec<PendingPush> = Vec::new();
+    for row in rows {
+        let (tag_id, keyword, folder, uid) = row.map_err(|e| format!("Failed to read row: {e}"))?;
+        match out.last_mut() {
+            Some(p) if p.tag_id == tag_id && p.folder == folder => p.uids.push(uid),
+            _ => out.push(PendingPush { tag_id, keyword, folder, uids: vec![uid] }),
+        }
+    }
+    Ok(out)
+}
+
+/// The one-time push is done (rows the server refused stay local).
+pub fn finish_keyword_pushes(conn: &Connection) -> Result<(), String> {
+    conn.execute("DELETE FROM user_meta WHERE key = ?1", params![TAGS_TO_PUSH_KEY])
+        .map_err(|e| format!("Failed to update user_meta: {e}"))?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Reading tags of messages
+// ---------------------------------------------------------------------------
+
+/// Tags of a batch of messages given as (uid, folder, cached flags), keyed
+/// by (uid, folder). Keywords no tag has yet get a tag.
 pub fn get_tags_for_messages(
     conn: &Connection,
-    messages: &[(u32, &str)],
+    messages: &[(u32, &str, &str)],
 ) -> Result<HashMap<(u32, String), Vec<MessageTag>>, String> {
     if messages.is_empty() {
         return Ok(HashMap::new());
     }
-
-    // Build a query with placeholders for all message refs.
-    // Using a single query with OR conditions for reasonable batch sizes.
-    let conditions: Vec<String> = messages
+    let mut tags = all_tags(conn)?;
+    let mut by_keyword: HashMap<String, MessageTag> =
+        tags.iter().map(|t| (t.keyword.to_ascii_lowercase(), t.clone())).collect();
+    let unknown: Vec<&str> = messages
         .iter()
-        .enumerate()
-        .map(|(i, _)| format!("(mt.message_uid = ?{} AND mt.message_folder = ?{})", i * 2 + 1, i * 2 + 2))
+        .flat_map(|(_, _, flags)| tag_keywords::split_flags(flags))
+        .filter(|f| tag_keywords::is_tag_keyword(f) && !by_keyword.contains_key(&f.to_ascii_lowercase()))
         .collect();
-
-    let sql = format!(
-        "SELECT mt.message_uid, mt.message_folder, t.id, t.name, t.color
-         FROM message_tags mt
-         JOIN tags t ON t.id = mt.tag_id
-         WHERE {}
-         ORDER BY t.name ASC",
-        conditions.join(" OR ")
-    );
-
-    let mut stmt = conn
-        .prepare(&sql)
-        .map_err(|e| format!("Failed to prepare get_tags_for_messages: {e}"))?;
-
-    let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-    for &(uid, folder) in messages {
-        param_values.push(Box::new(uid));
-        param_values.push(Box::new(folder.to_string()));
+    if !unknown.is_empty() && ensure_tags_for_keywords(conn, unknown)? {
+        tags = all_tags(conn)?;
+        by_keyword = tags.iter().map(|t| (t.keyword.to_ascii_lowercase(), t.clone())).collect();
     }
-    let params_ref: Vec<&dyn rusqlite::types::ToSql> = param_values.iter().map(|p| p.as_ref()).collect();
-
-    let rows = stmt
-        .query_map(params_ref.as_slice(), |row| {
-            let uid: u32 = row.get(0)?;
-            let folder: String = row.get(1)?;
-            let tag = MessageTag {
-                id: row.get(2)?,
-                name: row.get(3)?,
-                color: row.get(4)?,
-            };
-            Ok((uid, folder, tag))
-        })
-        .map_err(|e| format!("Failed to query tags for messages: {e}"))?;
 
     let mut map: HashMap<(u32, String), Vec<MessageTag>> = HashMap::new();
-    for row in rows {
-        let (uid, folder, tag) = row.map_err(|e| format!("Failed to read tags row: {e}"))?;
-        map.entry((uid, folder)).or_default().push(tag);
+    for (uid, folder, flags) in messages {
+        let found: Vec<MessageTag> = tag_keywords::split_flags(flags)
+            .filter_map(|f| by_keyword.get(&f.to_ascii_lowercase()).cloned())
+            .collect();
+        if !found.is_empty() {
+            map.entry((*uid, folder.to_string())).or_default().extend(found);
+        }
+    }
+
+    // Local tags (folders whose server refuses keywords).
+    let any_local: bool = conn
+        .query_row("SELECT EXISTS (SELECT 1 FROM message_tags)", [], |row| row.get(0))
+        .map_err(|e| format!("Failed to check local tags: {e}"))?;
+    if any_local {
+        let by_id: HashMap<&str, &MessageTag> = tags.iter().map(|t| (t.id.as_str(), t)).collect();
+        let mut stmt = conn
+            .prepare("SELECT tag_id FROM message_tags WHERE message_uid = ?1 AND message_folder = ?2")
+            .map_err(|e| format!("Failed to prepare local tags: {e}"))?;
+        for (uid, folder, _) in messages {
+            let ids = stmt
+                .query_map(params![uid, folder], |row| row.get::<_, String>(0))
+                .map_err(|e| format!("Failed to query local tags: {e}"))?;
+            for id in ids {
+                let id = id.map_err(|e| format!("Failed to read local tag: {e}"))?;
+                if let Some(t) = by_id.get(id.as_str()) {
+                    map.entry((*uid, folder.to_string())).or_default().push((*t).clone());
+                }
+            }
+        }
+    }
+
+    for list in map.values_mut() {
+        list.sort_by_key(|t| t.name.to_lowercase());
+        list.dedup_by(|a, b| a.id == b.id);
     }
     Ok(map)
 }
 
-/// Get messages by tag (paginated), ordered by date descending.
+/// Tags of one message.
+pub fn get_message_tags(conn: &Connection, uid: u32, folder: &str) -> Result<Vec<MessageTag>, String> {
+    let flags: Option<String> = conn
+        .query_row(
+            "SELECT flags FROM messages WHERE folder = ?1 AND uid = ?2",
+            params![folder, uid],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("Failed to read flags: {e}"))?;
+    let flags = flags.unwrap_or_default();
+    Ok(get_tags_for_messages(conn, &[(uid, folder, &flags)])?
+        .remove(&(uid, folder.to_string()))
+        .unwrap_or_default())
+}
+
+/// Messages with a tag (paginated), newest first.
 pub fn get_messages_by_tag(
     conn: &Connection,
-    tag_id: &str,
+    tag: &TagRef,
     page: u32,
     per_page: u32,
 ) -> Result<Vec<CachedMessage>, String> {
     let offset = page * per_page;
+    let sql = format!(
+        "SELECT uid, folder, message_id, in_reply_to, references_header,
+                subject, from_address, from_name, to_addresses, cc_addresses,
+                date, flags, has_attachments, size, snippet, reaction, date_epoch
+         FROM messages
+         WHERE {}
+         ORDER BY date_epoch DESC
+         LIMIT ?3 OFFSET ?4",
+        has_tag_sql(1, 2)
+    );
     let mut stmt = conn
-        .prepare(
-            "SELECT m.uid, m.folder, m.message_id, m.in_reply_to, m.references_header,
-                    m.subject, m.from_address, m.from_name, m.to_addresses, m.cc_addresses,
-                    m.date, m.flags, m.has_attachments, m.size, m.snippet, m.reaction, m.date_epoch
-             FROM messages m
-             JOIN message_tags mt ON mt.message_uid = m.uid AND mt.message_folder = m.folder
-             WHERE mt.tag_id = ?1
-             ORDER BY m.date_epoch DESC
-             LIMIT ?2 OFFSET ?3",
-        )
+        .prepare(&sql)
         .map_err(|e| format!("Failed to prepare get_messages_by_tag: {e}"))?;
 
     let rows = stmt
-        .query_map(params![tag_id, per_page, offset], |row| {
+        .query_map(params![keyword_needle(&tag.keyword), tag.id, per_page, offset], |row| {
             let has_attachments_int: i32 = row.get(12)?;
             Ok(CachedMessage {
                 uid: row.get(0)?,
@@ -263,11 +567,11 @@ pub fn get_messages_by_tag(
     Ok(messages)
 }
 
-/// Count messages with a given tag.
-pub fn count_messages_by_tag(conn: &Connection, tag_id: &str) -> Result<u32, String> {
+/// Count messages with a tag.
+pub fn count_messages_by_tag(conn: &Connection, tag: &TagRef) -> Result<u32, String> {
     conn.query_row(
-        "SELECT COUNT(*) FROM message_tags WHERE tag_id = ?1",
-        params![tag_id],
+        &format!("SELECT COUNT(*) FROM messages WHERE {}", has_tag_sql(1, 2)),
+        params![keyword_needle(&tag.keyword), tag.id],
         |row| row.get(0),
     )
     .map_err(|e| format!("Failed to count messages by tag: {e}"))
@@ -278,141 +582,168 @@ mod tests {
     use super::*;
     use crate::db::pool::open_test_db;
 
-    fn insert_test_message(conn: &Connection, folder: &str, uid: u32) {
+    fn insert_message(conn: &Connection, folder: &str, uid: u32, flags: &str) {
+        conn.execute("INSERT OR IGNORE INTO folders (name) VALUES (?1)", params![folder]).unwrap();
         conn.execute(
-            "INSERT OR IGNORE INTO folders (name) VALUES (?1)",
-            params![folder],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO messages (uid, folder, subject, from_address, from_name, to_addresses, date, flags, size, has_attachments, snippet)
-             VALUES (?1, ?2, 'Test', 'test@ex.com', 'Test', '[]', '2024-01-01', '', 100, 0, '')",
-            params![uid, folder],
+            "INSERT INTO messages (uid, folder, subject, from_address, from_name, to_addresses, date, flags, size, has_attachments, snippet, date_epoch)
+             VALUES (?1, ?2, 'Test', 'test@ex.com', 'Test', '[]', '2024-01-01', ?3, 100, 0, '', ?1)",
+            params![uid, folder, flags],
         )
         .unwrap();
     }
 
-    #[test]
-    fn test_create_and_list_tags() {
-        let conn = open_test_db();
-        create_tag(&conn, "t1", "Urgent", "#ef4444").unwrap();
-        create_tag(&conn, "t2", "Project X", "#3b82f6").unwrap();
-
-        let tags = list_tags(&conn).unwrap();
-        assert_eq!(tags.len(), 2);
-        assert_eq!(tags[0].name, "Project X");
-        assert_eq!(tags[1].name, "Urgent");
-        assert_eq!(tags[0].message_count, 0);
+    fn tag_ref(conn: &Connection, id: &str) -> TagRef {
+        let t = get_tag(conn, id).unwrap().unwrap();
+        TagRef { id: t.id, keyword: t.keyword }
     }
 
     #[test]
-    fn test_update_tag() {
+    fn create_derives_unique_keywords() {
         let conn = open_test_db();
-        create_tag(&conn, "t1", "Urgent", "#ef4444").unwrap();
-
-        let updated = update_tag(&conn, "t1", "Very Urgent", "#dc2626").unwrap();
-        assert!(updated);
-
-        let tags = list_tags(&conn).unwrap();
-        assert_eq!(tags[0].name, "Very Urgent");
-        assert_eq!(tags[0].color, "#dc2626");
+        assert_eq!(create_tag(&conn, "t1", "Urgent", "#ef4444").unwrap(), "urgent");
+        assert_eq!(create_tag(&conn, "t2", "Work", "#3b82f6").unwrap(), "$label2");
+        assert_eq!(create_tag(&conn, "t3", "Möte", "#000").unwrap(), "m&apy-te");
+        assert_eq!(create_tag(&conn, "t4", "urgent!", "#000").unwrap(), "urgent!");
+        // Different name, same keyword: suffixed.
+        assert_eq!(create_tag(&conn, "t5", "URGENT", "#000").unwrap(), "urgentA");
     }
 
     #[test]
-    fn test_delete_tag_cascades() {
+    fn rename_keeps_keyword() {
         let conn = open_test_db();
         create_tag(&conn, "t1", "Urgent", "#ef4444").unwrap();
-        insert_test_message(&conn, "INBOX", 1);
-        add_tag_to_message(&conn, "t1", 1, "INBOX").unwrap();
-
-        let deleted = delete_tag(&conn, "t1").unwrap();
-        assert!(deleted);
-
-        let tags = list_tags(&conn).unwrap();
-        assert_eq!(tags.len(), 0);
+        assert!(update_tag(&conn, "t1", "Very urgent", "#dc2626").unwrap());
+        let t = get_tag(&conn, "t1").unwrap().unwrap();
+        assert_eq!((t.name.as_str(), t.keyword.as_str(), t.color.as_str()), ("Very urgent", "urgent", "#dc2626"));
     }
 
     #[test]
-    fn test_add_and_get_message_tags() {
+    fn old_tags_get_keywords() {
         let conn = open_test_db();
-        create_tag(&conn, "t1", "Urgent", "#ef4444").unwrap();
-        create_tag(&conn, "t2", "Work", "#3b82f6").unwrap();
-        insert_test_message(&conn, "INBOX", 1);
-
-        add_tag_to_message(&conn, "t1", 1, "INBOX").unwrap();
-        add_tag_to_message(&conn, "t2", 1, "INBOX").unwrap();
-        // Duplicate should be ignored
-        add_tag_to_message(&conn, "t1", 1, "INBOX").unwrap();
-
-        let tags = get_message_tags(&conn, 1, "INBOX").unwrap();
-        assert_eq!(tags.len(), 2);
-
-        let tag_list = list_tags(&conn).unwrap();
-        assert_eq!(tag_list.iter().find(|t| t.name == "Urgent").unwrap().message_count, 1);
+        conn.execute("INSERT INTO tags (id, name, color) VALUES ('a', 'To Do', '#000'), ('b', 'Kunder', '#111')", []).unwrap();
+        let tags = all_tags(&conn).unwrap();
+        let kw: Vec<&str> = tags.iter().map(|t| t.keyword.as_str()).collect();
+        assert_eq!(kw, ["kunder", "$label4"]);
     }
 
     #[test]
-    fn test_remove_tag_from_message() {
+    fn membership_comes_from_flags() {
         let conn = open_test_db();
-        create_tag(&conn, "t1", "Urgent", "#ef4444").unwrap();
-        insert_test_message(&conn, "INBOX", 1);
-        add_tag_to_message(&conn, "t1", 1, "INBOX").unwrap();
+        create_tag(&conn, "t1", "Work", "#000").unwrap(); // $label2
+        create_tag(&conn, "t2", "work stuff", "#000").unwrap(); // work_stuff
+        insert_message(&conn, "INBOX", 1, "\\Seen,$label2");
+        insert_message(&conn, "INBOX", 2, "\\Seen,network,$label22");
+        insert_message(&conn, "INBOX", 3, "$LABEL2");
+        insert_message(&conn, "Sent", 4, "work_stuff");
 
-        let removed = remove_tag_from_message(&conn, "t1", 1, "INBOX").unwrap();
-        assert!(removed);
-
-        let tags = get_message_tags(&conn, 1, "INBOX").unwrap();
-        assert_eq!(tags.len(), 0);
-    }
-
-    #[test]
-    fn test_get_tags_for_messages_batch() {
-        let conn = open_test_db();
-        create_tag(&conn, "t1", "Urgent", "#ef4444").unwrap();
-        insert_test_message(&conn, "INBOX", 1);
-        insert_test_message(&conn, "INBOX", 2);
-        add_tag_to_message(&conn, "t1", 1, "INBOX").unwrap();
-
-        let refs: Vec<(u32, &str)> = vec![(1, "INBOX"), (2, "INBOX")];
+        let refs = [(1, "INBOX", "\\Seen,$label2"), (2, "INBOX", "\\Seen,network,$label22"), (4, "Sent", "work_stuff")];
         let map = get_tags_for_messages(&conn, &refs).unwrap();
+        assert_eq!(map[&(1, "INBOX".to_string())].iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t1"]);
+        assert_eq!(map[&(4, "Sent".to_string())][0].id, "t2");
 
-        assert_eq!(map.get(&(1, "INBOX".to_string())).unwrap().len(), 1);
-        assert!(!map.contains_key(&(2, "INBOX".to_string())));
+        let work = tag_ref(&conn, "t1");
+        let uids: Vec<u32> = get_messages_by_tag(&conn, &work, 0, 50).unwrap().iter().map(|m| m.uid).collect();
+        assert_eq!(uids, [3, 1]);
+        assert_eq!(count_messages_by_tag(&conn, &work).unwrap(), 2);
+        // `network` and `$label22` became tags of their own on message 2.
+        let names: Vec<String> = map[&(2, "INBOX".to_string())].iter().map(|t| t.name.clone()).collect();
+        assert_eq!(names, ["$label22", "network"]);
     }
 
     #[test]
-    fn test_get_messages_by_tag() {
+    fn foreign_keywords_create_tags_and_system_ones_do_not() {
+        let conn = open_test_db();
+        insert_message(&conn, "INBOX", 1, "\\Seen,$label4,$Forwarded,NonJunk");
+        insert_message(&conn, "INBOX", 2, "$MDNSent,kund_a,m&apy-te");
+        insert_message(&conn, "INBOX", 3, "Kund_A,$Junk,$label4");
+        let tags = list_tags(&conn).unwrap();
+        let got: Vec<(&str, &str, i64)> =
+            tags.iter().map(|t| (t.name.as_str(), t.keyword.as_str(), t.message_count)).collect();
+        assert_eq!(got, [("kund a", "kund_a", 2), ("möte", "m&apy-te", 1), ("To Do", "$label4", 2)]);
+        assert_eq!(tags[2].color, "#3b82f6");
+        // Nothing new the second time.
+        assert!(!discover_keyword_tags(&conn).unwrap());
+    }
+
+    #[test]
+    fn foreign_keyword_with_a_taken_name() {
+        let conn = open_test_db();
+        create_tag(&conn, "t1", "kund a", "#000").unwrap();
+        // The tag above is kund_a; KUND_A is the same keyword (no new tag), kund-a is not.
+        insert_message(&conn, "INBOX", 1, "KUND_A,kund-a");
+        assert!(discover_keyword_tags(&conn).unwrap());
+        let names: Vec<String> = all_tags(&conn).unwrap().into_iter().map(|t| t.name).collect();
+        assert_eq!(names, ["kund a", "kund-a"]);
+        insert_message(&conn, "INBOX", 2, "kund a");
+        // Space-separated flags are two flags, never a keyword with a space.
+        assert!(discover_keyword_tags(&conn).unwrap());
+    }
+
+    #[test]
+    fn keyword_in_cache_add_remove() {
+        let conn = open_test_db();
+        insert_message(&conn, "INBOX", 1, "\\Seen,Work");
+        set_keyword_in_cache(&conn, "INBOX", &[1, 99], "$label2", true).unwrap();
+        set_keyword_in_cache(&conn, "INBOX", &[1], "$label2", true).unwrap();
+        let flags = |conn: &Connection| -> String {
+            conn.query_row("SELECT flags FROM messages WHERE uid = 1", [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(flags(&conn), "\\Seen,Work,$label2");
+        set_keyword_in_cache(&conn, "INBOX", &[1], "work", false).unwrap();
+        assert_eq!(flags(&conn), "\\Seen,$label2");
+        assert_eq!(uids_with_keyword(&conn, "$LABEL2").unwrap(), [("INBOX".to_string(), vec![1])]);
+    }
+
+    #[test]
+    fn local_tags_count_and_list() {
         let conn = open_test_db();
         create_tag(&conn, "t1", "Urgent", "#ef4444").unwrap();
-        insert_test_message(&conn, "INBOX", 1);
-        insert_test_message(&conn, "Sent", 2);
+        insert_message(&conn, "INBOX", 1, "");
+        insert_message(&conn, "Sent", 2, "urgent");
         add_tag_to_message(&conn, "t1", 1, "INBOX").unwrap();
-        add_tag_to_message(&conn, "t1", 2, "Sent").unwrap();
-
-        let messages = get_messages_by_tag(&conn, "t1", 0, 50).unwrap();
-        assert_eq!(messages.len(), 2);
-
-        let count = count_messages_by_tag(&conn, "t1").unwrap();
-        assert_eq!(count, 2);
+        add_tag_to_message(&conn, "t1", 1, "INBOX").unwrap();
+        assert_eq!(list_tags(&conn).unwrap()[0].message_count, 2);
+        assert_eq!(get_message_tags(&conn, 1, "INBOX").unwrap()[0].id, "t1");
+        let urgent = tag_ref(&conn, "t1");
+        assert_eq!(get_messages_by_tag(&conn, &urgent, 0, 10).unwrap().len(), 2);
+        assert!(remove_tag_from_message(&conn, "t1", 1, "INBOX").unwrap());
+        assert!(get_message_tags(&conn, 1, "INBOX").unwrap().is_empty());
+        // Deleting the tag cascades to local rows.
+        add_tag_to_message(&conn, "t1", 1, "INBOX").unwrap();
+        assert!(delete_tag(&conn, "t1").unwrap());
+        let left: i64 = conn.query_row("SELECT COUNT(*) FROM message_tags", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
     }
 
     #[test]
-    fn test_get_messages_by_tag_fields_not_swapped() {
-        // Guards against has_attachments/size column order being swapped.
+    fn pending_pushes_group_by_tag_and_folder() {
         let conn = open_test_db();
-        conn.execute("INSERT OR IGNORE INTO folders (name) VALUES ('INBOX')", []).unwrap();
-        conn.execute(
-            "INSERT INTO messages (uid, folder, subject, from_address, from_name,
-             to_addresses, date, flags, size, has_attachments, snippet)
-             VALUES (42, 'INBOX', 'Test', 'a@ex', 'A', '[]', '2024-01-01', '', 9999, 1, '')",
-            [],
-        ).unwrap();
-        create_tag(&conn, "t1", "Tag", "#000").unwrap();
-        add_tag_to_message(&conn, "t1", 42, "INBOX").unwrap();
+        create_tag(&conn, "t1", "Urgent", "#000").unwrap();
+        insert_message(&conn, "INBOX", 1, "");
+        insert_message(&conn, "INBOX", 2, "");
+        insert_message(&conn, "Sent", 3, "");
+        for (uid, folder) in [(1, "INBOX"), (2, "INBOX"), (3, "Sent")] {
+            add_tag_to_message(&conn, "t1", uid, folder).unwrap();
+        }
+        // Nothing to push without the V052 marker.
+        assert!(pending_keyword_pushes(&conn).unwrap().is_empty());
+        conn.execute("INSERT INTO user_meta (key, value) VALUES (?1, '1')", params![TAGS_TO_PUSH_KEY]).unwrap();
+        let p = pending_keyword_pushes(&conn).unwrap();
+        assert_eq!(p.len(), 2);
+        assert_eq!(
+            p[0],
+            PendingPush { tag_id: "t1".into(), keyword: "urgent".into(), folder: "INBOX".into(), uids: vec![1, 2] }
+        );
+        finish_keyword_pushes(&conn).unwrap();
+        assert!(pending_keyword_pushes(&conn).unwrap().is_empty());
+    }
 
-        let msgs = get_messages_by_tag(&conn, "t1", 0, 10).unwrap();
-        assert_eq!(msgs.len(), 1);
-        assert!(msgs[0].has_attachments, "has_attachments should be true");
-        assert_eq!(msgs[0].size, 9999, "size should be 9999, not 1");
+    #[test]
+    fn resolve_by_name_or_keyword() {
+        let conn = open_test_db();
+        create_tag(&conn, "t1", "To Do", "#000").unwrap();
+        assert_eq!(resolve_tag(&conn, "to do").unwrap(), TagRef { id: "t1".into(), keyword: "$label4".into() });
+        assert_eq!(resolve_tag(&conn, "$LABEL4").unwrap().id, "t1");
+        assert_eq!(resolve_tag(&conn, "nope").unwrap(), TagRef { id: String::new(), keyword: "nope".into() });
     }
 }

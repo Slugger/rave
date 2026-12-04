@@ -3,4 +3,4 @@
 /**
  * Lightweight tag info returned alongside messages.
  */
-export type MessageTag = { id: string, name: string, color: string, };
+export type MessageTag = { id: string, name: string, color: string, keyword: string, };

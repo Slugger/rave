@@ -3,4 +3,8 @@
 /**
  * A tag record, mirroring the `tags` table.
  */
-export type Tag = { id: string, name: string, color: string, message_count: number, created_at: string, updated_at: string, };
+export type Tag = { id: string, name: string, color: string, 
+/**
+ * The IMAP keyword that stands for this tag on the server.
+ */
+keyword: string, message_count: number, created_at: string, updated_at: string, };

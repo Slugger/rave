@@ -51,6 +51,18 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 - **Pages are served `no-cache`** and hashed assets as immutable, and an open app notices a new
   deploy: it reloads in the background (not while a message is being written) or offers *Reload*.
 - Server key files (`*.key` in `DATA_DIR`) are created readable by the owner only.
+- **Tags are IMAP keywords**: a tag is stored on the server as a keyword, so Thunderbird and other
+  clients see the same tags. The keyword is made from the name as Thunderbird does (lowercase,
+  characters an IMAP atom can't hold become `_`, non-ASCII as modified UTF-7, `A` appended on a
+  collision, at most 50 bytes for Dovecot); Thunderbird's built-in tags map to `$label1`–`$label5`.
+  Renaming keeps the keyword; colors stay in Rave. A message has a tag when its cached flags carry
+  the keyword, so the sync's flag reconcile (CONDSTORE) keeps tags current both ways. Tagging is a
+  `UID STORE +FLAGS`, shown at once in the app; deleting a tag removes its keyword from the cached
+  messages that have it, folder by folder. Keywords set elsewhere become tags with a readable name
+  (modified UTF-7 decoded, `_` as a space); system and status keywords (`$Forwarded`, `$MDNSent`,
+  `$Junk`/`NonJunk` and the like, `$Important`, Apple Mail's flag bits) are not tags. Folders whose
+  PERMANENTFLAGS lack `\*` keep tags in Rave only (`message_tags`), with a note in the app; tags given
+  before this change are pushed to the server once on the next sync.
 
 *In the app*
 
@@ -87,6 +99,10 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   browser's Back/Forward move between views.
 - **Saved searches**: the bookmark in the search field saves the search; saved searches are listed
   under the folders (click runs it, double-click renames, × removes) and kept on the server.
+- **Search by tag and negated operators**: `tag:name` (`tag:"to do"`, by name or keyword) and
+  `-tag:name`; `-from:`, `-to:`, `-subject:`, `-in:`, `-has:attachment`, `-has:invite`,
+  `-is:read`/`unread`/`starred` exclude (`-after:`/`-before:` swap). They filter Rave's cache in the
+  query and the full-text index and server hits afterwards, so every stage agrees.
 - **Emoji button** in the editor: search in English or Swedish, recently used ones, a tab per group;
   the emoji data loads only when the picker is opened.
 - **Recipient suggestions by recency**: people you last wrote to first (then those you last heard

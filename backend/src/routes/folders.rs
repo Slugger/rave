@@ -162,9 +162,9 @@ pub async fn list_folders(
         }
 
         // One tags lookup covering all preview messages across all folders.
-        let all_refs: Vec<(u32, &str)> = folder_previews
+        let all_refs: Vec<(u32, &str, &str)> = folder_previews
             .iter()
-            .flat_map(|(_, msgs)| msgs.iter().map(|t| (t.msg.uid, t.msg.folder.as_str())))
+            .flat_map(|(_, msgs)| msgs.iter().map(|t| (t.msg.uid, t.msg.folder.as_str(), t.msg.flags.as_str())))
             .collect();
         let tags_map = db::tags::get_tags_for_messages(conn, &all_refs).unwrap_or_default();
 

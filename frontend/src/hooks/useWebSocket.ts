@@ -147,6 +147,10 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
               scheduleInvalidation("folders");
               // Snoozed mail may have come back (or been snoozed in another window).
               queryClient.invalidateQueries({ queryKey: ["snoozes"] });
+              // Tags are IMAP keywords: other mail programs may have added or
+              // removed some (counts, new tags, the tag view).
+              queryClient.invalidateQueries({ queryKey: ["tags"] });
+              queryClient.invalidateQueries({ queryKey: ["tag-messages"] });
               break;
             case "OutboxStateChanged":
               queryClient.invalidateQueries({ queryKey: ["outbox"] });

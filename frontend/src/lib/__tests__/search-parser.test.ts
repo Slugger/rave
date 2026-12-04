@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeSearchQuery, isValidCommittedSearch } from "../search-parser";
+import { normalizeSearchQuery, isValidCommittedSearch, parseSearchQuery, getFilterLabel } from "../search-parser";
 
 describe("search-parser utilities", () => {
   describe("normalizeSearchQuery", () => {
@@ -49,5 +49,17 @@ describe("search-parser utilities", () => {
     it("should accept queries that are valid after normalization", () => {
       expect(isValidCommittedSearch(" a b ")).toBe(true); 
     });
+  });
+});
+
+describe("parseSearchQuery", () => {
+  it("extracts tag filters, quoted and negated", () => {
+    const parsed = parseSearchQuery('tag:work -tag:"to do" report');
+    expect(parsed.text).toBe("report");
+    expect(parsed.filters).toEqual([
+      { operator: "tag", value: "work", raw: "tag:work", negated: false },
+      { operator: "tag", value: "to do", raw: '-tag:"to do"', negated: true },
+    ]);
+    expect(getFilterLabel(parsed.filters[1])).toBe("not tag: to do");
   });
 });

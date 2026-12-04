@@ -4,7 +4,7 @@
  */
 
 export interface ParsedFilter {
-  /** The operator key, e.g. "from", "to", "cc", "subject", "in", "after", "before", "date", "has" */
+  /** The operator key, e.g. "from", "to", "cc", "subject", "in", "after", "before", "date", "has", "tag" */
   operator: string;
   /** The value, e.g. "alice@example.com" */
   value: string;
@@ -33,6 +33,7 @@ const KNOWN_OPERATORS = new Set([
   "before",
   "has",
   "is",
+  "tag",
 ]);
 
 /**
@@ -164,6 +165,8 @@ export function getFilterLabel(filter: ParsedFilter): string {
       return `${prefix}has: ${filter.value}`;
     case "is":
       return `${prefix}${filter.value}`;
+    case "tag":
+      return `${prefix}tag: ${filter.value}`;
     default:
       return `${prefix}${filter.operator}: ${filter.value}`;
   }

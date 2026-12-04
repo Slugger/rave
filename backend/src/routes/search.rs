@@ -15,6 +15,7 @@ use crate::search::engine::{SearchEngine, SearchQuery};
 // ---------------------------------------------------------------------------
 
 /// Intermediate result of parsing structured operators out of a query string.
+#[derive(Default)]
 struct ParsedQuery {
     text: String,
     subject_only: Option<String>,
@@ -24,92 +25,97 @@ struct ParsedQuery {
     date_from: Option<i64>,
     date_to: Option<i64>,
     has_attachment: Option<bool>,
-    /// `has:invite` (also `has:meeting`, `is:invite`): meeting invitations.
-    has_invite: bool,
+    /// `has:invite` (also `has:meeting`, `is:invite`): meeting invitations;
+    /// `Some(false)` for `-has:invite`.
+    has_invite: Option<bool>,
     is_read: Option<bool>,
     is_flagged: Option<bool>,
+    /// `tag:name` - tag names the message must have.
+    tags: Vec<String>,
+    /// `-tag:name`
+    not_tags: Vec<String>,
+    /// `-from:`, `-to:`, `-subject:`, `-in:`/`-folder:`
+    not_from: Vec<String>,
+    not_to: Vec<String>,
+    not_subject: Vec<String>,
+    not_folders: Vec<String>,
 }
 
 /// Parse a search query string extracting structured operators like `from:`,
-/// `to:`, `subject:`, `in:`/`folder:`, `date:`, `after:`, `before:`, and
-/// `has:attachment`. Remaining text becomes the free-text query.
+/// `to:`, `subject:`, `in:`/`folder:`, `date:`, `after:`, `before:`,
+/// `has:attachment`, `is:` and `tag:`. Remaining text becomes the free-text
+/// query.
 ///
-/// Supports quoted values: `from:"John Doe"`, `subject:"meeting notes"`.
+/// Supports quoted values: `from:"John Doe"`, `tag:"to do"`. A leading `-`
+/// negates an operator: `-from:newsletter@`, `-tag:work`, `-is:read`,
+/// `-has:attachment`, `-in:Archive`; `-after:` and `-before:` swap. Other
+/// negated operators stay plain text.
 fn parse_search_query(input: &str) -> ParsedQuery {
+    let mut p = ParsedQuery::default();
     let mut text_parts: Vec<String> = Vec::new();
-    let mut subject_only: Option<String> = None;
-    let mut folder: Option<String> = None;
-    let mut from: Option<String> = None;
-    let mut to: Option<String> = None;
-    let mut date_from: Option<i64> = None;
-    let mut date_to: Option<i64> = None;
-    let mut has_attachment: Option<bool> = None;
-    let mut has_invite = false;
-    let mut is_read: Option<bool> = None;
-    let mut is_flagged: Option<bool> = None;
 
-    let tokens = tokenize_query(input);
-
-    for token in tokens {
-        if let Some((operator, value)) = split_operator(&token) {
-            let op = operator.to_lowercase();
-            match op.as_str() {
-                "from" => from = Some(value),
-                "to" => to = Some(value),
-                "subject" => subject_only = Some(value),
-                "in" | "folder" => folder = Some(value),
-                "date" => {
-                    if let Some((start, end)) = parse_date_range(&value) {
-                        date_from = Some(start);
-                        date_to = Some(end);
-                    }
+    for token in tokenize_query(input) {
+        let (negated, bare) = match token.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, token.as_str()),
+        };
+        let Some((operator, value)) = split_operator(bare) else {
+            text_parts.push(token);
+            continue;
+        };
+        let op = operator.to_lowercase();
+        let lower = value.to_lowercase();
+        let handled = match (op.as_str(), negated) {
+            ("from", false) => { p.from = Some(value); true }
+            ("from", true) => { p.not_from.push(value); true }
+            ("to", false) => { p.to = Some(value); true }
+            ("to", true) => { p.not_to.push(value); true }
+            ("subject", false) => { p.subject_only = Some(value); true }
+            ("subject", true) => { p.not_subject.push(value); true }
+            ("in" | "folder", false) => { p.folder = Some(value); true }
+            ("in" | "folder", true) => { p.not_folders.push(value); true }
+            ("tag", false) => { p.tags.push(value); true }
+            ("tag", true) => { p.not_tags.push(value); true }
+            ("date", false) => {
+                if let Some((start, end)) = parse_date_range(&value) {
+                    p.date_from = Some(start);
+                    p.date_to = Some(end);
                 }
-                "after" => {
-                    if let Some(epoch) = parse_date_start(&value) {
-                        date_from = Some(epoch);
-                    }
-                }
-                "before" => {
-                    if let Some(epoch) = parse_date_start(&value) {
-                        date_to = Some(epoch);
-                    }
-                }
-                "has" if value.eq_ignore_ascii_case("attachment") => {
-                    has_attachment = Some(true);
-                }
-                "has" if matches!(value.to_lowercase().as_str(), "invite" | "invitation" | "meeting") => {
-                    has_invite = true;
-                }
-                "is" => match value.to_lowercase().as_str() {
-                    "read" => is_read = Some(true),
-                    "unread" => is_read = Some(false),
-                    "flagged" | "starred" => is_flagged = Some(true),
-                    "invite" | "invitation" | "meeting" => has_invite = true,
-                    _ => text_parts.push(token),
-                },
-                _ => {
-                    // Unknown operator, treat as plain text
-                    text_parts.push(token);
-                }
+                true
             }
-        } else {
+            // `-after:X` is "before X" and the other way round.
+            ("after", n) | ("before", n) => {
+                if let Some(epoch) = parse_date_start(&value) {
+                    if (op == "after") != n {
+                        p.date_from = Some(epoch);
+                    } else {
+                        p.date_to = Some(epoch);
+                    }
+                }
+                true
+            }
+            ("has", n) if lower == "attachment" => { p.has_attachment = Some(!n); true }
+            ("has", n) if matches!(lower.as_str(), "invite" | "invitation" | "meeting") => {
+                p.has_invite = Some(!n);
+                true
+            }
+            ("is", n) => match lower.as_str() {
+                "read" => { p.is_read = Some(!n); true }
+                "unread" => { p.is_read = Some(n); true }
+                "flagged" | "starred" => { p.is_flagged = Some(!n); true }
+                "invite" | "invitation" | "meeting" => { p.has_invite = Some(!n); true }
+                _ => false,
+            },
+            _ => false,
+        };
+        if !handled {
+            // Unknown operator, treat as plain text
             text_parts.push(token);
         }
     }
 
-    ParsedQuery {
-        text: text_parts.join(" "),
-        subject_only,
-        folder,
-        from,
-        to,
-        date_from,
-        date_to,
-        has_attachment,
-        has_invite,
-        is_read,
-        is_flagged,
-    }
+    p.text = text_parts.join(" ");
+    p
 }
 
 /// Tokenize a query string, respecting quoted values attached to operators.
@@ -413,7 +419,36 @@ pub async fn search_messages(
     let is_flagged = params.is_flagged.or(parsed.is_flagged);
     // Invitations are known from the cached message (its calendar part), which
     // only the SQLite step can see: the index and the server search are skipped.
-    let parsed_has_invite = parsed.has_invite;
+    let parsed_has_invite = parsed.has_invite == Some(true);
+
+    // Tags are resolved by name (or keyword) to the keyword in the cached flags.
+    let (tag_names, not_tag_names) = (parsed.tags.clone(), parsed.not_tags.clone());
+    let (tags, not_tags) = if tag_names.is_empty() && not_tag_names.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+            let resolve = |names: &[String]| {
+                names.iter().map(|n| db::tags::resolve_tag(conn, n)).collect::<Result<Vec<_>, _>>()
+            };
+            Ok((resolve(&tag_names)?, resolve(&not_tag_names)?))
+        })
+        .await
+        .map_err(|e| AppError::InternalError(format!("Search error: {e}")))?
+    };
+    // Applied by every stage: in the SQLite query, and to the index and
+    // server hits through `message_matches`.
+    let post = db::messages::PostFilters {
+        has_attachment,
+        has_invite: parsed.has_invite,
+        is_read,
+        is_flagged,
+        tags,
+        not_tags,
+        not_from: parsed.not_from.clone(),
+        not_to: parsed.not_to.clone(),
+        not_subject: parsed.not_subject.clone(),
+        not_folders: parsed.not_folders.clone(),
+    };
 
     let words: Vec<String> = parsed
         .text
@@ -432,6 +467,8 @@ pub async fn search_messages(
         let folder_clone = folder.clone();
         let from_clone = from.clone();
         let to_clone = to.clone();
+        let subject_clone = parsed.subject_only.clone();
+        let post_clone = post.clone();
         let sqlite_results = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
             db::messages::search_messages_sqlite(
                 conn,
@@ -440,12 +477,10 @@ pub async fn search_messages(
                     folder: folder_clone.as_deref(),
                     from: from_clone.as_deref(),
                     to: to_clone.as_deref(),
+                    subject: subject_clone.as_deref(),
                     date_from,
                     date_to,
-                    has_attachment,
-                    has_invite: parsed_has_invite,
-                    is_read,
-                    is_flagged,
+                    post: post_clone,
                 },
                 limit,
             )
@@ -501,11 +536,15 @@ pub async fn search_messages(
         if let Some((tantivy_results, _)) = tantivy {
             // Resolve Tantivy UIDs via SQLite.
             let remaining = limit.saturating_sub(results.len());
+            let post = post.clone();
             let tantivy_enriched = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
                 let mut items = Vec::new();
                 for sr in &tantivy_results {
                     if items.len() >= remaining {
                         break;
+                    }
+                    if !db::messages::message_matches(conn, &sr.folder, sr.uid, &post)? {
+                        continue;
                     }
                     if let Ok(Some(msg)) = db::messages::get_single_message(conn, &sr.folder, sr.uid) {
                         items.push((sr.score, sr.snippet.clone(), msg));
@@ -582,6 +621,7 @@ pub async fn search_messages(
         let found = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
             Ok(hits
                 .iter()
+                .filter(|(f, u)| db::messages::message_matches(conn, f, *u, &post).unwrap_or(false))
                 .filter_map(|(f, u)| db::messages::get_single_message(conn, f, *u).ok().flatten())
                 .collect::<Vec<_>>())
         })
@@ -675,11 +715,51 @@ mod tests {
     #[test]
     fn has_invite_and_aliases() {
         for q in ["has:invite", "has:meeting", "is:invite", "HAS:Invitation albin"] {
-            assert!(super::parse_search_query(q).has_invite, "{q}");
+            assert_eq!(super::parse_search_query(q).has_invite, Some(true), "{q}");
         }
         let p = super::parse_search_query("has:invite albin");
         assert_eq!(p.text, "albin");
-        assert!(!super::parse_search_query("has:attachment").has_invite);
+        assert_eq!(super::parse_search_query("has:attachment").has_invite, None);
+        assert_eq!(super::parse_search_query("-has:invite").has_invite, Some(false));
+    }
+
+    #[test]
+    fn parse_tag_operators() {
+        let p = super::parse_search_query("tag:work -tag:\"to do\" Tag:Later report");
+        assert_eq!(p.tags, ["work", "Later"]);
+        assert_eq!(p.not_tags, ["to do"]);
+        assert_eq!(p.text, "report");
+        // Empty value: plain text.
+        assert_eq!(super::parse_search_query("tag:").text, "tag:");
+    }
+
+    #[test]
+    fn parse_negated_operators() {
+        let p = super::parse_search_query(
+            "-from:newsletter@ -to:list@x.org -subject:\"weekly digest\" -in:Archive -folder:Spam hello",
+        );
+        assert_eq!(p.not_from, ["newsletter@"]);
+        assert_eq!(p.not_to, ["list@x.org"]);
+        assert_eq!(p.not_subject, ["weekly digest"]);
+        assert_eq!(p.not_folders, ["Archive", "Spam"]);
+        assert!(p.from.is_none() && p.to.is_none() && p.subject_only.is_none() && p.folder.is_none());
+        assert_eq!(p.text, "hello");
+
+        let p = super::parse_search_query("-has:attachment -is:read -is:starred");
+        assert_eq!((p.has_attachment, p.is_read, p.is_flagged), (Some(false), Some(false), Some(false)));
+        assert_eq!(super::parse_search_query("-is:unread").is_read, Some(true));
+        assert_eq!(super::parse_search_query("is:starred").is_flagged, Some(true));
+
+        // -after: is "before", -before: is "after".
+        let p = super::parse_search_query("-after:2024-01-01");
+        assert_eq!((p.date_from, p.date_to), (None, Some(1_704_067_200)));
+        let p = super::parse_search_query("-before:2024-01-01");
+        assert_eq!((p.date_from, p.date_to), (Some(1_704_067_200), None));
+
+        // Plain words with a dash and unknown negated operators stay text.
+        let p = super::parse_search_query("-foo:bar -is:weird e-mail -x");
+        assert_eq!(p.text, "-foo:bar -is:weird e-mail -x");
+        assert!(p.not_from.is_empty());
     }
 
     use super::*;
