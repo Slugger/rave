@@ -8,7 +8,6 @@ import { ArrowDown, ArrowUp, Loader2, Paperclip, SearchX, Star } from "lucide-re
 import { Chip } from "@/components/ui/Chip";
 import { TagDots } from "./TagDots";
 import { cn } from "@/lib/utils";
-import { decodeImapUtf7 } from "@/lib/imapUtf7";
 import { useUiStore } from "@/stores/useUiStore";
 import { useSearch } from "@/hooks/useSearch";
 import { useUpdateFlags } from "@/hooks/useMessages";
@@ -21,6 +20,8 @@ import {
   removeFilterFromQuery,
 } from "@/lib/search-parser";
 import type { SearchResultItem } from "@/types/message";
+import { useTranslations } from "@/lib/i18n";
+import { formatFolderName } from "./FolderTree";
 
 const formatDate = (dateStr: string) => formatListDate(dateStr);
 
@@ -33,6 +34,7 @@ function SearchResultRow({
   isSelected: boolean;
   onClick: () => void;
 }) {
+  const tm = useTranslations("mailList");
   const sender = result.from_name || result.from_address;
   const formattedDate = formatDate(result.date);
   const isUnread = !result.flags.includes("\\Seen");
@@ -79,7 +81,7 @@ function SearchResultRow({
           {sender}
         </span>
         <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-          {decodeImapUtf7(result.folder_name)}
+          {formatFolderName(result.folder_name)}
         </span>
         <span className={cn("shrink-0 text-xs", isFlagged ? "text-primary" : "text-muted-foreground")}>
           {formattedDate}
@@ -88,7 +90,7 @@ function SearchResultRow({
         <span
           role="button"
           tabIndex={0}
-          aria-label={isFlagged ? "Unstar" : "Star"}
+          aria-label={isFlagged ? tm("unstar") : tm("star")}
           onClick={toggleStar}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") toggleStar(e);
@@ -105,7 +107,7 @@ function SearchResultRow({
           "min-w-0 flex-1 truncate text-sm",
           isUnread ? "font-medium" : "font-normal",
           isFlagged ? "text-primary" : "text-foreground",
-        )}>{result.subject || "(no subject)"}</span>
+        )}>{result.subject || tm("noSubject")}</span>
         <TagDots tags={result.tags} />
         {result.has_attachments && (
           <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
@@ -123,6 +125,7 @@ function SearchResultRow({
 }
 
 export function SearchResults() {
+  const t = useTranslations("search");
   const searchQuery = useUiStore((s) => s.searchQuery);
   const setSearchQuery = useUiStore((s) => s.setSearchQuery);
   const setSearchActive = useUiStore((s) => s.setSearchActive);
@@ -267,7 +270,7 @@ export function SearchResults() {
       {isError && (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center">
           <p className="text-sm text-muted-foreground">
-            Failed to load search results
+            {t("loadFailed")}
           </p>
         </div>
       )}
@@ -277,8 +280,8 @@ export function SearchResults() {
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
           <SearchX className="size-10 text-muted-foreground/40" strokeWidth={1.25} />
           <div>
-            <p className="text-sm font-medium text-muted-foreground">No results found</p>
-            <p className="mt-0.5 text-xs text-muted-foreground/70">Try different keywords or check spelling</p>
+            <p className="text-sm font-medium text-muted-foreground">{t("noResults")}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground/70">{t("noResultsHint")}</p>
           </div>
         </div>
       )}
@@ -292,21 +295,21 @@ export function SearchResults() {
               <div className="flex items-center justify-between">
                 <span className="text-xs text-muted-foreground">
                   {results.length < totalCount
-                    ? `Showing ${results.length} of ${totalCount} results`
-                    : `${totalCount} result${totalCount !== 1 ? "s" : ""}`}
+                    ? t("showingOf", { shown: results.length, total: totalCount })
+                    : t("resultCount", { count: totalCount })}
                 </span>
                 <button
                   type="button"
                   onClick={() => setSearchSortOrder(searchSortOrder === "date_desc" ? "date_asc" : "date_desc")}
                   className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-foreground"
-                  title={searchSortOrder === "date_desc" ? "Newest first" : "Oldest first"}
+                  title={searchSortOrder === "date_desc" ? t("newestFirst") : t("oldestFirst")}
                 >
                   {searchSortOrder === "date_desc" ? (
                     <ArrowDown className="size-3" />
                   ) : (
                     <ArrowUp className="size-3" />
                   )}
-                  Date
+                  {t("date")}
                 </button>
               </div>
               {parsed.filters.length > 0 && (
@@ -315,7 +318,7 @@ export function SearchResults() {
                     <Chip
                       key={`${filter.operator}-${idx}`}
                       onRemove={() => handleRemoveFilter(filter.raw)}
-                      removeLabel={`Remove ${filter.operator} filter`}
+                      removeLabel={t("removeFilter", { operator: filter.operator })}
                     >
                       {getFilterLabel(filter)}
                     </Chip>

@@ -7,10 +7,11 @@ import { formatFileSize } from "@/lib/i18n/format";
 
 export type ImageSize = "small" | "medium" | "large" | "original";
 
-export const IMAGE_SIZES: { id: Exclude<ImageSize, "original">; label: string; maxSide: number }[] = [
-  { id: "small", label: "Small", maxSide: 640 },
-  { id: "medium", label: "Medium", maxSide: 1280 },
-  { id: "large", label: "Large", maxSide: 1920 },
+/** Labels: compose.imageSize.<id>. */
+export const IMAGE_SIZES: { id: Exclude<ImageSize, "original">; maxSide: number }[] = [
+  { id: "small", maxSide: 640 },
+  { id: "medium", maxSide: 1280 },
+  { id: "large", maxSide: 1920 },
 ];
 
 /** Images within both limits go in as they are, without asking. */

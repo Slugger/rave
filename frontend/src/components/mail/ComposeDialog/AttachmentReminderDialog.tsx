@@ -6,6 +6,7 @@ import { AnimatePresence } from "framer-motion";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { useUiStore } from "@/stores/useUiStore";
+import { useTranslations } from "@/lib/i18n";
 
 interface AttachmentReminderDialogProps {
   open: boolean;
@@ -19,6 +20,7 @@ export function AttachmentReminderDialog({
   onOpenChange,
   onConfirm,
 }: AttachmentReminderDialogProps) {
+  const t = useTranslations("compose");
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const overlayMotionProps = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
   const contentMotionProps = useMemo(() => createScaleFadeVariants(effectiveAnimationMode), [effectiveAnimationMode]);
@@ -49,15 +51,15 @@ export function AttachmentReminderDialog({
                   className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-background p-6 shadow-2xl"
                 >
                   <AlertDialog.Title className="text-base font-semibold">
-                    No attachment
+                    {t("attachmentReminder.title")}
                   </AlertDialog.Title>
                   <AlertDialog.Description className="mt-2 text-sm text-muted-foreground">
-                    You mentioned an attachment but none is added. Send anyway?
+                    {t("attachmentReminder.description")}
                   </AlertDialog.Description>
                   <div className="mt-6 flex justify-end gap-3">
                     <AlertDialog.Cancel asChild>
                       <button className="rounded-lg px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground">
-                        Go back
+                        {t("attachmentReminder.goBack")}
                       </button>
                     </AlertDialog.Cancel>
                     <AlertDialog.Action asChild>
@@ -65,7 +67,7 @@ export function AttachmentReminderDialog({
                         onClick={onConfirm}
                         className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
                       >
-                        Send anyway
+                        {t("sendAnyway")}
                       </button>
                     </AlertDialog.Action>
                   </div>

@@ -68,6 +68,7 @@ import { formatSendTime } from "@/lib/sendLater";
 import { RecipientInput } from "./ComposeDialog/RecipientInput";
 import dynamic from "next/dynamic";
 import { sanitizeHtml } from "@/lib/sanitize";
+import { translate, useTranslations } from "@/lib/i18n";
 
 const RichTextEditor = dynamic(
   () => import("@/components/mail/RichTextEditor").then((mod) => mod.RichTextEditor),
@@ -110,6 +111,8 @@ export function ComposeDialog() {
     pgpMode,
     setPgpMode,
   } = useComposeStore();
+  const t = useTranslations("compose");
+  const tc = useTranslations("common");
 
   const enqueueMutation = useEnqueueOutbox();
   const cancelMutation = useCancelOutbox();
@@ -405,8 +408,10 @@ export function ComposeDialog() {
       },
       {
         onSuccess: (data) => {
+          const tt = translate("compose.toast");
+          const undoLabel = translate("common")("undo");
           if (data.replaced_scheduled) {
-            toast.info("This message was also scheduled in the Outbox; that copy was cancelled so it goes only once");
+            toast.info(tt("alsoScheduled"));
           }
           if (sendAt) {
             // Undo for a few seconds reopens the message as it was; after
@@ -415,11 +420,11 @@ export function ComposeDialog() {
               toast.dismiss(`outbox-${data.id}`);
               reset();
             }, 6000);
-            toast.success(`Scheduled for ${formatSendTime(sendAt)}`, {
+            toast.success(tt("scheduledFor", { time: formatSendTime(sendAt) }), {
               id: `outbox-${data.id}`,
               duration: 6500,
               action: {
-                label: "Undo",
+                label: undoLabel,
                 onClick: () => {
                   clearTimeout(clearTimer);
                   cancelMutation.mutate(data.id);
@@ -431,15 +436,11 @@ export function ComposeDialog() {
           }
           const delayMs = (displayPrefs?.undo_send_delay ?? 5) * 1000;
           if (delayMs === 0) {
-            toast.success("Message sent");
+            toast.success(tt("sent"));
             reset();
             return;
           }
-          const label = pgpParams?.mode === "encrypt"
-            ? "Sending encrypted message..."
-            : pgpParams?.mode === "sign"
-              ? "Sending signed message..."
-              : "Sending message...";
+          const label = tt("sendingMessage", { mode: pgpParams?.mode ?? "none" });
           const clearTimer = setTimeout(() => {
             toast.dismiss(`outbox-${data.id}`);
             reset();
@@ -448,7 +449,7 @@ export function ComposeDialog() {
             id: `outbox-${data.id}`,
             duration: delayMs + 500,
             action: {
-              label: "Undo",
+              label: undoLabel,
               onClick: () => {
                 clearTimeout(clearTimer);
                 cancelMutation.mutate(data.id);
@@ -458,13 +459,13 @@ export function ComposeDialog() {
           });
         },
         onError: (error) => {
-          toast.error(`Failed to queue send: ${error.message}`);
+          toast.error(translate("compose.toast")("queueFailed", { error: error.message }));
           if (sendAt) useComposeStore.setState({ isOpen: true });
         },
       }
     )).catch((error: unknown) => {
       // Saving the draft for a later send failed: nothing was queued.
-      toast.error(`Could not save the message for later: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(translate("compose.toast")("saveForLaterFailed", { error: error instanceof Error ? error.message : String(error) }));
       useComposeStore.setState({ isOpen: true });
     });
   }, [
@@ -515,7 +516,7 @@ export function ComposeDialog() {
     try {
       await doEncryptAndSend(pubKeys, keyRecord, passphrase);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "PGP operation failed");
+      toast.error(e instanceof Error ? e.message : translate("compose.pgp")("failed"));
     } finally {
       setPgpSending(false);
       setPgpPassphrase("");
@@ -575,7 +576,7 @@ export function ComposeDialog() {
         await doEncryptAndSend(pubKeys, keyRecord, passphrase);
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "PGP operation failed");
+      toast.error(e instanceof Error ? e.message : translate("compose.pgp")("failed"));
     } finally {
       setPgpSending(false);
       setPgpPassphrase("");
@@ -678,7 +679,7 @@ export function ComposeDialog() {
             );
           },
           onError: (error) => {
-            toast.error(`Upload failed: ${error.message}`);
+            toast.error(translate("compose.toast")("uploadFailed", { error: error.message }));
           },
         }
       );
@@ -729,7 +730,7 @@ export function ComposeDialog() {
               }
             },
             onError: (error) => {
-              toast.error(`Image upload failed: ${error.message}`);
+              toast.error(translate("compose.toast")("imageUploadFailed", { error: error.message }));
               resolve(null);
             },
           }
@@ -749,7 +750,7 @@ export function ComposeDialog() {
             removeAttachment(attachmentId);
           },
           onError: (error) => {
-            toast.error(`Delete failed: ${error.message}`);
+            toast.error(translate("compose.toast")("removeAttachmentFailed", { error: error.message }));
           },
         }
       );
@@ -808,10 +809,10 @@ export function ComposeDialog() {
                 size: a.size,
               }))
             );
-            toast.success(`${data.attachments.length} file(s) attached`);
+            toast.success(translate("compose.toast")("filesAttached", { count: data.attachments.length }));
           },
           onError: (error) => {
-            toast.error(`Upload failed: ${error.message}`);
+            toast.error(translate("compose.toast")("uploadFailed", { error: error.message }));
           },
         }
       );
@@ -908,10 +909,10 @@ export function ComposeDialog() {
               <div className="absolute inset-0 z-10 flex flex-col items-center justify-center rounded-xl bg-background/90 backdrop-blur-sm">
                 <Upload className="size-10 text-primary" />
                 <p className="mt-3 text-sm font-medium text-foreground">
-                  Drop files to attach
+                  {t("dropFiles")}
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Files will be uploaded as attachments
+                  {t("dropFilesHint")}
                 </p>
               </div>
             )}
@@ -923,15 +924,15 @@ export function ComposeDialog() {
                   <div className="flex items-center gap-2 mb-4">
                     {pgpMode === "encrypt" ? <Lock className="size-4" /> : <ShieldCheck className="size-4" />}
                     <h2 className="text-base font-semibold">
-                      {pgpMode === "encrypt" ? "Encrypt message" : "Sign message"}
+                      {t("pgp.title", { mode: pgpMode })}
                     </h2>
                   </div>
                   <p className="text-sm text-muted-foreground mb-4">
-                    Enter your key passphrase to {pgpMode === "encrypt" ? "encrypt" : "sign"} this message.
+                    {t("pgp.prompt", { mode: pgpMode })}
                   </p>
                   <input
                     type="password"
-                    placeholder="Key passphrase"
+                    placeholder={t("pgp.passphrase")}
                     value={pgpPassphrase}
                     onChange={(e) => setPgpPassphrase(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter" && pgpPassphrase) handlePgpSend(pgpPassphrase); }}
@@ -946,14 +947,14 @@ export function ComposeDialog() {
                       className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50 transition-colors"
                     >
                       {pgpSending && <Loader2 className="size-3.5 animate-spin" />}
-                      {pgpMode === "encrypt" ? "Encrypt & Send" : "Sign & Send"}
+                      {t("pgp.send", { mode: pgpMode })}
                     </button>
                     <button
                       type="button"
                       onClick={() => { setShowPgpPassphraseModal(false); setPgpPassphrase(""); }}
                       className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
                     >
-                      Cancel
+                      {tc("cancel")}
                     </button>
                   </div>
                 </div>
@@ -964,9 +965,9 @@ export function ComposeDialog() {
             {missingKeysPending !== null && (
               <div className="absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-black/40 backdrop-blur-sm">
                 <div className="w-full max-w-sm mx-6 rounded-xl border border-border bg-background p-6 shadow-2xl">
-                  <h2 className="text-base font-semibold">No key found for some recipients</h2>
+                  <h2 className="text-base font-semibold">{t("pgp.missingKeysTitle")}</h2>
                   <p className="mt-2 text-sm text-muted-foreground">
-                    The following recipients have no PGP key and will not be able to decrypt this message:
+                    {t("pgp.missingKeysDescription")}
                   </p>
                   <ul className="mt-3 max-h-40 space-y-1 overflow-y-auto">
                     {missingKeysPending.recipients.map((r) => (
@@ -979,14 +980,14 @@ export function ComposeDialog() {
                       onClick={() => setMissingKeysPending(null)}
                       className="rounded-lg px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
                     >
-                      Cancel
+                      {tc("cancel")}
                     </button>
                     <button
                       type="button"
                       onClick={handleMissingKeysConfirm}
                       className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
                     >
-                      Send anyway
+                      {t("sendAnyway")}
                     </button>
                   </div>
                 </div>
@@ -1018,17 +1019,17 @@ export function ComposeDialog() {
             >
               <div className="flex items-center gap-2">
                 <Dialog.Title className="text-sm font-semibold">
-                  {mode === "reply" ? "Reply" : mode === "forward" ? "Forward" : "New Message"}
+                  {t("title", { mode })}
                 </Dialog.Title>
                 {hasContent() && computeHash() !== lastSavedHash && !draftSaved && (
-                  <span className="size-1.5 rounded-full bg-muted-foreground/50" title="Unsaved changes" />
+                  <span className="size-1.5 rounded-full bg-muted-foreground/50" title={t("unsavedChanges")} />
                 )}
               </div>
               <div className="flex items-center gap-1">
                 <button
                   onClick={(e) => { e.stopPropagation(); setExpanded((v) => !v); }}
                   className="hidden md:flex rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                  title={expanded ? "Minimize" : "Maximize"}
+                  title={expanded ? t("minimize") : t("maximize")}
                 >
                   {expanded ? (
                     <Minimize2 className="size-4" />
@@ -1040,7 +1041,7 @@ export function ComposeDialog() {
                   <button
                     onClick={() => setExpanded(false)}
                     className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                    title="Collapse"
+                    title={t("collapse")}
                   >
                     <Minimize2 className="size-4" />
                   </button>
@@ -1048,7 +1049,7 @@ export function ComposeDialog() {
                 <Dialog.Close asChild>
                   <button
                     className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                    title="Close"
+                    title={tc("close")}
                   >
                     <X className="size-4" />
                   </button>
@@ -1060,8 +1061,8 @@ export function ComposeDialog() {
             <div className="flex flex-col border-b border-border">
               {identities && identities.length > 1 && (
                 <div className="flex items-center border-b border-border/50 px-4">
-                  <label className="w-12 shrink-0 text-xs text-muted-foreground">
-                    From
+                  <label className="min-w-12 shrink-0 whitespace-nowrap pr-2 text-xs text-muted-foreground">
+                    {t("from")}
                   </label>
                   <select
                     value={fromIdentityId ?? ""}
@@ -1089,14 +1090,14 @@ export function ComposeDialog() {
                 </div>
               )}
               <div className="flex items-center border-b border-border/50 px-4">
-                <label className="w-12 shrink-0 text-xs text-muted-foreground">
-                  To
+                <label className="min-w-12 shrink-0 whitespace-nowrap pr-2 text-xs text-muted-foreground">
+                  {t("to")}
                 </label>
                 <RecipientInput
                   inputRef={toInputRef}
                   value={to}
                   onChange={(v) => setField("to", v)}
-                  placeholder="Recipients"
+                  placeholder={t("recipients")}
                 />
                 <div className="ml-2 flex items-center gap-1">
                   {!showCc && (
@@ -1104,7 +1105,7 @@ export function ComposeDialog() {
                       className="text-xs text-muted-foreground hover:text-foreground"
                       onClick={() => setShowCc(true)}
                     >
-                      Cc
+                      {t("cc")}
                     </button>
                   )}
                   {!showBcc && (
@@ -1112,7 +1113,7 @@ export function ComposeDialog() {
                       className="text-xs text-muted-foreground hover:text-foreground"
                       onClick={() => setShowBcc(true)}
                     >
-                      Bcc
+                      {t("bcc")}
                     </button>
                   )}
                 </div>
@@ -1120,8 +1121,8 @@ export function ComposeDialog() {
 
               {showCc && (
                 <div className="flex items-center border-b border-border/50 px-4">
-                  <label className="w-12 shrink-0 text-xs text-muted-foreground">
-                    Cc
+                  <label className="min-w-12 shrink-0 whitespace-nowrap pr-2 text-xs text-muted-foreground">
+                    {t("cc")}
                   </label>
                   <RecipientInput
                     value={cc}
@@ -1132,8 +1133,8 @@ export function ComposeDialog() {
 
               {showBcc && (
                 <div className="flex items-center border-b border-border/50 px-4">
-                  <label className="w-12 shrink-0 text-xs text-muted-foreground">
-                    Bcc
+                  <label className="min-w-12 shrink-0 whitespace-nowrap pr-2 text-xs text-muted-foreground">
+                    {t("bcc")}
                   </label>
                   <RecipientInput
                     value={bcc}
@@ -1143,8 +1144,8 @@ export function ComposeDialog() {
               )}
 
               <div className="flex items-center px-4">
-                <label className="w-12 shrink-0 text-xs text-muted-foreground">
-                  Subject
+                <label className="min-w-12 shrink-0 whitespace-nowrap pr-2 text-xs text-muted-foreground">
+                  {t("subject")}
                 </label>
                 <input
                   type="text"
@@ -1160,7 +1161,7 @@ export function ComposeDialog() {
               <div className="flex items-center gap-2 border-b border-yellow-300/50 bg-yellow-50 px-4 py-2 dark:border-yellow-700/50 dark:bg-yellow-950/30">
                 <AlertTriangle className="size-4 shrink-0 text-yellow-600 dark:text-yellow-500" />
                 <span className="text-xs text-yellow-700 dark:text-yellow-400">
-                  You are sending to more than 10 recipients.
+                  {t("tooManyRecipients", { count: 10 })}
                 </span>
               </div>
             )}
@@ -1177,7 +1178,7 @@ export function ComposeDialog() {
                     <button
                       onClick={() => setPreviewAttId(att.id)}
                       className="flex items-center gap-1.5 hover:text-foreground"
-                      title="Preview"
+                      title={t("previewAttachment")}
                     >
                       <Paperclip className="size-3 shrink-0 text-muted-foreground" />
                       <span
@@ -1193,7 +1194,7 @@ export function ComposeDialog() {
                     <button
                       onClick={() => handleRemoveAttachment(att.id)}
                       className="ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                      title="Remove attachment"
+                      title={t("removeAttachment")}
                     >
                       <X className="size-3" />
                     </button>
@@ -1209,7 +1210,7 @@ export function ComposeDialog() {
                   content={body}
                   onChange={(html) => setField("body", html)}
                   onImageUpload={handleImageUpload}
-                  placeholder="Write your message..."
+                  placeholder={t("bodyPlaceholder")}
                   className="flex-1 overflow-auto"
                   templates={{ to, subject, onSubject: (s) => setField("subject", s) }}
                 />
@@ -1217,7 +1218,7 @@ export function ComposeDialog() {
                 <textarea
                   value={body}
                   onChange={(e) => setField("body", e.target.value)}
-                  placeholder="Write your message..."
+                  placeholder={t("bodyPlaceholder")}
                   className="flex-1 resize-none overflow-auto bg-transparent px-4 py-3 text-sm outline-none placeholder:text-muted-foreground/50"
                 />
               )}
@@ -1231,7 +1232,7 @@ export function ComposeDialog() {
                   onClick={() => setQuoteExpanded((v) => !v)}
                   className="rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                   aria-expanded={quoteExpanded}
-                  aria-label={quoteExpanded ? "Hide quoted message" : "Show quoted message"}
+                  aria-label={quoteExpanded ? t("hideQuoted") : t("showQuoted")}
                 >
                   <span className="tracking-widest">···</span>
                 </button>
@@ -1288,12 +1289,12 @@ export function ComposeDialog() {
                         {enqueueMutation.isPending ? (
                           <>
                             <Loader2 className="size-4 animate-spin" />
-                            Sending...
+                            {t("sending")}
                           </>
                         ) : (
                           <>
                             <Send className="size-4" />
-                            Send
+                            {tc("send")}
                           </>
                         )}
                       </motion.span>
@@ -1301,12 +1302,12 @@ export function ComposeDialog() {
                   ) : enqueueMutation.isPending ? (
                     <>
                       <Loader2 className="size-4 animate-spin" />
-                      Sending...
+                      {t("sending")}
                     </>
                   ) : (
                     <>
                       <Send className="size-4" />
-                      Send
+                      {tc("send")}
                     </>
                   )}
                 </button>
@@ -1322,7 +1323,7 @@ export function ComposeDialog() {
                   onClick={handleAttachFiles}
                   disabled={uploadMutation.isPending}
                   className="rounded-lg p-2 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
-                  title="Attach files"
+                  title={t("attachFiles")}
                 >
                   {uploadMutation.isPending ? (
                     <Loader2 className="size-4 animate-spin" />
@@ -1334,7 +1335,7 @@ export function ComposeDialog() {
                   onClick={() => saveDraft(true)}
                   disabled={saveDraftMutation.isPending}
                   className="rounded-lg p-2 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
-                  title="Save draft (Ctrl+S)"
+                  title={t("saveDraft")}
                 >
                   {saveDraftMutation.isPending ? (
                     <Loader2 className="size-4 animate-spin" />
@@ -1348,7 +1349,7 @@ export function ComposeDialog() {
                     "rounded-lg p-2 hover:bg-accent hover:text-foreground",
                     isHtml ? "text-muted-foreground" : "text-primary"
                   )}
-                  title={isHtml ? "Switch to plain text" : "Switch to rich text"}
+                  title={isHtml ? t("switchToPlain") : t("switchToRich")}
                 >
                   {isHtml ? (
                     <FileText className="size-4" />
@@ -1374,7 +1375,7 @@ export function ComposeDialog() {
                     "rounded-lg p-2 hover:bg-accent hover:text-foreground",
                     signatureEnabled ? "text-primary" : "text-muted-foreground"
                   )}
-                  title={signatureEnabled ? "Remove signature" : "Add signature"}
+                  title={signatureEnabled ? t("removeSignature") : t("addSignature")}
                 >
                   <PenLine className="size-4" />
                 </button>
@@ -1386,7 +1387,7 @@ export function ComposeDialog() {
                       "rounded-lg p-2 hover:bg-accent hover:text-foreground",
                       pgpMode === "off" ? "text-muted-foreground" : "text-primary"
                     )}
-                    title={pgpMode === "off" ? "Encryption off" : pgpMode === "sign" ? "Sign only" : "Encrypt & sign"}
+                    title={t("pgpMode", { mode: pgpMode })}
                   >
                     {pgpMode === "encrypt" ? (
                       <Lock className="size-4" />
@@ -1408,14 +1409,14 @@ export function ComposeDialog() {
               <div className="flex items-center gap-2">
                 {draftSaved && (
                   <span className="text-xs text-muted-foreground">
-                    Draft saved
+                    {t("draftSaved")}
                   </span>
                 )}
                 <button
                   onClick={handleDiscard}
                   className="rounded-lg px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
-                  Discard
+                  {tc("discard")}
                 </button>
               </div>
             </div>

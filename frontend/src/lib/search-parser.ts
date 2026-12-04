@@ -2,6 +2,7 @@
  * Client-side search query parser for display purposes.
  * Mirrors the backend parser so we can show filter chips in the UI.
  */
+import { translate } from "@/lib/i18n";
 
 export interface ParsedFilter {
   /** The operator key, e.g. "from", "to", "cc", "subject", "in", "after", "before", "date", "has", "tag" */
@@ -139,22 +140,31 @@ export function removeFilterFromQuery(
 }
 
 /**
- * Get a human-readable label for a filter.
+ * Get a human-readable label for a filter, in the language shown. The
+ * operator names stay as typed (they are syntax); "not" and the is: states
+ * are translated.
  */
 export function getFilterLabel(filter: ParsedFilter): string {
-  const prefix = filter.negated ? "not " : "";
+  const t = translate("search");
+  const label = filter.operator === "is" ? t("isValue", { value: filter.value }) : plainFilterLabel(filter);
+  return filter.negated && filter.operator !== "date" && filter.operator !== "after" && filter.operator !== "before"
+    ? t("notFilter", { label })
+    : label;
+}
+
+function plainFilterLabel(filter: ParsedFilter): string {
   switch (filter.operator) {
     case "from":
-      return `${prefix}from: ${filter.value}`;
+      return `from: ${filter.value}`;
     case "to":
-      return `${prefix}to: ${filter.value}`;
+      return `to: ${filter.value}`;
     case "cc":
-      return `${prefix}cc: ${filter.value}`;
+      return `cc: ${filter.value}`;
     case "subject":
-      return `${prefix}subject: ${filter.value}`;
+      return `subject: ${filter.value}`;
     case "in":
     case "folder":
-      return `${prefix}folder: ${filter.value}`;
+      return `folder: ${filter.value}`;
     case "date":
       return `date: ${filter.value}`;
     case "after":
@@ -162,12 +172,10 @@ export function getFilterLabel(filter: ParsedFilter): string {
     case "before":
       return `before: ${filter.value}`;
     case "has":
-      return `${prefix}has: ${filter.value}`;
-    case "is":
-      return `${prefix}${filter.value}`;
+      return `has: ${filter.value}`;
     case "tag":
-      return `${prefix}tag: ${filter.value}`;
+      return `tag: ${filter.value}`;
     default:
-      return `${prefix}${filter.operator}: ${filter.value}`;
+      return `${filter.operator}: ${filter.value}`;
   }
 }

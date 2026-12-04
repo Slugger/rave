@@ -8,6 +8,7 @@ import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/v
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { useUiStore } from "@/stores/useUiStore";
 import { formatFileSize } from "./utils";
+import { useTranslations } from "@/lib/i18n";
 
 interface Attachment {
   id: string;
@@ -27,6 +28,8 @@ export function AttachmentPreviewDialog({
   previewUrl,
   onClose,
 }: AttachmentPreviewDialogProps) {
+  const t = useTranslations("compose.attachmentPreview");
+  const tc = useTranslations("common");
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const overlayMotionProps = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
   const contentMotionProps = useMemo(() => createScaleFadeVariants(effectiveAnimationMode), [effectiveAnimationMode]);
@@ -67,14 +70,14 @@ export function AttachmentPreviewDialog({
                     href={previewUrl}
                     download={attachment.filename}
                     className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                    title="Download"
+                    title={tc("download")}
                   >
                     <Download className="size-4" />
                   </a>
                   <Dialog.Close asChild>
                     <button
                       className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                      title="Close"
+                      title={tc("close")}
                     >
                       <X className="size-4" />
                     </button>
@@ -105,7 +108,7 @@ export function AttachmentPreviewDialog({
                   <div className="flex flex-col items-center gap-4 text-center">
                     <Paperclip className="size-12 text-muted-foreground" />
                     <p className="text-sm text-muted-foreground">
-                      Preview not available for this file type
+                      {t("unavailable")}
                     </p>
                     <a
                       href={previewUrl}
@@ -113,7 +116,7 @@ export function AttachmentPreviewDialog({
                       className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
                     >
                       <Download className="size-4" />
-                      Download
+                      {tc("download")}
                     </a>
                   </div>
                 )}

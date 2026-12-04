@@ -4,12 +4,15 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Clock } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useLocale, useTranslations } from "@/lib/i18n";
 
 interface Emoji {
   unicode: string;
   /** English and Swedish names and keywords, lower-cased, for search. */
   words: string;
   label: string;
+  /** The Swedish name, shown when the app is in Swedish. */
+  svLabel?: string;
   group: number;
   order: number;
 }
@@ -27,16 +30,17 @@ const RECENT_KEY = "rav-recent-emoji";
 const MAX_RECENT = 24;
 
 /** Groups shown as tabs (2 = skin-tone components, left out). */
-const GROUPS: { id: number; icon: string; title: string }[] = [
-  { id: 0, icon: "😀", title: "Smileys" },
-  { id: 1, icon: "👋", title: "People" },
-  { id: 3, icon: "🐻", title: "Animals & nature" },
-  { id: 4, icon: "🍎", title: "Food & drink" },
-  { id: 5, icon: "✈️", title: "Travel & places" },
-  { id: 6, icon: "⚽", title: "Activities" },
-  { id: 7, icon: "💡", title: "Objects" },
-  { id: 8, icon: "❤️", title: "Symbols" },
-  { id: 9, icon: "🏳️", title: "Flags" },
+type GroupKey = "smileys" | "people" | "animals" | "food" | "travel" | "activities" | "objects" | "symbols" | "flags";
+const GROUPS: { id: number; icon: string; title: GroupKey }[] = [
+  { id: 0, icon: "😀", title: "smileys" },
+  { id: 1, icon: "👋", title: "people" },
+  { id: 3, icon: "🐻", title: "animals" },
+  { id: 4, icon: "🍎", title: "food" },
+  { id: 5, icon: "✈️", title: "travel" },
+  { id: 6, icon: "⚽", title: "activities" },
+  { id: 7, icon: "💡", title: "objects" },
+  { id: 8, icon: "❤️", title: "symbols" },
+  { id: 9, icon: "🏳️", title: "flags" },
 ];
 
 let loaded: Promise<Emoji[]> | null = null;
@@ -55,6 +59,7 @@ function loadEmojis(): Promise<Emoji[]> {
         return {
           unicode: e.unicode,
           label: e.label,
+          svLabel: s?.label,
           group: e.group!,
           order: e.order ?? 0,
           words: [e.label, ...(e.tags ?? []), s?.label ?? "", ...(s?.tags ?? [])].join(" ").toLowerCase(),
@@ -98,6 +103,10 @@ export function EmojiPicker({
   /** The button it opens from; the picker floats below it (above when there is no room). */
   anchor: React.RefObject<HTMLElement | null>;
 }) {
+  const t = useTranslations("compose.emoji");
+  const tc = useTranslations("common");
+  const locale = useLocale();
+  const labelOf = (e: Emoji) => (locale === "sv" && e.svLabel ? e.svLabel : e.label);
   const [emojis, setEmojis] = useState<Emoji[] | null>(null);
   const [query, setQuery] = useState("");
   const [recent] = useState<string[]>(readRecent);
@@ -172,7 +181,7 @@ export function EmojiPicker({
     <div
       ref={rootRef}
       role="dialog"
-      aria-label="Emoji"
+      aria-label={t("label")}
       style={pos ? { left: pos.left, top: pos.top } : { visibility: "hidden" }}
       className="fixed z-[80] flex w-72 flex-col rounded-lg border border-border bg-popover shadow-lg"
     >
@@ -187,8 +196,8 @@ export function EmojiPicker({
               pick(shown[0].unicode);
             }
           }}
-          placeholder="Search emoji (English or Swedish)"
-          aria-label="Search emoji"
+          placeholder={t("search")}
+          aria-label={t("searchLabel")}
           className="w-full rounded border border-input bg-background px-2 py-1 text-sm outline-none focus:border-ring focus:ring-1 focus:ring-ring/50"
         />
       </div>
@@ -197,7 +206,7 @@ export function EmojiPicker({
           {recent.length > 0 && (
             <button
               type="button"
-              title="Recently used"
+              title={t("recent")}
               onMouseDown={(e) => {
                 e.preventDefault();
                 setGroup(-1);
@@ -211,7 +220,7 @@ export function EmojiPicker({
             <button
               key={g.id}
               type="button"
-              title={g.title}
+              title={t(`groups.${g.title}`)}
               onMouseDown={(e) => {
                 e.preventDefault();
                 setGroup(g.id);
@@ -224,14 +233,14 @@ export function EmojiPicker({
         </div>
       )}
       <div className="grid h-56 grid-cols-8 content-start gap-0.5 overflow-y-auto p-1.5">
-        {!emojis && <p className="col-span-8 p-2 text-xs text-muted-foreground">Loading…</p>}
-        {emojis && shown.length === 0 && <p className="col-span-8 p-2 text-xs text-muted-foreground">No emoji found</p>}
+        {!emojis && <p className="col-span-8 p-2 text-xs text-muted-foreground">{tc("loading")}</p>}
+        {emojis && shown.length === 0 && <p className="col-span-8 p-2 text-xs text-muted-foreground">{t("noneFound")}</p>}
         {shown.map((e) => (
           <button
             key={e.unicode}
             type="button"
-            title={e.label}
-            aria-label={e.label}
+            title={labelOf(e)}
+            aria-label={labelOf(e)}
             onMouseDown={(ev) => {
               ev.preventDefault();
               pick(e.unicode);

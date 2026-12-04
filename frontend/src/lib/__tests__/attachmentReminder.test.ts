@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mentionsAttachment, needsAttachmentReminder, ownText } from "../attachmentReminder";
+import { setTestLocale } from "@/test/intl";
 
 describe("mentionsAttachment", () => {
   it.each([
@@ -12,6 +13,9 @@ describe("mentionsAttachment", () => {
     "Bifoga gärna kvittot",
     "Se bifogad fil",
     "Bifogat finns protokollet",
+    "De bifogade filerna",
+    "Fakturan bifogas",
+    "Bilagorna kommer",
     "Se bilaga 2",
     "Bilagan är stor",
     "Alla bilagor finns här",
@@ -49,6 +53,15 @@ describe("ownText", () => {
   it("drops a forwarded message from HTML", () => {
     const html = "<p>FYI</p><p>---------- Forwarded message ----------</p><p>See the attached report</p>";
     expect(ownText(html, true)).not.toMatch(/attach/i);
+  });
+
+  it("drops a forward made in Swedish, in either language", () => {
+    const sv = "Hej\n---------- Vidarebefordrat meddelande ----------\nSe bifogad fil";
+    const en = "Hej\n---------- Forwarded message ----------\nSe bifogad fil";
+    setTestLocale("sv");
+    expect(ownText(sv, false)).toBe("Hej");
+    expect(ownText(en, false)).toBe("Hej");
+    expect(ownText(`<p>Hej</p><p>${sv.split("\n")[1]}</p><p>Se bilagan</p>`, true)).not.toMatch(/bilaga/i);
   });
 
   it("keeps paragraphs apart", () => {
