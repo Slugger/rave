@@ -23,6 +23,7 @@ import { useUpdateDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { runThemeSpreadTransition } from "@/lib/motion/theme-spread";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
+import { useTranslations } from "@/lib/i18n";
 
 function useResolvedTheme() {
   const theme = useUiStore((s) => s.theme);
@@ -36,6 +37,7 @@ function useResolvedTheme() {
 const THEME_STORAGE_KEY = "rav-theme";
 
 export function CommandPalette() {
+  const t = useTranslations("commandPalette");
   const open = useUiStore((s) => s.commandPaletteOpen);
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const setTheme = useUiStore((s) => s.setTheme);
@@ -88,25 +90,25 @@ export function CommandPalette() {
                   exit="exit"
                   className="fixed left-1/2 top-[20%] z-50 w-full max-w-lg -translate-x-1/2 overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
                 >
-                  <Command className="flex flex-col" label="Command palette">
+                  <Command className="flex flex-col" label={t("title")}>
             <div className="flex items-center border-b border-border px-3">
               <Search className="mr-2 size-4 shrink-0 text-muted-foreground" />
               <Command.Input
-                placeholder="Type a command..."
+                placeholder={t("placeholder")}
                 className="flex-1 bg-transparent py-3 text-sm outline-none placeholder:text-muted-foreground/50"
               />
             </div>
             <Command.List className="max-h-[min(480px,55vh)] overflow-y-auto p-2">
               <Command.Empty className="px-3 py-6 text-center text-sm text-muted-foreground">
-                No results found.
+                {t("noResults")}
               </Command.Empty>
 
-              <Command.Group heading="Actions" className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground">
+              <Command.Group heading={t("actions")} className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground">
                 <CommandItem
                   icon={<PenSquare className="size-4" />}
                   onSelect={() => runAndClose(() => useComposeStore.getState().openCompose())}
                 >
-                  Compose new email
+                  {t("composeNewEmail")}
                 </CommandItem>
                 <CommandItem
                   icon={<Search className="size-4" />}
@@ -118,13 +120,13 @@ export function CommandPalette() {
                     })
                   }
                 >
-                  Search emails
+                  {t("searchEmails")}
                 </CommandItem>
                 <CommandItem
                   icon={resolvedTheme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
                   onSelect={() => runAndClose(toggleTheme)}
                 >
-                  Toggle dark mode
+                  {t("toggleDarkMode")}
                 </CommandItem>
                 <CommandItem
                   icon={<Keyboard className="size-4" />}
@@ -132,11 +134,11 @@ export function CommandPalette() {
                     runAndClose(() => useUiStore.getState().setShortcutsOpen(true))
                   }
                 >
-                  Keyboard shortcuts
+                  {t("keyboardShortcuts")}
                 </CommandItem>
               </Command.Group>
 
-              <Command.Group heading="Navigate" className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground">
+              <Command.Group heading={t("navigate")} className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground">
                 <CommandItem
                   icon={<Inbox className="size-4" />}
                   onSelect={() =>
@@ -146,7 +148,7 @@ export function CommandPalette() {
                     })
                   }
                 >
-                  Go to Inbox
+                  {t("goToInbox")}
                 </CommandItem>
                 <CommandItem
                   icon={<Send className="size-4" />}
@@ -157,7 +159,7 @@ export function CommandPalette() {
                     })
                   }
                 >
-                  Go to Sent
+                  {t("goToSent")}
                 </CommandItem>
                 <CommandItem
                   icon={<FileText className="size-4" />}
@@ -168,7 +170,7 @@ export function CommandPalette() {
                     })
                   }
                 >
-                  Go to Drafts
+                  {t("goToDrafts")}
                 </CommandItem>
                 <CommandItem
                   icon={<Trash2 className="size-4" />}
@@ -179,7 +181,7 @@ export function CommandPalette() {
                     })
                   }
                 >
-                  Go to Trash
+                  {t("goToTrash")}
                 </CommandItem>
                 <CommandItem
                   icon={<Settings className="size-4" />}
@@ -187,7 +189,7 @@ export function CommandPalette() {
                     runAndClose(() => useUiStore.getState().setViewMode("settings"))
                   }
                 >
-                  Open Settings
+                  {t("openSettings")}
                 </CommandItem>
                 <CommandItem
                   icon={<Users className="size-4" />}
@@ -195,7 +197,7 @@ export function CommandPalette() {
                     runAndClose(() => useUiStore.getState().setViewMode("contacts"))
                   }
                 >
-                  Open Contacts
+                  {t("openContacts")}
                 </CommandItem>
               </Command.Group>
             </Command.List>

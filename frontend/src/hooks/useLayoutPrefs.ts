@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useUpdateDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { applyConversationView } from "@/lib/layoutPrefs";
 import { useUiStore, type ReadingPanePosition } from "@/stores/useUiStore";
+import { translate } from "@/lib/i18n/runtime";
 
 /**
  * Change the layout settings: applied here at once, and saved with the
@@ -14,7 +15,7 @@ import { useUiStore, type ReadingPanePosition } from "@/stores/useUiStore";
 export function useLayoutPrefs() {
   const queryClient = useQueryClient();
   const updatePrefs = useUpdateDisplayPreferences();
-  const onError = useCallback((e: Error) => toast.error(`Failed to update: ${e.message}`), []);
+  const onError = useCallback((e: Error) => toast.error(translate("errors")("updateFailed", { error: e.message })), []);
   const { mutate } = updatePrefs;
 
   const setReadingPane = useCallback(

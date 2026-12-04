@@ -16,6 +16,7 @@ import { forgetDraft } from "@/lib/recentDrafts";
 import { formatSendTime } from "@/lib/sendLater";
 import { useUiStore } from "@/stores/useUiStore";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 
 /** Server send time ("2026-12-07T07:00:00Z", UTC) as a local Date. */
 function sendAfterDate(entry: OutboxEntry): Date {
@@ -27,6 +28,8 @@ const iconButton =
 
 /** Actions for a message scheduled with "Send later". */
 function ScheduledActions({ entry }: { entry: OutboxEntry }) {
+  const t = useTranslations("shell.outbox");
+  const tc = useTranslations("common");
   const cancelMutation = useCancelOutbox();
   const sendNowMutation = useSendNowOutbox();
   const deleteDraftMutation = useDeleteDraft();
@@ -40,8 +43,8 @@ function ScheduledActions({ entry }: { entry: OutboxEntry }) {
         type="button"
         onClick={() => sendNowMutation.mutate(entry.id, { onError: fail })}
         disabled={busy}
-        aria-label="Send now"
-        title="Send now"
+        aria-label={t("sendNow")}
+        title={t("sendNow")}
         className={iconButton}
       >
         <Send className="size-4" />
@@ -50,13 +53,13 @@ function ScheduledActions({ entry }: { entry: OutboxEntry }) {
         type="button"
         onClick={() =>
           cancelMutation.mutate(entry.id, {
-            onSuccess: () => toast.success("Moved to Drafts"),
+            onSuccess: () => toast.success(t("movedToDrafts")),
             onError: fail,
           })
         }
         disabled={busy}
-        aria-label="Cancel and move to Drafts"
-        title="Cancel and move to Drafts (edit it there)"
+        aria-label={t("cancelToDrafts")}
+        title={t("cancelToDraftsHint")}
         className={iconButton}
       >
         <FilePen className="size-4" />
@@ -70,14 +73,14 @@ function ScheduledActions({ entry }: { entry: OutboxEntry }) {
                 forgetDraft(entry.draft_id);
                 deleteDraftMutation.mutate(entry.draft_id);
               }
-              toast.success("Scheduled message discarded");
+              toast.success(t("scheduledDiscarded"));
             },
             onError: fail,
           })
         }
         disabled={busy}
-        aria-label="Discard"
-        title="Discard"
+        aria-label={tc("discard")}
+        title={tc("discard")}
         className={iconButton}
       >
         <Trash2 className="size-4" />
@@ -87,9 +90,11 @@ function ScheduledActions({ entry }: { entry: OutboxEntry }) {
 }
 
 function OutboxRow({ entry }: { entry: OutboxEntry }) {
+  const t = useTranslations("shell.outbox");
+  const tc = useTranslations("common");
   const cancelMutation = useCancelOutbox();
   const retryMutation = useRetryOutbox();
-  const recipient = entry.to_addrs[0] ?? "(no recipient)";
+  const recipient = entry.to_addrs[0] ?? t("noRecipient");
   const extra = entry.to_addrs.length - 1;
   const scheduled = entry.scheduled && entry.state !== "failed";
 
@@ -106,14 +111,14 @@ function OutboxRow({ entry }: { entry: OutboxEntry }) {
       </div>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">
-          {entry.subject || "(no subject)"}
+          {entry.subject || t("noSubject")}
         </p>
         <p className="truncate text-xs text-muted-foreground">
-          To: {recipient}{extra > 0 ? ` +${extra} more` : ""}
+          {t("to", { recipient, extra })}
         </p>
         {scheduled && (
           <p className="truncate text-xs text-muted-foreground">
-            {entry.state === "sending" ? "Sending…" : `Scheduled: ${formatSendTime(sendAfterDate(entry))}`}
+            {entry.state === "sending" ? t("sending") : t("scheduled", { time: formatSendTime(sendAfterDate(entry)) })}
           </p>
         )}
         {entry.state === "failed" && entry.fail_reason && (
@@ -132,7 +137,7 @@ function OutboxRow({ entry }: { entry: OutboxEntry }) {
                 type="button"
                 onClick={() => retryMutation.mutate(entry.id)}
                 disabled={retryMutation.isPending}
-                aria-label="Retry send"
+                aria-label={t("retrySend")}
                 className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
               >
                 <RotateCcw className="size-4" />
@@ -142,7 +147,7 @@ function OutboxRow({ entry }: { entry: OutboxEntry }) {
               type="button"
               onClick={() => cancelMutation.mutate(entry.id)}
               disabled={cancelMutation.isPending || entry.state === "sending"}
-              aria-label={entry.state === "failed" ? "Discard" : "Cancel send"}
+              aria-label={entry.state === "failed" ? tc("discard") : t("cancelSend")}
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
             >
               <X className="size-4" />
@@ -160,6 +165,7 @@ function OutboxRow({ entry }: { entry: OutboxEntry }) {
  * in the folder sidebar (like Drafts/Sent), only while non-empty, since it's
  * staged/not-yet-real mail rather than a top-level app. */
 export function OutboxFolderRow() {
+  const t = useTranslations("shell.outbox");
   const { data } = useOutboxList();
   const entries = data?.entries ?? [];
   const shouldAnimate = useUiStore((s) => s.effectiveAnimationMode) !== "off";
@@ -180,11 +186,11 @@ export function OutboxFolderRow() {
       <Popover.Trigger asChild>
         <button
           type="button"
-          aria-label={`Outbox (${entries.length} pending)`}
+          aria-label={t("ariaLabel", { count: entries.length })}
           className="flex w-full items-center gap-2 rounded-md py-2 pl-2 pr-3 text-sm font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-foreground/10"
         >
           <Send className="size-4 shrink-0" />
-          <span className="flex-1 truncate text-left">Outbox</span>
+          <span className="flex-1 truncate text-left">{t("title")}</span>
           <span
             className={cn(
               "min-w-[20px] rounded-full px-1.5 py-0.5 text-center text-xs font-semibold",
@@ -206,7 +212,7 @@ export function OutboxFolderRow() {
           sideOffset={8}
         >
           <div className="border-b border-border px-3 py-2">
-            <p className="text-sm font-medium">Outbox</p>
+            <p className="text-sm font-medium">{t("title")}</p>
           </div>
           <div className="max-h-80 overflow-y-auto">
             {entries.map((entry) => (

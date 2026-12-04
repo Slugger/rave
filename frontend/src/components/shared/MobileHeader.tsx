@@ -18,6 +18,7 @@ import {
   buildForwardBodyHtml,
 } from "@/lib/email-utils";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 
 /** Props for MobileHeader - controls which panel variant is rendered. */
 type MobileHeaderProps = {
@@ -26,6 +27,8 @@ type MobileHeaderProps = {
 
 /** Folder title with message count and a search button that opens the search field in its place. */
 function ListHeader() {
+  const t = useTranslations("shell");
+  const tn = useTranslations("nav");
   const { goBack } = useMobileNav();
   const activeFolder = useUiStore((s) => s.activeFolder);
   const searchOpen = useUiStore((s) => s.mobileSearchOpen || s.searchActive);
@@ -42,7 +45,7 @@ function ListHeader() {
       <div className="md:hidden flex shrink-0 items-center gap-1 border-b border-border bg-background px-1 py-1">
         <button
           type="button"
-          aria-label="Close search"
+          aria-label={t("closeSearch")}
           onClick={() => { clearSearch(); setSearchOpen(false); }}
           className={buttonClass}
         >
@@ -55,7 +58,7 @@ function ListHeader() {
 
   return (
     <div className="md:hidden flex shrink-0 items-center gap-2 border-b border-border bg-background px-1 py-1">
-      <button type="button" aria-label="Open folders" onClick={goBack} className={buttonClass}>
+      <button type="button" aria-label={t("openFolders")} onClick={goBack} className={buttonClass}>
         <Menu className="size-6" />
       </button>
       <span className="min-w-0 flex-1 truncate text-base font-semibold">
@@ -64,7 +67,7 @@ function ListHeader() {
           <span className="ml-2 text-xs font-normal text-muted-foreground">{total}</span>
         )}
       </span>
-      <button type="button" aria-label="Search" onClick={() => setSearchOpen(true)} className={buttonClass}>
+      <button type="button" aria-label={tn("search")} onClick={() => setSearchOpen(true)} className={buttonClass}>
         <Search className="size-6" />
       </button>
     </div>
@@ -72,6 +75,8 @@ function ListHeader() {
 }
 
 function ReadingHeader() {
+  const t = useTranslations("shell");
+  const tc = useTranslations("common");
   const { goBack } = useMobileNav();
   const activeFolder = useUiStore((s) => s.activeFolder);
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
@@ -130,21 +135,21 @@ function ReadingHeader() {
       {
         onSuccess: (res) => {
           const newUid = res?.new_uid;
-          toast("Moved to trash", {
+          toast(t("movedToTrash"), {
             duration: 5000,
             action: newUid
               ? {
-                  label: "Undo",
+                  label: tc("undo"),
                   onClick: () =>
                     moveMessage.mutate(
                       { fromFolder: "Trash", toFolder: folder, uid: newUid },
-                      { onError: (e) => toast.error(`Undo failed: ${e.message}`) },
+                      { onError: (e) => toast.error(t("undoFailed", { error: e.message })) },
                     ),
                 }
               : undefined,
           });
         },
-        onError: (e) => toast.error(`Failed: ${e.message}`),
+        onError: (e) => toast.error(t("failed", { error: e.message })),
       },
     );
   };
@@ -176,7 +181,7 @@ function ReadingHeader() {
     <div className="md:hidden flex shrink-0 items-center gap-1 border-b border-border bg-background px-1 py-1">
       <button
         type="button"
-        aria-label="Back"
+        aria-label={tc("back")}
         onClick={goBack}
         className="flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground"
       >
@@ -188,7 +193,7 @@ function ReadingHeader() {
       </span>
       <button
         type="button"
-        aria-label={isTrash ? "Delete permanently" : "Move to Trash"}
+        aria-label={isTrash ? t("deletePermanently") : t("moveToTrash")}
         onClick={handleDelete}
         className={cn(
           "flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground",
@@ -199,7 +204,7 @@ function ReadingHeader() {
       </button>
       <button
         type="button"
-        aria-label="Reply"
+        aria-label={t("reply")}
         onClick={handleReply}
         className={cn(
           "flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground",
@@ -213,7 +218,7 @@ function ReadingHeader() {
       <div className="relative" ref={menuRef}>
         <button
           type="button"
-          aria-label="More actions"
+          aria-label={tc("moreActions")}
           onClick={() => setMenuOpen((o) => !o)}
           className="flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground"
         >
@@ -242,7 +247,7 @@ function ReadingHeader() {
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70 disabled:pointer-events-none disabled:opacity-40"
             >
               <AlarmClock className="size-3.5" />
-              Snooze…
+              {t("snooze")}
             </button>
             {activeFolder === snoozedFolder && (
               <button
@@ -257,7 +262,7 @@ function ReadingHeader() {
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70 disabled:pointer-events-none disabled:opacity-40"
               >
                 <AlarmClockOff className="size-3.5" />
-                Unsnooze
+                {t("unsnooze")}
               </button>
             )}
             <button
@@ -267,7 +272,7 @@ function ReadingHeader() {
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70 disabled:pointer-events-none disabled:opacity-40"
             >
               <Archive className="size-3.5" />
-              Archive
+              {t("archive")}
             </button>
             <button
               type="button"
@@ -276,7 +281,7 @@ function ReadingHeader() {
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70 disabled:pointer-events-none disabled:opacity-40"
             >
               <Forward className="size-3.5" />
-              Forward
+              {t("forward")}
             </button>
             <div className="my-1 border-t border-border" />
             <button
@@ -288,7 +293,7 @@ function ReadingHeader() {
               )}
             >
               <Type className="size-3.5" />
-              {bodyMode === "html" ? "Plain text" : "HTML"}
+              {bodyMode === "html" ? t("plainText") : "HTML"}
             </button>
             <button
               type="button"
@@ -299,7 +304,7 @@ function ReadingHeader() {
               )}
             >
               <FileCode className="size-3.5" />
-              Headers
+              {t("headers")}
             </button>
             <div className="my-1 border-t border-border" />
             <button
@@ -309,7 +314,7 @@ function ReadingHeader() {
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-destructive transition-colors hover:bg-accent active:bg-accent/70 disabled:pointer-events-none disabled:opacity-40"
             >
               <Trash2 className="size-3.5" />
-              {isTrash ? "Delete permanently" : "Move to Trash"}
+              {isTrash ? t("deletePermanently") : t("moveToTrash")}
             </button>
           </div>
         )}

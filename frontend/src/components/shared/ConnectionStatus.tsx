@@ -3,6 +3,7 @@
 import type { WsStatus } from "@/hooks/useWebSocket";
 import { cn } from "@/lib/utils";
 import { useSyncExternalStore } from "react";
+import { useTranslations } from "@/lib/i18n";
 
 /**
  * Tracks in-flight fetch requests by monkey-patching globalThis.fetch.
@@ -60,14 +61,15 @@ interface ConnectionStatusProps {
 }
 
 export function ConnectionStatus({ status, failCount }: ConnectionStatusProps) {
+  const t = useTranslations("shell");
   const isActive = useNetworkActivity();
   const isReconnecting = status === "connecting" || (status === "disconnected" && failCount < 3);
   const isFailed = status === "disconnected" && failCount >= 3;
   const isConnected = status === "connected";
 
   const label = isConnected
-    ? isActive ? "Syncing..." : "Connected"
-    : isReconnecting ? "Reconnecting..." : "Disconnected";
+    ? isActive ? t("syncing") : t("connected")
+    : isReconnecting ? t("reconnecting") : t("disconnected");
 
   return (
     <div className="flex items-center justify-center py-2" title={label}>

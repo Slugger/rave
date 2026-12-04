@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { useComposeStore } from "@/stores/useComposeStore";
+import { translate } from "@/lib/i18n/runtime";
 
 const CHECK_EVERY_MS = 5 * 60_000;
 
@@ -36,9 +37,10 @@ export function useAppUpdate() {
         reloadIfIdle();
         if (!offered && !document.hidden) {
           offered = true;
-          toast("A new version of Rave is available", {
+          const t = translate("shell");
+          toast(t("newVersion"), {
             duration: Infinity,
-            action: { label: "Reload", onClick: () => window.location.reload() },
+            action: { label: t("reload"), onClick: () => window.location.reload() },
           });
         }
       } catch {
