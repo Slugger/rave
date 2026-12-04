@@ -28,6 +28,7 @@ version may change configuration or behaviour. Details of each change are in
   with keywords in existing scripts (Roundcube's too) open as tag actions.
 
 ### Fixed
+- Search results show the messages' tags (color dots), as the message list does.
 - Deleting a tag removes its keyword from every message on the mail server, in every
   folder (`UID SEARCH KEYWORD`, then batched `UID STORE -FLAGS`), not only from the
   messages Rave had cached. A long removal goes on in the background, and the app

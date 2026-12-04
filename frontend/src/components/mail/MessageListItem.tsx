@@ -8,27 +8,12 @@ import { cn } from "@/lib/utils";
 import { usePrefetchMessage, useUpdateFlags } from "@/hooks/useMessages";
 import { createScaleFadeVariants } from "@/lib/motion/variants";
 import type { AnimationMode } from "@/lib/motion/config";
-import type { MessageTag } from "@/types/tag";
+import { TagDots } from "./TagDots";
 import type { MessageHeader } from "@/types/message";
 import { avatarColor, avatarInitial } from "@/lib/avatar";
 import { formatSnoozeTime } from "@/lib/snooze";
 import { formatSendTime } from "@/lib/sendLater";
 
-function TagDots({ tags }: { tags: MessageTag[] | undefined }) {
-  if (!tags?.length) return null;
-  return (
-    <span className="flex shrink-0 items-center gap-0.5">
-      {tags.map((tag) => (
-        <span
-          key={tag.id}
-          className="size-2 rounded-full"
-          style={{ backgroundColor: tag.color }}
-          title={tag.name}
-        />
-      ))}
-    </span>
-  );
-}
 
 interface MessageListItemProps {
   message: MessageHeader;

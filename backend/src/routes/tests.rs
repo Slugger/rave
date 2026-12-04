@@ -4344,6 +4344,9 @@
         };
         let (_, res) = t.call("POST", "/api/search", Some(serde_json::json!({ "q": "tag:\"to do\"" }))).await;
         assert_eq!(uids(&res), [2]);
+        // Results carry their tags, as the message list rows do.
+        assert_eq!(res["results"][0]["tags"][0]["name"], "To Do");
+        assert_eq!(res["results"][0]["tags"][0]["keyword"], "$label4");
         let (_, res) = t.call("POST", "/api/search", Some(serde_json::json!({ "q": "-tag:\"To Do\" -in:archive" }))).await;
         assert_eq!(uids(&res), [1]);
         let (_, res) = t.call("POST", "/api/search", Some(serde_json::json!({ "q": "-from:b.com" }))).await;

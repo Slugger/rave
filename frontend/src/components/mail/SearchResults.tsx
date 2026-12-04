@@ -6,6 +6,7 @@ import { AnimatePresence } from "framer-motion";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { ArrowDown, ArrowUp, Loader2, Paperclip, SearchX, Star } from "lucide-react";
 import { Chip } from "@/components/ui/Chip";
+import { TagDots } from "./TagDots";
 import { cn } from "@/lib/utils";
 import { decodeImapUtf7 } from "@/lib/imapUtf7";
 import { useUiStore } from "@/stores/useUiStore";
@@ -148,6 +149,7 @@ function SearchResultRow({
           isUnread ? "font-medium" : "font-normal",
           isFlagged ? "text-primary" : "text-foreground",
         )}>{result.subject || "(no subject)"}</span>
+        <TagDots tags={result.tags} />
         {result.has_attachments && (
           <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
         )}
