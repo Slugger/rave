@@ -12,6 +12,7 @@ import { useFolders } from "@/hooks/useFolders";
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "@/lib/api";
 import { decodeImapUtf7 } from "@/lib/imapUtf7";
+import { MiniCalendar } from "./MiniCalendar";
 import {
   getFilterLabel,
   isValidCommittedSearch,
@@ -159,7 +160,8 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
       .slice(0, 10)
       .map((f) => ({ key: f.name, label: decodeImapUtf7(f.name), insert: f.name }));
   })();
-  const showOps = !!opItems && opItems.length > 0;
+  const isDateOp = op === "after" || op === "before" || op === "date";
+  const showOps = !!opItems && (opItems.length > 0 || isDateOp);
   const showRecent = focused && !showTips && !showOps && recentShown.length > 0;
 
   // Debounce input changes before updating the store
@@ -497,6 +499,11 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
                   {item.sub && <span className="truncate text-xs text-muted-foreground">{item.sub}</span>}
                 </div>
               ))}
+              {isDateOp && (
+                <div className={opItems.length > 0 ? "mt-1 border-t border-border" : undefined}>
+                  <MiniCalendar selected={opValue} onPick={(day) => applyOp(day)} />
+                </div>
+              )}
             </div>
           )}
           {showRecent && (
