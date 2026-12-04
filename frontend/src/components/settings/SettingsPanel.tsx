@@ -1,119 +1,151 @@
 "use client";
 
-import { AnimatePresence, motion } from "framer-motion";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence } from "framer-motion";
 import { ChevronLeft } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { createFadeSlideVariants } from "@/lib/motion/variants";
-import { getMotionTokens } from "@/lib/motion/config";
-import { DisplaySettings } from "./DisplaySettings";
+import { useServerCapability } from "@/hooks/usePgp";
+import {
+  availableGroups,
+  DEFAULT_SETTINGS_TAB,
+  settingsTab,
+  type SettingsEntry,
+  type SettingsRequirement,
+  type SettingsTabId,
+} from "@/lib/settingsRegistry";
+import { SettingsNav } from "./SettingsNav";
+import { AppearanceSettings } from "./AppearanceSettings";
+import { ReadingSettings } from "./ReadingSettings";
+import { ComposingSettings } from "./ComposingSettings";
+import { MobileSettings } from "./MobileSettings";
+import { SearchSettings } from "./SearchSettings";
+import { NotificationSettings } from "./NotificationSettings";
 import { IdentitySettings } from "./IdentitySettings";
 import { TemplateSettings } from "./TemplateSettings";
-import { NotificationSettings } from "./NotificationSettings";
-import { VacationSettings } from "./VacationSettings";
 import { FiltersSettings } from "./FiltersSettings";
+import { VacationSettings } from "./VacationSettings";
+import { CalendarSettings } from "./CalendarSettings";
+import { AccountSettings } from "./AccountSettings";
 import { SecuritySettings } from "./SecuritySettings";
 import { PgpSettings } from "./PgpSettings";
-import { AccountSettings } from "./AccountSettings";
-import { CalendarSettings } from "./CalendarSettings";
-import { useServerCapability } from "@/hooks/usePgp";
+import { StatusSettings } from "./StatusSettings";
 
-type Tab = "display" | "notifications" | "identities" | "templates" | "vacation" | "filters" | "calendars" | "security" | "account" | "pgp";
+const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
+  appearance: () => <AppearanceSettings />,
+  reading: () => <ReadingSettings />,
+  composing: () => <ComposingSettings />,
+  mobile: () => <MobileSettings />,
+  search: () => <SearchSettings />,
+  notifications: () => <NotificationSettings />,
+  identities: () => <IdentitySettings />,
+  templates: () => <TemplateSettings />,
+  filters: () => <FiltersSettings />,
+  vacation: () => <VacationSettings />,
+  calendars: () => <CalendarSettings />,
+  account: () => <AccountSettings />,
+  security: () => <SecuritySettings />,
+  pgp: () => <PgpSettings />,
+  status: () => <StatusSettings />,
+};
 
-const BASE_TABS: { id: Tab; label: string }[] = [
-  { id: "display", label: "Display" },
-  { id: "notifications", label: "Notifications" },
-  { id: "identities", label: "Identities" },
-  { id: "templates", label: "Templates" },
-  { id: "vacation", label: "Vacation" },
-  { id: "filters", label: "Filters" },
-  { id: "calendars", label: "Calendars" },
-  { id: "security", label: "Security" },
-  { id: "account", label: "Account" },
-];
-
+/**
+ * Settings: a grouped sidebar with search beside the open tab. On phones the
+ * groups are a page of their own (#/settings) and each tab opens as a subpage
+ * (#/settings/<tab>) with a back arrow.
+ */
 export function SettingsPanel() {
   const setViewMode = useUiStore((s) => s.setViewMode);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const storedTab = useUiStore((s) => s.settingsTab);
-  const setActiveTab = useUiStore((s) => s.setSettingsTab);
-  const pgpEnabled = useServerCapability("pgp");
-  const TABS = pgpEnabled ? [...BASE_TABS, { id: "pgp" as Tab, label: "PGP Keys" }] : BASE_TABS;
-  // A tab from the URL that does not exist (e.g. pgp when disabled) falls back to the first.
-  const activeTab: Tab = TABS.some((t) => t.id === storedTab) ? (storedTab as Tab) : "display";
+  const setSettingsTab = useUiStore((s) => s.setSettingsTab);
+  const pgp = useServerCapability("pgp");
+  const passwordChange = useServerCapability("password_change", false);
+  const has = (r: SettingsRequirement) => (r === "pgp" ? pgp : passwordChange);
 
-  const shouldAnimate = effectiveAnimationMode !== "off";
-  const tokens = getMotionTokens(effectiveAnimationMode);
+  const tabs = availableGroups(has).flatMap((g) => g.tabs);
+  // "" (or a tab this server does not offer): the phone shows the list of tabs,
+  // a wide screen the first tab.
+  const openTab = tabs.find((t) => t.id === storedTab)?.id ?? null;
+  const shownTab: SettingsTabId = openTab ?? DEFAULT_SETTINGS_TAB;
+
+  // A search result: open its tab, then scroll to its row and flash it once
+  // the tab has drawn it (it may still be loading).
+  const target = useRef<string | null>(null);
+  const [jump, setJump] = useState(0);
+  const choose = (entry: SettingsEntry) => {
+    target.current = entry.id;
+    setSettingsTab(entry.tab);
+    setJump((n) => n + 1);
+  };
+  useEffect(() => {
+    if (!target.current) return;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const find = () => {
+      const id = target.current;
+      const el = id ? document.getElementById(id) : null;
+      if (el) {
+        target.current = null;
+        el.scrollIntoView({ block: "center", behavior: effectiveAnimationMode === "off" ? "auto" : "smooth" });
+        el.classList.remove("settings-flash");
+        void el.offsetWidth; // restart the animation when chosen again
+        el.classList.add("settings-flash");
+        el.addEventListener("animationend", () => el.classList.remove("settings-flash"), { once: true });
+      } else if (++tries < 60) {
+        timer = setTimeout(find, 50);
+      } else {
+        target.current = null;
+      }
+    };
+    timer = setTimeout(find, 0);
+    return () => clearTimeout(timer);
+  }, [jump, shownTab, effectiveAnimationMode]);
+
   const contentVariants = createFadeSlideVariants(effectiveAnimationMode, "y");
+  const nav = (variant: "sidebar" | "page") => (
+    <SettingsNav variant={variant} activeTab={shownTab} has={has} onSelectTab={setSettingsTab} onChoose={choose} />
+  );
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-      <div className="border-b border-border px-4 md:px-6">
-        <div className="flex items-center gap-2 py-2 md:py-4">
+    <div className="flex min-w-0 flex-1 overflow-hidden">
+      <aside className="hidden w-60 shrink-0 flex-col border-r border-border md:flex lg:w-64">
+        <h1 className="px-5 pb-3 pt-5 text-lg font-semibold">Settings</h1>
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">{nav("sidebar")}</div>
+      </aside>
+
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Phones: a header with a back arrow, to the list of tabs or out of Settings. */}
+        <div className="flex items-center gap-2 border-b border-border px-4 py-2 md:hidden">
           <button
             type="button"
             aria-label="Back"
-            onClick={() => setViewMode("mail")}
-            className="md:hidden flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground"
+            onClick={() => (openTab ? setSettingsTab("") : setViewMode("mail"))}
+            className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent/70"
           >
             <ChevronLeft className="size-5" />
           </button>
-          <h1 className="text-lg font-semibold">Settings</h1>
+          <h1 className="text-lg font-semibold">{openTab ? settingsTab(openTab)?.label : "Settings"}</h1>
         </div>
-        <div className="-mx-1 flex gap-1 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist">
-          {TABS.map((tab) => (
-            <button
-              key={tab.id}
-              role="tab"
-              type="button"
-              aria-selected={activeTab === tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={cn(
-                "relative shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium transition-colors",
-                activeTab === tab.id
-                  ? "text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {tab.label}
-              {activeTab === tab.id && shouldAnimate && (
-                <motion.span
-                  layoutId="tab-indicator"
-                  className="absolute inset-x-0 bottom-0 h-0.5 bg-primary"
-                  transition={{ type: "spring", stiffness: tokens.spring.stiffness, damping: tokens.spring.damping, mass: tokens.spring.mass }}
-                />
-              )}
-              {activeTab === tab.id && !shouldAnimate && (
-                <span className="absolute inset-x-0 bottom-0 h-0.5 bg-primary" />
-              )}
-            </button>
-          ))}
+
+        <div data-settings-scroll className="flex-1 overflow-y-auto px-4 pb-24 pt-5 md:px-8 md:pb-16 md:pt-8">
+          {!openTab && <div className="md:hidden">{nav("page")}</div>}
+          <div className={openTab ? undefined : "hidden md:block"}>
+            <AnimatePresence mode="wait" initial={false}>
+              <AnimatedDiv
+                key={shownTab}
+                variants={contentVariants}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+              >
+                {TAB_CONTENT[shownTab]()}
+              </AnimatedDiv>
+            </AnimatePresence>
+          </div>
         </div>
-      </div>
-      <div className="flex-1 overflow-y-auto p-6 pb-24">
-        <AnimatePresence mode="wait" initial={false}>
-          <AnimatedDiv
-            key={activeTab}
-            variants={contentVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            className="h-full"
-          >
-            {activeTab === "display" && <DisplaySettings />}
-            {activeTab === "notifications" && <NotificationSettings />}
-            {activeTab === "identities" && <IdentitySettings />}
-            {activeTab === "templates" && <TemplateSettings />}
-            {activeTab === "account" && <AccountSettings />}
-            {activeTab === "calendars" && <CalendarSettings />}
-            {activeTab === "vacation" && <VacationSettings />}
-            {activeTab === "filters" && <FiltersSettings />}
-            {activeTab === "security" && <SecuritySettings />}
-            {activeTab === "pgp" && <PgpSettings />}
-          </AnimatedDiv>
-        </AnimatePresence>
-      </div>
+      </main>
     </div>
   );
 }

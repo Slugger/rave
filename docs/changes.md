@@ -81,7 +81,7 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   the calendar and is hidden in contacts and settings. The logo goes to the inbox.
 - **Swipe actions** (phones): swipe a message row right or left to act on it. The row follows the
   finger over a coloured strip with the action; past about 40% of the width letting go performs it
-  (with a short vibration where the phone supports it), less springs back. Settings → Display →
+  (with a short vibration where the phone supports it), less springs back. Settings → Mobile →
   *Swipe actions* picks each side: nothing, archive, delete, mark as read/unread, star/unstar, move
   to spam or snooze (opens the snooze picker as a sheet). Defaults: right marks read/unread, left
   archives (deletes when the account has no archive folder). Archive, delete and spam take the
@@ -110,15 +110,47 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   resizable windows that leave the rest of Rav usable (read another message while writing). Place
   and size are remembered; double-clicking the title bar maximizes. Recipient suggestions can reach
   past the bottom of the compose window.
-- **Date format** (Settings → Display): the browser's format or ISO (`2026-12-03 14:00`), an account
+- **Date format** (Settings → Appearance): the browser's format or ISO (`2026-12-03 14:00`), an account
   setting that all devices follow; every date and time in Rav uses it, including the event form.
-- **Reading layout** (Settings → Display → Reading), account settings that all devices follow:
+- **Reading layout** (Settings → Reading), account settings that all devices follow:
   the reading pane right of the list, below it (a draggable divider, its height remembered per
   device) or off (an opened message takes the list's place, with a back arrow and Escape); the list
   pane button turns it off and back on. *Conversation view* can be turned off to list every message
   on its own row (`threads=false` on the list endpoint). *Mark as read* when opened, after 2/5/10
   seconds, or never; moving on before then leaves the message unread. Phones keep their own
   layout.
+- **Settings layout**: a sidebar with grouped tabs and a search field (on phones a list of tabs, each
+  opening as a page with a back arrow; `#/settings` is that list, `#/settings/<tab>` a tab):
+  - *General*: **Appearance** (theme, colours, density, animations, date format), **Reading**
+    (reading pane, conversation view, mark as read), **Composing** (compose format, inserted images,
+    undo send), **Mobile** (swipe actions in the list and in an open message, bottom navigation tabs
+    and the compose button), **Search** (search indexing), **Notifications**.
+  - *Mail*: **Identities** (sender identities and their signatures), **Templates**, **Filters**,
+    **Vacation**.
+  - *Calendar*: **Calendars**.
+  - *Account*: **Account** (accounts, sign-out, keyboard shortcuts), **Security** (password,
+    authenticator app, passkeys, sessions and push devices), **PGP keys** (when enabled), **Status**.
+
+  The old *Display* tab was split over the General tabs; `#/settings/display` opens Appearance.
+  *Reset to defaults* resets the settings of the open tab. The search matches labels, descriptions
+  and other words for a setting (`lib/settingsRegistry.ts` lists them with the row each one scrolls
+  to); `/` or Ctrl+K focuses it while Settings are open.
+- **Sessions and devices** (Settings → Security): every session of the mailbox with its browser,
+  address, sign-in time and last activity, the current one marked. Another session, or all others,
+  can be signed out: it is removed from the session store and its persisted file, so its cookie stops
+  working at once and cannot be restored after a restart; an open WebSocket of it closes within 30 s.
+  The per-user `sessions` table (V061) describes sessions under an opaque id (a hash of the token;
+  tokens never leave the server), so sessions persisted on disk whose browser has not come back since
+  a restart are listed and can be signed out too. Push subscriptions are listed (by push service) and
+  can be removed. `GET /api/auth/sessions`, `DELETE /api/auth/sessions/{id}`,
+  `POST /api/auth/sessions/sign-out-others`, `GET`/`DELETE /api/push/devices`.
+- **Status** (Settings → Account): the IDLE connection's state (or its last error), the last
+  successful sync, the background watch, push devices and when a push was last sent (since the server
+  started); mailbox usage, the size of the user's database and search index on the server; *Rebuild
+  search index* (clears the user's index and indexes the cached headers and bodies again,
+  `POST /api/search/rebuild`); *Clear local cache* (the IndexedDB query cache and the service worker's
+  caches, then a reload; push keeps working); the server and web app versions and a link to the
+  GitHub releases. `GET /api/status`.
 - **The view is in the URL**: a reload keeps the open folder, message, search or settings tab, and the
   browser's Back/Forward move between views.
 - **Templates** (canned replies): the Templates button in the compose toolbar lists them and inserts
@@ -155,8 +187,7 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   (re-read from the stored message, LAN and loopback targets refused, no redirects followed), or else
   the unsubscribe mail to the list's `mailto:` address from the default identity; a list with only a
   web page opens it in a new tab. Not shown in Junk or Trash.
-- **Settings → Account** holds the account list, *Add account* and *Sign out* (the keyboard shortcuts
-  are under Display);
+- **Settings → Account** holds the account list, *Add account*, *Sign out* and the keyboard shortcuts;
   the account switcher only appears with more than one account, and the side rail is reduced to the
   views, theme and Settings.
 - **Send later**: the arrow next to *Send* offers Tomorrow 08:00, Monday 08:00, In 1 hour or a

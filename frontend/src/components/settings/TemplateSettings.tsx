@@ -12,6 +12,8 @@ import {
   type Template,
 } from "@/hooks/useTemplates";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { SettingsLoading, SettingsPage, SettingsSection, fieldLabelClass, inputClass } from "./SettingsUi";
 
 const RichTextEditor = dynamic(
   () => import("@/components/mail/RichTextEditor").then((mod) => mod.RichTextEditor),
@@ -35,8 +37,6 @@ interface TemplateForm {
 
 const emptyForm: TemplateForm = { name: "", subject: "", body_html: "" };
 
-const inputClass =
-  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-primary";
 
 function TemplateEditor({
   initial,
@@ -55,7 +55,7 @@ function TemplateEditor({
     <div className="space-y-4 rounded-lg border border-border bg-accent/30 p-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
-          <label htmlFor="template-name" className="mb-1 block text-xs font-medium text-muted-foreground">
+          <label htmlFor="template-name" className={fieldLabelClass}>
             Name
           </label>
           <input
@@ -68,7 +68,7 @@ function TemplateEditor({
           />
         </div>
         <div>
-          <label htmlFor="template-subject" className="mb-1 block text-xs font-medium text-muted-foreground">
+          <label htmlFor="template-subject" className={fieldLabelClass}>
             Subject (optional)
           </label>
           <input
@@ -82,7 +82,7 @@ function TemplateEditor({
         </div>
       </div>
       <div>
-        <label className="mb-1 block text-xs font-medium text-muted-foreground">Text</label>
+        <label className={fieldLabelClass}>Text</label>
         <div className="rounded-md border border-border bg-background">
           <RichTextEditor
             content={form.body_html}
@@ -164,63 +164,43 @@ export function TemplateSettings() {
     });
   };
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" />
-        Loading templates...
-      </div>
-    );
-  }
+  if (isLoading) return <SettingsLoading label="Loading templates..." />;
 
   return (
-    <div className="max-w-2xl space-y-6">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h2 className="text-base font-semibold">Templates</h2>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Canned replies, inserted from the Templates button in the compose toolbar.
-          </p>
-        </div>
-        {!adding && (
-          <button
-            type="button"
-            onClick={() => setAdding(true)}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-accent"
-          >
+    <SettingsPage
+      title="Templates"
+      description="Canned replies, inserted from the Templates button in the compose toolbar."
+      actions={
+        !adding && (
+          <Button variant="outline" size="sm" onClick={() => setAdding(true)}>
             <Plus className="size-4" />
             Add template
-          </button>
-        )}
-      </div>
-
+          </Button>
+        )
+      }
+    >
       {adding && (
-        <TemplateEditor
-          initial={emptyForm}
-          onSave={create}
-          onCancel={() => setAdding(false)}
-          saving={createTemplate.isPending}
-        />
+        <TemplateEditor initial={emptyForm} onSave={create} onCancel={() => setAdding(false)} saving={createTemplate.isPending} />
       )}
 
-      {!adding && templates?.length === 0 && (
-        <p className="text-sm text-muted-foreground">
-          No templates yet. Add one here, or use “Save as template…” in the compose toolbar.
-        </p>
-      )}
-
-      <div className="space-y-3">
+      <SettingsSection id="setting-templates" title="Your templates">
+        {!adding && templates?.length === 0 && (
+          <p className="p-4 text-sm text-muted-foreground">
+            No templates yet. Add one here, or use “Save as template…” in the compose toolbar.
+          </p>
+        )}
         {templates?.map((t) =>
           editingId === t.id ? (
-            <TemplateEditor
-              key={t.id}
-              initial={{ name: t.name, subject: t.subject, body_html: t.body_html }}
-              onSave={(form) => update(t.id, form)}
-              onCancel={() => setEditingId(null)}
-              saving={updateTemplate.isPending}
-            />
+            <div key={t.id} className="p-4">
+              <TemplateEditor
+                initial={{ name: t.name, subject: t.subject, body_html: t.body_html }}
+                onSave={(form) => update(t.id, form)}
+                onCancel={() => setEditingId(null)}
+                saving={updateTemplate.isPending}
+              />
+            </div>
           ) : (
-            <div key={t.id} className="flex items-center justify-between gap-3 rounded-lg border border-border p-4">
+            <div key={t.id} className="flex items-center justify-between gap-3 p-4">
               <div className="min-w-0">
                 <div className="truncate text-sm font-medium">{t.name}</div>
                 {t.subject && <p className="mt-0.5 truncate text-xs text-muted-foreground">Subject: {t.subject}</p>}
@@ -248,7 +228,7 @@ export function TemplateSettings() {
             </div>
           ),
         )}
-      </div>
-    </div>
+      </SettingsSection>
+    </SettingsPage>
   );
 }

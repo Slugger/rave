@@ -9,40 +9,7 @@ import { Button } from "@/components/ui/button";
 import { getEventColorClasses } from "@/components/calendar/calendarUtils";
 import { cn } from "@/lib/utils";
 import { useCalendarSettings, useUpdateCalendarSettings } from "@/hooks/useCalendar";
-
-/** Two-way choice in the style of the other settings pages. */
-function Choice<T extends string | number | boolean>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T | undefined;
-  options: { value: T; label: string }[];
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between rounded-lg border border-border p-4">
-      <div className="text-sm font-medium">{label}</div>
-      <div className="flex rounded-lg border border-border bg-muted/50 p-0.5">
-        {options.map((o) => (
-          <button
-            key={String(o.value)}
-            type="button"
-            onClick={() => onChange(o.value)}
-            className={cn(
-              "rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
-              value === o.value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
+import { SegmentedControl, SettingsCard, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
 
 interface GoogleCalendarItem {
   calendar_id: string;
@@ -133,101 +100,102 @@ export function CalendarSettings() {
   });
 
   return (
-    <div className="max-w-2xl space-y-6">
-      <div>
-        <h2 className="text-lg font-semibold">Calendars</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Show the calendars of your Google accounts in Rave&apos;s calendar. Connect each account separately,
-          e.g. a private and a work account; a meeting seen through both is shown once.
-        </p>
-      </div>
+    <SettingsPage title="Calendars" description="How the calendar is shown, and the Google calendars it shows.">
+      <SettingsSection title="Calendar view">
+        <SettingsRow id="setting-week-start" label="Week starts on">
+          <SegmentedControl
+            ariaLabel="Week starts on"
+            value={String(calSettings?.week_starts_on ?? 1)}
+            options={[
+              { value: "1", label: "Monday" },
+              { value: "0", label: "Sunday" },
+            ]}
+            onChange={(v) => updateCalSettings.mutate({ week_starts_on: Number(v) })}
+          />
+        </SettingsRow>
+        <SettingsRow id="setting-week-numbers" label="Week numbers">
+          <SegmentedControl
+            ariaLabel="Week numbers"
+            value={(calSettings?.show_week_numbers ?? true) ? "show" : "hide"}
+            options={[
+              { value: "show", label: "Show" },
+              { value: "hide", label: "Hide" },
+            ]}
+            onChange={(v) => updateCalSettings.mutate({ show_week_numbers: v === "show" })}
+          />
+        </SettingsRow>
+      </SettingsSection>
 
-      <div className="space-y-3">
-        <Choice
-          label="Week starts on"
-          value={calSettings?.week_starts_on}
-          options={[
-            { value: 1, label: "Monday" },
-            { value: 0, label: "Sunday" },
-          ]}
-          onChange={(v) => updateCalSettings.mutate({ week_starts_on: v })}
-        />
-        <Choice
-          label="Week numbers"
-          value={calSettings?.show_week_numbers ?? true}
-          options={[
-            { value: true, label: "Show" },
-            { value: false, label: "Hide" },
-          ]}
-          onChange={(v) => updateCalSettings.mutate({ show_week_numbers: v })}
-        />
-      </div>
-
-      <h3 className="pt-2 text-sm font-semibold">Google accounts</h3>
-
-      {!isLoading && data && !data.configured && (
-        <div className="rounded-lg border border-border p-4 text-sm text-muted-foreground">
-          Google calendars are not set up on this server. An administrator needs to create an OAuth client in
-          Google Cloud and set <code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code> and{" "}
-          <code>GOOGLE_REDIRECT_URI</code> (see the README).
-        </div>
-      )}
-
-      {data?.accounts.map((account) => (
-        <div key={account.id} className="rounded-lg border border-border">
-          <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-            <div className="min-w-0 flex-1 truncate text-sm font-medium">{account.email}</div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                if (confirm(`Disconnect ${account.email}? Its calendars disappear from Rave.`)) disconnect.mutate(account.id);
-              }}
-            >
-              <Trash2 className="size-3.5" /> Disconnect
-            </Button>
+      <SettingsSection
+        id="setting-google-calendars"
+        title="Google accounts"
+        description="Connect each account separately, e.g. a private and a work account; a meeting seen through both is shown once."
+        card={false}
+      >
+        {!isLoading && data && !data.configured && (
+          <div className="rounded-lg border border-border p-4 text-sm text-muted-foreground">
+            Google calendars are not set up on this server. An administrator needs to create an OAuth client in
+            Google Cloud and set <code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code> and{" "}
+            <code>GOOGLE_REDIRECT_URI</code> (see the README).
           </div>
-          {account.calendars.length === 0 ? (
-            <p className="px-4 py-3 text-xs text-muted-foreground">Fetching calendars…</p>
-          ) : (
-            <ul className="divide-y divide-border">
-              {account.calendars.map((c) => (
-                <li key={c.calendar_id}>
-                  <label className="flex cursor-pointer items-center gap-3 px-4 py-2.5 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={c.selected}
-                      disabled={select.isPending}
-                      onChange={(e) =>
-                        select.mutate({ account_id: account.id, calendar_id: c.calendar_id, selected: e.target.checked })
-                      }
-                    />
-                    <span className={cn("size-3 shrink-0 rounded-full", getEventColorClasses(null).bg)} style={c.color ? { backgroundColor: c.color } : undefined} />
-                    <span className="min-w-0 flex-1 truncate">{c.summary}</span>
-                    {c.primary && <span className="text-[11px] text-muted-foreground">primary</span>}
-                    {c.access_role === "reader" || c.access_role === "freeBusyReader" ? (
-                      <span className="text-[11px] text-muted-foreground">read only</span>
-                    ) : null}
-                  </label>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      ))}
+        )}
 
-      {data?.configured && (
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => connect.mutate()} disabled={connect.isPending}>
-            <CalendarPlus className="size-4" /> Connect Google account
-          </Button>
-          {data.accounts.length > 0 && (
-            <Button variant="outline" size="sm" onClick={() => sync.mutate()} disabled={sync.isPending}>
-              <RefreshCw className={cn("size-4", sync.isPending && "animate-spin")} /> Update now
+        {data?.accounts.map((account) => (
+          <SettingsCard key={account.id}>
+            <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+              <div className="min-w-0 flex-1 truncate text-sm font-medium">{account.email}</div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (confirm(`Disconnect ${account.email}? Its calendars disappear from Rave.`)) disconnect.mutate(account.id);
+                }}
+              >
+                <Trash2 className="size-3.5" /> Disconnect
+              </Button>
+            </div>
+            {account.calendars.length === 0 ? (
+              <p className="px-4 py-3 text-xs text-muted-foreground">Fetching calendars…</p>
+            ) : (
+              <ul className="divide-y divide-border">
+                {account.calendars.map((c) => (
+                  <li key={c.calendar_id}>
+                    <label className="flex cursor-pointer items-center gap-3 px-4 py-2.5 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={c.selected}
+                        disabled={select.isPending}
+                        onChange={(e) =>
+                          select.mutate({ account_id: account.id, calendar_id: c.calendar_id, selected: e.target.checked })
+                        }
+                      />
+                      <span className={cn("size-3 shrink-0 rounded-full", getEventColorClasses(null).bg)} style={c.color ? { backgroundColor: c.color } : undefined} />
+                      <span className="min-w-0 flex-1 truncate">{c.summary}</span>
+                      {c.primary && <span className="text-[11px] text-muted-foreground">primary</span>}
+                      {c.access_role === "reader" || c.access_role === "freeBusyReader" ? (
+                        <span className="text-[11px] text-muted-foreground">read only</span>
+                      ) : null}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </SettingsCard>
+        ))}
+
+        {data?.configured && (
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => connect.mutate()} disabled={connect.isPending}>
+              <CalendarPlus className="size-4" /> Connect Google account
             </Button>
-          )}
-        </div>
-      )}
-    </div>
+            {data.accounts.length > 0 && (
+              <Button variant="outline" size="sm" onClick={() => sync.mutate()} disabled={sync.isPending}>
+                <RefreshCw className={cn("size-4", sync.isPending && "animate-spin")} /> Update now
+              </Button>
+            )}
+          </div>
+        )}
+      </SettingsSection>
+    </SettingsPage>
   );
 }

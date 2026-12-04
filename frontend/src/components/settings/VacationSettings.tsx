@@ -1,50 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useVacation, useUpdateVacation } from "@/hooks/useVacation";
 import type { UpdateVacationResponder } from "@/types/vacation";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { SettingsLoading, SettingsPage, SettingsRow, SettingsSection, fieldLabelClass, inputClass } from "./SettingsUi";
 import { DateTimeField } from "@/components/calendar/DateTimeField";
-
-function Toggle({
-  label,
-  description,
-  value,
-  onChange,
-}: {
-  label: string;
-  description: string;
-  value: boolean;
-  onChange: (v: boolean) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between rounded-lg border border-border p-4">
-      <div>
-        <div className="text-sm font-medium">{label}</div>
-        <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={value}
-        onClick={() => onChange(!value)}
-        className={cn(
-          "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors",
-          value ? "bg-primary" : "bg-muted",
-        )}
-      >
-        <span
-          className={cn(
-            "pointer-events-none inline-block size-4 rounded-full bg-background shadow-sm transition-transform",
-            value ? "translate-x-4" : "translate-x-0",
-          )}
-        />
-      </button>
-    </div>
-  );
-}
 
 export function VacationSettings() {
   const { data: vacation, isLoading } = useVacation();
@@ -74,35 +38,17 @@ export function VacationSettings() {
     });
   };
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" />
-        Loading vacation settings...
-      </div>
-    );
-  }
+  if (isLoading) return <SettingsLoading label="Loading vacation settings..." />;
 
   return (
-    <div className="max-w-2xl space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Vacation Responder</h2>
-        <p className="mt-0.5 text-sm text-muted-foreground">
-          Automatically reply to incoming messages while you are away.
-        </p>
-      </div>
-
-      <div className="space-y-3">
-        <Toggle
-          label="Enable vacation responder"
-          description="Send automatic replies to new messages"
-          value={enabled}
-          onChange={(v) => set("enabled", v)}
-        />
-
-        <div className="rounded-lg border border-border p-4 space-y-4">
+    <SettingsPage title="Vacation" description="Reply automatically to incoming messages while you are away.">
+      <SettingsSection title="Vacation responder">
+        <SettingsRow id="setting-vacation" label="Vacation responder" description="Send automatic replies to new messages">
+          <Switch aria-label="Vacation responder" checked={enabled} onChange={(v) => set("enabled", v)} />
+        </SettingsRow>
+        <div className="space-y-4 p-4">
           <div>
-            <label className="block text-sm font-medium mb-1" htmlFor="vac-subject">
+            <label className={fieldLabelClass} htmlFor="vac-subject">
               Subject
             </label>
             <input
@@ -111,12 +57,12 @@ export function VacationSettings() {
               value={subject}
               onChange={(e) => set("subject", e.target.value)}
               placeholder="Out of office: {subject}"
-              className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
+              className={inputClass}
             />
           </div>
 
           <div>
-            <label className="block text-sm font-medium mb-1" htmlFor="vac-body">
+            <label className={fieldLabelClass} htmlFor="vac-body">
               Message
             </label>
             <textarea
@@ -125,42 +71,29 @@ export function VacationSettings() {
               value={body}
               onChange={(e) => set("body", e.target.value)}
               placeholder="I am out of the office and will reply when I return."
-              className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 resize-none"
+              className={cn(inputClass, "resize-y")}
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="block text-sm font-medium mb-1" htmlFor="vac-start">
+              <label className={fieldLabelClass} htmlFor="vac-start">
                 Start date (optional)
               </label>
-              <DateTimeField
-                id="vac-start"
-                dateOnly
-                value={startDate ?? ""}
-                onChange={(v) => set("start_date", v || null)}
-              />
+              <DateTimeField id="vac-start" dateOnly value={startDate ?? ""} onChange={(v) => set("start_date", v || null)} />
             </div>
             <div>
-              <label className="block text-sm font-medium mb-1" htmlFor="vac-end">
+              <label className={fieldLabelClass} htmlFor="vac-end">
                 End date (optional)
               </label>
-              <DateTimeField
-                id="vac-end"
-                dateOnly
-                value={endDate ?? ""}
-                onChange={(v) => set("end_date", v || null)}
-              />
+              <DateTimeField id="vac-end" dateOnly value={endDate ?? ""} onChange={(v) => set("end_date", v || null)} />
             </div>
           </div>
 
           <div>
-            <label className="block text-sm font-medium mb-1" htmlFor="vac-interval">
+            <label className={fieldLabelClass} htmlFor="vac-interval">
               Reply interval (hours)
             </label>
-            <p className="mt-0 mb-1 text-xs text-muted-foreground">
-              Minimum time between auto-replies to the same sender.
-            </p>
             <input
               id="vac-interval"
               type="number"
@@ -168,25 +101,16 @@ export function VacationSettings() {
               max={168}
               value={intervalHours}
               onChange={(e) => set("reply_interval_hours", Number(e.target.value))}
-              className="w-24 rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
+              className={cn(inputClass, "w-24")}
             />
+            <p className="mt-1 text-xs text-muted-foreground">Minimum time between automatic replies to the same sender.</p>
           </div>
         </div>
-      </div>
+      </SettingsSection>
 
-      <button
-        type="button"
-        onClick={handleSave}
-        disabled={!dirty || update.isPending}
-        className={cn(
-          "rounded-md px-4 py-2 text-sm font-medium transition-colors",
-          dirty && !update.isPending
-            ? "bg-primary text-primary-foreground hover:bg-primary/90"
-            : "bg-muted text-muted-foreground cursor-not-allowed",
-        )}
-      >
+      <Button onClick={handleSave} disabled={!dirty || update.isPending}>
         {update.isPending ? "Saving..." : "Save changes"}
-      </button>
-    </div>
+      </Button>
+    </SettingsPage>
   );
 }

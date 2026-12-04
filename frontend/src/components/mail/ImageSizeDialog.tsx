@@ -106,7 +106,7 @@ export function ImageSizeDialog({ file, info, onChoose }: ImageSizeDialogProps) 
 
         <label className="mt-3 flex items-center gap-2 text-xs">
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-          Remember my choice (change it under Settings → Display)
+          Remember my choice (change it under Settings → Composing)
         </label>
 
         <div className="mt-4 flex justify-end gap-2">

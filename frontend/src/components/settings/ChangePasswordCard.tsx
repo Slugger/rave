@@ -58,7 +58,7 @@ export function ChangePasswordCard({ passkeyCount, passkeyOnly }: ChangePassword
   }
 
   return (
-    <div className="rounded-lg border border-border p-4">
+    <div id="setting-password" className="scroll-mt-6 p-4">
       <div className="flex items-start gap-3">
         <div className="mt-0.5 rounded-md p-1.5 bg-muted text-muted-foreground">
           <KeyRound className="size-4" />

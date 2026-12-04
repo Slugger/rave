@@ -28,6 +28,8 @@ pub mod pgp;
 pub mod push;
 pub mod google_calendar;
 pub mod send;
+pub mod sessions;
+pub mod status;
 pub mod snooze;
 pub mod spam;
 pub mod tags;
@@ -313,6 +315,9 @@ pub fn create_router(svc: AppServices) -> Router {
     let protected_auth = Router::new()
         .route("/session", get(auth::get_session))
         .route("/logout", post(auth::logout))
+        .route("/sessions", get(sessions::list_sessions))
+        .route("/sessions/sign-out-others", post(sessions::revoke_other_sessions))
+        .route("/sessions/{id}", delete(sessions::revoke_session))
         .layer(middleware::from_fn(auth_guard))
         .layer(middleware::from_fn(csrf_protection));
 
@@ -547,6 +552,10 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/push/subscribe", post(push::subscribe_handler))
         .route("/push/unsubscribe", post(push::unsubscribe_handler))
         .route("/push/test", post(push::test_handler))
+        .route("/push/devices", get(sessions::list_push_devices))
+        .route("/push/devices/{id}", delete(sessions::remove_push_device))
+        .route("/status", get(status::get_status))
+        .route("/search/rebuild", post(status::rebuild_search_index))
         .route("/filters/{id}", put(filters::update_filter_handler).delete(filters::delete_filter_handler))
         .route("/settings/vacation", get(vacation::get_vacation_handler).put(vacation::update_vacation_handler))
         .route("/quota", get(quota::get_quota))

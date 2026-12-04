@@ -77,6 +77,7 @@ pub async fn ws_handler(
     ws.on_upgrade(move |socket| {
         handle_socket_multi_account(
             socket,
+            store,
             accounts,
             transport,
             event_bus,
@@ -88,6 +89,7 @@ pub async fn ws_handler(
 
 async fn handle_socket_multi_account(
     socket: WebSocket,
+    store: Arc<crate::auth::session::SessionStore>,
     accounts: Vec<AccountSession>,
     transport: Arc<MailTransport>,
     event_bus: Arc<EventBus>,
@@ -196,6 +198,13 @@ async fn handle_socket_multi_account(
             }
 
             _ = ping_interval.tick() => {
+                // An account signed out elsewhere (Settings → Security →
+                // Sessions): stop sending its mail events; the client
+                // reconnects with what is still signed in.
+                if accounts.iter().any(|a| !store.account_signed_in(&a.account_id)) {
+                    let _ = ws_tx.send(Message::Close(None)).await;
+                    break;
+                }
                 if ws_tx.send(Message::Ping(vec![].into())).await.is_err() {
                     break;
                 }

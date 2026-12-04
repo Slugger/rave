@@ -51,6 +51,9 @@ pub struct WebPush {
     subject: String,
     client: reqwest::Client,
     db_pool_manager: Arc<db::pool::DbPoolManager>,
+    /// When a push last reached at least one device of each user (Unix
+    /// seconds, since the server started).
+    last_sent: std::sync::Mutex<std::collections::HashMap<String, i64>>,
 }
 
 static GLOBAL: OnceLock<Arc<WebPush>> = OnceLock::new();
@@ -76,6 +79,7 @@ pub async fn init(data_dir: &str, subject: String, db_pool_manager: Arc<db::pool
         subject,
         client,
         db_pool_manager,
+        last_sent: std::sync::Mutex::new(std::collections::HashMap::new()),
     }));
     Ok(())
 }
@@ -272,6 +276,11 @@ impl WebPush {
         self.store.has(user_hash)
     }
 
+    /// When a push last reached one of the user's devices, if known.
+    pub fn last_sent(&self, user_hash: &str) -> Option<i64> {
+        self.last_sent.lock().unwrap().get(user_hash).copied()
+    }
+
     pub fn public_key(&self) -> &str {
         &self.public_key_b64
     }
@@ -419,7 +428,10 @@ impl WebPush {
         let mut gone = Vec::new();
         for sub in subs {
             match self.send(sub, &body).await {
-                Ok(()) => {}
+                Ok(()) => {
+                    let now = chrono::Utc::now().timestamp();
+                    self.last_sent.lock().unwrap().insert(user_hash.to_string(), now);
+                }
                 Err(SendError::Gone) => gone.push(sub.endpoint.clone()),
                 Err(SendError::Other(e)) => tracing::warn!(error = %e, "Web Push to one subscription failed"),
             }

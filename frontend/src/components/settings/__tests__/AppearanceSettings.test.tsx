@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DisplaySettings } from "../DisplaySettings";
+import { AppearanceSettings } from "../AppearanceSettings";
 
 const { mockUseDisplayPreferences, mockUseUpdateDisplayPreferences, mockMutate } = vi.hoisted(() => ({
   mockUseDisplayPreferences: vi.fn(),
@@ -21,12 +21,12 @@ function render(ui: ReactElement) {
   return rtlRender(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
 }
 
-/** The Animations row (other rows have an "Off" button too). */
+/** The Animations row. */
 function animationsRow() {
-  return within(screen.getByText("Animations").closest(".rounded-lg") as HTMLElement);
+  return within(document.getElementById("setting-animations") as HTMLElement);
 }
 
-describe("DisplaySettings animation mode", () => {
+describe("AppearanceSettings", () => {
   beforeEach(() => {
     mockMutate.mockReset();
     mockUseUpdateDisplayPreferences.mockReturnValue({ mutate: mockMutate });
@@ -45,14 +45,14 @@ describe("DisplaySettings animation mode", () => {
   });
 
   it("shows the existing animation mode selected", () => {
-    render(<DisplaySettings />);
+    render(<AppearanceSettings />);
 
     const subtleButton = animationsRow().getByRole("button", { name: "Subtle" });
-    expect(subtleButton.className).toContain("bg-background");
+    expect(subtleButton.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("updates animation_mode when selecting each option", () => {
-    render(<DisplaySettings />);
+    render(<AppearanceSettings />);
 
     const options: Array<{ label: string; value: "rich" | "medium" | "subtle" | "off" }> = [
       { label: "Rich", value: "rich" },
@@ -70,14 +70,27 @@ describe("DisplaySettings animation mode", () => {
     }
   });
 
-  it("resets animation_mode to null", () => {
-    render(<DisplaySettings />);
+  it("resets only this tab's settings", () => {
+    render(<AppearanceSettings />);
 
     fireEvent.click(screen.getByRole("button", { name: "Reset to defaults" }));
 
-    expect(mockMutate).toHaveBeenCalledWith(
-      expect.objectContaining({ animation_mode: null }),
-      expect.objectContaining({ onError: expect.any(Function) }),
-    );
+    expect(mockMutate).toHaveBeenCalledTimes(1);
+    const [patch] = mockMutate.mock.calls[0];
+    expect(patch).toEqual({
+      density: "comfortable",
+      theme: "system",
+      language: "en",
+      animation_mode: null,
+      palette: "rave",
+      date_format: "browser",
+    });
+  });
+
+  it("gives every searchable row of the tab its anchor id", () => {
+    render(<AppearanceSettings />);
+    for (const id of ["setting-theme", "setting-palette", "setting-density", "setting-animations", "setting-date-format"]) {
+      expect(document.getElementById(id)).not.toBeNull();
+    }
   });
 });

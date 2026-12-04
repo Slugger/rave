@@ -61,6 +61,22 @@ fn derive_folder_key(token: &str) -> [u8; 32] {
     key
 }
 
+/// A session of a mailbox, as listed under Settings → Security.
+#[derive(Debug, Clone)]
+pub struct LiveSession {
+    /// Opaque id ([`SessionStore::public_id`]).
+    pub id: String,
+    pub account_id: String,
+    /// Persisted file name (SESSION_PERSIST).
+    pub file: Option<String>,
+    /// Unix seconds.
+    pub last_active: i64,
+}
+
+fn unix(t: std::time::SystemTime) -> i64 {
+    t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
 /// Thread-safe, in-memory session store backed by `DashMap`.
 ///
 /// Shared across all Axum handlers via `Arc`. Sessions expire after
@@ -282,6 +298,68 @@ impl SessionStore {
         }
 
         others.iter().filter(|id| self.remove_account(id)).count()
+    }
+
+    /// The opaque id of the session with this token, for listing sessions:
+    /// a hash, so the token (the cookie value) never leaves the server.
+    pub fn public_id(token: &str) -> String {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(b"rav-session-id\n");
+        h.update(token.as_bytes());
+        h.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// Name of the persisted file of the session with this token, when
+    /// sessions are persisted.
+    pub fn persisted_file(&self, token: &str) -> Option<String> {
+        self.persist.as_ref().map(|_| SessionPersist::file_name(token))
+    }
+
+    /// The signed-in, unexpired sessions of a mailbox held in memory.
+    pub fn user_sessions(&self, user_hash: &str) -> Vec<LiveSession> {
+        let now = Instant::now();
+        let wall = std::time::SystemTime::now();
+        self.sessions
+            .iter()
+            .filter(|e| e.user_hash == user_hash)
+            .filter(|e| now.duration_since(e.last_accessed) <= e.timeout_override.unwrap_or(self.timeout))
+            .map(|e| LiveSession {
+                id: Self::public_id(e.key()),
+                account_id: e.account_id.clone(),
+                file: self.persisted_file(e.key()),
+                last_active: unix(wall - now.duration_since(e.last_accessed)),
+            })
+            .collect()
+    }
+
+    /// When a persisted session not (yet) in memory was last active, if it
+    /// could still be restored.
+    pub fn persisted_last_active(&self, file: &str) -> Option<i64> {
+        self.persist.as_ref()?.last_active(file, self.timeout).map(unix)
+    }
+
+    /// Sign out the session with this public id, if it belongs to the mailbox
+    /// and is in memory. Its persisted copy goes too. True if one was removed.
+    pub fn revoke(&self, user_hash: &str, id: &str) -> bool {
+        let account = self
+            .sessions
+            .iter()
+            .find(|e| e.user_hash == user_hash && Self::public_id(e.key()) == id)
+            .map(|e| e.account_id.clone());
+        account.is_some_and(|a| self.remove_account(&a))
+    }
+
+    /// Delete a persisted session that is not in memory, by its file name.
+    pub fn delete_persisted(&self, file: &str) {
+        if let Some(p) = &self.persist {
+            p.delete_named(file);
+        }
+    }
+
+    /// Whether this account is still signed in (not signed out or revoked).
+    pub fn account_signed_in(&self, account_id: &str) -> bool {
+        self.account_to_session.contains_key(account_id)
     }
 
     /// Whether any session of this mailbox (in any browser) is still signed in.
@@ -1143,5 +1221,57 @@ mod persist_tests {
         let again = SessionStore::new(Duration::from_secs(3600))
             .with_persistence(SessionPersist::new(dir.path()).unwrap());
         assert!(!again.restore(&browser, &account, &token));
+    }
+
+    #[test]
+    fn sessions_are_listed_per_mailbox_and_revoked_by_their_public_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(Duration::from_secs(3600))
+            .with_persistence(SessionPersist::new(dir.path()).unwrap());
+        let laptop = store.create_browser();
+        let phone = store.create_browser();
+        let (laptop_token, _) = store.add_account_to_browser(&laptop, "u@example.com".into(), "pw".into(), "hash".into(), endpoint("imap"), endpoint("smtp"));
+        let (phone_token, phone_account) = store.add_account_to_browser(&phone, "u@example.com".into(), "pw".into(), "hash".into(), endpoint("imap"), endpoint("smtp"));
+        let (other_token, _) = store.add_account_to_browser(&laptop, "o@example.com".into(), "pw".into(), "other".into(), endpoint("imap"), endpoint("smtp"));
+
+        let listed = store.user_sessions("hash");
+        assert_eq!(listed.len(), 2);
+        for s in &listed {
+            assert_ne!(s.id, laptop_token);
+            assert_ne!(s.id, phone_token);
+            assert!(s.file.is_some());
+        }
+        let phone_id = SessionStore::public_id(&phone_token);
+        assert!(listed.iter().any(|s| s.id == phone_id));
+
+        // Another mailbox cannot revoke it.
+        assert!(!store.revoke("other", &phone_id));
+        assert!(store.revoke("hash", &phone_id));
+        assert!(store.get_account_session(&phone, &phone_account, &phone_token).is_none());
+        assert!(!store.account_signed_in(&phone_account));
+        // Gone from disk too: a restart cannot bring it back.
+        let restarted = SessionStore::new(Duration::from_secs(3600))
+            .with_persistence(SessionPersist::new(dir.path()).unwrap());
+        assert!(!restarted.restore(&phone, &phone_account, &phone_token));
+        assert!(store.get(&laptop_token).is_some());
+        assert!(store.get(&other_token).is_some());
+    }
+
+    #[test]
+    fn a_persisted_session_not_in_memory_can_be_deleted_by_file_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(Duration::from_secs(3600))
+            .with_persistence(SessionPersist::new(dir.path()).unwrap());
+        let browser = store.create_browser();
+        let (token, account) = store.add_account_to_browser(&browser, "u@example.com".into(), "pw".into(), "hash".into(), endpoint("imap"), endpoint("smtp"));
+        let file = store.persisted_file(&token).unwrap();
+
+        let restarted = SessionStore::new(Duration::from_secs(3600))
+            .with_persistence(SessionPersist::new(dir.path()).unwrap());
+        assert!(restarted.user_sessions("hash").is_empty());
+        assert!(restarted.persisted_last_active(&file).is_some());
+        restarted.delete_persisted(&file);
+        assert!(restarted.persisted_last_active(&file).is_none());
+        assert!(!restarted.restore(&browser, &account, &token));
     }
 }

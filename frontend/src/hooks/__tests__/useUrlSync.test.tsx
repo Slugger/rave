@@ -9,7 +9,7 @@ const reset = () =>
     s.setViewMode("mail");
     s.setActiveFolder("INBOX");
     s.clearSearch();
-    s.setSettingsTab("display");
+    s.setSettingsTab("");
   });
 
 describe("useUrlSync", () => {
@@ -50,6 +50,32 @@ describe("useUrlSync", () => {
       useUiStore.getState().setSettingsTab("filters");
     });
     expect(window.location.hash).toBe("#/settings/filters");
+  });
+
+  it("sends old settings links to where the settings moved", () => {
+    window.history.replaceState(null, "", "/mail#/settings/display");
+    renderHook(() => useUrlSync());
+    expect(useUiStore.getState().viewMode).toBe("settings");
+    expect(useUiStore.getState().settingsTab).toBe("appearance");
+    expect(window.location.hash).toBe("#/settings/appearance");
+
+    // Also when such a link is followed later.
+    act(() => {
+      window.history.replaceState(null, "", "/mail#/settings/display");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(window.location.hash).toBe("#/settings/appearance");
+  });
+
+  it("goes back from a settings tab to the list of tabs", () => {
+    window.history.replaceState(null, "", "/mail#/settings/security");
+    renderHook(() => useUrlSync());
+    expect(useUiStore.getState().settingsTab).toBe("security");
+    act(() => {
+      window.history.replaceState(null, "", "/mail#/settings");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(useUiStore.getState().settingsTab).toBe("");
   });
 
   it("typing a search replaces the entry instead of adding steps", () => {

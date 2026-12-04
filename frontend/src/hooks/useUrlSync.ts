@@ -30,7 +30,9 @@ function applyView(v: UrlView) {
   const s = useUiStore.getState();
   if (v.viewMode !== s.viewMode) s.setViewMode(v.viewMode);
   if (v.viewMode === "settings") {
-    if (v.settingsTab && v.settingsTab !== s.settingsTab) s.setSettingsTab(v.settingsTab);
+    // No tab: the list of tabs (phones), or the first tab.
+    const tab = v.settingsTab ?? "";
+    if (tab !== s.settingsTab) s.setSettingsTab(tab);
     return;
   }
   if (v.viewMode !== "mail") return;
@@ -68,6 +70,11 @@ export function useUrlSync() {
         applyView(v);
       } finally {
         applying = false;
+      }
+      // A moved settings tab (#/settings/display): show where it went.
+      const now = viewToHash(currentView(useUiStore.getState()));
+      if (v.viewMode === "settings" && now !== window.location.hash) {
+        window.history.replaceState(window.history.state, "", now);
       }
     };
 

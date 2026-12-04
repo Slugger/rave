@@ -9,6 +9,8 @@ import { useTags } from "@/hooks/useTags";
 import type { FilterRule, FilterCondition, FilterAction, CreateFilterRule } from "@/types/filter";
 import { cn } from "@/lib/utils";
 import { decodeImapUtf7 } from "@/lib/imapUtf7";
+import { Button } from "@/components/ui/button";
+import { SettingsCard, SettingsLoading, SettingsPage, SettingsSection } from "./SettingsUi";
 
 // ---------------------------------------------------------------------------
 // Label maps
@@ -627,55 +629,36 @@ export function FiltersSettings() {
   };
 
   if (isLoading) {
-    return (
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" />
-        Loading filters...
-      </div>
-    );
+    return <SettingsLoading label="Loading filters..." />;
   }
 
   const rules = data?.rules ?? [];
   const sieveMode = data?.source === "sieve";
 
   return (
-    <div className="max-w-2xl space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-base font-semibold">Filter Rules</h2>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Automatically act on incoming messages based on conditions.
-          </p>
-          {sieveMode && (
-            <p className="mt-1 text-xs text-muted-foreground">
-              Stored in the Sieve script on your mail server, which filters new mail. Changes made there with other Sieve editors show up here.
-            </p>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
+    <SettingsPage
+      title="Filters"
+      description={
+        sieveMode
+          ? "Act on incoming messages automatically. Stored in the Sieve script on your mail server, which filters new mail; changes made there with other Sieve editors show up here."
+          : "Act on incoming messages automatically, based on conditions."
+      }
+      actions={
+        <>
           {rules.length > 0 && (
-            <button
-              type="button"
-              onClick={handleApply}
-              disabled={applyFilters.isPending}
-              className="flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-sm text-muted-foreground hover:text-foreground disabled:opacity-50"
-              title="Run all rules against existing inbox messages"
-            >
+            <Button variant="outline" size="sm" onClick={handleApply} disabled={applyFilters.isPending} title="Run all rules against existing inbox messages">
               {applyFilters.isPending ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
               Apply to inbox
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            onClick={() => setDialogMode({ type: "create" })}
-            className="flex items-center gap-1.5 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-          >
+          <Button size="sm" onClick={() => setDialogMode({ type: "create" })}>
             <Plus className="size-4" />
             New rule
-          </button>
-        </div>
-      </div>
-
+          </Button>
+        </>
+      }
+    >
+      <SettingsSection id="setting-filters" title="Filter rules" description="Run from top to bottom; a rule marked “stops” ends the run." card={false}>
       {rules.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border p-8 text-center">
           <p className="text-sm text-muted-foreground">No filter rules yet.</p>
@@ -684,7 +667,7 @@ export function FiltersSettings() {
           </button>
         </div>
       ) : (
-        <div className="divide-y divide-border rounded-lg border border-border">
+        <SettingsCard>
           {rules.map((rule, index) => (
             <div key={rule.id} className="flex items-center gap-3 px-4 py-3">
               {/* Reorder buttons */}
@@ -747,12 +730,14 @@ export function FiltersSettings() {
               </button>
             </div>
           ))}
-        </div>
+        </SettingsCard>
       )}
+      </SettingsSection>
+
 
       {dialogMode && (
         <FilterRuleDialog mode={dialogMode} folders={folders} tags={tags} sieveMode={sieveMode} onClose={() => setDialogMode(null)} />
       )}
-    </div>
+    </SettingsPage>
   );
 }

@@ -128,10 +128,11 @@ export async function apiPost<T>(
   return res.json();
 }
 
-export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
+export async function apiGet<T>(path: string, signal?: AbortSignal, extraHeaders: Record<string, string> = {}): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     headers: {
       ...getActiveAccountHeader(),
+      ...extraHeaders,
     },
     credentials: "same-origin",
     signal,

@@ -1,0 +1,57 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiGet, apiPost } from "@/lib/api";
+import { useAuthStore } from "@/stores/useAuthStore";
+
+/** GET /api/status (backend routes/status.rs). Times are Unix seconds. */
+export interface ServerStatus {
+  version: string;
+  sync: {
+    idle: "connected" | "connecting" | "error" | "off";
+    idle_since: number | null;
+    idle_error: string | null;
+    worker_running: boolean;
+    last_sync: number | null;
+    last_error: string | null;
+    last_error_at: number | null;
+  };
+  background: {
+    enabled: boolean;
+    remembered: boolean;
+    watching: boolean;
+    last_client: number | null;
+  };
+  push: {
+    available: boolean;
+    devices: number;
+    last_sent: number | null;
+  };
+  storage: {
+    database_bytes: number;
+    search_index_bytes: number;
+    messages_cached: number;
+    bodies_cached: number;
+    indexed: number;
+    rebuild_progress: number | null;
+  };
+}
+
+export function useServerStatus() {
+  const account = useAuthStore((s) => s.activeAccountId);
+  return useQuery({
+    queryKey: ["server-status", account],
+    queryFn: () => apiGet<ServerStatus>("/status"),
+    enabled: !!account,
+    // Faster while the search index is being rebuilt.
+    refetchInterval: (q) => (q.state.data?.storage.rebuild_progress != null ? 2000 : 30_000),
+  });
+}
+
+export function useRebuildSearchIndex() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiPost<{ status: string }>("/search/rebuild", {}),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["server-status"] }),
+  });
+}

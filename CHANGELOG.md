@@ -9,16 +9,39 @@ version may change configuration or behaviour. Details of each change are in
 ### Changed
 
 - The icon rail starts with Mail, then Compose and Contacts; a line sets the calendar apart.
+- **Settings are reorganised** into groups in a sidebar: *General* (Appearance, Reading,
+  Composing, Mobile, Search, Notifications), *Mail* (Identities, Templates, Filters,
+  Vacation), *Calendar* (Calendars) and *Account* (Account, Security, PGP keys, Status).
+  The old Display tab is split over the General tabs; links to it open Appearance.
+  Every tab has the same layout, and *Reset to defaults* resets only that tab. On phones
+  Settings opens with the list of tabs, and each tab opens as its own page with a back
+  arrow.
 
 ### Added
+- **Search in Settings**: the field at the top of the settings sidebar (and of the list
+  of tabs on phones) finds settings by name and by other words (“dark”, “iso”,
+  “2fa”, “out of office”, “signature”, ...). Picking a result opens its tab and
+  highlights the setting. In Settings, `/` or Ctrl+K goes to the field; arrows and
+  Enter pick a result, Escape clears.
+- **Settings → Security → Sessions and devices**: where you are signed in (browser
+  and system, address, sign-in time, last active, *This device*). Sign out any other
+  session, or all of them at once; it stops working at once, also when it was only
+  kept on disk across a restart. Devices getting push notifications are listed too
+  and can be removed. A password change now also signs out sessions kept on disk.
+- **Settings → Account → Status**: the live connection to the mail server, the last
+  sync, the background watch and push notifications (devices, last sent); mailbox
+  usage, the size of your cache and search index on the server; *Rebuild search
+  index* (from the cached mail, no download) and *Clear local cache* (this
+  browser's saved mail and the app's offline files, then a reload); the Rave and
+  web app versions with a link to the release notes.
 - **Swipe actions on phones**: swipe a message right or left to act on it. Each side is
-  set in Settings → Display → Swipe actions (nothing, archive, delete, mark as
+  set in Settings → Mobile → Swipe actions (nothing, archive, delete, mark as
   read/unread, star/unstar, move to spam, snooze); by default right marks read/unread
   and left archives (or deletes when there is no archive folder). Archive, delete and
   spam act on the whole conversation and can be undone. Saved with the account.
 - **Swipe in an open message on phones**: by default swiping right goes back to
   the list and swiping left opens the next message. Each side can be set to back to the
-  list, previous message, next message or nothing (Settings → Display → Swipe actions).
+  list, previous message, next message or nothing (Settings → Mobile).
   Previous and next follow the list the message was opened from, also search results.
   Wide mails that scroll sideways keep scrolling until their edge; pinch zoom still works.
 - **Templates** (canned replies): the Templates button in the compose toolbar inserts a
@@ -31,7 +54,7 @@ version may change configuration or behaviour. Details of each change are in
 - The search field suggests values while you type an operator: people for
   `from:`/`to:`/`cc:` (who you write to first), folders for `in:`, and dates for
   `after:`/`before:`/`date:` (quick picks and a month calendar).
-- Colour palettes (Settings → Display): Rave, Nordic, Forest, Ocean, Rosé,
+- Colour palettes (Settings → Appearance): Rave, Nordic, Forest, Ocean, Rosé,
   Graphite, High contrast, and Custom (an accent colour and a warm/neutral/cool
   background, kept readable), each in light and dark; saved with the account.
 - Saved searches can be edited (name and search) with the pencil next to them.
@@ -42,7 +65,7 @@ version may change configuration or behaviour. Details of each change are in
   before are moved to the server on the next sync. On a server that does not allow
   new keywords, tags stay in Rave and the app says so.
 - Search: `tag:name` (`tag:"to do"`) and `-tag:name`.
-- **Reading layout** (Settings → Display → Reading), saved with the account:
+- **Reading layout** (Settings → Reading), saved with the account:
   - *Reading pane*: right of the list (as before), below it (drag the divider; its
     height is remembered), or off (a message opens in place of the list; the back
     arrow or Escape returns to it). The pane button in the list header turns it off

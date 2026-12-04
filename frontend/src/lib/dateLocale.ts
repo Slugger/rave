@@ -1,7 +1,7 @@
 /**
  * The locale Rav formats dates and times with: the browser's, or Swedish
  * (sv-SE), which writes ISO-style dates and 24-hour times (2026-12-03 08:23).
- * Chosen under Settings → Display, kept per device.
+ * Chosen under Settings → Appearance.
  */
 export type DateFormat = "browser" | "iso";
 

@@ -16,6 +16,8 @@ const { mockUiState, mockSearchData } = vi.hoisted(() => ({
     setCommandPaletteOpen: vi.fn(),
     setKeyboardNav: vi.fn(),
     readingPane: "right" as "right" | "bottom" | "off",
+    viewMode: "mail" as "mail" | "settings",
+    setSettingsTab: vi.fn(),
   },
   mockSearchData: {
     results: [],
@@ -72,6 +74,35 @@ describe("useKeyboardShortcuts", () => {
 
     expect(document.activeElement).toBe(searchInput);
     expect(mockUiState.setSearchActive).not.toHaveBeenCalled();
+  });
+
+  it("in Settings, / and Ctrl+K focus the settings search, not the mail search", () => {
+    const mailSearch = document.createElement("input");
+    mailSearch.setAttribute("data-search-input", "");
+    const settingsSearch = document.createElement("input");
+    settingsSearch.setAttribute("data-settings-search", "");
+    // jsdom does no layout: make the field count as shown.
+    Object.defineProperty(settingsSearch, "offsetParent", { get: () => document.body });
+    document.body.append(mailSearch, settingsSearch);
+    mockUiState.viewMode = "settings";
+    try {
+      renderHook(() => useKeyboardShortcuts());
+
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "/" }));
+      });
+      expect(document.activeElement).toBe(settingsSearch);
+
+      settingsSearch.blur();
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }));
+        vi.runAllTimers();
+      });
+      expect(document.activeElement).toBe(settingsSearch);
+      expect(mockUiState.setSettingsTab).not.toHaveBeenCalled();
+    } finally {
+      mockUiState.viewMode = "mail";
+    }
   });
 
   it("arrow keys blur search input and navigate, j/k allow typing", () => {

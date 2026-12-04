@@ -4746,3 +4746,254 @@
         let app = create_router(AppServices { config: Arc::new(config), store: test_store(), ..test_services("/tmp") });
         assert!(get(app, "/").await.is_none());
     }
+
+    // ---- Sessions and devices, Status ------------------------------------
+
+    /// A router on `data` with the given store, for the session/status tests.
+    fn session_app(data: &str, store: Arc<SessionStore>) -> axum::Router {
+        let static_dir = setup_static_dir();
+        create_router(AppServices {
+            config: test_config_with_imap(static_dir.path().to_str().unwrap(), data),
+            store,
+            search_engine: test_search_engine(data),
+            db_pool_manager: test_db_pool_manager(data),
+            ..test_services("/tmp")
+        })
+    }
+
+    async fn call_with(app: axum::Router, method: &str, uri: &str, auth: (&str, &str, &str), extra: &[(&str, &str)]) -> (StatusCode, String) {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("x-requested-with", "XMLHttpRequest")
+            .header("content-type", "application/json");
+        for (name, value) in auth_headers(auth.0, auth.1, auth.2) {
+            req = req.header(name, value);
+        }
+        for (name, value) in extra {
+            req = req.header(*name, *value);
+        }
+        let response = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    fn persisting_store(dir: &std::path::Path) -> Arc<SessionStore> {
+        Arc::new(
+            SessionStore::new(Duration::from_secs(3600))
+                .with_persistence(crate::auth::session_persist::SessionPersist::new(dir).unwrap()),
+        )
+    }
+
+    async fn sign_in(store: &SessionStore, data: &str, email: &str, ua: &str) -> (String, String, String) {
+        let (browser, account, token) = setup_test_account(store, email);
+        let user_hash = crate::auth::user_data::hash_email(email);
+        provision_user_db(data, &user_hash);
+        let pool = test_db_pool_manager(data);
+        let client = crate::routes::sessions::ClientInfo { user_agent: ua.to_string(), ip: "203.0.113.7".to_string() };
+        crate::routes::sessions::record_sign_in(store, &pool, &user_hash, &token, &client).await;
+        (browser, account, token)
+    }
+
+    #[tokio::test]
+    async fn sessions_list_only_the_own_mailbox_and_revoke_for_real() {
+        let data_dir = TempDir::new().unwrap();
+        let data = data_dir.path().to_str().unwrap();
+        let store = persisting_store(&data_dir.path().join("sessions"));
+        let laptop = sign_in(&store, data, "alice@example.com", "Firefox on Linux").await;
+        let phone = sign_in(&store, data, "alice@example.com", "Chrome on Android").await;
+        let bob = sign_in(&store, data, "bob@example.com", "Safari").await;
+        let app = session_app(data, store.clone());
+        let auth = |s: &(String, String, String)| (s.0.clone(), s.1.clone(), s.2.clone());
+        let a = auth(&laptop);
+        let laptop_auth = (a.0.as_str(), a.1.as_str(), a.2.as_str());
+        let p = auth(&phone);
+        let phone_auth = (p.0.as_str(), p.1.as_str(), p.2.as_str());
+        let b = auth(&bob);
+        let bob_auth = (b.0.as_str(), b.1.as_str(), b.2.as_str());
+
+        let (status, body) = call_with(app.clone(), "GET", "/api/auth/sessions", laptop_auth, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        // Never a token in the answer.
+        for t in [&laptop.2, &phone.2, &bob.2] {
+            assert!(!body.contains(t.as_str()));
+        }
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let sessions = json["sessions"].as_array().unwrap();
+        assert_eq!(sessions.len(), 2);
+        let current: Vec<_> = sessions.iter().filter(|s| s["current"] == true).collect();
+        assert_eq!(current.len(), 1);
+        assert_eq!(current[0]["user_agent"], "Firefox on Linux");
+        assert_eq!(current[0]["ip"], "203.0.113.7");
+        assert!(current[0]["created_at"].as_i64().is_some());
+        let phone_id = sessions.iter().find(|s| s["current"] == false).unwrap()["id"].as_str().unwrap().to_string();
+        let laptop_id = current[0]["id"].as_str().unwrap().to_string();
+
+        // Bob sees only his own and cannot sign Alice's phone out.
+        let (_, body) = call_with(app.clone(), "GET", "/api/auth/sessions", bob_auth, &[]).await;
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["sessions"].as_array().unwrap().len(), 1);
+        let (status, _) = call_with(app.clone(), "DELETE", &format!("/api/auth/sessions/{phone_id}"), bob_auth, &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = call_with(app.clone(), "GET", "/api/auth/session", phone_auth, &[]).await;
+        assert_eq!(status, StatusCode::OK);
+
+        // The current session is not signed out from here.
+        let (status, _) = call_with(app.clone(), "DELETE", &format!("/api/auth/sessions/{laptop_id}"), laptop_auth, &[]).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (status, body) = call_with(app.clone(), "DELETE", &format!("/api/auth/sessions/{phone_id}"), laptop_auth, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        // The phone's cookie no longer works, also not after a restart.
+        let (status, _) = call_with(app.clone(), "GET", "/api/auth/session", phone_auth, &[]).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(!store.restore(&phone.0, &phone.1, &phone.2));
+        let (_, body) = call_with(app.clone(), "GET", "/api/auth/sessions", laptop_auth, &[]).await;
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["sessions"].as_array().unwrap().len(), 1);
+        // Bob is still signed in.
+        let (status, _) = call_with(app, "GET", "/api/auth/session", bob_auth, &[]).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn sign_out_others_reaches_sessions_not_restored_since_a_restart() {
+        let data_dir = TempDir::new().unwrap();
+        let data = data_dir.path().to_str().unwrap();
+        let persist_dir = data_dir.path().join("sessions");
+        let before = persisting_store(&persist_dir);
+        let laptop = sign_in(&before, data, "alice@example.com", "Firefox").await;
+        let phone = sign_in(&before, data, "alice@example.com", "Chrome").await;
+        let tablet = sign_in(&before, data, "alice@example.com", "Safari").await;
+
+        // Restart: only the laptop has come back so far.
+        let store = persisting_store(&persist_dir);
+        let app = session_app(data, store.clone());
+        let laptop_auth = (laptop.0.as_str(), laptop.1.as_str(), laptop.2.as_str());
+        let (status, body) = call_with(app.clone(), "GET", "/api/auth/sessions", laptop_auth, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["sessions"].as_array().unwrap().len(), 3, "{body}");
+
+        let (status, body) = call_with(app.clone(), "POST", "/api/auth/sessions/sign-out-others", laptop_auth, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["signed_out"], 2);
+        assert!(!store.restore(&phone.0, &phone.1, &phone.2));
+        assert!(!store.restore(&tablet.0, &tablet.1, &tablet.2));
+        let (status, _) = call_with(app.clone(), "GET", "/api/auth/session", laptop_auth, &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, body) = call_with(app, "GET", "/api/auth/sessions", laptop_auth, &[]).await;
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["sessions"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn sessions_from_before_the_table_get_a_row_when_their_browser_opens_the_app() {
+        let data_dir = TempDir::new().unwrap();
+        let data = data_dir.path().to_str().unwrap();
+        let store = test_store();
+        let (browser, account, token) = setup_test_account(&store, "alice@example.com");
+        provision_user_db(data, &crate::auth::user_data::hash_email("alice@example.com"));
+        let app = session_app(data, store);
+        let auth = (browser.as_str(), account.as_str(), token.as_str());
+
+        let (_, body) = call_with(app.clone(), "GET", "/api/auth/sessions", auth, &[]).await;
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["sessions"][0]["user_agent"], "");
+        assert_eq!(json["sessions"][0]["current"], true);
+
+        call_with(app.clone(), "GET", "/api/auth/session", auth, &[("user-agent", "Mozilla/5.0 Firefox/140.0")]).await;
+        let (_, body) = call_with(app, "GET", "/api/auth/sessions", auth, &[]).await;
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["sessions"][0]["user_agent"], "Mozilla/5.0 Firefox/140.0");
+        assert!(json["sessions"][0]["created_at"].is_null());
+    }
+
+    #[tokio::test]
+    async fn push_devices_are_listed_without_endpoints_and_removed_per_user() {
+        let data_dir = TempDir::new().unwrap();
+        let data = data_dir.path().to_str().unwrap();
+        let store = test_store();
+        let alice = sign_in(&store, data, "alice@example.com", "Firefox").await;
+        let bob = sign_in(&store, data, "bob@example.com", "Chrome").await;
+        let conn = test_open_db(data, &crate::auth::user_data::hash_email("alice@example.com"));
+        for endpoint in ["https://fcm.googleapis.com/fcm/send/abc", "https://updates.push.services.mozilla.com/wpush/v2/xyz"] {
+            crate::db::push::upsert_subscription(&conn, &crate::db::push::PushSubscriptionRow { endpoint: endpoint.into(), p256dh: "k".into(), auth: "a".into() }).unwrap();
+        }
+        let app = session_app(data, store);
+        let alice_auth = (alice.0.as_str(), alice.1.as_str(), alice.2.as_str());
+        let bob_auth = (bob.0.as_str(), bob.1.as_str(), bob.2.as_str());
+
+        let (status, body) = call_with(app.clone(), "GET", "/api/push/devices", alice_auth, &[("x-push-endpoint", "https://fcm.googleapis.com/fcm/send/abc")]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(!body.contains("/fcm/send/abc") && !body.contains("wpush"));
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let devices = json["devices"].as_array().unwrap();
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0]["service"], "fcm.googleapis.com");
+        assert_eq!(devices[0]["current"], true);
+        assert_eq!(devices[1]["current"], false);
+        let id = devices[1]["id"].as_str().unwrap().to_string();
+
+        let (status, _) = call_with(app.clone(), "DELETE", &format!("/api/push/devices/{id}"), bob_auth, &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = call_with(app.clone(), "DELETE", &format!("/api/push/devices/{id}"), alice_auth, &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, body) = call_with(app, "GET", "/api/push/devices", alice_auth, &[]).await;
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["devices"].as_array().unwrap().len(), 1);
+        assert_eq!(json["devices"][0]["service"], "fcm.googleapis.com");
+    }
+
+    #[tokio::test]
+    async fn status_reports_version_storage_and_rebuilds_the_search_index() {
+        let data_dir = TempDir::new().unwrap();
+        let data = data_dir.path().to_str().unwrap();
+        let store = test_store();
+        let alice = sign_in(&store, data, "alice@example.com", "Firefox").await;
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        let conn = test_open_db(data, &user_hash);
+        conn.execute("INSERT INTO folders (name) VALUES ('INBOX'), ('Trash')", []).unwrap();
+        conn.execute(
+            "INSERT INTO messages (uid, folder, subject, date, body_cached, body_text) VALUES
+             (1, 'INBOX', 'Hello', '2026-01-01', 1, 'a zebra crossing'),
+             (2, 'INBOX', 'Zebra in the subject', '2026-01-01', 0, NULL),
+             (3, 'Trash', 'zebra in the bin', '2026-01-01', 1, 'zebra')",
+            [],
+        )
+        .unwrap();
+        let app = session_app(data, store);
+        let auth = (alice.0.as_str(), alice.1.as_str(), alice.2.as_str());
+
+        let (status, body) = call_with(app.clone(), "GET", "/api/status", auth, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(json["sync"]["idle"], "off");
+        assert_eq!(json["push"]["devices"], 0);
+        assert_eq!(json["storage"]["messages_cached"], 3);
+        assert_eq!(json["storage"]["bodies_cached"], 2);
+        assert!(json["storage"]["database_bytes"].as_u64().unwrap() > 0);
+        assert_eq!(json["storage"]["indexed"], 0);
+
+        let (status, _) = call_with(app.clone(), "POST", "/api/search/rebuild", auth, &[]).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        for _ in 0..100 {
+            if crate::search::rebuild::progress(&user_hash).is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let ix = test_search_engine(data).open_user_index(&user_hash).unwrap();
+        let (hits, total) = ix
+            .search(&crate::search::engine::SearchQuery { text: "zebra".into(), limit: 10, ..Default::default() })
+            .unwrap();
+        assert_eq!(total, 2, "body and subject hits in INBOX, none in Trash");
+        assert!(hits.iter().all(|h| h.folder == "INBOX"));
+        let (_, body) = call_with(app, "GET", "/api/status", auth, &[]).await;
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["storage"]["indexed"], 2);
+        assert!(json["storage"]["search_index_bytes"].as_u64().unwrap() > 0);
+    }

@@ -561,6 +561,7 @@ pub async fn passkey_login_complete(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Extension(transport): Extension<Arc<MailTransport>>,
     Extension(pk_svc): Extension<Arc<PasskeyService>>,
+    super::sessions::Client { info: client, .. }: super::sessions::Client,
     Json(body): Json<PasskeyLoginCompleteRequest>,
 ) -> Response {
     if pk_svc.webauthn.is_none() {
@@ -699,7 +700,8 @@ pub async fn passkey_login_complete(
         .clone()
         .unwrap_or_else(|| store.create_browser());
 
-    let (token, account_id) = store.add_account_to_browser(&browser_id, email.clone(), imap_password, user_hash, ServerEndpoint { host: row.imap_host.clone(), port: row.imap_port, tls: row.imap_tls }, ServerEndpoint { host: row.smtp_host.clone(), port: row.smtp_port, tls: row.smtp_tls });
+    let (token, account_id) = store.add_account_to_browser(&browser_id, email.clone(), imap_password, user_hash.clone(), ServerEndpoint { host: row.imap_host.clone(), port: row.imap_port, tls: row.imap_tls }, ServerEndpoint { host: row.smtp_host.clone(), port: row.smtp_port, tls: row.smtp_tls });
+    super::sessions::record_sign_in(&store, &db_pool_manager, &user_hash, &token, &client).await;
 
     let max_age = session_hours * 3600;
     let secure = config.environment != "development";

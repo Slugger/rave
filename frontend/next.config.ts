@@ -1,13 +1,18 @@
 import type { NextConfig } from "next";
+import { readFileSync } from "node:fs";
 
 const isDev = process.env.NODE_ENV === "development";
 const stickersEnabled = process.env.NEXT_PUBLIC_FEATURE_STICKERS !== "false";
+// Shown under Settings → Status: the web app's version and when it was built.
+const { version: appVersion } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
 
 const nextConfig: NextConfig = {
   output: isDev ? undefined : 'export',
   basePath: process.env.NEXT_PUBLIC_BASE_PATH || '',
   env: {
     NEXT_PUBLIC_FEATURE_STICKERS: stickersEnabled ? "true" : "false",
+    NEXT_PUBLIC_APP_VERSION: appVersion,
+    NEXT_PUBLIC_BUILD_TIME: new Date().toISOString(),
   },
   experimental: {
     optimizePackageImports: ['lucide-react'],

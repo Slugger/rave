@@ -195,6 +195,14 @@ struct Watch {
     keepalive: Option<JoinHandle<()>>,
 }
 
+/// The background watch of one user, for Settings → Account → Status.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WatchStatus {
+    /// Holding IDLE without a client (push, vacation responder, snoozes).
+    pub watching: bool,
+    pub last_seen: u64,
+}
+
 pub struct BackgroundWatch {
     store: LoginStore,
     timeout: Duration,
@@ -351,6 +359,15 @@ impl BackgroundWatch {
             tracing::warn!("Background watch: stored login rejected by the server, forgotten");
             self.forget(user_hash).await;
         }
+    }
+
+    /// Whether the user's login is remembered and whether it is being
+    /// watched now, with the last time a client was connected (Unix seconds).
+    pub fn status(&self, user_hash: &str) -> Option<WatchStatus> {
+        self.users.lock().unwrap().get(user_hash).map(|w| WatchStatus {
+            watching: w.keepalive.is_some(),
+            last_seen: w.last_seen,
+        })
     }
 
     /// Logged out: stop watching and delete the stored login.

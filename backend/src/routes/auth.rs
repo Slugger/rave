@@ -224,7 +224,7 @@ pub async fn login(
     Extension(transport): Extension<Arc<crate::mail_transport::MailTransport>>,
     Extension(mfa_crypto): Extension<Arc<MfaCrypto>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
-    super::ClientIp(client_ip): super::ClientIp,
+    super::sessions::Client { addr: client_ip, info: client }: super::sessions::Client,
     Json(body): Json<LoginRequest>,
 ) -> Response {
     if body.email.trim().is_empty() || body.password.trim().is_empty() {
@@ -373,6 +373,7 @@ pub async fn login(
                         &store,
                         &config,
                         &db_pool_manager,
+                        &client,
                     )
                     .await;
                 }
@@ -407,7 +408,7 @@ pub async fn login(
 
     match result {
         AuthResult::Success => {
-            return create_login_session(body, server, user_hash, &store, &config, &db_pool_manager).await;
+            return create_login_session(body, server, user_hash, &store, &config, &db_pool_manager, &client).await;
         }
         AuthResult::InvalidCredentials => {
             log_failed_login(client_ip, &body.email, "invalid_credentials");
@@ -513,6 +514,7 @@ async fn create_login_session(
     store: &Arc<SessionStore>,
     config: &Arc<AppConfig>,
     db_pool_manager: &Arc<db::pool::DbPoolManager>,
+    client: &super::sessions::ClientInfo,
 ) -> Response {
     if let Err(e) = user_data::provision_user_data(&config.data_dir, &user_hash) {
         tracing::error!(error = %e, "failed to provision user data directory");
@@ -591,7 +593,8 @@ async fn create_login_session(
         "login: creating session"
     );
 
-    let (token, account_id) = store.add_account_to_browser(&browser_id, body.email.clone(), body.password, user_hash, ServerEndpoint { host: server.imap_host.clone(), port: server.imap_port, tls: server.imap_tls }, ServerEndpoint { host: server.smtp_host.clone(), port: server.smtp_port, tls: server.smtp_tls });
+    let (token, account_id) = store.add_account_to_browser(&browser_id, body.email.clone(), body.password, user_hash.clone(), ServerEndpoint { host: server.imap_host.clone(), port: server.imap_port, tls: server.imap_tls }, ServerEndpoint { host: server.smtp_host.clone(), port: server.smtp_port, tls: server.smtp_tls });
+    super::sessions::record_sign_in(store, db_pool_manager, &user_hash, &token, client).await;
 
     let max_age = session_hours * 3600;
     let secure = config.environment != "development";
@@ -632,7 +635,15 @@ async fn create_login_session(
 pub async fn get_session(
     Extension(session): Extension<SessionState>,
     Extension(outbox_worker_manager): Extension<Arc<crate::realtime::outbox_worker::OutboxWorkerManager>>,
+    Extension(store): Extension<Arc<SessionStore>>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    super::ClientIp(client_ip): super::ClientIp,
+    headers: axum::http::HeaderMap,
 ) -> Response {
+    // Keeps Settings → Security → Sessions up to date (address, browser).
+    let client = super::sessions::ClientInfo::new(&headers, client_ip);
+    super::sessions::record_seen(&store, &db_pool_manager, &session, &headers, &client).await;
+
     // The frontend calls this right after establishing auth, so it's a
     // reliable point to resume any outbox entries left scheduled from
     // before a server restart (credentials are never persisted, so a
@@ -1086,6 +1097,17 @@ pub async fn change_password(
     // The helper reported success, so the old password is (or soon will be)
     // invalid: move everything that logs in on the user's behalf over.
     let signed_out = store.rotate_password(&session.account_id, &session.user_hash, &body.new_password);
+    // Also those only on disk (SESSION_PERSIST) whose browser has not come
+    // back since a restart.
+    let keep = store
+        .user_sessions(&session.user_hash)
+        .into_iter()
+        .find(|s| s.account_id == session.account_id)
+        .map(|s| s.id);
+    let signed_out = signed_out
+        + super::sessions::sign_out_others(&store, &db_pool_manager, &session.user_hash, keep.as_deref())
+            .await
+            .unwrap_or(0);
     sync_worker_manager.update_password(&session.user_hash, &body.new_password);
     if let Some(watch) = crate::realtime::background::global() {
         watch.update_password(&session.user_hash, &body.new_password).await;
