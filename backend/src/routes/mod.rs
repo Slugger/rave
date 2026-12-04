@@ -9,6 +9,7 @@ pub mod contacts;
 pub mod display_preferences;
 pub mod recent_searches;
 pub mod saved_searches;
+pub mod templates;
 mod draft_paths;
 pub mod drafts;
 pub mod filters;
@@ -415,6 +416,11 @@ pub fn create_router(svc: AppServices) -> Router {
         .route(
             "/search/saved/{id}",
             put(saved_searches::update_saved).delete(saved_searches::delete_saved),
+        )
+        .route("/templates", get(templates::get_templates).post(templates::create_template))
+        .route(
+            "/templates/{id}",
+            put(templates::update_template).delete(templates::delete_template),
         )
         .route(
             "/contact-groups",

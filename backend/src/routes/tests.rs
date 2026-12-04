@@ -4265,3 +4265,37 @@
         let (_, res) = t.call("POST", "/api/search", Some(serde_json::json!({ "q": "-from:b.com" }))).await;
         assert_eq!(uids(&res), Vec::<u64>::new());
     }
+
+    // ---- Templates -------------------------------------------------------
+
+    #[tokio::test]
+    async fn templates_crud_over_http() {
+        let t = TagTestApp::new();
+        let (status, list) = t.call("GET", "/api/templates", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(list, serde_json::json!([]));
+
+        let (status, list) = t
+            .call("POST", "/api/templates", Some(serde_json::json!({ "name": "Thanks", "subject": "Thank you", "body_html": "<p>Thanks {first_name}!</p>" })))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(list[0]["name"], "Thanks");
+        assert_eq!(list[0]["subject"], "Thank you");
+        assert_eq!(list[0]["body_html"], "<p>Thanks {first_name}!</p>");
+        let id = list[0]["id"].as_i64().unwrap();
+
+        let (status, _) = t.call("POST", "/api/templates", Some(serde_json::json!({ "name": "  ", "body_html": "x" }))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (status, list) = t.call("PUT", &format!("/api/templates/{id}"), Some(serde_json::json!({ "name": "Thanks a lot" }))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(list[0]["name"], "Thanks a lot");
+        assert_eq!(list[0]["subject"], "Thank you");
+
+        let (status, _) = t.call("PUT", "/api/templates/9999", Some(serde_json::json!({ "name": "x" }))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, list) = t.call("DELETE", &format!("/api/templates/{id}"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(list, serde_json::json!([]));
+    }
