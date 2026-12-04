@@ -7,6 +7,7 @@ use axum::{Extension, Json};
 pub mod types;
 pub mod invite;
 pub mod inline_image;
+pub mod unsubscribe;
 use types::*;
 
 use crate::auth::session::SessionState;
@@ -793,6 +794,13 @@ pub async fn get_message(
         (html, _) => html,
     };
 
+    // Not offered for junk or deleted mail: unsubscribing confirms the address.
+    let unsubscribe = if crate::folder_kind::is_excluded(&session.user_hash, &msg.folder) {
+        None
+    } else {
+        crate::unsubscribe::parse(&raw_headers)
+    };
+
     Ok(Json(MessageDetailResponse {
         uid: msg.uid,
         folder_id: resp_cipher.encrypt(&msg.folder),
@@ -808,6 +816,7 @@ pub async fn get_message(
         html: body_html,
         text: body_text,
         raw_headers,
+        unsubscribe,
         attachments,
         thread,
         email_theme: email_theme.map(|t| match t {

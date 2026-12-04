@@ -182,6 +182,9 @@ pub(crate) struct MessageDetailResponse {
     pub(crate) html: Option<String>,
     pub(crate) text: Option<String>,
     pub(crate) raw_headers: String,
+    /// Mailing-list unsubscribe options from `List-Unsubscribe`; `None` when
+    /// the message has none or is in Junk/Trash.
+    pub(crate) unsubscribe: Option<crate::unsubscribe::UnsubscribeInfo>,
     pub(crate) attachments: Vec<AttachmentMeta>,
     pub(crate) thread: Vec<ThreadMessage>,
     pub(crate) email_theme: Option<EmailTheme>,
