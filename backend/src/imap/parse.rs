@@ -191,3 +191,30 @@ pub(crate) fn has_attachments(bs: &async_imap::imap_proto::types::BodyStructure<
         BodyStructure::Multipart { bodies, .. } => bodies.iter().any(has_attachments),
     }
 }
+
+/// Whether a Message-ID may go into an IMAP command: printable ASCII without
+/// spaces (0x21–0x7E), at most 998 bytes. IDs from mail can hold CR, LF or
+/// tabs (folded headers); quoting does not make those safe, so such an ID is
+/// never searched for.
+pub fn safe_message_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 998 && id.bytes().all(|b| (0x21..=0x7e).contains(&b))
+}
+
+/// A Message-ID as a quoted IMAP string, if it is safe to send.
+pub fn quoted_message_id(id: &str) -> Option<String> {
+    safe_message_id(id).then(|| format!("\"{}\"", id.replace('\\', "\\\\").replace('"', "\\\"")))
+}
+
+#[cfg(test)]
+mod message_id_tests {
+    use super::*;
+
+    #[test]
+    fn only_printable_ascii_ids_are_searched() {
+        assert_eq!(quoted_message_id("<a\"b@x>").as_deref(), Some("\"<a\\\"b@x>\""));
+        for bad in ["<a@x>\r\nA1 DELETE INBOX", "<a\tb@x>", "<a b@x>", "", "<\u{e5}@x>"] {
+            assert!(quoted_message_id(bad).is_none(), "{bad:?}");
+        }
+        assert!(!safe_message_id(&"a".repeat(999)));
+    }
+}

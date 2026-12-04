@@ -339,3 +339,40 @@ async fn mail_filed_in_junk_here_on_delivery_is_not_reported() {
     svc.report_spam_changes(USER).await;
     assert!(remote.state.lock().unwrap().moves.is_empty());
 }
+
+#[tokio::test]
+async fn an_unsafe_message_id_does_not_stop_spam_reports() {
+    let e = env();
+    let remote = FakeRemote::gmail();
+    let svc = service(Arc::clone(&e.db), remote.clone(), None);
+    svc.note_session(USER, local_creds());
+    let account = add_account(&svc, fields(false, None)).await;
+    remote.add("INBOX", Some("<good@x>"), "Good", 0, &[]);
+    // A row from before the check, with a folded (CRLF) Message-ID.
+    let id = account.id;
+    db::pool::with_user_db(&svc.db, USER, move |c| {
+        for key in ["<bad@x>\r\n x", "<good@x>"] {
+            c.execute(
+                "INSERT INTO fetch_ledger (account_id, remote_folder, remote_uid, uid_validity, message_key, size, fetched_at, result, local_state)
+                 VALUES (?1, 'INBOX', 1, 1, ?2, 1, strftime('%s','now'), 'append', 'ham')",
+                rusqlite::params![id, key],
+            )
+            .unwrap();
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    cache(&svc, "Junk", 1, "<bad@x>\r\n x").await;
+    cache(&svc, "Junk", 2, "<good@x>").await;
+    svc.report_spam_changes(USER).await;
+    assert_eq!(remote.uids("[Gmail]/Spam").len(), 1, "the good one is still reported");
+    // The bad one is settled, not retried every minute.
+    let states: Vec<Option<String>> = db::pool::with_user_db(&svc.db, USER, |c| {
+        let mut st = c.prepare("SELECT local_state FROM fetch_ledger ORDER BY id").unwrap();
+        Ok(st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect())
+    })
+    .await
+    .unwrap();
+    assert_eq!(states, vec![Some("spam".to_string()), Some("spam".to_string())]);
+}

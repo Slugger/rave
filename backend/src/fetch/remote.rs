@@ -212,7 +212,13 @@ fn meta_from_fetch(fetch: &async_imap::types::Fetch) -> Option<RemoteMeta> {
             .map(|s| s.trim().to_string())
             .unwrap_or_default()
     };
-    let message_id = parsed.as_ref().and_then(|p| p.message_id()).map(|s| format!("<{s}>"));
+    // An ID that is not plain printable ASCII is treated as missing (the hash
+    // key is used), so it never reaches an IMAP command.
+    let message_id = parsed
+        .as_ref()
+        .and_then(|p| p.message_id())
+        .map(|s| format!("<{s}>"))
+        .filter(|id| crate::imap::parse::safe_message_id(id));
     Some(RemoteMeta {
         uid,
         size: fetch.size.unwrap_or(0),
@@ -440,7 +446,8 @@ impl RemoteSession for RealSession {
     }
 
     async fn search_message_id(&mut self, message_id: &str) -> Result<Vec<u32>, FetchError> {
-        let quoted = format!("\"{}\"", message_id.replace('\\', "\\\\").replace('"', "\\\""));
+        let quoted = crate::imap::parse::quoted_message_id(message_id)
+            .ok_or_else(|| FetchError::new(super::codes::INVALID, "Message-ID cannot be searched for").with_detail("message_id"))?;
         self.search(format!("HEADER Message-ID {quoted}")).await
     }
 

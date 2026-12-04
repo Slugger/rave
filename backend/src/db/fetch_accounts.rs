@@ -242,7 +242,11 @@ pub struct LedgerEntry {
 }
 
 /// Record a message; false when its key was already recorded for the account.
+/// A key is a hash or a Message-ID safe to search for (see `safe_message_id`).
 pub fn ledger_insert(conn: &Connection, e: &LedgerEntry) -> Result<bool, String> {
+    if !e.message_key.starts_with("hash:") && !crate::imap::parse::safe_message_id(&e.message_key) {
+        return Err("ledger: Message-ID with unsafe characters".into());
+    }
     let n = conn
         .execute(
             "INSERT OR IGNORE INTO fetch_ledger
@@ -460,6 +464,15 @@ mod tests {
         assert!(delete_account(&conn, id).unwrap());
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM fetch_ledger", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         assert!(!update_account(&conn, id, &f, None, 40).unwrap());
+    }
+
+    #[test]
+    fn unsafe_message_ids_are_not_recorded() {
+        let conn = open_test_db();
+        let a = insert_account(&conn, &fields(), b"x", 1).unwrap();
+        assert!(ledger_insert(&conn, &entry(a, "<a@x>\r\nA1 DELETE INBOX")).is_err());
+        assert!(ledger_insert(&conn, &entry(a, "<a b@x>")).is_err());
+        assert!(ledger_insert(&conn, &entry(a, "hash:00ff")).unwrap());
     }
 
     #[test]

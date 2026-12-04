@@ -64,6 +64,16 @@ impl FetchService {
             let all = folders.iter().find(|f| f.has("\\All") && !f.has("\\Noselect")).map(|f| f.name.clone());
             for c in changes {
                 let (state, target) = if c.to_spam { ("spam", &spam) } else { ("ham", &inbox) };
+                // An ID that cannot be searched for safely (rows from before the
+                // check) is skipped for good, not retried every minute.
+                if !crate::imap::parse::safe_message_id(&c.message_id) {
+                    tracing::warn!(account = id, "Other accounts: Message-ID not safe to search for, spam report skipped");
+                    let (ledger_id, state) = (c.ledger_id, state.to_string());
+                    db::pool::with_user_db(&self.db, user_hash, move |conn| db::fetch_accounts::set_local_state(conn, ledger_id, &state))
+                        .await
+                        .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?;
+                    continue;
+                }
                 // Look where it was fetched from / last put, then in All Mail.
                 let mut found = None;
                 for folder in std::iter::once(&c.remote_folder).chain(all.iter()) {

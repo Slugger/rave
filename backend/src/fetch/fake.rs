@@ -173,7 +173,7 @@ impl RemoteSession for FakeSession {
                         size: m.raw.len() as u32,
                         internal_date: Some(m.internal_date),
                         flags: m.flags.clone(),
-                        message_id: p.message_id().map(|s| format!("<{s}>")),
+                        message_id: p.message_id().map(|s| format!("<{s}>")).filter(|id| crate::imap::parse::safe_message_id(id)),
                         date: p.header_raw("Date").unwrap_or("").trim().into(),
                         from: p.header_raw("From").unwrap_or("").trim().into(),
                         subject: p.header_raw("Subject").unwrap_or("").trim().into(),
@@ -184,6 +184,9 @@ impl RemoteSession for FakeSession {
     }
 
     async fn search_message_id(&mut self, message_id: &str) -> Result<Vec<u32>, FetchError> {
+        if !crate::imap::parse::safe_message_id(message_id) {
+            return Err(FetchError::new(codes::INVALID, "unsafe Message-ID"));
+        }
         let needle = format!("Message-ID: {message_id}\r\n");
         self.with(|f| {
             f.messages
