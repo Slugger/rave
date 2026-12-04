@@ -1,6 +1,7 @@
 "use client";
 
 import { appLocale } from "@/lib/dateLocale";
+import { translate, useTranslations } from "@/lib/i18n";
 import { useState, useEffect } from "react";
 import {
   CalendarDays,
@@ -48,11 +49,12 @@ function isSameDay(a: Date, b: Date): boolean {
 }
 
 function EventCard({ event }: { event: IcsEvent }) {
+  const t = useTranslations("reader.ics");
   const dateTimeLabel = (() => {
     if (!event.dtstart) return null;
     if (event.isAllDay) {
       const line = formatDate(event.dtstart);
-      return `${line} (all day)`;
+      return t("allDay", { date: line });
     }
     const startDate = formatDate(event.dtstart);
     const startTime = formatTime(event.dtstart);
@@ -121,7 +123,7 @@ function EventCard({ event }: { event: IcsEvent }) {
 function icsEventToRequest(event: IcsEvent): CreateEventRequest {
   const now = new Date().toISOString();
   return {
-    title: event.summary || "Untitled Event",
+    title: event.summary || translate("reader.ics")("untitled"),
     description: event.description || undefined,
     location: event.location || undefined,
     start_time: event.dtstart?.toISOString() ?? now,
@@ -137,6 +139,8 @@ export function IcsPreview({ url, filename }: IcsPreviewProps) {
   const [error, setError] = useState<string | null>(null);
   const [added, setAdded] = useState(false);
   const createEvent = useCreateEvent();
+  const t = useTranslations("reader.ics");
+  const tc = useTranslations("common");
 
   useEffect(() => {
     let cancelled = false;
@@ -144,7 +148,7 @@ export function IcsPreview({ url, filename }: IcsPreviewProps) {
     async function load() {
       try {
         const res = await fetch(url, { credentials: "same-origin" });
-        if (!res.ok) throw new Error(`Failed to fetch (${res.status})`);
+        if (!res.ok) throw new Error(translate("reader.ics")("fetchFailed", { status: res.status }));
         const text = await res.text();
         const parsed = parseIcs(text);
         if (!cancelled) {
@@ -153,7 +157,7 @@ export function IcsPreview({ url, filename }: IcsPreviewProps) {
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load");
+          setError(err instanceof Error ? err.message : translate("reader.ics")("loadFailed"));
           setLoading(false);
         }
       }
@@ -180,7 +184,7 @@ export function IcsPreview({ url, filename }: IcsPreviewProps) {
     return (
       <div className="flex flex-col items-center gap-3 text-muted-foreground">
         <Loader2 className="size-8 animate-spin" />
-        <p className="text-sm">Loading calendar event…</p>
+        <p className="text-sm">{t("loading")}</p>
       </div>
     );
   }
@@ -190,7 +194,7 @@ export function IcsPreview({ url, filename }: IcsPreviewProps) {
       <div className="flex flex-col items-center gap-4 text-center">
         <CalendarDays className="size-12 text-muted-foreground" />
         <p className="text-sm text-muted-foreground">
-          {error ?? "No events found in this file"}
+          {error ?? t("noEvents")}
         </p>
         <a
           href={url}
@@ -198,7 +202,7 @@ export function IcsPreview({ url, filename }: IcsPreviewProps) {
           className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
         >
           <Download className="size-4" />
-          Download
+          {tc("download")}
         </a>
       </div>
     );
@@ -212,7 +216,7 @@ export function IcsPreview({ url, filename }: IcsPreviewProps) {
       {added ? (
         <span className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white">
           <Check className="size-4" />
-          Added to Calendar
+          {t("added")}
         </span>
       ) : (
         <button
@@ -225,12 +229,12 @@ export function IcsPreview({ url, filename }: IcsPreviewProps) {
           ) : (
             <CalendarPlus className="size-4" />
           )}
-          {createEvent.isPending ? "Adding…" : "Add to Calendar"}
+          {createEvent.isPending ? t("adding") : t("addToCalendar")}
         </button>
       )}
       {createEvent.error && (
         <p className="text-sm text-destructive">
-          Failed to add event. Please try again.
+          {t("addFailed")}
         </p>
       )}
     </div>

@@ -720,5 +720,170 @@
   "moveTo": {
     "moveTo": "Flytta till…",
     "noOtherFolders": "Inga andra mappar"
+  },
+  "reader": {
+    "selectMessage": "Välj ett meddelande i listan",
+    "failedToLoad": "Det gick inte att läsa in meddelandet",
+    "unknownError": "Okänt fel",
+    "headers": {
+      "fromPrefix": "Från",
+      "from": "Från:",
+      "to": "Till:",
+      "cc": "Kopia:"
+    },
+    "view": {
+      "collapseHeader": "Dölj detaljer",
+      "expandHeader": "Visa detaljer",
+      "collapse": "Dölj detaljer",
+      "expand": "Visa detaljer",
+      "plainText": "Oformaterad text",
+      "html": "HTML",
+      "headers": "Brevhuvud",
+      "autoTheme": "Automatiskt tema",
+      "lightMode": "Ljust läge",
+      "darkMode": "Mörkt läge",
+      "noHeaders": "Inget brevhuvud finns",
+      "noPlainText": "Ingen oformaterad text finns"
+    },
+    "attachments": {
+      "attachment": "Bilaga",
+      "attachmentNumber": "Bilaga {number}",
+      "pdf": "PDF",
+      "position": "{index} av {total}",
+      "previewUnavailable": "Det går inte att förhandsgranska den här filtypen",
+      "previewFailed": "Det gick inte att läsa in förhandsgranskningen.",
+      "loading": "Läser in…"
+    },
+    "remote": {
+      "blocked": "Fjärrinnehåll har blockerats för att skydda din integritet.",
+      "allow": "Tillåt"
+    },
+    "pgp": {
+      "encrypted": "Meddelandet är PGP-krypterat",
+      "passphrase": "Lösenfras för nyckeln",
+      "decrypt": "Dekryptera",
+      "noKeys": "Inga PGP-nycklar har lagts till. Lägg till en nyckel i Inställningar för att dekryptera meddelanden.",
+      "signedBy": "Signerat av {address}",
+      "unknownSigner": "okänd",
+      "invalidSignature": "Ogiltig signatur",
+      "noKey": "Ingen nyckel att verifiera signaturen med",
+      "verifying": "PGP-signerat – verifierar…"
+    },
+    "recipients": {
+      "title": "{count, plural, one {# mottagare} other {# mottagare}}",
+      "description": "Alla mottagare av meddelandet.",
+      "find": "Sök mottagare…",
+      "noMatch": "Inga mottagare matchar sökningen.",
+      "showing": "Visar {shown} av {total} mottagare",
+      "others": "+ {count} till"
+    },
+    "address": {
+      "composeTo": "Skriv till",
+      "copy": "Kopiera adressen",
+      "inContacts": "Finns i dina kontakter",
+      "addToContacts": "Lägg till i kontakter"
+    },
+    "actions": {
+      "reply": "Svara",
+      "replyAll": "Svara alla",
+      "forward": "Vidarebefordra",
+      "deletePermanently": "Ta bort permanent",
+      "moveToTrash": "Flytta till papperskorgen",
+      "archive": "Arkivera",
+      "unsnooze": "Avbryt snooze",
+      "unsnoozeHint": "Avbryt snooze – flytta tillbaka nu",
+      "moveTo": "Flytta till…",
+      "notJunk": "Inte skräppost",
+      "notJunkHint": "Inte skräppost – flytta till inkorgen",
+      "notJunkShort": "Inte skräppost",
+      "markAsJunk": "Rapportera skräppost",
+      "junk": "Skräppost",
+      "star": "Stjärnmärk",
+      "unstar": "Ta bort stjärna",
+      "markAsUnread": "Markera som oläst",
+      "markAsRead": "Markera som läst",
+      "unread": "Oläst",
+      "read": "Läst",
+      "print": "Skriv ut"
+    },
+    "toasts": {
+      "movedToTrash": "Flyttat till papperskorgen",
+      "permanentlyDeleted": "Borttaget permanent",
+      "archived": "Arkiverat",
+      "movedToSpam": "Flyttat till skräppost",
+      "fromSender": "Från {sender}",
+      "alwaysJunkSender": "Alltid skräppost från avsändaren",
+      "senderJunked": "E-post från {sender} hamnar i skräpposten",
+      "couldNotAddSender": "Kunde inte lägga till avsändaren: {error}",
+      "senderUnjunked": "E-post från {sender} hamnar inte längre i skräpposten",
+      "undoFailed": "Det gick inte att ångra: {error}",
+      "failed": "Misslyckades: {error}"
+    },
+    "unsubscribe": {
+      "unsubscribe": "Avsluta prenumeration",
+      "unsubscribed": "Prenumerationen avslutad",
+      "tooltip": "Avsluta prenumerationen på e-postlistan",
+      "confirmTitle": "Avsluta prenumerationen på {sender}?",
+      "thisList": "den här listan",
+      "theList": "listan",
+      "oneClick": "Avsändaren ombeds ta bort dig från listan.",
+      "mailto": "Ett avregistreringsmejl skickas till {address} från din standardadress.",
+      "link": "Avsändarens avregistreringssida öppnas i en ny flik.",
+      "sentTo": "Avregistreringsmejl skickat till {to}",
+      "unsubscribedFrom": "Prenumerationen på {sender} är avslutad",
+      "failed": "Kunde inte avsluta prenumerationen: {error}",
+      "openPage": "Öppna sidan"
+    },
+    "thread": {
+      "conversation": "Konversation",
+      "you": "Du",
+      "attachment": "Bilaga",
+      "currentlyViewing": "Visas nu"
+    },
+    "swipe": {
+      "lastMessage": "Sista meddelandet",
+      "firstMessage": "Första meddelandet"
+    },
+    "ics": {
+      "allDay": "{date} (heldag)",
+      "untitled": "Namnlös händelse",
+      "fetchFailed": "Kunde inte hämta ({status})",
+      "loadFailed": "Kunde inte läsa in",
+      "loading": "Läser in kalenderhändelsen…",
+      "noEvents": "Inga händelser hittades i filen",
+      "adding": "Lägger till…",
+      "addToCalendar": "Lägg till i kalendern",
+      "added": "Tillagd i kalendern",
+      "addFailed": "Det gick inte att lägga till händelsen. Försök igen."
+    },
+    "renderer": {
+      "clipped": "[Meddelandet har kortats eftersom det är för långt]",
+      "emailContent": "E-postinnehåll",
+      "printable": "Utskrivbart meddelande"
+    },
+    "quote": {
+      "wrote": "Den {date} skrev {from}:",
+      "forwardedMessage": "---------- Vidarebefordrat meddelande ----------",
+      "from": "Från: {from}",
+      "date": "Datum: {date}",
+      "subject": "Ämne: {subject}",
+      "to": "Till: {to}"
+    }
+  },
+  "invite": {
+    "accept": "Ja",
+    "maybe": "Kanske",
+    "decline": "Nej",
+    "repeats": "upprepas",
+    "organizer": "Organisatör: {name}",
+    "guests": "{count, plural, one {# gäst} other {# gäster}}",
+    "cancelled": "Händelsen har ställts in.",
+    "notInvited": "Ingen av dina adresser finns på gästlistan.",
+    "going": "Kommer du?",
+    "sending": "Skickar…",
+    "theOrganizer": "organisatören",
+    "answeredGoogle": "Svaret har sparats i din Google-kalender och {organizer} meddelas",
+    "replySent": "Svar skickat till {organizer}",
+    "replyFailed": "Kunde inte skicka svaret: {error}"
   }
 }

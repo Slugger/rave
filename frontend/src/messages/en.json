@@ -720,5 +720,170 @@
   "moveTo": {
     "moveTo": "Move to...",
     "noOtherFolders": "No other folders"
+  },
+  "reader": {
+    "selectMessage": "Select a message from the list",
+    "failedToLoad": "Failed to load message",
+    "unknownError": "Unknown error",
+    "headers": {
+      "fromPrefix": "From",
+      "from": "From:",
+      "to": "To:",
+      "cc": "Cc:"
+    },
+    "view": {
+      "collapseHeader": "Collapse header",
+      "expandHeader": "Expand header",
+      "collapse": "Collapse",
+      "expand": "Expand",
+      "plainText": "Plain text",
+      "html": "HTML",
+      "headers": "Headers",
+      "autoTheme": "Auto theme",
+      "lightMode": "Light mode",
+      "darkMode": "Dark mode",
+      "noHeaders": "No headers available",
+      "noPlainText": "No plain text available"
+    },
+    "attachments": {
+      "attachment": "Attachment",
+      "attachmentNumber": "Attachment {number}",
+      "pdf": "PDF",
+      "position": "{index} of {total}",
+      "previewUnavailable": "Preview not available for this file type",
+      "previewFailed": "Failed to load preview.",
+      "loading": "Loading..."
+    },
+    "remote": {
+      "blocked": "To protect your privacy, remote resources have been blocked.",
+      "allow": "Allow"
+    },
+    "pgp": {
+      "encrypted": "This message is PGP encrypted",
+      "passphrase": "Key passphrase",
+      "decrypt": "Decrypt",
+      "noKeys": "No PGP keys configured. Add a key in Settings to decrypt messages.",
+      "signedBy": "Signed by {address}",
+      "unknownSigner": "unknown",
+      "invalidSignature": "Invalid signature",
+      "noKey": "No key to verify signature",
+      "verifying": "PGP signed - verifying..."
+    },
+    "recipients": {
+      "title": "{count, plural, one {# Recipient} other {# Recipients}}",
+      "description": "All recipients for this email.",
+      "find": "Find recipient...",
+      "noMatch": "No recipients match your search.",
+      "showing": "Showing {shown} of {total} recipients",
+      "others": "+ {count} others"
+    },
+    "address": {
+      "composeTo": "Compose email to",
+      "copy": "Copy address",
+      "inContacts": "In your contacts",
+      "addToContacts": "Add to contacts"
+    },
+    "actions": {
+      "reply": "Reply",
+      "replyAll": "Reply all",
+      "forward": "Forward",
+      "deletePermanently": "Delete permanently",
+      "moveToTrash": "Move to Trash",
+      "archive": "Archive",
+      "unsnooze": "Unsnooze",
+      "unsnoozeHint": "Unsnooze - move back now",
+      "moveTo": "Move to...",
+      "notJunk": "Not junk",
+      "notJunkHint": "Not junk - move to Inbox",
+      "notJunkShort": "Not Junk",
+      "markAsJunk": "Mark as junk",
+      "junk": "Junk",
+      "star": "Star",
+      "unstar": "Unstar",
+      "markAsUnread": "Mark as unread",
+      "markAsRead": "Mark as read",
+      "unread": "Unread",
+      "read": "Read",
+      "print": "Print"
+    },
+    "toasts": {
+      "movedToTrash": "Moved to trash",
+      "permanentlyDeleted": "Permanently deleted",
+      "archived": "Archived",
+      "movedToSpam": "Moved to Spam",
+      "fromSender": "From {sender}",
+      "alwaysJunkSender": "Always junk sender",
+      "senderJunked": "Mail from {sender} will go to Spam",
+      "couldNotAddSender": "Could not add the sender: {error}",
+      "senderUnjunked": "Mail from {sender} is no longer sent to Spam",
+      "undoFailed": "Undo failed: {error}",
+      "failed": "Failed: {error}"
+    },
+    "unsubscribe": {
+      "unsubscribe": "Unsubscribe",
+      "unsubscribed": "Unsubscribed",
+      "tooltip": "Unsubscribe from this mailing list",
+      "confirmTitle": "Unsubscribe from {sender}?",
+      "thisList": "this list",
+      "theList": "the list",
+      "oneClick": "The sender is asked to remove you from this list.",
+      "mailto": "An unsubscribe email is sent to {address} from your default address.",
+      "link": "The sender's unsubscribe page opens in a new tab.",
+      "sentTo": "Unsubscribe email sent to {to}",
+      "unsubscribedFrom": "Unsubscribed from {sender}",
+      "failed": "Could not unsubscribe: {error}",
+      "openPage": "Open page"
+    },
+    "thread": {
+      "conversation": "Conversation",
+      "you": "You",
+      "attachment": "Attachment",
+      "currentlyViewing": "Currently viewing"
+    },
+    "swipe": {
+      "lastMessage": "Last message",
+      "firstMessage": "First message"
+    },
+    "ics": {
+      "allDay": "{date} (all day)",
+      "untitled": "Untitled Event",
+      "fetchFailed": "Failed to fetch ({status})",
+      "loadFailed": "Failed to load",
+      "loading": "Loading calendar event…",
+      "noEvents": "No events found in this file",
+      "adding": "Adding…",
+      "addToCalendar": "Add to Calendar",
+      "added": "Added to Calendar",
+      "addFailed": "Failed to add event. Please try again."
+    },
+    "renderer": {
+      "clipped": "[Message clipped due to length]",
+      "emailContent": "Email content",
+      "printable": "Printable email"
+    },
+    "quote": {
+      "wrote": "On {date}, {from} wrote:",
+      "forwardedMessage": "---------- Forwarded message ----------",
+      "from": "From: {from}",
+      "date": "Date: {date}",
+      "subject": "Subject: {subject}",
+      "to": "To: {to}"
+    }
+  },
+  "invite": {
+    "accept": "Accept",
+    "maybe": "Maybe",
+    "decline": "Decline",
+    "repeats": "repeats",
+    "organizer": "Organizer: {name}",
+    "guests": "{count, plural, one {# guest} other {# guests}}",
+    "cancelled": "This event was cancelled.",
+    "notInvited": "None of your addresses is on the guest list.",
+    "going": "Going?",
+    "sending": "Sending…",
+    "theOrganizer": "the organizer",
+    "answeredGoogle": "Answered in your Google calendar; {organizer} is told",
+    "replySent": "Reply sent to {organizer}",
+    "replyFailed": "Could not send the reply: {error}"
   }
 }

@@ -8,6 +8,7 @@ import { apiGet, apiPost } from "@/lib/api";
 import { resolveFolderId } from "@/lib/folders";
 import { formatIcsRange } from "@/lib/icsTime";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 
 interface InviteAttendee {
   email: string;
@@ -34,9 +35,9 @@ interface InviteResponse {
 }
 
 const ANSWERS = [
-  { value: "ACCEPTED", label: "Accept", icon: Check },
-  { value: "TENTATIVE", label: "Maybe", icon: HelpCircle },
-  { value: "DECLINED", label: "Decline", icon: X },
+  { value: "ACCEPTED", label: "accept", icon: Check },
+  { value: "TENTATIVE", label: "maybe", icon: HelpCircle },
+  { value: "DECLINED", label: "decline", icon: X },
 ] as const;
 
 /**
@@ -47,6 +48,7 @@ export function InviteCard({ folder, uid }: { folder: string; uid: number }) {
   const queryClient = useQueryClient();
   const [sending, setSending] = useState<string | null>(null);
   const [answered, setAnswered] = useState<string | null>(null);
+  const t = useTranslations("invite");
 
   const { data } = useQuery({
     queryKey: ["invite", folder, uid],
@@ -73,14 +75,14 @@ export function InviteCard({ folder, uid }: { folder: string; uid: number }) {
       setAnswered(value);
       toast.success(
         res?.via === "google"
-          ? `Answered in your Google calendar; ${organizer ?? "the organizer"} is told`
-          : `Reply sent to ${organizer ?? "the organizer"}`,
+          ? t("answeredGoogle", { organizer: organizer ?? t("theOrganizer") })
+          : t("replySent", { organizer: organizer ?? t("theOrganizer") }),
       );
       // The calendar shows the meeting (and its answer) at once.
       void queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
       void queryClient.invalidateQueries({ queryKey: ["invite", folder, uid] });
     } catch (e) {
-      toast.error(`Could not send the reply: ${(e as Error).message}`);
+      toast.error(t("replyFailed", { error: (e as Error).message }));
     } finally {
       setSending(null);
     }
@@ -94,7 +96,7 @@ export function InviteCard({ folder, uid }: { folder: string; uid: number }) {
           <div className={cn("text-sm font-semibold", cancelled && "line-through")}>{invite.summary}</div>
           <div className="text-sm">
             {formatIcsRange(invite.start, invite.end, invite.tzid, invite.all_day)}
-            {invite.recurring && <span className="text-muted-foreground"> · repeats</span>}
+            {invite.recurring && <span className="text-muted-foreground"> · {t("repeats")}</span>}
           </div>
           {invite.location && (
             <div className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -103,19 +105,19 @@ export function InviteCard({ folder, uid }: { folder: string; uid: number }) {
             </div>
           )}
           <div className="text-xs text-muted-foreground">
-            {organizer && <>Organizer: {organizer}</>}
-            {guests > 0 && <> · {guests} guest{guests === 1 ? "" : "s"}</>}
+            {organizer && <>{t("organizer", { name: organizer })}</>}
+            {guests > 0 && <> · {t("guests", { count: guests })}</>}
           </div>
-          {cancelled && <div className="text-xs font-medium text-destructive">This event was cancelled.</div>}
+          {cancelled && <div className="text-xs font-medium text-destructive">{t("cancelled")}</div>}
           {invite.method === "REQUEST" && !me && (
-            <div className="text-xs text-muted-foreground">None of your addresses is on the guest list.</div>
+            <div className="text-xs text-muted-foreground">{t("notInvited")}</div>
           )}
         </div>
       </div>
 
       {canAnswer && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="text-xs text-muted-foreground">Going?</span>
+          <span className="text-xs text-muted-foreground">{t("going")}</span>
           {ANSWERS.map(({ value, label, icon: Icon }) => (
             <button
               key={value}
@@ -130,7 +132,7 @@ export function InviteCard({ folder, uid }: { folder: string; uid: number }) {
               )}
             >
               <Icon className="size-3.5" />
-              {sending === value ? "Sending…" : label}
+              {sending === value ? t("sending") : t(label)}
             </button>
           ))}
         </div>

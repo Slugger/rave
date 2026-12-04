@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useCallback, useEffect, useState, useMemo } from "react";
+import { useTranslations } from "@/lib/i18n";
 import { useUiStore } from "@/stores/useUiStore";
 import { useServerCapability } from "@/hooks/usePgp";
 import type { EmailTheme } from "@/types/message";
@@ -140,6 +141,8 @@ export function EmailRenderer({
   emailTheme,
 }: EmailRendererProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const t = useTranslations("reader.renderer");
+  const clippedNotice = t("clipped");
   // With the image proxy on, the server already points every remote image at
   // it; anything still remote slipped past the rewriting and must not load
   // directly (it would reveal the reader to the sender).
@@ -261,7 +264,7 @@ export function EmailRenderer({
         roughSlice = roughSlice.slice(0, lastCleanBreak + 1);
       }
 
-      clipped = roughSlice + `<div style="padding: 16px; margin: 12px; text-align: center; background: #fff3cd; color: #856404; font-family: sans-serif; border-radius: 6px;"><strong>[Message clipped due to length]</strong></div>`;
+      clipped = roughSlice + `<div style="padding: 16px; margin: 12px; text-align: center; background: #fff3cd; color: #856404; font-family: sans-serif; border-radius: 6px;"><strong>${clippedNotice}</strong></div>`;
     }
     clipped = clipped.replace(/__RAV_DATA_(\d+)__/g, (_m, i: string) => dataUris[Number(i)] ?? "");
 
@@ -565,7 +568,7 @@ export function EmailRenderer({
   </style>
 </body>
 </html>`;
-  }, [html, imageProxyOn, blockRemoteResources, emailTheme, shouldInvert, isDark]);
+  }, [html, imageProxyOn, blockRemoteResources, emailTheme, shouldInvert, isDark, clippedNotice]);
 
   const surface: "html" | "text" | "empty" = wrappedHtml ? "html" : text ? "text" : "empty";
   const textSignature = text ? `${text.length}:${text}` : null;
@@ -654,7 +657,7 @@ export function EmailRenderer({
           style={{
             minHeight: "100%",
           }}
-          title="Email content"
+          title={t("emailContent")}
           onLoad={handleIframeLoad}
         />
       </div>

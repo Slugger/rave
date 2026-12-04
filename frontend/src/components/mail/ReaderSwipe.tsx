@@ -19,6 +19,7 @@ import {
   type ScrollBox,
 } from "@/lib/swipe";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 
 /** How long the message takes to slide out, come in or spring back (ms). */
 const SETTLE_MS = 200;
@@ -90,6 +91,7 @@ export function ReaderSwipe({
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const t = useTranslations("reader.swipe");
   const nav = useReaderNavigation();
   const [frameDoc, setFrameDoc] = useState<Document | null>(null);
   // After letting go: "out" slides the message away, "in" brings the next one in.
@@ -201,8 +203,8 @@ export function ReaderSwipe({
   const label =
     action && !possible(action)
       ? action === "next"
-        ? "Last message"
-        : "First message"
+        ? t("lastMessage")
+        : t("firstMessage")
       : action
         ? READER_SWIPE_ACTION_LABELS[action]
         : "";

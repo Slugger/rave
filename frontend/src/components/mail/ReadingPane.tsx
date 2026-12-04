@@ -40,6 +40,7 @@ import { ThreadView } from "./ThreadView";
 import { Button } from "@/components/ui/button";
 import type { MessageDetail } from "@/types/message";
 import { usePgpKeys } from "@/hooks/usePgp";
+import { useTranslations } from "@/lib/i18n";
 import { decryptMessage, verifySignature } from "@/lib/pgp/client";
 import {
   AddressChip,
@@ -78,6 +79,7 @@ type PgpBodyViewProps = {
 };
 
 function PgpBodyView({ message, emailTheme, blockRemoteResources }: PgpBodyViewProps) {
+  const t = useTranslations("reader.pgp");
   const [pgpDecrypted, setPgpDecrypted] = useState<{ text: string; html: string | null; verified: import("@/types/pgp").DecryptResult["verified"] } | null>(null);
   const [pgpDecryptPassphrase, setPgpDecryptPassphrase] = useState("");
   const [pgpDecrypting, setPgpDecrypting] = useState(false);
@@ -168,14 +170,14 @@ function PgpBodyView({ message, emailTheme, blockRemoteResources }: PgpBodyViewP
           <div className="flex items-center gap-2 mb-2">
             <Lock className="size-4 text-blue-600 dark:text-blue-400" />
             <span className="text-sm font-medium text-blue-800 dark:text-blue-200">
-              This message is PGP encrypted
+              {t("encrypted")}
             </span>
           </div>
           {pgpKeys && pgpKeys.length > 0 ? (
             <div className="flex items-center gap-2 mt-3">
               <input
                 type="password"
-                placeholder="Key passphrase"
+                placeholder={t("passphrase")}
                 value={pgpDecryptPassphrase}
                 onChange={(e) => setPgpDecryptPassphrase(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") handleDecrypt(); }}
@@ -188,12 +190,12 @@ function PgpBodyView({ message, emailTheme, blockRemoteResources }: PgpBodyViewP
                 className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50 transition-colors"
               >
                 {pgpDecrypting && <Loader2 className="size-3.5 animate-spin" />}
-                Decrypt
+                {t("decrypt")}
               </button>
             </div>
           ) : (
             <p className="text-xs text-blue-700 dark:text-blue-300 mt-1">
-              No PGP keys configured. Add a key in Settings to decrypt messages.
+              {t("noKeys")}
             </p>
           )}
         </div>
@@ -216,12 +218,12 @@ function PgpBodyView({ message, emailTheme, blockRemoteResources }: PgpBodyViewP
           )}
           <span className="text-xs font-medium">
             {pgpVerifyStatus === "valid"
-              ? `Signed by ${message.from_address ?? "unknown"}`
+              ? t("signedBy", { address: message.from_address ?? t("unknownSigner") })
               : pgpVerifyStatus === "invalid"
-              ? "Invalid signature"
+              ? t("invalidSignature")
               : pgpVerifyStatus === "no_key"
-              ? "No key to verify signature"
-              : "PGP signed - verifying..."}
+              ? t("noKey")
+              : t("verifying")}
           </span>
         </div>
       )}
@@ -243,10 +245,10 @@ function PgpBodyView({ message, emailTheme, blockRemoteResources }: PgpBodyViewP
           )}
           <span className="text-xs font-medium">
             {pgpDecrypted.verified === "valid"
-              ? `Signed by ${message.from_address ?? "unknown"}`
+              ? t("signedBy", { address: message.from_address ?? t("unknownSigner") })
               : pgpDecrypted.verified === "invalid"
-              ? "Invalid signature"
-              : "No key to verify signature"}
+              ? t("invalidSignature")
+              : t("noKey")}
           </span>
         </div>
       )}
@@ -273,6 +275,8 @@ function PgpBodyView({ message, emailTheme, blockRemoteResources }: PgpBodyViewP
 }
 
 export function ReadingPane() {
+  const t = useTranslations("reader");
+  const tc = useTranslations("common");
   const activeFolder = useUiStore((s) => s.activeFolder);
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
   const mobilePanelView = useUiStore((s) => s.mobilePanelView);
@@ -403,7 +407,7 @@ export function ReadingPane() {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
         <Mail className="size-10 text-muted-foreground/40" strokeWidth={1.25} />
-        <p className="text-sm font-medium text-muted-foreground">Select a message from the list</p>
+        <p className="text-sm font-medium text-muted-foreground">{t("selectMessage")}</p>
       </div>
     );
   }
@@ -420,14 +424,14 @@ export function ReadingPane() {
 
   // Error
   if (isError || !data) {
-    const errMsg = error?.message ?? "Unknown error";
+    const errMsg = error?.message ?? t("unknownError");
     console.error(`[ReadingPane] Failed to load message uid=${selectedMessageUid} folder=${activeFolder}:`, errMsg);
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 px-4 py-8 text-center w-full">
-        <p className="text-sm text-muted-foreground">Failed to load message</p>
+        <p className="text-sm text-muted-foreground">{t("failedToLoad")}</p>
         <p className="max-w-md text-xs text-muted-foreground/60">{errMsg}</p>
         <Button variant="outline" size="sm" onClick={() => refetch()}>
-          Retry
+          {tc("retry")}
         </Button>
       </div>
     );
@@ -447,13 +451,15 @@ export function ReadingPane() {
     });
   };
 
+  const themeLabel =
+    emailTheme === "auto" ? t("view.autoTheme") : emailTheme === "light" ? t("view.lightMode") : t("view.darkMode");
   const iconButton =
     "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70";
   const mobileHeaderControls = (
     <div className="flex shrink-0 items-center md:hidden">
       <button
         type="button"
-        aria-label={headerMode === "details" ? "Collapse header" : "Expand header"}
+        aria-label={headerMode === "details" ? t("view.collapseHeader") : t("view.expandHeader")}
         onClick={() => setHeaderMode(headerMode === "details" ? "summary" : "details")}
         className={iconButton}
       >
@@ -461,7 +467,7 @@ export function ReadingPane() {
       </button>
       <button
         type="button"
-        aria-label={emailTheme === "auto" ? "Auto theme" : emailTheme === "light" ? "Light mode" : "Dark mode"}
+        aria-label={themeLabel}
         onClick={cycleEmailTheme}
         className={cn(iconButton, emailTheme !== "auto" && "text-primary")}
       >
@@ -483,7 +489,7 @@ export function ReadingPane() {
         {headerMode === "summary" ? (
           <div className="flex items-center gap-1 text-sm text-foreground">
             <div className="min-w-0 flex-1 truncate">
-              <span className="md:inline hidden">From </span>
+              <span className="md:inline hidden">{t("headers.fromPrefix")} </span>
               <AddressChip
                 address={data.from_address}
                 name={data.from_name || null}
@@ -497,7 +503,7 @@ export function ReadingPane() {
           <>
             <div className="flex items-center gap-1 text-sm text-foreground">
               <div className="min-w-0 flex-1">
-                <span className="font-medium text-muted-foreground">From: </span>
+                <span className="font-medium text-muted-foreground">{t("headers.from")} </span>
                 <AddressChip
                   address={data.from_address}
                   name={data.from_name || null}
@@ -508,13 +514,13 @@ export function ReadingPane() {
             </div>
 
             <div className="text-sm text-foreground">
-              <span className="font-medium text-muted-foreground">To: </span>
+              <span className="font-medium text-muted-foreground">{t("headers.to")} </span>
               <AddressList addresses={data.to_addresses} />
             </div>
 
             {data.cc_addresses.length > 0 && (
               <div className="text-sm text-foreground">
-                <span className="font-medium text-muted-foreground">Cc: </span>
+                <span className="font-medium text-muted-foreground">{t("headers.cc")} </span>
                 <AddressList addresses={data.cc_addresses} />
               </div>
             )}
@@ -540,7 +546,7 @@ export function ReadingPane() {
             ) : (
               <ChevronDown className="size-3" />
             )}
-            {headerMode === "details" ? "Collapse" : "Expand"}
+            {headerMode === "details" ? t("view.collapse") : t("view.expand")}
           </button>
 
           {/* Plain text / HTML toggle - hidden on mobile (accessible via ... menu) */}
@@ -558,7 +564,7 @@ export function ReadingPane() {
             ) : (
               <Code className="size-3" />
             )}
-            {bodyMode === "html" ? "Plain text" : "HTML"}
+            {bodyMode === "html" ? t("view.plainText") : t("view.html")}
           </button>
 
           {/* Headers toggle - hidden on mobile (accessible via ... menu) */}
@@ -572,7 +578,7 @@ export function ReadingPane() {
             }`}
           >
             <FileCode className="size-3" />
-            Headers
+            {t("view.headers")}
           </button>
 
           {/* Email Theme toggle */}
@@ -588,7 +594,7 @@ export function ReadingPane() {
             {emailTheme === "auto" && <Monitor className="size-3" />}
             {emailTheme === "light" && <Sun className="size-3" />}
             {emailTheme === "dark" && <Moon className="size-3" />}
-            {emailTheme === "auto" ? "Auto theme" : emailTheme === "light" ? "Light mode" : "Dark mode"}
+            {themeLabel}
           </button>
         </div>
       </div>
@@ -613,7 +619,7 @@ export function ReadingPane() {
               >
                 <Icon className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="max-w-[200px] truncate">
-                  {att.filename ?? "Attachment"}
+                  {att.filename ?? t("attachments.attachment")}
                 </span>
                 <span className="text-muted-foreground">
                   ({formatFileSize(att.size)})
@@ -671,7 +677,7 @@ export function ReadingPane() {
         <div className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/50 px-4 py-2">
           <ShieldAlert className="size-4 shrink-0 text-muted-foreground" />
           <span className="flex-1 text-xs text-muted-foreground">
-            To protect your privacy, remote resources have been blocked.
+            {t("remote.blocked")}
           </span>
           <Button
             variant="outline"
@@ -681,7 +687,7 @@ export function ReadingPane() {
               setAllowedRemoteUids((prev) => new Set(prev).add(messageKey))
             }
           >
-            Allow
+            {t("remote.allow")}
           </Button>
         </div>
       )}
@@ -691,11 +697,11 @@ export function ReadingPane() {
       <div className="min-h-0 flex-1 overflow-y-auto" key={data.uid}>
         {showHeaders ? (
           <pre className="h-full overflow-auto whitespace-pre-wrap break-words p-4 text-xs leading-relaxed text-foreground">
-            {data.raw_headers || "No headers available"}
+            {data.raw_headers || t("view.noHeaders")}
           </pre>
         ) : bodyMode === "plain" ? (
           <pre className="h-full overflow-auto whitespace-pre-wrap break-words p-4 text-sm leading-relaxed text-foreground">
-            {data.text || "No plain text available"}
+            {data.text || t("view.noPlainText")}
           </pre>
         ) : (
           <PgpBodyView

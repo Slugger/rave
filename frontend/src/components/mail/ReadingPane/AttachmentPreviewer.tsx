@@ -20,6 +20,7 @@ import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/v
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { useUiStore } from "@/stores/useUiStore";
 import { formatFileSize } from "./utils";
+import { useTranslations } from "@/lib/i18n";
 import { IcsPreview } from "./IcsPreview";
 import type { Attachment } from "@/types/message";
 
@@ -58,6 +59,7 @@ function ThumbnailIcon({ contentType }: { contentType: string }) {
 function TextPreview({ url }: { url: string }) {
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState(false);
+  const t = useTranslations("reader.attachments");
 
   useEffect(() => {
     fetch(url)
@@ -66,8 +68,8 @@ function TextPreview({ url }: { url: string }) {
       .catch(() => setError(true));
   }, [url]);
 
-  if (error) return <p className="text-sm text-muted-foreground">Failed to load preview.</p>;
-  if (text === null) return <p className="text-sm text-muted-foreground">Loading...</p>;
+  if (error) return <p className="text-sm text-muted-foreground">{t("previewFailed")}</p>;
+  if (text === null) return <p className="text-sm text-muted-foreground">{t("loading")}</p>;
 
   // React renders {text} as a text node - no HTML escaping needed, no XSS risk.
   return (
@@ -96,6 +98,8 @@ export function AttachmentPreviewer({
   const overlayMotionProps = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
   const contentMotionProps = useMemo(() => createScaleFadeVariants(effectiveAnimationMode), [effectiveAnimationMode]);
   const [index, setIndex] = useState(initialIndex);
+  const t = useTranslations("reader.attachments");
+  const tc = useTranslations("common");
   const att = attachments[index];
   const buildUrl = (attId: string) => {
     const path = `${baseUrl}/${attId}`;
@@ -147,14 +151,14 @@ export function AttachmentPreviewer({
             <Dialog.Title className="flex items-center gap-2 text-sm font-semibold">
               <Paperclip className="size-4 text-muted-foreground" />
               <span className="max-w-[400px] truncate">
-                {att.filename ?? "Attachment"}
+                {att.filename ?? t("attachment")}
               </span>
               <span className="text-xs font-normal text-muted-foreground">
                 ({formatFileSize(att.size)})
               </span>
               {attachments.length > 1 && (
                 <span className="text-xs font-normal text-muted-foreground">
-                  — {index + 1} of {attachments.length}
+                  — {t("position", { index: index + 1, total: attachments.length })}
                 </span>
               )}
             </Dialog.Title>
@@ -165,7 +169,7 @@ export function AttachmentPreviewer({
                     onClick={goPrev}
                     disabled={index === 0}
                     className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
-                    title="Previous"
+                    title={tc("previous")}
                   >
                     <ChevronLeft className="size-4" />
                   </button>
@@ -173,7 +177,7 @@ export function AttachmentPreviewer({
                     onClick={goNext}
                     disabled={index === attachments.length - 1}
                     className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
-                    title="Next"
+                    title={tc("next")}
                   >
                     <ChevronRight className="size-4" />
                   </button>
@@ -183,14 +187,14 @@ export function AttachmentPreviewer({
                 href={url}
                 download={att.filename ?? undefined}
                 className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                title="Download"
+                title={tc("download")}
               >
                 <Download className="size-4" />
               </a>
               <Dialog.Close asChild>
                 <button
                   className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                  title="Close"
+                  title={tc("close")}
                 >
                   <X className="size-4" />
                 </button>
@@ -214,7 +218,7 @@ export function AttachmentPreviewer({
                         ? "border-primary bg-accent"
                         : "border-transparent bg-muted hover:border-muted-foreground/30",
                     )}
-                    title={thumb.filename ?? `Attachment ${i + 1}`}
+                    title={thumb.filename ?? t("attachmentNumber", { number: i + 1 })}
                   >
                     {thumb.content_type.startsWith("image/") ? (
                       // eslint-disable-next-line @next/next/no-img-element -- blob URL thumbnail, not optimizable
@@ -238,14 +242,14 @@ export function AttachmentPreviewer({
               // eslint-disable-next-line @next/next/no-img-element -- blob URL preview, not optimizable
               <img
                 src={url}
-                alt={att.filename ?? "Attachment"}
+                alt={att.filename ?? t("attachment")}
                 className="max-h-full max-w-full object-contain"
               />
             ) : isPdfType(att.content_type) ? (
               <iframe
                 src={url}
                 className="h-full w-full border-none"
-                title={att.filename ?? "PDF"}
+                title={att.filename ?? t("pdf")}
                 sandbox="allow-scripts allow-same-origin"
               />
             ) : isCalendarType(att.content_type) ? (
@@ -260,7 +264,7 @@ export function AttachmentPreviewer({
               <div className="flex flex-col items-center gap-4 text-center">
                 <Paperclip className="size-12 text-muted-foreground" />
                 <p className="text-sm text-muted-foreground">
-                  Preview not available for this file type
+                  {t("previewUnavailable")}
                 </p>
                 <a
                   href={url}
@@ -268,7 +272,7 @@ export function AttachmentPreviewer({
                   className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
                 >
                   <Download className="size-4" />
-                  Download
+                  {tc("download")}
                 </a>
               </div>
             )}
