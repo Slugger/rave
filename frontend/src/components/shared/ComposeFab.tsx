@@ -1,6 +1,7 @@
 "use client";
 
-import { PenSquare, Plus } from "lucide-react";
+import { PenSquare, Plus, Reply } from "lucide-react";
+import { useReplyToOpenMessage } from "@/hooks/useReplyToOpenMessage";
 import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
@@ -16,6 +17,9 @@ export function ComposeFab() {
   const drawerOpen = useUiStore((s) => s.mobilePanelView === "sidebar");
   const viewMode = useUiStore((s) => s.viewMode);
   const openEventForm = useCalendarStore((s) => s.openEventForm);
+  // While a message is open, the button answers it (like phone mail apps).
+  const reading = useUiStore((s) => s.mobilePanelView === "reading");
+  const reply = useReplyToOpenMessage();
 
   if (!isMobile) return null;
   // Hidden while the folder drawer is open (it would sit on top of it).
@@ -26,15 +30,17 @@ export function ComposeFab() {
   if (viewMode !== "mail" && !inCalendar) return null;
   if (!inCalendar && prefs?.mobile_compose === "tab") return null;
 
+  const replying = !inCalendar && reading && reply !== null;
+
   return (
     <button
       type="button"
-      onClick={() => (inCalendar ? openEventForm() : openCompose())}
-      aria-label={inCalendar ? "New event" : "Compose"}
+      onClick={() => (inCalendar ? openEventForm() : replying ? reply() : openCompose())}
+      aria-label={inCalendar ? "New event" : replying ? "Reply" : "Compose"}
       className="md:hidden fixed z-30 flex items-center justify-center size-14 rounded-full bg-primary text-primary-foreground shadow-lg"
       style={{ bottom: `calc(env(safe-area-inset-bottom) + ${hasTabBar ? 72 : 16}px)`, right: "1rem" }}
     >
-      {inCalendar ? <Plus className="size-7" /> : <PenSquare className="size-6" />}
+      {inCalendar ? <Plus className="size-7" /> : replying ? <Reply className="size-6" /> : <PenSquare className="size-6" />}
     </button>
   );
 }

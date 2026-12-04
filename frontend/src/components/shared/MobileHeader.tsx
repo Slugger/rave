@@ -8,13 +8,9 @@ import { toast } from "sonner";
 import { useMobileNav } from "@/hooks/useMobileNav";
 import { useMessage, useMessages as useFolderMessages, useDeleteMessage, useMoveMessage } from "@/hooks/useMessages";
 import { useComposeStore } from "@/stores/useComposeStore";
+import { useReplyToOpenMessage } from "@/hooks/useReplyToOpenMessage";
 import { formatFolderName } from "@/components/mail/FolderTree";
 import {
-  extractHeader,
-  buildReplySubject,
-  buildReplyQuoteHtml,
-  buildReplyQuoteText,
-  buildReferences,
   buildForwardSubject,
   buildForwardBody,
   buildForwardBodyHtml,
@@ -78,7 +74,6 @@ function ReadingHeader() {
   const activeFolder = useUiStore((s) => s.activeFolder);
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
   const selectMessage = useUiStore((s) => s.selectMessage);
-  const openReply = useComposeStore((s) => s.openReply);
   const openForward = useComposeStore((s) => s.openForward);
   const bodyMode = useUiStore((s) => s.readingBodyMode);
   const showHeaders = useUiStore((s) => s.readingShowHeaders);
@@ -103,23 +98,8 @@ function ReadingHeader() {
     return () => document.removeEventListener("mousedown", handleClick);
   }, [menuOpen]);
 
-  const handleReply = () => {
-    if (!data) return;
-    const messageId = extractHeader(data.raw_headers, "Message-ID");
-    const refs = extractHeader(data.raw_headers, "References");
-    const hasHtml = !!(data.html?.trim());
-    openReply({
-      to: data.from_address,
-      cc: "",
-      subject: buildReplySubject(data.subject),
-      body: hasHtml ? "<p></p>" : "",
-      quotedHtml: hasHtml ? buildReplyQuoteHtml(data.html!, data.from_address, data.date) : null,
-      quotedText: buildReplyQuoteText(data.text, data.from_address, data.date),
-      inReplyTo: messageId,
-      references: buildReferences(refs, messageId),
-      isHtml: hasHtml,
-    });
-  };
+  const replyToOpen = useReplyToOpenMessage();
+  const handleReply = () => replyToOpen?.();
 
   // Like the desktop: to Trash at once, with Undo; in Trash itself, delete for good.
   const handleDelete = () => {
