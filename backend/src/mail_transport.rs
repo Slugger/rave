@@ -164,6 +164,7 @@ mod tests {
             microsoft_client_secret: None,
             microsoft_redirect_uri: None,
             microsoft_tenant: None,
+            identity_smtp_enabled: true,
         }
     }
 

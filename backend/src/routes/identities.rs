@@ -14,12 +14,13 @@ pub async fn list_identities_handler(
     Extension(session): Extension<SessionState>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
 ) -> Result<Response, AppError> {
-    let identities = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
-        db::identities::list_identities(conn)
+    let (identities, smtp) = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
+        Ok((db::identities::list_identities(conn)?, crate::smtp::identity::all(conn)?))
     })
     .await
     .map_err(AppError::InternalError)?;
 
+    let identities = super::identity_smtp::with_smtp(identities, &smtp);
     Ok(Json(serde_json::json!({ "identities": identities })).into_response())
 }
 

@@ -18,6 +18,7 @@ pub mod folder_mgmt;
 pub mod folders;
 pub mod health;
 pub mod identities;
+pub mod identity_smtp;
 pub mod image_proxy;
 pub mod link_proxy;
 pub mod messages;
@@ -498,6 +499,11 @@ pub fn create_router(svc: AppServices) -> Router {
             "/identities",
             get(identities::list_identities_handler).post(identities::create_identity_handler),
         )
+        .route(
+            "/identities/smtp/test",
+            post(identity_smtp::test),
+        )
+        .route("/identities/{id}/smtp", put(identity_smtp::save))
         .route(
             "/identities/{id}",
             get(identities::get_identity_handler)

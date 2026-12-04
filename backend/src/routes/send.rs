@@ -84,19 +84,36 @@ pub(crate) async fn perform_send(
     creds: &SendCredentials,
     job: SendJob,
 ) -> Result<String, AppError> {
-    let smtp_host = config
-        .smtp_host
-        .as_deref()
-        .ok_or_else(|| AppError::ServiceUnavailable("SMTP server not configured".to_string()))?;
-
-    let smtp_creds = SmtpCredentials {
-        host: smtp_host.to_string(),
-        connect_host: transport.smtp_connect_host.clone(),
-        port: config.smtp_port,
-        tls: config.tls_enabled,
-        email: creds.email.clone(),
-        password: creds.password.clone(),
-        tls_params: transport.smtp_tls_params.clone(),
+    // The transport of the From identity (Settings → Identities → Send
+    // through), else the configured server with the user's own login.
+    let identity_creds = crate::smtp::identity::credentials(
+        db_pool_manager,
+        &creds.user_hash,
+        job.from_identity_id,
+        &creds.email,
+        config,
+        crate::fetch::global().map(|f| f.as_ref()),
+    )
+    .await?;
+    let smtp_creds = match identity_creds {
+        Some(c) => c,
+        None => {
+            let smtp_host = config
+                .smtp_host
+                .as_deref()
+                .ok_or_else(|| AppError::ServiceUnavailable("SMTP server not configured".to_string()))?;
+            SmtpCredentials {
+                host: smtp_host.to_string(),
+                connect_host: transport.smtp_connect_host.clone(),
+                port: config.smtp_port,
+                tls: config.tls_enabled,
+                email: creds.email.clone(),
+                password: creds.password.clone(),
+                tls_params: transport.smtp_tls_params.clone(),
+                starttls: None,
+                xoauth2: false,
+            }
+        }
     };
 
     // Resolve the From address: use identity if specified, else session email.

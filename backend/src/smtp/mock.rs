@@ -14,6 +14,8 @@ use crate::error::ConnectError;
 pub struct MockSmtpClient {
     should_fail: Mutex<Option<SmtpError>>,
     sent_messages: Mutex<Vec<SendableMessage>>,
+    /// The credentials of every send and login test: (host, port, user, xoauth2).
+    pub used: Mutex<Vec<(String, u16, String, bool)>>,
 }
 
 impl MockSmtpClient {
@@ -22,6 +24,7 @@ impl MockSmtpClient {
         Self {
             should_fail: Mutex::new(None),
             sent_messages: Mutex::new(Vec::new()),
+            used: Mutex::new(Vec::new()),
         }
     }
 
@@ -61,11 +64,20 @@ fn clone_error(err: &SmtpError) -> SmtpError {
 
 #[async_trait]
 impl SmtpClient for MockSmtpClient {
+    async fn test_login(&self, creds: &SmtpCredentials) -> Result<(), SmtpError> {
+        self.used.lock().unwrap().push((creds.host.clone(), creds.port, creds.email.clone(), creds.xoauth2));
+        match *self.should_fail.lock().unwrap() {
+            Some(ref err) => Err(clone_error(err)),
+            None => Ok(()),
+        }
+    }
+
     async fn send_message(
         &self,
-        _creds: &SmtpCredentials,
+        creds: &SmtpCredentials,
         message: &SendableMessage,
     ) -> Result<String, SmtpError> {
+        self.used.lock().unwrap().push((creds.host.clone(), creds.port, creds.email.clone(), creds.xoauth2));
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -92,6 +104,8 @@ mod tests {
             email: "user@example.com".to_string(),
             password: crate::test_support::FAKE_PASSWORD.to_string(),
             tls_params: None,
+            starttls: None,
+            xoauth2: false,
         }
     }
 
@@ -200,6 +214,8 @@ mod tests {
             email: "user@invalid.host.test".to_string(),
             password: crate::test_support::FAKE_PASSWORD.to_string(),
             tls_params: None,
+            starttls: None,
+            xoauth2: false,
         };
         let msg = test_message();
 

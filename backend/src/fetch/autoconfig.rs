@@ -38,6 +38,8 @@ pub struct Found {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Autoconfig {
     pub server: Option<Found>,
+    /// The outgoing (SMTP) server, for an identity sending through the account.
+    pub smtp: Option<Found>,
     /// A known provider: "google", "microsoft", "icloud", "yahoo".
     pub provider: Option<&'static str>,
     /// What to tell the user about logging in: "app_password" (Google,
@@ -86,16 +88,27 @@ fn tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
 /// The IMAP server in a Thunderbird autoconfig file (`clientConfig`): the
 /// first `incomingServer type="imap"`, preferring TLS over STARTTLS.
 pub fn parse_config(xml: &str, email: &str) -> Option<(String, u16, Security, String)> {
+    parse_servers(xml, email, "incomingServer", "imap")
+}
+
+/// The SMTP server in an autoconfig file (`outgoingServer type="smtp"`).
+pub fn parse_smtp(xml: &str, email: &str) -> Option<(String, u16, Security, String)> {
+    parse_servers(xml, email, "outgoingServer", "smtp")
+}
+
+fn parse_servers(xml: &str, email: &str, element: &str, kind: &str) -> Option<(String, u16, Security, String)> {
     let (local, domain) = email.split_once('@')?;
     let mut best: Option<(String, u16, Security, String)> = None;
     let mut rest = xml;
-    while let Some(pos) = rest.find("<incomingServer") {
+    let (open_tag, close_tag) = (format!("<{element}"), format!("</{element}>"));
+    let (type_dq, type_sq) = (format!("type=\"{kind}\""), format!("type='{kind}'"));
+    while let Some(pos) = rest.find(&open_tag) {
         let block_start = pos;
-        let Some(end_rel) = rest[block_start..].find("</incomingServer>") else { break };
+        let Some(end_rel) = rest[block_start..].find(&close_tag) else { break };
         let block = &rest[block_start..block_start + end_rel];
         rest = &rest[block_start + end_rel + 1..];
         let head = &block[..block.find('>').unwrap_or(block.len())];
-        if !head.contains("type=\"imap\"") && !head.contains("type='imap'") {
+        if !head.contains(&type_dq) && !head.contains(&type_sq) {
             continue;
         }
         let (Some(host), Some(port)) = (tag(block, "hostname"), tag(block, "port").and_then(|p| p.parse::<u16>().ok())) else {
@@ -168,6 +181,7 @@ pub async fn lookup(email: &str) -> Option<Autoconfig> {
         return None;
     }
     let mut server = None;
+    let mut smtp = None;
     if let Some(client) = http_client() {
         let urls = [
             ("ispdb", format!("https://autoconfig.thunderbird.net/v1.1/{domain}")),
@@ -179,6 +193,8 @@ pub async fn lookup(email: &str) -> Option<Autoconfig> {
                 && let Some((host, port, security, username)) = parse_config(&xml, email)
             {
                 server = Some(Found { source, host, port, security: security.as_str(), username });
+                smtp = parse_smtp(&xml, email)
+                    .map(|(host, port, security, username)| Found { source, host, port, security: security.as_str(), username });
                 break;
             }
         }
@@ -191,8 +207,21 @@ pub async fn lookup(email: &str) -> Option<Autoconfig> {
             }
         }
     }
+    if smtp.is_none()
+        && let Some((host, port, security)) = server.as_ref().and_then(|s| crate::smtp::identity::provider_smtp(&s.host))
+    {
+        smtp = Some(Found { source: "provider", host: host.into(), port, security, username: email.to_string() });
+    }
+    if smtp.is_none() {
+        for (name, security) in [(format!("_submissions._tcp.{domain}"), Security::Tls), (format!("_submission._tcp.{domain}"), Security::StartTls)] {
+            if let Some((host, port)) = srv::lookup(&name).await {
+                smtp = Some(Found { source: "srv", host, port, security: security.as_str(), username: email.to_string() });
+                break;
+            }
+        }
+    }
     let provider = provider_of(&domain, server.as_ref().map(|s| s.host.as_str()));
-    Some(Autoconfig { server, provider, hint: hint_for(provider) })
+    Some(Autoconfig { server, smtp, provider, hint: hint_for(provider) })
 }
 
 fn urlencode(s: &str) -> String {
@@ -328,6 +357,15 @@ mod tests {
         assert_eq!((host.as_str(), port, sec, user.as_str()), ("mail.example.se", 143, Security::StartTls, "bo"));
         let plain = r#"<incomingServer type="imap"><hostname>h</hostname><port>143</port><socketType>plain</socketType></incomingServer>"#;
         assert!(parse_config(plain, "a@b.se").is_none(), "unencrypted servers are never suggested");
+    }
+
+    #[test]
+    fn reads_the_smtp_server_too() {
+        let xml = r#"<outgoingServer type="smtp"><hostname>smtp.gmail.com</hostname><port>465</port>
+            <socketType>SSL</socketType><username>%EMAILADDRESS%</username></outgoingServer>"#;
+        let (host, port, sec, user) = parse_smtp(xml, "anna@gmail.com").unwrap();
+        assert_eq!((host.as_str(), port, sec, user.as_str()), ("smtp.gmail.com", 465, Security::Tls, "anna@gmail.com"));
+        assert!(parse_config(xml, "anna@gmail.com").is_none());
     }
 
     #[test]

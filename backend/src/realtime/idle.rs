@@ -461,6 +461,8 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
                     email: creds.email.clone(),
                     password: creds.password.clone(),
                     tls_params: transport.smtp_tls_params.clone(),
+                    starttls: None,
+                    xoauth2: false,
                 };
                 for msg in &new_messages {
                     // Don't reply to own address, empty sender, or automated mail.
@@ -652,6 +654,8 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
                                     email: creds.email.clone(),
                                     password: creds.password.clone(),
                                     tls_params: transport.smtp_tls_params.clone(),
+                                    starttls: None,
+                                    xoauth2: false,
                                 };
                                 let fwd = SendableMessage {
                                     from: creds.email.clone(),

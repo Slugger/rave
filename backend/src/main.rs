@@ -173,6 +173,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!(error = %e, "Background mail watch disabled");
     }
 
+    // Sending through another server per identity: the key for custom SMTP passwords.
+    if config.identity_smtp_enabled
+        && let Err(e) = smtp::identity::init(&config.data_dir)
+    {
+        tracing::warn!(error = %e, "Identity SMTP passwords cannot be stored");
+    }
+
     // Other accounts: fetch mail from the users' other IMAP accounts.
     let fetch_service = match fetch::init(&config, Arc::clone(&db_pool_manager), imap_client.clone()).await {
         Ok(svc) => svc,

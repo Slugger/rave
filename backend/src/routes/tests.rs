@@ -71,6 +71,7 @@
             microsoft_client_secret: None,
             microsoft_redirect_uri: None,
             microsoft_tenant: None,
+            identity_smtp_enabled: true,
         })
     }
 
@@ -128,6 +129,7 @@
             microsoft_client_secret: None,
             microsoft_redirect_uri: None,
             microsoft_tenant: None,
+            identity_smtp_enabled: true,
         })
     }
 
@@ -185,6 +187,7 @@
             microsoft_client_secret: None,
             microsoft_redirect_uri: None,
             microsoft_tenant: None,
+            identity_smtp_enabled: true,
         })
     }
 
@@ -355,6 +358,7 @@
             microsoft_client_secret: None,
             microsoft_redirect_uri: None,
             microsoft_tenant: None,
+            identity_smtp_enabled: true,
         }).expect("test PasskeyService with WebAuthn"))
     }
 
@@ -412,6 +416,7 @@
             microsoft_client_secret: None,
             microsoft_redirect_uri: None,
             microsoft_tenant: None,
+            identity_smtp_enabled: true,
         }).expect("test PasskeyService"))
     }
 
@@ -5305,5 +5310,155 @@
             assert!(status_json["other_accounts"].is_null());
             let (_, health) = call_json(s.app.clone(), "GET", "/api/health", auth(&s), "").await;
             assert!(!health["capabilities"].as_array().unwrap().iter().any(|c| c == "fetch_accounts"));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Sending through another server per identity
+    // -----------------------------------------------------------------------
+
+    mod identity_smtp {
+        use super::*;
+        use crate::fetch::fake::{service, FakeRemote};
+
+        async fn call(app: axum::Router, method: &str, uri: &str, auth: (&str, &str, &str), body: &str) -> (StatusCode, serde_json::Value) {
+            let mut req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("x-requested-with", "XMLHttpRequest")
+                .header("content-type", "application/json");
+            for (name, value) in auth_headers(auth.0, auth.1, auth.2) {
+                req = req.header(name, value);
+            }
+            let response = app.oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+        }
+
+        struct Setup {
+            _data: TempDir,
+            app: axum::Router,
+            auth: (String, String, String),
+            smtp: Arc<MockSmtpClient>,
+            remote: FakeRemote,
+            pool: Arc<crate::db::pool::DbPoolManager>,
+        }
+
+        fn setup(smtp: MockSmtpClient, enabled: bool) -> Setup {
+            let data = TempDir::new().unwrap();
+            let dir = data.path().to_str().unwrap().to_string();
+            let store = test_store();
+            let auth = setup_test_account(&store, "hek@ekblad.example");
+            provision_user_db(&dir, &crate::auth::user_data::hash_email("hek@ekblad.example"));
+            let pool = test_db_pool_manager(&dir);
+            let mut config = (*test_config_with_smtp("/tmp", &dir)).clone();
+            config.fetch_allow_private_hosts = true; // no DNS in tests
+            config.identity_smtp_enabled = enabled;
+            let smtp = Arc::new(smtp);
+            let remote = FakeRemote::gmail();
+            let fetch = Arc::new(service(Arc::clone(&pool), remote.clone(), None));
+            let app = create_router(AppServices {
+                config: Arc::new(config),
+                store,
+                smtp_client: smtp.clone(),
+                db_pool_manager: Arc::clone(&pool),
+                search_engine: test_search_engine(&dir),
+                fetch: Some(fetch),
+                ..test_services("/tmp")
+            });
+            Setup { _data: data, app, auth, smtp, remote, pool }
+        }
+
+        fn a(s: &Setup) -> (&str, &str, &str) {
+            (&s.auth.0, &s.auth.1, &s.auth.2)
+        }
+
+        async fn identity(s: &Setup, email: &str) -> i64 {
+            let (status, body) = call(s.app.clone(), "POST", "/api/identities", a(s), &format!(r#"{{"email":"{email}","display_name":"Henrik"}}"#)).await;
+            assert_eq!(status, StatusCode::CREATED);
+            body["id"].as_i64().unwrap()
+        }
+
+        const MAILGUN: &str = r#"{"mode":"custom","host":"smtp.eu.mailgun.org","port":587,"security":"starttls","username":"postmaster@company.example","password":"mg-secret"}"#;
+
+        #[tokio::test]
+        async fn custom_server_is_saved_tested_and_used_for_sending() {
+            let s = setup(MockSmtpClient::new(), true);
+            let id = identity(&s, "anna@company.example").await;
+            let (status, saved) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), MAILGUN).await;
+            assert_eq!(status, StatusCode::OK, "{saved}");
+            assert_eq!(saved["smtp"]["has_password"], true);
+            // The login was tried before saving.
+            assert_eq!(s.smtp.used.lock().unwrap().len(), 1);
+
+            let (_, list) = call(s.app.clone(), "GET", "/api/identities", a(&s), "").await;
+            let text = list.to_string();
+            assert!(!text.contains("mg-secret") && !text.contains("password_enc"), "{text}");
+            assert_eq!(list["identities"][0]["smtp"]["host"], "smtp.eu.mailgun.org");
+
+            // Send test: a message to the user's own address through that server.
+            let body = format!(r#"{{"identity_id":{id},"send":true,"mode":"custom","host":"smtp.eu.mailgun.org","port":587,"security":"starttls","username":"postmaster@company.example"}}"#);
+            let (status, res) = call(s.app.clone(), "POST", "/api/identities/smtp/test", a(&s), &body).await;
+            assert_eq!(status, StatusCode::OK, "{res}");
+            assert_eq!(res["sent_to"], "hek@ekblad.example");
+            assert_eq!(s.smtp.last_sent().unwrap().to, vec!["hek@ekblad.example".to_string()]);
+
+            // Sending as the identity goes through it; without it, the default server.
+            let (status, _) = call(s.app.clone(), "POST", "/api/messages/send", a(&s), &format!(r#"{{"to":["kund@example.com"],"subject":"Offert","text_body":"Hej","from_identity_id":{id}}}"#)).await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, _) = call(s.app.clone(), "POST", "/api/messages/send", a(&s), r#"{"to":["kund@example.com"],"subject":"Privat","text_body":"Hej"}"#).await;
+            assert_eq!(status, StatusCode::OK);
+            let used = s.smtp.used.lock().unwrap().clone();
+            let hosts: Vec<&str> = used.iter().map(|u| u.0.as_str()).collect();
+            assert_eq!(hosts, vec!["smtp.eu.mailgun.org", "smtp.eu.mailgun.org", "smtp.eu.mailgun.org", "smtp.example.com"]);
+
+            // Back to the default server.
+            let (status, saved) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), r#"{"mode":"default"}"#).await;
+            assert_eq!((status, saved["smtp"].is_null()), (StatusCode::OK, true));
+        }
+
+        #[tokio::test]
+        async fn a_rejected_login_is_not_saved() {
+            let s = setup(MockSmtpClient::new().with_error(crate::smtp::error::SmtpError::AuthenticationFailed), true);
+            let id = identity(&s, "anna@company.example").await;
+            let (status, body) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), MAILGUN).await;
+            assert!(!status.is_success());
+            assert_eq!(body["error"]["code"], "SMTP_AUTH_FAILED");
+            let (_, list) = call(s.app.clone(), "GET", "/api/identities", a(&s), "").await;
+            assert!(list["identities"][0]["smtp"].is_null());
+            let (_, body) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), &MAILGUN.replace("587", "25")).await;
+            assert_eq!(body["error"]["code"], "IDENTITY_SMTP_PORT_NOT_ALLOWED");
+        }
+
+        #[tokio::test]
+        async fn a_connected_account_lends_its_login() {
+            let s = setup(MockSmtpClient::new(), true);
+            let user = crate::auth::user_data::hash_email("hek@ekblad.example");
+            let svc = service(Arc::clone(&s.pool), s.remote.clone(), None);
+            let sealed = svc.seal(b"secret");
+            let account = crate::db::pool::with_user_db(&s.pool, &user, move |c| {
+                crate::db::fetch_accounts::insert_account(c, &crate::db::fetch_accounts::AccountFields {
+                    name: "Jobb".into(), host: "imap.gmail.com".into(), port: 993, security: "tls".into(),
+                    username: "anna@work.example".into(), auth: "password".into(), fetch_spam: false, enabled: false,
+                    apply_filters: true, cleanup_days: None, backfill_days: None, local_login: "hek@ekblad.example".into(),
+                }, &sealed, 1)
+            }).await.unwrap();
+            let id = identity(&s, "anna@work.example").await;
+            let body = format!(r#"{{"mode":"account","account_id":{account},"host":"smtp.gmail.com","port":465,"security":"tls"}}"#);
+            let (status, saved) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), &body).await;
+            assert_eq!(status, StatusCode::OK, "{saved}");
+            assert_eq!(s.smtp.used.lock().unwrap()[0], ("smtp.gmail.com".to_string(), 465, "anna@work.example".to_string(), false));
+            let body = format!(r#"{{"mode":"account","account_id":{},"host":"smtp.gmail.com","port":465,"security":"tls"}}"#, account + 99);
+            let (_, err) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), &body).await;
+            assert_eq!(err["error"]["code"], "IDENTITY_SMTP_ACCOUNT_MISSING");
+        }
+
+        #[tokio::test]
+        async fn the_feature_can_be_turned_off() {
+            let s = setup(MockSmtpClient::new(), false);
+            let id = identity(&s, "anna@company.example").await;
+            let (status, body) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), MAILGUN).await;
+            assert_eq!((status, &body["error"]["code"]), (StatusCode::NOT_FOUND, &serde_json::json!("IDENTITY_SMTP_DISABLED")));
         }
     }

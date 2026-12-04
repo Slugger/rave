@@ -254,6 +254,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (63, include_str!("../../migrations/V063__unindexed_messages_index.sql")),
     (64, include_str!("../../migrations/V064__week_start_auto.sql")),
     (65, include_str!("../../migrations/V065__fetch_accounts.sql")),
+    (66, include_str!("../../migrations/V066__identity_smtp.sql")),
 ];
 
 #[cfg(test)]

@@ -29,6 +29,9 @@ pub async fn health_check(
     if config.password_change_command.is_some() {
         capabilities.push("password_change");
     }
+    if config.identity_smtp_enabled {
+        capabilities.push("identity_smtp");
+    }
     if let Some(f) = &fetch {
         capabilities.push("fetch_accounts");
         if f.lmtp.is_some() {
@@ -113,6 +116,7 @@ mod tests {
             microsoft_client_secret: None,
             microsoft_redirect_uri: None,
             microsoft_tenant: None,
+            identity_smtp_enabled: true,
         });
         let store = Arc::new(SessionStore::new(Duration::from_secs(3600)));
         let transport = Arc::new(crate::mail_transport::MailTransport {
@@ -200,6 +204,6 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_slice(&body).expect("body should be valid JSON");
         assert_eq!(json["status"], "ok");
-        assert_eq!(json["capabilities"], serde_json::json!(["pgp"]));
+        assert_eq!(json["capabilities"], serde_json::json!(["pgp", "identity_smtp"]));
     }
 }

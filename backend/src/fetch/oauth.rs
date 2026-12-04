@@ -10,7 +10,9 @@
 //!   `MICROSOFT_TENANT`, default `common`).
 //! - Scopes: Google `https://mail.google.com/` (+ `openid email`);
 //!   Microsoft `offline_access openid email
-//!   https://outlook.office.com/IMAP.AccessAsUser.All`.
+//!   https://outlook.office.com/IMAP.AccessAsUser.All
+//!   https://outlook.office.com/SMTP.Send` (the token also sends mail for an
+//!   identity that sends through the account, see `smtp::identity`).
 //! - The refresh token is stored like a password (encrypted with the server
 //!   key); access tokens are kept in memory and renewed when they are about to
 //!   expire. Microsoft may hand out a new refresh token on renewal; it is saved.
@@ -80,7 +82,7 @@ pub fn providers(config: &AppConfig) -> Vec<Provider> {
             redirect_uri: redirect,
             auth_url: format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"),
             token_url: format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"),
-            scope: "offline_access openid email https://outlook.office.com/IMAP.AccessAsUser.All",
+            scope: "offline_access openid email https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send",
             imap_host: "outlook.office365.com",
             imap_port: 993,
         });

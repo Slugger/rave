@@ -410,6 +410,8 @@ pub async fn apply_filters_handler(
             email: session.email.clone(),
             password: session.password.clone(),
             tls_params: transport.smtp_tls_params.clone(),
+            starttls: None,
+            xoauth2: false,
         })
     };
 

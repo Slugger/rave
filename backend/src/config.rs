@@ -244,6 +244,11 @@ pub struct AppConfig {
     #[serde(default = "default_lmtp_recipient")]
     pub lmtp_recipient: String,
 
+    /// Let users send mail from an identity through another SMTP server (a
+    /// connected other account, or a server they enter) instead of SMTP_HOST.
+    #[serde(default = "default_true")]
+    pub identity_smtp_enabled: bool,
+
     /// Microsoft OAuth app (Azure app registration) for "Sign in with
     /// Microsoft" in Other accounts (Outlook.com / Hotmail / Microsoft 365
     /// IMAP). All three must be set; see docs/other-accounts.md.
