@@ -16,8 +16,6 @@ votes are welcome in the issues.
 - **Select all matching** a search or folder, not just the loaded rows.
 - **Unified inbox** across accounts.
 - **Mute thread**, follow-up reminders.
-- **Reading layout options**: reading pane right/bottom/off, conversation view on/off,
-  configurable mark-as-read delay.
 - **Swipe actions** in the message list on phones.
 - **Offline reading** of recent mail in the installed app.
 - **Export** a message or thread as `.eml`/mbox; forward as attachment.

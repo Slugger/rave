@@ -95,6 +95,13 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   past the bottom of the compose window.
 - **Date format** (Settings → Display): the browser's format or ISO (`2026-12-03 14:00`), an account
   setting that all devices follow; every date and time in Rav uses it, including the event form.
+- **Reading layout** (Settings → Display → Reading), account settings that all devices follow:
+  the reading pane right of the list, below it (a draggable divider, its height remembered per
+  device) or off (an opened message takes the list's place, with a back arrow and Escape); the list
+  pane button turns it off and back on. *Conversation view* can be turned off to list every message
+  on its own row (`threads=false` on the list endpoint). *Mark as read* when opened, after 2/5/10
+  seconds, or never; moving on before then leaves the message unread. Phones keep their own
+  layout.
 - **The view is in the URL**: a reload keeps the open folder, message, search or settings tab, and the
   browser's Back/Forward move between views.
 - **Templates** (canned replies): the Templates button in the compose toolbar lists them and inserts

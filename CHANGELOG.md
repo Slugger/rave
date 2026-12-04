@@ -28,6 +28,16 @@ version may change configuration or behaviour. Details of each change are in
   before are moved to the server on the next sync. On a server that does not allow
   new keywords, tags stay in Rave and the app says so.
 - Search: `tag:name` (`tag:"to do"`) and `-tag:name`.
+- **Reading layout** (Settings → Display → Reading), saved with the account:
+  - *Reading pane*: right of the list (as before), below it (drag the divider; its
+    height is remembered), or off (a message opens in place of the list; the back
+    arrow or Escape returns to it). The pane button in the list header turns it off
+    and back on.
+  - *Conversation view* off lists every message on its own row instead of one row
+    per conversation, and the reading pane shows just that message.
+  - *Mark as read*: when opened (as before), after 2, 5 or 10 seconds, or never
+    (then only *Mark as read* or `U`). Moving on before the delay leaves the
+    message unread.
 - Server-side Sieve filters can tag: "Tag with" writes `addflag "<keyword>"`
   (before any `fileinto`, so the filed copy carries the tag), and `addflag`/`setflag`
   with keywords in existing scripts (Roundcube's too) open as tag actions.
