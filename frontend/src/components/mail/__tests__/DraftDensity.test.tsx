@@ -64,6 +64,10 @@ vi.mock("@/stores/useComposeStore", () => ({
   },
 }));
 
+vi.mock("@/hooks/useSwipeActions", () => ({
+  useRowSwipe: () => ({ swipe: undefined, snoozeTarget: null, closeSnooze: () => {}, pickSnooze: () => {} }),
+}));
+
 vi.mock("../BulkActionBar", () => ({
   BulkActionBar: () => null,
 }));

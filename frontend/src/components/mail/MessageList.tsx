@@ -20,6 +20,8 @@ import { useUiStore } from "@/stores/useUiStore";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { MessageListItem } from "./MessageListItem";
+import { SnoozeSheet } from "./SnoozeSheet";
+import { useRowSwipe } from "@/hooks/useSwipeActions";
 import { formatFolderName, isDraftsFolder } from "./FolderTree";
 import { BulkActionBar } from "./BulkActionBar";
 import { Button } from "@/components/ui/button";
@@ -163,6 +165,9 @@ export function MessageList() {
     if (isDraftsFolder(activeFolder)) return;
     autoOpenMessage(newestUid);
   }, [activeFolder, newestUid, isTagView, isMobile, autoOpenMessage]);
+
+  // Swipe actions on the phone's rows (Settings → Display).
+  const { swipe, snoozeTarget, closeSnooze, pickSnooze } = useRowSwipe(isMobile, effectiveAnimationMode === "off");
 
   // Resolve tag name for header display.
   const activeTagName = tagsData?.tags.find((t) => t.id === activeTagId)?.name;
@@ -612,12 +617,16 @@ export function MessageList() {
                       onBulkToggle={toggleBulkSelect}
                       suppressHover={keyboardNav}
                       effectiveAnimationMode={effectiveAnimationMode}
+                      swipe={swipe}
                     />
                   </AnimatedDiv>
                 );
               })}
             </AnimatePresence>
           </div>
+          {snoozeTarget && (
+            <SnoozeSheet subject={snoozeTarget.subject} onClose={closeSnooze} onPick={pickSnooze} />
+          )}
           {isFetchingNextPage && (
             <div className="flex items-center justify-center py-2">
               <span className="text-xs text-muted-foreground">Loading more...</span>

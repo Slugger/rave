@@ -1,0 +1,155 @@
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { MessageDetail, MessageHeader } from "@/types/message";
+
+const m = vi.hoisted(() => ({
+  setFlags: vi.fn(),
+  move: vi.fn(),
+  remove: vi.fn(),
+  spam: vi.fn(),
+  ham: vi.fn(),
+  ensureMessage: vi.fn(),
+  folders: [] as { name: string; attributes: string[] }[],
+  toast: Object.assign(vi.fn(), { error: vi.fn() }),
+}));
+
+vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({}) }));
+vi.mock("sonner", () => ({ toast: m.toast }));
+vi.mock("@/hooks/useMessages", () => ({
+  ensureMessage: m.ensureMessage,
+  useUpdateFlags: () => ({ mutate: m.setFlags }),
+  useMoveMessage: () => ({ mutateAsync: m.move }),
+  useDeleteMessage: () => ({ mutate: m.remove }),
+}));
+vi.mock("@/hooks/useFolders", () => ({ useFolders: () => ({ data: { folders: m.folders } }) }));
+vi.mock("@/hooks/useSpamReport", () => ({
+  useReportSpam: () => ({ mutate: m.spam }),
+  useReportHam: () => ({ mutate: m.ham }),
+}));
+vi.mock("@/hooks/useSnooze", () => ({ useSnoozedFolder: () => "Snoozed" }));
+
+import { conversationUids, unreadConversationUids, useSwipeActions } from "../useSwipeActions";
+
+function row(over: Partial<MessageHeader> = {}): MessageHeader {
+  return {
+    uid: 10,
+    folder_id: "f" as MessageHeader["folder_id"],
+    folder_name: "INBOX",
+    subject: "Hi",
+    from_address: "a@x",
+    from_name: "A",
+    to_addresses: "",
+    date: "2026-12-01T10:00:00Z",
+    flags: "",
+    size: 1,
+    has_attachments: false,
+    snippet: "",
+    reaction: null,
+    tags: [],
+    thread_count: 1,
+    unread_count: 1,
+    ...over,
+  };
+}
+
+function thread(...items: [number, string, string][]): MessageDetail {
+  return {
+    thread: items.map(([uid, folder_name, flags]) => ({ uid, folder_name, flags })),
+  } as unknown as MessageDetail;
+}
+
+const folderList = (...names: string[]) => names.map((name) => ({ name, attributes: [] }));
+
+describe("conversation helpers", () => {
+  it("takes the row's folder only, row first, without duplicates", () => {
+    const detail = thread([8, "INBOX", "\\Seen"], [10, "INBOX", ""], [3, "Sent", "\\Seen"], [9, "INBOX", ""]);
+    expect(conversationUids(row(), detail)).toEqual([10, 8, 9]);
+    expect(conversationUids(row(), null)).toEqual([10]);
+  });
+
+  it("finds the unread messages of the conversation", () => {
+    const detail = thread([8, "INBOX", "\\Seen"], [9, "INBOX", ""], [10, "INBOX", "\\Seen"]);
+    expect(unreadConversationUids(row({ flags: "\\Seen" }), detail)).toEqual([9]);
+    expect(unreadConversationUids(row(), detail)).toEqual([10, 9]);
+    expect(unreadConversationUids(row({ flags: "\\Seen" }), null)).toEqual([10]);
+  });
+});
+
+describe("useSwipeActions", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    m.folders = folderList("INBOX", "Archive", "Trash", "Spam");
+    m.move.mockImplementation(async ({ uid }: { uid: number }) => ({ status: "ok", new_uid: uid + 100 }));
+  });
+
+  async function run(action: Parameters<ReturnType<typeof useSwipeActions>["run"]>[0], r: MessageHeader) {
+    const { result } = renderHook(() => useSwipeActions());
+    await act(() => result.current.run(action, r));
+    return result.current;
+  }
+
+  it("resolves the account's special folders", () => {
+    m.folders = [{ name: "INBOX", attributes: [] }, { name: "Skräp", attributes: ["\\Junk"] }];
+    const { result } = renderHook(() => useSwipeActions());
+    expect(result.current.folders).toEqual({ archive: null, trash: null, spam: "Skräp", snoozed: "Snoozed" });
+  });
+
+  it("read on an unread conversation marks all its unread messages read", async () => {
+    m.ensureMessage.mockResolvedValue(thread([10, "INBOX", ""], [7, "INBOX", ""], [6, "INBOX", "\\Seen"]));
+    await run("read", row({ thread_count: 3, unread_count: 2 }));
+    expect(m.setFlags.mock.calls.map((c) => [c[0].uid, c[0].add])).toEqual([[10, true], [7, true]]);
+  });
+
+  it("read on a read row marks it unread", async () => {
+    await run("read", row({ flags: "\\Seen", unread_count: 0 }));
+    expect(m.ensureMessage).not.toHaveBeenCalled();
+    expect(m.setFlags).toHaveBeenCalledWith({ folder: "INBOX", uid: 10, flags: ["\\Seen"], add: false });
+  });
+
+  it("star toggles the row's star", async () => {
+    await run("star", row({ flags: "\\Seen,\\Flagged" }));
+    expect(m.setFlags).toHaveBeenCalledWith({ folder: "INBOX", uid: 10, flags: ["\\Flagged"], add: false });
+  });
+
+  it("archive moves the whole conversation and Undo moves it back", async () => {
+    m.ensureMessage.mockResolvedValue(thread([10, "INBOX", ""], [7, "INBOX", ""], [3, "Sent", ""]));
+    await run("archive", row({ thread_count: 3 }));
+    expect(m.move.mock.calls.map((c) => c[0])).toEqual([
+      { fromFolder: "INBOX", toFolder: "Archive", uid: 10 },
+      { fromFolder: "INBOX", toFolder: "Archive", uid: 7 },
+    ]);
+    expect(m.toast).toHaveBeenCalledWith("Archived", expect.objectContaining({ action: expect.any(Object) }));
+    const undo = m.toast.mock.calls[0][1].action.onClick;
+    m.move.mockClear();
+    undo();
+    expect(m.move.mock.calls.map((c) => c[0])).toEqual([
+      { fromFolder: "Archive", toFolder: "INBOX", uid: 110 },
+      { fromFolder: "Archive", toFolder: "INBOX", uid: 107 },
+    ]);
+  });
+
+  it("delete moves to Trash, and deletes for good in Trash", async () => {
+    await run("delete", row());
+    expect(m.move).toHaveBeenCalledWith({ fromFolder: "INBOX", toFolder: "Trash", uid: 10 });
+    expect(m.toast).toHaveBeenCalledWith("Moved to trash", expect.anything());
+
+    await run("delete", row({ folder_name: "Trash", uid: 4 }));
+    expect(m.remove).toHaveBeenCalledWith({ folder: "Trash", uid: 4 }, expect.anything());
+  });
+
+  it("spam reports and moves; Undo reports ham and moves back", async () => {
+    await run("spam", row());
+    expect(m.spam).toHaveBeenCalledWith({ folder: "INBOX", uid: 10 });
+    expect(m.move).toHaveBeenCalledWith({ fromFolder: "INBOX", toFolder: "Spam", uid: 10 });
+    m.toast.mock.calls[0][1].action.onClick();
+    expect(m.ham).toHaveBeenCalledWith({ folder: "Spam", uid: 110 });
+    expect(m.move).toHaveBeenLastCalledWith({ fromFolder: "Spam", toFolder: "INBOX", uid: 110 });
+  });
+
+  it("a failed move says so", async () => {
+    m.move.mockRejectedValue(new Error("offline"));
+    await run("archive", row());
+    expect(m.toast.error).toHaveBeenCalledWith("Failed: offline");
+    expect(m.toast).not.toHaveBeenCalled();
+  });
+});

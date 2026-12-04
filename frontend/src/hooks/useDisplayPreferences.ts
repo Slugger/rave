@@ -3,6 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiPut } from "@/lib/api";
 import type { AnimationMode } from "@/lib/motion/config";
+import type { SwipeAction } from "@/lib/swipe";
 
 export interface DisplayPreferences {
   density: "compact" | "comfortable";
@@ -15,6 +16,9 @@ export interface DisplayPreferences {
   mobile_nav_style?: string | null;
   mobile_nav_tabs?: string | null;
   mobile_compose?: string | null;
+  /** What swiping a message row right / left does on a phone (lib/swipe.ts). */
+  swipe_right?: SwipeAction;
+  swipe_left?: SwipeAction;
   /** Seconds to wait before actually sending (0 = send immediately). */
   undo_send_delay: number;
   /** How dates are written: the browser's way or ISO (2026-12-03 14:00). */
@@ -35,6 +39,8 @@ interface UpdateDisplayPreferences {
   mobile_nav_style?: string | null;
   mobile_nav_tabs?: string | null;
   mobile_compose?: string | null;
+  swipe_right?: SwipeAction;
+  swipe_left?: SwipeAction;
   undo_send_delay?: number;
   date_format?: "browser" | "iso";
   palette?: string;

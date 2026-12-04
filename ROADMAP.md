@@ -18,7 +18,6 @@ votes are welcome in the issues.
 - **Mute thread**, follow-up reminders.
 - **Reading layout options**: reading pane right/bottom/off, conversation view on/off,
   configurable mark-as-read delay.
-- **Swipe actions** in the message list on phones.
 - **Offline reading** of recent mail in the installed app.
 - **Export** a message or thread as `.eml`/mbox; forward as attachment.
 - **Large attachments as links**.
