@@ -61,6 +61,111 @@ impl fmt::Display for ConnectError {
     }
 }
 
+impl ConnectError {
+    /// The error code for this failure (see [`codes`]), for the client to translate.
+    pub fn code(&self) -> &'static str {
+        match self {
+            ConnectError::ConnectionRefused => codes::SERVER_CONNECTION_REFUSED,
+            ConnectError::Timeout => codes::SERVER_TIMEOUT,
+            ConnectError::TlsHandshake => codes::SERVER_TLS_FAILED,
+            ConnectError::Unreachable => codes::SERVER_UNREACHABLE,
+            ConnectError::BadServerResponse => codes::SERVER_BAD_RESPONSE,
+        }
+    }
+}
+
+/// Stable error codes for the `code` field of the error envelope.
+///
+/// The frontend translates errors by code (`errors.server` in its messages)
+/// and shows the English `message` for codes it does not know, so a code must
+/// not change meaning once it is in use. Errors without a specific code keep
+/// the generic one of their kind (`BAD_REQUEST`, `INTERNAL_ERROR`, ...).
+pub mod codes {
+    // Sign-in
+    /// Wrong address or password (also a wrong TOTP code, a locked-out or
+    /// passkey-only account: the response must not tell these apart).
+    pub const INVALID_CREDENTIALS: &str = "INVALID_CREDENTIALS";
+    /// Email or password missing.
+    pub const CREDENTIALS_REQUIRED: &str = "CREDENTIALS_REQUIRED";
+    /// The account is already signed in in this browser.
+    pub const DUPLICATE_ACCOUNT: &str = "DUPLICATE_ACCOUNT";
+
+    // Connecting to the mail server (see `ConnectError::code`)
+    pub const SERVER_UNREACHABLE: &str = "SERVER_UNREACHABLE";
+    pub const SERVER_CONNECTION_REFUSED: &str = "SERVER_CONNECTION_REFUSED";
+    pub const SERVER_TIMEOUT: &str = "SERVER_TIMEOUT";
+    pub const SERVER_TLS_FAILED: &str = "SERVER_TLS_FAILED";
+    pub const SERVER_BAD_RESPONSE: &str = "SERVER_BAD_RESPONSE";
+
+    // Sending
+    /// The SMTP server did not accept the stored password.
+    pub const SMTP_AUTH_FAILED: &str = "SMTP_AUTH_FAILED";
+    /// The SMTP server refused the message for good (5xx); `detail` has its reply.
+    pub const SEND_REJECTED: &str = "SEND_REJECTED";
+    /// Sending failed otherwise; `detail` has the reason.
+    pub const SEND_FAILED: &str = "SEND_FAILED";
+    pub const NO_RECIPIENTS: &str = "NO_RECIPIENTS";
+    pub const EMPTY_MESSAGE: &str = "EMPTY_MESSAGE";
+    /// An attachment is over the upload limit; `detail` has the file name.
+    pub const ATTACHMENT_TOO_LARGE: &str = "ATTACHMENT_TOO_LARGE";
+
+    // Drafts and storage
+    /// The mailbox is over its quota.
+    pub const QUOTA_EXCEEDED: &str = "QUOTA_EXCEEDED";
+    /// The draft could not be written to the server; `detail` has the reason.
+    pub const DRAFT_SAVE_FAILED: &str = "DRAFT_SAVE_FAILED";
+
+    // Folders
+    pub const FOLDER_NAME_EMPTY: &str = "FOLDER_NAME_EMPTY";
+    pub const FOLDER_NAME_TOO_LONG: &str = "FOLDER_NAME_TOO_LONG";
+    pub const FOLDER_NAME_INVALID: &str = "FOLDER_NAME_INVALID";
+    /// Inbox, Sent, Drafts, Trash and Junk cannot be renamed or deleted.
+    pub const FOLDER_SYSTEM: &str = "FOLDER_SYSTEM";
+    pub const FOLDER_EXISTS: &str = "FOLDER_EXISTS";
+    /// The IMAP server refused to create/rename/delete; `detail` has its reply.
+    pub const FOLDER_CREATE_FAILED: &str = "FOLDER_CREATE_FAILED";
+    pub const FOLDER_RENAME_FAILED: &str = "FOLDER_RENAME_FAILED";
+    pub const FOLDER_DELETE_FAILED: &str = "FOLDER_DELETE_FAILED";
+
+    // Filters (Sieve)
+    /// The Sieve script could not be read (ManageSieve down or refused); `detail` has why.
+    pub const SIEVE_UNAVAILABLE: &str = "SIEVE_UNAVAILABLE";
+    /// The server did not accept the script; `detail` has its message.
+    pub const SIEVE_REJECTED: &str = "SIEVE_REJECTED";
+    /// Server-side Sieve is not set up (blocking senders needs it).
+    pub const SIEVE_NOT_CONFIGURED: &str = "SIEVE_NOT_CONFIGURED";
+    /// The rule cannot be saved as given; `detail` has why.
+    pub const FILTER_INVALID: &str = "FILTER_INVALID";
+
+    // Validation of settings and lists
+    pub const NAME_REQUIRED: &str = "NAME_REQUIRED";
+    pub const NAME_TOO_LONG: &str = "NAME_TOO_LONG";
+    pub const EMAIL_REQUIRED: &str = "EMAIL_REQUIRED";
+    pub const SUBJECT_TOO_LONG: &str = "SUBJECT_TOO_LONG";
+    pub const TEMPLATE_TOO_LARGE: &str = "TEMPLATE_TOO_LARGE";
+    /// A settings value the server does not accept; `detail` has the field.
+    pub const INVALID_SETTING: &str = "INVALID_SETTING";
+    /// The uploaded vCard file is missing or unreadable.
+    pub const CONTACTS_IMPORT_INVALID: &str = "CONTACTS_IMPORT_INVALID";
+}
+
+/// Whether a mail server's reply says the mailbox is over its quota (IMAP
+/// `[OVERQUOTA]`, RFC 5530, or the wording servers use without it).
+pub fn mentions_quota(reply: &str) -> bool {
+    let lower = reply.to_ascii_lowercase();
+    lower.contains("overquota") || lower.contains("quota exceeded") || lower.contains("over quota")
+}
+
+/// The code for a failed IMAP operation: a connection failure or a full
+/// mailbox has its own; anything else gets `otherwise`.
+pub fn imap_error_code(e: &crate::imap::error::ImapError, otherwise: &'static str) -> &'static str {
+    match e {
+        crate::imap::error::ImapError::ConnectionFailed(c) => c.code(),
+        other if mentions_quota(&other.to_string()) => codes::QUOTA_EXCEEDED,
+        _ => otherwise,
+    }
+}
+
 /// Structured JSON error envelope returned to clients.
 #[derive(Debug, Serialize)]
 struct ErrorEnvelope {
@@ -73,6 +178,9 @@ struct ErrorBody {
     code: String,
     message: String,
     status: u16,
+    /// Extra text for the translated message (a server's reply, a file name).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
 }
 
 /// Application-level error type that converts into an Axum response
@@ -90,12 +198,46 @@ pub enum AppError {
     BadRequest(String),
     /// Service unavailable (503).
     ServiceUnavailable(String),
+    /// `inner` with a specific code (see [`codes`]) in place of its generic
+    /// one, and optionally a detail for the translated text. Made with
+    /// [`AppError::with_code`]; status and message are `inner`'s.
+    Coded {
+        code: &'static str,
+        detail: Option<String>,
+        inner: Box<AppError>,
+    },
 }
 
 impl AppError {
-    /// Returns the HTTP status code for this error variant.
-    fn status_code(&self) -> StatusCode {
+    /// This error with a specific code (see [`codes`]), keeping its status and message.
+    pub fn with_code(self, code: &'static str) -> Self {
         match self {
+            AppError::Coded { detail, inner, .. } => AppError::Coded { code, detail, inner },
+            other => AppError::Coded { code, detail: None, inner: Box::new(other) },
+        }
+    }
+
+    /// This error with a detail for the translated text (a server's reply, a
+    /// file name). Only sent with a specific code, so call after `with_code`.
+    pub fn with_detail(self, detail: impl Into<String>) -> Self {
+        match self {
+            AppError::Coded { code, inner, .. } => AppError::Coded { code, detail: Some(detail.into()), inner },
+            other => other,
+        }
+    }
+
+    /// The error without its specific code.
+    pub fn base(&self) -> &AppError {
+        match self {
+            AppError::Coded { inner, .. } => inner.base(),
+            other => other,
+        }
+    }
+
+    /// Returns the HTTP status code for this error variant.
+    pub fn status_code(&self) -> StatusCode {
+        match self {
+            AppError::Coded { inner, .. } => inner.status_code(),
             AppError::InternalError(_) => StatusCode::INTERNAL_SERVER_ERROR,
             AppError::NotFound(_) => StatusCode::NOT_FOUND,
             AppError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
@@ -105,8 +247,9 @@ impl AppError {
     }
 
     /// Returns the error code string for this error variant.
-    fn error_code(&self) -> &'static str {
+    pub fn error_code(&self) -> &'static str {
         match self {
+            AppError::Coded { code, .. } => code,
             AppError::InternalError(_) => "INTERNAL_ERROR",
             AppError::NotFound(_) => "NOT_FOUND",
             AppError::Unauthorized(_) => "UNAUTHORIZED",
@@ -116,8 +259,9 @@ impl AppError {
     }
 
     /// Returns the human-readable message for this error variant.
-    fn message(&self) -> &str {
+    pub fn message(&self) -> &str {
         match self {
+            AppError::Coded { inner, .. } => inner.message(),
             AppError::InternalError(msg)
             | AppError::NotFound(msg)
             | AppError::Unauthorized(msg)
@@ -136,15 +280,20 @@ impl IntoResponse for AppError {
         // type, which left 503s showing up with no trace of why. Log here once,
         // covering every current and future site instead of duplicating a
         // warn! at each one.
-        if let AppError::ServiceUnavailable(msg) = &self {
-            tracing::warn!(message = %msg, "returning 503 Service Unavailable");
+        if let AppError::ServiceUnavailable(msg) = self.base() {
+            tracing::warn!(message = %msg, code = self.error_code(), "returning 503 Service Unavailable");
         }
 
+        let detail = match &self {
+            AppError::Coded { detail, .. } => detail.clone(),
+            _ => None,
+        };
         let envelope = ErrorEnvelope {
             error: ErrorBody {
                 code: self.error_code().to_string(),
                 message: self.message().to_string(),
                 status: status.as_u16(),
+                detail,
             },
         };
 
@@ -225,6 +374,73 @@ mod tests {
         assert_eq!(json["error"]["code"], "SERVICE_UNAVAILABLE");
         assert_eq!(json["error"]["message"], "IMAP down");
         assert_eq!(json["error"]["status"], 503);
+    }
+
+    #[tokio::test]
+    async fn coded_error_keeps_status_and_message_with_its_own_code() {
+        let err = AppError::BadRequest("Folder name cannot be empty".into()).with_code(codes::FOLDER_NAME_EMPTY);
+        let (status, json) = error_to_json(err).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["error"]["code"], "FOLDER_NAME_EMPTY");
+        assert_eq!(json["error"]["message"], "Folder name cannot be empty");
+        assert_eq!(json["error"]["status"], 400);
+        assert!(json["error"].get("detail").is_none(), "no detail unless given");
+    }
+
+    #[tokio::test]
+    async fn coded_error_carries_its_detail() {
+        let err = AppError::ServiceUnavailable("Failed to send email: Rejected by server: 554 no".into())
+            .with_code(codes::SEND_REJECTED)
+            .with_detail("554 no");
+        let (status, json) = error_to_json(err).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(json["error"]["code"], "SEND_REJECTED");
+        assert_eq!(json["error"]["detail"], "554 no");
+        assert!(json["error"]["message"].as_str().unwrap().starts_with("Failed to send email"));
+    }
+
+    #[test]
+    fn detail_without_a_code_is_dropped_and_a_new_code_keeps_the_detail() {
+        let plain = AppError::BadRequest("x".into()).with_detail("d");
+        assert!(matches!(plain, AppError::BadRequest(_)));
+        let recoded = AppError::BadRequest("x".into())
+            .with_code(codes::NAME_REQUIRED)
+            .with_detail("d")
+            .with_code(codes::NAME_TOO_LONG);
+        assert_eq!(recoded.error_code(), "NAME_TOO_LONG");
+        assert!(matches!(recoded, AppError::Coded { detail: Some(ref d), .. } if d == "d"));
+        assert!(matches!(recoded.base(), AppError::BadRequest(_)));
+    }
+
+    #[test]
+    fn generic_errors_keep_their_generic_codes() {
+        assert_eq!(AppError::BadRequest("x".into()).error_code(), "BAD_REQUEST");
+        assert_eq!(AppError::ServiceUnavailable("x".into()).error_code(), "SERVICE_UNAVAILABLE");
+    }
+
+    #[test]
+    fn connect_errors_have_distinct_codes() {
+        let all = [
+            ConnectError::ConnectionRefused,
+            ConnectError::Timeout,
+            ConnectError::TlsHandshake,
+            ConnectError::Unreachable,
+            ConnectError::BadServerResponse,
+        ];
+        let codes: std::collections::HashSet<_> = all.iter().map(ConnectError::code).collect();
+        assert_eq!(codes.len(), all.len());
+        assert_eq!(ConnectError::Unreachable.code(), "SERVER_UNREACHABLE");
+    }
+
+    #[test]
+    fn quota_replies_are_recognised() {
+        assert!(mentions_quota("NO [OVERQUOTA] Quota exceeded (mailbox for user is full)"));
+        assert!(mentions_quota("Mailbox is over quota"));
+        assert!(!mentions_quota("NO [ALREADYEXISTS] Mailbox exists"));
+        use crate::imap::error::ImapError;
+        assert_eq!(imap_error_code(&ImapError::ProtocolError("NO [OVERQUOTA] full".into()), "X"), "QUOTA_EXCEEDED");
+        assert_eq!(imap_error_code(&ImapError::ConnectionFailed(ConnectError::Timeout), "X"), "SERVER_TIMEOUT");
+        assert_eq!(imap_error_code(&ImapError::ProtocolError("NO".into()), "X"), "X");
     }
 
     #[test]

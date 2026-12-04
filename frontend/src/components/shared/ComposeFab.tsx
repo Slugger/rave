@@ -15,6 +15,7 @@ export function ComposeFab() {
   const { data: prefs } = useDisplayPreferences();
   const t = useTranslations("shell");
   const tn = useTranslations("nav");
+  const ta = useTranslations("reader.actions");
   const openCompose = useComposeStore((s) => s.openCompose);
   const hasTabBar = useBottomTabs().length > 1;
   const drawerOpen = useUiStore((s) => s.mobilePanelView === "sidebar");
@@ -39,7 +40,7 @@ export function ComposeFab() {
     <button
       type="button"
       onClick={() => (inCalendar ? openEventForm() : replying ? reply() : openCompose())}
-      aria-label={inCalendar ? t("newEvent") : replying ? t("reply") : tn("compose")}
+      aria-label={inCalendar ? t("newEvent") : replying ? ta("reply") : tn("compose")}
       className="md:hidden fixed z-30 flex items-center justify-center size-14 rounded-full bg-primary text-primary-foreground shadow-lg"
       style={{ bottom: `calc(env(safe-area-inset-bottom) + ${hasTabBar ? 72 : 16}px)`, right: "1rem" }}
     >

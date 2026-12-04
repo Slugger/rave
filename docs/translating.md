@@ -51,8 +51,18 @@ toast.success(translate("mailList")("movedToTrash"));
 `appLocale()` (`@/lib/dateLocale`) to `toLocaleDateString`/`Intl.*`, never `undefined`. It follows
 the language and the date format setting (ISO keeps the language's month names: `en-SE`, `sv-SE`).
 
-**Special folders** — `formatFolderName(name)` (FolderTree) gives Inbox/Sent/Drafts/... in the
-language shown; other IMAP folder names are shown as the server has them.
+**Server errors** — a failed request (`lib/api.ts`) throws an `ApiRequestError` whose `message`
+is already in the language shown: the server's error body has a stable `code` (and sometimes a
+`detail`, e.g. the mail server's reply) beside its English `message`, and `lib/apiErrors.ts` maps
+known codes to `errors.server.<key>` (`{detail}` filled in); other codes show the English message.
+So `toast.error(err.message)` needs nothing more. To translate another error, give it a code in
+`backend/src/error.rs` (`error::codes`, `AppError::…(msg).with_code(codes::X)`, `.with_detail(…)`),
+then add the code to `SERVER_ERROR_KEYS` and its text to `errors.server`. `errorMessage(err)` also
+turns a request that never got an answer into "Could not reach the server".
+
+**Special folders** — `formatFolderName(name)` (FolderTree) gives Inbox/Sent/Drafts/... (and
+Rave's own Snoozed folder, the one `GET /api/snooze` reports) in the language shown; other IMAP
+folder names are shown as the server has them.
 
 **Tests** — every `render`/`renderHook` from `@testing-library/react` already has the provider
 (English): `src/test/setup.ts` wraps it around the test's own wrapper, so existing tests need no
@@ -76,8 +86,8 @@ Note: jest-dom matchers (`toBeInTheDocument`) are not registered; use `toBeTruth
   durations), `folders` (special folders), `nav`, `shell`, `commandPalette`, `shortcuts`,
   `folderTree`, `accounts`, `errors`, `mailList`, `bulk`, `snooze`, `tags`, `moveTo`, `swipe`,
   `reader`, `invite`, `notifications`, `language`, `settings.<tab>` (plus `settings.tabs`,
-  `settings.groups`, `settings.panel`, `settings.index`). Still to come: `compose`, `search`,
-  `calendar`, `contacts`, `auth`.
+  `settings.groups`, `settings.panel`, `settings.index`), `contacts`, `auth` (login page, Add
+  account), `errors.server` (server error codes). Still to come: `compose`, `search`, `calendar`.
 - Keys are camelCase; nest by component or section where a namespace gets big
   (`reader.actions.reply`). One message per sentence; don't build sentences from pieces.
 - Put a word in `common`/`time` only when it really is generic; otherwise in the area's namespace,

@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { useUiStore } from "@/stores/useUiStore";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
+import { useTranslations } from "@/lib/i18n";
 
 /** Props for the ContactDialog component. */
 type ContactDialogProps = {
@@ -40,6 +41,8 @@ export function ContactDialog({
   initialCompany = "",
   initialNotes = "",
 }: ContactDialogProps) {
+  const t = useTranslations("contacts");
+  const tc = useTranslations("common");
   const [name, setName] = useState(initialName);
   const [email, setEmail] = useState(initialEmail);
   const [company, setCompany] = useState(initialCompany);
@@ -111,13 +114,14 @@ export function ContactDialog({
           >
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold text-foreground">
-            {mode === "edit" ? "Edit Contact" : "New Contact"}
+            {mode === "edit" ? t("editContact") : t("newContact")}
           </h2>
           <Button
             variant="ghost"
             size="icon-sm"
             onClick={onClose}
             className="text-muted-foreground"
+            aria-label={tc("close")}
           >
             <X className="size-4" />
           </Button>
@@ -125,46 +129,46 @@ export function ContactDialog({
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="contact-name">Name</Label>
+            <Label htmlFor="contact-name">{tc("name")}</Label>
             <Input
               id="contact-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="John Doe"
+              placeholder={t("dialog.namePlaceholder")}
             />
           </div>
 
           <div className="space-y-1.5">
             <Label htmlFor="contact-email">
-              Email <span className="text-destructive">*</span>
+              {t("dialog.email")} <span className="text-destructive" aria-hidden="true">*</span>
             </Label>
             <Input
               id="contact-email"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="john@example.com"
+              placeholder={t("dialog.emailPlaceholder")}
               required
             />
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="contact-company">Company</Label>
+            <Label htmlFor="contact-company">{t("dialog.company")}</Label>
             <Input
               id="contact-company"
               value={company}
               onChange={(e) => setCompany(e.target.value)}
-              placeholder="Acme Inc."
+              placeholder={t("dialog.companyPlaceholder")}
             />
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="contact-notes">Notes</Label>
+            <Label htmlFor="contact-notes">{t("dialog.notes")}</Label>
             <textarea
               id="contact-notes"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Add any notes..."
+              placeholder={t("dialog.notesPlaceholder")}
               rows={3}
               className="w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] outline-none resize-none dark:bg-input/30"
             />
@@ -177,12 +181,12 @@ export function ContactDialog({
               onClick={onClose}
               disabled={isPending}
             >
-              Cancel
+              {tc("cancel")}
             </Button>
             <Button type="submit" disabled={isPending || !email.trim()}>
               {isPending
-                ? mode === "edit" ? "Saving..." : "Creating..."
-                : mode === "edit" ? "Save Changes" : "Create Contact"}
+                ? mode === "edit" ? tc("saving") : t("dialog.creating")
+                : mode === "edit" ? t("dialog.saveChanges") : t("dialog.create")}
             </Button>
           </div>
         </form>

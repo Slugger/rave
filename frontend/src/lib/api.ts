@@ -3,15 +3,11 @@ import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { dropCache } from "@/lib/persistCache";
 import { translate } from "@/lib/i18n/runtime";
+import { ApiRequestError, type ApiErrorBody } from "@/lib/apiErrors";
 
 const API_BASE = (process.env.NEXT_PUBLIC_BASE_PATH || "") + "/api";
 
-interface ApiError {
-  code?: string;
-  message?: string;
-  status?: number;
-  accountId?: string;
-}
+type ApiError = ApiErrorBody;
 
 interface ErrorResponse {
   error?: ApiError;
@@ -71,13 +67,18 @@ function handleUnauthorized(status: number, wasLoggedIn: boolean): void {
     });
 }
 
-async function parseErrorResponse(res: Response): Promise<Error> {
-  const data: ErrorResponse = await res.json();
+/**
+ * The error a failed request throws: its message is the server's error in the
+ * language shown (lib/apiErrors.ts), with the code kept on the error.
+ */
+async function parseErrorResponse(res: Response): Promise<ApiRequestError> {
+  // A proxy in front of the server may answer with HTML (502, 504).
+  const data: ErrorResponse = await res.json().catch(() => ({}));
   const error = data.error ?? {};
   const wasLoggedIn = useAuthStore.getState().accounts.length > 0;
   handleAccountSessionExpired(error);
   handleUnauthorized(res.status, wasLoggedIn);
-  return new Error(error.message ?? translate("errors")("unexpected"));
+  return new ApiRequestError(error, res.status);
 }
 
 function getActiveAccountHeader(): Record<string, string> {

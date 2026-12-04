@@ -7,9 +7,9 @@ import { apiGet, apiPost } from "@/lib/api";
 import { resolveFolderId } from "@/lib/folders";
 import { useUiStore } from "@/stores/useUiStore";
 import type { MessagesResponse } from "@/types/message";
+import { DEFAULT_SNOOZED_FOLDER, rememberSnoozedFolder } from "@/lib/snoozedFolder";
 
-/** Name of the folder snoozed mail waits in, until the server says otherwise. */
-export const DEFAULT_SNOOZED_FOLDER = "Snoozed";
+export { DEFAULT_SNOOZED_FOLDER };
 
 export interface SnoozeItem {
   /** UID in the Snoozed folder, when the server's cache has the message. */
@@ -33,11 +33,13 @@ interface SnoozeResponse {
 
 /** The user's snoozes and their Snoozed folder. */
 export function useSnoozes() {
-  return useQuery({
+  const query = useQuery({
     queryKey: ["snoozes"],
     queryFn: () => apiGet<SnoozeList>("/snooze"),
     staleTime: 30_000,
   });
+  if (query.data) rememberSnoozedFolder(query.data.folder);
+  return query;
 }
 
 /** Name of the Snoozed folder (the default until one exists). */

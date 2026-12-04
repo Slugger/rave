@@ -165,7 +165,7 @@ pub(crate) async fn perform_send(
     let message_id = smtp_client
         .send_message(&smtp_creds, &message)
         .await
-        .map_err(|e| AppError::ServiceUnavailable(format!("Failed to send email: {e}")))?;
+        .map_err(send_error)?;
 
     // Best-effort: append a copy to the Sent folder via IMAP.
     // Don't fail the send if this fails.
@@ -222,6 +222,19 @@ pub(crate) async fn perform_send(
     Ok(message_id)
 }
 
+/// A failed SMTP submission, with a code for the client to translate.
+pub(crate) fn send_error(e: crate::smtp::error::SmtpError) -> AppError {
+    use crate::error::codes;
+    use crate::smtp::error::SmtpError;
+    let err = AppError::ServiceUnavailable(format!("Failed to send email: {e}"));
+    match e {
+        SmtpError::ConnectionFailed(c) => err.with_code(c.code()),
+        SmtpError::AuthenticationFailed => err.with_code(codes::SMTP_AUTH_FAILED),
+        SmtpError::Rejected(reply) => err.with_code(codes::SEND_REJECTED).with_detail(reply),
+        SmtpError::SendFailed(reason) => err.with_code(codes::SEND_FAILED).with_detail(reason),
+    }
+}
+
 /// Whether a failed `perform_send` is worth retrying. Setup-time failures
 /// (bad config, missing identity, unreadable attachment) won't fix
 /// themselves on a blind retry; SMTP auth failures mean the stored
@@ -233,6 +246,7 @@ pub(crate) fn is_retryable(err: &AppError) -> bool {
         AppError::ServiceUnavailable(msg) => {
             !msg.contains("Authentication failed") && !msg.contains("Rejected by server")
         }
+        AppError::Coded { inner, .. } => is_retryable(inner),
         AppError::InternalError(_) | AppError::NotFound(_) | AppError::BadRequest(_) | AppError::Unauthorized(_) => false,
     }
 }
@@ -358,7 +372,8 @@ pub(crate) fn validate_send_request(req: &SendRequest) -> Result<(), AppError> {
     if req.to.is_empty() && req.cc.is_empty() && req.bcc.is_empty() {
         return Err(AppError::BadRequest(
             "At least one recipient is required".to_string(),
-        ));
+        )
+        .with_code(crate::error::codes::NO_RECIPIENTS));
     }
 
     let has_subject = !req.subject.trim().is_empty();
@@ -367,7 +382,8 @@ pub(crate) fn validate_send_request(req: &SendRequest) -> Result<(), AppError> {
     if !has_subject && !has_text && !has_html {
         return Err(AppError::BadRequest(
             "Subject or body is required".to_string(),
-        ));
+        )
+        .with_code(crate::error::codes::EMPTY_MESSAGE));
     }
 
     Ok(())
@@ -611,8 +627,27 @@ mod tests {
     use super::*;
     use crate::smtp::error::SmtpError;
 
-    fn send_error(e: SmtpError) -> AppError {
-        AppError::ServiceUnavailable(format!("Failed to send email: {e}"))
+    #[test]
+    fn send_errors_have_codes_for_the_client() {
+        assert_eq!(send_error(SmtpError::AuthenticationFailed).error_code(), "SMTP_AUTH_FAILED");
+        assert_eq!(
+            send_error(SmtpError::ConnectionFailed(crate::error::ConnectError::TlsHandshake)).error_code(),
+            "SERVER_TLS_FAILED"
+        );
+        let rejected = send_error(SmtpError::Rejected("554 5.7.1 relay denied".into()));
+        assert_eq!(rejected.error_code(), "SEND_REJECTED");
+        assert!(matches!(rejected, AppError::Coded { detail: Some(ref d), .. } if d == "554 5.7.1 relay denied"));
+        assert_eq!(rejected.status_code(), axum::http::StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(send_error(SmtpError::SendFailed("x".into())).error_code(), "SEND_FAILED");
+    }
+
+    #[test]
+    fn validation_errors_have_codes() {
+        let req: SendRequest = serde_json::from_value(serde_json::json!({
+            "to": [], "cc": [], "bcc": [], "subject": "hi"
+        }))
+        .expect("request");
+        assert_eq!(validate_send_request(&req).unwrap_err().error_code(), "NO_RECIPIENTS");
     }
 
     #[test]

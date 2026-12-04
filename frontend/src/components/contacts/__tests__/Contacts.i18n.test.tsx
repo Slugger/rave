@@ -1,0 +1,123 @@
+import { fireEvent, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { renderWithIntl } from "@/test/intl";
+import type { Contact, ContactGroup } from "@/types/contact";
+
+const contact: Contact = {
+  id: "c1",
+  email: "anna@example.com",
+  name: "Anna Andersson",
+  company: "",
+  notes: "",
+  is_favorite: false,
+  last_contacted: null,
+  contact_count: 3,
+  source: "imported",
+  created_at: "2026-01-02T10:00:00Z",
+  updated_at: "2026-01-02T10:00:00Z",
+};
+const group: ContactGroup = { id: "g1", name: "Jobb", member_count: 1, created_at: "", updated_at: "" };
+
+// No exit animations: the detail pane swaps at once.
+vi.mock("framer-motion", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("framer-motion")>();
+  return { ...actual, AnimatePresence: ({ children }: { children: ReactNode }) => <>{children}</> };
+});
+
+const mutation = { mutate: vi.fn(), isPending: false, isSuccess: false, data: undefined };
+
+vi.mock("@/hooks/useContacts", () => ({
+  useContacts: () => ({
+    data: { pages: [{ contacts: [contact], total_count: 1 }] },
+    isLoading: false,
+    error: null,
+    fetchNextPage: vi.fn(),
+    hasNextPage: false,
+    isFetchingNextPage: false,
+  }),
+  useCreateContact: () => mutation,
+  useDeleteContact: () => mutation,
+  useImportContacts: () => mutation,
+  useUpdateContact: () => mutation,
+}));
+
+vi.mock("@/hooks/useContactGroups", () => ({
+  useContactGroups: () => ({ data: { groups: [group] } }),
+  useCreateGroup: () => mutation,
+  useUpdateGroup: () => mutation,
+  useDeleteGroup: () => mutation,
+  useGroupMembers: () => ({ data: undefined }),
+  useAddGroupMember: () => mutation,
+  useRemoveGroupMember: () => mutation,
+}));
+
+vi.mock("@/hooks/useIsMobile", () => ({ useIsMobile: () => false }));
+vi.mock("@/lib/api", () => ({ apiGet: vi.fn(async () => ({ members: [] })), apiDownload: vi.fn() }));
+
+import { ContactsPanel } from "../ContactsPanel";
+import { ContactDialog } from "../ContactDialog";
+import { GroupDialog } from "../GroupDialog";
+
+function wrapper({ children }: { children: ReactNode }) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+
+beforeAll(() => {
+  // jsdom has no IntersectionObserver (the list's infinite scroll).
+  globalThis.IntersectionObserver ??= class {
+    observe() {}
+    disconnect() {}
+    unobserve() {}
+    takeRecords() {
+      return [];
+    }
+  } as unknown as typeof IntersectionObserver;
+});
+
+describe("Contacts in Swedish", () => {
+  it("shows the panel, the list and the empty detail pane", () => {
+    renderWithIntl(<ContactsPanel />, { locale: "sv", wrapper });
+    expect(screen.getByRole("heading", { name: "Kontakter" })).toBeTruthy();
+    expect(screen.getByPlaceholderText("Sök kontakter…")).toBeTruthy();
+    expect(screen.getByLabelText("Importera kontakter (.vcf)")).toBeTruthy();
+    expect(screen.getByLabelText("Ny grupp")).toBeTruthy();
+    expect(screen.getByText("Alla")).toBeTruthy();
+    expect(screen.getByText("Välj en kontakt för att se detaljer")).toBeTruthy();
+  });
+
+  it("shows a contact's card", () => {
+    renderWithIntl(<ContactsPanel />, { locale: "sv", wrapper });
+    fireEvent.click(screen.getByText("Anna Andersson"));
+    expect(screen.getByLabelText("Redigera kontakt")).toBeTruthy();
+    expect(screen.getByLabelText("Lägg till i favoriter")).toBeTruthy();
+    expect(screen.getByText("3 interaktioner")).toBeTruthy();
+    expect(screen.getByText("Importerad")).toBeTruthy();
+    expect(screen.getByText(/^Skapad /)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Ta bort kontakt"));
+    expect(screen.getByText("Vill du ta bort den här kontakten?")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ta bort" })).toBeTruthy();
+  });
+
+  it("shows the new-contact dialog", () => {
+    renderWithIntl(<ContactDialog open onClose={vi.fn()} onSubmit={vi.fn()} isPending={false} />, { locale: "sv" });
+    expect(screen.getByRole("heading", { name: "Ny kontakt" })).toBeTruthy();
+    expect(screen.getByLabelText("Namn")).toBeTruthy();
+    expect(screen.getByLabelText(/E-postadress/)).toBeTruthy();
+    expect(screen.getByLabelText("Företag")).toBeTruthy();
+    expect(screen.getByLabelText("Anteckningar")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Skapa kontakt" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Avbryt" })).toBeTruthy();
+  });
+
+  it("shows the group dialog", () => {
+    renderWithIntl(<GroupDialog open onClose={vi.fn()} onSubmit={vi.fn()} isPending={false} title="Ny grupp" />, {
+      locale: "sv",
+    });
+    expect(screen.getByLabelText("Gruppnamn")).toBeTruthy();
+    expect(screen.getByPlaceholderText("t.ex. Jobb, Familj, Vänner")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Spara" })).toBeTruthy();
+  });
+});

@@ -39,8 +39,11 @@ import { useUiStore } from "@/stores/useUiStore";
 import { createFadeSlideVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import type { Contact } from "@/types/contact";
+import { useTranslations } from "@/lib/i18n";
 
 export function ContactsPanel() {
+  const t = useTranslations("contacts");
+  const tc = useTranslations("common");
   const [search, setSearch] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [groupDialogOpen, setGroupDialogOpen] = useState(false);
@@ -193,14 +196,15 @@ export function ContactsPanel() {
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div className="flex items-center gap-2">
             <Users className="size-5 text-primary" />
-            <h1 className="text-base font-semibold text-foreground">Contacts</h1>
+            <h1 className="text-base font-semibold text-foreground">{t("title")}</h1>
           </div>
           <div className="flex items-center gap-1">
             <Button
               variant="ghost"
               size="icon-sm"
               onClick={handleImport}
-              title="Import contacts (.vcf)"
+              title={t("importVcf")}
+              aria-label={t("importVcf")}
               disabled={importContacts.isPending}
             >
               <Upload className="size-4" />
@@ -209,7 +213,8 @@ export function ContactsPanel() {
               variant="ghost"
               size="icon-sm"
               onClick={handleExport}
-              title="Export contacts (.vcf)"
+              title={t("exportVcf")}
+              aria-label={t("exportVcf")}
             >
               <Download className="size-4" />
             </Button>
@@ -217,7 +222,8 @@ export function ContactsPanel() {
               variant="ghost"
               size="icon-sm"
               onClick={() => setGroupDialogOpen(true)}
-              title="New group"
+              title={t("newGroup")}
+              aria-label={t("newGroup")}
             >
               <FolderPlus className="size-4" />
             </Button>
@@ -225,9 +231,10 @@ export function ContactsPanel() {
               size="sm"
               onClick={() => setDialogOpen(true)}
               className="gap-1.5"
+              title={t("newContact")}
             >
               <UserPlus className="size-4" />
-              New
+              {t("new")}
             </Button>
           </div>
         </div>
@@ -244,9 +251,11 @@ export function ContactsPanel() {
         {/* Import status */}
         {importContacts.isSuccess && (
           <div className="border-b border-border bg-emerald-500/10 px-4 py-2 text-xs text-emerald-600 dark:text-emerald-400">
-            Imported: {importContacts.data.created} created,{" "}
-            {importContacts.data.updated} updated,{" "}
-            {importContacts.data.skipped} skipped
+            {t("imported", {
+              created: importContacts.data.created,
+              updated: importContacts.data.updated,
+              skipped: importContacts.data.skipped,
+            })}
           </div>
         )}
 
@@ -258,7 +267,9 @@ export function ContactsPanel() {
               onClick={() => setActiveGroupId(null)}
               active={activeGroupId === null}
             >
-              All {totalCount > 0 && <span className="opacity-60">({totalCount})</span>}
+              {totalCount > 0
+                ? t.rich("allCount", { count: totalCount, dim: (c) => <span className="opacity-60">{c}</span> })
+                : tc("all")}
             </Chip>
             {groups.map((g) => (
               <div key={g.id} className="group relative flex items-center">
@@ -278,7 +289,8 @@ export function ContactsPanel() {
                       setEditingGroup({ id: g.id, name: g.name });
                     }}
                     className="rounded p-0.5 text-muted-foreground hover:text-foreground"
-                    title="Rename group"
+                    title={t("renameGroup")}
+                    aria-label={t("renameGroup")}
                   >
                     <Pencil className="size-3" />
                   </button>
@@ -290,7 +302,8 @@ export function ContactsPanel() {
                       deleteGroup.mutate(g.id);
                     }}
                     className="rounded p-0.5 text-muted-foreground hover:text-destructive"
-                    title="Delete group"
+                    title={t("deleteGroup")}
+                    aria-label={t("deleteGroup")}
                   >
                     <Trash2 className="size-3" />
                   </button>
@@ -306,7 +319,8 @@ export function ContactsPanel() {
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <input
               type="text"
-              placeholder="Search contacts..."
+              placeholder={t("searchPlaceholder")}
+              aria-label={t("searchPlaceholder")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="h-8 w-full rounded-md border border-input bg-transparent pl-8 pr-3 text-sm placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] outline-none dark:bg-input/30"
@@ -324,7 +338,7 @@ export function ContactsPanel() {
 
           {error && (
             <div className="px-4 py-8 text-center text-sm text-destructive">
-              Failed to load contacts
+              {t("loadFailed")}
             </div>
           )}
 
@@ -333,10 +347,10 @@ export function ContactsPanel() {
               <Users className="size-10 text-muted-foreground/40" />
               <p className="text-sm text-muted-foreground">
                 {search
-                  ? "No contacts found"
+                  ? t("noResults")
                   : activeGroupId
-                    ? "No contacts in this group"
-                    : "No contacts yet"}
+                    ? t("emptyGroup")
+                    : t("empty")}
               </p>
               {!search && !activeGroupId && (
                 <Button
@@ -346,7 +360,7 @@ export function ContactsPanel() {
                   className="mt-2 gap-1.5"
                 >
                   <UserPlus className="size-4" />
-                  Add your first contact
+                  {t("addFirst")}
                 </Button>
               )}
             </div>
@@ -406,7 +420,7 @@ export function ContactsPanel() {
           <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-2">
             <button
               type="button"
-              aria-label="Back to contacts"
+              aria-label={t("backToContacts")}
               onClick={() => setSelectedContact(null)}
               className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
             >
@@ -446,7 +460,7 @@ export function ContactsPanel() {
               >
                 <Users className="size-12 text-muted-foreground/30" />
                 <p className="text-sm text-muted-foreground">
-                  Select a contact to view details
+                  {t("selectContact")}
                 </p>
               </AnimatedDiv>
             )}
@@ -468,7 +482,7 @@ export function ContactsPanel() {
         onClose={() => setGroupDialogOpen(false)}
         onSubmit={handleCreateGroup}
         isPending={createGroup.isPending}
-        title="New Group"
+        title={t("newGroup")}
       />
 
       {/* Rename group dialog */}
@@ -478,7 +492,7 @@ export function ContactsPanel() {
         onSubmit={handleUpdateGroup}
         isPending={updateGroup.isPending}
         initialName={editingGroup?.name ?? ""}
-        title="Rename Group"
+        title={t("renameGroup")}
       />
     </AnimatedDiv>
   );

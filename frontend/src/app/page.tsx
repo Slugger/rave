@@ -18,6 +18,8 @@ import { apiPost, fetchAccounts } from "@/lib/api";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useQueryClient } from "@tanstack/react-query";
 import { dropCache } from "@/lib/persistCache";
+import { ApiRequestError, errorMessage } from "@/lib/apiErrors";
+import { useTranslations } from "@/lib/i18n";
 import type {
   LoginResponse,
   LoginSuccess,
@@ -128,6 +130,8 @@ type LoginStep = "email" | "password" | "totp";
 // ---------------------------------------------------------------------------
 
 export default function Home() {
+  const t = useTranslations("auth");
+  const tc = useTranslations("common");
   const router = useRouter();
   const queryClient = useQueryClient();
   const setAccounts = useAuthStore((s) => s.setAccounts);
@@ -237,7 +241,10 @@ export default function Home() {
       queryClient.clear();
       applyViewFromHash();
       router.push(mailUrlKeepingView());
-    } catch {
+    } catch (err) {
+      // A passkey tied to an old password says so; other failures (no passkey
+      // for this address, ...) just go on to the password.
+      if (err instanceof ApiRequestError && err.code === "PASSKEY_CREDENTIAL_STALE") setError(err.message);
       setStep("password");
       setLoading(false);
     } finally {
@@ -282,8 +289,12 @@ export default function Home() {
       applyViewFromHash();
       router.push(mailUrlKeepingView());
     } catch (err) {
+      // On the code step a rejection is the password or the code: the server
+      // does not say which.
       setError(
-        err instanceof Error ? err.message : "An unexpected error occurred",
+        step === "totp" && err instanceof ApiRequestError && err.code === "INVALID_CREDENTIALS"
+          ? t("wrongPasswordOrCode")
+          : errorMessage(err),
       );
       setLoading(false);
     }
@@ -306,29 +317,31 @@ export default function Home() {
             Rave
           </h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Sign in to your account
+            {t("tagline")}
           </p>
         </div>
 
         <Card className="rounded-lg">
           <CardHeader>
             <CardTitle className="text-lg">
-              {step === "totp" ? "Two-factor authentication" : "Welcome back"}
+              {step === "totp" ? t("twoFactorTitle") : t("welcome")}
             </CardTitle>
             <CardDescription>
-              {step === "email" && "Enter your email to continue"}
-              {step === "totp" && "Enter the 6-digit code from your authenticator app."}
+              {step === "email" && t("enterEmail")}
+              {step === "totp" && t("enterCode")}
               {step === "password" && (
                 <>
-                  Signing in as{" "}
-                  <span className="font-medium text-foreground">{email}</span>
+                  {t.rich("signingInAs", {
+                    email,
+                    b: (chunks) => <span className="font-medium text-foreground">{chunks}</span>,
+                  })}
                   {" - "}
                   <button
                     type="button"
                     onClick={() => { setStep("email"); setPassword(""); setError(null); }}
                     className="text-primary hover:underline"
                   >
-                    Change
+                    {tc("change")}
                   </button>
                 </>
               )}
@@ -346,11 +359,11 @@ export default function Home() {
             {step === "email" && (
               <form onSubmit={handleEmailContinue} className="flex flex-col gap-4">
                 <div className="flex flex-col gap-2">
-                  <Label htmlFor="email">Email</Label>
+                  <Label htmlFor="email">{t("email")}</Label>
                   <Input
                     id="email"
                     type="email"
-                    placeholder="you@example.com"
+                    placeholder={t("emailPlaceholder")}
                     autoComplete="email"
                     required
                     disabled={loading}
@@ -376,7 +389,7 @@ export default function Home() {
                   size="lg"
                   disabled={loading}
                 >
-                  {loading ? "Checking..." : "Continue"}
+                  {loading ? t("checking") : tc("continue")}
                 </Button>
 
               </form>
@@ -389,11 +402,11 @@ export default function Home() {
                 className="flex flex-col gap-4"
               >
                 <div className="flex flex-col gap-2">
-                  <Label htmlFor="password">Password</Label>
+                  <Label htmlFor="password">{t("password")}</Label>
                   <Input
                     id="password"
                     type="password"
-                    placeholder="Enter your password"
+                    placeholder={t("passwordPlaceholder")}
                     autoComplete="current-password"
                     required
                     disabled={loading}
@@ -415,7 +428,7 @@ export default function Home() {
                     className="size-4 rounded border-muted-foreground/40 accent-primary"
                   />
                   <span className="text-sm text-muted-foreground">
-                    Keep me logged in
+                    {t("keepSignedIn")}
                   </span>
                 </label>
 
@@ -425,7 +438,7 @@ export default function Home() {
                   size="lg"
                   disabled={loading}
                 >
-                  {loading ? "Signing in..." : "Sign in"}
+                  {loading ? t("signingIn") : t("signIn")}
                 </Button>
 
               </form>
@@ -438,7 +451,7 @@ export default function Home() {
                 className="flex flex-col gap-4"
               >
                 <div className="flex flex-col gap-2">
-                  <Label htmlFor="totp_code">Verification code</Label>
+                  <Label htmlFor="totp_code">{t("verificationCode")}</Label>
                   <Input
                     ref={totpInputRef}
                     id="totp_code"
@@ -464,7 +477,7 @@ export default function Home() {
                     loading || totpCode.replace(/\s/g, "").length !== 6
                   }
                 >
-                  {loading ? "Verifying..." : "Verify"}
+                  {loading ? t("verifying") : t("verify")}
                 </Button>
 
                 <button
@@ -477,7 +490,7 @@ export default function Home() {
                   }}
                   className="text-sm text-muted-foreground hover:text-foreground text-center transition-colors"
                 >
-                  Use a different account
+                  {t("useDifferentAccount")}
                 </button>
               </form>
             )}
@@ -485,7 +498,7 @@ export default function Home() {
         </Card>
 
         <p className="mt-6 text-center text-xs text-muted-foreground">
-          Secure, private, and fast email.
+          {t("footer")}
         </p>
       </div>
     </div>
