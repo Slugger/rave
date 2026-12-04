@@ -303,7 +303,7 @@ pub enum MailDirection {
     Sent,
     /// Received mail: its sender wrote to the user.
     Received,
-    /// Junk or trash: the addresses are remembered, without recency.
+    /// Junk or trash: the addresses are not remembered.
     Ignored,
 }
 
@@ -319,6 +319,10 @@ pub fn populate_known_addresses(
     date_epoch: i64,
     direction: MailDirection,
 ) -> Result<(), String> {
+    // Junk and trash teach nothing: spam senders must not become suggestions.
+    if direction == MailDirection::Ignored {
+        return Ok(());
+    }
     if is_plausible_address(from_address) {
         let received = if direction == MailDirection::Received { date_epoch } else { 0 };
         conn.execute(
@@ -547,20 +551,20 @@ mod tests {
         let conn = open_test_db();
 
         // Populate known_addresses directly (simulating what happens at sync time).
-        populate_known_addresses(&conn, "alice@test.com", "Alice From", "[]", "[]", 0, MailDirection::Ignored).unwrap();
+        populate_known_addresses(&conn, "alice@test.com", "Alice From", "[]", "[]", 0, MailDirection::Received).unwrap();
         populate_known_addresses(
             &conn,
             "sender@other.com",
             "Sender",
             r#"[{"name":"Bob To","address":"bob@test.com"}]"#,
-            "[]", 0, MailDirection::Ignored)
+            "[]", 0, MailDirection::Received)
         .unwrap();
         populate_known_addresses(
             &conn,
             "sender@other.com",
             "Sender",
             "[]",
-            r#"[{"name":"Charlie Cc","address":"charlie@test.com"}]"#, 0, MailDirection::Ignored)
+            r#"[{"name":"Charlie Cc","address":"charlie@test.com"}]"#, 0, MailDirection::Received)
         .unwrap();
 
         let results = search_known_addresses(&conn, "test.com", 10).unwrap();
@@ -586,20 +590,20 @@ mod tests {
         .unwrap();
 
         // Populate known_addresses (simulating sync).
-        populate_known_addresses(&conn, "alice@test.com", "Alice From", "[]", "[]", 0, MailDirection::Ignored).unwrap();
+        populate_known_addresses(&conn, "alice@test.com", "Alice From", "[]", "[]", 0, MailDirection::Received).unwrap();
         populate_known_addresses(
             &conn,
             "bob@test.com",
             "Bob From",
             r#"[{"name":"Alice To","address":"alice@test.com"}]"#,
-            "[]", 0, MailDirection::Ignored)
+            "[]", 0, MailDirection::Received)
         .unwrap();
         populate_known_addresses(
             &conn,
             "charlie@test.com",
             "Charlie",
             "[]",
-            r#"[{"name":"Alice Cc","address":"alice@test.com"}]"#, 0, MailDirection::Ignored)
+            r#"[{"name":"Alice Cc","address":"alice@test.com"}]"#, 0, MailDirection::Received)
         .unwrap();
 
         // Search for "test.com" should exclude alice@test.com (she's a contact).
@@ -618,20 +622,20 @@ mod tests {
         let conn = open_test_db();
 
         // Populate known_addresses (simulating sync).
-        populate_known_addresses(&conn, "valid@test.com", "Valid User", "[]", "[]", 0, MailDirection::Ignored).unwrap();
+        populate_known_addresses(&conn, "valid@test.com", "Valid User", "[]", "[]", 0, MailDirection::Received).unwrap();
         populate_known_addresses(
             &conn,
             "sender@other.com",
             "Sender",
             r#"[{"name":"","address":"emptyname@test.com"}]"#,
-            r#"[{"name":"Cc Person","address":"ccperson@test.com"}]"#, 0, MailDirection::Ignored)
+            r#"[{"name":"Cc Person","address":"ccperson@test.com"}]"#, 0, MailDirection::Received)
         .unwrap();
         populate_known_addresses(
             &conn,
             "sender@other.com",
             "Sender",
             r#"[{"name":"Json Person","address":"json@test.com"}]"#,
-            "[]", 0, MailDirection::Ignored)
+            "[]", 0, MailDirection::Received)
         .unwrap();
 
         let results = search_known_addresses(&conn, "test.com", 10).unwrap();
@@ -648,9 +652,9 @@ mod tests {
     fn test_populate_known_addresses_deduplicates() {
         let conn = open_test_db();
 
-        populate_known_addresses(&conn, "alice@test.com", "Alice", "[]", "[]", 0, MailDirection::Ignored).unwrap();
+        populate_known_addresses(&conn, "alice@test.com", "Alice", "[]", "[]", 0, MailDirection::Received).unwrap();
         // Same email again with non-empty name -- should update the name.
-        populate_known_addresses(&conn, "alice@test.com", "Alice Different", "[]", "[]", 0, MailDirection::Ignored).unwrap();
+        populate_known_addresses(&conn, "alice@test.com", "Alice Different", "[]", "[]", 0, MailDirection::Received).unwrap();
 
         let results = search_known_addresses(&conn, "alice@test.com", 10).unwrap();
         assert_eq!(results.len(), 1);
@@ -662,7 +666,7 @@ mod tests {
         let conn = open_test_db();
 
         // Invalid JSON in to_addresses should not cause an error.
-        populate_known_addresses(&conn, "sender@test.com", "Sender", "not valid json", "[]", 0, MailDirection::Ignored)
+        populate_known_addresses(&conn, "sender@test.com", "Sender", "not valid json", "[]", 0, MailDirection::Received)
             .unwrap();
 
         let results = search_known_addresses(&conn, "sender@test.com", 10).unwrap();
@@ -706,7 +710,7 @@ mod tests {
         let r = address_recency(&conn).unwrap();
         assert_eq!(r["bob@test.com"], (100, 200));
         assert_eq!(r["me@test.com"], (0, 0));
-        assert_eq!(r["spam@test.com"], (0, 0));
+        assert!(!r.contains_key("spam@test.com"), "junk senders are not collected");
     }
 
     #[test]

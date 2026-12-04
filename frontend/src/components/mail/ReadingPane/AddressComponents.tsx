@@ -3,9 +3,9 @@
 import { useState, useCallback, useMemo, type ReactNode } from "react";
 import { Popover, Dialog } from "radix-ui";
 import { AnimatePresence } from "framer-motion";
-import { Send, Copy, UserPlus, X, Search } from "lucide-react";
+import { Send, Copy, UserPlus, UserCheck, X, Search } from "lucide-react";
 import { useComposeStore } from "@/stores/useComposeStore";
-import { useCreateContact } from "@/hooks/useContacts";
+import { useCreateContact, useIsContact } from "@/hooks/useContacts";
 import { ContactDialog } from "@/components/contacts/ContactDialog";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
@@ -23,6 +23,7 @@ function AddressPopover({
   children: ReactNode;
 }) {
   const createContact = useCreateContact();
+  const isContact = useIsContact(address);
   const [contactDialogOpen, setContactDialogOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const shouldAnimate = useUiStore((s) => s.effectiveAnimationMode) !== "off";
@@ -84,17 +85,24 @@ function AddressPopover({
               <Copy className="size-3.5 text-muted-foreground" />
               Copy address
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPopoverOpen(false);
-                setContactDialogOpen(true);
-              }}
-              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-            >
-              <UserPlus className="size-3.5 text-muted-foreground" />
-              Add to contacts
-            </button>
+            {isContact ? (
+              <p className="flex w-full items-center gap-2 px-3 py-2 text-sm text-muted-foreground">
+                <UserCheck className="size-3.5 text-primary" />
+                In your contacts
+              </p>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setPopoverOpen(false);
+                  setContactDialogOpen(true);
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+              >
+                <UserPlus className="size-3.5 text-muted-foreground" />
+                Add to contacts
+              </button>
+            )}
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>

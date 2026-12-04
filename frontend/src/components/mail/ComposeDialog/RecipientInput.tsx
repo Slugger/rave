@@ -11,6 +11,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { createFadeSlideVariants } from "@/lib/motion/variants";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { BookUser } from "lucide-react";
 
 type RecipientInputProps = {
   value: string;
@@ -230,8 +231,11 @@ export function RecipientInput({ value, onChange, placeholder, inputRef }: Recip
               )}
             >
               {result.highlightedName && (
-                <span className="font-medium">
+                <span className="flex items-center gap-1.5 font-medium">
                   <HighlightedText html={result.highlightedName} />
+                  {result.item.source === "contact" && (
+                    <BookUser className="size-3 shrink-0 text-primary" aria-label="In your contacts" />
+                  )}
                 </span>
               )}
               <span className={result.highlightedName ? "text-xs text-muted-foreground" : ""}>

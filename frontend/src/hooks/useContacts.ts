@@ -36,6 +36,7 @@ export function useCreateContact() {
     }) => apiPost<Contact>("/contacts", body as Record<string, unknown>),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["contacts"] });
+      queryClient.invalidateQueries({ queryKey: ["contacts-all-for-autocomplete"] });
     },
   });
 }
@@ -54,6 +55,7 @@ export function useUpdateContact() {
     }) => apiPost<Contact>("/contacts", body as Record<string, unknown>),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["contacts"] });
+      queryClient.invalidateQueries({ queryKey: ["contacts-all-for-autocomplete"] });
     },
   });
 }
@@ -64,6 +66,7 @@ export function useDeleteContact() {
     mutationFn: (id: string) => apiDelete(`/contacts/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["contacts"] });
+      queryClient.invalidateQueries({ queryKey: ["contacts-all-for-autocomplete"] });
     },
   });
 }
@@ -81,6 +84,7 @@ export function useImportContacts() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["contacts"] });
+      queryClient.invalidateQueries({ queryKey: ["contacts-all-for-autocomplete"] });
     },
   });
 }
@@ -96,4 +100,16 @@ export function useAutocomplete(query: string) {
     },
     enabled: query.length >= 2,
   });
+}
+
+/** Whether this address is in the address book (from the autocomplete list, fetched once). */
+export function useIsContact(email: string): boolean {
+  const { data } = useQuery({
+    queryKey: ["contacts-all-for-autocomplete"],
+    queryFn: () =>
+      apiGet<{ suggestions: { email: string; source?: string }[] }>("/contacts/autocomplete/all"),
+    staleTime: 5 * 60 * 1000,
+  });
+  const lower = email.toLowerCase();
+  return !!data?.suggestions.some((s) => s.source === "contact" && s.email.toLowerCase() === lower);
 }

@@ -137,6 +137,9 @@ export function sortRecipientResults(results: SearchResult[], query: string, sor
     if (sent !== 0) return sent
     const received = (b.item.lastReceived ?? 0) - (a.item.lastReceived ?? 0)
     if (received !== 0) return received
+    // Equally recent (often: never): address-book entries before collected ones.
+    const book = Number(b.item.source === "contact") - Number(a.item.source === "contact")
+    if (book !== 0) return book
     return b.score - a.score
   })
 }
