@@ -34,12 +34,17 @@ type MonthViewProps = {
   timeFormat: string;
   /** Sticker catalog - only passed when FEATURES.stickers is true. */
   stickerCatalog?: StickerDef[];
+  /** The date shown (default: the selected date). A swipe neighbour shows its own period. */
+  date?: Date;
+  /** A swipe neighbour beside the current page: its events are fetched but not polled. */
+  background?: boolean;
 };
 
-export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, stickerCatalog = [] }: MonthViewProps) {
+export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, stickerCatalog = [], date, background = false }: MonthViewProps) {
   // Phones show two events per day so six weeks fit on the screen.
   const maxChips = useIsMobile() ? 2 : 3;
-  const selectedDate = useCalendarStore((s) => s.selectedDate);
+  const storeDate = useCalendarStore((s) => s.selectedDate);
+  const selectedDate = date ?? storeDate;
   const setDate = useCalendarStore((s) => s.setDate);
   const setViewMode = useCalendarStore((s) => s.setViewMode);
   const selectEvent = useCalendarStore((s) => s.selectEvent);
@@ -52,7 +57,7 @@ export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, s
     () => getMonthViewRange(year, month, weekStartsOn),
     [year, month, weekStartsOn],
   );
-  const { data } = useCalendarEvents(range.start, range.end);
+  const { data } = useCalendarEvents(range.start, range.end, { background });
   const events = useMemo(() => data?.events ?? [], [data]);
 
   const fromDate = useMemo(() => range.start.slice(0, 10), [range.start]);

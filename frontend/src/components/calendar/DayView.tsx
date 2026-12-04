@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useEffect, useState } from "react";
+import { useMemo, useRef, useEffect, useLayoutEffect, useState } from "react";
 import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useCalendarEvents } from "@/hooks/useCalendar";
 import {
@@ -20,10 +20,15 @@ import type { CalendarEvent } from "@/types/calendar";
 
 type DayViewProps = {
   timeFormat: string;
+  /** The date shown (default: the selected date). A swipe neighbour shows its own period. */
+  date?: Date;
+  /** A swipe neighbour beside the current page: its events are fetched but not polled. */
+  background?: boolean;
 };
 
-export function DayView({ timeFormat }: DayViewProps) {
-  const selectedDate = useCalendarStore((s) => s.selectedDate);
+export function DayView({ timeFormat, date, background = false }: DayViewProps) {
+  const storeDate = useCalendarStore((s) => s.selectedDate);
+  const selectedDate = date ?? storeDate;
   const setDate = useCalendarStore((s) => s.setDate);
   const selectEvent = useCalendarStore((s) => s.selectEvent);
   const openEventForm = useCalendarStore((s) => s.openEventForm);
@@ -33,13 +38,14 @@ export function DayView({ timeFormat }: DayViewProps) {
     () => getDayViewRange(selectedDate),
     [selectedDate],
   );
-  const { data } = useCalendarEvents(range.start, range.end);
+  const { data } = useCalendarEvents(range.start, range.end, { background });
   const events = useMemo(() => data?.events ?? [], [data]);
 
   const hours = getHours();
 
-  // Scroll to 8am on mount
-  useEffect(() => {
+  // Scroll to 8am on mount (before paint; the calendar panel may then move
+  // it to where the page beside it is scrolled).
+  useLayoutEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 8 * 60;
     }
@@ -136,7 +142,7 @@ export function DayView({ timeFormat }: DayViewProps) {
       )}
 
       {/* Time grid */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto">
+      <div ref={scrollRef} data-calendar-scroll className="flex-1 overflow-y-auto">
         <div className="relative flex">
           {/* Time labels */}
           <div className="w-[60px] shrink-0 border-r border-border">

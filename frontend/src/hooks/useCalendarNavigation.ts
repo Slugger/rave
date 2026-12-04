@@ -2,6 +2,7 @@
 
 import { useCallback } from "react";
 import { useCalendarStore } from "@/stores/useCalendarStore";
+import { shiftCalendarDate } from "@/lib/calendarSwipe";
 import { useIsMobile } from "./useIsMobile";
 
 /** Shared calendar navigation - week steps by 3 on mobile, 7 on desktop. */
@@ -12,27 +13,11 @@ export function useCalendarNavigation() {
   const isMobile = useIsMobile();
 
   const goPrev = useCallback(() => {
-    const d = new Date(selectedDate);
-    if (viewMode === "month") {
-      d.setMonth(d.getMonth() - 1);
-    } else if (viewMode === "week") {
-      d.setDate(d.getDate() - (isMobile ? 3 : 7));
-    } else {
-      d.setDate(d.getDate() - 1);
-    }
-    setDate(d);
+    setDate(shiftCalendarDate(selectedDate, viewMode, -1, isMobile));
   }, [selectedDate, viewMode, isMobile, setDate]);
 
   const goNext = useCallback(() => {
-    const d = new Date(selectedDate);
-    if (viewMode === "month") {
-      d.setMonth(d.getMonth() + 1);
-    } else if (viewMode === "week") {
-      d.setDate(d.getDate() + (isMobile ? 3 : 7));
-    } else {
-      d.setDate(d.getDate() + 1);
-    }
-    setDate(d);
+    setDate(shiftCalendarDate(selectedDate, viewMode, 1, isMobile));
   }, [selectedDate, viewMode, isMobile, setDate]);
 
   return { goPrev, goNext, isMobile };
