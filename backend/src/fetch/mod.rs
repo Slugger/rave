@@ -33,6 +33,7 @@ pub mod cycle;
 pub mod deliver;
 #[cfg(test)]
 pub mod fake;
+pub mod guard;
 pub mod lmtp;
 pub mod matching;
 pub mod oauth;
@@ -174,6 +175,9 @@ pub struct FetchService {
     pub max_message_bytes: u32,
     /// FETCH_MAX_ACCOUNTS.
     pub max_accounts: u32,
+    /// Message bodies downloaded at once, server-wide
+    /// (FETCH_MAX_PARALLEL_DOWNLOADS): bounds the memory they take.
+    pub downloads: Arc<tokio::sync::Semaphore>,
     /// Logins of open sessions, for APPEND when no background login is kept.
     session_logins: Mutex<HashMap<String, ImapCredentials>>,
     /// OAuth providers the admin set up (Google, Microsoft).
@@ -204,10 +208,15 @@ pub async fn init(
         return Ok(None);
     }
     let key = crate::link_proxy::load_or_create_key_file(&config.data_dir, "fetch_account.key")?;
-    let connector = Arc::new(remote::RealConnector { policy: remote::NetPolicy::from_config(config) });
+    let max_message_bytes = config.fetch_max_message_mb.clamp(1, 1024).saturating_mul(1024 * 1024);
+    let connector = Arc::new(remote::RealConnector {
+        policy: remote::NetPolicy::from_config(config),
+        max_literal: max_message_bytes as u64 + (1 << 20),
+    });
     let mut svc = FetchService::new(&key, db, connector, local_imap, LmtpTarget::from_config(config), config.fetch_allow_plain_imap);
     svc.oauth = oauth::providers(config);
-    svc.max_message_bytes = config.fetch_max_message_mb.clamp(1, 1024).saturating_mul(1024 * 1024);
+    svc.max_message_bytes = max_message_bytes;
+    svc.downloads = Arc::new(tokio::sync::Semaphore::new(config.fetch_max_parallel_downloads.max(1) as usize));
     svc.max_accounts = config.fetch_max_accounts;
     let svc = Arc::new(svc);
     if !svc.oauth.is_empty() {
@@ -245,6 +254,7 @@ impl FetchService {
             allow_plain,
             max_message_bytes: 50 * 1024 * 1024,
             max_accounts: 10,
+            downloads: Arc::new(tokio::sync::Semaphore::new(4)),
             session_logins: Mutex::new(HashMap::new()),
             oauth: Vec::new(),
             tokens: oauth::TokenCache::default(),

@@ -106,6 +106,7 @@ mod tests {
             fetch_allow_private_hosts: false,
             fetch_max_message_mb: 50,
             fetch_max_accounts: 10,
+            fetch_max_parallel_downloads: 4,
             fetch_allow_plain_imap: false,
             lmtp_host: None,
             lmtp_port: 24,

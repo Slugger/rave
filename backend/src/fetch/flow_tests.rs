@@ -554,3 +554,24 @@ async fn too_large_messages_stay_at_the_source() {
     // Not fetched again either.
     assert_eq!(run_account(&svc, USER, &account).await.unwrap(), cycle::Report::default());
 }
+
+/// Message bodies are downloaded only with a permit from the server-wide
+/// limit (FETCH_MAX_PARALLEL_DOWNLOADS): with none free, the fetch waits.
+#[tokio::test]
+async fn downloads_wait_for_the_server_wide_limit() {
+    let e = env();
+    let remote = FakeRemote::new();
+    let local = Arc::new(MockImapClient::new());
+    let mut svc = service_with(Arc::clone(&e.db), remote.clone(), None, local.clone());
+    svc.downloads = Arc::new(tokio::sync::Semaphore::new(1));
+    svc.note_session(USER, local_creds());
+    let account = add_account(&svc, fields(false, None)).await;
+    run_account(&svc, USER, &account).await.unwrap();
+    remote.add("INBOX", Some("<w@x>"), "Waits", 0, &[]);
+    let held = svc.downloads.clone().acquire_owned().await.unwrap();
+    let blocked = tokio::time::timeout(std::time::Duration::from_millis(300), run_account(&svc, USER, &account)).await;
+    assert!(blocked.is_err(), "waits while no permit is free");
+    assert!(local.appended_dated.lock().unwrap().is_empty());
+    drop(held);
+    assert_eq!(run_account(&svc, USER, &account).await.unwrap().fetched, 1);
+}
