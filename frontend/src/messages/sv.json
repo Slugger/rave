@@ -1530,5 +1530,128 @@
       "yearStart": "Början av i år",
       "lastYearStart": "Början av förra året"
     }
+  },
+  "calendar": {
+    "title": "Kalender",
+    "newEvent": "Ny händelse",
+    "eventButton": "Händelse",
+    "views": {
+      "month": "Månad",
+      "week": "Vecka",
+      "day": "Dag",
+      "monthShort": "M",
+      "weekShort": "V",
+      "dayShort": "D"
+    },
+    "weekNumber": "v. {week}",
+    "weekNumberTitle": "Vecka {week}",
+    "allDay": "Heldag",
+    "moreEvents": "+{count} till",
+    "eventCount": "{count, plural, one {# händelse} other {# händelser}}",
+    "colors": {
+      "blue": "Blå",
+      "red": "Röd",
+      "green": "Grön",
+      "yellow": "Gul",
+      "purple": "Lila",
+      "pink": "Rosa",
+      "orange": "Orange",
+      "teal": "Turkos"
+    },
+    "form": {
+      "newTitle": "Ny händelse",
+      "editTitle": "Redigera händelse",
+      "titlePlaceholder": "Lägg till titel",
+      "titleLabel": "Titel",
+      "calendar": "Kalender",
+      "thisServer": "Rave (den här servern)",
+      "color": "Färg",
+      "start": "Start",
+      "end": "Slut",
+      "location": "Plats",
+      "addLocation": "Lägg till plats",
+      "description": "Beskrivning",
+      "addDescription": "Lägg till beskrivning",
+      "descriptionPlaceholder": "Lägg till beskrivning…",
+      "meetingLink": "Möteslänk",
+      "addMeetingLink": "Lägg till möteslänk",
+      "attendees": "Deltagare",
+      "addAttendees": "Lägg till deltagare",
+      "attendeesPlaceholder": "anna@example.com, bo@example.com",
+      "reminder": "Påminnelse",
+      "addReminder": "Lägg till påminnelse",
+      "reminderBefore": "{duration} före",
+      "removeField": "{field, select, location {Ta bort plats} description {Ta bort beskrivning} meetingUrl {Ta bort möteslänk} attendees {Ta bort deltagare} reminder {Ta bort påminnelse} other {Ta bort}}",
+      "create": "Spara",
+      "update": "Spara",
+      "saveFailed": "Kunde inte spara händelsen: {error}"
+    },
+    "detail": {
+      "joinMeeting": "Anslut till mötet",
+      "organizer": "Organisatör: {name}",
+      "inGoogle": "I Google Kalender",
+      "googleReadOnly": "Från en skrivskyddad Google-kalender",
+      "source": "Källa: {source}",
+      "repeats": "Upprepas",
+      "deleteEvent": "Ta bort händelse",
+      "confirmDelete": "Ta bort händelsen?",
+      "deleting": "Tar bort…"
+    },
+    "contextMenu": {
+      "confirmDelete": "Ta bort ”{title}”?",
+      "newEventAt": "Ny händelse kl. {time}",
+      "newEventOn": "Ny händelse den {date}",
+      "addSticker": "Lägg till klistermärke"
+    },
+    "stickers": {
+      "title": "Klistermärke för {date}",
+      "remove": "Ta bort klistermärke"
+    },
+    "google": {
+      "status": {
+        "accepted": "Tackat ja",
+        "tentative": "Kanske",
+        "declined": "Tackat nej",
+        "needsAction": "Har inte svarat"
+      },
+      "answers": {
+        "yes": "Ja",
+        "maybe": "Kanske",
+        "no": "Nej"
+      },
+      "guestStatus": "{guest} – {status}",
+      "joinWith": "Anslut med {name}",
+      "pin": "PIN-kod {pin}",
+      "organizer": "organisatör",
+      "you": "du",
+      "optional": "valfri",
+      "invitationMail": "Inbjudan",
+      "openInGoogle": "Öppna i Google Kalender",
+      "going": "Kommer du?",
+      "answerSent": "Svaret har skickats",
+      "answerFailed": "Kunde inte svara: {error}"
+    },
+    "dateField": {
+      "pickDate": "Välj datum",
+      "pickTime": "Välj tid",
+      "datePlaceholder": "ÅÅÅÅ-MM-DD",
+      "timePlaceholder": "TT:MM",
+      "dateTimePlaceholder": "ÅÅÅÅ-MM-DD TT:MM"
+    },
+    "recurrence": {
+      "daily": "{interval, plural, one {Varje dag} =2 {Varannan dag} other {Var {interval, selectordinal, one {#:a} other {#:e}} dag}}",
+      "weekdays": "Varje vardag (måndag till fredag)",
+      "weekly": "{interval, plural, one {Varje vecka} =2 {Varannan vecka} other {Var {interval, selectordinal, one {#:a} other {#:e}} vecka}}",
+      "weeklyOn": "{interval, plural, one {Varje vecka på {days}} =2 {Varannan vecka på {days}} other {Var {interval, selectordinal, one {#:a} other {#:e}} vecka på {days}}}",
+      "monthly": "{interval, plural, one {Varje månad} =2 {Varannan månad} other {Var {interval, selectordinal, one {#:a} other {#:e}} månad}}",
+      "monthlyOnDay": "{interval, plural, one {Varje månad} =2 {Varannan månad} other {Var {interval, selectordinal, one {#:a} other {#:e}} månad}} den {day, selectordinal, one {#:a} other {#:e}}",
+      "monthlyOnLastDay": "{interval, plural, one {Varje månad} =2 {Varannan månad} other {Var {interval, selectordinal, one {#:a} other {#:e}} månad}} den sista dagen",
+      "monthlyOnWeekday": "{interval, plural, one {Varje månad} =2 {Varannan månad} other {Var {interval, selectordinal, one {#:a} other {#:e}} månad}} den {ordinal, select, first {första} second {andra} third {tredje} fourth {fjärde} fifth {femte} other {sista}} {weekday, select, MO {måndagen} TU {tisdagen} WE {onsdagen} TH {torsdagen} FR {fredagen} SA {lördagen} other {söndagen}}",
+      "yearly": "{interval, plural, one {Varje år} =2 {Vartannat år} other {Vart {interval, selectordinal, one {#:a} other {#:e}} år}}",
+      "yearlyOn": "{interval, plural, one {Varje år den {date}} =2 {Vartannat år den {date}} other {Vart {interval, selectordinal, one {#:a} other {#:e}} år den {date}}}",
+      "other": "Upprepas",
+      "withCount": "{rule}, {count, plural, one {en gång} other {# gånger}}",
+      "withUntil": "{rule}, till och med {date}"
+    }
   }
 }

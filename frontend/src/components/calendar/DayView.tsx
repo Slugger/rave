@@ -16,6 +16,7 @@ import { EventListPopover, type EventListPopoverState } from "./EventListPopover
 import { EventChip } from "./EventChip";
 import { CalendarContextMenu, type CalendarContextMenuState } from "./CalendarContextMenu";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 import type { CalendarEvent } from "@/types/calendar";
 
 type DayViewProps = {
@@ -33,6 +34,7 @@ export function DayView({ timeFormat, date, background = false }: DayViewProps) 
   const selectEvent = useCalendarStore((s) => s.selectEvent);
   const openEventForm = useCalendarStore((s) => s.openEventForm);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const t = useTranslations("calendar");
 
   const range = useMemo(
     () => getDayViewRange(selectedDate),
@@ -116,7 +118,7 @@ export function DayView({ timeFormat, date, background = false }: DayViewProps) 
       {allDayEvents.length > 0 && (
         <div className="flex border-b border-border">
           <div className="w-[60px] shrink-0 border-r border-border px-1 py-1 text-[10px] text-muted-foreground">
-            All day
+            {t("allDay")}
           </div>
           <div className="flex-1 p-1 space-y-0.5">
             {allDayEvents.map((ev) => {
@@ -215,7 +217,7 @@ export function DayView({ timeFormat, date, background = false }: DayViewProps) 
                       >
                         <div className="truncate font-medium">{event.title}</div>
                         <div className="opacity-80">
-                          {formatTime(event.start_time, timeFormat)} -{" "}
+                          {formatTime(event.start_time, timeFormat)} –{" "}
                           {formatTime(event.end_time, timeFormat)}
                         </div>
                         {event.location && (
@@ -233,7 +235,7 @@ export function DayView({ timeFormat, date, background = false }: DayViewProps) 
                         setOverflowPopover({
                           anchor: e.currentTarget.getBoundingClientRect(),
                           events: group.all as unknown as CalendarEvent[],
-                          title: `${group.all.length} events`,
+                          title: t("eventCount", { count: group.all.length }),
                         });
                       }}
                       className="absolute right-1 z-10 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"

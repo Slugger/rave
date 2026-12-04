@@ -5,6 +5,7 @@ import { CalendarDays, Clock } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { getDateFormat } from "@/lib/dateLocale";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 
 /**
  * A date, date-and-time or time field. The browser's own field writes the date
@@ -35,6 +36,7 @@ export function DateTimeField({
   autoFocus?: boolean;
   className?: string;
 }) {
+  const t = useTranslations("calendar.dateField");
   const iso = getDateFormat() === "iso";
   const nativeType = timeOnly ? "time" : dateOnly ? "date" : "datetime-local";
   const pickerRef = useRef<HTMLInputElement>(null);
@@ -81,7 +83,7 @@ export function DateTimeField({
         id={id}
         value={draft}
         inputMode="numeric"
-        placeholder={timeOnly ? "HH:MM" : dateOnly ? "YYYY-MM-DD" : "YYYY-MM-DD HH:MM"}
+        placeholder={timeOnly ? t("timePlaceholder") : dateOnly ? t("datePlaceholder") : t("dateTimePlaceholder")}
         aria-label={ariaLabel}
         autoFocus={autoFocus}
         onChange={(e) => {
@@ -94,7 +96,7 @@ export function DateTimeField({
       />
       <button
         type="button"
-        aria-label={timeOnly ? "Pick a time" : "Pick a date"}
+        aria-label={timeOnly ? t("pickTime") : t("pickDate")}
         onClick={() => pickerRef.current?.showPicker?.()}
         className="absolute right-1 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent"
       >

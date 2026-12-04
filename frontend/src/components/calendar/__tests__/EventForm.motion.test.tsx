@@ -61,6 +61,6 @@ describe("EventForm motion transitions", () => {
 
     expect(screen.queryByTestId("calendar-event-form-overlay-transition")).toBeNull();
     expect(screen.queryByTestId("calendar-event-form-content-transition")).toBeNull();
-    expect(screen.getByText("New Event")).toBeTruthy();
+    expect(screen.getByText("New event")).toBeTruthy();
   });
 });

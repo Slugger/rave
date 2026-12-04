@@ -1,6 +1,5 @@
 "use client";
 
-import { appLocale } from "@/lib/dateLocale";
 import { useMemo, useState } from "react";
 import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useCalendarEvents } from "@/hooks/useCalendar";
@@ -24,6 +23,8 @@ import type { StickerDef } from "@/types/sticker";
 import { EventChip } from "./EventChip";
 import { CalendarContextMenu, type CalendarContextMenuState } from "./CalendarContextMenu";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
+import { formatCalendarDate } from "@/lib/i18n/format";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import type { CalendarEvent } from "@/types/calendar";
 
@@ -43,6 +44,7 @@ type MonthViewProps = {
 export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, stickerCatalog = [], date, background = false }: MonthViewProps) {
   // Phones show two events per day so six weeks fit on the screen.
   const maxChips = useIsMobile() ? 2 : 3;
+  const t = useTranslations("calendar");
   const storeDate = useCalendarStore((s) => s.selectedDate);
   const selectedDate = date ?? storeDate;
   const setDate = useCalendarStore((s) => s.setDate);
@@ -74,7 +76,8 @@ export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, s
     () => getMonthGrid(year, month, weekStartsOn),
     [year, month, weekStartsOn],
   );
-  const dayNames = useMemo(() => getDayNames(weekStartsOn), [weekStartsOn]);
+  // Not memoized: the names follow the language.
+  const dayNames = getDayNames(weekStartsOn);
 
   const eventsByDay = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>();
@@ -189,9 +192,9 @@ export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, s
               {showWeekNumbers && idx % 7 === 0 && (
                 <span
                   className="pointer-events-none absolute right-1 top-1.5 text-[10px] font-medium text-muted-foreground"
-                  title={`Week ${isoWeek(day)}`}
+                  title={t("weekNumberTitle", { week: isoWeek(day) })}
                 >
-                  w{isoWeek(day)}
+                  {t("weekNumber", { week: isoWeek(day) })}
                 </span>
               )}
               {FEATURES.stickers && stickersByDate?.get(formatDateISO(day)) && (
@@ -237,12 +240,12 @@ export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, s
                       setOverflowPopover({
                         anchor: e.currentTarget.getBoundingClientRect(),
                         events: dayEvents,
-                        title: day.toLocaleDateString(appLocale(), { weekday: "long", month: "long", day: "numeric" }),
+                        title: formatCalendarDate(day, "weekdayDayMonthLong"),
                       });
                     }}
                     className="text-[10px] text-muted-foreground hover:text-foreground"
                   >
-                    +{dayEvents.length - maxChips} more
+                    {t("moreEvents", { count: dayEvents.length - maxChips })}
                   </button>
                 )}
               </div>

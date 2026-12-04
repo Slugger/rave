@@ -1,6 +1,5 @@
 "use client";
 
-import { appLocale } from "@/lib/dateLocale";
 import { useMemo, useRef, useEffect, useLayoutEffect, useState } from "react";
 import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useCalendarEvents } from "@/hooks/useCalendar";
@@ -23,6 +22,8 @@ import { EventListPopover, type EventListPopoverState } from "./EventListPopover
 import { EventChip } from "./EventChip";
 import { CalendarContextMenu, type CalendarContextMenuState } from "./CalendarContextMenu";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
+import { capitalizeFirst, formatWeekday } from "@/lib/i18n/format";
 import type { CalendarEvent } from "@/types/calendar";
 
 type WeekViewProps = {
@@ -45,6 +46,7 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat, da
   const scrollRef = useRef<HTMLDivElement>(null);
   const WEEK_COL_CAP = 3;
   const isMobile = useIsMobile();
+  const t = useTranslations("calendar");
 
   const days = useMemo(
     () => isMobile ? getThreeDays(selectedDate) : getWeekDays(selectedDate, weekStartsOn),
@@ -144,8 +146,11 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat, da
         className="grid border-b border-border"
         style={{ gridTemplateColumns: `60px repeat(${days.length}, 1fr)` }}
       >
-        <div className="flex items-center justify-center border-r border-border text-[11px] font-medium text-muted-foreground">
-          {showWeekNumbers && days.length > 0 && `w${isoWeek(days[0])}`}
+        <div
+          className="flex items-center justify-center border-r border-border text-[11px] font-medium text-muted-foreground"
+          title={showWeekNumbers && days.length > 0 ? t("weekNumberTitle", { week: isoWeek(days[0]) }) : undefined}
+        >
+          {showWeekNumbers && days.length > 0 && t("weekNumber", { week: isoWeek(days[0]) })}
         </div>
         {days.map((day, i) => (
           <button
@@ -161,7 +166,7 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat, da
             )}
           >
             <div className="text-xs text-muted-foreground">
-              {day.toLocaleDateString(appLocale(), { weekday: "short" })}
+              {capitalizeFirst(formatWeekday(day.getDay()))}
             </div>
             <div
               className={cn(
@@ -182,7 +187,7 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat, da
           style={{ gridTemplateColumns: `60px repeat(${days.length}, 1fr)` }}
         >
           <div className="border-r border-border px-1 py-1 text-[10px] text-muted-foreground">
-            All day
+            {t("allDay")}
           </div>
           {days.map((day, i) => {
             const dayAllDay = allDayEvents.filter((ev) => {
@@ -307,7 +312,7 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat, da
                           setOverflowPopover({
                             anchor: e.currentTarget.getBoundingClientRect(),
                             events: group.all as unknown as CalendarEvent[],
-                            title: `${group.all.length} events`,
+                            title: t("eventCount", { count: group.all.length }),
                           });
                         }}
                         className="absolute right-0.5 z-10 rounded bg-muted px-1 py-0.5 text-[9px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"

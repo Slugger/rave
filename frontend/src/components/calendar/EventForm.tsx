@@ -28,6 +28,7 @@ import { toast } from "sonner";
 import { DateTimeField } from "./DateTimeField";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useFloatingWindow } from "@/hooks/useFloatingWindow";
+import { useTranslations } from "@/lib/i18n";
 const TARGET_KEY = "rav-calendar-target";
 const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -77,7 +78,18 @@ const FORM_DEFAULTS: FormState = {
   visible: OPTIONAL_FIELD_DEFAULTS,
 };
 
+/** A reminder's lead time: "15 minutes", "1 hour", "1 day". */
+function reminderDuration(minutes: number, tt: ReturnType<typeof useTranslations<"time">>): string {
+  if (minutes % 1440 === 0) return tt("days", { count: minutes / 1440 });
+  if (minutes % 60 === 0) return tt("hours", { count: minutes / 60 });
+  return tt("minutes", { count: minutes });
+}
+
 export function EventForm() {
+  const t = useTranslations("calendar");
+  const tf = useTranslations("calendar.form");
+  const tc = useTranslations("common");
+  const tt = useTranslations("time");
   const showEventForm = useCalendarStore((s) => s.showEventForm);
   const isMobile = useIsMobile();
   const { attachWindow, ...floating } = useFloatingWindow("event", 520, 560);
@@ -228,7 +240,7 @@ export function EventForm() {
             reminder_minutes: reminderMinutes ?? undefined,
             attendees: attendeesJson,
           },
-          { onSuccess: () => closeEventForm(), onError: (e) => toast.error(`Could not save the event: ${e.message}`) },
+          { onSuccess: () => closeEventForm(), onError: (e) => toast.error(tf("saveFailed", { error: e.message })) },
         );
       } else {
         const chosen = targetValid ? target : "";
@@ -253,19 +265,19 @@ export function EventForm() {
             reminder_minutes: reminderMinutes ?? undefined,
             attendees: attendeesJson,
           },
-          { onSuccess: () => closeEventForm(), onError: (e) => toast.error(`Could not save the event: ${e.message}`) },
+          { onSuccess: () => closeEventForm(), onError: (e) => toast.error(tf("saveFailed", { error: e.message })) },
         );
       }
     },
-    [form, isEditing, editingEventId, editingEvent, createEvent, updateEvent, closeEventForm, target, targetValid],
+    [form, isEditing, editingEventId, editingEvent, createEvent, updateEvent, closeEventForm, target, targetValid, tf],
   );
 
   const addButtons = [
-    { field: "location" as const, label: "Add location", icon: <MapPin className="size-3.5" /> },
-    { field: "description" as const, label: "Add description", icon: <AlignLeft className="size-3.5" /> },
-    { field: "meetingUrl" as const, label: "Add meeting link", icon: <Link className="size-3.5" /> },
-    { field: "attendees" as const, label: "Add attendees", icon: <Users className="size-3.5" /> },
-    { field: "reminder" as const, label: "Add reminder", icon: <Bell className="size-3.5" /> },
+    { field: "location" as const, label: tf("addLocation"), icon: <MapPin className="size-3.5" /> },
+    { field: "description" as const, label: tf("addDescription"), icon: <AlignLeft className="size-3.5" /> },
+    { field: "meetingUrl" as const, label: tf("addMeetingLink"), icon: <Link className="size-3.5" /> },
+    { field: "attendees" as const, label: tf("addAttendees"), icon: <Users className="size-3.5" /> },
+    { field: "reminder" as const, label: tf("addReminder"), icon: <Bell className="size-3.5" /> },
   ].filter((b) => !form.visible[b.field]);
 
   if (typeof document === "undefined") return null;
@@ -320,9 +332,9 @@ export function EventForm() {
               style={isMobile ? undefined : floating.dragProps.style}
             >
               <h2 className="text-lg font-semibold text-foreground">
-                {isEditing ? "Edit Event" : "New Event"}
+                {isEditing ? tf("editTitle") : tf("newTitle")}
               </h2>
-              <Button variant="ghost" size="icon-sm" onClick={closeEventForm} className="text-muted-foreground">
+              <Button variant="ghost" size="icon-sm" onClick={closeEventForm} className="text-muted-foreground" aria-label={tc("close")}>
                 <X className="size-4" />
               </Button>
             </div>
@@ -333,23 +345,23 @@ export function EventForm() {
                 id="event-title"
                 value={form.title}
                 onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
-                placeholder="Event title"
+                placeholder={tf("titlePlaceholder")}
                 required
                 autoFocus
                 maxLength={256}
-                aria-label="Event title"
+                aria-label={tf("titleLabel")}
               />
 
               {/* Calendar (new events only; an event stays in its calendar) */}
               {!isEditing && writableCalendars.length > 0 && (
                 <label className="flex items-center gap-2 text-sm">
-                  <span className="text-muted-foreground">Calendar</span>
+                  <span className="text-muted-foreground">{tf("calendar")}</span>
                   <select
                     value={targetValid ? target : ""}
                     onChange={(e) => setTarget(e.target.value)}
                     className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1.5 text-sm"
                   >
-                    <option value="">Rave (this server)</option>
+                    <option value="">{tf("thisServer")}</option>
                     {Object.entries(
                       writableCalendars.reduce<Record<string, typeof writableCalendars>>((acc, c) => {
                         (acc[c.account] ??= []).push(c);
@@ -376,9 +388,9 @@ export function EventForm() {
                   aria-labelledby="event-allday-label"
                 />
                 <span id="event-allday-label" className="text-sm font-medium text-foreground">
-                  All day
+                  {t("allDay")}
                 </span>
-                <div className="ml-auto flex gap-1.5">
+                <div className="ml-auto flex gap-1.5" role="group" aria-label={tf("color")}>
                   {EVENT_COLORS.map((c) => (
                     <button
                       key={c.value}
@@ -391,7 +403,9 @@ export function EventForm() {
                           ? "ring-2 ring-foreground ring-offset-2 ring-offset-background"
                           : "opacity-50 hover:opacity-100",
                       )}
-                      title={c.name}
+                      title={t(`colors.${c.value}`)}
+                      aria-label={t(`colors.${c.value}`)}
+                      aria-pressed={form.color === c.value}
                     />
                   ))}
                 </div>
@@ -400,7 +414,7 @@ export function EventForm() {
               {/* Start / End */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <Label htmlFor="event-start">Start</Label>
+                  <Label htmlFor="event-start">{tf("start")}</Label>
                   <DateTimeField
                     id="event-start"
                     dateOnly={form.allDay}
@@ -410,7 +424,7 @@ export function EventForm() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="event-end">End</Label>
+                  <Label htmlFor="event-end">{tf("end")}</Label>
                   <DateTimeField
                     id="event-end"
                     dateOnly={form.allDay}
@@ -425,12 +439,12 @@ export function EventForm() {
               <AnimatePresence initial={false}>
                 {form.visible.location && (
                   <AnimatedDiv key="field-location" variants={fieldMotionProps} initial="initial" animate="animate" exit="exit">
-                    <OptionalField label="Location" onRemove={() => hideField("location")}>
+                    <OptionalField label={tf("location")} removeLabel={tf("removeField", { field: "location" })} onRemove={() => hideField("location")}>
                       <Input
                         id="event-location"
                         value={form.location}
                         onChange={(e) => setForm((f) => ({ ...f, location: e.target.value }))}
-                        placeholder="Add location"
+                        placeholder={tf("addLocation")}
                         autoFocus
                         maxLength={256}
                       />
@@ -439,12 +453,12 @@ export function EventForm() {
                 )}
                 {form.visible.description && (
                   <AnimatedDiv key="field-description" variants={fieldMotionProps} initial="initial" animate="animate" exit="exit">
-                    <OptionalField label="Description" onRemove={() => hideField("description")}>
+                    <OptionalField label={tf("description")} removeLabel={tf("removeField", { field: "description" })} onRemove={() => hideField("description")}>
                       <textarea
                         id="event-description"
                         value={form.description}
                         onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-                        placeholder="Add description..."
+                        placeholder={tf("descriptionPlaceholder")}
                         rows={3}
                         autoFocus
                         className="w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-2 text-base shadow-xs placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] outline-none resize-none dark:bg-input/30 md:text-sm"
@@ -454,7 +468,7 @@ export function EventForm() {
                 )}
                 {form.visible.meetingUrl && (
                   <AnimatedDiv key="field-meeting-url" variants={fieldMotionProps} initial="initial" animate="animate" exit="exit">
-                    <OptionalField label="Meeting link" onRemove={() => hideField("meetingUrl")}>
+                    <OptionalField label={tf("meetingLink")} removeLabel={tf("removeField", { field: "meetingUrl" })} onRemove={() => hideField("meetingUrl")}>
                       <Input
                         id="event-meeting-url"
                         type="url"
@@ -468,12 +482,12 @@ export function EventForm() {
                 )}
                 {form.visible.attendees && (
                   <AnimatedDiv key="field-attendees" variants={fieldMotionProps} initial="initial" animate="animate" exit="exit">
-                    <OptionalField label="Attendees" onRemove={() => hideField("attendees")}>
+                    <OptionalField label={tf("attendees")} removeLabel={tf("removeField", { field: "attendees" })} onRemove={() => hideField("attendees")}>
                       <Input
                         id="event-attendees"
                         value={form.attendees}
                         onChange={(e) => setForm((f) => ({ ...f, attendees: e.target.value }))}
-                        placeholder="alice@example.com, bob@example.com"
+                        placeholder={tf("attendeesPlaceholder")}
                         autoFocus
                       />
                     </OptionalField>
@@ -481,15 +495,17 @@ export function EventForm() {
                 )}
                 {form.visible.reminder && (
                   <AnimatedDiv key="field-reminder" variants={fieldMotionProps} initial="initial" animate="animate" exit="exit">
-                    <OptionalField label="Reminder" onRemove={() => hideField("reminder")}>
+                    <OptionalField label={tf("reminder")} removeLabel={tf("removeField", { field: "reminder" })} onRemove={() => hideField("reminder")}>
                       <select
                         id="event-reminder"
                         value={form.reminderMinutes ?? ""}
                         onChange={(e) => setForm((f) => ({ ...f, reminderMinutes: e.target.value ? Number(e.target.value) : null }))}
                         className="h-9 w-full rounded-md border border-input bg-background px-3 text-base text-foreground shadow-xs outline-none focus:border-ring focus:ring-[3px] focus:ring-ring/50 dark:bg-input/30 md:text-sm"
                       >
-                        {REMINDER_OPTIONS.map((opt) => (
-                          <option key={opt.label} value={opt.value ?? ""}>{opt.label}</option>
+                        {REMINDER_OPTIONS.map((minutes) => (
+                          <option key={minutes ?? "none"} value={minutes ?? ""}>
+                            {minutes === null ? tc("none") : tf("reminderBefore", { duration: reminderDuration(minutes, tt) })}
+                          </option>
                         ))}
                       </select>
                     </OptionalField>
@@ -517,10 +533,10 @@ export function EventForm() {
               {/* Actions */}
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" onClick={closeEventForm} disabled={isPending}>
-                  Cancel
+                  {tc("cancel")}
                 </Button>
                 <Button type="submit" disabled={isPending || !form.title.trim()}>
-                  {isPending ? "Saving..." : isEditing ? "Update Event" : "Create Event"}
+                  {isPending ? tc("saving") : isEditing ? tf("update") : tf("create")}
                 </Button>
               </div>
             </form>
@@ -535,10 +551,12 @@ export function EventForm() {
 /** Wraps an optional field with a label row and remove button. */
 function OptionalField({
   label,
+  removeLabel,
   onRemove,
   children,
 }: {
   label: string;
+  removeLabel: string;
   onRemove: () => void;
   children: React.ReactNode;
 }) {
@@ -550,7 +568,7 @@ function OptionalField({
           type="button"
           onClick={onRemove}
           className="text-muted-foreground transition-colors hover:text-foreground"
-          aria-label={`Remove ${label}`}
+          aria-label={removeLabel}
         >
           <X className="size-3.5" />
         </button>
