@@ -377,7 +377,15 @@
       "planWhy": "Hämtade av Rave: {fetched}, finns här: {here}.",
       "planKept": "{count, plural, =0 {Inget behålls.} one {Behålls: # meddelande som inte finns på den här servern.} other {Behålls: # meddelanden som inte finns på den här servern.}}",
       "planCapped": "Fler än 2 000 meddelanden: resten tas vid nästa körning.",
-      "noSubject": "(inget ämne)"
+      "noSubject": "(inget ämne)",
+      "signInWith": "Logga in med {provider}",
+      "signInHint": "Inget lösenord behövs. Rave får bara tillgång till den här brevlådan.",
+      "signedInWith": "Inloggad med {provider} som {user}. Lägg till kontot igen med samma inloggning för att förnya åtkomsten.",
+      "oauthConnected": "Kontot är anslutet. Ny e-post hämtas från och med nu.",
+      "oauthCancelled": "Inloggningen avbröts",
+      "oauthExpired": "Inloggningen tog för lång tid eller startades i en annan webbläsare. Försök igen.",
+      "oauthImap": "Inloggad, men brevlådan nekade IMAP-åtkomst. Kontrollera att IMAP är påslaget för kontot.",
+      "oauthFailed": "Inloggningen misslyckades. Försök igen, eller fråga administratören."
     },
     "calendars": {
       "title": "Kalendrar",

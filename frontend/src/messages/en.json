@@ -377,7 +377,15 @@
       "planWhy": "Fetched by Rave: {fetched}, found here: {here}.",
       "planKept": "{count, plural, =0 {Nothing is kept.} one {Kept: # message not on this server.} other {Kept: # messages not on this server.}}",
       "planCapped": "More than 2,000 messages: the rest go in the next run.",
-      "noSubject": "(no subject)"
+      "noSubject": "(no subject)",
+      "signInWith": "Sign in with {provider}",
+      "signInHint": "No password needed; Rave gets access to this mailbox only.",
+      "signedInWith": "Signed in with {provider} as {user}. To renew the access, add the account again with the same sign-in.",
+      "oauthConnected": "Account connected. New mail will be fetched from now on.",
+      "oauthCancelled": "Sign-in cancelled",
+      "oauthExpired": "The sign-in took too long or was started in another browser. Try again.",
+      "oauthImap": "Signed in, but the mailbox refused IMAP access. Check that IMAP is turned on for the account.",
+      "oauthFailed": "The sign-in failed. Try again, or ask the administrator."
     },
     "calendars": {
       "title": "Calendars",

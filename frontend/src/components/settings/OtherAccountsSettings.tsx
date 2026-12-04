@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Download, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import {
   useDeleteFetchAccount,
   useFetchAccounts,
   useFetchNow,
+  useOAuthStart,
   useSaveFetchAccount,
   useTestFetchAccount,
   type AutoconfigResult,
@@ -20,7 +21,7 @@ import {
   type FetchTestResult,
 } from "@/hooks/useFetchAccounts";
 import { errorMessage } from "@/lib/apiErrors";
-import { useTranslations } from "@/lib/i18n";
+import { translate, useTranslations } from "@/lib/i18n";
 import { formatNumber } from "@/lib/i18n/format";
 import { formatAgo } from "./format";
 import {
@@ -41,6 +42,18 @@ const FOUND_VIA = {
   autoconfig: "foundViaAutoconfig",
   srv: "foundViaSrv",
   provider: "foundViaProvider",
+} as const;
+
+const PROVIDER_NAME: Record<string, string> = { google: "Google", microsoft: "Microsoft" };
+
+/** Back from a provider's sign-in: `?fetch_oauth=<outcome>`. */
+const OAUTH_OUTCOMES = {
+  connected: ["oauthConnected", "success"],
+  cancelled: ["oauthCancelled", "error"],
+  expired: ["oauthExpired", "error"],
+  imap: ["oauthImap", "error"],
+  unavailable: ["oauthFailed", "error"],
+  failed: ["oauthFailed", "error"],
 } as const;
 
 const APP_PASSWORD_HINT = {
@@ -124,11 +137,14 @@ function AccountForm({
   account,
   lmtp,
   allowPlain,
+  oauth,
   onDone,
 }: {
   account?: FetchAccount;
   lmtp: boolean;
   allowPlain: boolean;
+  /** Providers offering "Sign in with ...". */
+  oauth: string[];
   onDone: () => void;
 }) {
   const t = useTranslations("settings.otherAccounts");
@@ -140,6 +156,8 @@ function AccountForm({
   const autoconfig = useAutoconfig();
   const test = useTestFetchAccount();
   const save = useSaveFetchAccount();
+  const oauthStart = useOAuthStart();
+  const viaOauth = !!account && account.auth !== "password";
   const set = (patch: Partial<FormState>) => {
     setForm((f) => ({ ...f, ...patch }));
     setTested(null);
@@ -186,7 +204,26 @@ function AccountForm({
     );
   };
 
+  const signIn = (provider: string) => {
+    const input = toInput(form);
+    oauthStart.mutate(
+      {
+        provider,
+        options: {
+          name: input.name,
+          fetch_spam: input.fetch_spam,
+          apply_filters: input.apply_filters,
+          cleanup_days: input.cleanup_days,
+          backfill_days: input.backfill_days,
+        },
+      },
+      { onError: (e) => setTestError(errorMessage(e)) },
+    );
+  };
+
   const ready = form.host.trim() && form.username.trim() && (account || form.password);
+  // The provider an address belongs to, when it can sign in with OAuth here.
+  const suggested = found?.provider && oauth.includes(found.provider) ? found.provider : null;
   const hintKey =
     found?.hint === "oauth"
       ? "hintOauth"
@@ -222,15 +259,39 @@ function AccountForm({
               {found.server ? t(FOUND_VIA[found.server.source]) : t("notFound")}
             </p>
           )}
-          {hintKey && <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">{t(hintKey)}</p>}
+          {hintKey && !suggested && <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">{t(hintKey)}</p>}
+          {oauth.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {oauth.map((p) => (
+                <Button
+                  key={p}
+                  type="button"
+                  variant={suggested === p ? "default" : "outline"}
+                  onClick={() => signIn(p)}
+                  disabled={oauthStart.isPending}
+                >
+                  {t("signInWith", { provider: PROVIDER_NAME[p] ?? p })}
+                </Button>
+              ))}
+              <span className="text-xs text-muted-foreground">{t("signInHint")}</span>
+            </div>
+          )}
         </div>
       )}
 
+      {viaOauth && (
+        <p className="text-sm text-muted-foreground">
+          {t("signedInWith", { provider: PROVIDER_NAME[account.auth] ?? account.auth, user: account.username })}
+        </p>
+      )}
+
       <div className="grid gap-4 sm:grid-cols-2">
-        <div>
+        <div className={viaOauth ? "sm:col-span-2" : undefined}>
           <label htmlFor="fetch-name" className={fieldLabelClass}>{t("name")}</label>
           <input id="fetch-name" value={form.name} onChange={(e) => set({ name: e.target.value })} className={inputClass} placeholder={t("namePlaceholder")} />
         </div>
+        {!viaOauth && (
+          <>
         <div>
           <label htmlFor="fetch-username" className={fieldLabelClass}>{t("username")}</label>
           <input id="fetch-username" autoComplete="off" value={form.username} onChange={(e) => set({ username: e.target.value })} className={inputClass} />
@@ -274,6 +335,8 @@ function AccountForm({
           />
           <p className="mt-1 text-xs text-muted-foreground">{t("passwordHint")}</p>
         </div>
+          </>
+        )}
       </div>
 
       <div className="divide-y divide-border rounded-md border border-border bg-background px-3">
@@ -343,11 +406,11 @@ function AccountForm({
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" onClick={runTest} disabled={!ready || test.isPending}>
+        <Button type="button" variant="outline" onClick={runTest} disabled={!(ready || viaOauth) || test.isPending}>
           {test.isPending && <Loader2 className="size-4 animate-spin" />}
           {t("test")}
         </Button>
-        <Button type="button" onClick={submit} disabled={!ready || save.isPending}>
+        <Button type="button" onClick={submit} disabled={!(ready || viaOauth) || save.isPending}>
           {save.isPending ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
           {tc("save")}
         </Button>
@@ -490,11 +553,23 @@ export function OtherAccountsSettings() {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
 
+  // Back from a provider's sign-in: say how it went, then drop the note from the URL.
+  useEffect(() => {
+    const m = window.location.search.match(/[?&]fetch_oauth=(\w+)/);
+    if (!m) return;
+    const [key, kind] = OAUTH_OUTCOMES[m[1] as keyof typeof OAUTH_OUTCOMES] ?? OAUTH_OUTCOMES.failed;
+    const text = translate("settings.otherAccounts")(key);
+    if (kind === "success") toast.success(text);
+    else toast.error(text);
+    history.replaceState(null, "", window.location.pathname + window.location.hash);
+  }, []);
+
   if (isLoading) return <SettingsLoading label={t("loading")} />;
 
   const lmtp = data?.lmtp ?? false;
   const allowPlain = data?.allow_plain ?? false;
   const accounts = data?.accounts ?? [];
+  const oauth = data?.oauth ?? [];
 
   return (
     <SettingsPage
@@ -510,7 +585,7 @@ export function OtherAccountsSettings() {
       }
     >
       {isError && <p className="text-sm text-destructive">{t("loadFailed")}</p>}
-      {adding && <AccountForm lmtp={lmtp} allowPlain={allowPlain} onDone={() => setAdding(false)} />}
+      {adding && <AccountForm lmtp={lmtp} allowPlain={allowPlain} oauth={oauth} onDone={() => setAdding(false)} />}
       <SettingsSection id="setting-other-accounts" title={t("accounts")} description={lmtp ? t("deliveryLmtp") : t("deliveryAppend")}>
         {accounts.length === 0 ? (
           <p className="p-4 text-sm text-muted-foreground">{t("none")}</p>
@@ -518,7 +593,7 @@ export function OtherAccountsSettings() {
           accounts.map((a) =>
             editing === a.id ? (
               <div key={a.id} className="p-2">
-                <AccountForm account={a} lmtp={lmtp} allowPlain={allowPlain} onDone={() => setEditing(null)} />
+                <AccountForm account={a} lmtp={lmtp} allowPlain={allowPlain} oauth={oauth} onDone={() => setEditing(null)} />
               </div>
             ) : (
               <AccountCard key={a.id} account={a} onEdit={() => setEditing(a.id)} />

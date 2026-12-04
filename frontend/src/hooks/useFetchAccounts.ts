@@ -146,6 +146,25 @@ export function useFetchNow() {
   });
 }
 
+export interface OAuthOptions {
+  name: string;
+  fetch_spam: boolean;
+  apply_filters: boolean;
+  cleanup_days: number | null;
+  backfill_days: number | null;
+}
+
+/** Start "Sign in with Google / Microsoft": the browser goes to the provider and comes back to Settings. */
+export function useOAuthStart() {
+  return useMutation({
+    mutationFn: ({ provider, options }: { provider: string; options: OAuthOptions }) =>
+      apiPost<{ url: string }>(`/fetch-accounts/oauth/${provider}/start`, options as unknown as Record<string, unknown>),
+    onSuccess: ({ url }) => {
+      window.location.href = url;
+    },
+  });
+}
+
 export function useCleanup() {
   const invalidate = useInvalidate();
   return useMutation({

@@ -19,7 +19,8 @@ vi.mock("@/lib/api", () => ({
   apiPut: api.put,
   apiDelete: api.del,
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("sonner", () => ({ toast }));
 
 const now = Math.floor(Date.now() / 1000);
 const gmail: FetchAccount = {
@@ -45,6 +46,7 @@ const gmail: FetchAccount = {
 };
 
 let accounts: FetchAccount[] = [];
+let oauth: string[] = [];
 
 function renderIt(locale: "en" | "sv" = "en") {
   return renderWithIntl(
@@ -60,8 +62,9 @@ describe("OtherAccountsSettings", () => {
     vi.clearAllMocks();
     useAuthStore.setState({ activeAccountId: "acc-1" });
     accounts = [];
+    oauth = [];
     api.get.mockImplementation(async (path: string) => {
-      if (path === "/fetch-accounts") return { accounts, lmtp: true, allow_plain: false };
+      if (path === "/fetch-accounts") return { accounts, lmtp: true, allow_plain: false, oauth };
       if (path.startsWith("/fetch-accounts/autoconfig")) {
         return {
           server: { source: "ispdb", host: "imap.gmail.com", port: 993, security: "tls", username: "anna@gmail.com" },
@@ -149,6 +152,45 @@ describe("OtherAccountsSettings", () => {
     expect(plan.textContent).toContain("Sent on the web");
   });
 
+  it("offers Sign in with Google for a Gmail address and carries the options", async () => {
+    oauth = ["google", "microsoft"];
+    api.post.mockResolvedValue({ url: "https://accounts.google.com/o/oauth2/v2/auth?x=1" });
+    const assign = vi.fn();
+    const loc = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...loc, search: "", set href(v: string) { assign(v); } },
+    });
+    try {
+      renderIt();
+      fireEvent.click(await screen.findByRole("button", { name: /Add account/ }));
+      fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "anna@gmail.com" } });
+      fireEvent.click(screen.getByRole("button", { name: /Find settings/ }));
+      await screen.findByText(/Thunderbird's database/);
+      expect(screen.queryByText(/use an app password/)).toBeNull();
+      expect(screen.getByRole("button", { name: "Sign in with Microsoft" })).toBeDefined();
+      fireEvent.click(screen.getByRole("checkbox", { name: /Clean up at the source/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Sign in with Google" }));
+      await waitFor(() => expect(assign).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth?x=1"));
+      expect(api.post).toHaveBeenCalledWith("/fetch-accounts/oauth/google/start", {
+        name: "anna@gmail.com",
+        fetch_spam: false,
+        apply_filters: true,
+        cleanup_days: 7,
+        backfill_days: null,
+      });
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: loc });
+    }
+  });
+
+  it("says how a sign-in went when the provider sends the browser back", async () => {
+    window.history.replaceState(null, "", "/mail?fetch_oauth=imap#/settings/otherAccounts");
+    renderIt();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/refused IMAP access/)));
+    expect(window.location.search).toBe("");
+  });
+
   it("speaks Swedish", async () => {
     accounts = [gmail];
     api.post.mockResolvedValue({ trash: "[Gmail]/Trash", folders: [], by_ledger: 1, by_local: 0, kept: 0, kept_examples: [], capped: false, moved: 0 });
@@ -167,5 +209,14 @@ describe("OtherAccountsSettings", () => {
     expect(screen.getByRole("button", { name: "Testa anslutningen" })).toBeDefined();
     expect(screen.getByRole("button", { name: /Hitta inställningar/ })).toBeDefined();
     expect(screen.getByText("Rensa hos källan")).toBeDefined();
+  });
+
+  it("shows an OAuth account without server or password fields", async () => {
+    accounts = [{ ...gmail, auth: "microsoft", host: "outlook.office365.com", username: "bo@hotmail.com" }];
+    renderIt();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.getByText(/Signed in with Microsoft as bo@hotmail.com/)).toBeDefined();
+    expect(screen.queryByLabelText("Password or app password")).toBeNull();
+    expect(screen.queryByLabelText("IMAP server")).toBeNull();
   });
 });
