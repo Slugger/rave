@@ -4,8 +4,6 @@ export type ServerCapability =
   | 'password_change'
   | 'image_proxy'
   | 'fetch_accounts'
-  | 'fetch_lmtp'
-  | 'fetch_plain'
   | 'identity_smtp';
 
 /** Response shape of `GET /api/health`. */

@@ -416,7 +416,8 @@
       "keptNotHere": "finns inte på den här servern",
       "keptNotDelivered": "levererades inte hit ({reason})",
       "keptDifferent": "ett annat meddelande med samma id hämtades",
-      "notDelivered": "{count, plural, one {# meddelande} other {# meddelanden}} ligger kvar hos källan, inte levererade hit. Senast: {reason}"
+      "notDelivered": "{count, plural, one {# meddelande} other {# meddelanden}} ligger kvar hos källan, inte levererade hit. Senast: {reason}",
+      "oauthLimit": "Du har redan så många andra konton som den här servern tillåter."
     },
     "calendars": {
       "title": "Kalendrar",

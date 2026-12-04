@@ -32,14 +32,10 @@ pub async fn health_check(
     if config.identity_smtp_enabled {
         capabilities.push("identity_smtp");
     }
-    if let Some(f) = &fetch {
+    // Only whether the feature is there: how this server delivers and what it
+    // allows is told to signed-in users (GET /api/fetch-accounts), not to anyone.
+    if fetch.is_some() {
         capabilities.push("fetch_accounts");
-        if f.lmtp.is_some() {
-            capabilities.push("fetch_lmtp");
-        }
-        if f.allow_plain {
-            capabilities.push("fetch_plain");
-        }
     }
     Json(HealthResponse {
         status: "ok".to_string(),

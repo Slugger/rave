@@ -111,7 +111,7 @@ pub async fn save(
     enabled(&config)?;
     let (email, old) = load(&dbm, &session.user_hash, id).await?;
     let account = account_for(fetch.as_deref(), &session.user_hash, &input).await?;
-    let settings = identity::settings_from(&input, old.as_ref(), account.as_ref())?;
+    let settings = identity::settings_from(&input, old.as_ref(), account.as_ref(), &session.user_hash, id)?;
     if let Some(s) = &settings {
         // A changed login is tried before it is saved.
         let same = old.as_ref().is_some_and(|o| o.host == s.host && o.port == s.port && o.security == s.security
@@ -150,7 +150,7 @@ pub async fn test(
     enabled(&config)?;
     let (email, old) = load(&dbm, &session.user_hash, input.identity_id).await?;
     let account = account_for(fetch.as_deref(), &session.user_hash, &input.settings).await?;
-    let Some(s) = identity::settings_from(&input.settings, old.as_ref(), account.as_ref())? else {
+    let Some(s) = identity::settings_from(&input.settings, old.as_ref(), account.as_ref(), &session.user_hash, input.identity_id)? else {
         return Err(AppError::BadRequest("Nothing to test".into()).with_code(codes::INVALID).with_detail("mode"));
     };
     let to = input.send.then_some(session.email.as_str());

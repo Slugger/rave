@@ -24,6 +24,7 @@ mod auth;
 mod realtime;
 mod routes;
 mod search;
+mod secret_box;
 mod snippet;
 mod unsubscribe;
 mod snooze;

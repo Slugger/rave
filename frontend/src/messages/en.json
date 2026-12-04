@@ -416,7 +416,8 @@
       "keptNotHere": "not on this server",
       "keptNotDelivered": "not delivered here ({reason})",
       "keptDifferent": "another message with the same ID was fetched",
-      "notDelivered": "{count, plural, one {# message} other {# messages}} left at the source, not delivered here. Latest: {reason}"
+      "notDelivered": "{count, plural, one {# message} other {# messages}} left at the source, not delivered here. Latest: {reason}",
+      "oauthLimit": "You already have the most other accounts this server allows."
     },
     "calendars": {
       "title": "Calendars",

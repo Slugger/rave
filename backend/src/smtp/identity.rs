@@ -25,14 +25,12 @@
 
 use std::sync::OnceLock;
 
-use aes_gcm::aead::{Aead, KeyInit};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
-use rand::RngCore;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use super::types::SmtpCredentials;
 use crate::error::AppError;
+use crate::secret_box::SecretBox;
 
 /// Ports an identity may send through.
 pub const ALLOWED_PORTS: [u16; 3] = [465, 587, 2525];
@@ -54,42 +52,41 @@ pub mod codes {
     pub const PASSWORD_REQUIRED: &str = "IDENTITY_SMTP_PASSWORD_REQUIRED";
 }
 
-static CIPHER: OnceLock<Aes256Gcm> = OnceLock::new();
+static SECRETS: OnceLock<SecretBox> = OnceLock::new();
 
-/// Load (or create) the server key for custom SMTP passwords.
+/// Load (or create) the server key for custom SMTP passwords; the key used is
+/// derived from it for this purpose (see `crate::secret_box`).
 pub fn init(data_dir: &str) -> Result<(), String> {
     let key = crate::link_proxy::load_or_create_key_file(data_dir, "identity_smtp.key")?;
-    let _ = CIPHER.set(Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key)));
+    let _ = SECRETS.set(SecretBox::derive(&key, "identity-smtp-secret", true));
     Ok(())
 }
 
-fn cipher() -> Option<&'static Aes256Gcm> {
+fn secrets() -> Option<&'static SecretBox> {
     #[cfg(test)]
-    return Some(CIPHER.get_or_init(|| Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&[9u8; 32]))));
+    return Some(SECRETS.get_or_init(|| SecretBox::derive(&[9u8; 32], "identity-smtp-secret", true)));
     #[cfg(not(test))]
-    CIPHER.get()
+    SECRETS.get()
 }
 
-pub fn seal(plain: &[u8]) -> Result<Vec<u8>, String> {
-    let c = cipher().ok_or("identity SMTP key not loaded")?;
-    let mut nonce = [0u8; 12];
-    rand::rng().fill_bytes(&mut nonce);
-    let mut out = nonce.to_vec();
-    out.extend(c.encrypt(Nonce::from_slice(&nonce), plain).map_err(|_| "encrypt failed")?);
-    Ok(out)
+fn aad(user_hash: &str, identity_id: i64) -> String {
+    format!("identity-smtp|{user_hash}|{identity_id}")
 }
 
-pub fn open(sealed: &[u8]) -> Option<Vec<u8>> {
-    if sealed.len() < 12 {
-        return None;
-    }
-    let (nonce, ct) = sealed.split_at(12);
-    cipher()?.decrypt(Nonce::from_slice(nonce), ct).ok()
+/// Seal an identity's SMTP password, bound to the user and identity.
+pub fn seal(user_hash: &str, identity_id: i64, plain: &[u8]) -> Result<Vec<u8>, String> {
+    Ok(secrets().ok_or("identity SMTP key not loaded")?.seal(&aad(user_hash, identity_id), plain))
+}
+
+/// Open it: the password, and whether it was stored in the old form.
+pub fn open(user_hash: &str, identity_id: i64, sealed: &[u8]) -> Option<(Vec<u8>, bool)> {
+    secrets()?.open(&aad(user_hash, identity_id), sealed)
 }
 
 /// How an identity sends, as stored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
+    pub identity_id: i64,
     /// "account" or "custom".
     pub mode: String,
     pub account_id: Option<i64>,
@@ -129,17 +126,18 @@ impl From<&Settings> for View {
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Settings> {
     Ok(Settings {
-        mode: r.get(0)?,
-        account_id: r.get(1)?,
-        host: r.get(2)?,
-        port: r.get(3)?,
-        security: r.get(4)?,
-        username: r.get(5)?,
-        password_enc: r.get(6)?,
+        identity_id: r.get(0)?,
+        mode: r.get(1)?,
+        account_id: r.get(2)?,
+        host: r.get(3)?,
+        port: r.get(4)?,
+        security: r.get(5)?,
+        username: r.get(6)?,
+        password_enc: r.get(7)?,
     })
 }
 
-const COLS: &str = "mode, account_id, host, port, security, username, password_enc";
+const COLS: &str = "identity_id, mode, account_id, host, port, security, username, password_enc";
 
 pub fn get(conn: &Connection, identity_id: i64) -> Result<Option<Settings>, String> {
     conn.query_row(&format!("SELECT {COLS} FROM identity_smtp WHERE identity_id = ?1"), [identity_id], row)
@@ -150,23 +148,10 @@ pub fn get(conn: &Connection, identity_id: i64) -> Result<Option<Settings>, Stri
 /// Every identity's settings: identity id → settings.
 pub fn all(conn: &Connection) -> Result<std::collections::HashMap<i64, Settings>, String> {
     let mut stmt = conn
-        .prepare(&format!("SELECT identity_id, {COLS} FROM identity_smtp"))
+        .prepare(&format!("SELECT {COLS} FROM identity_smtp"))
         .map_err(|e| format!("identity smtp: {e}"))?;
     let rows = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                Settings {
-                    mode: r.get(1)?,
-                    account_id: r.get(2)?,
-                    host: r.get(3)?,
-                    port: r.get(4)?,
-                    security: r.get(5)?,
-                    username: r.get(6)?,
-                    password_enc: r.get(7)?,
-                },
-            ))
-        })
+        .query_map([], |r| row(r).map(|s| (s.identity_id, s)))
         .map_err(|e| format!("identity smtp: {e}"))?;
     rows.collect::<Result<_, _>>().map_err(|e| format!("identity smtp: {e}"))
 }
@@ -325,15 +310,35 @@ pub async fn credentials_from(
             Ok(smtp_credentials(&host, port, &security, &login.username, login.password, login.xoauth2))
         }
         _ => {
-            let password = s
-                .password_enc
-                .as_deref()
-                .and_then(open)
-                .and_then(|p| String::from_utf8(p).ok())
-                .ok_or_else(|| err(codes::INVALID, "The stored SMTP password cannot be read; enter it again").with_detail("password"))?;
+            let (password, _) = custom_password(s, user_hash)?;
             Ok(smtp_credentials(&s.host, s.port, &s.security, &s.username, password, false))
         }
     }
+}
+
+/// A custom server's stored password, and whether it is in the old form.
+fn custom_password(s: &Settings, user_hash: &str) -> Result<(String, bool), AppError> {
+    s.password_enc
+        .as_deref()
+        .and_then(|enc| open(user_hash, s.identity_id, enc))
+        .and_then(|(p, legacy)| String::from_utf8(p).ok().map(|p| (p, legacy)))
+        .ok_or_else(|| err(codes::INVALID, "The stored SMTP password cannot be read; enter it again").with_detail("password"))
+}
+
+/// Store a password read in the old form again in the new one (unless it was
+/// changed meanwhile).
+async fn upgrade(db: &crate::db::pool::DbPoolManager, user_hash: &str, s: &Settings) {
+    let (Some(old), Ok((password, true))) = (s.password_enc.clone(), custom_password(s, user_hash)) else { return };
+    let Ok(new) = seal(user_hash, s.identity_id, password.as_bytes()) else { return };
+    let id = s.identity_id;
+    let _ = crate::db::pool::with_user_db(db, user_hash, move |c| {
+        c.execute(
+            "UPDATE identity_smtp SET password_enc = ?3 WHERE identity_id = ?1 AND password_enc = ?2",
+            params![id, old, new],
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await;
 }
 
 /// The transport for a send as `identity_id` / `from`: `None` for the default server.
@@ -358,6 +363,9 @@ pub async fn credentials(
     let Some(s) = settings else { return Ok(None) };
     let ip = check_server(&s.host, s.port, config.fetch_allow_private_hosts).await?;
     let mut creds = credentials_from(&s, user_hash, fetch).await?;
+    if s.mode == "custom" {
+        upgrade(db, user_hash, &s).await;
+    }
     pin(&mut creds, ip)?;
     Ok(Some(creds))
 }
@@ -389,6 +397,8 @@ pub fn settings_from(
     input: &Input,
     old: Option<&Settings>,
     account: Option<&crate::db::fetch_accounts::FetchAccount>,
+    user_hash: &str,
+    identity_id: i64,
 ) -> Result<Option<Settings>, AppError> {
     let invalid = |f: &str| err(codes::INVALID, "Check this field").with_detail(f);
     if input.mode == "default" {
@@ -405,6 +415,7 @@ pub fn settings_from(
         return Err(invalid("host"));
     }
     let mut s = Settings {
+        identity_id,
         mode: input.mode.clone(),
         account_id: None,
         host,
@@ -426,7 +437,7 @@ pub fn settings_from(
             return Err(invalid("username"));
         }
         s.password_enc = match input.password.as_deref().filter(|p| !p.is_empty()) {
-            Some(p) => Some(seal(p.as_bytes()).map_err(AppError::InternalError)?),
+            Some(p) => Some(seal(user_hash, identity_id, p.as_bytes()).map_err(AppError::InternalError)?),
             None => {
                 // Only to the server and login it was given for.
                 let same = old.filter(|o| {
@@ -477,17 +488,53 @@ mod tests {
 
     #[test]
     fn passwords_are_sealed_and_kept() {
-        let s = settings_from(&custom(Some("mg-secret")), None, None).unwrap().unwrap();
+        let s = settings_from(&custom(Some("mg-secret")), None, None, "ab12", 4).unwrap().unwrap();
         let sealed = s.password_enc.clone().unwrap();
         assert!(!sealed.windows(9).any(|w| w == b"mg-secret"));
-        assert_eq!(open(&sealed).unwrap(), b"mg-secret");
+        assert_eq!(open("ab12", 4, &sealed).unwrap(), (b"mg-secret".to_vec(), false));
+        assert!(open("ab12", 5, &sealed).is_none(), "bound to the identity");
+        assert!(open("cd34", 4, &sealed).is_none(), "and the user");
         // Saved again without a password: the stored one stays.
-        let again = settings_from(&custom(None), Some(&s), None).unwrap().unwrap();
+        let again = settings_from(&custom(None), Some(&s), None, "ab12", 4).unwrap().unwrap();
         assert_eq!(again.password_enc, s.password_enc);
         // A new custom server needs one.
-        assert!(settings_from(&custom(None), None, None).is_err());
-        assert_eq!(settings_from(&Input { mode: "default".into(), ..custom(None) }, Some(&s), None).unwrap(), None);
+        assert!(settings_from(&custom(None), None, None, "ab12", 4).is_err());
+        assert_eq!(settings_from(&Input { mode: "default".into(), ..custom(None) }, Some(&s), None, "ab12", 4).unwrap(), None);
         assert!(!format!("{:?}", View::from(&s)).contains("mg-secret"));
+    }
+
+    /// A password stored before (under the file key itself) still works and
+    /// is stored again bound to the user and identity.
+    #[tokio::test]
+    async fn old_passwords_are_read_and_upgraded() {
+        use aes_gcm::aead::{Aead, KeyInit};
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_str().unwrap().to_string();
+        crate::auth::user_data::provision_user_data(&dir, "ab12").unwrap();
+        let db = crate::db::pool::DbPoolManager::new(dir, 2, std::time::Duration::from_secs(60), 10);
+        let file = aes_gcm::Aes256Gcm::new(aes_gcm::Key::<aes_gcm::Aes256Gcm>::from_slice(&[9u8; 32]));
+        let mut old = vec![1u8; 12];
+        old.extend(file.encrypt(aes_gcm::Nonce::from_slice(&[1u8; 12]), &b"mg-old"[..]).unwrap());
+        let stored = old.clone();
+        crate::db::pool::with_user_db(&db, "ab12", move |c| {
+            c.execute("INSERT INTO identities (display_name, email) VALUES ('', 'anna@company.example')", []).unwrap();
+            c.execute(
+                "INSERT INTO identity_smtp (identity_id, mode, host, port, security, username, password_enc, updated_at)
+                 VALUES (1, 'custom', 'smtp.eu.mailgun.org', 587, 'starttls', 'pm', ?1, 1)",
+                [stored],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let config: crate::config::AppConfig =
+            figment::Figment::new().merge(("fetch_allow_private_hosts", true)).extract().unwrap();
+        let c = credentials(&db, "ab12", Some(1), "x", &config, None).await.unwrap().unwrap();
+        assert_eq!(c.password, "mg-old");
+        let now = crate::db::pool::with_user_db(&db, "ab12", |c| get(c, 1)).await.unwrap().unwrap();
+        assert_ne!(now.password_enc.as_deref(), Some(&old[..]));
+        assert_eq!(open("ab12", 1, now.password_enc.as_deref().unwrap()), Some((b"mg-old".to_vec(), false)));
     }
 
     #[test]
@@ -497,7 +544,7 @@ mod tests {
         let id = conn.last_insert_rowid();
         assert_eq!(identity_for(&conn, None, "ANNA@company.example").unwrap(), Some(id));
         assert_eq!(identity_for(&conn, None, "other@x").unwrap(), None);
-        let s = settings_from(&custom(Some("p")), None, None).unwrap().unwrap();
+        let s = settings_from(&custom(Some("p")), None, None, "ab12", id).unwrap().unwrap();
         set(&conn, id, Some(&s)).unwrap();
         assert_eq!(get(&conn, id).unwrap().unwrap(), s);
         assert_eq!(all(&conn).unwrap().len(), 1);
@@ -535,8 +582,8 @@ mod tests {
 
     #[tokio::test]
     async fn custom_credentials_use_the_chosen_tls_mode() {
-        let s = settings_from(&custom(Some("p")), None, None).unwrap().unwrap();
-        let c = credentials_from(&s, "u", None).await.unwrap();
+        let s = settings_from(&custom(Some("p")), None, None, "ab12", 4).unwrap().unwrap();
+        let c = credentials_from(&s, "ab12", None).await.unwrap();
         assert_eq!((c.host.as_str(), c.port, c.starttls, c.xoauth2, c.password.as_str()), ("smtp.eu.mailgun.org", 587, Some(true), false, "p"));
         assert!(c.tls_params.is_none(), "system roots, not the local server's CA");
     }

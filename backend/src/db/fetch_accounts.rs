@@ -146,6 +146,31 @@ pub fn update_account(
     Ok(true)
 }
 
+/// Insert an account whose secret is sealed for its id (known only after the
+/// insert), in one transaction.
+pub fn insert_account_sealed(
+    conn: &Connection,
+    f: &AccountFields,
+    seal: impl Fn(i64) -> Vec<u8>,
+    now: i64,
+) -> Result<i64, String> {
+    let tx = conn.unchecked_transaction().map_err(err("insert fetch account"))?;
+    let id = insert_account(&tx, f, &[], now)?;
+    tx.execute("UPDATE fetch_accounts SET password_enc = ?2 WHERE id = ?1", params![id, seal(id)])
+        .map_err(err("insert fetch account"))?;
+    tx.commit().map_err(err("insert fetch account"))?;
+    Ok(id)
+}
+
+/// Replace an account's stored secret, only if it is still `old`
+/// (compare-and-set: a concurrent change wins). Returns whether it was replaced.
+pub fn replace_secret(conn: &Connection, id: i64, old: &[u8], new: &[u8]) -> Result<bool, String> {
+    let n = conn
+        .execute("UPDATE fetch_accounts SET password_enc = ?3 WHERE id = ?1 AND password_enc = ?2", params![id, old, new])
+        .map_err(err("replace secret"))?;
+    Ok(n == 1)
+}
+
 pub fn delete_account(conn: &Connection, id: i64) -> Result<bool, String> {
     // The ledger and folder state go with it (ON DELETE CASCADE).
     let n = conn.execute("DELETE FROM fetch_accounts WHERE id = ?1", [id]).map_err(err("delete fetch account"))?;
@@ -550,6 +575,16 @@ mod tests {
         assert!(delete_account(&conn, id).unwrap());
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM fetch_ledger", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         assert!(!update_account(&conn, id, &f, None, 40).unwrap());
+    }
+
+    /// A rotated secret replaces only the one it was renewed from.
+    #[test]
+    fn secrets_are_replaced_compare_and_set() {
+        let conn = open_test_db();
+        let id = insert_account(&conn, &fields(), b"one", 1).unwrap();
+        assert!(replace_secret(&conn, id, b"one", b"two").unwrap());
+        assert!(!replace_secret(&conn, id, b"one", b"three").unwrap(), "changed meanwhile");
+        assert_eq!(get_account(&conn, id).unwrap().unwrap().password_enc, b"two");
     }
 
     #[test]

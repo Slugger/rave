@@ -5286,9 +5286,16 @@
             let res = callback(None).await.unwrap();
             assert_eq!(res.status(), StatusCode::SEE_OTHER);
             assert!(res.headers()["location"].to_str().unwrap().contains("fetch_oauth=expired"), "another browser");
-            let res = callback(Some(cookie)).await.unwrap();
+            let res = callback(Some(cookie.clone())).await.unwrap();
             assert_eq!(res.headers()["location"].to_str().unwrap(), "/mail?fetch_oauth=connected#/settings/otherAccounts");
+            // The nonce and PKCE verifier are single-use: the cookie is cleared.
+            let cleared = res.headers()["set-cookie"].to_str().unwrap();
+            assert!(cleared.starts_with("rav_mail_oauth=;") && cleared.contains("Max-Age=0"), "{cleared}");
+            // PKCE: the code is exchanged with the verifier from the cookie.
+            let verifier = cookie.split('.').nth(1).unwrap();
             assert!(seen.lock().unwrap()[0].contains("grant_type=authorization_code"));
+            assert!(seen.lock().unwrap()[0].contains(&format!("code_verifier={verifier}")));
+            assert!(!url.contains(verifier));
 
             let (_, list) = call_json(app.clone(), "GET", "/api/fetch-accounts", a, "").await;
             let acct = &list["accounts"][0];
@@ -5306,6 +5313,45 @@
             let (status, _) = call_json(app.clone(), "POST", &format!("/api/fetch-accounts/{id}/fetch"), a, "").await;
             assert_eq!(status, StatusCode::OK);
             assert!(seen.lock().unwrap().iter().any(|r| r.contains("grant_type=refresh_token") && r.contains("refresh_token=refresh-1")));
+
+            // One renewal at a time: three callers with an expired token cause one request.
+            let user = crate::auth::user_data::hash_email("anna@example.com");
+            svc.cache_token(&user, id, "stale", -1000);
+            let before = seen.lock().unwrap().len();
+            let account = svc.load(&user, id).await.unwrap();
+            let (a1, a2, a3) = tokio::join!(svc.access_token(&user, &account), svc.access_token(&user, &account), svc.access_token(&user, &account));
+            assert_eq!((a1.unwrap(), a2.unwrap(), a3.unwrap()), ("access-1".into(), "access-1".into(), "access-1".into()));
+            assert_eq!(seen.lock().unwrap().len() - before, 1, "a single renewal");
+        }
+
+        /// /health (no sign-in) only says the feature is there.
+        #[tokio::test]
+        async fn health_does_not_tell_how_mail_is_delivered() {
+            let data = TempDir::new().unwrap();
+            let dir = data.path().to_str().unwrap().to_string();
+            let store = test_store();
+            let auth = setup_test_account(&store, "anna@example.com");
+            provision_user_db(&dir, &crate::auth::user_data::hash_email("anna@example.com"));
+            let pool = test_db_pool_manager(&dir);
+            let lmtp = crate::fetch::LmtpTarget { host: "mail.example.com".into(), port: 24, recipient: "{login}".into() };
+            let fetch = Arc::new(crate::fetch::FetchService::new(
+                &[3u8; 32], Arc::clone(&pool), Arc::new(FakeRemote::new()), Arc::new(MockImapClient::new()), Some(lmtp), true,
+            ));
+            let app = create_router(AppServices {
+                config: test_config_with_imap("/tmp", &dir),
+                store,
+                db_pool_manager: pool,
+                search_engine: test_search_engine(&dir),
+                fetch: Some(fetch),
+                ..test_services("/tmp")
+            });
+            let res = app.clone().oneshot(Request::builder().uri("/api/health").body(Body::empty()).unwrap()).await.unwrap();
+            let health: serde_json::Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+            let caps: Vec<&str> = health["capabilities"].as_array().unwrap().iter().filter_map(|c| c.as_str()).collect();
+            assert!(caps.contains(&"fetch_accounts"));
+            assert!(!caps.iter().any(|c| *c == "fetch_lmtp" || *c == "fetch_plain"), "{caps:?}");
+            let (_, list) = call_json(app, "GET", "/api/fetch-accounts", (&auth.0, &auth.1, &auth.2), "").await;
+            assert_eq!((list["lmtp"].as_bool(), list["allow_plain"].as_bool()), (Some(true), Some(true)));
         }
 
         /// The stored password goes only to the stored server and login.
@@ -5478,13 +5524,13 @@
             let s = setup(MockSmtpClient::new(), true);
             let user = crate::auth::user_data::hash_email("hek@ekblad.example");
             let svc = service(Arc::clone(&s.pool), s.remote.clone(), None);
-            let sealed = svc.seal(b"secret");
+            let seal = svc.sealer(&user);
             let account = crate::db::pool::with_user_db(&s.pool, &user, move |c| {
-                crate::db::fetch_accounts::insert_account(c, &crate::db::fetch_accounts::AccountFields {
+                crate::db::fetch_accounts::insert_account_sealed(c, &crate::db::fetch_accounts::AccountFields {
                     name: "Jobb".into(), host: "imap.gmail.com".into(), port: 993, security: "tls".into(),
                     username: "anna@work.example".into(), auth: "password".into(), fetch_spam: false, enabled: false,
                     apply_filters: true, cleanup_days: None, backfill_days: None, local_login: "hek@ekblad.example".into(),
-                }, &sealed, 1)
+                }, |id| seal(id, b"secret"), 1)
             }).await.unwrap();
             let id = identity(&s, "anna@work.example").await;
             let body = format!(r#"{{"mode":"account","account_id":{account},"host":"smtp.gmail.com","port":465,"security":"tls"}}"#);
@@ -5499,14 +5545,14 @@
         async fn account(s: &Setup, host: &str, auth: &str) -> i64 {
             let user = crate::auth::user_data::hash_email("hek@ekblad.example");
             let svc = service(Arc::clone(&s.pool), s.remote.clone(), None);
-            let sealed = svc.seal(b"secret");
+            let seal = svc.sealer(&user);
             let (host, auth) = (host.to_string(), auth.to_string());
             crate::db::pool::with_user_db(&s.pool, &user, move |c| {
-                crate::db::fetch_accounts::insert_account(c, &crate::db::fetch_accounts::AccountFields {
+                crate::db::fetch_accounts::insert_account_sealed(c, &crate::db::fetch_accounts::AccountFields {
                     name: "Konto".into(), host, port: 993, security: "tls".into(),
                     username: "henrik@example.org".into(), auth, fetch_spam: false, enabled: false,
                     apply_filters: true, cleanup_days: None, backfill_days: None, local_login: "hek@ekblad.example".into(),
-                }, &sealed, 1)
+                }, |id| seal(id, b"secret"), 1)
             }).await.unwrap()
         }
 
@@ -5537,6 +5583,7 @@
             // A stored setting changed behind Rave's back is refused when sending.
             let user = crate::auth::user_data::hash_email("hek@ekblad.example");
             let tampered = crate::smtp::identity::Settings {
+                identity_id: id,
                 mode: "account".into(),
                 account_id: Some(own),
                 host: "smtp.attacker.example".into(),

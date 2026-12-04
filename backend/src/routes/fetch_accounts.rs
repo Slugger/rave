@@ -297,7 +297,7 @@ async fn login_from(svc: &FetchService, user_hash: &str, input: &AccountInput, i
             if !same {
                 return Err(FetchError::new(codes::PASSWORD_REQUIRED, "Enter the password again: the server or login changed").into());
             }
-            svc.login_of(&account)?.password
+            svc.login_for(user_hash, &account).await?.password
         }
         (None, None) => return Err(invalid("password")),
     };
@@ -334,9 +334,12 @@ pub async fn create(
     check_limit(&svc, &session.user_hash).await?;
     let login = login_from(&svc, &session.user_hash, &input, None, &session.email).await?;
     try_login(&svc, &login).await?;
-    let sealed = svc.seal(login.password.as_bytes());
+    let seal = svc.sealer(&session.user_hash);
+    let password = login.password.clone();
     let now = crate::fetch::now();
-    let id = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| db::fetch_accounts::insert_account(c, &f, &sealed, now))
+    let id = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| {
+        db::fetch_accounts::insert_account_sealed(c, &f, |id| seal(id, password.as_bytes()), now)
+    })
         .await
         .map_err(AppError::InternalError)?;
     svc.accounts_changed(&session.user_hash).await;
@@ -370,7 +373,7 @@ pub async fn update(
         let login = login_from(&svc, &session.user_hash, &input, Some(id), &session.email).await?;
         try_login(&svc, &login).await?;
     }
-    let sealed = new_password.map(|p| svc.seal(p.as_bytes()));
+    let sealed = new_password.map(|p| svc.seal_secret(&session.user_hash, id, p.as_bytes()));
     let now = crate::fetch::now();
     db::pool::with_user_db(&svc.db, &session.user_hash, move |c| db::fetch_accounts::update_account(c, id, &f, sealed.as_deref(), now))
         .await
@@ -474,12 +477,12 @@ pub async fn oauth_start(
     if options.cleanup_days.is_some_and(|d| d == 0 || d > 3650) || options.backfill_days.is_some_and(|d| d == 0 || d > 365) {
         return Err(invalid("days"));
     }
-    let (url, nonce) = svc.oauth_start(&provider, &session.user_hash, &session.email, options)?;
+    let (url, cookie_val) = svc.oauth_start(&provider, &session.user_hash, &session.email, options)?;
     // Lax, so it comes back with the provider's top-level redirect.
     let secure = if config.environment != "development" { " Secure;" } else { "" };
     let base = config.base_path.clone().unwrap_or_default();
     let cookie = format!(
-        "{}={nonce}; HttpOnly;{secure} SameSite=Lax; Path={base}/api; Max-Age={}",
+        "{}={cookie_val}; HttpOnly;{secure} SameSite=Lax; Path={base}/api; Max-Age={}",
         crate::fetch::oauth::NONCE_COOKIE,
         crate::fetch::oauth::STATE_TTL_SECS
     );
@@ -515,10 +518,16 @@ pub async fn oauth_finish(
     headers: &axum::http::HeaderMap,
 ) -> Response {
     let base = config.base_path.clone().unwrap_or_default();
+    let secure = if config.environment != "development" { " Secure;" } else { "" };
+    // The nonce and PKCE verifier are single-use: the cookie goes on the way back.
+    let clear = format!("{}=; HttpOnly;{secure} SameSite=Lax; Path={base}/api; Max-Age=0", crate::fetch::oauth::NONCE_COOKIE);
     let back = |status: &str| {
         (
             axum::http::StatusCode::SEE_OTHER,
-            [(axum::http::header::LOCATION, format!("{base}/mail?fetch_oauth={status}{OAUTH_BACK}"))],
+            [
+                (axum::http::header::LOCATION, format!("{base}/mail?fetch_oauth={status}{OAUTH_BACK}")),
+                (axum::http::header::SET_COOKIE, clear.clone()),
+            ],
         )
             .into_response()
     };
@@ -527,22 +536,26 @@ pub async fn oauth_finish(
         return back("cancelled");
     }
     let (Some(code), Some(state)) = (q.code, q.state) else { return back("failed") };
-    let nonce = cookie_value(headers, crate::fetch::oauth::NONCE_COOKIE);
-    let Some(st) = svc.oauth_verify_state(&state, nonce.as_deref()) else { return back("expired") };
-    match connect_oauth(&svc, &st, &code).await {
+    let cookie = cookie_value(headers, crate::fetch::oauth::NONCE_COOKIE);
+    let Some((st, verifier)) = svc.oauth_verify_state(&state, cookie.as_deref()) else { return back("expired") };
+    match connect_oauth(&svc, &st, &code, &verifier).await {
         Ok(()) => back("connected"),
         Err(e) => {
             tracing::warn!(provider = %st.provider, error = %e, "Other accounts: OAuth sign-in failed");
-            back(if e.code == codes::AUTH_FAILED { "imap" } else { "failed" })
+            back(match e.code {
+                codes::AUTH_FAILED => "imap",
+                codes::TOO_MANY => "limit",
+                _ => "failed",
+            })
         }
     }
 }
 
 /// Exchange the code, check that IMAP accepts the token, and save the
 /// account (or the new sign-in of one already there).
-async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State, code: &str) -> Result<(), FetchError> {
+async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State, code: &str, verifier: &str) -> Result<(), FetchError> {
     let p = svc.provider(&st.provider).ok_or_else(|| FetchError::new(codes::INVALID, "not set up"))?.clone();
-    let (email, refresh, access, expires_in) = svc.oauth_exchange(&st.provider, code).await?;
+    let (email, refresh, access, expires_in) = svc.oauth_exchange(&st.provider, code, verifier).await?;
     let login = RemoteLogin {
         host: p.imap_host.to_string(),
         port: p.imap_port,
@@ -567,7 +580,7 @@ async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State,
         backfill_days: o.backfill_days,
         local_login: st.login.clone(),
     };
-    let sealed = svc.seal(refresh.as_bytes());
+    let seal = svc.sealer(&st.user);
     let now = crate::fetch::now();
     let user = st.user.clone();
     let max_accounts = svc.max_accounts;
@@ -580,17 +593,18 @@ async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State,
             Some(a) => {
                 c.execute(
                     "UPDATE fetch_accounts SET password_enc = ?2, updated_at = ?3 WHERE id = ?1",
-                    rusqlite::params![a.id, sealed, now],
+                    rusqlite::params![a.id, seal(a.id, refresh.as_bytes()), now],
                 )
                 .map_err(|e| e.to_string())?;
-                Ok(a.id)
+                Ok(Ok(a.id))
             }
-            None if db::fetch_accounts::list_accounts(c)?.len() as u32 >= max_accounts => Err("too many accounts".to_string()),
-            None => db::fetch_accounts::insert_account(c, &f, &sealed, now),
+            None if db::fetch_accounts::list_accounts(c)?.len() as u32 >= max_accounts => Ok(Err(())),
+            None => db::fetch_accounts::insert_account_sealed(c, &f, |id| seal(id, refresh.as_bytes()), now).map(Ok),
         }
     })
     .await
-    .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?;
+    .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?
+    .map_err(|()| FetchError::new(codes::TOO_MANY, "You have as many other accounts as this server allows").with_detail(max_accounts.to_string()))?;
     svc.cache_token(&user, id, &access, expires_in);
     tracing::info!(provider = p.id, "Other accounts: account signed in with OAuth");
     svc.accounts_changed(&user).await;

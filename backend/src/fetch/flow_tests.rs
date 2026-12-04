@@ -49,9 +49,9 @@ fn fields(fetch_spam: bool, backfill: Option<u32>) -> AccountFields {
 }
 
 async fn add_account(svc: &FetchService, f: AccountFields) -> fa::FetchAccount {
-    let sealed = svc.seal(b"secret");
+    let seal = svc.sealer(USER);
     let created = now() - 3600;
-    let id = db::pool::with_user_db(&svc.db, USER, move |c| fa::insert_account(c, &f, &sealed, created)).await.unwrap();
+    let id = db::pool::with_user_db(&svc.db, USER, move |c| fa::insert_account_sealed(c, &f, |id| seal(id, b"secret"), created)).await.unwrap();
     svc.load(USER, id).await.unwrap()
 }
 

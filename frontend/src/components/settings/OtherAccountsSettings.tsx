@@ -52,6 +52,7 @@ const OAUTH_OUTCOMES = {
   cancelled: ["oauthCancelled", "error"],
   expired: ["oauthExpired", "error"],
   imap: ["oauthImap", "error"],
+  limit: ["oauthLimit", "error"],
   unavailable: ["oauthFailed", "error"],
   failed: ["oauthFailed", "error"],
 } as const;

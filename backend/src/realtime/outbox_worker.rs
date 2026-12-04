@@ -374,7 +374,7 @@ mod identity_transport_tests {
                 username: "postmaster@company.example".into(),
                 password: Some("mg".into()),
             };
-            let s = crate::smtp::identity::settings_from(&input, None, None).map_err(|e| e.to_string())?;
+            let s = crate::smtp::identity::settings_from(&input, None, None, USER, id).map_err(|e| e.to_string())?;
             crate::smtp::identity::set(c, id, s.as_ref())?;
             Ok(id)
         })
