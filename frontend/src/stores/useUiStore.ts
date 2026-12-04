@@ -72,6 +72,8 @@ export interface UiState {
   shortcutsOpen: boolean;
   /** The reading pane's Snooze picker is open (the B shortcut opens it). */
   snoozeMenuOpen: boolean;
+  /** The sidebar's Outbox panel is open (also opened by clicking a scheduled draft). */
+  outboxOpen: boolean;
   commandPaletteOpen: boolean;
   keyboardNav: boolean;
   composeFormat: "html" | "text";
@@ -109,6 +111,7 @@ export interface UiState {
   setBulkSelectMode: (mode: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
   setSnoozeMenuOpen: (open: boolean) => void;
+  setOutboxOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setKeyboardNav: (active: boolean) => void;
   setComposeFormat: (format: "html" | "text") => void;
@@ -142,6 +145,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   activeTagId: null,
   shortcutsOpen: false,
   snoozeMenuOpen: false,
+  outboxOpen: false,
   commandPaletteOpen: false,
   keyboardNav: false,
   composeFormat: "html",
@@ -194,6 +198,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
     set({ bulkSelectMode: mode, selectedMessageUids: mode ? [] : [] }),
   setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
   setSnoozeMenuOpen: (open) => set({ snoozeMenuOpen: open }),
+  setOutboxOpen: (open) => set({ outboxOpen: open }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   setKeyboardNav: (active) => set({ keyboardNav: active }),
   setComposeFormat: (format) => set({ composeFormat: format }),

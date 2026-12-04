@@ -6,6 +6,9 @@
 //! vacation, ...) is a "raw" rule shown and edited as Sieve text. Only rules that are
 //! changed are regenerated; untouched ones keep their original text.
 //!
+//! A "tag" action holds the tag's IMAP keyword here (`addflag "<keyword>"`); the
+//! filter routes translate between keywords and Rav's tag ids.
+//!
 //! Rule names use the Roundcube convention (`# rule:[name]` before the command) and
 //! disabled rules its `if false # <test>` form, so scripts stay interchangeable with
 //! Roundcube's managesieve plugin.
@@ -283,7 +286,7 @@ impl Script {
                 for a in &d.actions {
                     let ext = match a.action_type.as_str() {
                         "move" => "fileinto",
-                        "mark_read" | "mark_starred" => "imap4flags",
+                        "mark_read" | "mark_starred" | "tag" => "imap4flags",
                         _ => continue,
                     };
                     if !needed.contains(&ext) {
@@ -742,14 +745,21 @@ fn parse_actions(toks: &[Tok]) -> Option<(Vec<FilterAction>, bool)> {
                 actions.push(FilterAction { action_type: "move".into(), action_value: Some(folder) });
             }
             "addflag" | "setflag" => {
+                // `addflag "a b"` and `addflag ["a", "b"]` are the same; a variable
+                // name as first argument (two arguments) leaves the rule raw.
                 let [Arg::Strs(flags)] = args.as_slice() else { return None };
-                for f in flags {
-                    let t = match f.to_ascii_lowercase().as_str() {
-                        "\\seen" => "mark_read",
-                        "\\flagged" => "mark_starred",
+                for f in flags.iter().flat_map(|f| f.split_whitespace()) {
+                    let action = match f.to_ascii_lowercase().as_str() {
+                        "\\seen" => FilterAction { action_type: "mark_read".into(), action_value: None },
+                        "\\flagged" => FilterAction { action_type: "mark_starred".into(), action_value: None },
+                        _ if crate::tag_keywords::is_tag_keyword(f) => {
+                            FilterAction { action_type: "tag".into(), action_value: Some(f.to_string()) }
+                        }
                         _ => return None,
                     };
-                    actions.push(FilterAction { action_type: t.into(), action_value: None });
+                    if !actions.contains(&action) {
+                        actions.push(action);
+                    }
                 }
             }
             "discard" if args.is_empty() => actions.push(FilterAction { action_type: "delete".into(), action_value: None }),
@@ -906,8 +916,13 @@ fn generate_rule(d: &RuleData) -> Result<String, String> {
     let conds = d.conditions.iter().map(condition_sieve).collect::<Result<Vec<_>, _>>()?;
     let joiner = if d.match_mode == "any" { "anyof" } else { "allof" };
 
+    // Flags first: imap4flags applies the current flags when a message is filed,
+    // so an `addflag` after `fileinto` would miss the filed copy.
+    let is_flag = |a: &&FilterAction| matches!(a.action_type.as_str(), "mark_read" | "mark_starred" | "tag");
+    let ordered = d.actions.iter().filter(is_flag).chain(d.actions.iter().filter(|a| !is_flag(a)));
+
     let mut body = String::new();
-    for a in &d.actions {
+    for a in ordered {
         let line = match a.action_type.as_str() {
             "move" => {
                 let folder = a.action_value.as_deref().filter(|f| !f.is_empty()).ok_or("Move needs a folder")?;
@@ -915,6 +930,10 @@ fn generate_rule(d: &RuleData) -> Result<String, String> {
             }
             "mark_read" => "addflag \"\\\\Seen\";".into(),
             "mark_starred" => "addflag \"\\\\Flagged\";".into(),
+            "tag" => {
+                let kw = a.action_value.as_deref().filter(|k| crate::tag_keywords::is_tag_keyword(k)).ok_or("Tag needs a tag")?;
+                format!("addflag {};", q(kw))
+            }
             "delete" => "discard;".into(),
             "forward" => {
                 let to = a.action_value.as_deref().filter(|f| !f.is_empty()).ok_or("Forward needs an address")?;
@@ -1178,6 +1197,67 @@ if header :contains "subject" "x" {
         assert!(s.rules().iter().all(|r| r.name != "Spam senders"));
         assert!(!s.set_sender_blocked("Spam senders", "worse@spam.example", "Spam", false).unwrap());
         assert!(s.set_sender_blocked("Spam senders", "not-an-address", "Spam", true).is_err());
+    }
+
+    #[test]
+    fn tag_actions_write_addflag_before_fileinto_and_parse_back() {
+        let mut s = Script::parse("");
+        let data = RuleData {
+            enabled: true,
+            match_mode: "all".into(),
+            conditions: vec![FilterCondition { field: "subject".into(), op: "contains".into(), value: "Kvitto".into() }],
+            // The editor's order puts the move first; the flag must still land on the filed copy.
+            actions: vec![
+                FilterAction { action_type: "move".into(), action_value: Some("Receipts".into()) },
+                FilterAction { action_type: "tag".into(), action_value: Some("$label2".into()) },
+            ],
+            stop_processing: true,
+        };
+        let id = s.add(RuleEdit::Structured { name: "Kvitton".into(), data }).unwrap();
+        let out = s.to_text();
+        assert!(out.starts_with("require [\"fileinto\", \"imap4flags\"];"), "{out}");
+        assert!(out.contains("{\n    addflag \"$label2\";\n    fileinto \"Receipts\";\n    stop;\n}"), "{out}");
+
+        let rules = Script::parse(&out).rules();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].id, id);
+        assert!(rules[0].raw.is_none());
+        let types: Vec<(&str, Option<&str>)> =
+            rules[0].actions.iter().map(|a| (a.action_type.as_str(), a.action_value.as_deref())).collect();
+        assert_eq!(types, [("tag", Some("$label2")), ("move", Some("Receipts"))]);
+    }
+
+    #[test]
+    fn roundcube_flag_actions_become_tags() {
+        let src = "require [\"fileinto\",\"imap4flags\"];\n# rule:[Flaggor]\nif header :contains \"subject\" \"x\" {\n    setflag [\"\\\\Seen\", \"work\"];\n    addflag \"$label1 later\";\n    fileinto \"Arkiv\";\n}\n";
+        let r = &Script::parse(src).rules()[0];
+        assert!(r.raw.is_none(), "{r:?}");
+        let types: Vec<(&str, Option<&str>)> = r.actions.iter().map(|a| (a.action_type.as_str(), a.action_value.as_deref())).collect();
+        assert_eq!(
+            types,
+            [("mark_read", None), ("tag", Some("work")), ("tag", Some("$label1")), ("tag", Some("later")), ("move", Some("Arkiv"))]
+        );
+        // System flags it can't show, or a variable name, keep the rule raw.
+        assert!(Script::parse("if true { addflag \"\\\\Deleted\"; }").rules()[0].raw.is_some());
+        assert!(Script::parse("if true { addflag \"flagvar\" \"work\"; }").rules()[0].raw.is_some());
+    }
+
+    #[test]
+    fn tag_actions_need_a_keyword() {
+        let mut s = Script::parse("");
+        let err = s
+            .add(RuleEdit::Structured {
+                name: "T".into(),
+                data: RuleData {
+                    enabled: true,
+                    match_mode: "all".into(),
+                    conditions: vec![],
+                    actions: vec![FilterAction { action_type: "tag".into(), action_value: Some("bad word".into()) }],
+                    stop_processing: false,
+                },
+            })
+            .unwrap_err();
+        assert!(err.contains("Tag"));
     }
 
     #[test]

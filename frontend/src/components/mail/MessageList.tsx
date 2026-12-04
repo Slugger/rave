@@ -1,7 +1,8 @@
 "use client";
 
 import { recallDraft } from "@/lib/recentDrafts";
-import { useRef, useCallback, useEffect, useState, useLayoutEffect } from "react";
+import { useRef, useCallback, useEffect, useMemo, useState, useLayoutEffect } from "react";
+import { toast } from "sonner";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnimatePresence } from "framer-motion";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
@@ -10,7 +11,7 @@ import { useMessages, useMessage, useMessageByMessageId, useRefreshFolder } from
 import { usePullToRefresh } from "@/hooks/usePullToRefresh";
 import { useSnoozedFolder, useSnoozeTimes } from "@/hooks/useSnooze";
 import { useTags, useTagMessages } from "@/hooks/useTags";
-import { useGetDraftAttachments } from "@/hooks/useCompose";
+import { useGetDraftAttachments, useOutboxList } from "@/hooks/useCompose";
 import { extractHeader, buildReplyQuoteHtml, buildReplyQuoteText } from "@/lib/email-utils";
 import { createFadeSlideVariants, type MotionVariants } from "@/lib/motion/variants";
 import type { AnimationMode } from "@/lib/motion/config";
@@ -92,6 +93,18 @@ export function MessageList() {
   const snoozedFolder = useSnoozedFolder();
   const inSnoozed = activeFolder === snoozedFolder;
   const snoozeTimes = useSnoozeTimes();
+  // Drafts scheduled with "Send later": shown as scheduled and not opened for
+  // editing, so the message can't be sent a second time from Drafts.
+  const { data: outboxData } = useOutboxList();
+  const inDrafts = isDraftsFolder(activeFolder);
+  const scheduledDrafts = useMemo(() => {
+    const out = new Map<number, Date>();
+    if (!inDrafts) return out;
+    for (const e of outboxData?.entries ?? []) {
+      if (e.scheduled && e.state !== "failed" && e.draft_uid != null) out.set(e.draft_uid, new Date(e.send_after));
+    }
+    return out;
+  }, [inDrafts, outboxData]);
   const activeTagId = useUiStore((s) => s.activeTagId);
   const density = useUiStore((s) => s.density);
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
@@ -578,7 +591,14 @@ export function MessageList() {
                       isSelected={selectedMessageUid === message.uid}
                       density={density}
                       onClick={(e) => {
-                        if (isDraftMessage) {
+                        const scheduledFor = scheduledDrafts.get(message.uid);
+                        if (isDraftMessage && scheduledFor) {
+                          toast.info(
+                            "This message is scheduled in the Outbox. Send it now, or cancel it there to edit it.",
+                          );
+                          if (isMobile) useUiStore.getState().setMobilePanelView("sidebar");
+                          useUiStore.getState().setOutboxOpen(true);
+                        } else if (isDraftMessage) {
                           setPendingDraft({ folder: message.folder_name, uid: message.uid });
                         } else {
                           handleClick(message.uid, e);
@@ -586,6 +606,7 @@ export function MessageList() {
                       }}
                       mobile={isMobile}
                       snoozedUntil={inSnoozed ? snoozeTimes.get(message.uid) : undefined}
+                      scheduledFor={isDraftMessage ? scheduledDrafts.get(message.uid) : undefined}
                       bulkSelectMode={bulkSelectMode}
                       isBulkSelected={selectedMessageUids.includes(message.uid)}
                       onBulkToggle={toggleBulkSelect}

@@ -363,6 +363,8 @@ pub struct SearchResultItem {
     pub flags: String,
     pub has_attachments: bool,
     pub snippet: String,
+    /// The message's tags, as in the message list.
+    pub tags: Vec<crate::db::tags::MessageTag>,
 }
 
 // ---------------------------------------------------------------------------
@@ -505,6 +507,7 @@ pub async fn search_messages(
                 flags: msg.flags,
                 has_attachments: msg.has_attachments,
                 snippet: msg.snippet,
+                tags: Vec::new(),
             }
         }));
 
@@ -574,6 +577,7 @@ pub async fn search_messages(
                     flags: msg.flags,
                     has_attachments: msg.has_attachments,
                     snippet: if snippet.is_empty() { msg.snippet } else { snippet },
+                    tags: Vec::new(),
                 });
             }
         }
@@ -662,6 +666,7 @@ pub async fn search_messages(
                 flags: msg.flags,
                 has_attachments: msg.has_attachments,
                 snippet: msg.snippet,
+                tags: Vec::new(),
             });
         }
     }
@@ -674,6 +679,23 @@ pub async fn search_messages(
 
     // Cap to requested limit after sorting.
     results.truncate(limit);
+
+    // Tags from the cached flags, as the message list shows them.
+    if !results.is_empty() {
+        let keys: Vec<(u32, String, String)> =
+            results.iter().map(|r| (r.uid, r.folder_name.clone(), r.flags.clone())).collect();
+        let tags = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+            let refs: Vec<(u32, &str, &str)> = keys.iter().map(|(u, f, fl)| (*u, f.as_str(), fl.as_str())).collect();
+            db::tags::get_tags_for_messages(conn, &refs)
+        })
+        .await
+        .unwrap_or_default();
+        for r in &mut results {
+            if let Some(t) = tags.get(&(r.uid, r.folder_name.clone())) {
+                r.tags = t.clone();
+            }
+        }
+    }
 
     Ok(Json(SearchResponse {
         total_count: results.len(),

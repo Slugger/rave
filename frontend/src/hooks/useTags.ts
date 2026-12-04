@@ -162,9 +162,11 @@ export function useUpdateTag() {
 export function useDeleteTag() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiDelete(`/tags/${id}`),
+    // "deleted": its keyword is off every message on the server; "removing":
+    // the tag is gone in Rave and the server is still being cleaned.
+    mutationFn: (id: string) => apiDelete<{ status: "deleted" | "removing" }>(`/tags/${id}`),
     onSuccess: () => {
-      // The tag's keyword was removed from every message on the server.
+      // The tag is gone and its keyword is off the cached messages.
       queryClient.invalidateQueries({ queryKey: ["tags"] });
       queryClient.invalidateQueries({ queryKey: ["message-tags"] });
       queryClient.invalidateQueries({ queryKey: ["messages"] });

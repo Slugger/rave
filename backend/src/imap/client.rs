@@ -147,6 +147,17 @@ pub trait ImapClient: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// UIDs of every message in `folder` that has `keyword` (`UID SEARCH
+    /// KEYWORD`), ascending. `keyword` must be a valid IMAP atom.
+    async fn search_keyword(
+        &self,
+        _creds: &ImapCredentials,
+        _folder: &str,
+        _keyword: &str,
+    ) -> Result<Vec<u32>, ImapError> {
+        Ok(Vec::new())
+    }
+
     /// UIDs of every message with this Message-ID in `folder`, oldest first
     /// (drafts are found by the Message-ID Rav gives them).
     async fn find_uids_by_message_id(
@@ -949,6 +960,24 @@ impl ImapClient for RealImapClient {
         }
         self.cache.release(creds, session);
         Ok(hits)
+    }
+
+    async fn search_keyword(
+        &self,
+        creds: &ImapCredentials,
+        folder: &str,
+        keyword: &str,
+    ) -> Result<Vec<u32>, ImapError> {
+        if !crate::tag_keywords::is_tag_keyword(keyword) {
+            return Err(ImapError::ProtocolError(format!("Not a keyword: {keyword}")));
+        }
+        let mut session = self.cache.acquire(creds, &self.transport.imap_connect_host, &self.transport.imap_connector).await?;
+        session.examine(folder).await.map_err(map_imap_error)?;
+        let uids = session.uid_search(format!("KEYWORD {keyword}")).await.map_err(map_imap_error)?;
+        self.cache.release(creds, session);
+        let mut uids: Vec<u32> = uids.into_iter().collect();
+        uids.sort_unstable();
+        Ok(uids)
     }
 
     async fn find_uids_by_message_id(

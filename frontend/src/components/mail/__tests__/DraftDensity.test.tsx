@@ -1,5 +1,5 @@
 import { render, screen, fireEvent } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
 vi.mock("framer-motion", () => ({
@@ -24,6 +24,8 @@ const { mockUiState } = vi.hoisted(() => ({
     clearBulkSelection: vi.fn(),
     setReadingPaneVisible: vi.fn(),
     setKeyboardNav: vi.fn(),
+    setOutboxOpen: vi.fn(),
+    setMobilePanelView: vi.fn(),
   },
 }));
 
@@ -46,8 +48,11 @@ vi.mock("@/hooks/useTags", () => ({
   useTagMessages: () => ({ data: { messages: [], total_count: 0 }, isLoading: false, isFetching: false, isError: false, refetch: vi.fn() }),
 }));
 
+const { outbox } = vi.hoisted(() => ({ outbox: { entries: [] as Record<string, unknown>[] } }));
+
 vi.mock("@/hooks/useCompose", () => ({
   useGetDraftAttachments: () => ({ data: null, isPending: false }),
+  useOutboxList: () => ({ data: outbox }),
 }));
 
 const mockOpenDraft = vi.fn();
@@ -141,5 +146,35 @@ describe("Draft message in IMAP list", () => {
     const row = screen.getByText("Draft subject").closest("[data-testid]") ?? screen.getByText("Draft subject");
     fireEvent.click(row);
     expect(mockUiState.selectMessage).not.toHaveBeenCalled();
+  });
+
+  describe("scheduled with Send later", () => {
+    afterEach(() => {
+      outbox.entries = [];
+    });
+
+    it("shows when it goes and opens the Outbox instead of the editor", () => {
+      outbox.entries = [
+        { id: "o1", draft_id: "test-uuid-123", draft_uid: 1, scheduled: true, state: "scheduled", send_after: "2026-12-07T07:00:00Z" },
+      ];
+      mockOpenDraft.mockClear();
+      mockUiState.setOutboxOpen = vi.fn();
+      render(<MessageList />);
+      expect(screen.getByText(/^Scheduled for /)).toBeTruthy();
+      fireEvent.click(screen.getByText("Draft subject"));
+      expect(mockUiState.setOutboxOpen).toHaveBeenCalledWith(true);
+      expect(mockOpenDraft).not.toHaveBeenCalled();
+    });
+
+    it("a failed entry leaves the draft editable", () => {
+      outbox.entries = [
+        { id: "o1", draft_id: "test-uuid-123", draft_uid: 1, scheduled: true, state: "failed", send_after: "2026-12-07T07:00:00Z" },
+      ];
+      mockUiState.setOutboxOpen = vi.fn();
+      render(<MessageList />);
+      expect(screen.queryByText(/^Scheduled for /)).toBeNull();
+      fireEvent.click(screen.getByText("Draft subject"));
+      expect(mockUiState.setOutboxOpen).not.toHaveBeenCalled();
+    });
   });
 });

@@ -130,6 +130,28 @@ describe("SearchResults motion transitions", () => {
     expect(items.length).toBe(2);
   });
 
+  it("shows a result's tags like the message list does", () => {
+    mockUiState.effectiveAnimationMode = "off";
+    mockUiState.searchQuery = "from:alice";
+    mockUseSearch.mockReturnValue(mockSearchResult([
+      {
+        uid: 10, folder_id: "encrypted-inbox-token", folder_name: "INBOX", from_name: "Alice", from_address: "alice@example.com",
+        subject: "Hello", snippet: "Snippet", date: "2026-03-14T00:00:00Z", flags: "$label2", has_attachments: false,
+        tags: [{ id: "t2", name: "Work", color: "#f97316", keyword: "$label2" }],
+      },
+      { uid: 11, folder_id: "encrypted-inbox-token", folder_name: "INBOX", from_name: "Bob", from_address: "bob@example.com", subject: "World", snippet: "Snippet", date: "2026-03-14T00:00:00Z", flags: "", has_attachments: false, tags: [] },
+    ]));
+
+    render(<SearchResults />);
+
+    const dots = screen.getAllByTestId("tag-dots");
+    expect(dots).toHaveLength(1);
+    const dot = dots[0].firstElementChild as HTMLElement;
+    expect(dot.getAttribute("title")).toBe("Work");
+    expect(dot.style.backgroundColor).toBe("rgb(249, 115, 22)");
+    expect(dots[0].closest("[data-search-result-uid]")?.getAttribute("data-search-result-uid")).toBe("10");
+  });
+
   it("bypasses motion wrappers in off mode", () => {
     mockUiState.effectiveAnimationMode = "off";
     mockUiState.searchQuery = "from:alice";

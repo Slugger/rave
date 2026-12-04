@@ -405,6 +405,9 @@ export function ComposeDialog() {
       },
       {
         onSuccess: (data) => {
+          if (data.replaced_scheduled) {
+            toast.info("This message was also scheduled in the Outbox; that copy was cancelled so it goes only once");
+          }
           if (sendAt) {
             // Undo for a few seconds reopens the message as it was; after
             // that it is cancelled from the Outbox.

@@ -238,7 +238,8 @@ async fn process_entry(entry: &OutboxEntry, creds: &SendCredentials, deps: &Outb
         move |conn| db::outbox::mark_sending(conn, &id)
     })
     .await;
-    if mark_sending_result.is_err() {
+    // Not claimed: cancelled, or replaced by sending its draft again.
+    if !matches!(mark_sending_result, Ok(true)) {
         return;
     }
 

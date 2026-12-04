@@ -28,6 +28,9 @@ pub struct OutboxEntry {
     /// Scheduled by the user for a chosen time ("Send later"), not just
     /// waiting out the undo-send delay.
     pub scheduled: bool,
+    /// UID of the entry's draft in the Drafts folder, so the message list can
+    /// show that draft as scheduled. Filled in by the outbox list route.
+    pub draft_uid: Option<u32>,
 }
 
 /// Fields needed to enqueue a new send. `id` and `send_after` are supplied
@@ -77,6 +80,7 @@ fn row_to_entry(row: &rusqlite::Row) -> rusqlite::Result<OutboxEntry> {
         created_at: row.get(15)?,
         send_after: row.get(16)?,
         scheduled: row.get(17)?,
+        draft_uid: None,
     })
 }
 
@@ -166,10 +170,46 @@ pub fn next_send_after(conn: &Connection) -> Result<Option<String>, String> {
     .map_err(|e| format!("Failed to query next send_after: {e}"))
 }
 
-pub fn mark_sending(conn: &Connection, id: &str) -> Result<(), String> {
-    conn.execute("UPDATE outbox SET state = 'sending' WHERE id = ?1", params![id])
+/// Claim a due entry for sending. False when it is gone or no longer
+/// scheduled (cancelled, or replaced by sending its draft again), in which
+/// case the worker must not send it.
+pub fn mark_sending(conn: &Connection, id: &str) -> Result<bool, String> {
+    let changed = conn
+        .execute("UPDATE outbox SET state = 'sending' WHERE id = ?1 AND state = 'scheduled'", params![id])
         .map_err(|e| format!("Failed to mark outbox entry sending: {e}"))?;
-    Ok(())
+    Ok(changed > 0)
+}
+
+/// What became of a draft's queued sends when it is sent again.
+#[derive(Debug, PartialEq)]
+pub enum DraftResend {
+    /// Ids of the queued (scheduled or failed) sends that were removed.
+    Cancelled(Vec<String>),
+    /// A send of this draft is in flight right now; nothing may be sent again.
+    Sending,
+}
+
+/// Before a draft is sent (or queued) again: remove its earlier queued sends,
+/// so a draft that was scheduled with "Send later" and then sent from Drafts
+/// goes only once. Deleting first and then looking for an in-flight send is
+/// race-free with [`mark_sending`], which only claims entries still here.
+pub fn cancel_for_draft(conn: &Connection, draft_id: &str) -> Result<DraftResend, String> {
+    let mut stmt = conn
+        .prepare("DELETE FROM outbox WHERE draft_id = ?1 AND state IN ('scheduled', 'failed') RETURNING id")
+        .map_err(|e| format!("Failed to prepare draft cancel: {e}"))?;
+    let ids = stmt
+        .query_map(params![draft_id], |row| row.get::<_, String>(0))
+        .map_err(|e| format!("Failed to cancel queued sends of draft: {e}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("Failed to read cancelled ids: {e}"))?;
+    let sending: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM outbox WHERE draft_id = ?1 AND state = 'sending')",
+            params![draft_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("Failed to check in-flight sends: {e}"))?;
+    Ok(if sending { DraftResend::Sending } else { DraftResend::Cancelled(ids) })
 }
 
 /// Transient failure: bump the attempt count and reschedule for `next_send_after`,
@@ -425,5 +465,32 @@ mod tests {
 
         let ids: Vec<String> = list_visible(&conn).unwrap().into_iter().map(|e| e.id).collect();
         assert_eq!(ids, ["now", "tomorrow", "monday"]);
+    }
+
+    #[test]
+    fn sending_a_scheduled_draft_again_cancels_the_queued_copy() {
+        let conn = open_test_db();
+        let to = vec!["bob@example.com".to_string()];
+        let draft = "0b0d7c1e-7c35-4a8e-9a43-3f0e8c1b2a11";
+        enqueue(&conn, &NewOutboxEntry { draft_id: Some(draft), ..scheduled_entry("later", &to, "2026-12-07T07:00:00Z") }).unwrap();
+        enqueue(&conn, &scheduled_entry("other", &to, "2026-12-07T07:00:00Z")).unwrap();
+
+        assert_eq!(cancel_for_draft(&conn, draft).unwrap(), DraftResend::Cancelled(vec!["later".to_string()]));
+        assert!(get(&conn, "later").unwrap().is_none());
+        assert!(get(&conn, "other").unwrap().is_some(), "other messages stay queued");
+        // The worker may have listed it as due before: it must not claim it now.
+        assert!(!mark_sending(&conn, "later").unwrap());
+        assert_eq!(cancel_for_draft(&conn, draft).unwrap(), DraftResend::Cancelled(vec![]));
+    }
+
+    #[test]
+    fn a_draft_being_sent_cannot_be_sent_again() {
+        let conn = open_test_db();
+        let to = vec!["bob@example.com".to_string()];
+        let draft = "0b0d7c1e-7c35-4a8e-9a43-3f0e8c1b2a11";
+        enqueue(&conn, &NewOutboxEntry { draft_id: Some(draft), ..scheduled_entry("later", &to, "2026-12-04T07:00:00Z") }).unwrap();
+        assert!(mark_sending(&conn, "later").unwrap());
+        assert_eq!(cancel_for_draft(&conn, draft).unwrap(), DraftResend::Sending);
+        assert!(get(&conn, "later").unwrap().is_some());
     }
 }

@@ -44,7 +44,7 @@ vi.mock("@/hooks/useFolders", () => ({
 }));
 
 vi.mock("@/hooks/useTags", () => ({
-  useTags: () => ({ data: { tags: [] } }),
+  useTags: () => ({ data: { tags: [{ id: "tag-1", name: "Receipts" }] } }),
 }));
 
 vi.mock("sonner", () => ({
@@ -91,8 +91,8 @@ const ruleB: FilterRule = {
 // Setup
 // ---------------------------------------------------------------------------
 
-function setup(rules: FilterRule[] = [], isLoading = false) {
-  mockUseFilters.mockReturnValue({ data: { rules }, isLoading });
+function setup(rules: FilterRule[] = [], isLoading = false, source: "sieve" | "local" = "local") {
+  mockUseFilters.mockReturnValue({ data: { rules, source }, isLoading });
   mockUseUpdateFilter.mockReturnValue({ mutate: mockMutateUpdate });
   mockUseDeleteFilter.mockReturnValue({ mutate: mockMutateDelete, isPending: false });
   mockUseReorderFilters.mockReturnValue({ mutate: mockMutateReorder, isPending: false });
@@ -265,5 +265,17 @@ describe("FiltersSettings", () => {
       expect(desc.textContent).toContain("Mark as read");
       expect(desc.textContent).toContain("Move to folder");
     });
+  });
+
+  it("offers Tag with in Sieve mode and names the tag of a tag action", () => {
+    const tagRule: FilterRule = { ...ruleA, id: "s1", actions: [{ action_type: "tag", action_value: "tag-1" }, ruleA.actions[0]] };
+    setup([tagRule], false, "sieve");
+    render(<FiltersSettings />);
+    const desc = screen.getByText(/Tag with/);
+    expect(desc.textContent).toContain("Tag with Receipts");
+    fireEvent.click(screen.getByLabelText("Edit rule"));
+    const select = screen.getAllByRole("combobox").find((el) => (el as HTMLSelectElement).value === "tag") as HTMLSelectElement;
+    expect(select).toBeDefined();
+    expect(Array.from(select.options).map((o) => o.value)).toContain("tag");
   });
 });

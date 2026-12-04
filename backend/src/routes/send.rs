@@ -284,6 +284,23 @@ pub async fn send_message_handler(
 
     let pgp = req.pgp.as_ref().map(resolve_pgp_params).transpose()?;
 
+    // A draft also queued in the Outbox ("Send later") goes only once.
+    if let Some(d) = draft_id.clone() {
+        let outcome = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+            db::outbox::cancel_for_draft(conn, &d)
+        })
+        .await
+        .map_err(AppError::InternalError)?;
+        match outcome {
+            db::outbox::DraftResend::Sending => {
+                return Err(AppError::BadRequest(crate::routes::outbox::DRAFT_IN_FLIGHT.to_string()));
+            }
+            // The web client sends through the Outbox and is told there; a
+            // direct-API caller sees the queue change on its next list.
+            db::outbox::DraftResend::Cancelled(_) => {}
+        }
+    }
+
     let creds = SendCredentials {
         user_hash: session.user_hash.clone(),
         email: session.email.clone(),

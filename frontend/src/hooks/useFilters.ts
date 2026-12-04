@@ -12,9 +12,17 @@ import type {
 } from "@/types/filter";
 
 export function useFilters() {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: ["filters"],
-    queryFn: () => apiGet<FiltersResponse>("/filters"),
+    queryFn: async () => {
+      const data = await apiGet<FiltersResponse>("/filters");
+      // Reading a Sieve script creates tags for keywords its rules set.
+      if (data.source === "sieve" && data.rules.some((r) => r.actions.some((a) => a.action_type === "tag"))) {
+        void queryClient.invalidateQueries({ queryKey: ["tags"] });
+      }
+      return data;
+    },
   });
 }
 

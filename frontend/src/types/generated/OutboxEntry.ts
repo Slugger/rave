@@ -13,4 +13,9 @@ pgp_json: string | null, state: string, fail_reason: string | null, attempt_coun
  * Scheduled by the user for a chosen time ("Send later"), not just
  * waiting out the undo-send delay.
  */
-scheduled: boolean, };
+scheduled: boolean, 
+/**
+ * UID of the entry's draft in the Drafts folder, so the message list can
+ * show that draft as scheduled. Filled in by the outbox list route.
+ */
+draft_uid: number | null, };
