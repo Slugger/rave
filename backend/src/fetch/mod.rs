@@ -26,6 +26,7 @@
 //!   the other account's trash, but only mail that is known to have reached
 //!   this server.
 
+pub mod autoconfig;
 pub mod cleanup;
 pub mod cycle;
 pub mod deliver;

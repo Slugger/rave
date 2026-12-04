@@ -565,6 +565,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/settings/vacation", get(vacation::get_vacation_handler).put(vacation::update_vacation_handler))
         .route("/fetch-accounts", get(fetch_accounts::list).post(fetch_accounts::create))
         .route("/fetch-accounts/test", post(fetch_accounts::test_connection))
+        .route("/fetch-accounts/autoconfig", get(fetch_accounts::autoconfig))
         .route("/fetch-accounts/{id}", put(fetch_accounts::update).delete(fetch_accounts::remove))
         .route("/fetch-accounts/{id}/fetch", post(fetch_accounts::fetch_now))
         .route("/fetch-accounts/{id}/cleanup", post(fetch_accounts::cleanup))

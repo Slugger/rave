@@ -1,6 +1,7 @@
 //! Settings → Mail → Other accounts (see `crate::fetch`).
 //!
 //! - `GET /api/fetch-accounts`: the accounts (never their passwords) with status
+//! - `GET /api/fetch-accounts/autoconfig?email=`: find the IMAP server of an address
 //! - `POST /api/fetch-accounts/test`: log in and list folders, without saving
 //! - `POST /api/fetch-accounts`, `PUT|DELETE /api/fetch-accounts/{id}`
 //! - `POST /api/fetch-accounts/{id}/fetch`: fetch now
@@ -389,4 +390,19 @@ pub async fn cleanup(
     }
     let plan = svc.cleanup_now(&session.user_hash, id, days, input.execute).await?;
     Ok(Json(plan).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AutoconfigQuery {
+    pub email: String,
+}
+
+/// `GET /api/fetch-accounts/autoconfig?email=`
+pub async fn autoconfig(
+    Extension(fetch): Fetch,
+    axum::extract::Query(q): axum::extract::Query<AutoconfigQuery>,
+) -> Result<Response, AppError> {
+    service(fetch)?;
+    let found = crate::fetch::autoconfig::lookup(&q.email).await.ok_or_else(|| invalid("email"))?;
+    Ok(Json(found).into_response())
 }
