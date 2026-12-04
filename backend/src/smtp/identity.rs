@@ -203,8 +203,10 @@ fn err(code: &'static str, msg: &str) -> AppError {
 }
 
 /// Check a server before it is used: allowed port, and (unless allowed) a
-/// host that resolves to public addresses only.
-pub async fn check_server(host: &str, port: u16, allow_private: bool) -> Result<(), AppError> {
+/// host that resolves to public addresses only. Returns the checked address
+/// to connect to (see `pin`), so a second DNS answer cannot point elsewhere;
+/// `None` when private hosts are allowed anyway.
+pub async fn check_server(host: &str, port: u16, allow_private: bool) -> Result<Option<std::net::IpAddr>, AppError> {
     if !ALLOWED_PORTS.contains(&port) {
         return Err(err(codes::PORT_NOT_ALLOWED, "This port is not allowed for sending").with_detail(port.to_string()));
     }
@@ -216,10 +218,27 @@ pub async fn check_server(host: &str, port: u16, allow_private: bool) -> Result<
             .await
             .map_err(|_| AppError::BadRequest("timeout".into()).with_code(crate::error::codes::SERVER_TIMEOUT))?
             .map_err(|_| AppError::BadRequest("unreachable".into()).with_code(crate::error::codes::SERVER_UNREACHABLE))?;
-        if addrs.into_iter().any(|a| crate::net_guard::is_non_public_ip(a.ip())) {
+        let addrs: Vec<std::net::SocketAddr> = addrs.collect();
+        if addrs.iter().any(|a| crate::net_guard::is_non_public_ip(a.ip())) {
             return Err(err(codes::HOST_NOT_ALLOWED, "This server is on a private network"));
         }
+        let first = addrs
+            .first()
+            .ok_or_else(|| AppError::BadRequest("unreachable".into()).with_code(crate::error::codes::SERVER_UNREACHABLE))?;
+        return Ok(Some(first.ip()));
     }
+    Ok(None)
+}
+
+/// Connect to the checked address, with TLS still verified for the host name
+/// (system roots).
+pub fn pin(creds: &mut SmtpCredentials, ip: Option<std::net::IpAddr>) -> Result<(), AppError> {
+    let Some(ip) = ip else { return Ok(()) };
+    let params = lettre::transport::smtp::client::TlsParameters::builder(creds.host.clone())
+        .build_native()
+        .map_err(|e| AppError::InternalError(format!("TLS parameters: {e}")))?;
+    creds.connect_host = ip.to_string();
+    creds.tls_params = Some(params);
     Ok(())
 }
 
@@ -337,8 +356,10 @@ pub async fn credentials(
     .await
     .map_err(AppError::InternalError)?;
     let Some(s) = settings else { return Ok(None) };
-    check_server(&s.host, s.port, config.fetch_allow_private_hosts).await?;
-    credentials_from(&s, user_hash, fetch).await.map(Some)
+    let ip = check_server(&s.host, s.port, config.fetch_allow_private_hosts).await?;
+    let mut creds = credentials_from(&s, user_hash, fetch).await?;
+    pin(&mut creds, ip)?;
+    Ok(Some(creds))
 }
 
 /// What Settings sends for an identity.
@@ -498,6 +519,18 @@ mod tests {
         let e = check_server("127.0.0.1", 587, false).await.unwrap_err();
         assert_eq!(e.error_code(), codes::HOST_NOT_ALLOWED);
         assert!(check_server("127.0.0.1", 587, true).await.is_ok());
+    }
+
+    /// The address that was checked is the one connected to; TLS still checks the name.
+    #[tokio::test]
+    async fn the_checked_address_is_pinned() {
+        let ip = check_server("8.8.8.8", 587, false).await.unwrap();
+        assert_eq!(ip, Some("8.8.8.8".parse().unwrap()));
+        let mut c = smtp_credentials("smtp.example.com", 587, "starttls", "u", "p".into(), false);
+        pin(&mut c, ip).unwrap();
+        assert_eq!((c.host.as_str(), c.connect_host.as_str()), ("smtp.example.com", "8.8.8.8"));
+        assert!(c.tls_params.is_some(), "verified for smtp.example.com, not the address");
+        assert_eq!(c.starttls, Some(true));
     }
 
     #[tokio::test]

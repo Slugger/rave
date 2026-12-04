@@ -72,8 +72,9 @@ async fn try_settings(
     fetch: Option<&crate::fetch::FetchService>,
     smtp: &Arc<dyn SmtpClient>,
 ) -> Result<(), AppError> {
-    identity::check_server(&s.host, s.port, config.fetch_allow_private_hosts).await?;
-    let creds = identity::credentials_from(s, &session.user_hash, fetch).await?;
+    let ip = identity::check_server(&s.host, s.port, config.fetch_allow_private_hosts).await?;
+    let mut creds = identity::credentials_from(s, &session.user_hash, fetch).await?;
+    identity::pin(&mut creds, ip)?;
     match send_to {
         None => smtp.test_login(&creds).await.map_err(super::send::send_error),
         Some(to) => {
