@@ -62,7 +62,7 @@ pub async fn create_group_handler(
 ) -> Result<Response, AppError> {
     let name = body.name.trim().to_string();
     if name.is_empty() {
-        return Err(AppError::BadRequest("Group name is required".to_string()));
+        return Err(AppError::BadRequest("Group name is required".to_string()).with_code(crate::error::codes::NAME_REQUIRED));
     }
 
     let id = Uuid::new_v4().to_string();
@@ -86,7 +86,7 @@ pub async fn update_group_handler(
 ) -> Result<Response, AppError> {
     let name = body.name.trim().to_string();
     if name.is_empty() {
-        return Err(AppError::BadRequest("Group name is required".to_string()));
+        return Err(AppError::BadRequest("Group name is required".to_string()).with_code(crate::error::codes::NAME_REQUIRED));
     }
 
     let updated = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {

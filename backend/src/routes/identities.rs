@@ -48,7 +48,7 @@ pub async fn create_identity_handler(
     Json(data): Json<CreateIdentity>,
 ) -> Result<Response, AppError> {
     if data.email.trim().is_empty() {
-        return Err(AppError::BadRequest("Email is required".to_string()));
+        return Err(AppError::BadRequest("Email is required".to_string()).with_code(crate::error::codes::EMAIL_REQUIRED));
     }
 
     let identity = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {

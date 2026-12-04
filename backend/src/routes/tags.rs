@@ -246,7 +246,7 @@ pub async fn create_tag_handler(
 ) -> Result<Response, AppError> {
     let name = body.name.trim().to_string();
     if name.is_empty() {
-        return Err(AppError::BadRequest("Tag name is required".to_string()));
+        return Err(AppError::BadRequest("Tag name is required".to_string()).with_code(crate::error::codes::NAME_REQUIRED));
     }
 
     let color = body.color.clone().unwrap_or_else(|| crate::tag_keywords::DEFAULT_TAG_COLOR.to_string());
@@ -275,7 +275,7 @@ pub async fn update_tag_handler(
 ) -> Result<Response, AppError> {
     let name = body.name.trim().to_string();
     if name.is_empty() {
-        return Err(AppError::BadRequest("Tag name is required".to_string()));
+        return Err(AppError::BadRequest("Tag name is required".to_string()).with_code(crate::error::codes::NAME_REQUIRED));
     }
 
     let updated = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {

@@ -710,7 +710,7 @@
             .unwrap()
             .to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(json["error"]["code"], "BAD_REQUEST");
+        assert_eq!(json["error"]["code"], "CREDENTIALS_REQUIRED");
     }
 
     #[tokio::test]
@@ -803,6 +803,10 @@
 
         let response = app.oneshot(req).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        // The same code as a wrong password: a passkey-only account is not given away.
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"]["code"], "INVALID_CREDENTIALS");
 
         let output = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
         assert!(
@@ -850,7 +854,7 @@
             .unwrap()
             .to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(json["error"]["code"], "SERVER_UNREACHABLE");
+        assert_eq!(json["error"]["code"], "SERVER_CONNECTION_REFUSED");
         assert!(json["error"]["message"].as_str().unwrap().contains("Connection refused"));
     }
 
@@ -2793,7 +2797,7 @@
 
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(json["error"]["code"], "BAD_REQUEST");
+        assert_eq!(json["error"]["code"], "NO_RECIPIENTS");
     }
 
     #[tokio::test]

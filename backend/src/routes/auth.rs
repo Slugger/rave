@@ -233,7 +233,7 @@ pub async fn login(
             [("content-type", "application/json")],
             serde_json::json!({
                 "error": {
-                    "code": "BAD_REQUEST",
+                    "code": crate::error::codes::CREDENTIALS_REQUIRED,
                     "message": "Email and password are required",
                     "status": 400
                 }
@@ -342,7 +342,7 @@ pub async fn login(
                         [("content-type", "application/json")],
                         serde_json::json!({
                             "error": {
-                                "code": "SERVER_UNREACHABLE",
+                                "code": e.code(),
                                 "message": e.to_string(),
                                 "status": 503
                             }
@@ -419,7 +419,7 @@ pub async fn login(
             [("content-type", "application/json")],
             serde_json::json!({
                 "error": {
-                    "code": "SERVER_UNREACHABLE",
+                    "code": e.code(),
                     "message": e.to_string(),
                     "status": 503
                 }
@@ -457,7 +457,7 @@ fn unauthorized_response() -> Response {
         [("content-type", "application/json")],
         serde_json::json!({
             "error": {
-                "code": "UNAUTHORIZED",
+                "code": crate::error::codes::INVALID_CREDENTIALS,
                 "message": "Invalid credentials",
                 "status": 401
             }
@@ -539,7 +539,7 @@ async fn create_login_session(
                 [("content-type", "application/json")],
                 serde_json::json!({
                     "error": {
-                        "code": "DUPLICATE_ACCOUNT",
+                        "code": crate::error::codes::DUPLICATE_ACCOUNT,
                         "message": "This account is already logged in",
                         "status": 409
                     }
@@ -1056,7 +1056,7 @@ pub async fn change_password(
             );
         }
         AuthResult::ServerUnreachable(e) => {
-            return json_error(StatusCode::SERVICE_UNAVAILABLE, "SERVER_UNREACHABLE", &e.to_string());
+            return json_error(StatusCode::SERVICE_UNAVAILABLE, e.code(), &e.to_string());
         }
     }
 

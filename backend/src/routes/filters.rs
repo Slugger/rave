@@ -65,12 +65,25 @@ pub struct UpdateBody {
 async fn open_script(config: &AppConfig, session: &SessionState) -> Result<ServerScript, AppError> {
     ServerScript::open(config, &session.email, &session.password)
         .await
-        .map_err(|e| AppError::ServiceUnavailable(format!("Could not read the Sieve script: {e}")))
+        .map_err(|e| {
+            AppError::ServiceUnavailable(format!("Could not read the Sieve script: {e}"))
+                .with_code(crate::error::codes::SIEVE_UNAVAILABLE)
+                .with_detail(e)
+        })
+}
+
+/// A rule that cannot be saved as given; the reason goes along as the detail.
+fn invalid_filter(reason: String) -> AppError {
+    AppError::BadRequest(reason.clone()).with_code(crate::error::codes::FILTER_INVALID).with_detail(reason)
 }
 
 /// Write the script back; the server's validation message is shown to the user.
 async fn save_script(s: ServerScript) -> Result<(), AppError> {
-    s.save().await.map_err(|e| AppError::BadRequest(format!("The server rejected the filters: {e}")))
+    s.save().await.map_err(|e| {
+        AppError::BadRequest(format!("The server rejected the filters: {e}"))
+            .with_code(crate::error::codes::SIEVE_REJECTED)
+            .with_detail(e)
+    })
 }
 
 fn rules_response(rules: Vec<FilterRule>, config: &AppConfig) -> Response {
@@ -128,7 +141,7 @@ async fn actions_with_keywords(
             .collect()
     })
     .await
-    .map_err(AppError::BadRequest)
+    .map_err(invalid_filter)
 }
 
 /// The rule with `id` from a server script's rules, tag actions as tag ids.
@@ -185,7 +198,7 @@ pub async fn create_filter_handler(
             },
         };
         let mut s = open_script(&config, &session).await?;
-        let id = s.script.add(edit).map_err(AppError::BadRequest)?;
+        let id = s.script.add(edit).map_err(invalid_filter)?;
         let rules = s.script.rules();
         let rule = sieve_rule(&db_pool_manager, &session.user_hash, rules, &id).await?;
         save_script(s).await?;
@@ -197,7 +210,7 @@ pub async fn create_filter_handler(
         Ok((rule, rules))
     })
     .await
-    .map_err(AppError::BadRequest)?;
+    .map_err(invalid_filter)?;
     push_sieve_async(&config, &session, rules);
     Ok(Json(rule).into_response())
 }
@@ -237,7 +250,7 @@ pub async fn update_filter_handler(
                 },
             },
         };
-        s.script.update(&id, edit).map_err(AppError::BadRequest)?;
+        s.script.update(&id, edit).map_err(invalid_filter)?;
         let rules = s.script.rules();
         let rule = sieve_rule(&db_pool_manager, &session.user_hash, rules, &id).await?;
         save_script(s).await?;
@@ -249,7 +262,7 @@ pub async fn update_filter_handler(
         Ok((rule, rules))
     })
     .await
-    .map_err(AppError::BadRequest)?;
+    .map_err(invalid_filter)?;
     let rule = rule.ok_or_else(|| AppError::NotFound("Filter rule not found".to_string()))?;
     push_sieve_async(&config, &session, rules);
     Ok(Json(rule).into_response())
@@ -334,7 +347,8 @@ pub async fn junk_sender_handler(
     Json(body): Json<JunkSenderBody>,
 ) -> Result<Response, AppError> {
     if !server_mode(&config) {
-        return Err(AppError::BadRequest("Blocking senders needs server-side Sieve (SIEVE_SCRIPT)".to_string()));
+        return Err(AppError::BadRequest("Blocking senders needs server-side Sieve (SIEVE_SCRIPT)".to_string())
+            .with_code(crate::error::codes::SIEVE_NOT_CONFIGURED));
     }
     let junk_folder = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
         Ok(db::folders::find_folder_by_attribute(conn, "\\Junk").ok().flatten())
@@ -348,7 +362,7 @@ pub async fn junk_sender_handler(
     let changed = s
         .script
         .set_sender_blocked(JUNK_SENDERS_RULE, &body.address, &junk_folder, body.blocked)
-        .map_err(AppError::BadRequest)?;
+        .map_err(invalid_filter)?;
     if changed {
         save_script(s).await?;
     } else {

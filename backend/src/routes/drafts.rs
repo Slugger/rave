@@ -213,7 +213,11 @@ async fn save_draft_locked(
     let appended = imap_client
         .append_message(&imap_creds, &drafts_folder, &bytes, &["\\Draft", "\\Seen"], Some(&message_id))
         .await
-        .map_err(|e| AppError::ServiceUnavailable(format!("Could not save the draft on the server: {e}")))?;
+        .map_err(|e| {
+            let code = crate::error::imap_error_code(&e, crate::error::codes::DRAFT_SAVE_FAILED);
+            let err = AppError::ServiceUnavailable(format!("Could not save the draft on the server: {e}")).with_code(code);
+            if code == crate::error::codes::DRAFT_SAVE_FAILED { err.with_detail(e.to_string()) } else { err }
+        })?;
 
     // Every copy of this draft in Drafts (found by its Message-ID). Without
     // UIDPLUS the append gives no UID; the newest copy is then the one just written.

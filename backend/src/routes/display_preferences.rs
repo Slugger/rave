@@ -11,8 +11,10 @@ use crate::error::AppError;
 fn map_update_error(message: String) -> AppError {
     // Every validation error of update_preferences starts with "Invalid <field>:";
     // database failures start with "Failed".
-    if message.starts_with("Invalid ") {
-        AppError::BadRequest(message)
+    if let Some(rest) = message.strip_prefix("Invalid ") {
+        // "Invalid <field>: <value>": the field goes along for the translated text.
+        let field = rest.split(':').next().unwrap_or_default().trim().to_string();
+        AppError::BadRequest(message).with_code(crate::error::codes::INVALID_SETTING).with_detail(field)
     } else {
         AppError::InternalError(message)
     }
@@ -120,7 +122,7 @@ mod tests {
         )
         .await;
 
-        match result {
+        match result.as_ref().map_err(AppError::base) {
             Err(AppError::BadRequest(message)) => {
                 assert!(message.contains("Invalid animation_mode"));
             }
@@ -132,7 +134,9 @@ mod tests {
     fn test_map_update_error_invalid_animation_mode_returns_bad_request() {
         let err = map_update_error("Invalid animation_mode: ultra".to_string());
 
-        match err {
+        assert_eq!(err.error_code(), "INVALID_SETTING");
+        assert!(matches!(err, AppError::Coded { detail: Some(ref d), .. } if d == "animation_mode"));
+        match err.base() {
             AppError::BadRequest(message) => {
                 assert!(message.contains("Invalid animation_mode"));
             }

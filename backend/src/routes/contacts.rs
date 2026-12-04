@@ -150,7 +150,7 @@ pub async fn create_contact_handler(
     Json(body): Json<CreateContactBody>,
 ) -> Result<Response, AppError> {
     if body.email.trim().is_empty() {
-        return Err(AppError::BadRequest("Email is required".to_string()));
+        return Err(AppError::BadRequest("Email is required".to_string()).with_code(crate::error::codes::EMAIL_REQUIRED));
     }
 
     let contact = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
@@ -628,11 +628,11 @@ pub async fn import_contacts_handler(
             .await
             .map_err(|e| AppError::BadRequest(format!("Failed to read field: {e}")))?;
         vcf_content =
-            String::from_utf8(data.to_vec()).map_err(|_| AppError::BadRequest("Invalid UTF-8 in vCard file".to_string()))?;
+            String::from_utf8(data.to_vec()).map_err(|_| AppError::BadRequest("Invalid UTF-8 in vCard file".to_string()).with_code(crate::error::codes::CONTACTS_IMPORT_INVALID))?;
     }
 
     if vcf_content.is_empty() {
-        return Err(AppError::BadRequest("No file uploaded".to_string()));
+        return Err(AppError::BadRequest("No file uploaded".to_string()).with_code(crate::error::codes::CONTACTS_IMPORT_INVALID));
     }
 
     struct ImportCounts {

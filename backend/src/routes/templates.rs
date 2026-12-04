@@ -50,18 +50,18 @@ fn one_line(v: &str) -> String {
 
 fn clean(body: TemplateBody) -> Result<Cleaned, AppError> {
     let name = match body.name.map(|n| one_line(&n)) {
-        Some(n) if n.is_empty() => return Err(AppError::BadRequest("The name is empty".into())),
-        Some(n) if n.chars().count() > MAX_NAME => return Err(AppError::BadRequest("The name is too long".into())),
+        Some(n) if n.is_empty() => return Err(AppError::BadRequest("The name is empty".into()).with_code(crate::error::codes::NAME_REQUIRED)),
+        Some(n) if n.chars().count() > MAX_NAME => return Err(AppError::BadRequest("The name is too long".into()).with_code(crate::error::codes::NAME_TOO_LONG)),
         n => n,
     };
     let subject = match body.subject.map(|s| one_line(&s)) {
         Some(s) if s.chars().count() > MAX_SUBJECT => {
-            return Err(AppError::BadRequest("The subject is too long".into()));
+            return Err(AppError::BadRequest("The subject is too long".into()).with_code(crate::error::codes::SUBJECT_TOO_LONG));
         }
         s => s,
     };
     if body.body_html.as_ref().is_some_and(|b| b.len() > MAX_BODY) {
-        return Err(AppError::BadRequest("The template is too large".into()));
+        return Err(AppError::BadRequest("The template is too large".into()).with_code(crate::error::codes::TEMPLATE_TOO_LARGE));
     }
     Ok(Cleaned { name, subject, body_html: body.body_html })
 }
@@ -128,7 +128,7 @@ pub async fn create_template(
     Json(body): Json<TemplateBody>,
 ) -> Result<Response, AppError> {
     let c = clean(body)?;
-    let name = c.name.ok_or_else(|| AppError::BadRequest("No name".into()))?;
+    let name = c.name.ok_or_else(|| AppError::BadRequest("No name".into()).with_code(crate::error::codes::NAME_REQUIRED))?;
     let subject = c.subject.unwrap_or_default();
     let body_html = c.body_html.unwrap_or_default();
     let v = db::pool::with_user_db(&pool, &session.user_hash, move |conn| {

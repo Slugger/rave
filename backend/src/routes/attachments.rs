@@ -112,7 +112,9 @@ pub async fn upload_attachment(
             return Err(AppError::BadRequest(format!(
                 "File '{}' exceeds maximum size of 25 MB",
                 filename
-            )));
+            ))
+            .with_code(crate::error::codes::ATTACHMENT_TOO_LARGE)
+            .with_detail(filename));
         }
 
         let att_id = uuid::Uuid::new_v4().to_string();
