@@ -1,7 +1,8 @@
 "use client";
 
 import { SettingsLoading, SettingsPage, SettingsSection } from "./SettingsUi";
-import { appLocale } from "@/lib/dateLocale";
+import { useTranslations } from "@/lib/i18n";
+import { formatDate } from "@/lib/i18n/format";
 import { useState } from "react";
 import { KeyRound, Trash2, Download, Plus, Loader2, Shield } from "lucide-react";
 import { toast } from "sonner";
@@ -13,6 +14,8 @@ import { generateKey } from "@/lib/pgp/client";
 type AddMode = "idle" | "generate" | "import";
 
 export function PgpSettings() {
+  const t = useTranslations("settings.pgp");
+  const tc = useTranslations("common");
   const { data: keys, isLoading } = usePgpKeys();
   const storeKey = useStorePgpKey();
   const deleteKey = useDeletePgpKey();
@@ -45,15 +48,15 @@ export function PgpSettings() {
 
   async function handleGenerate() {
     if (genPassphrase.length < 8) {
-      toast.error("Passphrase must be at least 8 characters");
+      toast.error(t("passphraseTooShort"));
       return;
     }
     if (genPassphrase !== genPassphraseConfirm) {
-      toast.error("Passphrases do not match");
+      toast.error(t("passphrasesDoNotMatch"));
       return;
     }
     if (!genEmail.trim()) {
-      toast.error("Email is required");
+      toast.error(t("emailRequired"));
       return;
     }
 
@@ -73,10 +76,10 @@ export function PgpSettings() {
         private_key_enc: privateKeyArmored,
       });
 
-      toast.success("PGP key generated and stored");
+      toast.success(t("generatedToast"));
       resetForms();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to generate key");
+      toast.error(e instanceof Error ? e.message : t("generateFailed"));
     } finally {
       setGenerating(false);
     }
@@ -84,11 +87,11 @@ export function PgpSettings() {
 
   async function handleImport() {
     if (!importArmored.trim()) {
-      toast.error("Paste your armored private key");
+      toast.error(t("pasteKey"));
       return;
     }
     if (!importPassphrase) {
-      toast.error("Passphrase is required to verify the key");
+      toast.error(t("passphraseRequired"));
       return;
     }
 
@@ -111,11 +114,11 @@ export function PgpSettings() {
         private_key_enc: importArmored.trim(),
       });
 
-      toast.success("PGP key imported");
+      toast.success(t("importedToast"));
       resetForms();
     } catch (e) {
       toast.error(
-        e instanceof Error ? e.message : "Failed to import key - check passphrase",
+        e instanceof Error ? e.message : t("importFailed"),
       );
     } finally {
       setImporting(false);
@@ -125,10 +128,10 @@ export function PgpSettings() {
   async function handleDelete(id: string) {
     try {
       await deleteKey.mutateAsync(id);
-      toast.success("PGP key removed");
+      toast.success(t("removedToast"));
       setConfirmDeleteId(null);
     } catch {
-      toast.error("Failed to remove key");
+      toast.error(t("removeFailed"));
     }
   }
 
@@ -142,31 +145,31 @@ export function PgpSettings() {
     URL.revokeObjectURL(url);
   }
 
-  if (isLoading) return <SettingsLoading label="Loading PGP keys..." />;
+  if (isLoading) return <SettingsLoading label={t("loading")} />;
 
   const keyList = keys ?? [];
 
   return (
     <SettingsPage
-      title="PGP keys"
-      description="OpenPGP keys for encrypted and signed mail. Private keys are stored encrypted with your passphrase."
+      title={t("title")}
+      description={t("description")}
     >
-      <SettingsSection id="setting-pgp-keys" title="Keys">
+      <SettingsSection id="setting-pgp-keys" title={t("keys")}>
       {/* Key list */}
       <div className="flex flex-col gap-3 p-4">
         <div className="flex items-center gap-2">
           <Shield className="size-4 text-muted-foreground" />
-          <span className="text-sm font-medium">Your keys</span>
+          <span className="text-sm font-medium">{t("yourKeys")}</span>
           {keyList.length > 0 && (
             <span className="ml-auto text-xs text-muted-foreground">
-              {keyList.length} key{keyList.length !== 1 ? "s" : ""}
+              {t("keyCount", { count: keyList.length })}
             </span>
           )}
         </div>
 
         {keyList.length === 0 && (
           <p className="text-sm text-muted-foreground py-2">
-            No PGP keys configured. Add a key to enable encrypted and signed email.
+            {t("noKeys")}
           </p>
         )}
 
@@ -178,8 +181,9 @@ export function PgpSettings() {
                   {key.fingerprint.match(/.{1,4}/g)?.join(" ") ?? key.fingerprint}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  Added {new Date(key.created_at * 1000).toLocaleDateString(appLocale())}
-                  {key.identity_id && " - linked to identity"}
+                  {key.identity_id
+                    ? t("addedLinked", { date: formatDate(key.created_at * 1000) })
+                    : t("added", { date: formatDate(key.created_at * 1000) })}
                 </span>
               </div>
               <div className="flex items-center gap-1 shrink-0 ml-2">
@@ -187,7 +191,8 @@ export function PgpSettings() {
                   variant="ghost"
                   size="xs"
                   onClick={() => handleExport(key.public_key, key.fingerprint)}
-                  title="Export public key"
+                  title={t("exportPublicKey")}
+                  aria-label={t("exportPublicKey")}
                 >
                   <Download className="size-3.5" />
                 </Button>
@@ -198,16 +203,16 @@ export function PgpSettings() {
                   disabled={deleteKey.isPending && confirmDeleteId === key.id}
                 >
                   <Trash2 className="size-3.5" />
-                  Remove
+                  {tc("remove")}
                 </Button>
               </div>
             </div>
 
             {confirmDeleteId === key.id && (
               <div className="mt-1 rounded-md bg-destructive/10 p-3">
-                <p className="text-sm text-destructive font-medium">Remove this key?</p>
+                <p className="text-sm text-destructive font-medium">{t("removeConfirm")}</p>
                 <p className="mt-1 text-xs text-destructive/80">
-                  You will no longer be able to send signed or encrypted messages with it.
+                  {t("removeWarning")}
                 </p>
                 <div className="mt-3 flex gap-2">
                   <Button
@@ -217,14 +222,14 @@ export function PgpSettings() {
                     disabled={deleteKey.isPending}
                   >
                     {deleteKey.isPending && <Loader2 className="size-3.5 animate-spin" />}
-                    Remove
+                    {tc("remove")}
                   </Button>
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteId(null)}
                     className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
                   >
-                    Cancel
+                    {tc("cancel")}
                   </button>
                 </div>
               </div>
@@ -237,7 +242,7 @@ export function PgpSettings() {
       <div className="p-4">
         <div className="flex items-center gap-2 mb-3">
           <KeyRound className="size-4 text-muted-foreground" />
-          <span className="text-sm font-medium">Add a key</span>
+          <span className="text-sm font-medium">{t("addKey")}</span>
         </div>
 
         {addMode === "idle" && (
@@ -248,14 +253,14 @@ export function PgpSettings() {
               className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
             >
               <Plus className="size-3.5" />
-              Generate new key
+              {t("generateNew")}
             </button>
             <button
               type="button"
               onClick={() => setAddMode("import")}
               className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-accent transition-colors"
             >
-              Import existing key
+              {t("importExisting")}
             </button>
           </div>
         )}
@@ -264,10 +269,11 @@ export function PgpSettings() {
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <div className="flex flex-col gap-1">
-                <label className="text-xs font-medium text-muted-foreground">Name</label>
+                <label className="text-xs font-medium text-muted-foreground">{t("name")}</label>
                 <input
                   type="text"
-                  placeholder="Your name"
+                  placeholder={t("namePlaceholder")}
+                  aria-label={t("name")}
                   value={genName}
                   onChange={(e) => setGenName(e.target.value)}
                   disabled={generating}
@@ -275,10 +281,11 @@ export function PgpSettings() {
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-xs font-medium text-muted-foreground">Email</label>
+                <label className="text-xs font-medium text-muted-foreground">{t("email")}</label>
                 <input
                   type="email"
-                  placeholder="you@example.com"
+                  placeholder={t("emailPlaceholder")}
+                  aria-label={t("email")}
                   value={genEmail}
                   onChange={(e) => setGenEmail(e.target.value)}
                   disabled={generating}
@@ -289,11 +296,12 @@ export function PgpSettings() {
             <div className="grid grid-cols-2 gap-3">
               <div className="flex flex-col gap-1">
                 <label className="text-xs font-medium text-muted-foreground">
-                  Passphrase <span className="text-destructive">*</span>
+                  {t("passphrase")} <span className="text-destructive">*</span>
                 </label>
                 <input
                   type="password"
-                  placeholder="Min. 8 characters"
+                  placeholder={t("passphraseMin")}
+                  aria-label={t("passphrase")}
                   value={genPassphrase}
                   onChange={(e) => setGenPassphrase(e.target.value)}
                   disabled={generating}
@@ -302,11 +310,12 @@ export function PgpSettings() {
               </div>
               <div className="flex flex-col gap-1">
                 <label className="text-xs font-medium text-muted-foreground">
-                  Confirm passphrase
+                  {t("confirmPassphrase")}
                 </label>
                 <input
                   type="password"
-                  placeholder="Repeat passphrase"
+                  placeholder={t("repeatPassphrase")}
+                  aria-label={t("confirmPassphrase")}
                   value={genPassphraseConfirm}
                   onChange={(e) => setGenPassphraseConfirm(e.target.value)}
                   disabled={generating}
@@ -329,12 +338,12 @@ export function PgpSettings() {
                 {generating ? (
                   <>
                     <Loader2 className="size-3.5 animate-spin" />
-                    Generating...
+                    {t("generating")}
                   </>
                 ) : (
                   <>
                     <KeyRound className="size-3.5" />
-                    Generate key
+                    {t("generate")}
                   </>
                 )}
               </button>
@@ -344,7 +353,7 @@ export function PgpSettings() {
                 disabled={generating}
                 className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
               >
-                Cancel
+                {tc("cancel")}
               </button>
             </div>
           </div>
@@ -354,11 +363,12 @@ export function PgpSettings() {
           <div className="space-y-3">
             <div className="flex flex-col gap-1">
               <label className="text-xs font-medium text-muted-foreground">
-                Armored private key
+                {t("armoredKey")}
               </label>
               <textarea
                 rows={6}
                 placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----"
+                aria-label={t("armoredKey")}
                 value={importArmored}
                 onChange={(e) => setImportArmored(e.target.value)}
                 disabled={importing}
@@ -367,11 +377,12 @@ export function PgpSettings() {
             </div>
             <div className="flex flex-col gap-1">
               <label className="text-xs font-medium text-muted-foreground">
-                Passphrase
+                {t("passphrase")}
               </label>
               <input
                 type="password"
-                placeholder="Key passphrase"
+                placeholder={t("keyPassphrase")}
+                aria-label={t("passphrase")}
                 value={importPassphrase}
                 onChange={(e) => setImportPassphrase(e.target.value)}
                 disabled={importing}
@@ -388,10 +399,10 @@ export function PgpSettings() {
                 {importing ? (
                   <>
                     <Loader2 className="size-3.5 animate-spin" />
-                    Importing...
+                    {t("importing")}
                   </>
                 ) : (
-                  "Import key"
+                  t("import")
                 )}
               </button>
               <button
@@ -400,7 +411,7 @@ export function PgpSettings() {
                 disabled={importing}
                 className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
               >
-                Cancel
+                {tc("cancel")}
               </button>
             </div>
           </div>
