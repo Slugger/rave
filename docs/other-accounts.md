@@ -69,6 +69,11 @@ entered for: change the server, port, security or username and it must be typed 
   Message-ID is matched on a hash of Date, From, Subject and size. This also covers a source that
   renumbers its folder (a changed UIDVALIDITY) and the copy that comes back into the source's spam
   folder after you report a message.
+- The other server is not trusted: every byte it sends is checked before the IMAP library reads
+  it. A literal announced over the message limit fails the connection at once, each command may
+  only answer so much, metadata commands time out after 30 seconds, and a command that fails or
+  is cut short drops the connection (fetching reconnects). At most `FETCH_MAX_PARALLEL_DOWNLOADS`
+  message bodies are in memory at once on the whole server.
 - Messages over `FETCH_MAX_MESSAGE_MB` (50) are not downloaded. They stay at the source, are
   recorded as too large (not tried again, never cleaned up) and counted under the account as
   not delivered.
@@ -84,7 +89,8 @@ entered for: change the server, port, security or username and it must be typed 
 
 With `LMTP_HOST` set, Rave hands fetched mail to the mail server over LMTP. A full mailbox (also
 Dovecot's `552 5.2.2` with `quota_full_tempfail = no`) is temporary: fetching waits and tries
-again. A refused recipient or sender (e.g. `550 5.1.1` for a wrong `LMTP_RECIPIENT`) stops fetching
+again. A sender the server will not take (from the message's own Return-Path) is tried once more
+as the null sender `<>`. A refused recipient (e.g. `550 5.1.1` for a wrong `LMTP_RECIPIENT`) stops fetching
 with an error on the account, and nothing is recorded, so no mail is lost once it is fixed. A
 message refused for itself after DATA stays at the source and is listed as not delivered, with the
 server's reply. Dovecot then delivers
@@ -284,6 +290,7 @@ connects to the very address it checked (TLS is still verified for the host name
 | `FETCH_ALLOW_PLAIN_IMAP` | `false` | **Testing only**: allow unencrypted IMAP (e.g. a GreenMail test server). Never in production. |
 | `FETCH_MAX_MESSAGE_MB` | `50` | Larger messages are not fetched (they stay at the source). |
 | `FETCH_MAX_ACCOUNTS` | `10` | Most other accounts per user. |
+| `FETCH_MAX_PARALLEL_DOWNLOADS` | `4` | Message bodies fetched at once, server-wide. |
 | `LMTP_HOST` | none | Deliver fetched mail over LMTP to this host (recommended; see above). |
 | `LMTP_PORT` | `24` | |
 | `LMTP_RECIPIENT` | `{login}` | The LMTP recipient: `{login}` (the user's login), `{local}` (before the @). |

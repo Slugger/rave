@@ -54,13 +54,17 @@ version may change configuration or behaviour. Details of each change are in
   account in the tab and under Settings → Account → Status. See
   [docs/other-accounts.md](docs/other-accounts.md); `FETCH_ACCOUNTS_ENABLED`, `FETCH_ALLOWED_PORTS`,
   `FETCH_ALLOW_PRIVATE_HOSTS`, `FETCH_ALLOW_PLAIN_IMAP` (tests only), `FETCH_MAX_MESSAGE_MB`,
-  `FETCH_MAX_ACCOUNTS`, `LMTP_*`, `MICROSOFT_*`.
+  `FETCH_MAX_ACCOUNTS`, `FETCH_MAX_PARALLEL_DOWNLOADS`, `LMTP_*`, `MICROSOFT_*`. A hostile server
+  cannot make Rave reserve memory: what it announces is checked before it is read (literals over
+  the message limit fail the connection, each command has a byte budget, metadata commands time
+  out after 30 s), and at most 4 message bodies are downloaded at once server-wide.
 - **Send through** (Settings → Identities, V066): an identity can send through a connected account
   (its app password or OAuth token) or another SMTP server (host, port, SSL/TLS or STARTTLS, login;
   e.g. a Mailgun relay) instead of the default server, with *Test login* and *Send test message*.
   Send now, undo send, Send later, replies and forwards all use the From identity's server. The
   password is stored encrypted and never shown again, and used only for the server and login it
-  was entered for; a connected account's login only goes to that account's own SMTP server. The
+  was entered for; a connected account's login only goes to that account's own SMTP server (its
+  registrable domain by the Public Suffix List, or the very host for an IP address). The
   connection goes to the address checked against private networks. `IDENTITY_SMTP_ENABLED`.
 - **Swedish translation** of the app shell and navigation (icon rail, bottom tabs, command
   palette, keyboard shortcuts), the message list, bulk actions, the reading pane and its
