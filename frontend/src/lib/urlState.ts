@@ -11,6 +11,8 @@
  * Folder names are the raw IMAP names, URI-encoded (a "/" in a path becomes %2F).
  */
 
+import { normalizeSettingsTab } from "@/lib/settingsRegistry";
+
 export type ViewMode = "mail" | "contacts" | "settings" | "calendar";
 
 export interface UrlView {
@@ -64,7 +66,8 @@ export function hashToView(hash: string): UrlView | null {
 
   switch (decoded[0]) {
     case "settings":
-      return { ...DEFAULT_VIEW, viewMode: "settings", settingsTab: decoded[1] ?? null };
+      // Tabs that moved (#/settings/display) open where they went.
+      return { ...DEFAULT_VIEW, viewMode: "settings", settingsTab: normalizeSettingsTab(decoded[1]) };
     case "contacts":
       return { ...DEFAULT_VIEW, viewMode: "contacts" };
     case "calendar":

@@ -8,7 +8,7 @@ import { PALETTES, applyPalette, paletteSwatch, type PaletteChoice, type Palette
 import { useUpdateDisplayPreferences, type DisplayPreferences } from "@/hooks/useDisplayPreferences";
 
 /**
- * Colour palette (Settings → Display): presets with a light and a dark variant,
+ * Colour palette (Settings → Appearance): presets with a light and a dark variant,
  * and a custom one from an accent colour and a background tone. Saved with the
  * account, so every device follows; applied here at once.
  */
@@ -39,10 +39,6 @@ export function PalettePicker({ prefs }: { prefs: DisplayPreferences }) {
 
   return (
     <div className="space-y-2">
-      <div>
-        <p className="text-sm font-medium">Colours</p>
-        <p className="text-xs text-muted-foreground">A palette for light and dark mode (all devices)</p>
-      </div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {PALETTES.map((p) => {
           const sw = paletteSwatch({ ...current, palette: p.id });
@@ -74,7 +70,7 @@ export function PalettePicker({ prefs }: { prefs: DisplayPreferences }) {
         })}
       </div>
       {current.palette === "custom" && (
-        <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border p-3">
+        <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border bg-background p-3">
           <label className="flex items-center gap-2 text-xs">
             Accent
             <input

@@ -36,6 +36,20 @@ function isInputFocused(): boolean {
   return false;
 }
 
+/** Focus the settings search on screen; on a phone's tab page, go to the list first. */
+function focusSettingsSearch() {
+  const visible = () =>
+    Array.from(document.querySelectorAll<HTMLInputElement>("[data-settings-search]")).find((el) => el.offsetParent !== null);
+  const input = visible();
+  if (input) {
+    input.focus();
+    input.select();
+    return;
+  }
+  useUiStore.getState().setSettingsTab("");
+  setTimeout(() => visible()?.focus(), 50);
+}
+
 export function useKeyboardShortcuts() {
   const activeFolder = useUiStore((s) => s.activeFolder);
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
@@ -118,6 +132,18 @@ export function useKeyboardShortcuts() {
     const hasModifier = (e: KeyboardEvent) => e.metaKey || e.ctrlKey || e.altKey;
 
     function handleKeyDown(e: KeyboardEvent) {
+      // In Settings, / and Ctrl+K go to the settings search (the mail
+      // search is not on screen there).
+      if (useUiStore.getState().viewMode === "settings") {
+        const ctrlK = (e.metaKey || e.ctrlKey) && e.key === "k";
+        const slash = e.key === "/" && !hasModifier(e) && !isInputFocused();
+        if (ctrlK || slash) {
+          e.preventDefault();
+          focusSettingsSearch();
+          return;
+        }
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
         setTimeout(() => {

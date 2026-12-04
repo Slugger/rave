@@ -30,6 +30,8 @@ import {
 import { useServerCapability } from "@/hooks/usePgp";
 import { apiPost } from "@/lib/api";
 import { ChangePasswordCard } from "@/components/settings/ChangePasswordCard";
+import { SessionsSettings } from "./SessionsSettings";
+import { SettingsLoading, SettingsPage, SettingsSection, StatusBadge } from "./SettingsUi";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -301,36 +303,31 @@ export function SecuritySettings() {
     }
   }
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center gap-2 text-sm text-muted-foreground py-8">
-        <Loader2 className="size-4 animate-spin" />
-        Loading security settings...
-      </div>
-    );
-  }
+  if (isLoading) return <SettingsLoading label="Loading security settings..." />;
 
   const totpEnabled = status?.totp_enabled ?? false;
   const passkeyCount = status?.passkey_count ?? 0;
   const passkeys = pkList.data?.passkeys ?? [];
 
   return (
-    <div className="flex flex-col gap-6 max-w-2xl">
-      <div>
-        <h2 className="text-base font-semibold">Security</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {canChangePassword
-            ? "Manage your password and two-factor authentication."
-            : "Manage two-factor authentication for your webmail session."}
-        </p>
-      </div>
-
+    <SettingsPage
+      title="Security"
+      description={
+        canChangePassword
+          ? "Your password, two-factor authentication, and where you are signed in."
+          : "Two-factor authentication for Rave, and where you are signed in."
+      }
+    >
+      <SettingsSection
+        title="Sign-in"
+        description="Two-factor authentication protects your Rave sign-in only. Mail apps (iOS Mail, Thunderbird, ...) connect directly over IMAP and are not affected."
+      >
       {canChangePassword && (
         <ChangePasswordCard passkeyCount={passkeyCount} passkeyOnly={status?.passkey_only ?? false} />
       )}
 
       {/* TOTP status card */}
-      <div className="rounded-lg border border-border p-4">
+      <div id="setting-authenticator" className="scroll-mt-6 p-4">
         <div className="flex items-start gap-3">
           <div className={cn(
             "mt-0.5 rounded-md p-1.5",
@@ -346,14 +343,7 @@ export function SecuritySettings() {
                 : "Add a second factor to protect your webmail account. Requires an app like Google Authenticator or Authy."}
             </p>
           </div>
-          <span className={cn(
-            "shrink-0 text-xs font-medium px-2 py-0.5 rounded-full",
-            totpEnabled
-              ? "bg-green-500/10 text-green-700 dark:text-green-400"
-              : "bg-muted text-muted-foreground"
-          )}>
-            {totpEnabled ? "Active" : "Off"}
-          </span>
+          <StatusBadge tone={totpEnabled ? "ok" : "muted"}>{totpEnabled ? "Active" : "Off"}</StatusBadge>
         </div>
 
         {/* Action area */}
@@ -450,7 +440,7 @@ export function SecuritySettings() {
       </div>
 
       {/* Passkey card */}
-      <div className="rounded-lg border border-border p-4">
+      <div id="setting-passkeys" className="scroll-mt-6 p-4">
         <div className="flex items-start gap-3">
           <div className={cn(
             "mt-0.5 rounded-md p-1.5",
@@ -468,14 +458,7 @@ export function SecuritySettings() {
                 : "Add a passkey to sign in using Touch ID, Face ID, Windows Hello, or a hardware key."}
             </p>
           </div>
-          <span className={cn(
-            "shrink-0 text-xs font-medium px-2 py-0.5 rounded-full",
-            passkeyCount > 0
-              ? "bg-green-500/10 text-green-700 dark:text-green-400"
-              : "bg-muted text-muted-foreground"
-          )}>
-            {passkeyCount > 0 ? `${passkeyCount} active` : "None"}
-          </span>
+          <StatusBadge tone={passkeyCount > 0 ? "ok" : "muted"}>{passkeyCount > 0 ? `${passkeyCount} active` : "None"}</StatusBadge>
         </div>
 
         {/* Passkey list */}
@@ -613,10 +596,9 @@ export function SecuritySettings() {
         )}
       </div>
 
-      <p className="text-xs text-muted-foreground">
-        Note: Two-factor authentication protects your webmail session only.
-        Native mail apps (iOS Mail, Thunderbird, etc.) connect directly via IMAP and are not affected.
-      </p>
+      </SettingsSection>
+
+      <SessionsSettings />
 
       {/* TOTP removal dialog */}
       {typeof document !== "undefined" &&
@@ -699,6 +681,6 @@ export function SecuritySettings() {
           </AnimatePresence>,
           document.body,
         )}
-    </div>
+    </SettingsPage>
   );
 }

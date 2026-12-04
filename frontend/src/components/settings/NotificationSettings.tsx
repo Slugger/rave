@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback } from "react";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiPost } from "@/lib/api";
 import {
@@ -12,37 +11,10 @@ import { useNotifications } from "@/hooks/useNotifications";
 import { useQuietHours } from "@/hooks/useQuietHours";
 import { useFolders } from "@/hooks/useFolders";
 import { Switch } from "@/components/ui/switch";
-import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { CheckRow, SettingsBlock, SettingsLoading, SettingsPage, SettingsRow, SettingsSection, fieldLabelClass } from "./SettingsUi";
 import { decodeImapUtf7 } from "@/lib/imapUtf7";
 import { DateTimeField } from "@/components/calendar/DateTimeField";
-
-function Toggle({
-  label,
-  description,
-  checked,
-  onChange,
-  disabled,
-  disabledReason,
-}: {
-  label: string;
-  description: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  disabled?: boolean;
-  disabledReason?: string;
-}) {
-  return (
-    <div className="flex items-center justify-between rounded-lg border border-border p-4">
-      <div>
-        <div className="text-sm font-medium">{label}</div>
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          {disabled && disabledReason ? disabledReason : description}
-        </p>
-      </div>
-      <Switch checked={checked} onChange={onChange} disabled={disabled} />
-    </div>
-  );
-}
 
 export function NotificationSettings() {
   const { data: prefs, isLoading } = useNotificationPreferences();
@@ -75,155 +47,86 @@ export function NotificationSettings() {
     [prefs, updatePrefs],
   );
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" />
-        Loading notification settings...
-      </div>
-    );
-  }
+  if (isLoading) return <SettingsLoading label="Loading notification settings..." />;
 
   if (!prefs) return null;
 
   const folders = foldersData?.folders ?? [];
 
   return (
-    <div className="max-w-2xl space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Notifications</h2>
-        <p className="mt-0.5 text-sm text-muted-foreground">
-          Configure desktop notification preferences.
-        </p>
-      </div>
-
+    <SettingsPage title="Notifications" description="Notifications when new mail arrives, on this and your other devices.">
       {browserPermission === "default" && (
-        <div className="flex items-center justify-between rounded-lg border border-border p-4">
-          <div>
-            <div className="text-sm font-medium">Browser permission required</div>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Grant permission to receive desktop notifications.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={requestPermission}
-            className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 active:bg-primary/80"
-          >
-            Allow
-          </button>
-        </div>
+        <SettingsSection card>
+          <SettingsRow label="Browser permission required" description="Allow this browser to show notifications.">
+            <Button size="sm" onClick={requestPermission}>
+              Allow
+            </Button>
+          </SettingsRow>
+        </SettingsSection>
       )}
 
       {browserPermission === "denied" && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-700 dark:text-amber-400">
-          Browser notifications are blocked. Enable them in your browser settings to receive desktop alerts.
+          Notifications are blocked in this browser. Allow them in the browser&apos;s site settings to get alerts here.
         </div>
       )}
 
-      <div className="space-y-3">
-        <Toggle
-          label="Desktop notifications"
-          description="Show browser notifications when new emails arrive"
-          checked={prefs.enabled}
-          onChange={(v) => handleToggle("enabled", v)}
-        />
-        <Toggle
+      <SettingsSection title="New mail">
+        <SettingsRow id="setting-notifications" label="Desktop notifications" description="Show a notification when new mail arrives">
+          <Switch aria-label="Desktop notifications" checked={prefs.enabled} onChange={(v) => handleToggle("enabled", v)} />
+        </SettingsRow>
+        <SettingsRow
+          id="setting-notification-sound"
           label="Notification sound"
-          description="Play a sound when a notification is shown"
-          checked={prefs.sound}
-          onChange={(v) => handleToggle("sound", v)}
-          disabled={!prefs.enabled}
-          disabledReason="Enable desktop notifications to configure sound"
-        />
-      </div>
+          description={prefs.enabled ? "Play a sound when a notification is shown" : "Turn on notifications to use a sound"}
+        >
+          <Switch aria-label="Notification sound" checked={prefs.sound} onChange={(v) => handleToggle("sound", v)} disabled={!prefs.enabled} />
+        </SettingsRow>
+        <SettingsBlock id="setting-notify-folders" label="Notify for folders" description="Which folders notify. Spam and Trash never do.">
+          <div className="divide-y divide-border">
+            {folders.map((folder) => {
+              const isChecked = prefs.folders.includes(folder.name);
+              return (
+                <CheckRow
+                  key={folder.name}
+                  checked={isChecked}
+                  disabled={!prefs.enabled}
+                  onChange={() => handleFolderToggle(folder.name, !isChecked)}
+                >
+                  {decodeImapUtf7(folder.name)}
+                </CheckRow>
+              );
+            })}
+          </div>
+        </SettingsBlock>
+      </SettingsSection>
 
-      <div className="rounded-lg border border-border p-4">
-        <div className="mb-3">
-          <div className="text-sm font-medium">Notify for folders</div>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Choose which folders trigger notifications.
-          </p>
-        </div>
-        <div className="divide-y divide-border">
-          {folders.map((folder) => {
-            const isChecked = prefs.folders.includes(folder.name);
-            return (
-              <button
-                key={folder.name}
-                type="button"
-                role="checkbox"
-                aria-checked={isChecked}
-                disabled={!prefs.enabled}
-                onClick={() => handleFolderToggle(folder.name, !isChecked)}
-                className={cn(
-                  "flex w-full items-center gap-3 py-2 text-left text-sm transition-colors",
-                  !prefs.enabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
-                )}
-              >
-                <span className={cn(
-                  "flex size-4 shrink-0 items-center justify-center rounded border transition-colors",
-                  isChecked
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-muted-foreground/40 bg-transparent",
-                  prefs.enabled && !isChecked && "hover:border-primary",
-                )}>
-                  {isChecked && (
-                    <svg className="size-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M2.5 6l2.5 2.5 4.5-5" />
-                    </svg>
-                  )}
-                </span>
-                {decodeImapUtf7(folder.name)}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div>
-        <h3 className="mb-2 text-sm font-medium">Quiet hours</h3>
-        <p className="mb-3 text-xs text-muted-foreground">
-          Suppress desktop notifications during a set time window. In-app toasts are not affected.
-        </p>
-        <div className="space-y-3">
-          <Toggle
-            label="Enable quiet hours"
-            description="No desktop notifications during the window below"
+      <SettingsSection id="setting-quiet-hours" title="Quiet hours" description="No notifications during a time window. Messages inside Rave still show.">
+        <SettingsRow label="Quiet hours" description="Silence notifications between the times below">
+          <Switch
+            aria-label="Quiet hours"
             checked={quietHours.enabled}
             onChange={(v) => updateQuietHours({ enabled: v })}
             disabled={!prefs.enabled}
           />
-          {quietHours.enabled && (
-            <div className="flex items-center gap-4 rounded-lg border border-border p-4">
-              <div className="flex flex-1 flex-col gap-1">
-                <label className="text-xs font-medium text-muted-foreground">From</label>
-                <DateTimeField
-                  timeOnly
-                  ariaLabel="From"
-                  value={quietHours.start}
-                  onChange={(v) => updateQuietHours({ start: v })}
-                />
-              </div>
-              <div className="flex flex-1 flex-col gap-1">
-                <label className="text-xs font-medium text-muted-foreground">To</label>
-                <DateTimeField
-                  timeOnly
-                  ariaLabel="To"
-                  value={quietHours.end}
-                  onChange={(v) => updateQuietHours({ end: v })}
-                />
-              </div>
-              <p className="mt-4 self-end text-xs text-muted-foreground">
-                {quietHours.start > quietHours.end ? "Overnight" : "Same day"}
-              </p>
+        </SettingsRow>
+        {quietHours.enabled && (
+          <div className="flex flex-wrap items-end gap-4 p-4">
+            <div className="flex min-w-32 flex-1 flex-col gap-1">
+              <label className={fieldLabelClass}>From</label>
+              <DateTimeField timeOnly ariaLabel="From" value={quietHours.start} onChange={(v) => updateQuietHours({ start: v })} />
             </div>
-          )}
-        </div>
-      </div>
+            <div className="flex min-w-32 flex-1 flex-col gap-1">
+              <label className={fieldLabelClass}>To</label>
+              <DateTimeField timeOnly ariaLabel="To" value={quietHours.end} onChange={(v) => updateQuietHours({ end: v })} />
+            </div>
+            <p className="pb-2 text-xs text-muted-foreground">{quietHours.start > quietHours.end ? "Overnight" : "Same day"}</p>
+          </div>
+        )}
+      </SettingsSection>
 
       <TestNotification />
-    </div>
+    </SettingsPage>
   );
 }
 
@@ -239,20 +142,20 @@ function TestNotification() {
     }
   }, []);
   return (
-    <div className="mt-6">
-      <h3 className="mb-2 text-sm font-medium">Test notification</h3>
-      <div className="flex flex-wrap gap-2">
-        {[0, 60, 300].map((d) => (
-          <button
-            key={d}
-            type="button"
-            onClick={() => send(d)}
-            className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent"
-          >
-            {d === 0 ? "Send now" : `In ${d / 60} min`}
-          </button>
-        ))}
-      </div>
-    </div>
+    <SettingsSection title="Test">
+      <SettingsRow
+        id="setting-test-notification"
+        label="Test notification"
+        description="Sent to all your devices. Send one later and lock the phone to see how long it takes."
+      >
+        <div className="flex flex-wrap gap-2">
+          {[0, 60, 300].map((d) => (
+            <Button key={d} variant="outline" size="sm" onClick={() => send(d)}>
+              {d === 0 ? "Send now" : `In ${d / 60} min`}
+            </Button>
+          ))}
+        </div>
+      </SettingsRow>
+    </SettingsSection>
   );
 }

@@ -6,6 +6,11 @@ import type { AnimationMode } from "@/lib/motion/config";
 
 const STORAGE_KEY = "rav-ui-settings";
 
+/** Narrower than the md breakpoint (the phone layout). */
+function isPhoneWidth(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 767px)").matches;
+}
+
 export type ReadingPanePosition = "right" | "bottom" | "off";
 
 interface PersistedSettings {
@@ -93,7 +98,8 @@ export interface UiState {
   searchQuery: string;
   searchActive: boolean;
   viewMode: "mail" | "contacts" | "settings" | "calendar";
-  /** Active tab of the settings view (mirrored in the URL). */
+  /** Active tab of the settings view (mirrored in the URL); "" is the list of
+   *  tabs on a phone (a wide screen shows the first tab). */
   settingsTab: string;
   selectedMessageUids: number[];
   bulkSelectMode: boolean;
@@ -175,7 +181,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   searchQuery: "",
   searchActive: false,
   viewMode: "mail",
-  settingsTab: "display",
+  settingsTab: "",
   selectedMessageUids: [],
   bulkSelectMode: false,
   activeTagId: null,
@@ -228,7 +234,13 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   setSearchActive: (active) => set({ searchActive: active }),
   setMobileSearchOpen: (open) => set({ mobileSearchOpen: open }),
   clearSearch: () => set({ searchQuery: "", searchActive: false, searchResultCount: null }),
-  setViewMode: (mode) => set({ viewMode: mode }),
+  // On a phone, Settings opens at its list of tabs.
+  setViewMode: (mode) =>
+    set((s) =>
+      mode === "settings" && s.viewMode !== "settings" && isPhoneWidth()
+        ? { viewMode: mode, settingsTab: "" }
+        : { viewMode: mode },
+    ),
   setSettingsTab: (tab) => set({ settingsTab: tab }),
   toggleBulkSelect: (uid) =>
     set((state) => {

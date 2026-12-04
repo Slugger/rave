@@ -1,5 +1,6 @@
 "use client";
 
+import { SettingsLoading, SettingsPage, SettingsSection } from "./SettingsUi";
 import { appLocale } from "@/lib/dateLocale";
 import { useState } from "react";
 import { KeyRound, Trash2, Download, Plus, Loader2, Shield } from "lucide-react";
@@ -141,29 +142,18 @@ export function PgpSettings() {
     URL.revokeObjectURL(url);
   }
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center gap-2 text-sm text-muted-foreground py-8">
-        <Loader2 className="size-4 animate-spin" />
-        Loading PGP keys...
-      </div>
-    );
-  }
+  if (isLoading) return <SettingsLoading label="Loading PGP keys..." />;
 
   const keyList = keys ?? [];
 
   return (
-    <div className="flex flex-col gap-6 max-w-2xl">
-      <div>
-        <h2 className="text-base font-semibold">PGP Keys</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Manage your OpenPGP keys for encrypted and signed email.
-          Private keys are stored encrypted with your passphrase.
-        </p>
-      </div>
-
+    <SettingsPage
+      title="PGP keys"
+      description="OpenPGP keys for encrypted and signed mail. Private keys are stored encrypted with your passphrase."
+    >
+      <SettingsSection id="setting-pgp-keys" title="Keys">
       {/* Key list */}
-      <div className="rounded-lg border border-border p-4 flex flex-col gap-3">
+      <div className="flex flex-col gap-3 p-4">
         <div className="flex items-center gap-2">
           <Shield className="size-4 text-muted-foreground" />
           <span className="text-sm font-medium">Your keys</span>
@@ -244,7 +234,7 @@ export function PgpSettings() {
       </div>
 
       {/* Add key panel */}
-      <div className="rounded-lg border border-border p-4">
+      <div className="p-4">
         <div className="flex items-center gap-2 mb-3">
           <KeyRound className="size-4 text-muted-foreground" />
           <span className="text-sm font-medium">Add a key</span>
@@ -416,6 +406,7 @@ export function PgpSettings() {
           </div>
         )}
       </div>
-    </div>
+      </SettingsSection>
+    </SettingsPage>
   );
 }

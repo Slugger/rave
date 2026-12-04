@@ -18,6 +18,10 @@ describe("urlState", () => {
   it("round-trips the other views", () => {
     expect(hashToView(viewToHash({ ...DEFAULT_VIEW, viewMode: "settings", settingsTab: "filters" }))?.settingsTab).toBe("filters");
     expect(hashToView("#/contacts")?.viewMode).toBe("contacts");
+    // Display was split up; its links open Appearance. Unmoved tabs stay.
+    expect(hashToView("#/settings/display")?.settingsTab).toBe("appearance");
+    expect(hashToView("#/settings/security")?.settingsTab).toBe("security");
+    expect(hashToView("#/settings")?.settingsTab).toBeNull();
     expect(hashToView("#/calendar")?.viewMode).toBe("calendar");
   });
 

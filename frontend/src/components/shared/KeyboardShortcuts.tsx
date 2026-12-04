@@ -10,6 +10,7 @@ import { useUiStore } from "@/stores/useUiStore";
 const shortcuts = [
   { keys: ["⌘", "K"], description: "Search" },
   { keys: ["⌘", "P"], description: "Command palette" },
+  { keys: ["⌘", "K"], description: "In Settings: search settings (also the / key)" },
   { keys: ["C"], description: "Compose new message" },
   { keys: ["R"], description: "Reply to message" },
   { keys: ["F"], description: "Forward message" },

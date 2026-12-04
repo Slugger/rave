@@ -72,7 +72,7 @@ function parseDraftUuid(rawHeaders: string): string | null {
   return match ? match[1] : null;
 }
 
-/** Turns the reading pane off, or back on where it was (Settings → Display). */
+/** Turns the reading pane off, or back on where it was (Settings → Reading). */
 function ToggleReadingPaneButton() {
   const position = useUiStore((s) => s.readingPane);
   const last = useUiStore((s) => s.lastReadingPane);
@@ -172,7 +172,7 @@ export function MessageList() {
     autoOpenMessage(newestUid);
   }, [activeFolder, newestUid, isTagView, isMobile, autoOpenMessage]);
 
-  // Swipe actions on the phone's rows (Settings → Display).
+  // Swipe actions on the phone's rows (Settings → Mobile).
   const { swipe, snoozeTarget, closeSnooze, pickSnooze } = useRowSwipe(isMobile, effectiveAnimationMode === "off");
 
   // Resolve tag name for header display.

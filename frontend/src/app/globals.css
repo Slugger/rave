@@ -280,3 +280,19 @@ select option {
 .rav-window-dragging iframe {
   pointer-events: none !important;
 }
+
+/* A setting chosen in the settings search: flashes once where it is. */
+@keyframes settings-flash {
+  0%,
+  35% {
+    background-color: color-mix(in oklab, var(--primary) 16%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 45%, transparent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+}
+.settings-flash {
+  animation: settings-flash 2s ease-out;
+}

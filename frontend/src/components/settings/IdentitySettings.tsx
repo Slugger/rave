@@ -2,6 +2,8 @@
 
 import { useCallback, useState } from "react";
 import { Plus, Pencil, Trash2, Star, Check, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { SettingsLoading, SettingsPage, SettingsSection, fieldLabelClass, inputClass } from "./SettingsUi";
 import { toast } from "sonner";
 import dynamic from "next/dynamic";
 import {
@@ -59,32 +61,34 @@ function IdentityForm({
     <div className="space-y-4 rounded-lg border border-border bg-accent/30 p-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
-          <label className="mb-1 block text-xs font-medium text-muted-foreground">
+          <label htmlFor="identity-email" className={fieldLabelClass}>
             Email address
           </label>
           <input
+            id="identity-email"
             type="email"
             value={form.email}
             onChange={(e) => setForm({ ...form, email: e.target.value })}
-            className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-primary"
+            className={inputClass}
             placeholder="you@example.com"
           />
         </div>
         <div>
-          <label className="mb-1 block text-xs font-medium text-muted-foreground">
+          <label htmlFor="identity-name" className={fieldLabelClass}>
             Display name
           </label>
           <input
+            id="identity-name"
             type="text"
             value={form.display_name}
             onChange={(e) => setForm({ ...form, display_name: e.target.value })}
-            className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-primary"
+            className={inputClass}
             placeholder="Your Name"
           />
         </div>
       </div>
       <div>
-        <label className="mb-1 block text-xs font-medium text-muted-foreground">
+        <label className={fieldLabelClass}>
           Signature
         </label>
         <div className="rounded-md border border-border bg-background">
@@ -98,7 +102,7 @@ function IdentityForm({
         </div>
         {form.signature_html && (
           <div className="mt-2">
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">
+            <label className={fieldLabelClass}>
               Preview
             </label>
             <div
@@ -216,35 +220,21 @@ export function IdentitySettings() {
     [deleteIdentity],
   );
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" />
-        Loading identities...
-      </div>
-    );
-  }
+  if (isLoading) return <SettingsLoading label="Loading identities..." />;
 
   return (
-    <div className="max-w-2xl space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-base font-semibold">Sender Identities</h2>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Manage email addresses and signatures used when sending messages.
-          </p>
-        </div>
-        {!showAddForm && (
-          <button
-            onClick={() => setShowAddForm(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-accent"
-          >
+    <SettingsPage
+      title="Identities"
+      description="The addresses and names you send from, each with its own signature."
+      actions={
+        !showAddForm && (
+          <Button variant="outline" size="sm" onClick={() => setShowAddForm(true)}>
             <Plus className="size-4" />
             Add identity
-          </button>
-        )}
-      </div>
-
+          </Button>
+        )
+      }
+    >
       {showAddForm && (
         <IdentityForm
           initial={emptyForm}
@@ -254,60 +244,54 @@ export function IdentitySettings() {
         />
       )}
 
-      <div className="space-y-3">
+      <SettingsSection id="setting-identities" title="Sender identities">
         {identities?.map((identity) =>
           editingId === identity.id ? (
-            <IdentityForm
-              key={identity.id}
-              initial={{
-                email: identity.email,
-                display_name: identity.display_name,
-                signature_html: identity.signature_html,
-                is_default: identity.is_default,
-              }}
-              onSave={(data) => handleUpdate(identity.id, data)}
-              onCancel={() => setEditingId(null)}
-              saving={updateIdentity.isPending}
-            />
+            <div key={identity.id} className="p-4">
+              <IdentityForm
+                initial={{
+                  email: identity.email,
+                  display_name: identity.display_name,
+                  signature_html: identity.signature_html,
+                  is_default: identity.is_default,
+                }}
+                onSave={(data) => handleUpdate(identity.id, data)}
+                onCancel={() => setEditingId(null)}
+                saving={updateIdentity.isPending}
+              />
+            </div>
           ) : (
-            <div
-              key={identity.id}
-              className="flex items-center justify-between rounded-lg border border-border p-4"
-            >
-              <div className="flex items-center gap-3">
-                {identity.is_default && (
-                  <Star className="size-4 shrink-0 fill-primary text-primary" />
-                )}
-                <div>
-                  <div className="text-sm font-medium">
-                    {identity.display_name
-                      ? `${identity.display_name} <${identity.email}>`
-                      : identity.email}
+            <div key={identity.id} className="flex items-center justify-between gap-3 p-4">
+              <div className="flex min-w-0 items-center gap-3">
+                {identity.is_default && <Star className="size-4 shrink-0 fill-primary text-primary" aria-label="Default" />}
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-medium">
+                    {identity.display_name ? `${identity.display_name} <${identity.email}>` : identity.email}
                   </div>
-                  {identity.signature_html && (
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      Has signature
-                    </p>
-                  )}
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {[identity.is_default ? "Default" : null, identity.signature_html ? "Has signature" : "No signature"]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
                 </div>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1">
                 <button
+                  type="button"
                   onClick={() => setEditingId(identity.id)}
                   className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
                   title="Edit"
+                  aria-label={`Edit ${identity.email}`}
                 >
                   <Pencil className="size-4" />
                 </button>
                 <button
+                  type="button"
                   onClick={() => handleDelete(identity)}
                   disabled={identity.is_default}
                   className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-destructive disabled:cursor-not-allowed disabled:opacity-30"
-                  title={
-                    identity.is_default
-                      ? "Cannot delete default identity"
-                      : "Delete"
-                  }
+                  title={identity.is_default ? "Cannot delete default identity" : "Delete"}
+                  aria-label={`Delete ${identity.email}`}
                 >
                   <Trash2 className="size-4" />
                 </button>
@@ -315,7 +299,7 @@ export function IdentitySettings() {
             </div>
           ),
         )}
-      </div>
-    </div>
+      </SettingsSection>
+    </SettingsPage>
   );
 }
