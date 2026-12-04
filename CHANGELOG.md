@@ -12,6 +12,11 @@ version may change configuration or behaviour. Details of each change are in
   read/unread, star/unstar, move to spam, snooze); by default right marks read/unread
   and left archives (or deletes when there is no archive folder). Archive, delete and
   spam act on the whole conversation and can be undone. Saved with the account.
+- **Swipe in an open message on phones**: by default swiping right opens the next
+  message and swiping left goes back to the list. Each side can be set to back to the
+  list, previous message, next message or nothing (Settings → Display → Swipe actions).
+  Previous and next follow the list the message was opened from, also search results.
+  Wide mails that scroll sideways keep scrolling until their edge; pinch zoom still works.
 - **Templates** (canned replies): the Templates button in the compose toolbar inserts a
   template at the cursor (its subject fills an empty subject) and saves the current text
   and subject as a new one; Settings → Templates lists, renames, edits and deletes them.

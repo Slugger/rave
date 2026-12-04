@@ -88,6 +88,14 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   whole conversation of the row in that folder, slide the row out and offer *Undo*. Vertical
   scrolling is not affected (the first 10 px decide the direction), touches at the screen edge are
   left to the back gesture, and with reduced motion the row does not slide. Saved with the account.
+  The same works in an open message: *Swipe right (open message)* and *Swipe left (open message)*
+  choose between back to the list, previous message, next message and nothing (defaults: right =
+  next message, left = back to the list). Previous and next follow the order of the list the message
+  was opened from (the folder, with or without conversations, a tag, or the search results), like
+  `k`/`j`. The message follows the finger a little with the action named at the side, then slides
+  out while the other one comes in; at the end of the list it says so and springs back. Swipes on
+  the mail body are caught in its sandboxed frame too; a wide mail that scrolls sideways keeps
+  scrolling until it reaches its edge, and two-finger zoom is left alone.
 - **Snooze** (*Snooze* in the reading pane, the phone's *More* menu and the selection bar, or `B`):
   *Later today*, *Tomorrow*, *This weekend*, *Next week* or a chosen date and time. The
   conversation moves to a *Snoozed* folder on the server (created on first use, listed after Inbox

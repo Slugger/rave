@@ -2092,9 +2092,21 @@
         let (status, json) = send_json(app.clone(), "PUT", "/api/settings/display", Some(body), auth).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
 
-        let (_, json) = send_json(app, "GET", "/api/settings/display", None, auth).await;
+        let (_, json) = send_json(app.clone(), "GET", "/api/settings/display", None, auth).await;
         assert_eq!(json["swipe_right"], "star");
         assert_eq!(json["swipe_left"], "snooze", "a rejected value leaves the saved one");
+
+        // The opened message's swipes (V059).
+        assert_eq!(json["reader_swipe_right"], "next");
+        assert_eq!(json["reader_swipe_left"], "back");
+        let body = r#"{"reader_swipe_right":"previous","reader_swipe_left":"none"}"#.to_string();
+        let (status, json) = send_json(app.clone(), "PUT", "/api/settings/display", Some(body), auth).await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+        assert_eq!(json["reader_swipe_right"], "previous");
+        assert_eq!(json["reader_swipe_left"], "none");
+        let body = r#"{"reader_swipe_left":"archive"}"#.to_string();
+        let (status, json) = send_json(app.clone(), "PUT", "/api/settings/display", Some(body), auth).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
     }
 
     #[tokio::test]

@@ -28,6 +28,57 @@ export function parseSwipeAction(value: unknown, fallback: SwipeAction): SwipeAc
   return SWIPE_ACTIONS.includes(value as SwipeAction) ? (value as SwipeAction) : fallback;
 }
 
+/** What a swipe on an opened message (phone reading view) can do. Same list as READER_SWIPE_ACTIONS in the backend. */
+export const READER_SWIPE_ACTIONS = ["none", "back", "previous", "next"] as const;
+export type ReaderSwipeAction = (typeof READER_SWIPE_ACTIONS)[number];
+
+export const DEFAULT_READER_SWIPE_RIGHT: ReaderSwipeAction = "next";
+export const DEFAULT_READER_SWIPE_LEFT: ReaderSwipeAction = "back";
+
+export const READER_SWIPE_ACTION_LABELS: Record<ReaderSwipeAction, string> = {
+  none: "Nothing",
+  back: "Back to the list",
+  previous: "Previous message",
+  next: "Next message",
+};
+
+export function parseReaderSwipeAction(value: unknown, fallback: ReaderSwipeAction): ReaderSwipeAction {
+  return READER_SWIPE_ACTIONS.includes(value as ReaderSwipeAction) ? (value as ReaderSwipeAction) : fallback;
+}
+
+/**
+ * The item before or after the current one in a list (k / j order: "next" is
+ * the row below). Null at either end, or when the current item is not in it.
+ */
+export function listNeighbour<T>(items: readonly T[], isCurrent: (item: T) => boolean, direction: "previous" | "next"): T | null {
+  const i = items.findIndex(isCurrent);
+  if (i < 0) return null;
+  return items[direction === "next" ? i + 1 : i - 1] ?? null;
+}
+
+export interface ScrollBox {
+  scrollLeft: number;
+  scrollWidth: number;
+  clientWidth: number;
+}
+
+/**
+ * Which way a swipe may be taken over where content scrolls sideways (a wide
+ * HTML mail): only towards a side where every horizontally scrollable box
+ * under the finger is already at its edge. The finger moving right scrolls
+ * towards the left edge, and the other way round.
+ */
+export function swipeSidesFreeOfScrolling(boxes: readonly ScrollBox[]): { right: boolean; left: boolean } {
+  let right = true;
+  let left = true;
+  for (const b of boxes) {
+    if (b.scrollWidth <= b.clientWidth + 1) continue;
+    if (b.scrollLeft > 0.5) right = false;
+    if (b.scrollLeft + b.clientWidth < b.scrollWidth - 1) left = false;
+  }
+  return { right, left };
+}
+
 /** Actions that take the row out of the list (it slides away first). */
 export function removesRow(action: SwipeAction): boolean {
   return action === "archive" || action === "delete" || action === "spam";
@@ -140,6 +191,9 @@ export interface SwipeSides {
   width: number;
   canSwipeRight: boolean;
   canSwipeLeft: boolean;
+  /** Whether letting go can perform the action (default yes); false = the row moves but always springs back. */
+  canCommitRight?: boolean;
+  canCommitLeft?: boolean;
 }
 
 export function swipeStart(x: number, y: number, viewportWidth: number): SwipeState {
@@ -166,7 +220,8 @@ export function swipeMove(state: SwipeState, x: number, y: number, sides: SwipeS
   if (dx > 0 && !sides.canSwipeRight) dx = 0;
   if (dx < 0 && !sides.canSwipeLeft) dx = 0;
   dx = Math.max(-sides.width, Math.min(sides.width, dx));
-  return { ...state, phase: "swiping", dx, armed: Math.abs(dx) >= swipeThreshold(sides.width) };
+  const commit = dx > 0 ? sides.canCommitRight !== false : sides.canCommitLeft !== false;
+  return { ...state, phase: "swiping", dx, armed: commit && dx !== 0 && Math.abs(dx) >= swipeThreshold(sides.width) };
 }
 
 /** On release: which side's action to perform, or null to spring back. */
