@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { ChevronLeft, Menu, Reply, MoreHorizontal, Trash2, Archive, Forward, Type, FileCode, Search } from "lucide-react";
+import { ChevronLeft, Menu, Reply, MoreHorizontal, Trash2, Archive, Forward, Type, FileCode, Search, AlarmClock, AlarmClockOff } from "lucide-react";
+import { SnoozePicker, useSnoozeWithUndo, useUnsnoozeNow } from "@/components/mail/SnoozeMenu";
+import { useSnoozedFolder } from "@/hooks/useSnooze";
 import { SearchBar } from "@/components/mail/SearchBar";
 import { useUiStore } from "@/stores/useUiStore";
 import { toast } from "sonner";
@@ -89,14 +91,24 @@ function ReadingHeader() {
   const deleteMessage = useDeleteMessage();
   const moveMessage = useMoveMessage();
 
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpenState] = useState(false);
+  // The More menu shows the snooze picker in its place.
+  const [snoozing, setSnoozing] = useState(false);
+  const setMenuOpen = (open: boolean | ((o: boolean) => boolean)) => {
+    setMenuOpenState(open);
+    setSnoozing(false);
+  };
   const menuRef = useRef<HTMLDivElement>(null);
+  const snoozedFolder = useSnoozedFolder();
+  const snoozeWithUndo = useSnoozeWithUndo();
+  const unsnoozeNow = useUnsnoozeNow();
 
   useEffect(() => {
     if (!menuOpen) return;
     function handleClick(e: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
+        setMenuOpenState(false);
+        setSnoozing(false);
       }
     }
     document.addEventListener("mousedown", handleClick);
@@ -228,8 +240,46 @@ function ReadingHeader() {
           <MoreHorizontal className="size-5" />
         </button>
 
-        {menuOpen && (
+        {menuOpen && snoozing && (
+          <div className="absolute right-0 top-12 z-50 min-w-[230px] rounded-md border border-border bg-popover shadow-md">
+            <SnoozePicker
+              onPick={(at) => {
+                if (!data) return;
+                const uid = data.uid;
+                setMenuOpen(false);
+                selectMessage(null);
+                snoozeWithUndo(activeFolder, [uid], at);
+              }}
+            />
+          </div>
+        )}
+        {menuOpen && !snoozing && (
           <div className="absolute right-0 top-12 z-50 min-w-[160px] rounded-md border border-border bg-popover py-1 shadow-md">
+            <button
+              type="button"
+              onClick={() => setSnoozing(true)}
+              disabled={!data || isTrash}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70 disabled:pointer-events-none disabled:opacity-40"
+            >
+              <AlarmClock className="size-3.5" />
+              Snooze…
+            </button>
+            {activeFolder === snoozedFolder && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!data) return;
+                  unsnoozeNow([data.uid]);
+                  selectMessage(null);
+                  setMenuOpen(false);
+                }}
+                disabled={!data}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70 disabled:pointer-events-none disabled:opacity-40"
+              >
+                <AlarmClockOff className="size-3.5" />
+                Unsnooze
+              </button>
+            )}
             <button
               type="button"
               onClick={handleArchive}

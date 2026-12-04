@@ -12,6 +12,8 @@ import {
   Tag,
   X,
   Loader2,
+  AlarmClock,
+  AlarmClockOff,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
@@ -27,6 +29,8 @@ import { createFadeSlideVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { ActionTooltip, ActionTooltipProvider } from "./ActionTooltip";
 import type { BulkMessageOpResponse } from "@/types/generated/BulkMessageOpResponse";
+import { SnoozePicker, useSnoozeWithUndo, useUnsnoozeNow } from "./SnoozeMenu";
+import { useSnoozedFolder } from "@/hooks/useSnooze";
 
 export function BulkActionBar() {
   const selectedUids = useUiStore((s) => s.selectedMessageUids);
@@ -42,6 +46,11 @@ export function BulkActionBar() {
   const [isBusy, setIsBusy] = useState(false);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
+  const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
+  const snoozeMenuRef = useRef<HTMLDivElement>(null);
+  const snoozedFolder = useSnoozedFolder();
+  const snoozeWithUndo = useSnoozeWithUndo();
+  const unsnoozeNow = useUnsnoozeNow();
   const moveMenuRef = useRef<HTMLDivElement>(null);
   const tagMenuRef = useRef<HTMLDivElement>(null);
 
@@ -58,6 +67,8 @@ export function BulkActionBar() {
   const closeTagMenu = useCallback(() => setTagMenuOpen(false), []);
   useClickOutside(moveMenuRef, closeMoveMenu, moveMenuOpen);
   useClickOutside(tagMenuRef, closeTagMenu, tagMenuOpen);
+  const closeSnoozeMenu = useCallback(() => setSnoozeMenuOpen(false), []);
+  useClickOutside(snoozeMenuRef, closeSnoozeMenu, snoozeMenuOpen);
 
   const runBulkAction = useCallback(
     async (action: () => Promise<BulkMessageOpResponse>) => {
@@ -275,6 +286,58 @@ export function BulkActionBar() {
           )}
         </AnimatePresence>
       </div>
+
+      {/* Snooze */}
+      {activeFolder !== "Trash" && (
+        <div className="relative" ref={snoozeMenuRef}>
+          <ActionTooltip label="Snooze">
+            <button
+              type="button"
+              aria-label="Snooze"
+              disabled={isBusy}
+              onClick={() => setSnoozeMenuOpen((prev) => !prev)}
+              className={cn(
+                "rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-foreground",
+                "disabled:pointer-events-none disabled:opacity-50",
+                snoozeMenuOpen && "bg-accent text-foreground",
+              )}
+            >
+              <AlarmClock className="size-4" />
+            </button>
+          </ActionTooltip>
+          {snoozeMenuOpen && (
+            <div className="absolute left-0 top-full z-50 mt-1 min-w-[220px] rounded-md border border-border bg-popover shadow-md">
+              <SnoozePicker
+                onPick={(at) => {
+                  setSnoozeMenuOpen(false);
+                  snoozeWithUndo(activeFolder, selectedUids, at, clearBulkSelection);
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Unsnooze */}
+      {activeFolder === snoozedFolder && (
+        <ActionTooltip label="Unsnooze - move back now">
+          <button
+            type="button"
+            aria-label="Unsnooze"
+            disabled={isBusy}
+            onClick={() => {
+              unsnoozeNow(selectedUids);
+              clearBulkSelection();
+            }}
+            className={cn(
+              "rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-foreground",
+              "disabled:pointer-events-none disabled:opacity-50",
+            )}
+          >
+            <AlarmClockOff className="size-4" />
+          </button>
+        </ActionTooltip>
+      )}
 
       {/* Tag */}
       <div className="relative" ref={tagMenuRef}>

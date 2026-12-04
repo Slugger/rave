@@ -15,6 +15,7 @@ import {
   X,
   ChevronRight,
   Settings,
+  AlarmClock,
 } from "lucide-react";
 import { useIsFetching } from "@tanstack/react-query";
 import { useFolders, useRenameFolder } from "@/hooks/useFolders";
@@ -78,6 +79,8 @@ function folderSortOrder(folder: FolderType, displayName: string): number {
   if (lower === "junk" || lower === "spam") return 3;
   if (lower === "trash" || lower === "deleted" || lower === "deleted items") return 4;
   if (lower === "archive" || lower === "all mail") return 5;
+  // Snoozed mail, right after Inbox and Drafts.
+  if (lower === "snoozed") return 1.5;
   return 6;
 }
 
@@ -169,6 +172,7 @@ function getFolderIcon(name: string) {
   if (lower === "junk" || lower === "spam" || lower.includes("junk") || lower.includes("spam"))
     return <AlertCircle className="size-4 shrink-0" />;
   if (lower === "starred" || lower === "flagged") return <Star className="size-4 shrink-0" />;
+  if (lower === "snoozed" || /[/.]snoozed$/.test(lower)) return <AlarmClock className="size-4 shrink-0" />;
   return <Folder className="size-4 shrink-0" />;
 }
 

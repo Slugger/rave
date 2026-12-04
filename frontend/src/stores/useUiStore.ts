@@ -70,6 +70,8 @@ export interface UiState {
   bulkSelectMode: boolean;
   activeTagId: string | null;
   shortcutsOpen: boolean;
+  /** The reading pane's Snooze picker is open (the B shortcut opens it). */
+  snoozeMenuOpen: boolean;
   commandPaletteOpen: boolean;
   keyboardNav: boolean;
   composeFormat: "html" | "text";
@@ -106,6 +108,7 @@ export interface UiState {
   clearBulkSelection: () => void;
   setBulkSelectMode: (mode: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
+  setSnoozeMenuOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setKeyboardNav: (active: boolean) => void;
   setComposeFormat: (format: "html" | "text") => void;
@@ -138,6 +141,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   bulkSelectMode: false,
   activeTagId: null,
   shortcutsOpen: false,
+  snoozeMenuOpen: false,
   commandPaletteOpen: false,
   keyboardNav: false,
   composeFormat: "html",
@@ -189,6 +193,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   setBulkSelectMode: (mode) =>
     set({ bulkSelectMode: mode, selectedMessageUids: mode ? [] : [] }),
   setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
+  setSnoozeMenuOpen: (open) => set({ snoozeMenuOpen: open }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   setKeyboardNav: (active) => set({ keyboardNav: active }),
   setComposeFormat: (format) => set({ composeFormat: format }),

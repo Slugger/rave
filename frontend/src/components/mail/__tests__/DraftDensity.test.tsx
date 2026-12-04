@@ -100,6 +100,15 @@ const mockMessageDetail = {
   pgp_status: null,
 };
 
+vi.mock("@/hooks/useSnooze", () => ({
+  DEFAULT_SNOOZED_FOLDER: "Snoozed",
+  useSnoozes: () => ({ data: undefined }),
+  useSnoozedFolder: () => "Snoozed",
+  useSnoozeTimes: () => new Map(),
+  useSnooze: () => ({ mutate: vi.fn() }),
+  useUnsnooze: () => ({ mutate: vi.fn() }),
+}));
+
 vi.mock("@/hooks/useMessages", () => ({
   useRefreshFolder: () => vi.fn(),
   usePrefetchMessage: () => () => {},

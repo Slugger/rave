@@ -67,6 +67,13 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   once. The bottom tab bar only appears when it has more than one tab. The reading header has a
   trash button (with *Undo*); the floating button writes mail in the mail view, creates an event in
   the calendar and is hidden in contacts and settings. The logo goes to the inbox.
+- **Snooze** (*Snooze* in the reading pane, the phone's *More* menu and the selection bar, or `B`):
+  *Later today*, *Tomorrow*, *This weekend*, *Next week* or a chosen date and time. The
+  conversation moves to a *Snoozed* folder on the server (created on first use, listed after Inbox
+  and Drafts, each row showing *until Mon 08:00*); at that time the server moves it back to the
+  folder it came from, unread, and sends a push notification, also with no Rave window open and
+  after a restart. *Unsnooze* brings it back at once; moving a message out of *Snoozed* by hand
+  cancels its snooze. Mail back from snooze does not run filter rules or the vacation responder.
 - **Faster triage**: *Trash* and *Archive* move the message at once and *Undo* moves it back; read
   state and flags change in the list immediately. On the desktop, opening a folder shows its newest
   message, marked read after the same short dwell as one you pick.

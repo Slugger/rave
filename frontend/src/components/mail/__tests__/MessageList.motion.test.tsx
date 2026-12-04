@@ -110,6 +110,15 @@ vi.mock("../BulkActionBar", () => ({
 
 const mockUpdateFlags = vi.fn();
 
+vi.mock("@/hooks/useSnooze", () => ({
+  DEFAULT_SNOOZED_FOLDER: "Snoozed",
+  useSnoozes: () => ({ data: undefined }),
+  useSnoozedFolder: () => "Snoozed",
+  useSnoozeTimes: () => new Map(),
+  useSnooze: () => ({ mutate: vi.fn() }),
+  useUnsnooze: () => ({ mutate: vi.fn() }),
+}));
+
 vi.mock("@/hooks/useMessages", async () => {
   const actual = await vi.importActual<typeof import("@/hooks/useMessages")>("@/hooks/useMessages");
   return {

@@ -145,6 +145,8 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
               // The background sync sends this without a folder when any folder changed.
               scheduleInvalidation(mailEvent.data?.folder ?? "*");
               scheduleInvalidation("folders");
+              // Snoozed mail may have come back (or been snoozed in another window).
+              queryClient.invalidateQueries({ queryKey: ["snoozes"] });
               break;
             case "OutboxStateChanged":
               queryClient.invalidateQueries({ queryKey: ["outbox"] });
