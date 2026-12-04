@@ -27,6 +27,12 @@ pub struct MockImapClient {
     keywordless_folders: Mutex<Vec<String>>,
     /// Every `store_keywords` call that stored: (folder, uids, keywords, add).
     pub keyword_stores: Mutex<Vec<KeywordStore>>,
+    /// What a move reports as COPYUID: (source UID, destination UID) pairs.
+    copyuid: Mutex<Vec<(u32, u32)>>,
+    /// What `find_uid_by_message_id` finds.
+    message_id_uid: Mutex<Option<u32>>,
+    /// How often `find_uid_by_message_id` was called.
+    pub message_id_searches: Mutex<u32>,
 }
 
 impl MockImapClient {
@@ -44,6 +50,9 @@ impl MockImapClient {
             unparseable_uids: Mutex::new(Vec::new()),
             keywordless_folders: Mutex::new(Vec::new()),
             keyword_stores: Mutex::new(Vec::new()),
+            copyuid: Mutex::new(Vec::new()),
+            message_id_uid: Mutex::new(None),
+            message_id_searches: Mutex::new(0),
         }
     }
 
@@ -88,6 +97,18 @@ impl MockImapClient {
     /// Folders where `store_keywords` refuses to add keywords.
     pub fn with_keywordless_folders(self, folders: &[&str]) -> Self {
         *self.keywordless_folders.lock().unwrap() = folders.iter().map(|f| f.to_string()).collect();
+        self
+    }
+
+    /// Moves report these (source, destination) UIDs, as a UIDPLUS server does.
+    pub fn with_copyuid(self, pairs: Vec<(u32, u32)>) -> Self {
+        *self.copyuid.lock().unwrap() = pairs;
+        self
+    }
+
+    /// `find_uid_by_message_id` finds this UID.
+    pub fn with_message_id_uid(self, uid: u32) -> Self {
+        *self.message_id_uid.lock().unwrap() = Some(uid);
         self
     }
 
@@ -262,13 +283,23 @@ impl ImapClient for MockImapClient {
         &self,
         _creds: &ImapCredentials,
         _from_folder: &str,
-        _uid: u32,
+        uid: u32,
         _to_folder: &str,
-    ) -> Result<(), ImapError> {
+    ) -> Result<Option<u32>, ImapError> {
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
-        Ok(())
+        Ok(crate::imap::copyuid::lookup(&self.copyuid.lock().unwrap(), uid))
+    }
+
+    async fn find_uid_by_message_id(
+        &self,
+        _creds: &ImapCredentials,
+        _folder: &str,
+        _message_id: &str,
+    ) -> Result<Option<u32>, ImapError> {
+        *self.message_id_searches.lock().unwrap() += 1;
+        Ok(*self.message_id_uid.lock().unwrap())
     }
 
     async fn expunge_message(
@@ -336,13 +367,13 @@ impl ImapClient for MockImapClient {
         &self,
         _creds: &ImapCredentials,
         _from_folder: &str,
-        _uids: &[u32],
+        uids: &[u32],
         _to_folder: &str,
-    ) -> Result<(), ImapError> {
+    ) -> Result<Vec<(u32, u32)>, ImapError> {
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
-        Ok(())
+        Ok(self.copyuid.lock().unwrap().iter().copied().filter(|(s, _)| uids.contains(s)).collect())
     }
 
     async fn expunge_message_bulk(

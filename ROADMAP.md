@@ -37,5 +37,4 @@ votes are welcome in the issues.
 
 - Inline images stored apart from the cached HTML (smaller payloads, no regex passes over
   megabytes).
-- Use the server's `COPYUID` after a move instead of searching for the new UID.
 - A Content-Security-Policy for the app itself.

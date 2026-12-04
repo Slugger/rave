@@ -28,6 +28,9 @@ version may change configuration or behaviour. Details of each change are in
 - Push subscriptions and the background watch's (still encrypted) login are kept in
   each user's database instead of `push.json`/`background.bin` files, which are moved
   over on the first start.
+- After a move, the message's new UID comes from the server's `COPYUID` (UIDPLUS)
+  instead of a Message-ID search in the destination (still the fallback), also for
+  snoozed mail coming back.
 
 ### Fixed
 - Negated search operators (`-from:`, `-to:`, `-subject:`, `-in:`, `-has:attachment`,

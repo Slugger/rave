@@ -113,14 +113,15 @@ pub trait ImapClient: Send + Sync {
         flags: &[&str],
     ) -> Result<(), ImapError>;
 
-    /// Move a message from one folder to another.
+    /// Move a message from one folder to another. Returns its UID in the
+    /// destination when the server reports it (UIDPLUS `COPYUID`).
     async fn move_message(
         &self,
         creds: &ImapCredentials,
         from_folder: &str,
         uid: u32,
         to_folder: &str,
-    ) -> Result<(), ImapError>;
+    ) -> Result<Option<u32>, ImapError>;
 
     /// UID of the message with this Message-ID in `folder` (the newest if several),
     /// e.g. to find a message again after a MOVE gave it a new UID.
@@ -208,13 +209,15 @@ pub trait ImapClient: Send + Sync {
     }
 
     /// Move multiple messages from one folder to another in one IMAP command.
+    /// Returns (source UID, destination UID) pairs when the server reports
+    /// them (UIDPLUS `COPYUID`), otherwise nothing.
     async fn move_message_bulk(
         &self,
         creds: &ImapCredentials,
         from_folder: &str,
         uids: &[u32],
         to_folder: &str,
-    ) -> Result<(), ImapError>;
+    ) -> Result<Vec<(u32, u32)>, ImapError>;
 
     /// Permanently remove multiple messages that have the `\Deleted` flag,
     /// in one IMAP command.
@@ -340,6 +343,49 @@ pub struct RealImapClient {
 }
 
 impl RealImapClient {
+    /// `UID MOVE`, or COPY + `\Deleted` + EXPUNGE on a server without MOVE.
+    /// Returns the (source, destination) UID pairs the server reported.
+    async fn move_uids(
+        &self,
+        creds: &ImapCredentials,
+        from_folder: &str,
+        uid_set: &str,
+        to_folder: &str,
+    ) -> Result<Vec<(u32, u32)>, ImapError> {
+        let mut session = self.cache.acquire(creds, &self.transport.imap_connect_host, &self.transport.imap_connector).await?;
+        session.select(from_folder).await.map_err(map_imap_error)?;
+
+        let pairs = match uid_transfer(&mut session, "UID MOVE", uid_set, to_folder).await {
+            Ok(pairs) => pairs,
+            Err(async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_)) => {
+                let pairs = uid_transfer(&mut session, "UID COPY", uid_set, to_folder)
+                    .await
+                    .map_err(map_imap_error)?;
+                {
+                    let mut store_stream = session
+                        .uid_store(uid_set, "+FLAGS (\\Deleted)")
+                        .await
+                        .map_err(map_imap_error)?;
+                    while let Some(r) = store_stream.next().await {
+                        r.map_err(map_imap_error)?;
+                    }
+                }
+                {
+                    let expunge_stream = session.expunge().await.map_err(map_imap_error)?;
+                    let mut expunge_stream = std::pin::pin!(expunge_stream);
+                    while let Some(r) = expunge_stream.next().await {
+                        r.map_err(map_imap_error)?;
+                    }
+                }
+                pairs
+            }
+            Err(e) => return Err(map_imap_error(e)),
+        };
+
+        self.cache.release(creds, session);
+        Ok(pairs)
+    }
+
     pub fn new(transport: Arc<MailTransport>) -> Self {
         RealImapClient {
             cache: SessionCache::new(),
@@ -976,51 +1022,9 @@ impl ImapClient for RealImapClient {
         from_folder: &str,
         uid: u32,
         to_folder: &str,
-    ) -> Result<(), ImapError> {
-        let mut session = self.cache.acquire(creds, &self.transport.imap_connect_host, &self.transport.imap_connector).await?;
-
-        session
-            .select(from_folder)
-            .await
-            .map_err(map_imap_error)?;
-
-        let uid_str = uid.to_string();
-
-        // Try UID MOVE first; fall back to COPY + DELETE + EXPUNGE if the
-        // server does not support the MOVE extension.
-        match session.uid_mv(&uid_str, to_folder).await {
-            Ok(()) => {}
-            Err(async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_)) => {
-                // Fallback: COPY, then flag \Deleted, then EXPUNGE.
-                session
-                    .uid_copy(&uid_str, to_folder)
-                    .await
-                    .map_err(map_imap_error)?;
-
-                {
-                    let mut store_stream = session
-                        .uid_store(&uid_str, "+FLAGS (\\Deleted)")
-                        .await
-                        .map_err(map_imap_error)?;
-                    while let Some(r) = store_stream.next().await {
-                        r.map_err(map_imap_error)?;
-                    }
-                }
-
-                {
-                    let expunge_stream =
-                        session.expunge().await.map_err(map_imap_error)?;
-                    let mut expunge_stream = std::pin::pin!(expunge_stream);
-                    while let Some(r) = expunge_stream.next().await {
-                        r.map_err(map_imap_error)?;
-                    }
-                }
-            }
-            Err(e) => return Err(map_imap_error(e)),
-        }
-
-        self.cache.release(creds, session);
-        Ok(())
+    ) -> Result<Option<u32>, ImapError> {
+        let pairs = self.move_uids(creds, from_folder, &uid.to_string(), to_folder).await?;
+        Ok(super::copyuid::lookup(&pairs, uid))
     }
 
     async fn expunge_message(
@@ -1169,49 +1173,12 @@ impl ImapClient for RealImapClient {
         from_folder: &str,
         uids: &[u32],
         to_folder: &str,
-    ) -> Result<(), ImapError> {
+    ) -> Result<Vec<(u32, u32)>, ImapError> {
         if uids.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
-        let mut session = self.cache.acquire(creds, &self.transport.imap_connect_host, &self.transport.imap_connector).await?;
-        session.select(from_folder).await.map_err(map_imap_error)?;
-
         let uid_set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-
-        // Try UID MOVE first; fall back to COPY + DELETE + EXPUNGE if the
-        // server does not support the MOVE extension.
-        match session.uid_mv(&uid_set, to_folder).await {
-            Ok(()) => {}
-            Err(async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_)) => {
-                session
-                    .uid_copy(&uid_set, to_folder)
-                    .await
-                    .map_err(map_imap_error)?;
-
-                {
-                    let mut store_stream = session
-                        .uid_store(&uid_set, "+FLAGS (\\Deleted)")
-                        .await
-                        .map_err(map_imap_error)?;
-                    while let Some(r) = store_stream.next().await {
-                        r.map_err(map_imap_error)?;
-                    }
-                }
-
-                {
-                    let expunge_stream =
-                        session.expunge().await.map_err(map_imap_error)?;
-                    let mut expunge_stream = std::pin::pin!(expunge_stream);
-                    while let Some(r) = expunge_stream.next().await {
-                        r.map_err(map_imap_error)?;
-                    }
-                }
-            }
-            Err(e) => return Err(map_imap_error(e)),
-        }
-
-        self.cache.release(creds, session);
-        Ok(())
+        self.move_uids(creds, from_folder, &uid_set, to_folder).await
     }
 
     async fn expunge_message_bulk(
@@ -1719,6 +1686,55 @@ fn find_part_content(
     None
 }
 
+
+/// Run `UID MOVE` or `UID COPY` and collect the UIDs the messages got in the
+/// destination from the server's `COPYUID` response codes (UIDPLUS). async-imap's
+/// `uid_mv`/`uid_copy` read the responses but drop the codes. A server without
+/// UIDPLUS, or a COPYUID whose sets do not match up, gives no pairs.
+async fn uid_transfer<T>(
+    session: &mut async_imap::Session<T>,
+    command: &str,
+    uid_set: &str,
+    to_folder: &str,
+) -> Result<Vec<(u32, u32)>, async_imap::error::Error>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    use async_imap::error::Error;
+    use async_imap::imap_proto::{Response, Status};
+
+    if let Some(c) = to_folder.chars().find(|c| *c == '\r' || *c == '\n') {
+        return Err(Error::Validate(async_imap::error::ValidateError(c)));
+    }
+    let mailbox = format!("\"{}\"", to_folder.replace('\\', "\\\\").replace('"', "\\\""));
+    let id = session.run_command(format!("{command} {uid_set} {mailbox}")).await?;
+    let mut pairs = Vec::new();
+    let mut trusted = true;
+    loop {
+        let resp = session.read_response().await?.ok_or(Error::ConnectionLost)?;
+        let parsed = resp.parsed();
+        match super::copyuid::of_response(parsed) {
+            Some(Some(p)) => pairs.extend(p),
+            Some(None) => trusted = false,
+            None => {}
+        }
+        if let Response::Done { tag, status, code, information } = parsed
+            && tag == &id
+        {
+            return match status {
+                Status::Ok if trusted => Ok(pairs),
+                Status::Ok => {
+                    tracing::debug!("COPYUID sets do not match up, ignored");
+                    Ok(Vec::new())
+                }
+                Status::No => Err(Error::No(format!("code: {code:?}, info: {information:?}"))),
+                Status::Bad => Err(Error::Bad(format!("code: {code:?}, info: {information:?}"))),
+                other => Err(Error::Io(std::io::Error::other(format!("{command}: {other:?} {information:?}")))),
+            };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1824,5 +1840,69 @@ mod tests {
         );
         let msg = parse(&raw);
         assert!(detect_pgp_mime(&msg).is_none());
+    }
+}
+
+#[cfg(test)]
+mod uid_transfer_tests {
+    use super::uid_transfer;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    /// A session against a scripted server: LOGIN succeeds, and each later
+    /// command is answered with `reply` (`{tag}` replaced by its tag).
+    async fn session(reply: &'static str) -> (async_imap::Session<tokio::io::DuplexStream>, tokio::sync::mpsc::UnboundedReceiver<String>) {
+        let (client_end, server_end) = tokio::io::duplex(4096);
+        let (seen_tx, seen_rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server_end);
+            write.write_all(b"* OK ready\r\n").await.unwrap();
+            let mut lines = BufReader::new(read).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let tag = line.split(' ').next().unwrap_or("").to_string();
+                if line.contains(" LOGIN ") {
+                    write.write_all(format!("{tag} OK logged in\r\n").as_bytes()).await.unwrap();
+                } else {
+                    let _ = seen_tx.send(line.clone());
+                    write.write_all(reply.replace("{tag}", &tag).as_bytes()).await.unwrap();
+                }
+            }
+        });
+        let mut client = async_imap::Client::new(client_end);
+        client.read_response().await.unwrap();
+        let session = client.login("u", "p").await.map_err(|(e, _)| e).unwrap();
+        (session, seen_rx)
+    }
+
+    #[tokio::test]
+    async fn move_reads_copyuid_from_the_untagged_ok() {
+        let (mut s, mut seen) = session(
+            "* OK [COPYUID 7 3,5:6 100:102] Moved\r\n* 1 EXPUNGE\r\n* 2 EXPUNGE\r\n* 2 EXPUNGE\r\n{tag} OK Move completed\r\n",
+        )
+        .await;
+        let pairs = uid_transfer(&mut s, "UID MOVE", "3,5,6", "Arkiv \"2024\"").await.unwrap();
+        assert_eq!(pairs, vec![(3, 100), (5, 101), (6, 102)]);
+        assert!(seen.recv().await.unwrap().ends_with("UID MOVE 3,5,6 \"Arkiv \\\"2024\\\"\""));
+    }
+
+    #[tokio::test]
+    async fn copy_reads_copyuid_from_the_tagged_ok() {
+        let (mut s, _) = session("{tag} OK [COPYUID 7 42 9000] Copied\r\n").await;
+        assert_eq!(uid_transfer(&mut s, "UID COPY", "42", "Archive").await.unwrap(), vec![(42, 9000)]);
+    }
+
+    #[tokio::test]
+    async fn no_copyuid_or_mismatched_sets_give_no_pairs() {
+        let (mut s, _) = session("* 1 EXPUNGE\r\n{tag} OK Done\r\n").await;
+        assert!(uid_transfer(&mut s, "UID MOVE", "1", "Archive").await.unwrap().is_empty());
+        let (mut s, _) = session("* OK [COPYUID 7 1:3 10:11] x\r\n{tag} OK Done\r\n").await;
+        assert!(uid_transfer(&mut s, "UID MOVE", "1:3", "Archive").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_refused_move_is_an_error_for_the_copy_fallback() {
+        let (mut s, _) = session("{tag} BAD Unknown command\r\n").await;
+        assert!(matches!(uid_transfer(&mut s, "UID MOVE", "1", "Archive").await, Err(async_imap::error::Error::Bad(_))));
+        let (mut s, _) = session("{tag} NO [TRYCREATE] No such mailbox\r\n").await;
+        assert!(matches!(uid_transfer(&mut s, "UID MOVE", "1", "Nope").await, Err(async_imap::error::Error::No(_))));
     }
 }
