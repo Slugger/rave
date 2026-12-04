@@ -32,8 +32,8 @@ export function parseSwipeAction(value: unknown, fallback: SwipeAction): SwipeAc
 export const READER_SWIPE_ACTIONS = ["none", "back", "previous", "next"] as const;
 export type ReaderSwipeAction = (typeof READER_SWIPE_ACTIONS)[number];
 
-export const DEFAULT_READER_SWIPE_RIGHT: ReaderSwipeAction = "next";
-export const DEFAULT_READER_SWIPE_LEFT: ReaderSwipeAction = "back";
+export const DEFAULT_READER_SWIPE_RIGHT: ReaderSwipeAction = "back";
+export const DEFAULT_READER_SWIPE_LEFT: ReaderSwipeAction = "next";
 
 export const READER_SWIPE_ACTION_LABELS: Record<ReaderSwipeAction, string> = {
   none: "Nothing",

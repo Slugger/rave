@@ -126,6 +126,12 @@ export function NavRail() {
 
         {/* Top actions */}
         <div className="flex flex-col items-center gap-1">
+          <NavButton
+            icon={<Mail className="size-5" />}
+            label="Mail"
+            active={viewMode === "mail"}
+            onClick={() => setViewMode("mail")}
+          />
           {/* Compose - primary action, visually distinct from nav destinations */}
           <Tooltip.Root>
             <Tooltip.Trigger asChild>
@@ -133,7 +139,7 @@ export function NavRail() {
                 type="button"
                 onClick={() => useComposeStore.getState().openCompose()}
                 aria-label="Compose new message"
-                className="group mb-1 flex size-10 items-center justify-center rounded-full bg-primary/15 text-primary transition-colors hover:bg-primary/25 active:bg-primary/30"
+                className="group my-1 flex size-10 items-center justify-center rounded-full bg-primary/15 text-primary transition-colors hover:bg-primary/25 active:bg-primary/30"
               >
                 <PenSquare className="size-5" />
               </button>
@@ -152,17 +158,13 @@ export function NavRail() {
             </Tooltip.Portal>
           </Tooltip.Root>
           <NavButton
-            icon={<Mail className="size-5" />}
-            label="Mail"
-            active={viewMode === "mail"}
-            onClick={() => setViewMode("mail")}
-          />
-          <NavButton
             icon={<Users className="size-5" />}
             label="Contacts"
             active={viewMode === "contacts"}
             onClick={() => setViewMode(viewMode === "contacts" ? "mail" : "contacts")}
           />
+          {/* The calendar is its own app; the line sets it apart from mail. */}
+          <div aria-hidden className="my-1.5 h-px w-8 bg-border" />
           <NavButton
             icon={<Calendar className="size-5" />}
             label="Calendar"

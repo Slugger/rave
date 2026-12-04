@@ -30,6 +30,13 @@ const FOLLOW = 0.4;
  * document (a wide HTML mail scrolls inside the mail's iframe). Nodes of the
  * iframe come from another realm, so no `instanceof` here.
  */
+
+/** pan-y on the mail's document, unless its body (or page) scrolls sideways. */
+function updateFrameTouchAction(doc: Document) {
+  const wide = scrollBoxesAt(doc.body).length > 0;
+  doc.documentElement.style.touchAction = wide ? "" : "pan-y pinch-zoom";
+}
+
 export function scrollBoxesAt(target: EventTarget | null, stopAt?: Node | null): ScrollBox[] {
   const boxes: ScrollBox[] = [];
   let node = (target as Node | null)?.nodeType ? (target as Node) : null;
@@ -122,11 +129,7 @@ export function ReaderSwipe({
   const zoomed = useVisualViewportZoomed();
   useEffect(() => {
     if (!frameDoc) return;
-    const update = () => {
-      // The mail's body (or its page) scrolls sideways.
-      const wide = scrollBoxesAt(frameDoc.body).length > 0;
-      frameDoc.documentElement.style.touchAction = wide ? "" : "pan-y pinch-zoom";
-    };
+    const update = () => updateFrameTouchAction(frameDoc);
     update();
     // Images can make a mail wider after it loaded.
     frameDoc.addEventListener("load", update, true);

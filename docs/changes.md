@@ -90,7 +90,7 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   left to the back gesture, and with reduced motion the row does not slide. Saved with the account.
   The same works in an open message: *Swipe right (open message)* and *Swipe left (open message)*
   choose between back to the list, previous message, next message and nothing (defaults: right =
-  next message, left = back to the list). Previous and next follow the order of the list the message
+  back to the list, left = next message). Previous and next follow the order of the list the message
   was opened from (the folder, with or without conversations, a tag, or the search results), like
   `k`/`j`. The message follows the finger a little with the action named at the side, then slides
   out while the other one comes in; at the end of the list it says so and springs back. Swipes on

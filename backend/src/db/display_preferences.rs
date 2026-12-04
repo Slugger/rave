@@ -7,8 +7,8 @@ pub const DEFAULT_SWIPE_RIGHT: &str = "read";
 pub const DEFAULT_SWIPE_LEFT: &str = "archive";
 /// What a swipe on an opened message can do (phones).
 pub const READER_SWIPE_ACTIONS: &[&str] = &["none", "back", "previous", "next"];
-pub const DEFAULT_READER_SWIPE_RIGHT: &str = "next";
-pub const DEFAULT_READER_SWIPE_LEFT: &str = "back";
+pub const DEFAULT_READER_SWIPE_RIGHT: &str = "back";
+pub const DEFAULT_READER_SWIPE_LEFT: &str = "next";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DisplayPreferences {
@@ -173,8 +173,9 @@ pub fn update_preferences(
 ) -> Result<DisplayPreferences, String> {
     // Ensure the row exists.
     conn.execute(
-        "INSERT OR IGNORE INTO display_preferences (id) VALUES (1)",
-        [],
+        // The reader swipe defaults are set here: their column defaults (V059) were swapped by V060.
+        "INSERT OR IGNORE INTO display_preferences (id, reader_swipe_right, reader_swipe_left) VALUES (1, ?1, ?2)",
+        rusqlite::params![DEFAULT_READER_SWIPE_RIGHT, DEFAULT_READER_SWIPE_LEFT],
     )
     .map_err(|e| format!("Failed to ensure preferences row: {e}"))?;
 
@@ -948,7 +949,7 @@ mod tests {
     fn reader_swipe_actions_default_round_trip_and_validation() {
         let conn = open_test_db();
         let prefs = get_preferences(&conn).unwrap();
-        assert_eq!((prefs.reader_swipe_right.as_str(), prefs.reader_swipe_left.as_str()), ("next", "back"));
+        assert_eq!((prefs.reader_swipe_right.as_str(), prefs.reader_swipe_left.as_str()), ("back", "next"));
 
         let prefs = update_preferences(
             &conn,

@@ -2097,8 +2097,8 @@
         assert_eq!(json["swipe_left"], "snooze", "a rejected value leaves the saved one");
 
         // The opened message's swipes (V059).
-        assert_eq!(json["reader_swipe_right"], "next");
-        assert_eq!(json["reader_swipe_left"], "back");
+        assert_eq!(json["reader_swipe_right"], "back");
+        assert_eq!(json["reader_swipe_left"], "next");
         let body = r#"{"reader_swipe_right":"previous","reader_swipe_left":"none"}"#.to_string();
         let (status, json) = send_json(app.clone(), "PUT", "/api/settings/display", Some(body), auth).await;
         assert_eq!(status, StatusCode::OK, "{json}");

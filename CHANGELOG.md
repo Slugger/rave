@@ -6,14 +6,18 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Changed
+
+- The icon rail starts with Mail, then Compose and Contacts; a line sets the calendar apart.
+
 ### Added
 - **Swipe actions on phones**: swipe a message right or left to act on it. Each side is
   set in Settings → Display → Swipe actions (nothing, archive, delete, mark as
   read/unread, star/unstar, move to spam, snooze); by default right marks read/unread
   and left archives (or deletes when there is no archive folder). Archive, delete and
   spam act on the whole conversation and can be undone. Saved with the account.
-- **Swipe in an open message on phones**: by default swiping right opens the next
-  message and swiping left goes back to the list. Each side can be set to back to the
+- **Swipe in an open message on phones**: by default swiping right goes back to
+  the list and swiping left opens the next message. Each side can be set to back to the
   list, previous message, next message or nothing (Settings → Display → Swipe actions).
   Previous and next follow the list the message was opened from, also search results.
   Wide mails that scroll sideways keep scrolling until their edge; pinch zoom still works.
