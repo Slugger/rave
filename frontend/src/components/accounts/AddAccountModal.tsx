@@ -15,7 +15,7 @@ import type { UiState } from "@/stores/useUiStore";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { dropCache } from "@/lib/persistCache";
-import { errorMessage } from "@/lib/apiErrors";
+import { ApiRequestError, errorMessage } from "@/lib/apiErrors";
 import { useTranslations } from "@/lib/i18n";
 
 function getCookie(name: string): string | null {
@@ -41,6 +41,10 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [remember, setRemember] = useState(false);
   const [loading, setLoading] = useState(false);
+  // An account with two-factor authentication: the server asks for a code,
+  // and the same login is sent again with it.
+  const [needCode, setNeedCode] = useState(false);
+  const [totpCode, setTotpCode] = useState("");
   const effectiveAnimationMode = useUiStore((s: UiState) => s.effectiveAnimationMode);
   const overlayMotionProps = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
   const contentMotionProps = useMemo(() => createScaleFadeVariants(effectiveAnimationMode), [effectiveAnimationMode]);
@@ -51,6 +55,8 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
     setPassword("");
     setError(null);
     setRemember(false);
+    setNeedCode(false);
+    setTotpCode("");
     onClose();
   }
 
@@ -70,11 +76,19 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
     if (browserId) {
       payload.browser_id = browserId;
     }
+    if (needCode) {
+      payload.totp_code = totpCode.replace(/\s/g, "");
+    }
 
     try {
-      const response = await apiPost<{
-        account: { id: string; email: string; imapHost: string; smtpHost: string };
-      }>("/auth/login", payload);
+      const response = await apiPost<
+        | { account: { id: string; email: string; imapHost: string; smtpHost: string } }
+        | { mfa_required: true }
+      >("/auth/login", payload);
+      if ("mfa_required" in response) {
+        setNeedCode(true);
+        return;
+      }
 
       const accountsData = await fetchAccounts();
       setAccounts(accountsData.accounts);
@@ -83,7 +97,13 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
       queryClient.clear();
       handleClose();
     } catch (err) {
-      setError(errorMessage(err));
+      // On the code step a rejection is the password or the code: the server
+      // does not say which.
+      setError(
+        needCode && err instanceof ApiRequestError && err.code === "INVALID_CREDENTIALS"
+          ? t("wrongPasswordOrCode")
+          : errorMessage(err),
+      );
     } finally {
       setLoading(false);
     }
@@ -122,7 +142,7 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
             {ta("addAccount")}
           </Dialog.Title>
           <Dialog.Description className="text-sm text-muted-foreground mb-4">
-            {t("addAccountDescription")}
+            {needCode ? t("enterCode") : t("addAccountDescription")}
           </Dialog.Description>
           <Dialog.Close asChild>
             <button
@@ -141,6 +161,25 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
           )}
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+            {needCode ? (
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="add-totp">{t("verificationCode")}</Label>
+                <Input
+                  id="add-totp"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="000 000"
+                  maxLength={7}
+                  autoComplete="one-time-code"
+                  autoFocus
+                  disabled={loading}
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value.replace(/[^0-9 ]/g, ""))}
+                  className="font-mono tracking-widest text-center text-lg"
+                />
+              </div>
+            ) : (
+            <>
             <div className="flex flex-col gap-2">
               <Label htmlFor="add-email">{t("email")}</Label>
               <Input
@@ -179,6 +218,8 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
               />
               <span className="text-sm text-muted-foreground">{t("keepSignedIn")}</span>
             </label>
+            </>
+            )}
 
             <div className="flex justify-end gap-2 mt-2">
               <Button
@@ -191,10 +232,12 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
               </Button>
               <Button
                 type="submit"
-                disabled={loading}
+                disabled={loading || (needCode && totpCode.replace(/\s/g, "").length !== 6)}
               >
                 {loading && <Loader2 className="size-4 animate-spin" />}
-                {loading ? t("signingIn") : t("signIn")}
+                {needCode
+                  ? loading ? t("verifying") : t("verify")
+                  : loading ? t("signingIn") : t("signIn")}
               </Button>
             </div>
           </form>
