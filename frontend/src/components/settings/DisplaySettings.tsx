@@ -184,17 +184,6 @@ export function DisplaySettings() {
         <PalettePicker prefs={prefs} />
 
         <SegmentedControl
-          label="Compose format"
-          description="Default format for new emails"
-          value={prefs.compose_format}
-          options={[
-            { value: "html", label: "HTML", icon: <Code2 className="size-3.5" /> },
-            { value: "text", label: "Plain text", icon: <FileText className="size-3.5" /> },
-          ]}
-          onChange={handleComposeFormatChange}
-        />
-
-        <SegmentedControl
           label="Animations"
           description="Choose how much motion to use in the interface"
           value={prefs.animation_mode ?? "medium"}
@@ -216,6 +205,16 @@ export function DisplaySettings() {
             Options for writing and sending messages.
           </p>
         </div>
+        <SegmentedControl
+          label="Compose format"
+          description="Default format for new emails"
+          value={prefs.compose_format}
+          options={[
+            { value: "html", label: "HTML", icon: <Code2 className="size-3.5" /> },
+            { value: "text", label: "Plain text", icon: <FileText className="size-3.5" /> },
+          ]}
+          onChange={handleComposeFormatChange}
+        />
         <SegmentedControl
           label="Undo send delay"
           description="Window to cancel a send after clicking Send"
