@@ -99,6 +99,10 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   browser's Back/Forward move between views.
 - **Saved searches**: the bookmark in the search field saves the search; saved searches are listed
   under the folders (click runs it, double-click renames, × removes) and kept on the server.
+- **Search by tag and negated operators**: `tag:name` (`tag:"to do"`, by name or keyword) and
+  `-tag:name`; `-from:`, `-to:`, `-subject:`, `-in:`, `-has:attachment`, `-has:invite`,
+  `-is:read`/`unread`/`starred` exclude (`-after:`/`-before:` swap). They filter Rave's cache in the
+  query and the full-text index and server hits afterwards, so every stage agrees.
 - **Emoji button** in the editor: search in English or Swedish, recently used ones, a tab per group;
   the emoji data loads only when the picker is opened.
 - **Recipient suggestions by recency**: people you last wrote to first (then those you last heard

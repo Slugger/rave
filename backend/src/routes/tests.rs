@@ -4245,3 +4245,23 @@
         let (_, tags) = t.call("GET", "/api/tags", None).await;
         assert_eq!(tags["tags"], serde_json::json!([]));
     }
+
+    #[tokio::test]
+    async fn search_by_tag_and_negations() {
+        let t = TagTestApp::new();
+        let (_, created) = t.call("POST", "/api/tags", Some(serde_json::json!({ "name": "To Do" }))).await;
+        let id = created["id"].as_str().unwrap().to_string();
+        t.call("POST", &format!("/api/tags/{id}/messages"), Some(serde_json::json!({ "message_uid": 2, "message_folder": t.folder_id })))
+            .await;
+        let uids = |json: &serde_json::Value| -> Vec<u64> {
+            let mut u: Vec<u64> = json["results"].as_array().unwrap().iter().map(|r| r["uid"].as_u64().unwrap()).collect();
+            u.sort_unstable();
+            u
+        };
+        let (_, res) = t.call("POST", "/api/search", Some(serde_json::json!({ "q": "tag:\"to do\"" }))).await;
+        assert_eq!(uids(&res), [2]);
+        let (_, res) = t.call("POST", "/api/search", Some(serde_json::json!({ "q": "-tag:\"To Do\" -in:archive" }))).await;
+        assert_eq!(uids(&res), [1]);
+        let (_, res) = t.call("POST", "/api/search", Some(serde_json::json!({ "q": "-from:b.com" }))).await;
+        assert_eq!(uids(&res), Vec::<u64>::new());
+    }

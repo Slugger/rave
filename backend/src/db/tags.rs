@@ -39,7 +39,7 @@ pub struct MessageTag {
     pub keyword: String,
 }
 
-/// A tag as the tag view needs it.
+/// A tag as a search filter or tag view needs it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TagRef {
     /// Empty for a name no tag has (matches only messages with that keyword).
@@ -141,6 +141,21 @@ pub fn all_tags(conn: &Connection) -> Result<Vec<MessageTag>, String> {
 /// One tag by id.
 pub fn get_tag(conn: &Connection, id: &str) -> Result<Option<MessageTag>, String> {
     Ok(all_tags(conn)?.into_iter().find(|t| t.id == id))
+}
+
+/// The tag a search names: by name (case-insensitive) or by keyword. A name
+/// no tag has is taken as a keyword, which only messages with exactly that
+/// keyword match.
+pub fn resolve_tag(conn: &Connection, name: &str) -> Result<TagRef, String> {
+    let tags = all_tags(conn)?;
+    let found = tags
+        .iter()
+        .find(|t| t.name.to_lowercase() == name.to_lowercase())
+        .or_else(|| tags.iter().find(|t| t.keyword.eq_ignore_ascii_case(name)));
+    Ok(match found {
+        Some(t) => TagRef { id: t.id.clone(), keyword: t.keyword.clone() },
+        None => TagRef { id: String::new(), keyword: name.to_string() },
+    })
 }
 
 /// Message counts per tag keyword (lowercase) over the whole cache, with the
@@ -721,5 +736,14 @@ mod tests {
         );
         finish_keyword_pushes(&conn).unwrap();
         assert!(pending_keyword_pushes(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn resolve_by_name_or_keyword() {
+        let conn = open_test_db();
+        create_tag(&conn, "t1", "To Do", "#000").unwrap();
+        assert_eq!(resolve_tag(&conn, "to do").unwrap(), TagRef { id: "t1".into(), keyword: "$label4".into() });
+        assert_eq!(resolve_tag(&conn, "$LABEL4").unwrap().id, "t1");
+        assert_eq!(resolve_tag(&conn, "nope").unwrap(), TagRef { id: String::new(), keyword: "nope".into() });
     }
 }

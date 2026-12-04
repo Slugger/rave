@@ -863,13 +863,129 @@ pub struct SearchFilters<'a> {
     pub folder: Option<&'a str>,
     pub from: Option<&'a str>,
     pub to: Option<&'a str>,
+    /// `subject:` - text the subject must contain.
+    pub subject: Option<&'a str>,
     pub date_from: Option<i64>,
     pub date_to: Option<i64>,
+    /// Filters every search stage applies, also as a post-filter on the
+    /// full-text index and IMAP server hits.
+    pub post: PostFilters,
+}
+
+/// Filters on cached message state that every search stage applies: the
+/// SQLite stage in its query, the full-text index and the IMAP server search
+/// as a post-filter on their hits via [`message_matches`]. This is where tag
+/// filters and negated operators (`-from:`, `-tag:`, ...) live.
+#[derive(Debug, Clone, Default)]
+pub struct PostFilters {
     pub has_attachment: Option<bool>,
-    /// Only meeting invitations (a calendar part in the cached message).
-    pub has_invite: bool,
+    /// Meeting invitations (a calendar part in the cached message).
+    pub has_invite: Option<bool>,
     pub is_read: Option<bool>,
     pub is_flagged: Option<bool>,
+    /// Tags the message must have (all of them).
+    pub tags: Vec<crate::db::tags::TagRef>,
+    /// Tags the message must not have.
+    pub not_tags: Vec<crate::db::tags::TagRef>,
+    /// `-from:` - sender address or name must not contain any of these.
+    pub not_from: Vec<String>,
+    /// `-to:` - recipients must not contain any of these.
+    pub not_to: Vec<String>,
+    /// `-subject:` - subject must not contain any of these.
+    pub not_subject: Vec<String>,
+    /// `-in:` - folders (case-insensitive) to leave out.
+    pub not_folders: Vec<String>,
+}
+
+/// `%text%` for LIKE ... ESCAPE '\', with the user's `%`, `_` and `\` literal.
+fn like_contains(text: &str) -> String {
+    let escaped = text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    format!("%{escaped}%")
+}
+
+impl PostFilters {
+    pub fn is_empty(&self) -> bool {
+        self.has_attachment.is_none()
+            && self.has_invite.is_none()
+            && self.is_read.is_none()
+            && self.is_flagged.is_none()
+            && self.tags.is_empty()
+            && self.not_tags.is_empty()
+            && self.not_from.is_empty()
+            && self.not_to.is_empty()
+            && self.not_subject.is_empty()
+            && self.not_folders.is_empty()
+    }
+
+    /// SQL conditions on table `messages`; parameters are appended to
+    /// `params` and numbered after the ones already there.
+    fn conditions(&self, params: &mut Vec<Box<dyn rusqlite::types::ToSql>>) -> Vec<String> {
+        let mut conditions = Vec::new();
+        let push = |params: &mut Vec<Box<dyn rusqlite::types::ToSql>>, value: Box<dyn rusqlite::types::ToSql>| {
+            params.push(value);
+            params.len()
+        };
+        if let Some(ha) = self.has_attachment {
+            let i = push(params, Box::new(ha as i32));
+            conditions.push(format!("has_attachments = ?{i}"));
+        }
+        match self.has_invite {
+            Some(true) => conditions.push("is_invite = 1".to_string()),
+            Some(false) => conditions.push("is_invite = 0".to_string()),
+            None => {}
+        }
+        if let Some(read) = self.is_read {
+            conditions.push(format!("instr(flags, '\\Seen') {} 0", if read { ">" } else { "=" }));
+        }
+        if let Some(flagged) = self.is_flagged {
+            conditions.push(format!("instr(flags, '\\Flagged') {} 0", if flagged { ">" } else { "=" }));
+        }
+        for (tags, negate) in [(&self.tags, false), (&self.not_tags, true)] {
+            for tag in tags {
+                let kw = push(params, Box::new(crate::db::tags::keyword_needle(&tag.keyword)));
+                let id = push(params, Box::new(tag.id.clone()));
+                let cond = crate::db::tags::has_tag_sql(kw, id);
+                conditions.push(if negate { format!("NOT {cond}") } else { cond });
+            }
+        }
+        for f in &self.not_from {
+            let i = push(params, Box::new(like_contains(f)));
+            conditions.push(format!(
+                "NOT (COALESCE(from_address, '') LIKE ?{i} ESCAPE '\\' OR COALESCE(from_name, '') LIKE ?{i} ESCAPE '\\')"
+            ));
+        }
+        for t in &self.not_to {
+            let i = push(params, Box::new(like_contains(t)));
+            conditions.push(format!(
+                "NOT (COALESCE(to_addresses, '') LIKE ?{i} ESCAPE '\\' OR COALESCE(cc_addresses, '') LIKE ?{i} ESCAPE '\\')"
+            ));
+        }
+        for t in &self.not_subject {
+            let i = push(params, Box::new(like_contains(t)));
+            conditions.push(format!("COALESCE(subject, '') NOT LIKE ?{i} ESCAPE '\\'"));
+        }
+        for f in &self.not_folders {
+            let i = push(params, Box::new(f.to_lowercase()));
+            conditions.push(format!("lower(folder) <> ?{i}"));
+        }
+        conditions
+    }
+}
+
+/// Whether a cached message passes `filters` (for hits from the full-text
+/// index or the IMAP server, which can't apply them themselves).
+pub fn message_matches(conn: &Connection, folder: &str, uid: u32, filters: &PostFilters) -> Result<bool, String> {
+    if filters.is_empty() {
+        return Ok(true);
+    }
+    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(folder.to_string()), Box::new(uid)];
+    let conditions = filters.conditions(&mut params);
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM messages WHERE folder = ?1 AND uid = ?2 AND {})",
+        conditions.join(" AND ")
+    );
+    conn.query_row(&sql, rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())), |row| row.get(0))
+        .map_err(|e| format!("Failed to check search filters: {e}"))
 }
 
 /// Search the SQLite message cache using LIKE for text matches across
@@ -881,7 +997,7 @@ pub fn search_messages_sqlite(
     filters: SearchFilters,
     limit: usize,
 ) -> Result<Vec<CachedMessage>, String> {
-    let SearchFilters { folder, from, to, date_from, date_to, has_attachment, has_invite, is_read, is_flagged } = filters;
+    let SearchFilters { folder, from, to, subject, date_from, date_to, post } = filters;
     let mut conditions = Vec::new();
     let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
     let mut idx = 1u32;
@@ -895,6 +1011,12 @@ pub fn search_messages_sqlite(
             "(subject LIKE ?{idx} OR from_name LIKE ?{idx} OR from_address LIKE ?{idx} OR to_addresses LIKE ?{idx})"
         ));
         param_values.push(Box::new(pattern));
+        idx += 1;
+    }
+
+    if let Some(s) = subject {
+        conditions.push(format!("subject LIKE ?{idx} ESCAPE '\\'"));
+        param_values.push(Box::new(like_contains(s)));
         idx += 1;
     }
 
@@ -933,32 +1055,8 @@ pub fn search_messages_sqlite(
         idx += 1;
     }
 
-    if has_invite {
-        conditions.push("is_invite = 1".to_string());
-    }
-    if let Some(ha) = has_attachment {
-        conditions.push(format!("has_attachments = ?{idx}"));
-        param_values.push(Box::new(ha as i32));
-        idx += 1;
-    }
-
-    if let Some(read) = is_read {
-        if read {
-            conditions.push(format!("flags LIKE ?{idx}"));
-        } else {
-            conditions.push(format!("flags NOT LIKE ?{idx}"));
-        }
-        param_values.push(Box::new("%\\Seen%".to_string()));
-        idx += 1;
-    }
-
-    if let Some(true) = is_flagged {
-        conditions.push(format!("flags LIKE ?{idx}"));
-        param_values.push(Box::new("%\\Flagged%".to_string()));
-        idx += 1;
-    }
-
-    let _ = idx; // suppress unused warning
+    let _ = idx; // numbering continues from param_values.len() below
+    conditions.extend(post.conditions(&mut param_values));
 
     let where_clause = if conditions.is_empty() {
         String::new()
@@ -1010,6 +1108,90 @@ mod tests {
     fn insert_sample(conn: &Connection, folder: &str, uid: u32, date: &str) {
         upsert_message(conn, folder, uid, UpsertMessageParams { message_id: Some(&format!("<msg-{uid}@example.com>")), in_reply_to: None, references_header: None, subject: &format!("Subject {uid}"), from_address: "alice@example.com", from_name: "Alice", to_json: "[]", cc_json: "[]", date, date_epoch: parse_date_epoch(date), flags_csv: "\\Seen", size: 1024, has_attachments: false, snippet: "snippet", reaction: None })
         .unwrap();
+    }
+
+    fn insert_search_sample(conn: &Connection, folder: &str, uid: u32, from: &str, subject: &str, flags: &str) {
+        // Not ensure_folder: replacing the folder row would cascade to its messages.
+        conn.execute("INSERT OR IGNORE INTO folders (name) VALUES (?1)", params![folder]).unwrap();
+        upsert_message(conn, folder, uid, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject, from_address: from, from_name: "", to_json: "[]", cc_json: "[]", date: "2024-01-01T10:00:00Z", date_epoch: i64::from(uid), flags_csv: flags, size: 1, has_attachments: false, snippet: "", reaction: None })
+            .unwrap();
+    }
+
+    fn search_uids(conn: &Connection, post: PostFilters) -> Vec<u32> {
+        let mut uids: Vec<u32> = search_messages_sqlite(conn, "", SearchFilters { post: post.clone(), ..Default::default() }, 100)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.uid)
+            .collect();
+        uids.sort_unstable();
+        // The post-filter for index and server hits must agree with the query.
+        for (folder, uid) in [("INBOX", 1), ("INBOX", 2), ("Archive", 3), ("INBOX", 4)] {
+            assert_eq!(message_matches(conn, folder, uid, &post).unwrap(), uids.contains(&uid), "{folder}/{uid} {post:?}");
+        }
+        uids
+    }
+
+    fn tag(keyword: &str) -> crate::db::tags::TagRef {
+        crate::db::tags::TagRef { id: String::new(), keyword: keyword.to_string() }
+    }
+
+    #[test]
+    fn search_post_filters_tags_and_negations() {
+        let conn = open_test_db();
+        insert_search_sample(&conn, "INBOX", 1, "alice@example.com", "Weekly digest", "\\Seen,$label2");
+        insert_search_sample(&conn, "INBOX", 2, "newsletter@news.com", "Hello", "network,$label22");
+        insert_search_sample(&conn, "Archive", 3, "carol@example.com", "100% done_ok", "\\Flagged,work_stuff");
+        insert_search_sample(&conn, "INBOX", 4, "dave@example.com", "Plans", "\\Seen $LABEL2");
+
+        assert_eq!(search_uids(&conn, PostFilters::default()), [1, 2, 3, 4]);
+        // Whole keywords only: `work` is in neither `network` nor `work_stuff`,
+        // and `$label2` is not `$label22`.
+        assert_eq!(search_uids(&conn, PostFilters { tags: vec![tag("$label2")], ..Default::default() }), [1, 4]);
+        assert_eq!(search_uids(&conn, PostFilters { tags: vec![tag("work")], ..Default::default() }), Vec::<u32>::new());
+        assert_eq!(search_uids(&conn, PostFilters { tags: vec![tag("$label22")], ..Default::default() }), [2]);
+        assert_eq!(search_uids(&conn, PostFilters { not_tags: vec![tag("$label2")], ..Default::default() }), [2, 3]);
+        assert_eq!(
+            search_uids(&conn, PostFilters { tags: vec![tag("$label2")], not_tags: vec![tag("$label22")], ..Default::default() }),
+            [1, 4]
+        );
+
+        assert_eq!(search_uids(&conn, PostFilters { not_from: vec!["newsletter@".into()], ..Default::default() }), [1, 3, 4]);
+        assert_eq!(search_uids(&conn, PostFilters { not_subject: vec!["DIGEST".into()], ..Default::default() }), [2, 3, 4]);
+        // LIKE wildcards in the value are literal.
+        assert_eq!(search_uids(&conn, PostFilters { not_subject: vec!["0% d".into()], ..Default::default() }), [1, 2, 4]);
+        assert_eq!(search_uids(&conn, PostFilters { not_subject: vec!["y_d".into()], ..Default::default() }), [1, 2, 3, 4]);
+        assert_eq!(search_uids(&conn, PostFilters { not_folders: vec!["archive".into()], ..Default::default() }), [1, 2, 4]);
+        assert_eq!(search_uids(&conn, PostFilters { is_read: Some(false), ..Default::default() }), [2, 3]);
+        assert_eq!(search_uids(&conn, PostFilters { is_flagged: Some(false), ..Default::default() }), [1, 2, 4]);
+        assert_eq!(search_uids(&conn, PostFilters { has_invite: Some(false), ..Default::default() }), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn search_local_tags_match_too() {
+        let conn = open_test_db();
+        insert_search_sample(&conn, "INBOX", 1, "a@x", "One", "");
+        insert_search_sample(&conn, "INBOX", 2, "b@x", "Two", "");
+        crate::db::tags::create_tag(&conn, "t1", "Urgent", "#000").unwrap();
+        crate::db::tags::add_tag_to_message(&conn, "t1", 2, "INBOX").unwrap();
+        let urgent = crate::db::tags::TagRef { id: "t1".into(), keyword: "urgent".into() };
+        let only = |post: PostFilters| -> Vec<u32> {
+            search_messages_sqlite(&conn, "", SearchFilters { post, ..Default::default() }, 10)
+                .unwrap()
+                .into_iter()
+                .map(|m| m.uid)
+                .collect()
+        };
+        assert_eq!(only(PostFilters { tags: vec![urgent.clone()], ..Default::default() }), [2]);
+        assert_eq!(only(PostFilters { not_tags: vec![urgent], ..Default::default() }), [1]);
+    }
+
+    #[test]
+    fn search_subject_operator_filters_in_sqlite() {
+        let conn = open_test_db();
+        insert_search_sample(&conn, "INBOX", 1, "a@x", "Meeting notes", "");
+        insert_search_sample(&conn, "INBOX", 2, "b@x", "Lunch", "");
+        let hits = search_messages_sqlite(&conn, "", SearchFilters { subject: Some("meeting"), ..Default::default() }, 10).unwrap();
+        assert_eq!(hits.iter().map(|m| m.uid).collect::<Vec<_>>(), [1]);
     }
 
     #[test]
