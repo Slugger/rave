@@ -3,6 +3,7 @@
 import { MoreHorizontal } from "lucide-react";
 import type { Folder } from "@/types/folder";
 import { isSystemFolder } from "./FolderContextMenu";
+import { useTranslations } from "@/lib/i18n";
 
 type FolderRowMenuProps = {
   folder: Folder;
@@ -10,12 +11,13 @@ type FolderRowMenuProps = {
 };
 
 export function FolderRowMenu({ folder, onOpen }: FolderRowMenuProps) {
+  const t = useTranslations("folderTree");
   if (isSystemFolder(folder.name)) return null;
 
   return (
     <button
       type="button"
-      aria-label="Folder options"
+      aria-label={t("folderOptions")}
       onClick={(e) => {
         e.stopPropagation();
         const rect = e.currentTarget.getBoundingClientRect();

@@ -11,6 +11,7 @@ import { encodeImapUtf7 } from "@/lib/imapUtf7";
 import { useUiStore } from "@/stores/useUiStore";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
+import { useTranslations } from "@/lib/i18n";
 
 interface CreateFolderDialogProps {
   open: boolean;
@@ -18,6 +19,8 @@ interface CreateFolderDialogProps {
 }
 
 export function CreateFolderDialog({ open, onClose }: CreateFolderDialogProps) {
+  const t = useTranslations("folderTree");
+  const tc = useTranslations("common");
   const [name, setName] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const createFolder = useCreateFolder();
@@ -81,7 +84,7 @@ export function CreateFolderDialog({ open, onClose }: CreateFolderDialogProps) {
                 className="fixed left-1/2 top-1/2 z-50 w-full max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-popover p-6 shadow-lg"
               >
                 <Dialog.Title className="mb-4 text-base font-semibold text-foreground">
-                  Create new folder
+                  {t("createTitle")}
                 </Dialog.Title>
 
                 <form onSubmit={handleSubmit}>
@@ -90,7 +93,7 @@ export function CreateFolderDialog({ open, onClose }: CreateFolderDialogProps) {
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="Folder name"
+                    placeholder={t("folderName")}
                     className={cn(
                       "w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground",
                       "placeholder:text-muted-foreground",
@@ -102,7 +105,7 @@ export function CreateFolderDialog({ open, onClose }: CreateFolderDialogProps) {
 
                   {createFolder.isError && (
                     <p className="mt-2 text-sm text-destructive">
-                      {createFolder.error?.message ?? "Failed to create folder"}
+                      {createFolder.error?.message ?? t("createFailed")}
                     </p>
                   )}
 
@@ -114,7 +117,7 @@ export function CreateFolderDialog({ open, onClose }: CreateFolderDialogProps) {
                         size="sm"
                         disabled={createFolder.isPending}
                       >
-                        Cancel
+                        {tc("cancel")}
                       </Button>
                     </Dialog.Close>
                     <Button
@@ -125,7 +128,7 @@ export function CreateFolderDialog({ open, onClose }: CreateFolderDialogProps) {
                       {createFolder.isPending && (
                         <Loader2 className="size-3.5 animate-spin" />
                       )}
-                      Create
+                      {tc("create")}
                     </Button>
                   </div>
                 </form>

@@ -35,22 +35,33 @@ import { TagSection } from "@/components/mail/TagSection";
 import { SavedSearchSection } from "@/components/mail/SavedSearchSection";
 import { OutboxFolderRow } from "@/components/shared/OutboxFolderRow";
 import type { Folder as FolderType } from "@/types/folder";
+import { translate, useTranslations } from "@/lib/i18n";
 
 // ---------------------------------------------------------------------------
 // Public helpers (used by MessageList and other components)
 // ---------------------------------------------------------------------------
 
-/** Map raw IMAP folder names to user-friendly display names. */
+/**
+ * Map raw IMAP folder names to user-friendly display names: the special
+ * folders get the app's own label in the language shown ("folders"
+ * namespace); any other folder keeps its name from the server. Call it while
+ * rendering (not at module load) so it follows a change of language.
+ */
 export function formatFolderName(name: string): string {
+  const key = specialFolderKey(name);
+  return key ? translate("folders")(key) : decodeImapUtf7(name);
+}
+
+function specialFolderKey(name: string): "inbox" | "drafts" | "sent" | "trash" | "spam" | "archive" | "starred" | null {
   const lower = name.toLowerCase();
-  if (lower === "inbox") return "Inbox";
-  if (lower === "drafts" || lower === "[gmail]/drafts") return "Drafts";
-  if (lower === "sent" || lower === "[gmail]/sent mail") return "Sent";
-  if (lower === "trash" || lower === "[gmail]/trash") return "Trash";
-  if (lower === "junk" || lower === "spam" || lower === "[gmail]/spam") return "Spam";
-  if (lower === "archive" || lower === "[gmail]/all mail") return "Archive";
-  if (lower === "starred" || lower === "flagged") return "Starred";
-  return decodeImapUtf7(name);
+  if (lower === "inbox") return "inbox";
+  if (lower === "drafts" || lower === "[gmail]/drafts") return "drafts";
+  if (lower === "sent" || lower === "[gmail]/sent mail") return "sent";
+  if (lower === "trash" || lower === "[gmail]/trash") return "trash";
+  if (lower === "junk" || lower === "spam" || lower === "[gmail]/spam") return "spam";
+  if (lower === "archive" || lower === "[gmail]/all mail") return "archive";
+  if (lower === "starred" || lower === "flagged") return "starred";
+  return null;
 }
 
 /** Returns true when the folder name refers to the Drafts mailbox. */
@@ -205,6 +216,7 @@ function InlineRenameInput({
   parentPath: string;
   onDone: () => void;
 }) {
+  const t = useTranslations("folderTree");
   const [value, setValue] = useState(displayName);
   const inputRef = useRef<HTMLInputElement>(null);
   const renameFolder = useRenameFolder();
@@ -270,7 +282,7 @@ function InlineRenameInput({
             type="button"
             onClick={handleSubmit}
             className="rounded p-0.5 text-muted-foreground hover:text-foreground"
-            aria-label="Confirm rename"
+            aria-label={t("confirmRename")}
           >
             <Check className="size-3.5" />
           </button>
@@ -278,7 +290,7 @@ function InlineRenameInput({
             type="button"
             onClick={onDone}
             className="rounded p-0.5 text-muted-foreground hover:text-foreground"
-            aria-label="Cancel rename"
+            aria-label={t("cancelRename")}
           >
             <X className="size-3.5" />
           </button>
@@ -286,7 +298,7 @@ function InlineRenameInput({
       )}
       {renameFolder.isError && (
         <span className="text-xs text-destructive" title={renameFolder.error?.message}>
-          Error
+          {t("renameError")}
         </span>
       )}
     </div>
@@ -320,6 +332,7 @@ function FolderItem({
   onStartRename: () => void;
   onEndRename: () => void;
 }) {
+  const t = useTranslations("folderTree");
   const openMenuRef = useRef<((pos: { x: number; y: number }) => void) | null>(null);
   const activeFolder = useUiStore((s) => s.activeFolder);
   const setActiveFolder = useUiStore((s) => s.setActiveFolder);
@@ -427,7 +440,7 @@ function FolderItem({
         <button
           type="button"
           onClick={onToggleCollapse}
-          aria-label={isCollapsed ? "Expand folder" : "Collapse folder"}
+          aria-label={isCollapsed ? t("expandFolder") : t("collapseFolder")}
           aria-expanded={!isCollapsed}
           className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
         >
@@ -471,7 +484,7 @@ function FolderItem({
            * not recognised (function returns it unchanged), fall back to the last
            * path segment so custom subfolders show "Work" not "Projects/Work".
            */}
-          {(() => { const pretty = formatFolderName(folder.name); return pretty !== folder.name ? pretty : displayName; })()}
+          {specialFolderKey(folder.name) ? formatFolderName(folder.name) : displayName}
         </span>
         {!isNoSelect && badgeCount > 0 ? (
           <span
@@ -567,7 +580,6 @@ function FolderTreeNodeItem({
 // Mailbox space indicator
 // ---------------------------------------------------------------------------
 
-const formatBytes = (bytes: number) => formatFileSize(bytes);
 
 function MailboxSpace({
   usageBytes,
@@ -576,13 +588,14 @@ function MailboxSpace({
   usageBytes: number;
   limitBytes: number | null;
 }) {
+  const t = useTranslations("folderTree");
   const unlimited = !limitBytes || limitBytes <= 0;
 
   if (unlimited) {
     return (
       <div className="mt-1 px-1">
         <p className="text-[11px] leading-none text-muted-foreground">
-          {formatBytes(usageBytes)} used
+          {t("spaceUsed", { used: formatFileSize(usageBytes) })}
         </p>
       </div>
     );
@@ -609,7 +622,7 @@ function MailboxSpace({
           isHigh ? "text-destructive" : "text-muted-foreground",
         )}
       >
-        {formatBytes(usageBytes)} of {formatBytes(limitBytes)} used
+        {t("spaceUsedOf", { used: formatFileSize(usageBytes), limit: formatFileSize(limitBytes) })}
       </p>
     </div>
   );
@@ -644,6 +657,9 @@ function saveCollapsedFolders(names: Set<string>): void {
 // ---------------------------------------------------------------------------
 
 export function FolderTree() {
+  const t = useTranslations("folderTree");
+  const tc = useTranslations("common");
+  const tn = useTranslations("nav");
   const accountCount = useAuthStore((s) => s.accounts.length);
   const { data, isLoading, isError, refetch } = useFolders();
   const { data: quota } = useQuota();
@@ -688,9 +704,9 @@ export function FolderTree() {
 
         {isError && (
           <div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
-            <p className="text-sm text-muted-foreground">Failed to load folders</p>
+            <p className="text-sm text-muted-foreground">{t("loadFailed")}</p>
             <Button variant="outline" size="sm" onClick={() => refetch()}>
-              Retry
+              {tc("retry")}
             </Button>
           </div>
         )}
@@ -730,7 +746,7 @@ export function FolderTree() {
           onClick={() => setCreateDialogOpen(true)}
         >
           <FolderPlus className="size-4" />
-          New folder
+          {t("newFolder")}
         </Button>
         <Button
           variant="ghost"
@@ -739,7 +755,7 @@ export function FolderTree() {
           onClick={() => setViewMode("settings")}
         >
           <Settings className="size-4" />
-          Settings
+          {tn("settings")}
         </Button>
         {quota?.usage_bytes != null && (
           <>
