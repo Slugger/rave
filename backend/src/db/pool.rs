@@ -217,6 +217,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (46, include_str!("../../migrations/V046__drop_junk_only_addresses.sql")),
     (47, include_str!("../../migrations/V047__scheduled_send.sql")),
     (48, include_str!("../../migrations/V048__snooze.sql")),
+    (49, include_str!("../../migrations/V049__invite_answers.sql")),
 ];
 
 #[cfg(test)]

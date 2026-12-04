@@ -6,6 +6,12 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Fixed
+- Answering a meeting invitation sent to a connected Google account answers it in
+  Google (as the calendar's Yes/Maybe/No does), so the calendar shows it and Google
+  tells the organizer; other accepted invitations are added to Rave's own calendar.
+  The invitation card shows your current answer.
+
 ## [0.3.0] – 2026-12-04
 
 The first release of Rave, the fork of [Rav](https://github.com/naust-mail/rav)

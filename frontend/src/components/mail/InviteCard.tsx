@@ -67,11 +67,18 @@ export function InviteCard({ folder, uid }: { folder: string; uid: number }) {
   const reply = async (value: string) => {
     setSending(value);
     try {
-      await apiPost(`/messages/${encodeURIComponent(resolveFolderId(queryClient, folder))}/${uid}/invite`, {
+      const res = await apiPost<{ via?: string }>(`/messages/${encodeURIComponent(resolveFolderId(queryClient, folder))}/${uid}/invite`, {
         response: value,
       });
       setAnswered(value);
-      toast.success(`Reply sent to ${organizer ?? "the organizer"}`);
+      toast.success(
+        res?.via === "google"
+          ? `Answered in your Google calendar; ${organizer ?? "the organizer"} is told`
+          : `Reply sent to ${organizer ?? "the organizer"}`,
+      );
+      // The calendar shows the meeting (and its answer) at once.
+      void queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      void queryClient.invalidateQueries({ queryKey: ["invite", folder, uid] });
     } catch (e) {
       toast.error(`Could not send the reply: ${(e as Error).message}`);
     } finally {

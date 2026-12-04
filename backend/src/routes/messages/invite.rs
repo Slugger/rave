@@ -62,8 +62,67 @@ pub async fn get_invite(
     let (_, invite) = load(&services, &session, &folder_id, uid).await?;
     let mut mine: Vec<String> = my_addresses(&services, &session).await?.into_iter().map(|(e, _, _)| e).collect();
     mine.push(session.email.clone());
-    let me = my_attendee(&invite, &mine).map(|a| MeResponse { email: a.email.clone(), partstat: a.partstat.clone() });
+    let answer = current_answer(&services, &session, &invite.uid).await;
+    let me = my_attendee(&invite, &mine).map(|a| MeResponse {
+        email: a.email.clone(),
+        partstat: answer.clone().unwrap_or_else(|| a.partstat.clone()),
+    });
     Ok(Json(InviteResponse { invite, me }).into_response())
+}
+
+/// Your answer to an invitation as it stands now: from the Google calendar the
+/// invitation is in (it may have been answered there), else the answer given in
+/// Rave. The invitation's own PARTSTAT is always "not answered".
+async fn current_answer(services: &AppServices, session: &SessionState, uid: &str) -> Option<String> {
+    let uid = uid.to_string();
+    db::pool::with_user_db(&services.db_pool_manager, &session.user_hash, move |conn| {
+        use rusqlite::OptionalExtension;
+        let guests: Option<String> = conn
+            .query_row(
+                "SELECT guests FROM google_events WHERE lower(ical_uid) = lower(?1) LIMIT 1",
+                [&uid],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .flatten();
+        if let Some(json) = guests {
+            let me = serde_json::from_str::<Vec<serde_json::Value>>(&json)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|g| g.get("self").and_then(|v| v.as_bool()) == Some(true));
+            let status = me.and_then(|g| g.get("responseStatus").and_then(|v| v.as_str()).map(str::to_string));
+            let partstat = match status.as_deref() {
+                Some("accepted") => Some("ACCEPTED"),
+                Some("tentative") => Some("TENTATIVE"),
+                Some("declined") => Some("DECLINED"),
+                _ => None,
+            };
+            if let Some(p) = partstat {
+                return Ok(Some(p.to_string()));
+            }
+        }
+        conn.query_row("SELECT partstat FROM invite_answers WHERE ical_uid = ?1", [&uid], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+async fn remember_answer(services: &AppServices, session: &SessionState, uid: &str, answer: PartStat) {
+    let (uid, partstat) = (uid.to_string(), answer.as_str().to_string());
+    let _ = db::pool::with_user_db(&services.db_pool_manager, &session.user_hash, move |conn| {
+        conn.execute(
+            "INSERT INTO invite_answers (ical_uid, partstat, answered_at) VALUES (?1, ?2, strftime('%s','now'))
+             ON CONFLICT(ical_uid) DO UPDATE SET partstat = excluded.partstat, answered_at = excluded.answered_at",
+            rusqlite::params![uid, partstat],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    })
+    .await;
 }
 
 #[derive(Deserialize)]
@@ -96,6 +155,45 @@ pub async fn reply_invite(
         .ok_or_else(|| AppError::BadRequest("None of your addresses is invited".to_string()))?;
     let identity = identities.iter().find(|(e, _, _)| e.eq_ignore_ascii_case(&attendee.email));
     let name = identity.map(|(_, n, _)| n.as_str()).filter(|n| !n.is_empty());
+
+    // An invitation to a connected Google account is already in that Google
+    // calendar: answer it there (as Yes/Maybe/No in the calendar does), so the
+    // answer shows in Google and in Rave, and Google tells the organizer. A
+    // reply mail would leave the calendar showing "not answered".
+    if let Some(google) = crate::calendar::google::global() {
+        let uid = invite.uid.clone();
+        let found = db::pool::with_user_db(&services.db_pool_manager, &session.user_hash, move |conn| {
+            use rusqlite::OptionalExtension;
+            conn.query_row(
+                "SELECT account_id, event_id FROM google_events WHERE lower(ical_uid) = lower(?1) LIMIT 1",
+                [uid],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some((account_id, event_id)) = found {
+            let response = match answer {
+                PartStat::Accepted => "accepted",
+                PartStat::Tentative => "tentative",
+                PartStat::Declined => "declined",
+            };
+            match google.respond(&services.db_pool_manager, &session.user_hash, account_id, &event_id, response).await {
+                Ok(()) => {
+                    remember_answer(&services, &session, &invite.uid, answer).await;
+                    let (google, pool, user) = (std::sync::Arc::clone(google), std::sync::Arc::clone(&services.db_pool_manager), session.user_hash.clone());
+                    tokio::spawn(async move {
+                        let _ = google.sync_user(&pool, &user).await;
+                    });
+                    return Ok(Json(serde_json::json!({ "status": "sent", "partstat": answer.as_str(), "via": "google" })).into_response());
+                }
+                Err(e) => tracing::warn!(error = %e, "Answering the invitation in Google failed; replying by mail"),
+            }
+        }
+    }
 
     let now = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
     let reply = build_reply(&ics, &attendee.email, name, answer, &now).map_err(AppError::BadRequest)?;
@@ -130,5 +228,38 @@ pub async fn reply_invite(
         job,
     )
     .await?;
+
+    // Not in a synced calendar: keep the meeting in Rave's own calendar (an
+    // accepted or tentative one), or take it out again when declined.
+    keep_in_local_calendar(&services, &session, &ics, &invite.uid, answer).await;
+    remember_answer(&services, &session, &invite.uid, answer).await;
+
     Ok(Json(serde_json::json!({ "status": "sent", "partstat": answer.as_str() })).into_response())
+}
+
+async fn keep_in_local_calendar(services: &AppServices, session: &SessionState, ics: &str, uid: &str, answer: PartStat) {
+    let events = crate::calendar::ics::parse_ics(ics).unwrap_or_default();
+    let uid = uid.to_string();
+    let result = db::pool::with_user_db(&services.db_pool_manager, &session.user_hash, move |conn| {
+        // Replace an earlier copy (an updated invitation moves the time).
+        if let Some(old) = db::calendar::find_event_by_source_uid(conn, &uid)? {
+            db::calendar::delete_event(conn, &old.id)?;
+        }
+        if answer == PartStat::Declined {
+            return Ok(());
+        }
+        for mut ev in events.into_iter().take(1) {
+            ev.source = "invite".to_string();
+            ev.source_uid = Some(uid.clone());
+            if answer == PartStat::Tentative {
+                ev.status = "tentative".to_string();
+            }
+            db::calendar::create_event(conn, &ev)?;
+        }
+        Ok(())
+    })
+    .await;
+    if let Err(e) = result {
+        tracing::warn!(error = %e, "Keeping the answered invitation in the calendar failed");
+    }
 }
