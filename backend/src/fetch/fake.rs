@@ -14,6 +14,8 @@ use crate::db;
 #[derive(Clone, Debug)]
 pub struct FakeMessage {
     pub raw: Vec<u8>,
+    /// What RFC822.SIZE says, when it lies.
+    pub reported_size: Option<u32>,
     pub flags: Vec<String>,
     pub internal_date: chrono::DateTime<chrono::FixedOffset>,
 }
@@ -34,6 +36,9 @@ pub struct FakeState {
     /// (from folder, uids, to folder) of every move.
     pub moves: Vec<(String, Vec<u32>, String)>,
     pub deletes: Vec<(String, Vec<u32>)>,
+    /// (folder, n): the n-th SELECT of the folder finds it renumbered.
+    pub renumber_on_select: Option<(String, usize)>,
+    pub selects: std::collections::HashMap<String, usize>,
 }
 
 /// A fake server; clones share it.
@@ -86,7 +91,7 @@ impl FakeRemote {
         f.next_uid += 1;
         f.messages.insert(
             uid,
-            FakeMessage { raw: raw.into_bytes(), flags: flags.iter().map(|f| f.to_string()).collect(), internal_date: date.fixed_offset() },
+            FakeMessage { raw: raw.into_bytes(), reported_size: None, flags: flags.iter().map(|f| f.to_string()).collect(), internal_date: date.fixed_offset() },
         );
         uid
     }
@@ -102,6 +107,27 @@ impl FakeRemote {
             f.messages.insert(f.next_uid, m);
             f.next_uid += 1;
         }
+    }
+
+    /// What the copy of a message here would carry: (sender address, Date as
+    /// Unix seconds, size).
+    pub fn copy_fields(&self, folder: &str, uid: u32) -> (String, i64, u32) {
+        let s = self.state.lock().unwrap();
+        let m = &s.folders[folder].messages[&uid];
+        let p = mail_parser::MessageParser::default().parse_headers(&m.raw).unwrap();
+        let from = super::matching::sender_address(p.header_raw("From").unwrap_or(""));
+        let date = crate::db::messages::parse_date_epoch(p.header_raw("Date").unwrap_or("").trim());
+        (from, date, m.raw.len() as u32)
+    }
+
+    /// Add a message from a given sender.
+    pub fn add_from(&self, folder: &str, from: &str, message_id: &str, subject: &str, days_ago: i64) -> u32 {
+        let uid = self.add(folder, Some(message_id), subject, days_ago, &[]);
+        let mut s = self.state.lock().unwrap();
+        let m = s.folders.get_mut(folder).unwrap().messages.get_mut(&uid).unwrap();
+        let raw = String::from_utf8(m.raw.clone()).unwrap().replace("From: Sender <sender@example.com>", &format!("From: {from}"));
+        m.raw = raw.into_bytes();
+        uid
     }
 
     pub fn uids(&self, folder: &str) -> Vec<u32> {
@@ -142,6 +168,16 @@ impl RemoteSession for FakeSession {
     }
 
     async fn select(&mut self, folder: &str) -> Result<Selected, FetchError> {
+        let renumber = {
+            let mut s = self.server.state.lock().unwrap();
+            let n = s.selects.entry(folder.to_string()).or_default();
+            *n += 1;
+            let n = *n;
+            s.renumber_on_select.as_ref().is_some_and(|(f, at)| f == folder && *at == n)
+        };
+        if renumber {
+            self.server.renumber(folder);
+        }
         let s = self.server.state.lock().unwrap();
         let f = s.folders.get(folder).ok_or_else(|| FetchError::new(codes::PROTOCOL, "NO no such folder"))?;
         let sel = Selected { uid_validity: f.uid_validity, uid_next: f.next_uid, exists: f.messages.len() as u32 };
@@ -170,7 +206,7 @@ impl RemoteSession for FakeSession {
                     let p = mail_parser::MessageParser::default().parse_headers(&m.raw).unwrap();
                     RemoteMeta {
                         uid: *u,
-                        size: m.raw.len() as u32,
+                        size: m.reported_size.unwrap_or(m.raw.len() as u32),
                         internal_date: Some(m.internal_date),
                         flags: m.flags.clone(),
                         message_id: p.message_id().map(|s| format!("<{s}>")).filter(|id| crate::imap::parse::safe_message_id(id)),
@@ -197,9 +233,11 @@ impl RemoteSession for FakeSession {
         })
     }
 
-    async fn fetch_raw(&mut self, uid: u32) -> Result<Vec<u8>, FetchError> {
-        self.with(|f| f.messages.get(&uid).map(|m| m.raw.clone()))?
-            .ok_or_else(|| FetchError::new(codes::PROTOCOL, "gone"))
+    async fn fetch_raw(&mut self, uid: u32, max: u32) -> Result<Option<Vec<u8>>, FetchError> {
+        let raw = self
+            .with(|f| f.messages.get(&uid).map(|m| m.raw.clone()))?
+            .ok_or_else(|| FetchError::new(codes::PROTOCOL, "gone"))?;
+        Ok((raw.len() <= max as usize).then_some(raw))
     }
 
     async fn move_to(&mut self, uids: &[u32], folder: &str) -> Result<(), FetchError> {

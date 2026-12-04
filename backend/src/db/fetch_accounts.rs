@@ -1,7 +1,7 @@
 //! Other accounts (see `crate::fetch`): the accounts, where fetching stands in
 //! each of their folders, and the ledger of fetched messages.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -272,6 +272,56 @@ pub fn ledger_known(conn: &Connection, account_id: i64, keys: &[String]) -> Resu
     Ok(out)
 }
 
+/// Ledger results that mean the message is in the mailbox here: delivered
+/// over LMTP or APPEND, or found already here. Anything else ("rejected: …",
+/// "skipped: …") stayed at the source and must stay there.
+pub const DELIVERED: [&str; 3] = ["lmtp", "append", "local"];
+
+pub fn is_delivered(result: &str) -> bool {
+    DELIVERED.contains(&result)
+}
+
+/// The ledger's rows for these keys of the account: key → (result, size).
+pub fn ledger_rows(conn: &Connection, account_id: i64, keys: &[String]) -> Result<HashMap<String, (String, u32)>, String> {
+    let mut stmt = conn
+        .prepare_cached("SELECT result, size FROM fetch_ledger WHERE account_id = ?1 AND message_key = ?2")
+        .map_err(err("ledger lookup"))?;
+    let mut out = HashMap::new();
+    for k in keys {
+        if let Some(row) = stmt
+            .query_row(params![account_id, k], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))
+            .optional()
+            .map_err(err("ledger lookup"))?
+        {
+            out.insert(k.clone(), row);
+        }
+    }
+    Ok(out)
+}
+
+/// Messages of the account that were not delivered here (refused by the
+/// server here, or too large), and the most recent reason.
+pub fn not_delivered(conn: &Connection, account_id: i64) -> (u32, Option<String>) {
+    let count = conn
+        .query_row(
+            "SELECT COUNT(*) FROM fetch_ledger WHERE account_id = ?1 AND result NOT IN ('lmtp', 'append', 'local')",
+            [account_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let last = conn
+        .query_row(
+            "SELECT result FROM fetch_ledger WHERE account_id = ?1 AND result NOT IN ('lmtp', 'append', 'local')
+             ORDER BY fetched_at DESC, id DESC LIMIT 1",
+            [account_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    (count, last)
+}
+
 /// Messages fetched for the account since `since` (Unix seconds), not
 /// counting ones that were already here.
 pub fn fetched_since(conn: &Connection, account_id: i64, since: i64) -> u32 {
@@ -360,15 +410,51 @@ pub fn set_remote_place(conn: &Connection, ledger_id: i64, folder: &str, uid: u3
     .map_err(err("set remote place"))
 }
 
-/// Which of these Message-IDs Rave's cache of the local mailbox has (any folder).
-pub fn cached_message_ids(conn: &Connection, message_ids: &[String]) -> Result<HashSet<String>, String> {
+/// A copy of a message in the mailbox here, as far as matching needs it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LocalCopy {
+    pub folder: String,
+    /// The sender's address, lower case.
+    pub from: String,
+    /// From the Date header (Unix seconds).
+    pub date_epoch: i64,
+    pub size: u32,
+    /// In the Sent folder.
+    pub sent: bool,
+}
+
+/// Whether a folder is the Sent folder (`\Sent`, else named Sent).
+pub fn is_sent_folder(name: &str, flags: &str) -> bool {
+    flags.split(',').any(|f| f.trim().eq_ignore_ascii_case("\\Sent"))
+        || ["sent", "sent items", "sent messages", "skickat"].contains(&name.to_lowercase().as_str())
+}
+
+/// The copies Rave's cache has of these Message-IDs (any folder).
+pub fn local_copies(conn: &Connection, message_ids: &[String]) -> Result<HashMap<String, Vec<LocalCopy>>, String> {
     let mut stmt = conn
-        .prepare_cached("SELECT 1 FROM messages WHERE message_id = ?1 LIMIT 1")
+        .prepare_cached(
+            "SELECT m.folder, m.from_address, m.date_epoch, m.size, COALESCE(f.flags, '')
+             FROM messages m LEFT JOIN folders f ON f.name = m.folder
+             WHERE m.message_id = ?1",
+        )
         .map_err(err("message-id lookup"))?;
-    let mut out = HashSet::new();
+    let mut out: HashMap<String, Vec<LocalCopy>> = HashMap::new();
     for id in message_ids {
-        if stmt.exists([id]).map_err(err("message-id lookup"))? {
-            out.insert(id.clone());
+        let rows = stmt
+            .query_map([id], |r| {
+                let folder: String = r.get(0)?;
+                let flags: String = r.get(4)?;
+                Ok(LocalCopy {
+                    sent: is_sent_folder(&folder, &flags),
+                    folder,
+                    from: r.get::<_, String>(1)?.to_lowercase(),
+                    date_epoch: r.get(2)?,
+                    size: r.get(3)?,
+                })
+            })
+            .map_err(err("message-id lookup"))?;
+        for row in rows {
+            out.entry(id.clone()).or_default().push(row.map_err(err("message-id lookup"))?);
         }
     }
     Ok(out)

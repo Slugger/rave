@@ -411,7 +411,12 @@
       "oauthCancelled": "Inloggningen avbröts",
       "oauthExpired": "Inloggningen tog för lång tid eller startades i en annan webbläsare. Försök igen.",
       "oauthImap": "Inloggad, men brevlådan nekade IMAP-åtkomst. Kontrollera att IMAP är påslaget för kontot.",
-      "oauthFailed": "Inloggningen misslyckades. Försök igen, eller fråga administratören."
+      "oauthFailed": "Inloggningen misslyckades. Försök igen, eller fråga administratören.",
+      "planNotDelivered": "{count, plural, one {# av dem hämtades men levererades aldrig hit och ligger kvar.} other {# av dem hämtades men levererades aldrig hit och ligger kvar.}}",
+      "keptNotHere": "finns inte på den här servern",
+      "keptNotDelivered": "levererades inte hit ({reason})",
+      "keptDifferent": "ett annat meddelande med samma id hämtades",
+      "notDelivered": "{count, plural, one {# meddelande} other {# meddelanden}} ligger kvar hos källan, inte levererade hit. Senast: {reason}"
     },
     "calendars": {
       "title": "Kalendrar",
@@ -536,7 +541,8 @@
       "otherAccountsLast": "Kontrollerades {ago}",
       "otherAccountsNever": "Inte kontrollerat än",
       "otherAccountsError": "Fel sedan {ago}: {error}",
-      "otherAccountsOff": "Av"
+      "otherAccountsOff": "Av",
+      "otherAccountsNotDelivered": "{count, plural, one {# inte levererat} other {# inte levererade}}"
     },
     "sessions": {
       "title": "Sessioner",
@@ -1523,7 +1529,9 @@
       "identitySmtpInvalid": "Kontrollera fältet: {detail}",
       "identitySmtpAccountMissing": "Kontot som identiteten skickar via finns inte längre. Välj ett annat sätt att skicka",
       "identitySmtpPortNotAllowed": "Port {detail} är inte tillåten för att skicka. Använd 465, 587 eller 2525",
-      "identitySmtpHostNotAllowed": "SMTP-servern ligger på ett privat nätverk, vilket den här servern inte tillåter"
+      "identitySmtpHostNotAllowed": "SMTP-servern ligger på ett privat nätverk, vilket den här servern inte tillåter",
+      "fetchRecipientRefused": "E-postservern här nekade mottagaren för hämtad e-post ({detail}). Administratören bör kontrollera LMTP_RECIPIENT",
+      "fetchTooManyAccounts": "Du har redan så många andra konton som den här servern tillåter ({detail})"
     }
   },
   "compose": {

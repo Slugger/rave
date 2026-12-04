@@ -138,7 +138,10 @@ export function StatusSettings() {
                         : t("otherAccountsNever")
                 }
               >
-                <span className="text-sm">{t("otherAccountsFetched", { count: a.fetched_today })}</span>
+                <span className="text-sm">
+                  {t("otherAccountsFetched", { count: a.fetched_today })}
+                  {a.not_delivered > 0 && ` · ${t("otherAccountsNotDelivered", { count: a.not_delivered })}`}
+                </span>
               </SettingsRow>
             );
           })}

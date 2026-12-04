@@ -33,6 +33,7 @@ pub mod deliver;
 #[cfg(test)]
 pub mod fake;
 pub mod lmtp;
+pub mod matching;
 pub mod oauth;
 pub mod remote;
 pub mod spam;
@@ -73,9 +74,14 @@ pub mod codes {
     pub const FOLDER_MISSING: &str = "FETCH_FOLDER_MISSING";
     /// Delivering here failed (LMTP or APPEND); `detail` has why.
     pub const DELIVERY_FAILED: &str = "FETCH_DELIVERY_FAILED";
+    /// The LMTP server refused the recipient or sender (`detail` has its
+    /// reply): LMTP_RECIPIENT or the server's userdb is wrong.
+    pub const RECIPIENT_REFUSED: &str = "FETCH_RECIPIENT_REFUSED";
     /// Without LMTP, fetched mail is appended with the user's login, which
     /// the server only has while they are signed in (or watched in the background).
     pub const NEEDS_LOGIN: &str = "FETCH_NEEDS_LOGIN";
+    /// The user has as many accounts as FETCH_MAX_ACCOUNTS allows; `detail` has the limit.
+    pub const TOO_MANY: &str = "FETCH_TOO_MANY_ACCOUNTS";
     /// A required field is empty or out of range; `detail` names it.
     pub const INVALID: &str = "FETCH_INVALID";
 }
@@ -159,6 +165,10 @@ pub struct FetchService {
     pub local_imap: Arc<dyn ImapClient>,
     pub lmtp: Option<LmtpTarget>,
     pub allow_plain: bool,
+    /// Larger messages are not fetched (FETCH_MAX_MESSAGE_MB).
+    pub max_message_bytes: u32,
+    /// FETCH_MAX_ACCOUNTS.
+    pub max_accounts: u32,
     /// Logins of open sessions, for APPEND when no background login is kept.
     session_logins: Mutex<HashMap<String, ImapCredentials>>,
     /// OAuth providers the admin set up (Google, Microsoft).
@@ -192,6 +202,8 @@ pub async fn init(
     let connector = Arc::new(remote::RealConnector { policy: remote::NetPolicy::from_config(config) });
     let mut svc = FetchService::new(&key, db, connector, local_imap, LmtpTarget::from_config(config), config.fetch_allow_plain_imap);
     svc.oauth = oauth::providers(config);
+    svc.max_message_bytes = config.fetch_max_message_mb.clamp(1, 1024).saturating_mul(1024 * 1024);
+    svc.max_accounts = config.fetch_max_accounts;
     let svc = Arc::new(svc);
     if !svc.oauth.is_empty() {
         let ids: Vec<&str> = svc.oauth.iter().map(|p| p.id).collect();
@@ -225,6 +237,8 @@ impl FetchService {
             local_imap,
             lmtp,
             allow_plain,
+            max_message_bytes: 50 * 1024 * 1024,
+            max_accounts: 10,
             session_logins: Mutex::new(HashMap::new()),
             oauth: Vec::new(),
             tokens: oauth::TokenCache::default(),

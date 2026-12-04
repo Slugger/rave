@@ -411,7 +411,12 @@
       "oauthCancelled": "Sign-in cancelled",
       "oauthExpired": "The sign-in took too long or was started in another browser. Try again.",
       "oauthImap": "Signed in, but the mailbox refused IMAP access. Check that IMAP is turned on for the account.",
-      "oauthFailed": "The sign-in failed. Try again, or ask the administrator."
+      "oauthFailed": "The sign-in failed. Try again, or ask the administrator.",
+      "planNotDelivered": "{count, plural, one {# of them was fetched but never delivered here, so it stays.} other {# of them were fetched but never delivered here, so they stay.}}",
+      "keptNotHere": "not on this server",
+      "keptNotDelivered": "not delivered here ({reason})",
+      "keptDifferent": "another message with the same ID was fetched",
+      "notDelivered": "{count, plural, one {# message} other {# messages}} left at the source, not delivered here. Latest: {reason}"
     },
     "calendars": {
       "title": "Calendars",
@@ -536,7 +541,8 @@
       "otherAccountsLast": "Last checked {ago}",
       "otherAccountsNever": "Not checked yet",
       "otherAccountsError": "Failing since {ago}: {error}",
-      "otherAccountsOff": "Off"
+      "otherAccountsOff": "Off",
+      "otherAccountsNotDelivered": "{count, plural, one {# not delivered} other {# not delivered}}"
     },
     "sessions": {
       "title": "Sessions",
@@ -1523,7 +1529,9 @@
       "identitySmtpInvalid": "Check the field: {detail}",
       "identitySmtpAccountMissing": "The account this identity sends through is gone; choose another way to send",
       "identitySmtpPortNotAllowed": "Port {detail} is not allowed for sending; use 465, 587 or 2525",
-      "identitySmtpHostNotAllowed": "That SMTP server is on a private network, which this server does not allow"
+      "identitySmtpHostNotAllowed": "That SMTP server is on a private network, which this server does not allow",
+      "fetchRecipientRefused": "The mail server here refused the recipient of fetched mail ({detail}); the administrator should check LMTP_RECIPIENT",
+      "fetchTooManyAccounts": "You already have the most other accounts this server allows ({detail})"
     }
   },
   "compose": {

@@ -65,6 +65,8 @@ export const SERVER_ERROR_KEYS = {
   FETCH_DELIVERY_FAILED: "fetchDeliveryFailed",
   FETCH_NEEDS_LOGIN: "fetchNeedsLogin",
   FETCH_INVALID: "fetchInvalid",
+  FETCH_RECIPIENT_REFUSED: "fetchRecipientRefused",
+  FETCH_TOO_MANY_ACCOUNTS: "fetchTooManyAccounts",
   IDENTITY_SMTP_DISABLED: "identitySmtpDisabled",
   IDENTITY_SMTP_INVALID: "identitySmtpInvalid",
   IDENTITY_SMTP_ACCOUNT_MISSING: "identitySmtpAccountMissing",

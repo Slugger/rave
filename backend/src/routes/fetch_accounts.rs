@@ -71,6 +71,10 @@ pub struct AccountView {
     pub last_cleanup_at: Option<i64>,
     pub last_cleanup_moved: Option<u32>,
     pub fetched_today: u32,
+    /// Messages left at the source because they were not delivered here
+    /// (refused by the server here, or too large), and the latest reason.
+    pub not_delivered: u32,
+    pub last_not_delivered: Option<String>,
 }
 
 /// Start of today, server time (Unix seconds).
@@ -80,7 +84,7 @@ pub fn start_of_today() -> i64 {
     Local.from_local_datetime(&midnight).earliest().map(|d| d.timestamp()).unwrap_or(0)
 }
 
-pub fn view(a: FetchAccount, fetched_today: u32) -> AccountView {
+pub fn view(a: FetchAccount, fetched_today: u32, not_delivered: (u32, Option<String>)) -> AccountView {
     AccountView {
         id: a.id,
         name: a.name,
@@ -101,6 +105,8 @@ pub fn view(a: FetchAccount, fetched_today: u32) -> AccountView {
         last_cleanup_at: a.last_cleanup_at,
         last_cleanup_moved: a.last_cleanup_moved,
         fetched_today,
+        not_delivered: not_delivered.0,
+        last_not_delivered: not_delivered.1,
     }
 }
 
@@ -112,7 +118,8 @@ pub async fn list_views(dbm: &db::pool::DbPoolManager, user_hash: &str) -> Resul
             .into_iter()
             .map(|a| {
                 let n = db::fetch_accounts::fetched_since(c, a.id, since);
-                view(a, n)
+                let nd = db::fetch_accounts::not_delivered(c, a.id);
+                view(a, n, nd)
             })
             .collect())
     })
@@ -220,6 +227,18 @@ fn fields(svc: &FetchService, input: &AccountInput, local_login: &str) -> Result
     })
 }
 
+/// No more accounts than FETCH_MAX_ACCOUNTS per user.
+async fn check_limit(svc: &FetchService, user_hash: &str) -> Result<(), FetchError> {
+    let count = db::pool::with_user_db(&svc.db, user_hash, |c| Ok(db::fetch_accounts::list_accounts(c)?.len()))
+        .await
+        .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?;
+    if count as u32 >= svc.max_accounts {
+        return Err(FetchError::new(codes::TOO_MANY, "You have as many other accounts as this server allows")
+            .with_detail(svc.max_accounts.to_string()));
+    }
+    Ok(())
+}
+
 /// What a connection test found.
 #[derive(Debug, Serialize)]
 pub struct TestResult {
@@ -301,6 +320,7 @@ pub async fn create(
     let svc = service(fetch)?;
     note(&svc, &session);
     let f = fields(&svc, &input, &session.email)?;
+    check_limit(&svc, &session.user_hash).await?;
     let login = login_from(&svc, &session.user_hash, &input, None, &session.email).await?;
     try_login(&svc, &login).await?;
     let sealed = svc.seal(login.password.as_bytes());
@@ -310,7 +330,7 @@ pub async fn create(
         .map_err(AppError::InternalError)?;
     svc.accounts_changed(&session.user_hash).await;
     let account = svc.load(&session.user_hash, id).await?;
-    Ok((axum::http::StatusCode::CREATED, Json(view(account, 0))).into_response())
+    Ok((axum::http::StatusCode::CREATED, Json(view(account, 0, (0, None)))).into_response())
 }
 
 /// `PUT /api/fetch-accounts/{id}`: a new password or server is tried first.
@@ -347,10 +367,12 @@ pub async fn update(
     svc.accounts_changed(&session.user_hash).await;
     let account = svc.load(&session.user_hash, id).await?;
     let since = start_of_today();
-    let today = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| Ok(db::fetch_accounts::fetched_since(c, id, since)))
-        .await
-        .unwrap_or(0);
-    Ok(Json(view(account, today)).into_response())
+    let (today, nd) = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| {
+        Ok((db::fetch_accounts::fetched_since(c, id, since), db::fetch_accounts::not_delivered(c, id)))
+    })
+    .await
+    .unwrap_or((0, (0, None)));
+    Ok(Json(view(account, today, nd)).into_response())
 }
 
 /// `DELETE /api/fetch-accounts/{id}`: the ledger goes with it.
@@ -537,6 +559,7 @@ async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State,
     let sealed = svc.seal(refresh.as_bytes());
     let now = crate::fetch::now();
     let user = st.user.clone();
+    let max_accounts = svc.max_accounts;
     let id = db::pool::with_user_db(&svc.db, &user, move |c| {
         let existing = db::fetch_accounts::list_accounts(c)?
             .into_iter()
@@ -551,6 +574,7 @@ async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State,
                 .map_err(|e| e.to_string())?;
                 Ok(a.id)
             }
+            None if db::fetch_accounts::list_accounts(c)?.len() as u32 >= max_accounts => Err("too many accounts".to_string()),
             None => db::fetch_accounts::insert_account(c, &f, &sealed, now),
         }
     })

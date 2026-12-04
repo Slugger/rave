@@ -223,6 +223,15 @@ pub struct AppConfig {
     #[serde(default)]
     pub fetch_allow_private_hosts: bool,
 
+    /// Messages larger than this (MB) are not fetched; they stay at the source
+    /// and are listed as "too large" (never cleaned up there).
+    #[serde(default = "default_fetch_max_message_mb")]
+    pub fetch_max_message_mb: u32,
+
+    /// Most other accounts one user may add.
+    #[serde(default = "default_fetch_max_accounts")]
+    pub fetch_max_accounts: u32,
+
     /// FOR TESTING ONLY: allow other accounts over unencrypted IMAP (e.g. a
     /// GreenMail test server). Never set this in production: the password and
     /// all mail would cross the network in clear text.
@@ -282,6 +291,14 @@ fn string_or_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D:
 
 fn default_fetch_allowed_ports() -> String {
     "993,143".to_string()
+}
+
+fn default_fetch_max_message_mb() -> u32 {
+    50
+}
+
+fn default_fetch_max_accounts() -> u32 {
+    10
 }
 
 fn default_lmtp_port() -> u16 {
@@ -415,6 +432,7 @@ mod tests {
         assert_eq!(config.password_min_length, 8);
         assert_eq!(config.password_change_timeout_secs, 10);
         assert!(config.fetch_accounts_enabled);
+        assert_eq!((config.fetch_max_message_mb, config.fetch_max_accounts), (50, 10));
         assert_eq!(config.fetch_allowed_ports, "993,143");
         assert!(!config.fetch_allow_private_hosts);
         assert!(!config.fetch_allow_plain_imap);

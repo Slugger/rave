@@ -78,6 +78,36 @@ async fn cache(svc: &FetchService, folder: &'static str, uid: u32, message_id: &
     .unwrap();
 }
 
+/// The copy here of a remote message: same Message-ID, sender, Date and size.
+async fn cache_copy(svc: &FetchService, remote: &FakeRemote, rfolder: &str, ruid: u32, folder: &'static str, uid: u32, message_id: &'static str) {
+    let (from, date, size) = remote.copy_fields(rfolder, ruid);
+    db::pool::with_user_db(&svc.db, USER, move |c| {
+        let flags = match folder { "Junk" => "\\Junk", "Sent" => "\\Sent", _ => "" };
+        let known: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM folders WHERE name = ?1)", [folder], |r| r.get(0)).unwrap();
+        if !known {
+            db::folders::upsert_folder(c, UpsertFolderParams { name: folder, delimiter: Some("/"), parent: None, flags_csv: flags, is_subscribed: true, total_count: 0, unread_count: 0, uid_validity: 1, highest_modseq: 0 })?;
+        }
+        db::messages::upsert_message(c, folder, uid, UpsertMessageParams { message_id: Some(message_id), in_reply_to: None, references_header: None, subject: "s", from_address: &from, from_name: "", to_json: "[]", cc_json: "[]", date: "", date_epoch: date, flags_csv: "", size, has_attachments: false, snippet: "", reaction: None })
+    })
+    .await
+    .unwrap();
+}
+
+/// A ledger row as a fetch writes it, for a message at the source.
+async fn ledger_row(svc: &FetchService, remote: &FakeRemote, account_id: i64, rfolder: &str, ruid: u32, key: &str, result: &str) {
+    let entry = fa::LedgerEntry {
+        account_id,
+        remote_folder: "INBOX".into(),
+        remote_uid: ruid,
+        uid_validity: 1,
+        message_key: key.into(),
+        size: remote.copy_fields(rfolder, ruid).2,
+        fetched_at: 0,
+        result: result.into(),
+    };
+    db::pool::with_user_db(&svc.db, USER, move |c| fa::ledger_insert(c, &entry)).await.unwrap();
+}
+
 #[tokio::test]
 async fn first_connection_fetches_only_new_mail_and_appends_with_internaldate() {
     let e = env();
@@ -146,15 +176,22 @@ async fn ledger_dedups_by_message_id_and_hash_also_across_uidvalidity() {
 async fn backfill_skips_mail_already_here() {
     let e = env();
     let remote = FakeRemote::new();
-    remote.add("INBOX", Some("<here@x>"), "Already here", 2, &[]);
+    let here = remote.add("INBOX", Some("<here@x>"), "Already here", 2, &[]);
     remote.add("INBOX", Some("<elsewhere@x>"), "Only there", 2, &[]);
-    remote.add("INBOX", Some("<searched@x>"), "Here, not cached", 2, &[]);
+    let searched = remote.add("INBOX", Some("<searched@x>"), "Here, not cached", 2, &[]);
     remote.add("INBOX", Some("<ancient@x>"), "Too old", 30, &[]);
-    // "Archive" is not fully cached: its Message-IDs are searched on the server.
-    let local = Arc::new(MockImapClient::new().with_server_message_id("Archive", "<searched@x>"));
+    // "Archive" is not fully cached: its Message-IDs are searched on the server,
+    // and the found message's headers must match too.
+    let (from, date, size) = remote.copy_fields("INBOX", searched);
+    let header = crate::imap::client::ImapMessageHeader {
+        uid: 1, subject: None, from: vec![crate::imap::client::EmailAddress { name: None, address: from }], to: vec![],
+        date: None, date_epoch: date, flags: vec![], has_attachments: false, size, message_id: Some("<searched@x>".into()),
+        in_reply_to: None, references: None, cc: vec![], reaction: None,
+    };
+    let local = Arc::new(MockImapClient::new().with_server_message_id("Archive", "<searched@x>").with_headers(vec![header]));
     let svc = service_with(Arc::clone(&e.db), remote.clone(), None, local.clone());
     svc.note_session(USER, local_creds());
-    cache(&svc, "INBOX", 1, "<here@x>").await;
+    cache_copy(&svc, &remote, "INBOX", here, "INBOX", 1, "<here@x>").await;
     db::pool::with_user_db(&svc.db, USER, |c| db::folders::upsert_folder(c, UpsertFolderParams { name: "Archive", delimiter: Some("/"), parent: None, flags_csv: "", is_subscribed: true, total_count: 5, unread_count: 0, uid_validity: 1, highest_modseq: 0 })).await.unwrap();
 
     let account = add_account(&svc, fields(false, Some(7))).await;
@@ -235,17 +272,16 @@ async fn gmail_cleanup_moves_known_mail_from_all_mail_to_trash() {
     let account = add_account(&svc, fields(false, None)).await;
     // Fetched by Rave (in the ledger), whatever happened to it here since.
     let fetched = remote.add("[Gmail]/All Mail", Some("<fetched@x>"), "Fetched", 20, &[]);
-    let entry = fa::LedgerEntry { account_id: account.id, remote_folder: "INBOX".into(), remote_uid: 1, uid_validity: 1, message_key: "<fetched@x>".into(), size: 1, fetched_at: 0, result: "append".into() };
-    db::pool::with_user_db(&svc.db, USER, move |c| fa::ledger_insert(c, &entry)).await.unwrap();
+    ledger_row(&svc, &remote, account.id, "[Gmail]/All Mail", fetched, "<fetched@x>", "append").await;
     // Here from the old scripts (in the cache).
     let local = remote.add("[Gmail]/All Mail", Some("<local@x>"), "Local", 20, &[]);
-    cache(&svc, "INBOX", 1, "<local@x>").await;
+    cache_copy(&svc, &remote, "[Gmail]/All Mail", local, "INBOX", 1, "<local@x>").await;
     // Sent from Gmail's web mail: never reached this server.
     remote.add("[Gmail]/All Mail", Some("<websent@x>"), "Sent on the web", 20, &[]);
     remote.add("[Gmail]/All Mail", None, "No id", 20, &[]);
     // Too young.
-    remote.add("[Gmail]/All Mail", Some("<young@x>"), "Young", 2, &[]);
-    cache(&svc, "INBOX", 2, "<young@x>").await;
+    let young = remote.add("[Gmail]/All Mail", Some("<young@x>"), "Young", 2, &[]);
+    cache_copy(&svc, &remote, "[Gmail]/All Mail", young, "INBOX", 2, "<young@x>").await;
 
     let p = svc.cleanup_now(USER, account.id, 7, false).await.unwrap();
     assert_eq!(p.folders, vec!["[Gmail]/All Mail".to_string()]);
@@ -275,8 +311,8 @@ async fn cleanup_without_all_mail_uses_inbox_and_sent_and_deletes_without_trash(
     let account = add_account(&svc, fields(false, None)).await;
     let a = remote.add("INBOX", Some("<a@x>"), "A", 10, &[]);
     let b = remote.add("Sent", Some("<b@x>"), "B", 10, &[]);
-    cache(&svc, "INBOX", 1, "<a@x>").await;
-    cache(&svc, "Sent", 1, "<b@x>").await;
+    cache_copy(&svc, &remote, "INBOX", a, "INBOX", 1, "<a@x>").await;
+    cache_copy(&svc, &remote, "Sent", b, "Sent", 1, "<b@x>").await;
     let p = svc.cleanup_now(USER, account.id, 7, true).await.unwrap();
     assert_eq!(p.folders, vec!["INBOX".to_string(), "Sent".to_string()]);
     assert!(p.trash.is_none());
@@ -375,4 +411,146 @@ async fn an_unsafe_message_id_does_not_stop_spam_reports() {
     .await
     .unwrap();
     assert_eq!(states, vec![Some("spam".to_string()), Some("spam".to_string())]);
+}
+
+/// A message the server here refused (or one too large) stays at the source:
+/// cleanup keeps it and says why, and the account shows it.
+#[tokio::test]
+async fn cleanup_keeps_mail_that_was_never_delivered() {
+    let e = env();
+    let remote = FakeRemote::gmail();
+    let svc = service(Arc::clone(&e.db), remote.clone(), None);
+    let account = add_account(&svc, fields(false, None)).await;
+    let refused = remote.add("[Gmail]/All Mail", Some("<refused@x>"), "Refused", 20, &[]);
+    ledger_row(&svc, &remote, account.id, "[Gmail]/All Mail", refused, "<refused@x>", "rejected: 554 5.6.0 Message too big").await;
+    let big = remote.add("[Gmail]/All Mail", Some("<big@x>"), "Big", 20, &[]);
+    ledger_row(&svc, &remote, account.id, "[Gmail]/All Mail", big, "<big@x>", "skipped: too large (80.0 MB)").await;
+    let p = svc.cleanup_now(USER, account.id, 7, true).await.unwrap();
+    assert_eq!((p.by_ledger, p.not_delivered, p.kept, p.moved), (0, 2, 2, 0));
+    assert!(p.kept_examples.iter().all(|k| k.reason == "not_delivered"));
+    assert!(p.kept_examples.iter().any(|k| k.detail.as_deref() == Some("rejected: 554 5.6.0 Message too big")));
+    assert!(remote.state.lock().unwrap().moves.is_empty());
+    let id = account.id;
+    let nd = db::pool::with_user_db(&svc.db, USER, move |c| Ok(fa::not_delivered(c, id))).await.unwrap();
+    assert_eq!(nd.0, 2);
+}
+
+/// Someone who knows the Message-ID of the user's sent mail sends a forged
+/// copy to the user: it lands in the Inbox and must not get the real sent
+/// mail at the source thrown away. Neither must a copy from another sender.
+#[tokio::test]
+async fn a_forged_message_id_does_not_clean_up_real_mail() {
+    let e = env();
+    let remote = FakeRemote::gmail();
+    let svc = service(Arc::clone(&e.db), remote.clone(), None);
+    let account = add_account(&svc, fields(false, None)).await;
+    // The user's own sent mail at the source; the forged copy here is in INBOX.
+    let sent = remote.add_from("[Gmail]/All Mail", "Anna <anna@gmail.example>", "<sent@x>", "Offert", 20);
+    cache_copy(&svc, &remote, "[Gmail]/All Mail", sent, "INBOX", 1, "<sent@x>").await;
+    // Mail from someone else; the copy here has another sender.
+    let other = remote.add("[Gmail]/All Mail", Some("<other@x>"), "Other", 20, &[]);
+    cache_copy(&svc, &remote, "[Gmail]/All Mail", other, "INBOX", 2, "<other@x>").await;
+    db::pool::with_user_db(&svc.db, USER, |c| {
+        c.execute("UPDATE messages SET from_address = 'mallory@example.com' WHERE message_id = '<other@x>'", []).unwrap();
+        Ok(())
+    })
+    .await
+    .unwrap();
+    // A ledger row of the same ID but another message (size) does not count either.
+    let twin = remote.add("[Gmail]/All Mail", Some("<twin@x>"), "Twin", 20, &[]);
+    ledger_row(&svc, &remote, account.id, "[Gmail]/All Mail", twin, "<twin@x>", "append").await;
+    db::pool::with_user_db(&svc.db, USER, |c| {
+        c.execute("UPDATE fetch_ledger SET size = size + 50000 WHERE message_key = '<twin@x>'", []).unwrap();
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let p = svc.cleanup_now(USER, account.id, 7, false).await.unwrap();
+    assert_eq!((p.by_ledger, p.by_local, p.kept), (0, 0, 3), "{p:?}");
+
+    // The real copy in Sent here does count.
+    cache_copy(&svc, &remote, "[Gmail]/All Mail", sent, "Sent", 9, "<sent@x>").await;
+    let p = svc.cleanup_now(USER, account.id, 7, false).await.unwrap();
+    assert_eq!((p.by_local, p.kept), (1, 2));
+}
+
+#[tokio::test]
+async fn cleanup_skips_a_folder_renumbered_before_the_move() {
+    let e = env();
+    let remote = FakeRemote::gmail();
+    let svc = service(Arc::clone(&e.db), remote.clone(), None);
+    let account = add_account(&svc, fields(false, None)).await;
+    let m = remote.add("[Gmail]/All Mail", Some("<m@x>"), "M", 20, &[]);
+    ledger_row(&svc, &remote, account.id, "[Gmail]/All Mail", m, "<m@x>", "append").await;
+    // Planned on the first SELECT, renumbered by the second.
+    remote.state.lock().unwrap().renumber_on_select = Some(("[Gmail]/All Mail".into(), 2));
+    let p = svc.cleanup_now(USER, account.id, 7, true).await.unwrap();
+    assert_eq!((p.by_ledger, p.moved), (1, 0));
+    assert!(remote.state.lock().unwrap().moves.is_empty());
+}
+
+/// The LMTP server refuses the recipient (wrong LMTP_RECIPIENT): a setup
+/// error. Nothing is recorded, so the mail comes once the setup is fixed.
+#[tokio::test]
+async fn a_refused_lmtp_recipient_stops_without_recording() {
+    let e = env();
+    let (port, _rx) = lmtp::tests::fake_server("250 2.0.0 Saved\r\n").await;
+    let remote = FakeRemote::new();
+    let lmtp = LmtpTarget { host: "127.0.0.1".into(), port, recipient: "nobody@{local}".into() };
+    let svc = service(Arc::clone(&e.db), remote.clone(), Some(lmtp));
+    let account = add_account(&svc, fields(false, None)).await;
+    run_account(&svc, USER, &account).await.unwrap();
+    remote.add("INBOX", Some("<a@x>"), "A", 0, &[]);
+    let err = svc.fetch_now(USER, account.id).await.unwrap_err();
+    assert_eq!(err.code, codes::RECIPIENT_REFUSED);
+    assert!(ledger(&svc).await.is_empty());
+    assert_eq!(svc.load(USER, account.id).await.unwrap().last_error_code.as_deref(), Some(codes::RECIPIENT_REFUSED));
+}
+
+/// A full mailbox (552 5.2.2) is temporary: nothing recorded, retried later.
+/// A message refused for itself is recorded as rejected and stays at the source.
+#[tokio::test]
+async fn lmtp_quota_is_temporary_and_a_refused_message_is_recorded() {
+    let e = env();
+    let remote = FakeRemote::new();
+    let (port, _rx) = lmtp::tests::fake_server("552 5.2.2 <anna@here> Mailbox is full\r\n").await;
+    let svc = service(Arc::clone(&e.db), remote.clone(), Some(LmtpTarget { host: "127.0.0.1".into(), port, recipient: "{login}".into() }));
+    let account = add_account(&svc, fields(false, None)).await;
+    run_account(&svc, USER, &account).await.unwrap();
+    remote.add("INBOX", Some("<a@x>"), "A", 0, &[]);
+    let err = run_account(&svc, USER, &account).await.unwrap_err();
+    assert_eq!(err.code, crate::error::codes::QUOTA_EXCEEDED);
+    assert!(ledger(&svc).await.is_empty());
+
+    let (port, _rx) = lmtp::tests::fake_server("554 5.6.0 Message refused\r\n").await;
+    let svc = service(Arc::clone(&e.db), remote.clone(), Some(LmtpTarget { host: "127.0.0.1".into(), port, recipient: "{login}".into() }));
+    let r = run_account(&svc, USER, &account).await.unwrap();
+    assert_eq!((r.fetched, r.rejected), (0, 1));
+    assert_eq!(ledger(&svc).await[0].2, "rejected: 554 5.6.0 Message refused");
+}
+
+/// Messages over the size limit are not downloaded, also when RFC822.SIZE
+/// understates them; they are recorded and never cleaned up.
+#[tokio::test]
+async fn too_large_messages_stay_at_the_source() {
+    let e = env();
+    let remote = FakeRemote::new();
+    let local = Arc::new(MockImapClient::new());
+    let mut svc = service_with(Arc::clone(&e.db), remote.clone(), None, local.clone());
+    svc.max_message_bytes = 300;
+    svc.note_session(USER, local_creds());
+    let account = add_account(&svc, fields(false, None)).await;
+    run_account(&svc, USER, &account).await.unwrap();
+    let big = remote.add("INBOX", Some("<big@x>"), &"x".repeat(400), 0, &[]);
+    let liar = remote.add("INBOX", Some("<liar@x>"), &"y".repeat(400), 0, &[]);
+    remote.state.lock().unwrap().folders.get_mut("INBOX").unwrap().messages.get_mut(&liar).unwrap().reported_size = Some(100);
+    remote.add("INBOX", Some("<small@x>"), "small", 0, &[]);
+    let r = run_account(&svc, USER, &account).await.unwrap();
+    assert_eq!((r.fetched, r.too_large), (1, 2));
+    assert_eq!(local.appended_dated.lock().unwrap().len(), 1);
+    let results: Vec<String> = ledger(&svc).await.into_iter().map(|l| l.2).collect();
+    assert_eq!(results.iter().filter(|r| r.starts_with("skipped: too large")).count(), 2);
+    let _ = big;
+    // Not fetched again either.
+    assert_eq!(run_account(&svc, USER, &account).await.unwrap(), cycle::Report::default());
 }

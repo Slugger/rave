@@ -467,12 +467,18 @@ function CleanupPanel({ account }: { account: FetchAccount }) {
             {t("planWhy", { fetched: plan.by_ledger, here: plan.by_local })}
           </p>
           <p>{t("planKept", { count: plan.kept })}</p>
+          {plan.not_delivered > 0 && <p>{t("planNotDelivered", { count: plan.not_delivered })}</p>}
           {plan.capped && <p>{t("planCapped")}</p>}
           {plan.kept_examples.length > 0 && (
             <ul className="max-h-40 list-disc overflow-y-auto pl-5">
               {plan.kept_examples.map((m, i) => (
                 <li key={i}>
-                  {m.subject || t("noSubject")} — {m.from} ({m.folder})
+                  {m.subject || t("noSubject")} — {m.from} ({m.folder}):{" "}
+                  {m.reason === "not_delivered"
+                    ? t("keptNotDelivered", { reason: m.detail ?? "" })
+                    : m.reason === "different"
+                      ? t("keptDifferent")
+                      : t("keptNotHere")}
                 </li>
               ))}
             </ul>
@@ -520,6 +526,11 @@ function AccountCard({ account, onEdit }: { account: FetchAccount; onEdit: () =>
             {account.backfill_pending && ` · ${t("backfillPending")}`}
           </p>
           {failing && <p className="mt-1 text-xs text-destructive">{account.last_error}</p>}
+          {account.not_delivered > 0 && (
+            <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+              {t("notDelivered", { count: account.not_delivered, reason: account.last_not_delivered ?? "" })}
+            </p>
+          )}
           {account.cleanup_days != null && (
             <p className="mt-1 text-xs text-muted-foreground">
               {t("cleanupOn", { days: account.cleanup_days })}

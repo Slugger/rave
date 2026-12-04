@@ -142,8 +142,9 @@ pub trait RemoteSession: Send {
     async fn fetch_meta(&mut self, uids: &[u32]) -> Result<Vec<RemoteMeta>, FetchError>;
     /// UIDs in the selected folder with this Message-ID (with `<>`), ascending.
     async fn search_message_id(&mut self, message_id: &str) -> Result<Vec<u32>, FetchError>;
-    /// The whole message, without setting `\Seen`.
-    async fn fetch_raw(&mut self, uid: u32) -> Result<Vec<u8>, FetchError>;
+    /// The whole message, without setting `\Seen`; `None` when it is longer
+    /// than `max` bytes (only `max + 1` bytes are asked for).
+    async fn fetch_raw(&mut self, uid: u32, max: u32) -> Result<Option<Vec<u8>>, FetchError>;
     /// Move messages of the selected folder (UID MOVE, or COPY + delete).
     async fn move_to(&mut self, uids: &[u32], folder: &str) -> Result<(), FetchError>;
     /// Delete messages of the selected folder for good.
@@ -275,6 +276,9 @@ pub struct RealConnector {
 }
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Most UIDs a search keeps, folders a listing keeps.
+const MAX_SEARCH: usize = 200_000;
+const MAX_FOLDERS: usize = 10_000;
 /// Any one command; a big message on a slow link gets the same.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -397,6 +401,7 @@ impl RealSession {
         let s = self.s()?;
         let mut uids: Vec<u32> = timed(s.uid_search(query)).await?.into_iter().collect();
         uids.sort_unstable();
+        uids.truncate(MAX_SEARCH);
         Ok(uids)
     }
 }
@@ -407,7 +412,7 @@ impl RemoteSession for RealSession {
         let s = self.s()?;
         let names: Vec<_> = timed(async {
             let stream = s.list(Some(""), Some("*")).await?;
-            Ok(stream.collect::<Vec<_>>().await)
+            Ok(stream.take(MAX_FOLDERS).collect::<Vec<_>>().await)
         })
         .await?;
         let mut out = Vec::new();
@@ -464,7 +469,8 @@ impl RemoteSession for RealSession {
                     "(UID RFC822.SIZE INTERNALDATE FLAGS BODY.PEEK[HEADER.FIELDS (MESSAGE-ID DATE FROM SUBJECT)])",
                 )
                 .await?;
-            Ok(stream.collect::<Vec<_>>().await)
+            // No more answers than UIDs asked for (a server may send others).
+            Ok(stream.take(uids.len() + 16).collect::<Vec<_>>().await)
         })
         .await?;
         let mut out = Vec::new();
@@ -477,11 +483,14 @@ impl RemoteSession for RealSession {
         Ok(out)
     }
 
-    async fn fetch_raw(&mut self, uid: u32) -> Result<Vec<u8>, FetchError> {
+    async fn fetch_raw(&mut self, uid: u32, max: u32) -> Result<Option<Vec<u8>>, FetchError> {
         let s = self.s()?;
+        // A partial fetch: an honest server sends at most max + 1 bytes even
+        // when RFC822.SIZE was understated.
+        let query = format!("BODY.PEEK[]<0.{}>", max as u64 + 1);
         let fetches: Vec<_> = timed(async {
-            let stream = s.uid_fetch(uid.to_string(), "BODY.PEEK[]").await?;
-            Ok(stream.collect::<Vec<_>>().await)
+            let stream = s.uid_fetch(uid.to_string(), &query).await?;
+            Ok(stream.take(4).collect::<Vec<_>>().await)
         })
         .await?;
         for f in fetches {
@@ -489,7 +498,7 @@ impl RemoteSession for RealSession {
             if f.uid == Some(uid)
                 && let Some(body) = f.body()
             {
-                return Ok(body.to_vec());
+                return Ok((body.len() <= max as usize).then(|| body.to_vec()));
             }
         }
         Err(FetchError::new(super::codes::PROTOCOL, &format!("Message {uid} is gone")))

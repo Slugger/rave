@@ -3,14 +3,21 @@
 //!
 //! - Where: the account's "All Mail" when the server marks one with the
 //!   `\All` special use (Gmail), else INBOX and the `\Sent` folder.
-//! - What goes: a message older than N days whose Message-ID (or hash) is in
-//!   the ledger (fetched by Rave, whatever the user did with it here since),
-//!   or whose Message-ID the mailbox here has (Rave's cache, else a search on
-//!   the server). Everything else stays and is listed as "kept: not on this
-//!   server" (e.g. mail sent from the other account's web mail).
+//! - What goes: a message older than N days that the ledger says was
+//!   delivered here (fetched by Rave, whatever the user did with it here
+//!   since; the ledger row must be of the same size), or, when the ledger does
+//!   not have it, of which the mailbox here has a copy with the same
+//!   Message-ID, sender, Date and about the same size (`matching`; mail the
+//!   user sent must have its copy in Sent). A Message-ID alone is not enough:
+//!   anyone can send a message with a copied one.
+//! - What stays: everything else, listed in the preview as "kept: not on this
+//!   server" (e.g. mail sent from the other account's web mail), and mail the
+//!   ledger has but that was never delivered here (refused by the server here,
+//!   or too large), listed as "kept: not delivered" with the reason.
 //! - How: UID MOVE to the folder marked `\Trash`; only when the account has
 //!   no trash folder are the messages deleted and expunged.
-//! - At most `MAX_PER_RUN` messages per run; the rest go next time.
+//! - At most `MAX_PER_RUN` messages per run; the rest go next time. A folder
+//!   whose UIDVALIDITY changed between the plan and the move is left alone.
 //!
 //! Gmail: IMAP folders are labels. Deleting a message from INBOX (or any
 //! label folder) with `\Deleted` + EXPUNGE only removes that label; the
@@ -20,12 +27,10 @@
 //! Mail holds neither Spam nor Trash, so those are not touched; it does hold
 //! sent mail, which is why INBOX + Sent are only used on other servers.
 
-use std::collections::HashSet;
-
 use chrono::Duration as ChronoDuration;
 use serde::Serialize;
 
-use super::cycle::exists_locally;
+use super::matching::{local_copies, own_addresses, same_message};
 use super::remote::{message_key, RemoteFolder, RemoteSession};
 use super::{codes, now, FetchError, FetchService};
 use crate::db;
@@ -44,6 +49,10 @@ pub struct KeptMessage {
     pub date: String,
     pub from: String,
     pub subject: String,
+    /// Why it stays: "not_here", "not_delivered" (with `detail`), or
+    /// "different" (the ledger's message of that ID is another size).
+    pub reason: &'static str,
+    pub detail: Option<String>,
 }
 
 /// What cleanup would do (or did).
@@ -59,14 +68,17 @@ pub struct Plan {
     pub by_local: u32,
     /// Older than N days but not known here: left alone.
     pub kept: u32,
+    /// Of the kept: in the ledger but never delivered here (refused, too large).
+    pub not_delivered: u32,
     /// Some of the kept ones.
     pub kept_examples: Vec<KeptMessage>,
     /// More than `MAX_PER_RUN` would go; the rest are left for the next run.
     pub capped: bool,
     /// Moved (after a run).
     pub moved: u32,
+    /// (folder, its UIDVALIDITY when planned, UIDs to move).
     #[serde(skip)]
-    pub selected: Vec<(String, Vec<u32>)>,
+    pub selected: Vec<(String, u32, Vec<u32>)>,
 }
 
 /// The folders cleanup looks at, and the trash: (sources, trash).
@@ -100,6 +112,7 @@ pub async fn plan(
     let (sources, trash) = cleanup_folders(&folders);
     let before = chrono::Utc::now().date_naive() - ChronoDuration::days(days as i64);
     let creds = svc.local_login(user_hash);
+    let own = own_addresses(svc, user_hash, account).await;
     let mut p = Plan { trash, folders: sources.clone(), ..Plan::default() };
     let mut searches = 0usize;
     let mut total = 0usize;
@@ -107,57 +120,72 @@ pub async fn plan(
         if p.trash.as_deref() == Some(folder.as_str()) {
             continue;
         }
-        session.select(folder).await?;
+        let selected = session.select(folder).await?;
         let uids = session.uids_before(before).await?;
         let mut chosen = Vec::new();
         for chunk in uids.chunks(META_CHUNK) {
             let metas = session.fetch_meta(chunk).await?;
             let keys: Vec<String> = metas.iter().map(message_key).collect();
             let id = account.id;
-            let in_ledger = {
+            let ledger = {
                 let keys = keys.clone();
-                db::pool::with_user_db(&svc.db, user_hash, move |c| db::fetch_accounts::ledger_known(c, id, &keys))
+                db::pool::with_user_db(&svc.db, user_hash, move |c| db::fetch_accounts::ledger_rows(c, id, &keys))
                     .await
                     .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?
             };
+            // The ledger decides whenever it has the message; the mailbox here is
+            // only asked about the rest.
             let ask: Vec<String> = metas
                 .iter()
                 .zip(&keys)
-                .filter(|(m, k)| m.message_id.is_some() && !in_ledger.contains(*k))
+                .filter(|(m, k)| m.message_id.is_some() && !ledger.contains_key(*k))
                 .map(|(_, k)| k.clone())
                 .collect();
-            let here: HashSet<String> = exists_locally(svc, user_hash, creds.as_ref(), &ask, &mut searches).await?;
+            let copies = local_copies(svc, user_hash, creds.as_ref(), &ask, &mut searches).await?;
             for (m, k) in metas.iter().zip(&keys) {
-                let go = if in_ledger.contains(k) {
-                    p.by_ledger += 1;
-                    true
-                } else if here.contains(k) {
-                    p.by_local += 1;
-                    true
-                } else {
-                    p.kept += 1;
-                    if p.kept_examples.len() < MAX_LISTED {
-                        p.kept_examples.push(KeptMessage {
-                            folder: folder.clone(),
-                            date: m.date.clone(),
-                            from: m.from.clone(),
-                            subject: m.subject.clone(),
-                        });
+                let keep = match ledger.get(k) {
+                    Some((result, _)) if !db::fetch_accounts::is_delivered(result) => {
+                        p.not_delivered += 1;
+                        Some(("not_delivered", Some(result.clone())))
                     }
-                    false
+                    Some((_, size)) if *size != 0 && *size != m.size => Some(("different", None)),
+                    Some(_) => {
+                        p.by_ledger += 1;
+                        None
+                    }
+                    None if copies.get(k).is_some_and(|c| same_message(m, c, &own)) => {
+                        p.by_local += 1;
+                        None
+                    }
+                    None => Some(("not_here", None)),
                 };
-                if go {
-                    chosen.push(m.uid);
-                    total += 1;
-                    if total >= MAX_PER_RUN {
-                        p.capped = true;
-                        p.selected.push((folder.clone(), chosen));
-                        break 'folders;
+                match keep {
+                    Some((reason, detail)) => {
+                        p.kept += 1;
+                        if p.kept_examples.len() < MAX_LISTED {
+                            p.kept_examples.push(KeptMessage {
+                                folder: folder.clone(),
+                                date: m.date.clone(),
+                                from: m.from.clone(),
+                                subject: m.subject.clone(),
+                                reason,
+                                detail,
+                            });
+                        }
+                    }
+                    None => {
+                        chosen.push(m.uid);
+                        total += 1;
+                        if total >= MAX_PER_RUN {
+                            p.capped = true;
+                            p.selected.push((folder.clone(), selected.uid_validity, chosen));
+                            break 'folders;
+                        }
                     }
                 }
             }
         }
-        p.selected.push((folder.clone(), chosen));
+        p.selected.push((folder.clone(), selected.uid_validity, chosen));
     }
     Ok(p)
 }
@@ -171,11 +199,15 @@ pub async fn run(
     session: &mut dyn RemoteSession,
 ) -> Result<Plan, FetchError> {
     let mut p = plan(svc, user_hash, account, days, session).await?;
-    for (folder, uids) in &p.selected {
+    for (folder, uid_validity, uids) in &p.selected {
         if uids.is_empty() {
             continue;
         }
-        session.select(folder).await?;
+        // The UIDs are only valid while UIDVALIDITY is unchanged.
+        if session.select(folder).await?.uid_validity != *uid_validity {
+            tracing::warn!(account = account.id, folder = %folder, "Other accounts: folder renumbered during cleanup, left for the next run");
+            continue;
+        }
         for chunk in uids.chunks(500) {
             match &p.trash {
                 Some(trash) => session.move_to(chunk, trash).await?,
