@@ -16,6 +16,7 @@ const shortcuts = [
   { keys: ["J", "/", "↓"], description: "Next message" },
   { keys: ["K", "/", "↑"], description: "Previous message" },
   { keys: ["E"], description: "Archive message" },
+  { keys: ["B"], description: "Snooze" },
   { keys: ["S"], description: "Toggle star" },
   { keys: ["U"], description: "Toggle read/unread" },
   { keys: ["Delete"], description: "Delete / move to trash" },

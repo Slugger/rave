@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Loader2,
   Printer,
+  AlarmClockOff,
 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { toast } from "sonner";
@@ -50,6 +51,8 @@ import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/v
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { openPrintWindow } from "@/lib/print-email";
 import { useJunkSender } from "@/hooks/useFilters";
+import { useSnoozedFolder } from "@/hooks/useSnooze";
+import { SnoozeMenu, useSnoozeWithUndo, useUnsnoozeNow } from "./SnoozeMenu";
 
 /** Find the identity whose email matches one of the To/CC addresses. */
 function findMatchingIdentity(
@@ -95,6 +98,13 @@ export function MessageActionBar() {
   const feedbackMotionProps = useMemo(() => createScaleFadeVariants(effectiveAnimationMode), [effectiveAnimationMode]);
   const serializedFeedbackMotionProps = useMemo(() => JSON.stringify(feedbackMotionProps), [feedbackMotionProps]);
   const [actionFeedback, setActionFeedback] = useState<"delete" | "archive" | "move" | null>(null);
+
+  const snoozedFolder = useSnoozedFolder();
+  const inSnoozed = activeFolder === snoozedFolder;
+  const snoozeMenuOpen = useUiStore((s) => s.snoozeMenuOpen);
+  const setSnoozeMenuOpen = useUiStore((s) => s.setSnoozeMenuOpen);
+  const snoozeWithUndo = useSnoozeWithUndo();
+  const unsnoozeNow = useUnsnoozeNow();
 
   const isSeen = data?.flags.includes("\\Seen") ?? false;
   const isFlagged = data?.flags.includes("\\Flagged") ?? false;
@@ -440,6 +450,25 @@ export function MessageActionBar() {
         <span className="hidden xl:inline">Archive</span>
       </Button>
       </ActionTooltip>
+
+      {/* Snooze (in the Snoozed folder: a new time), and Unsnooze there */}
+      <SnoozeMenu
+        open={snoozeMenuOpen && !disabled}
+        onOpenChange={setSnoozeMenuOpen}
+        disabled={disabled || activeFolder === "Trash"}
+        onPick={(at) => {
+          if (!data) return;
+          snoozeWithUndo(activeFolder, [data.uid], at);
+        }}
+      />
+      {inSnoozed && (
+        <ActionTooltip label="Unsnooze - move back now">
+          <Button aria-label="Unsnooze" variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={() => data && unsnoozeNow([data.uid])}>
+            <AlarmClockOff className="size-4" />
+            <span className="hidden xl:inline">Unsnooze</span>
+          </Button>
+        </ActionTooltip>
+      )}
 
       {/* Move to */}
       {shouldAnimate ? (

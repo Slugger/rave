@@ -280,6 +280,27 @@ impl WebPush {
         self.deliver(user_hash, &subs, &payload).await
     }
 
+    /// A snoozed conversation is back (when notifications are on): "Snoozed:
+    /// <subject>", opening the message where it now is.
+    pub async fn push_snoozed(&self, user_hash: &str, group_id: &str, folder: &str, uid: Option<u32>, subject: &str) -> Result<(), String> {
+        let subs = {
+            let _guard = self.store_lock.lock().await;
+            self.load(user_hash)
+        };
+        if subs.is_empty() {
+            return Ok(());
+        }
+        let enabled = db::pool::with_user_db(&self.db_pool_manager, user_hash, |conn| {
+            db::notification_preferences::get_preferences(conn).map(|p| p.enabled)
+        })
+        .await
+        .unwrap_or(true);
+        if !enabled {
+            return Ok(());
+        }
+        self.deliver(user_hash, &subs, &snoozed_payload(group_id, folder, uid, subject)).await
+    }
+
     /// A test notification to all of the user's devices (Settings → Notifications),
     /// stamped with the send time so delivery delay can be measured.
     pub async fn push_test(&self, user_hash: &str) -> Result<usize, String> {
@@ -407,6 +428,30 @@ fn build_payload(folder: &str, count: u32, sender: Option<&str>, subject: Option
     Payload { title, body, tag: format!("rav-{folder}"), hash, icon: None, badge: None, kind: None, start: None, location: None }
 }
 
+fn snoozed_payload(group_id: &str, folder: &str, uid: Option<u32>, subject: &str) -> Payload {
+    let folder_label = match folder {
+        "INBOX" => "Inbox".to_string(),
+        f => crate::imap_utf7::decode(f),
+    };
+    let subject = if subject.is_empty() { "(no subject)" } else { subject };
+    let enc_folder = urlencoding_component(folder);
+    let hash = match uid {
+        Some(uid) => format!("#/mail/{enc_folder}/{uid}"),
+        None => format!("#/mail/{enc_folder}"),
+    };
+    Payload {
+        title: format!("Snoozed: {subject}"),
+        body: format!("Back in {folder_label}"),
+        tag: format!("rav-snooze-{group_id}"),
+        hash,
+        icon: None,
+        badge: None,
+        kind: None,
+        start: None,
+        location: None,
+    }
+}
+
 /// `encodeURIComponent` for a folder name in the URL hash.
 fn urlencoding_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -503,6 +548,15 @@ mod tests {
         let secret = SecretKey::from_slice(&as_private).unwrap();
         let out = encrypt_with(&ua_public, &auth, plaintext, &secret, &salt).unwrap();
         assert_eq!(B64.encode(&out), B64.encode(&expected));
+    }
+
+    #[test]
+    fn snoozed_payload_names_the_subject_and_opens_the_message() {
+        let p = snoozed_payload("g1", "INBOX", Some(12), "Lunch?");
+        assert_eq!(p.title, "Snoozed: Lunch?");
+        assert_eq!(p.body, "Back in Inbox");
+        assert_eq!(p.hash, "#/mail/INBOX/12");
+        assert_eq!(p.tag, "rav-snooze-g1");
     }
 
     #[test]

@@ -1877,6 +1877,91 @@
         );
     }
 
+    async fn post_json(app: axum::Router, uri: &str, body: String, auth: (&str, &str, &str)) -> (StatusCode, serde_json::Value) {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("x-requested-with", "XMLHttpRequest")
+            .header("content-type", "application/json");
+        for (name, value) in auth_headers(auth.0, auth.1, auth.2) {
+            req = req.header(name, value);
+        }
+        let response = app.oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    #[tokio::test]
+    async fn snoozing_moves_the_conversation_and_records_it() {
+        let data_dir = TempDir::new().unwrap();
+        let (app, inbox_id, browser_id, account_id, token, user_hash) =
+            setup_bulk_test_messages(&data_dir, "INBOX");
+        let conn = test_open_db(data_dir.path().to_str().unwrap(), &user_hash);
+        conn.execute_batch(
+            "UPDATE messages SET message_id = '<one@x>', thread_id = '<one@x>' WHERE uid = 1;
+             UPDATE messages SET message_id = '<two@x>', thread_id = '<one@x>' WHERE uid = 2;",
+        )
+        .unwrap();
+        drop(conn);
+
+        let body = format!(r#"{{"folder_id":"{inbox_id}","uids":[2],"until":"2099-01-05T07:00:00Z"}}"#);
+        let (status, json) = post_json(app, "/api/snooze", body, (&browser_id, &account_id, &token)).await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+        assert_eq!(json["folder"], "Snoozed");
+
+        let conn = test_open_db(data_dir.path().to_str().unwrap(), &user_hash);
+        let left: i64 = conn.query_row("SELECT COUNT(*) FROM messages WHERE folder='INBOX'", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0, "both messages of the conversation left INBOX");
+        let rows: Vec<(String, String, i64)> = conn
+            .prepare("SELECT message_id, original_folder, wake_at FROM snoozed_messages ORDER BY message_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].0, "<one@x>");
+        assert_eq!(rows[0].1, "INBOX");
+        assert_eq!(rows[0].2, chrono::DateTime::parse_from_rfc3339("2099-01-05T07:00:00Z").unwrap().timestamp());
+        assert!(crate::db::folders::get_folder(&conn, "Snoozed").unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn moving_out_of_snoozed_by_hand_cancels_the_snooze() {
+        let data_dir = TempDir::new().unwrap();
+        let (app, snoozed_id, browser_id, account_id, token, user_hash) =
+            setup_bulk_test_messages(&data_dir, "Snoozed");
+        let cipher = crate::folder_cipher::FolderCipher::from_session_token(&token);
+        let archive_id = cipher.encrypt("Archive");
+        let conn = test_open_db(data_dir.path().to_str().unwrap(), &user_hash);
+        crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name: "Archive", delimiter: None, parent: None, flags_csv: "", is_subscribed: true, total_count: 0, unread_count: 0, uid_validity: 0, highest_modseq: 0 })
+            .unwrap();
+        conn.execute_batch(
+            "UPDATE messages SET message_id = '<one@x>' WHERE uid = 1;
+             UPDATE messages SET message_id = '<two@x>' WHERE uid = 2;
+             INSERT INTO snoozed_messages (message_id, snoozed_folder, original_folder, wake_at, subject, group_id, created_at)
+             VALUES ('<one@x>', 'Snoozed', 'INBOX', 4070934000, 's', 'g1', 0),
+                    ('<two@x>', 'Snoozed', 'INBOX', 4070934000, 's', 'g2', 0);",
+        )
+        .unwrap();
+        drop(conn);
+
+        let body = format!(r#"{{"from_folder":"{snoozed_id}","to_folder":"{archive_id}","uids":[1]}}"#);
+        let (status, _) = post_json(app, "/api/messages/move/bulk", body, (&browser_id, &account_id, &token)).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let conn = test_open_db(data_dir.path().to_str().unwrap(), &user_hash);
+        let left: Vec<String> = conn
+            .prepare("SELECT message_id FROM snoozed_messages")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(left, vec!["<two@x>".to_string()]);
+    }
+
     #[tokio::test]
     async fn bulk_move_messages_empty_uids_is_noop() {
         let data_dir = TempDir::new().unwrap();

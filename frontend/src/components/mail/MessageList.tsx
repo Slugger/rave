@@ -8,6 +8,7 @@ import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { PenLine, PanelRight, Inbox, Tag, RefreshCw } from "lucide-react";
 import { useMessages, useMessage, useMessageByMessageId, useRefreshFolder } from "@/hooks/useMessages";
 import { usePullToRefresh } from "@/hooks/usePullToRefresh";
+import { useSnoozedFolder, useSnoozeTimes } from "@/hooks/useSnooze";
 import { useTags, useTagMessages } from "@/hooks/useTags";
 import { useGetDraftAttachments } from "@/hooks/useCompose";
 import { extractHeader, buildReplyQuoteHtml, buildReplyQuoteText } from "@/lib/email-utils";
@@ -88,6 +89,9 @@ function ToggleReadingPaneButton() {
 
 export function MessageList() {
   const activeFolder = useUiStore((s) => s.activeFolder);
+  const snoozedFolder = useSnoozedFolder();
+  const inSnoozed = activeFolder === snoozedFolder;
+  const snoozeTimes = useSnoozeTimes();
   const activeTagId = useUiStore((s) => s.activeTagId);
   const density = useUiStore((s) => s.density);
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
@@ -581,6 +585,7 @@ export function MessageList() {
                         }
                       }}
                       mobile={isMobile}
+                      snoozedUntil={inSnoozed ? snoozeTimes.get(message.uid) : undefined}
                       bulkSelectMode={bulkSelectMode}
                       isBulkSelected={selectedMessageUids.includes(message.uid)}
                       onBulkToggle={toggleBulkSelect}

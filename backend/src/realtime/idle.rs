@@ -357,9 +357,12 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
         rules: Vec<db::filters::FilterRule>,
     }
 
+    let owner = user_hash.to_string();
     let initial = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
         // Fetch new messages from the DB cache.
-        let new_messages = db::messages::get_messages_after_uid(conn, "INBOX", max_uid_before)?;
+        let mut new_messages = db::messages::get_messages_after_uid(conn, "INBOX", max_uid_before)?;
+        // Mail back from snooze is not new: no filter rules, vacation reply or notification.
+        new_messages.retain(|m| !crate::snooze::was_returned(&owner, m.message_id.as_deref()));
         if new_messages.is_empty() {
             return Ok(InitialData { new_messages, vacation: db::vacation::VacationResponder {
                 enabled: false,

@@ -27,6 +27,7 @@ pub mod pgp;
 pub mod push;
 pub mod google_calendar;
 pub mod send;
+pub mod snooze;
 pub mod spam;
 pub mod tags;
 pub mod vacation;
@@ -371,6 +372,8 @@ pub fn create_router(svc: AppServices) -> Router {
         )
         .route("/messages/move", post(messages::move_message_handler))
         .route("/messages/move/bulk", post(messages::bulk_move_messages))
+        .route("/snooze", get(snooze::list_snoozes).post(snooze::snooze_messages))
+        .route("/snooze/unsnooze", post(snooze::unsnooze_messages))
         .route("/messages/send", post(send::send_message_handler))
         .route("/outbox", get(outbox::list_handler).post(outbox::enqueue_handler))
         .route("/outbox/{id}", delete(outbox::delete_handler))

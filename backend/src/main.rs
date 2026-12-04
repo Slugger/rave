@@ -22,6 +22,7 @@ mod routes;
 mod search;
 mod snippet;
 mod unsubscribe;
+mod snooze;
 mod web_push;
 #[cfg(test)]
 mod test_support;

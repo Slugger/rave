@@ -201,6 +201,25 @@ async fn worker_loop(user_hash: String, shared_creds: Arc<RwLock<ImapCredentials
             }
         }
 
+        // Snoozed mail whose time has come goes back now; the next cycle
+        // (rung at once) picks it up where it lands.
+        let woken = tokio::time::timeout(
+            Duration::from_secs(SYNC_CYCLE_TIMEOUT_SECS),
+            crate::snooze::wake_due(crate::snooze::Ctx {
+                user_hash: &user_hash,
+                creds: &creds,
+                imap_client: imap_client.as_ref(),
+                db_pool_manager: &db_pool_manager,
+                event_bus: &event_bus,
+                search_engine: &search_engine,
+            }),
+        )
+        .await
+        .unwrap_or(0);
+        if woken > 0 {
+            bell.notify_one();
+        }
+
         let max_uid_after = inbox_max_uid(&db_pool_manager, &user_hash).await;
         if max_uid_after > max_uid_before {
             let bg_user_hash = user_hash.clone();

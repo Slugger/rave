@@ -278,6 +278,14 @@ export function useKeyboardShortcuts() {
           }
           break;
 
+        case "b":
+          // Snooze: opens the picker in the reading pane's action bar.
+          if (activeFolder !== "Trash") {
+            e.preventDefault();
+            useUiStore.getState().setSnoozeMenuOpen(true);
+          }
+          break;
+
         case "s": {
           const currentMsg = folderMessages.find(
             (m) => m.uid === selectedMessageUid,

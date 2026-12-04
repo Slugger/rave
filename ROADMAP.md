@@ -6,8 +6,6 @@ votes are welcome in the issues.
 
 ## Next
 
-- **Snooze**: hide a message until a chosen time; the server brings it back to the inbox (with a
-  push) even when no Rave window is open.
 - **Templates**: canned replies per account, picked from compose.
 
 ## Later
