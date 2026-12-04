@@ -259,7 +259,33 @@
       "hasSignature": "Has signature",
       "noSignature": "No signature",
       "editItem": "Edit {name}",
-      "deleteItem": "Delete {name}"
+      "deleteItem": "Delete {name}",
+      "sendThrough": "Send through",
+      "sendThroughFor": "Send through: {name}",
+      "sendDefault": "sent through the default server",
+      "sendViaAccount": "sent through {account}",
+      "sendViaServer": "sent through {host}",
+      "modeDefault": "This server's mail server (default)",
+      "modeAccount": "A connected account",
+      "modeCustom": "Another SMTP server",
+      "account": "Account",
+      "chooseAccount": "Choose an account",
+      "accountHint": "Uses the account's sign-in (app password or Sign in with Google/Microsoft); the provider sends the mail and keeps a copy in its Sent folder.",
+      "smtpHost": "SMTP server",
+      "smtpPort": "Port",
+      "smtpSecurity": "Security",
+      "securityStarttls": "STARTTLS (587)",
+      "securityTls": "SSL/TLS (465)",
+      "smtpUsername": "Username",
+      "smtpPassword": "Password",
+      "passwordKeep": "Leave empty to keep the saved one",
+      "defaultHint": "Mail from this address goes out through the mail server Rave is set up with, with your own login.",
+      "sentCopyHint": "The password is stored encrypted on the server and never shown again. A copy still goes to Sent here; Gmail and Outlook also keep one in their own Sent folder.",
+      "testLogin": "Test login",
+      "sendTest": "Send test message",
+      "testLoggedIn": "Logged in to the SMTP server.",
+      "testSent": "Test message sent to {to}.",
+      "sendThroughSaved": "Sending settings saved"
     },
     "templates": {
       "title": "Templates",
@@ -955,6 +981,11 @@
         "description": "Signature of each sender identity",
         "keywords": "signature, sign off"
       },
+      "sendThrough": {
+        "label": "Send through another server",
+        "description": "Send mail from an identity through another account or SMTP server",
+        "keywords": "smtp, relay, mailgun, outgoing server, send as, send via, sender"
+      },
       "templates": {
         "label": "Templates",
         "description": "Canned replies for the compose toolbar",
@@ -1487,7 +1518,12 @@
       "fetchFolderMissing": "A folder is missing in the other account: {detail}",
       "fetchDeliveryFailed": "Storing fetched mail here failed: {detail}",
       "fetchNeedsLogin": "Waiting for you to sign in to Rave: without LMTP, fetched mail is stored with your login",
-      "fetchInvalid": "Check the field: {detail}"
+      "fetchInvalid": "Check the field: {detail}",
+      "identitySmtpDisabled": "Sending through other servers is turned off on this server",
+      "identitySmtpInvalid": "Check the field: {detail}",
+      "identitySmtpAccountMissing": "The account this identity sends through is gone; choose another way to send",
+      "identitySmtpPortNotAllowed": "Port {detail} is not allowed for sending; use 465, 587 or 2525",
+      "identitySmtpHostNotAllowed": "That SMTP server is on a private network, which this server does not allow"
     }
   },
   "compose": {

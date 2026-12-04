@@ -67,7 +67,9 @@ export function SettingsPanel() {
   const pgp = useServerCapability("pgp");
   const passwordChange = useServerCapability("password_change", false);
   const fetchAccounts = useServerCapability("fetch_accounts", false);
-  const has = (r: SettingsRequirement) => (r === "pgp" ? pgp : r === "fetch_accounts" ? fetchAccounts : passwordChange);
+  const identitySmtp = useServerCapability("identity_smtp", false);
+  const has = (r: SettingsRequirement) =>
+    r === "pgp" ? pgp : r === "fetch_accounts" ? fetchAccounts : r === "identity_smtp" ? identitySmtp : passwordChange;
 
   const tabs = availableGroups(has).flatMap((g) => g.tabs);
   // "" (or a tab this server does not offer): the phone shows the list of tabs,

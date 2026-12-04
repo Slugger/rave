@@ -5,7 +5,8 @@ export type ServerCapability =
   | 'image_proxy'
   | 'fetch_accounts'
   | 'fetch_lmtp'
-  | 'fetch_plain';
+  | 'fetch_plain'
+  | 'identity_smtp';
 
 /** Response shape of `GET /api/health`. */
 export type HealthResponse = {

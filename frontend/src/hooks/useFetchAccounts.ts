@@ -65,6 +65,8 @@ export interface FetchTestResult {
 
 export interface AutoconfigResult {
   server: { source: "ispdb" | "autoconfig" | "srv" | "provider"; host: string; port: number; security: FetchSecurity; username: string } | null;
+  /** The outgoing server, for an identity sending through the account. */
+  smtp?: { source: string; host: string; port: number; security: FetchSecurity; username: string } | null;
   provider: "google" | "microsoft" | "icloud" | "yahoo" | null;
   hint: "app_password" | "oauth" | null;
 }

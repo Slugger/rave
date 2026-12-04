@@ -259,7 +259,33 @@
       "hasSignature": "Har signatur",
       "noSignature": "Ingen signatur",
       "editItem": "Redigera {name}",
-      "deleteItem": "Ta bort {name}"
+      "deleteItem": "Ta bort {name}",
+      "sendThrough": "Skicka via",
+      "sendThroughFor": "Skicka via: {name}",
+      "sendDefault": "skickas via standardservern",
+      "sendViaAccount": "skickas via {account}",
+      "sendViaServer": "skickas via {host}",
+      "modeDefault": "Den här serverns e-postserver (standard)",
+      "modeAccount": "Ett anslutet konto",
+      "modeCustom": "En annan SMTP-server",
+      "account": "Konto",
+      "chooseAccount": "Välj ett konto",
+      "accountHint": "Använder kontots inloggning (app-lösenord eller Logga in med Google/Microsoft). Leverantören skickar e-posten och sparar en kopia i sin mapp Skickat.",
+      "smtpHost": "SMTP-server",
+      "smtpPort": "Port",
+      "smtpSecurity": "Säkerhet",
+      "securityStarttls": "STARTTLS (587)",
+      "securityTls": "SSL/TLS (465)",
+      "smtpUsername": "Användarnamn",
+      "smtpPassword": "Lösenord",
+      "passwordKeep": "Lämna tomt för att behålla det sparade",
+      "defaultHint": "E-post från den här adressen skickas via den e-postserver Rave är inställt för, med din egen inloggning.",
+      "sentCopyHint": "Lösenordet sparas krypterat på servern och visas aldrig igen. En kopia läggs fortfarande i Skickat här. Gmail och Outlook sparar också en i sin egen mapp Skickat.",
+      "testLogin": "Testa inloggningen",
+      "sendTest": "Skicka testmeddelande",
+      "testLoggedIn": "Inloggad på SMTP-servern.",
+      "testSent": "Testmeddelandet skickades till {to}.",
+      "sendThroughSaved": "Inställningarna för att skicka är sparade"
     },
     "templates": {
       "title": "Mallar",
@@ -955,6 +981,11 @@
         "description": "Signaturen för varje avsändaridentitet",
         "keywords": "signatur, hälsning"
       },
+      "sendThrough": {
+        "label": "Skicka via en annan server",
+        "description": "Skicka e-post från en identitet via ett annat konto eller en SMTP-server",
+        "keywords": "smtp, relä, mailgun, utgående server, skicka som, skicka via, avsändare"
+      },
       "templates": {
         "label": "Mallar",
         "description": "Färdiga svar i verktygsfältet när du skriver",
@@ -1487,7 +1518,12 @@
       "fetchFolderMissing": "En mapp saknas i det andra kontot: {detail}",
       "fetchDeliveryFailed": "Det gick inte att lägga in hämtad e-post här: {detail}",
       "fetchNeedsLogin": "Väntar på att du loggar in i Rave: utan LMTP sparas hämtad e-post med din inloggning",
-      "fetchInvalid": "Kontrollera fältet: {detail}"
+      "fetchInvalid": "Kontrollera fältet: {detail}",
+      "identitySmtpDisabled": "Att skicka via andra servrar är avstängt på den här servern",
+      "identitySmtpInvalid": "Kontrollera fältet: {detail}",
+      "identitySmtpAccountMissing": "Kontot som identiteten skickar via finns inte längre. Välj ett annat sätt att skicka",
+      "identitySmtpPortNotAllowed": "Port {detail} är inte tillåten för att skicka. Använd 465, 587 eller 2525",
+      "identitySmtpHostNotAllowed": "SMTP-servern ligger på ett privat nätverk, vilket den här servern inte tillåter"
     }
   },
   "compose": {

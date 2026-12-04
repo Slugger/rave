@@ -1,0 +1,228 @@
+"use client";
+
+import { useState } from "react";
+import { Check, Loader2, Send } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { useSaveIdentitySmtp, useTestIdentitySmtp } from "@/hooks/useIdentities";
+import { useAutoconfig, useFetchAccounts } from "@/hooks/useFetchAccounts";
+import { useServerCapability } from "@/hooks/usePgp";
+import { errorMessage } from "@/lib/apiErrors";
+import { useTranslations } from "@/lib/i18n";
+import type { Identity, IdentitySmtpInput, IdentitySmtpMode } from "@/types/identity";
+import { fieldLabelClass, inputClass, selectClass } from "./SettingsUi";
+
+type Security = "tls" | "starttls";
+const PORT: Record<Security, number> = { tls: 465, starttls: 587 };
+
+/** One line saying how the identity sends. */
+export function sendThroughSummary(identity: Identity, t: ReturnType<typeof useTranslations<"settings.identities">>, accountName?: string) {
+  const s = identity.smtp;
+  if (!s) return t("sendDefault");
+  if (s.mode === "account") return t("sendViaAccount", { account: accountName ?? s.host });
+  return t("sendViaServer", { host: s.host });
+}
+
+/** Settings → Identities → Send through: the server mail from this identity goes out through. */
+export function SendThroughForm({ identity, onDone }: { identity: Identity; onDone: () => void }) {
+  const t = useTranslations("settings.identities");
+  const tc = useTranslations("common");
+  const fetchEnabled = useServerCapability("fetch_accounts", false);
+  const { data: fetchData } = useFetchAccounts();
+  const accounts = fetchEnabled ? (fetchData?.accounts ?? []) : [];
+  const s = identity.smtp;
+  const [mode, setMode] = useState<IdentitySmtpMode>(s?.mode ?? "default");
+  const [accountId, setAccountId] = useState<number | null>(s?.account_id ?? null);
+  const [host, setHost] = useState(s?.host ?? "");
+  const [port, setPort] = useState(String(s?.port ?? 587));
+  const [security, setSecurity] = useState<Security>(s?.security ?? "starttls");
+  const [username, setUsername] = useState(s?.mode === "custom" ? s.username : "");
+  const [password, setPassword] = useState("");
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const save = useSaveIdentitySmtp();
+  const test = useTestIdentitySmtp();
+  const autoconfig = useAutoconfig();
+
+  const input = (): IdentitySmtpInput =>
+    mode === "default"
+      ? { mode }
+      : {
+          mode,
+          account_id: mode === "account" ? accountId : null,
+          host: host.trim(),
+          port: parseInt(port, 10) || PORT[security],
+          security,
+          username: mode === "custom" ? username.trim() : undefined,
+          password: mode === "custom" && password ? password : undefined,
+        };
+
+  // Picking an account fills in its outgoing server when it can be found.
+  const pickAccount = (id: number) => {
+    setAccountId(id);
+    setResult(null);
+    const account = accounts.find((a) => a.id === id);
+    if (!account || !account.username.includes("@")) return;
+    autoconfig.mutate(account.username, {
+      onSuccess: (r) => {
+        if (!r.smtp) return;
+        setHost(r.smtp.host);
+        setPort(String(r.smtp.port));
+        setSecurity(r.smtp.security === "starttls" ? "starttls" : "tls");
+      },
+    });
+  };
+
+  const runTest = (send: boolean) => {
+    setResult(null);
+    test.mutate(
+      { ...input(), identity_id: identity.id, send },
+      {
+        onSuccess: (r) => setResult({ ok: true, text: r.sent_to ? t("testSent", { to: r.sent_to }) : t("testLoggedIn") }),
+        onError: (e) => setResult({ ok: false, text: errorMessage(e) }),
+      },
+    );
+  };
+
+  const submit = () =>
+    save.mutate(
+      { id: identity.id, input: input() },
+      {
+        onSuccess: () => {
+          toast.success(t("sendThroughSaved"));
+          onDone();
+        },
+        onError: (e) => setResult({ ok: false, text: errorMessage(e) }),
+      },
+    );
+
+  const ready =
+    mode === "default" ||
+    (host.trim() && (mode === "account" ? accountId != null : username.trim() && (password || s?.has_password)));
+
+  return (
+    <div className="space-y-3 rounded-lg border border-border bg-accent/30 p-4" data-testid="send-through">
+      <div>
+        <label htmlFor={`send-mode-${identity.id}`} className={fieldLabelClass}>
+          {t("sendThrough")}
+        </label>
+        <select
+          id={`send-mode-${identity.id}`}
+          value={mode}
+          onChange={(e) => {
+            setMode(e.target.value as IdentitySmtpMode);
+            setResult(null);
+          }}
+          className={`${selectClass} w-full py-2`}
+        >
+          <option value="default">{t("modeDefault")}</option>
+          {accounts.length > 0 && <option value="account">{t("modeAccount")}</option>}
+          <option value="custom">{t("modeCustom")}</option>
+        </select>
+      </div>
+
+      {mode === "account" && (
+        <div>
+          <label htmlFor={`send-account-${identity.id}`} className={fieldLabelClass}>
+            {t("account")}
+          </label>
+          <select
+            id={`send-account-${identity.id}`}
+            value={accountId ?? ""}
+            onChange={(e) => pickAccount(Number(e.target.value))}
+            className={`${selectClass} w-full py-2`}
+          >
+            <option value="" disabled>
+              {t("chooseAccount")}
+            </option>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name} ({a.username})
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-muted-foreground">{t("accountHint")}</p>
+        </div>
+      )}
+
+      {mode !== "default" && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label htmlFor={`smtp-host-${identity.id}`} className={fieldLabelClass}>{t("smtpHost")}</label>
+            <input id={`smtp-host-${identity.id}`} value={host} onChange={(e) => setHost(e.target.value)} className={inputClass} placeholder="smtp.example.com" />
+          </div>
+          <div className="flex gap-2">
+            <div className="w-24">
+              <label htmlFor={`smtp-port-${identity.id}`} className={fieldLabelClass}>{t("smtpPort")}</label>
+              <input id={`smtp-port-${identity.id}`} inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))} className={inputClass} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <label htmlFor={`smtp-security-${identity.id}`} className={fieldLabelClass}>{t("smtpSecurity")}</label>
+              <select
+                id={`smtp-security-${identity.id}`}
+                value={security}
+                onChange={(e) => {
+                  const v = e.target.value as Security;
+                  setSecurity(v);
+                  setPort(String(PORT[v]));
+                }}
+                className={`${selectClass} w-full py-2`}
+              >
+                <option value="starttls">{t("securityStarttls")}</option>
+                <option value="tls">{t("securityTls")}</option>
+              </select>
+            </div>
+          </div>
+          {mode === "custom" && (
+            <>
+              <div>
+                <label htmlFor={`smtp-user-${identity.id}`} className={fieldLabelClass}>{t("smtpUsername")}</label>
+                <input id={`smtp-user-${identity.id}`} autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} className={inputClass} />
+              </div>
+              <div>
+                <label htmlFor={`smtp-pass-${identity.id}`} className={fieldLabelClass}>{t("smtpPassword")}</label>
+                <input
+                  id={`smtp-pass-${identity.id}`}
+                  type="password"
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className={inputClass}
+                  placeholder={s?.has_password ? t("passwordKeep") : undefined}
+                />
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">{mode === "default" ? t("defaultHint") : t("sentCopyHint")}</p>
+
+      {result && (
+        <p className={result.ok ? "text-sm text-green-700 dark:text-green-400" : "text-sm text-destructive"} role={result.ok ? "status" : "alert"}>
+          {result.text}
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        {mode !== "default" && (
+          <>
+            <Button type="button" variant="outline" size="sm" onClick={() => runTest(false)} disabled={!ready || test.isPending}>
+              {test.isPending && <Loader2 className="size-4 animate-spin" />}
+              {t("testLogin")}
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => runTest(true)} disabled={!ready || test.isPending}>
+              <Send className="size-4" />
+              {t("sendTest")}
+            </Button>
+          </>
+        )}
+        <Button type="button" size="sm" onClick={submit} disabled={!ready || save.isPending}>
+          {save.isPending ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
+          {tc("save")}
+        </Button>
+        <Button type="button" variant="ghost" size="sm" onClick={onDone}>
+          {tc("cancel")}
+        </Button>
+      </div>
+    </div>
+  );
+}
