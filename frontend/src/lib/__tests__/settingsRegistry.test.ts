@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setTestLocale } from "@/test/intl";
 import {
   availableGroups,
   normalizeSettingsTab,
   searchSettings,
-  SETTINGS_GROUPS,
+  settingsEntry,
+  settingsGroups,
   SETTINGS_INDEX,
   settingsTab,
   type SettingsRequirement,
@@ -18,12 +20,13 @@ const top = (q: string, has: (r: SettingsRequirement) => boolean = all) => {
 describe("settings registry", () => {
   it("lists every indexed setting under a tab that exists, with an anchor id", () => {
     for (const entry of SETTINGS_INDEX) {
-      expect(settingsTab(entry.tab), entry.label).toBeDefined();
+      expect(settingsTab(entry.tab), entry.key).toBeDefined();
+      expect(settingsEntry(entry).label, entry.key).toBeTruthy();
       expect(entry.id).toMatch(/^setting-[a-z0-9-]+$/);
     }
-    const tabs = SETTINGS_GROUPS.flatMap((g) => g.tabs.map((t) => t.id));
+    const tabs = settingsGroups().flatMap((g) => g.tabs.map((t) => t.id));
     expect(new Set(tabs).size).toBe(tabs.length);
-    expect(SETTINGS_GROUPS.map((g) => g.label)).toEqual(["General", "Mail", "Calendar", "Account"]);
+    expect(settingsGroups().map((g) => g.label)).toEqual(["General", "Mail", "Calendar", "Account"]);
   });
 
   it("finds settings by label, description and synonyms", () => {
@@ -62,5 +65,27 @@ describe("settings registry", () => {
     expect(normalizeSettingsTab("filters")).toBe("filters");
     expect(normalizeSettingsTab(undefined)).toBeNull();
     expect(normalizeSettingsTab("")).toBeNull();
+  });
+
+  describe("in Swedish", () => {
+    afterEach(() => setTestLocale("en"));
+
+    it("labels groups, tabs and settings in Swedish", () => {
+      setTestLocale("sv");
+      expect(settingsGroups().map((g) => g.label)).toEqual(["Allmänt", "E-post", "Kalender", "Konto"]);
+      expect(settingsTab("vacation")?.label).toBe("Frånvaro");
+    });
+
+    it("finds settings by Swedish words, without accents, and by English ones", () => {
+      setTestLocale("sv");
+      expect(top("mörkt")).toBe("Utseende › Tema");
+      expect(top("morkt")).toBe("Utseende › Tema");
+      expect(top("frånvaro")).toBe("Frånvaro › Frånvaromeddelande");
+      expect(top("språk")).toBe("Utseende › Språk");
+      expect(top("tvåstegsverifiering")).toBe("Säkerhet › Autentiseringsapp");
+      expect(top("lösenord")).toBe("Säkerhet › Lösenord");
+      expect(top("dark")).toBe("Utseende › Tema");
+      expect(top("out of office")).toBe("Frånvaro › Frånvaromeddelande");
+    });
   });
 });

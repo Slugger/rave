@@ -447,7 +447,16 @@
       "removeDevice": "Ta bort {device}",
       "confirmRemove": "Sluta skicka push-aviseringar till den här enheten? Den kan slå på dem igen under Aviseringar.",
       "deviceRemoved": "Enheten har tagits bort",
-      "removeFailed": "Kunde inte ta bort: {error}"
+      "removeFailed": "Kunde inte ta bort: {error}",
+      "agent": {
+        "unknownBrowser": "Okänd webbläsare",
+        "script": "Skript",
+        "browser": "Webbläsare",
+        "browserOnSystem": "{browser} på {system}",
+        "chromeOrAndroid": "Chrome eller Android",
+        "safariOrIphone": "Safari eller iPhone",
+        "unknownService": "Okänd tjänst"
+      }
     },
     "security": {
       "title": "Säkerhet",
@@ -642,6 +651,313 @@
         "size": "storlek {op} {size}",
         "condition": "{field} {op} ”{value}”"
       }
+    },
+    "groups": {
+      "general": "Allmänt",
+      "mail": "E-post",
+      "calendar": "Kalender",
+      "account": "Konto"
+    },
+    "tabs": {
+      "appearance": "Utseende",
+      "reading": "Läsning",
+      "composing": "Skriva",
+      "mobile": "Mobil",
+      "search": "Sök",
+      "notifications": "Aviseringar",
+      "identities": "Identiteter",
+      "templates": "Mallar",
+      "filters": "Filter",
+      "vacation": "Frånvaro",
+      "calendars": "Kalendrar",
+      "account": "Konto",
+      "security": "Säkerhet",
+      "pgp": "PGP-nycklar",
+      "status": "Status"
+    },
+    "panel": {
+      "title": "Inställningar",
+      "back": "Tillbaka",
+      "searchPlaceholder": "Sök i inställningar",
+      "clearSearch": "Rensa sökningen",
+      "matching": "Matchande inställningar",
+      "noMatch": "Inga inställningar matchar ”{query}”.",
+      "saveFailed": "Kunde inte uppdatera: {error}",
+      "loading": "Läser in inställningar…"
+    },
+    "appearance": {
+      "title": "Utseende",
+      "description": "Hur Rave ser ut. Sparas med ditt konto, så alla dina enheter följer med.",
+      "themeSection": "Tema och färger",
+      "theme": "Tema",
+      "themeDescription": "Ljust, mörkt eller samma som systemet",
+      "themeLight": "Ljust",
+      "themeDark": "Mörkt",
+      "themeSystem": "System",
+      "colours": "Färger",
+      "coloursDescription": "En palett med en ljus och en mörk variant",
+      "layoutSection": "Layout och rörelse",
+      "density": "Täthet",
+      "densityDescription": "Avståndet mellan raderna i meddelandelistan",
+      "densityCompact": "Kompakt",
+      "densityComfortable": "Luftig",
+      "animations": "Animationer",
+      "animationsDescription": "Hur mycket rörelse gränssnittet har",
+      "animationsRich": "Mycket",
+      "animationsMedium": "Mellan",
+      "animationsSubtle": "Lite",
+      "animationsOff": "Av",
+      "languageSection": "Språk och datum",
+      "language": "Språk",
+      "languageDescription": "Automatiskt följer webbläsarens språk",
+      "dateFormat": "Datumformat",
+      "dateFormatDescription": "Hur datum och tider skrivs",
+      "dateFormatBrowser": "Webbläsaren",
+      "dateFormatIso": "ISO 2026-12-03 14:00"
+    },
+    "palette": {
+      "names": {
+        "rave": "Rave",
+        "nordic": "Nordisk",
+        "forest": "Skog",
+        "ocean": "Hav",
+        "rose": "Rosé",
+        "graphite": "Grafit",
+        "contrast": "Hög kontrast",
+        "custom": "Egen"
+      },
+      "hints": {
+        "rave": "Varm orange (standard)",
+        "nordic": "Sval blågrå",
+        "forest": "Mossgrön",
+        "ocean": "Indigo och djupblå",
+        "rose": "Dämpad ros och plommon",
+        "graphite": "Neutral grå, minimal accent",
+        "contrast": "Skarpa kanter, tydligt fokus",
+        "custom": "Din accentfärg och ton"
+      },
+      "accent": "Accent",
+      "accentColour": "Accentfärg",
+      "background": "Bakgrund",
+      "tints": {
+        "warm": "varm",
+        "neutral": "neutral",
+        "cool": "sval"
+      },
+      "note": "Ljusheten hålls inom ett läsbart område; hovring, markering och den mörka varianten härleds från accentfärgen."
+    },
+    "index": {
+      "theme": {
+        "label": "Tema",
+        "description": "Ljust, mörkt eller samma som systemet",
+        "keywords": "mörkt läge, mörkt, ljust läge, ljust, natt, färgschema"
+      },
+      "palette": {
+        "label": "Färger",
+        "description": "En palett för ljust och mörkt läge",
+        "keywords": "färg, palett, accentfärg, hög kontrast, egen färg"
+      },
+      "density": {
+        "label": "Täthet",
+        "description": "Avståndet i meddelandelistan",
+        "keywords": "kompakt, luftig, avstånd, rader"
+      },
+      "animations": {
+        "label": "Animationer",
+        "description": "Hur mycket rörelse gränssnittet har",
+        "keywords": "rörelse, minska rörelse, effekter"
+      },
+      "language": {
+        "label": "Språk",
+        "description": "Gränssnittets språk",
+        "keywords": "svenska, engelska, english, översättning"
+      },
+      "dateFormat": {
+        "label": "Datumformat",
+        "description": "Hur datum och tider skrivs",
+        "keywords": "iso, datum, tid, klocka, 24 timmar"
+      },
+      "readingPane": {
+        "label": "Läsfönster",
+        "description": "Var ett öppnat meddelande visas",
+        "keywords": "förhandsvisning, delad vy, layout, höger, nederst"
+      },
+      "conversationView": {
+        "label": "Konversationsvy",
+        "description": "Gruppera meddelanden i en konversation",
+        "keywords": "trådar, trådning, gruppera"
+      },
+      "markRead": {
+        "label": "Markera som läst",
+        "description": "När ett öppnat meddelande markeras som läst",
+        "keywords": "oläst, läst, fördröjning"
+      },
+      "composeFormat": {
+        "label": "Skrivformat",
+        "description": "Standardformat för nya meddelanden",
+        "keywords": "html, oformaterad text, formaterad text, redigerare"
+      },
+      "undoSend": {
+        "label": "Ångra skicka",
+        "description": "Tid att avbryta ett meddelande efter Skicka",
+        "keywords": "fördröjning, avbryt, återkalla, ångra"
+      },
+      "insertedImages": {
+        "label": "Infogade bilder",
+        "description": "Storleken på stora bilder i ett meddelande",
+        "keywords": "bildstorlek, ändra storlek, foton, bilder"
+      },
+      "swipeList": {
+        "label": "Svepåtgärder",
+        "description": "När du sveper över ett meddelande i listan",
+        "keywords": "svep, svepa, gest, arkivera, telefon, mobil"
+      },
+      "swipeReader": {
+        "label": "Svep i ett öppet meddelande",
+        "description": "När du sveper i ett öppnat meddelande",
+        "keywords": "svep, svepa, gest, nästa meddelande, föregående meddelande, telefon, mobil"
+      },
+      "mobileNav": {
+        "label": "Navigering nederst",
+        "description": "Flikar längst ned på små skärmar",
+        "keywords": "flikrad, flikar, navigering, telefon, mobil"
+      },
+      "mobileCompose": {
+        "label": "Skrivknapp",
+        "description": "Flytande knapp eller en flik",
+        "keywords": "flytande, skriv, nytt meddelande, telefon, mobil"
+      },
+      "searchIndexing": {
+        "label": "Sökindexering",
+        "description": "Bara rubriker eller fulltext",
+        "keywords": "fulltext, brödtext, index, hitta, sökning"
+      },
+      "notifications": {
+        "label": "Skrivbordsaviseringar",
+        "description": "Avisera när ny e-post kommer",
+        "keywords": "push, notiser, aviseringar, ny e-post, meddela"
+      },
+      "notificationSound": {
+        "label": "Aviseringsljud",
+        "keywords": "ljud, signal, pling"
+      },
+      "notifyFolders": {
+        "label": "Avisera för mappar",
+        "description": "Vilka mappar som aviserar",
+        "keywords": "mappar, inkorg"
+      },
+      "quietHours": {
+        "label": "Tysta timmar",
+        "description": "Inga aviseringar under en viss tid",
+        "keywords": "stör ej, natt, tyst, ljudlös"
+      },
+      "testNotification": {
+        "label": "Testavisering",
+        "keywords": "testa, prova, push"
+      },
+      "identities": {
+        "label": "Avsändaridentiteter",
+        "description": "Adresser och namn du skickar från",
+        "keywords": "från, alias, adress, visningsnamn, avsändare, signatur"
+      },
+      "signatures": {
+        "label": "Signaturer",
+        "description": "Signaturen för varje avsändaridentitet",
+        "keywords": "signatur, hälsning"
+      },
+      "templates": {
+        "label": "Mallar",
+        "description": "Färdiga svar i verktygsfältet när du skriver",
+        "keywords": "färdiga svar, standardsvar, textblock"
+      },
+      "filters": {
+        "label": "Filterregler",
+        "description": "Hantera inkommande meddelanden automatiskt",
+        "keywords": "regler, filter, sieve, sortera, flytta, automatiskt"
+      },
+      "vacation": {
+        "label": "Frånvaromeddelande",
+        "description": "Automatiska svar när du är borta",
+        "keywords": "frånvaro, autosvar, automatiskt svar, semester, ledig, borta, out of office"
+      },
+      "weekStart": {
+        "label": "Veckan börjar på",
+        "keywords": "måndag, söndag, första dagen"
+      },
+      "weekNumbers": {
+        "label": "Veckonummer",
+        "keywords": "vecka, veckonummer"
+      },
+      "googleCalendars": {
+        "label": "Google-konton",
+        "description": "Kalendrar från dina Google-konton",
+        "keywords": "google kalender, anslut, synkronisera"
+      },
+      "accounts": {
+        "label": "E-postkonton",
+        "description": "Inloggade konton",
+        "keywords": "lägg till konto, byt konto, flera konton"
+      },
+      "signOut": {
+        "label": "Logga ut",
+        "keywords": "logga ut, utloggning"
+      },
+      "shortcuts": {
+        "label": "Kortkommandon",
+        "keywords": "snabbkommandon, tangenter, tangentbord"
+      },
+      "password": {
+        "label": "Lösenord",
+        "description": "Byt lösenord för din brevlåda",
+        "keywords": "byt lösenord, ändra lösenord"
+      },
+      "authenticator": {
+        "label": "Autentiseringsapp",
+        "description": "Tvåstegsverifiering",
+        "keywords": "2fa, tvåstegsverifiering, tvåfaktorsautentisering, totp, mfa, engångskod"
+      },
+      "passkeys": {
+        "label": "Nycklar",
+        "description": "Logga in med biometri eller en säkerhetsnyckel",
+        "keywords": "nyckel, passkey, webauthn, fido, yubikey, touch id, face id, windows hello, säkerhetsnyckel"
+      },
+      "sessions": {
+        "label": "Sessioner",
+        "description": "Var du är inloggad",
+        "keywords": "enheter, inloggad, logga ut överallt, webbläsare"
+      },
+      "pushDevices": {
+        "label": "Push-enheter",
+        "description": "Enheter som får aviseringar",
+        "keywords": "aviseringar, notiser, push, telefoner"
+      },
+      "pgpKeys": {
+        "label": "PGP-nycklar",
+        "description": "Kryptera och signera e-post",
+        "keywords": "openpgp, gpg, kryptering, kryptera, signera"
+      },
+      "syncStatus": {
+        "label": "Synkronisering",
+        "description": "Anslutningen till e-postservern",
+        "keywords": "synk, anslutning, imap, idle, bakgrund"
+      },
+      "storage": {
+        "label": "Lagring",
+        "description": "Brevlådans användning, databas och sökindex",
+        "keywords": "kvot, disk, utrymme, storlek"
+      },
+      "rebuildIndex": {
+        "label": "Bygg om sökindex",
+        "keywords": "indexera om, sökindex"
+      },
+      "clearCache": {
+        "label": "Rensa lokal cache",
+        "keywords": "cache, återställ, offline"
+      },
+      "version": {
+        "label": "Version",
+        "keywords": "om, versionsinformation, ändringslogg, nyheter"
+      }
     }
   },
   "mailList": {
@@ -790,8 +1106,8 @@
       "deletePermanently": "Ta bort permanent",
       "moveToTrash": "Flytta till papperskorgen",
       "archive": "Arkivera",
-      "unsnooze": "Avbryt snooze",
-      "unsnoozeHint": "Avbryt snooze – flytta tillbaka nu",
+      "unsnooze": "Avsluta snooze",
+      "unsnoozeHint": "Avsluta snooze – flytta tillbaka nu",
       "moveTo": "Flytta till…",
       "notJunk": "Inte skräppost",
       "notJunkHint": "Inte skräppost – flytta till inkorgen",
@@ -953,7 +1269,7 @@
     "snooze": "Snooza…",
     "syncing": "Synkroniserar…",
     "undoFailed": "Det gick inte att ångra: {error}",
-    "unsnooze": "Avbryt snooze",
+    "unsnooze": "Avsluta snooze",
     "outbox": {
       "ariaLabel": "Utkorg ({count} väntar)",
       "cancelSend": "Avbryt sändningen",

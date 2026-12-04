@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 
 /**
  * The building blocks every settings tab uses, so they all look alike:
@@ -228,13 +229,14 @@ export function SettingsLoading({ label }: { label: string }) {
 
 /** "Reset to defaults" at the foot of a tab: resets that tab's settings. */
 export function ResetButton({ onClick }: { onClick: () => void }) {
+  const t = useTranslations("common");
   return (
     <button
       type="button"
       onClick={onClick}
       className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
     >
-      Reset to defaults
+      {t("resetToDefaults")}
     </button>
   );
 }

@@ -447,7 +447,16 @@
       "removeDevice": "Remove {device}",
       "confirmRemove": "Stop push notifications to this device? It can turn them on again under Notifications.",
       "deviceRemoved": "Device removed",
-      "removeFailed": "Could not remove: {error}"
+      "removeFailed": "Could not remove: {error}",
+      "agent": {
+        "unknownBrowser": "Unknown browser",
+        "script": "Script",
+        "browser": "Browser",
+        "browserOnSystem": "{browser} on {system}",
+        "chromeOrAndroid": "Chrome or Android",
+        "safariOrIphone": "Safari or iPhone",
+        "unknownService": "Unknown service"
+      }
     },
     "security": {
       "title": "Security",
@@ -641,6 +650,313 @@
         "isReply": "is a reply",
         "size": "size {op} {size}",
         "condition": "{field} {op} \"{value}\""
+      }
+    },
+    "groups": {
+      "general": "General",
+      "mail": "Mail",
+      "calendar": "Calendar",
+      "account": "Account"
+    },
+    "tabs": {
+      "appearance": "Appearance",
+      "reading": "Reading",
+      "composing": "Composing",
+      "mobile": "Mobile",
+      "search": "Search",
+      "notifications": "Notifications",
+      "identities": "Identities",
+      "templates": "Templates",
+      "filters": "Filters",
+      "vacation": "Vacation",
+      "calendars": "Calendars",
+      "account": "Account",
+      "security": "Security",
+      "pgp": "PGP keys",
+      "status": "Status"
+    },
+    "panel": {
+      "title": "Settings",
+      "back": "Back",
+      "searchPlaceholder": "Search settings",
+      "clearSearch": "Clear search",
+      "matching": "Matching settings",
+      "noMatch": "No settings match “{query}”.",
+      "saveFailed": "Failed to update: {error}",
+      "loading": "Loading settings..."
+    },
+    "appearance": {
+      "title": "Appearance",
+      "description": "How Rave looks. Saved with your account, so all your devices follow.",
+      "themeSection": "Theme and colours",
+      "theme": "Theme",
+      "themeDescription": "Light, dark, or match your system",
+      "themeLight": "Light",
+      "themeDark": "Dark",
+      "themeSystem": "System",
+      "colours": "Colours",
+      "coloursDescription": "A palette with a light and a dark variant",
+      "layoutSection": "Layout and motion",
+      "density": "Density",
+      "densityDescription": "Spacing of the message list",
+      "densityCompact": "Compact",
+      "densityComfortable": "Comfortable",
+      "animations": "Animations",
+      "animationsDescription": "How much motion the interface uses",
+      "animationsRich": "Rich",
+      "animationsMedium": "Medium",
+      "animationsSubtle": "Subtle",
+      "animationsOff": "Off",
+      "languageSection": "Language and dates",
+      "language": "Language",
+      "languageDescription": "Automatic follows your browser's language",
+      "dateFormat": "Date format",
+      "dateFormatDescription": "How dates and times are written",
+      "dateFormatBrowser": "Browser",
+      "dateFormatIso": "ISO 2026-12-03 14:00"
+    },
+    "palette": {
+      "names": {
+        "rave": "Rave",
+        "nordic": "Nordic",
+        "forest": "Forest",
+        "ocean": "Ocean",
+        "rose": "Rosé",
+        "graphite": "Graphite",
+        "contrast": "High contrast",
+        "custom": "Custom"
+      },
+      "hints": {
+        "rave": "Warm orange (default)",
+        "nordic": "Cool blue-grey",
+        "forest": "Moss green",
+        "ocean": "Indigo and deep blue",
+        "rose": "Muted rose and plum",
+        "graphite": "Neutral grey, minimal accent",
+        "contrast": "Sharp edges, strong focus",
+        "custom": "Your accent colour and tone"
+      },
+      "accent": "Accent",
+      "accentColour": "Accent colour",
+      "background": "Background",
+      "tints": {
+        "warm": "warm",
+        "neutral": "neutral",
+        "cool": "cool"
+      },
+      "note": "Lightness is kept in a readable range; hover, selection and the dark variant are derived from the accent."
+    },
+    "index": {
+      "theme": {
+        "label": "Theme",
+        "description": "Light, dark or match your system",
+        "keywords": "dark mode, light mode, night, colour scheme, color scheme"
+      },
+      "palette": {
+        "label": "Colours",
+        "description": "A palette for light and dark mode",
+        "keywords": "colors, palette, accent, high contrast, custom colour"
+      },
+      "density": {
+        "label": "Density",
+        "description": "Spacing of the message list",
+        "keywords": "compact, comfortable, spacing, rows"
+      },
+      "animations": {
+        "label": "Animations",
+        "description": "How much motion the interface uses",
+        "keywords": "motion, reduce motion, effects"
+      },
+      "language": {
+        "label": "Language",
+        "description": "The language of the interface",
+        "keywords": "english, swedish, svenska, translation, locale"
+      },
+      "dateFormat": {
+        "label": "Date format",
+        "description": "How dates and times are written",
+        "keywords": "iso, date, time, 24-hour, clock"
+      },
+      "readingPane": {
+        "label": "Reading pane",
+        "description": "Where an opened message is shown",
+        "keywords": "preview, split, layout, right, bottom"
+      },
+      "conversationView": {
+        "label": "Conversation view",
+        "description": "Group messages of a conversation",
+        "keywords": "threads, threading, group"
+      },
+      "markRead": {
+        "label": "Mark as read",
+        "description": "When an opened message is marked as read",
+        "keywords": "unread, seen, delay"
+      },
+      "composeFormat": {
+        "label": "Compose format",
+        "description": "Default format for new messages",
+        "keywords": "html, plain text, rich text, editor"
+      },
+      "undoSend": {
+        "label": "Undo send",
+        "description": "Time to cancel a message after Send",
+        "keywords": "delay, cancel, recall, unsend"
+      },
+      "insertedImages": {
+        "label": "Inserted images",
+        "description": "Size of large images put in a message",
+        "keywords": "image size, resize, photos, pictures"
+      },
+      "swipeList": {
+        "label": "Swipe actions",
+        "description": "Swiping a message in the list",
+        "keywords": "swipe, gesture, archive, phone"
+      },
+      "swipeReader": {
+        "label": "Swipe in an open message",
+        "description": "Swiping an opened message",
+        "keywords": "swipe, gesture, next message, previous message, phone"
+      },
+      "mobileNav": {
+        "label": "Bottom navigation",
+        "description": "Tabs at the bottom of small screens",
+        "keywords": "tab bar, tabs, navigation, phone"
+      },
+      "mobileCompose": {
+        "label": "Compose button",
+        "description": "Floating button or a tab",
+        "keywords": "floating, fab, new message, phone"
+      },
+      "searchIndexing": {
+        "label": "Search indexing",
+        "description": "Headers only or full text",
+        "keywords": "full text, body, deep index, find"
+      },
+      "notifications": {
+        "label": "Desktop notifications",
+        "description": "Notify when new mail arrives",
+        "keywords": "push, alerts, new mail, notify"
+      },
+      "notificationSound": {
+        "label": "Notification sound",
+        "keywords": "sound, audio, ping"
+      },
+      "notifyFolders": {
+        "label": "Notify for folders",
+        "description": "Which folders notify",
+        "keywords": "folders, inbox"
+      },
+      "quietHours": {
+        "label": "Quiet hours",
+        "description": "No notifications during a time window",
+        "keywords": "do not disturb, dnd, night, silent"
+      },
+      "testNotification": {
+        "label": "Test notification",
+        "keywords": "test push, try"
+      },
+      "identities": {
+        "label": "Sender identities",
+        "description": "Addresses and names you send from",
+        "keywords": "from, alias, address, display name, signature"
+      },
+      "signatures": {
+        "label": "Signatures",
+        "description": "Signature of each sender identity",
+        "keywords": "signature, sign off"
+      },
+      "templates": {
+        "label": "Templates",
+        "description": "Canned replies for the compose toolbar",
+        "keywords": "canned replies, snippets, boilerplate"
+      },
+      "filters": {
+        "label": "Filter rules",
+        "description": "Act on incoming messages automatically",
+        "keywords": "rules, sieve, sort, move, automatic"
+      },
+      "vacation": {
+        "label": "Vacation responder",
+        "description": "Automatic replies while you are away",
+        "keywords": "out of office, auto reply, autoreply, away, holiday, absence"
+      },
+      "weekStart": {
+        "label": "Week starts on",
+        "keywords": "monday, sunday, first day"
+      },
+      "weekNumbers": {
+        "label": "Week numbers",
+        "keywords": "week number"
+      },
+      "googleCalendars": {
+        "label": "Google accounts",
+        "description": "Calendars of your Google accounts",
+        "keywords": "google calendar, connect, sync"
+      },
+      "accounts": {
+        "label": "Mail accounts",
+        "description": "Signed-in accounts",
+        "keywords": "add account, switch account, multiple"
+      },
+      "signOut": {
+        "label": "Sign out",
+        "keywords": "log out, logout, sign off"
+      },
+      "shortcuts": {
+        "label": "Keyboard shortcuts",
+        "keywords": "hotkeys, keys, keyboard"
+      },
+      "password": {
+        "label": "Password",
+        "description": "Change your mailbox password",
+        "keywords": "change password"
+      },
+      "authenticator": {
+        "label": "Authenticator app",
+        "description": "Two-factor authentication",
+        "keywords": "2fa, two-factor, totp, mfa, otp, one-time code"
+      },
+      "passkeys": {
+        "label": "Passkeys",
+        "description": "Sign in with a biometric or hardware key",
+        "keywords": "webauthn, fido, yubikey, touch id, face id, windows hello"
+      },
+      "sessions": {
+        "label": "Sessions",
+        "description": "Where you are signed in",
+        "keywords": "devices, signed in, sign out everywhere, logout, browsers"
+      },
+      "pushDevices": {
+        "label": "Push devices",
+        "description": "Devices that get notifications",
+        "keywords": "notifications, push, phones"
+      },
+      "pgpKeys": {
+        "label": "PGP keys",
+        "description": "Encrypt and sign mail",
+        "keywords": "openpgp, gpg, encryption, sign"
+      },
+      "syncStatus": {
+        "label": "Sync",
+        "description": "Connection to the mail server",
+        "keywords": "idle, connection, imap, background, push status"
+      },
+      "storage": {
+        "label": "Storage",
+        "description": "Mailbox usage, database and search index",
+        "keywords": "quota, disk, space, size"
+      },
+      "rebuildIndex": {
+        "label": "Rebuild search index",
+        "keywords": "reindex, search index"
+      },
+      "clearCache": {
+        "label": "Clear local cache",
+        "keywords": "cache, reset, offline"
+      },
+      "version": {
+        "label": "Version",
+        "keywords": "about, release notes, changelog, build"
       }
     }
   },

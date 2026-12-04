@@ -103,6 +103,8 @@ boot();
 
 /** Tests: start over in a language (synchronously when already loaded). */
 export function resetI18nForTests(locale: Locale = DEFAULT_LOCALE, messages?: Messages): void {
+  storeLanguagePref("auto");
+  wanted++;
   const m = messages ?? cachedMessages(locale) ?? EN_MESSAGES;
   emit({ pref: locale, locale, messages: m, ready: true });
 }

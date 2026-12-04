@@ -4,6 +4,7 @@ import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppearanceSettings } from "../AppearanceSettings";
+import { getI18nState } from "@/lib/i18n/runtime";
 
 const { mockUseDisplayPreferences, mockUseUpdateDisplayPreferences, mockMutate } = vi.hoisted(() => ({
   mockUseDisplayPreferences: vi.fn(),
@@ -80,7 +81,7 @@ describe("AppearanceSettings", () => {
     expect(patch).toEqual({
       density: "comfortable",
       theme: "system",
-      language: "en",
+      language: "auto",
       animation_mode: null,
       palette: "rave",
       date_format: "browser",
@@ -89,8 +90,23 @@ describe("AppearanceSettings", () => {
 
   it("gives every searchable row of the tab its anchor id", () => {
     render(<AppearanceSettings />);
-    for (const id of ["setting-theme", "setting-palette", "setting-density", "setting-animations", "setting-date-format"]) {
+    for (const id of ["setting-theme", "setting-palette", "setting-density", "setting-animations", "setting-language", "setting-date-format"]) {
       expect(document.getElementById(id)).not.toBeNull();
     }
+  });
+
+  it("switches the language at once and saves it", async () => {
+    const { data } = mockUseDisplayPreferences();
+    mockUseDisplayPreferences.mockReturnValue({ isLoading: false, data: { ...data, language: "auto" } });
+    render(<AppearanceSettings />);
+    const row = within(document.getElementById("setting-language") as HTMLElement);
+    expect(row.getByRole("button", { name: "Automatic (English)" }).getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(row.getByRole("button", { name: "Svenska" }));
+    expect(mockMutate).toHaveBeenCalledWith({ language: "sv" }, expect.anything());
+    // The Swedish messages load (a dynamic import), then the tab is redrawn in Swedish.
+    expect(await screen.findByRole("heading", { name: "Utseende" })).toBeTruthy();
+    expect(getI18nState().locale).toBe("sv");
+    expect(document.documentElement.lang).toBe("sv");
   });
 });

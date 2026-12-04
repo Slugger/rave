@@ -23,7 +23,7 @@ export function setTestLocale(locale: Locale): void {
  * (English); use this for a Swedish rendering:
  *
  *   renderWithIntl(<NavRail />, { locale: "sv" });
- *   expect(screen.getByLabelText("Inställningar")).toBeInTheDocument();
+ *   expect(screen.getByLabelText("Inställningar")).toBeTruthy();
  */
 export function renderWithIntl(ui: ReactElement, { locale = "en", ...options }: RenderOptions & { locale?: Locale } = {}) {
   setTestLocale(locale);

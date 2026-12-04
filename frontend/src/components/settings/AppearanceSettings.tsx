@@ -8,11 +8,13 @@ import { applyPalette } from "@/lib/palette";
 import { runThemeSpreadTransition } from "@/lib/motion/theme-spread";
 import type { AnimationMode } from "@/lib/motion/config";
 import { useUiStore, type ThemeMode } from "@/stores/useUiStore";
+import { setLanguagePref, useLanguage, useTranslations, type LanguagePref } from "@/lib/i18n";
+import { detectLocale, isLanguagePref, LANGUAGES, LOCALES } from "@/lib/i18n/languages";
 import { PalettePicker } from "./PalettePicker";
 import { ResetButton, SegmentedControl, SettingsBlock, SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
 import { useSavePrefs } from "./useSavePrefs";
 
-/** Settings → Appearance: theme, colours, density, motion and dates. */
+/** Settings → Appearance: theme, colours, density, motion, language and dates. */
 export function AppearanceSettings() {
   const { data: prefs, isLoading } = useDisplayPreferences();
   const save = useSavePrefs();
@@ -20,6 +22,10 @@ export function AppearanceSettings() {
   const setTheme = useUiStore((s) => s.setTheme);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const [dateFormat, setDateFormatState] = useState<DateFormat>(() => getDateFormat());
+  const t = useTranslations("settings.appearance");
+  const tl = useTranslations("language");
+  const tp = useTranslations("settings.panel");
+  const { pref: shownPref } = useLanguage();
 
   const changeTheme = useCallback(
     (theme: ThemeMode) => {
@@ -49,13 +55,20 @@ export function AppearanceSettings() {
     });
   };
 
+  // Shown at once (the texts swap in place), then saved with the account.
+  const changeLanguage = (language: LanguagePref) => {
+    void setLanguagePref(language);
+    save({ language });
+  };
+
   const reset = () => {
     setDensity("comfortable");
     setTheme("system");
     applyPalette({ palette: "rave", accent: prefs?.custom_accent ?? "#d9772b", tint: "warm" });
     const dateChanges = dateFormat !== "browser";
+    void setLanguagePref("auto");
     save(
-      { density: "comfortable", theme: "system", language: "en", animation_mode: null, palette: "rave", date_format: "browser" },
+      { density: "comfortable", theme: "system", language: "auto", animation_mode: null, palette: "rave", date_format: "browser" },
       dateChanges
         ? () => {
             setDateFormat("browser");
@@ -65,64 +78,75 @@ export function AppearanceSettings() {
     );
   };
 
-  if (isLoading) return <SettingsLoading label="Loading settings..." />;
+  if (isLoading) return <SettingsLoading label={tp("loading")} />;
   if (!prefs) return null;
 
   return (
-    <SettingsPage title="Appearance" description="How Rave looks. Saved with your account, so all your devices follow.">
-      <SettingsSection title="Theme and colours">
-        <SettingsRow id="setting-theme" label="Theme" description="Light, dark, or match your system">
+    <SettingsPage title={t("title")} description={t("description")}>
+      <SettingsSection title={t("themeSection")}>
+        <SettingsRow id="setting-theme" label={t("theme")} description={t("themeDescription")}>
           <SegmentedControl
-            ariaLabel="Theme"
+            ariaLabel={t("theme")}
             value={prefs.theme}
             options={[
-              { value: "light", label: "Light", icon: <Sun className="size-3.5" /> },
-              { value: "dark", label: "Dark", icon: <Moon className="size-3.5" /> },
-              { value: "system", label: "System", icon: <Monitor className="size-3.5" /> },
+              { value: "light", label: t("themeLight"), icon: <Sun className="size-3.5" /> },
+              { value: "dark", label: t("themeDark"), icon: <Moon className="size-3.5" /> },
+              { value: "system", label: t("themeSystem"), icon: <Monitor className="size-3.5" /> },
             ]}
             onChange={changeTheme}
           />
         </SettingsRow>
-        <SettingsBlock id="setting-palette" label="Colours" description="A palette with a light and a dark variant">
+        <SettingsBlock id="setting-palette" label={t("colours")} description={t("coloursDescription")}>
           <PalettePicker prefs={prefs} />
         </SettingsBlock>
       </SettingsSection>
 
-      <SettingsSection title="Layout and motion">
-        <SettingsRow id="setting-density" label="Density" description="Spacing of the message list">
+      <SettingsSection title={t("layoutSection")}>
+        <SettingsRow id="setting-density" label={t("density")} description={t("densityDescription")}>
           <SegmentedControl
-            ariaLabel="Density"
+            ariaLabel={t("density")}
             value={prefs.density}
             options={[
-              { value: "compact", label: "Compact" },
-              { value: "comfortable", label: "Comfortable" },
+              { value: "compact", label: t("densityCompact") },
+              { value: "comfortable", label: t("densityComfortable") },
             ]}
             onChange={changeDensity}
           />
         </SettingsRow>
-        <SettingsRow id="setting-animations" label="Animations" description="How much motion the interface uses">
+        <SettingsRow id="setting-animations" label={t("animations")} description={t("animationsDescription")}>
           <SegmentedControl<AnimationMode>
-            ariaLabel="Animations"
+            ariaLabel={t("animations")}
             value={prefs.animation_mode ?? "medium"}
             options={[
-              { value: "rich", label: "Rich" },
-              { value: "medium", label: "Medium" },
-              { value: "subtle", label: "Subtle" },
-              { value: "off", label: "Off" },
+              { value: "rich", label: t("animationsRich") },
+              { value: "medium", label: t("animationsMedium") },
+              { value: "subtle", label: t("animationsSubtle") },
+              { value: "off", label: t("animationsOff") },
             ]}
             onChange={(animation_mode) => save({ animation_mode })}
           />
         </SettingsRow>
       </SettingsSection>
 
-      <SettingsSection title="Dates">
-        <SettingsRow id="setting-date-format" label="Date format" description="How dates and times are written">
+      <SettingsSection title={t("languageSection")}>
+        <SettingsRow id="setting-language" label={t("language")} description={t("languageDescription")}>
+          <SegmentedControl<LanguagePref>
+            ariaLabel={t("language")}
+            value={isLanguagePref(prefs.language) ? prefs.language : shownPref}
+            options={[
+              { value: "auto", label: tl("autoDetected", { language: LANGUAGES[detectLocale()].name }) },
+              ...LOCALES.map((code) => ({ value: code, label: LANGUAGES[code].name })),
+            ]}
+            onChange={changeLanguage}
+          />
+        </SettingsRow>
+        <SettingsRow id="setting-date-format" label={t("dateFormat")} description={t("dateFormatDescription")}>
           <SegmentedControl
-            ariaLabel="Date format"
+            ariaLabel={t("dateFormat")}
             value={dateFormat}
             options={[
-              { value: "browser", label: "Browser" },
-              { value: "iso", label: "ISO 2026-12-03 14:00" },
+              { value: "browser", label: t("dateFormatBrowser") },
+              { value: "iso", label: t("dateFormatIso") },
             ]}
             onChange={changeDateFormat}
           />

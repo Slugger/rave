@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 import { PALETTES, applyPalette, paletteSwatch, type PaletteChoice, type PaletteId, type Tint } from "@/lib/palette";
 import { useUpdateDisplayPreferences, type DisplayPreferences } from "@/hooks/useDisplayPreferences";
 
@@ -14,6 +15,8 @@ import { useUpdateDisplayPreferences, type DisplayPreferences } from "@/hooks/us
  */
 export function PalettePicker({ prefs }: { prefs: DisplayPreferences }) {
   const update = useUpdateDisplayPreferences();
+  const t = useTranslations("settings.palette");
+  const tp = useTranslations("settings.panel");
   // The accent being picked, shown at once; saved shortly after the last change
   // (the browser's colour dialog may never blur the field, and a refetch of the
   // settings would otherwise put the old colour back).
@@ -33,7 +36,7 @@ export function PalettePicker({ prefs }: { prefs: DisplayPreferences }) {
     applyPalette(c);
     update.mutate(
       { palette: c.palette, custom_accent: c.accent, custom_tint: c.tint },
-      { onError: (e) => toast.error(`Failed to update: ${e.message}`) },
+      { onError: (e) => toast.error(tp("saveFailed", { error: e.message })) },
     );
   };
 
@@ -49,7 +52,7 @@ export function PalettePicker({ prefs }: { prefs: DisplayPreferences }) {
               type="button"
               onClick={() => choose({ palette: p.id })}
               aria-pressed={active}
-              title={p.hint}
+              title={t(`hints.${p.id}`)}
               className={cn(
                 "flex items-center gap-2 rounded-lg border p-2 text-left text-xs transition-colors hover:bg-accent",
                 active ? "border-primary ring-1 ring-primary" : "border-border",
@@ -62,8 +65,8 @@ export function PalettePicker({ prefs }: { prefs: DisplayPreferences }) {
                 {active && <Check className="size-3.5 text-foreground mix-blend-difference" />}
               </span>
               <span className="min-w-0">
-                <span className="block truncate font-medium">{p.name}</span>
-                <span className="block truncate text-muted-foreground">{p.hint}</span>
+                <span className="block truncate font-medium">{t(`names.${p.id}`)}</span>
+                <span className="block truncate text-muted-foreground">{t(`hints.${p.id}`)}</span>
               </span>
             </button>
           );
@@ -72,7 +75,7 @@ export function PalettePicker({ prefs }: { prefs: DisplayPreferences }) {
       {current.palette === "custom" && (
         <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border bg-background p-3">
           <label className="flex items-center gap-2 text-xs">
-            Accent
+            {t("accent")}
             <input
               type="color"
               value={accent}
@@ -84,28 +87,28 @@ export function PalettePicker({ prefs }: { prefs: DisplayPreferences }) {
                 saveTimer.current = setTimeout(() => choose({ accent: value }), 400);
               }}
               className="h-7 w-10 cursor-pointer rounded border border-border bg-transparent"
-              aria-label="Accent colour"
+              aria-label={t("accentColour")}
             />
           </label>
           <div className="flex items-center gap-1 text-xs">
-            <span className="mr-1">Background</span>
-            {(["warm", "neutral", "cool"] as const).map((t) => (
+            <span className="mr-1">{t("background")}</span>
+            {(["warm", "neutral", "cool"] as const).map((tint) => (
               <button
-                key={t}
+                key={tint}
                 type="button"
-                onClick={() => choose({ tint: t })}
-                aria-pressed={current.tint === t}
+                onClick={() => choose({ tint })}
+                aria-pressed={current.tint === tint}
                 className={cn(
                   "rounded-md border px-2 py-1 capitalize",
-                  current.tint === t ? "border-primary bg-accent font-medium" : "border-border hover:bg-accent",
+                  current.tint === tint ? "border-primary bg-accent font-medium" : "border-border hover:bg-accent",
                 )}
               >
-                {t}
+                {t(`tints.${tint}`)}
               </button>
             ))}
           </div>
           <p className="w-full text-[11px] text-muted-foreground">
-            Lightness is kept in a readable range; hover, selection and the dark variant are derived from the accent.
+            {t("note")}
           </p>
         </div>
       )}

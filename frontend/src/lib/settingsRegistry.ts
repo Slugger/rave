@@ -4,8 +4,14 @@
  * finds. Each indexed setting names the tab it lives on and the id of its row,
  * which the tab's component puts on that row so a search result can scroll to it.
  *
- * Keep the labels here the same as the row labels in the components.
+ * Labels, descriptions and search keywords are in the messages files
+ * (settings.groups, settings.tabs, settings.index.<key>), read when asked for,
+ * so they follow the language. Keep the index labels the same as the row
+ * labels in the components. Search matches the language shown and English.
  */
+import { translate } from "@/lib/i18n";
+import { EN_MESSAGES } from "@/lib/i18n/messages";
+import { getI18nState } from "@/lib/i18n/runtime";
 
 export type SettingsTabId =
   | "appearance"
@@ -27,6 +33,8 @@ export type SettingsTabId =
 /** Server features a tab or setting needs (see /api/health capabilities). */
 export type SettingsRequirement = "pgp" | "password_change";
 
+export type SettingsGroupId = "general" | "mail" | "calendar" | "account";
+
 export interface SettingsTab {
   id: SettingsTabId;
   label: string;
@@ -34,45 +42,46 @@ export interface SettingsTab {
 }
 
 export interface SettingsGroup {
+  id: SettingsGroupId;
   label: string;
   tabs: SettingsTab[];
 }
 
-export const SETTINGS_GROUPS: SettingsGroup[] = [
+type TabDef = Omit<SettingsTab, "label">;
+
+const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
   {
-    label: "General",
+    id: "general",
     tabs: [
-      { id: "appearance", label: "Appearance" },
-      { id: "reading", label: "Reading" },
-      { id: "composing", label: "Composing" },
-      { id: "mobile", label: "Mobile" },
-      { id: "search", label: "Search" },
-      { id: "notifications", label: "Notifications" },
+      { id: "appearance" },
+      { id: "reading" },
+      { id: "composing" },
+      { id: "mobile" },
+      { id: "search" },
+      { id: "notifications" },
     ],
   },
   {
-    label: "Mail",
-    tabs: [
-      { id: "identities", label: "Identities" },
-      { id: "templates", label: "Templates" },
-      { id: "filters", label: "Filters" },
-      { id: "vacation", label: "Vacation" },
-    ],
+    id: "mail",
+    tabs: [{ id: "identities" }, { id: "templates" }, { id: "filters" }, { id: "vacation" }],
   },
   {
-    label: "Calendar",
-    tabs: [{ id: "calendars", label: "Calendars" }],
+    id: "calendar",
+    tabs: [{ id: "calendars" }],
   },
   {
-    label: "Account",
-    tabs: [
-      { id: "account", label: "Account" },
-      { id: "security", label: "Security" },
-      { id: "pgp", label: "PGP keys", requires: "pgp" },
-      { id: "status", label: "Status" },
-    ],
+    id: "account",
+    tabs: [{ id: "account" }, { id: "security" }, { id: "pgp", requires: "pgp" }, { id: "status" }],
   },
 ];
+
+const tabWithLabel = (tab: TabDef): SettingsTab => ({ ...tab, label: translate("settings.tabs")(tab.id) });
+
+/** The groups and tabs, labelled in the language shown. */
+export function settingsGroups(): SettingsGroup[] {
+  const t = translate("settings.groups");
+  return GROUPS.map((g) => ({ id: g.id, label: t(g.id), tabs: g.tabs.map(tabWithLabel) }));
+}
 
 export const DEFAULT_SETTINGS_TAB: SettingsTabId = "appearance";
 
@@ -81,10 +90,12 @@ export const LEGACY_SETTINGS_TABS: Record<string, SettingsTabId> = {
   display: "appearance",
 };
 
-const ALL_TABS: SettingsTab[] = SETTINGS_GROUPS.flatMap((g) => g.tabs);
+const ALL_TABS: TabDef[] = GROUPS.flatMap((g) => g.tabs);
 
+/** A tab, labelled in the language shown. */
 export function settingsTab(id: string): SettingsTab | undefined {
-  return ALL_TABS.find((t) => t.id === id);
+  const tab = ALL_TABS.find((t) => t.id === id);
+  return tab && tabWithLabel(tab);
 }
 
 /** A tab id from a URL, with moved tabs mapped to where they went. */
@@ -95,95 +106,124 @@ export function normalizeSettingsTab(tab: string | null | undefined): string | n
 
 /** The groups with the tabs this server offers. */
 export function availableGroups(has: (r: SettingsRequirement) => boolean): SettingsGroup[] {
-  return SETTINGS_GROUPS.map((g) => ({ ...g, tabs: g.tabs.filter((t) => !t.requires || has(t.requires)) })).filter(
+  return settingsGroups().map((g) => ({ ...g, tabs: g.tabs.filter((t) => !t.requires || has(t.requires)) })).filter(
     (g) => g.tabs.length > 0,
   );
 }
 
-export interface SettingsEntry {
+/** Keys of settings.index in the messages: label, description, keywords. */
+type IndexKey = keyof (typeof EN_MESSAGES)["settings"]["index"];
+
+interface IndexDef {
   tab: SettingsTabId;
   /** Id of the setting's row (scrolled to and highlighted). */
   id: string;
+  key: IndexKey;
+  requires?: SettingsRequirement;
+}
+
+export interface SettingsEntry extends IndexDef {
   label: string;
   description?: string;
   /** Other words people search for. */
   keywords?: string[];
-  requires?: SettingsRequirement;
 }
 
-export const SETTINGS_INDEX: SettingsEntry[] = [
+export const SETTINGS_INDEX: IndexDef[] = [
   // Appearance
-  { tab: "appearance", id: "setting-theme", label: "Theme", description: "Light, dark or match your system", keywords: ["dark mode", "light mode", "night", "colour scheme", "color scheme"] },
-  { tab: "appearance", id: "setting-palette", label: "Colours", description: "A palette for light and dark mode", keywords: ["colors", "palette", "accent", "high contrast", "custom colour"] },
-  { tab: "appearance", id: "setting-density", label: "Density", description: "Spacing of the message list", keywords: ["compact", "comfortable", "spacing", "rows"] },
-  { tab: "appearance", id: "setting-animations", label: "Animations", description: "How much motion the interface uses", keywords: ["motion", "reduce motion", "effects"] },
-  { tab: "appearance", id: "setting-date-format", label: "Date format", description: "How dates and times are written", keywords: ["iso", "date", "time", "24-hour", "clock"] },
+  { tab: "appearance", id: "setting-theme", key: "theme" },
+  { tab: "appearance", id: "setting-palette", key: "palette" },
+  { tab: "appearance", id: "setting-density", key: "density" },
+  { tab: "appearance", id: "setting-animations", key: "animations" },
+  { tab: "appearance", id: "setting-language", key: "language" },
+  { tab: "appearance", id: "setting-date-format", key: "dateFormat" },
   // Reading
-  { tab: "reading", id: "setting-reading-pane", label: "Reading pane", description: "Where an opened message is shown", keywords: ["preview", "split", "layout", "right", "bottom"] },
-  { tab: "reading", id: "setting-conversation-view", label: "Conversation view", description: "Group messages of a conversation", keywords: ["threads", "threading", "group"] },
-  { tab: "reading", id: "setting-mark-read", label: "Mark as read", description: "When an opened message is marked as read", keywords: ["unread", "seen", "delay"] },
+  { tab: "reading", id: "setting-reading-pane", key: "readingPane" },
+  { tab: "reading", id: "setting-conversation-view", key: "conversationView" },
+  { tab: "reading", id: "setting-mark-read", key: "markRead" },
   // Composing
-  { tab: "composing", id: "setting-compose-format", label: "Compose format", description: "Default format for new messages", keywords: ["html", "plain text", "rich text", "editor"] },
-  { tab: "composing", id: "setting-undo-send", label: "Undo send", description: "Time to cancel a message after Send", keywords: ["delay", "cancel", "recall", "unsend"] },
-  { tab: "composing", id: "setting-inserted-images", label: "Inserted images", description: "Size of large images put in a message", keywords: ["image size", "resize", "photos", "pictures"] },
+  { tab: "composing", id: "setting-compose-format", key: "composeFormat" },
+  { tab: "composing", id: "setting-undo-send", key: "undoSend" },
+  { tab: "composing", id: "setting-inserted-images", key: "insertedImages" },
   // Mobile
-  { tab: "mobile", id: "setting-swipe-list", label: "Swipe actions", description: "Swiping a message in the list", keywords: ["swipe", "gesture", "archive", "phone"] },
-  { tab: "mobile", id: "setting-swipe-reader", label: "Swipe in an open message", description: "Swiping an opened message", keywords: ["swipe", "gesture", "next message", "previous message", "phone"] },
-  { tab: "mobile", id: "setting-mobile-nav", label: "Bottom navigation", description: "Tabs at the bottom of small screens", keywords: ["tab bar", "tabs", "navigation", "phone"] },
-  { tab: "mobile", id: "setting-mobile-compose", label: "Compose button", description: "Floating button or a tab", keywords: ["floating", "fab", "new message", "phone"] },
+  { tab: "mobile", id: "setting-swipe-list", key: "swipeList" },
+  { tab: "mobile", id: "setting-swipe-reader", key: "swipeReader" },
+  { tab: "mobile", id: "setting-mobile-nav", key: "mobileNav" },
+  { tab: "mobile", id: "setting-mobile-compose", key: "mobileCompose" },
   // Search
-  { tab: "search", id: "setting-search-indexing", label: "Search indexing", description: "Headers only or full text", keywords: ["full text", "body", "deep index", "find"] },
+  { tab: "search", id: "setting-search-indexing", key: "searchIndexing" },
   // Notifications
-  { tab: "notifications", id: "setting-notifications", label: "Desktop notifications", description: "Notify when new mail arrives", keywords: ["push", "alerts", "new mail", "notify"] },
-  { tab: "notifications", id: "setting-notification-sound", label: "Notification sound", keywords: ["sound", "audio", "ping"] },
-  { tab: "notifications", id: "setting-notify-folders", label: "Notify for folders", description: "Which folders notify", keywords: ["folders", "inbox"] },
-  { tab: "notifications", id: "setting-quiet-hours", label: "Quiet hours", description: "No notifications during a time window", keywords: ["do not disturb", "dnd", "night", "silent"] },
-  { tab: "notifications", id: "setting-test-notification", label: "Test notification", keywords: ["test push", "try"] },
+  { tab: "notifications", id: "setting-notifications", key: "notifications" },
+  { tab: "notifications", id: "setting-notification-sound", key: "notificationSound" },
+  { tab: "notifications", id: "setting-notify-folders", key: "notifyFolders" },
+  { tab: "notifications", id: "setting-quiet-hours", key: "quietHours" },
+  { tab: "notifications", id: "setting-test-notification", key: "testNotification" },
   // Mail
-  { tab: "identities", id: "setting-identities", label: "Sender identities", description: "Addresses and names you send from", keywords: ["from", "alias", "address", "display name", "signature"] },
-  { tab: "identities", id: "setting-identities", label: "Signatures", description: "Signature of each sender identity", keywords: ["signature", "sign off"] },
-  { tab: "templates", id: "setting-templates", label: "Templates", description: "Canned replies for the compose toolbar", keywords: ["canned replies", "snippets", "boilerplate"] },
-  { tab: "filters", id: "setting-filters", label: "Filter rules", description: "Act on incoming messages automatically", keywords: ["rules", "sieve", "sort", "move", "automatic"] },
-  { tab: "vacation", id: "setting-vacation", label: "Vacation responder", description: "Automatic replies while you are away", keywords: ["out of office", "auto reply", "autoreply", "away", "holiday", "absence"] },
+  { tab: "identities", id: "setting-identities", key: "identities" },
+  { tab: "identities", id: "setting-identities", key: "signatures" },
+  { tab: "templates", id: "setting-templates", key: "templates" },
+  { tab: "filters", id: "setting-filters", key: "filters" },
+  { tab: "vacation", id: "setting-vacation", key: "vacation" },
   // Calendar
-  { tab: "calendars", id: "setting-week-start", label: "Week starts on", keywords: ["monday", "sunday", "first day"] },
-  { tab: "calendars", id: "setting-week-numbers", label: "Week numbers", keywords: ["week number"] },
-  { tab: "calendars", id: "setting-google-calendars", label: "Google accounts", description: "Calendars of your Google accounts", keywords: ["google calendar", "connect", "sync"] },
+  { tab: "calendars", id: "setting-week-start", key: "weekStart" },
+  { tab: "calendars", id: "setting-week-numbers", key: "weekNumbers" },
+  { tab: "calendars", id: "setting-google-calendars", key: "googleCalendars" },
   // Account
-  { tab: "account", id: "setting-accounts", label: "Mail accounts", description: "Signed-in accounts", keywords: ["add account", "switch account", "multiple"] },
-  { tab: "account", id: "setting-sign-out", label: "Sign out", keywords: ["log out", "logout", "sign off"] },
-  { tab: "account", id: "setting-shortcuts", label: "Keyboard shortcuts", keywords: ["hotkeys", "keys", "keyboard"] },
-  { tab: "security", id: "setting-password", label: "Password", description: "Change your mailbox password", keywords: ["change password"], requires: "password_change" },
-  { tab: "security", id: "setting-authenticator", label: "Authenticator app", description: "Two-factor authentication", keywords: ["2fa", "two-factor", "totp", "mfa", "otp", "one-time code"] },
-  { tab: "security", id: "setting-passkeys", label: "Passkeys", description: "Sign in with a biometric or hardware key", keywords: ["webauthn", "fido", "yubikey", "touch id", "face id", "windows hello"] },
-  { tab: "security", id: "setting-sessions", label: "Sessions", description: "Where you are signed in", keywords: ["devices", "signed in", "sign out everywhere", "logout", "browsers"] },
-  { tab: "security", id: "setting-push-devices", label: "Push devices", description: "Devices that get notifications", keywords: ["notifications", "push", "phones"] },
-  { tab: "pgp", id: "setting-pgp-keys", label: "PGP keys", description: "Encrypt and sign mail", keywords: ["openpgp", "gpg", "encryption", "sign"], requires: "pgp" },
-  { tab: "status", id: "setting-sync-status", label: "Sync", description: "Connection to the mail server", keywords: ["idle", "connection", "imap", "background", "push status"] },
-  { tab: "status", id: "setting-storage", label: "Storage", description: "Mailbox usage, database and search index", keywords: ["quota", "disk", "space", "size"] },
-  { tab: "status", id: "setting-rebuild-index", label: "Rebuild search index", keywords: ["reindex", "search index"] },
-  { tab: "status", id: "setting-clear-cache", label: "Clear local cache", keywords: ["cache", "reset", "offline"] },
-  { tab: "status", id: "setting-version", label: "Version", keywords: ["about", "release notes", "changelog", "build"] },
+  { tab: "account", id: "setting-accounts", key: "accounts" },
+  { tab: "account", id: "setting-sign-out", key: "signOut" },
+  { tab: "account", id: "setting-shortcuts", key: "shortcuts" },
+  { tab: "security", id: "setting-password", key: "password", requires: "password_change" },
+  { tab: "security", id: "setting-authenticator", key: "authenticator" },
+  { tab: "security", id: "setting-passkeys", key: "passkeys" },
+  { tab: "security", id: "setting-sessions", key: "sessions" },
+  { tab: "security", id: "setting-push-devices", key: "pushDevices" },
+  { tab: "pgp", id: "setting-pgp-keys", key: "pgpKeys", requires: "pgp" },
+  { tab: "status", id: "setting-sync-status", key: "syncStatus" },
+  { tab: "status", id: "setting-storage", key: "storage" },
+  { tab: "status", id: "setting-rebuild-index", key: "rebuildIndex" },
+  { tab: "status", id: "setting-clear-cache", key: "clearCache" },
+  { tab: "status", id: "setting-version", key: "version" },
 ];
 
-const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+type IndexText = { label: string; description?: string; keywords?: string };
+
+const splitKeywords = (s: string | undefined) => (s ?? "").split(",").map((k) => k.trim()).filter(Boolean);
+
+/** An indexed setting with its texts in the language shown. */
+export function settingsEntry(def: IndexDef): SettingsEntry {
+  const text = (getI18nState().messages.settings.index as Record<IndexKey, IndexText>)[def.key];
+  return { ...def, label: text.label, description: text.description, keywords: splitKeywords(text.keywords) };
+}
+
+/** Lower case, accents kept apart so "morkt" also finds "mörkt". */
+const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+const words = (s: string) => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
 /**
  * Settings matching a search: every word typed must start a word of the
- * setting's label, description, keywords or tab name. The best matches (by the
- * label) come first.
+ * setting's label, description, keywords or tab name, in the language shown
+ * (or English, so "dark" still finds Theme in Swedish). The best matches (by
+ * the label) come first.
  */
 export function searchSettings(query: string, has: (r: SettingsRequirement) => boolean = () => true): SettingsEntry[] {
   const terms = words(query);
   if (terms.length === 0) return [];
+  const english = EN_MESSAGES.settings.index as Record<IndexKey, IndexText>;
   const scored: { entry: SettingsEntry; score: number; order: number }[] = [];
-  SETTINGS_INDEX.forEach((entry, order) => {
-    if (entry.requires && !has(entry.requires)) return;
-    const tab = settingsTab(entry.tab);
+  SETTINGS_INDEX.forEach((def, order) => {
+    if (def.requires && !has(def.requires)) return;
+    const tab = settingsTab(def.tab);
     if (tab?.requires && !has(tab.requires)) return;
+    const entry = settingsEntry(def);
+    const en = english[def.key];
     const label = words(entry.label);
-    const keywords = (entry.keywords ?? []).flatMap(words);
-    const rest = [...words(entry.description ?? ""), ...words(tab?.label ?? "")];
+    const keywords = [...(entry.keywords ?? []), ...splitKeywords(en.keywords), en.label].flatMap(words);
+    const rest = [
+      ...words(entry.description ?? ""),
+      ...words(tab?.label ?? ""),
+      ...words(en.description ?? ""),
+      ...words(EN_MESSAGES.settings.tabs[def.tab]),
+    ];
     let score = 0;
     for (const term of terms) {
       if (label.some((w) => w.startsWith(term))) score += label[0].startsWith(term) ? 4 : 3;
