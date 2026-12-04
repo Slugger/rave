@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { appLocale } from "@/lib/dateLocale";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -15,6 +16,8 @@ const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.ge
  * swallows mousedown) so the search field keeps the focus and the list stays open.
  */
 export function MiniCalendar({ selected, onPick }: { selected?: string; onPick: (isoDay: string) => void }) {
+  const t = useTranslations("search");
+  const tc = useTranslations("common");
   const initial = selected && /^\d{4}-\d{2}-\d{2}$/.test(selected) ? new Date(`${selected}T00:00`) : new Date();
   const [month, setMonth] = useState(new Date(initial.getFullYear(), initial.getMonth(), 1));
   const [view, setView] = useState<"days" | "months" | "years">("days");
@@ -52,7 +55,7 @@ export function MiniCalendar({ selected, onPick }: { selected?: string; onPick: 
   return (
     <div className="px-2 pb-1.5 pt-1" onMouseDown={(e) => e.preventDefault()}>
       <div className="mb-1 flex items-center justify-between text-xs font-medium">
-        <button type="button" aria-label="Previous" onMouseDown={hold(() => step(-1))} className="rounded p-1 hover:bg-accent">
+        <button type="button" aria-label={tc("previous")} onMouseDown={hold(() => step(-1))} className="rounded p-1 hover:bg-accent">
           <ChevronLeft className="size-3.5" />
         </button>
         <button
@@ -60,11 +63,11 @@ export function MiniCalendar({ selected, onPick }: { selected?: string; onPick: 
           onMouseDown={hold(() => setView(view === "days" ? "months" : "years"))}
           disabled={view === "years"}
           className="rounded px-2 py-0.5 hover:bg-accent disabled:hover:bg-transparent"
-          title={view === "days" ? "Choose month" : view === "months" ? "Choose year" : undefined}
+          title={view === "days" ? t("chooseMonth") : view === "months" ? t("chooseYear") : undefined}
         >
           {heading}
         </button>
-        <button type="button" aria-label="Next" onMouseDown={hold(() => step(1))} className="rounded p-1 hover:bg-accent">
+        <button type="button" aria-label={tc("next")} onMouseDown={hold(() => step(1))} className="rounded p-1 hover:bg-accent">
           <ChevronRight className="size-3.5" />
         </button>
       </div>

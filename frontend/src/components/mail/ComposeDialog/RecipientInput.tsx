@@ -12,6 +12,7 @@ import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { createFadeSlideVariants } from "@/lib/motion/variants";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { BookUser } from "lucide-react";
+import { useTranslations } from "@/lib/i18n";
 
 type RecipientInputProps = {
   value: string;
@@ -50,6 +51,7 @@ function serializeRecipients(tokens: string[]): string {
 }
 
 export function RecipientInput({ value, onChange, placeholder, inputRef }: RecipientInputProps) {
+  const t = useTranslations("compose.recipient");
   const [inputValue, setInputValue] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -197,7 +199,7 @@ export function RecipientInput({ value, onChange, placeholder, inputRef }: Recip
           )}
         >
           <div className="sticky top-0 z-10 flex items-center justify-end gap-1 border-b border-border bg-popover px-2 py-1 text-[11px] text-muted-foreground">
-            <span className="mr-auto">Sort</span>
+            <span className="mr-auto">{t("sort")}</span>
             {(["recent", "az"] as const).map((mode) => (
               <button
                 key={mode}
@@ -213,7 +215,7 @@ export function RecipientInput({ value, onChange, placeholder, inputRef }: Recip
                   sort === mode ? "bg-accent font-medium text-foreground" : "hover:text-foreground",
                 )}
               >
-                {mode === "recent" ? "Recent" : "A–Z"}
+                {mode === "recent" ? t("recent") : t("az")}
               </button>
             ))}
           </div>
@@ -234,7 +236,7 @@ export function RecipientInput({ value, onChange, placeholder, inputRef }: Recip
                 <span className="flex items-center gap-1.5 font-medium">
                   <HighlightedText html={result.highlightedName} />
                   {result.item.source === "contact" && (
-                    <BookUser className="size-3 shrink-0 text-primary" aria-label="In your contacts" />
+                    <BookUser className="size-3 shrink-0 text-primary" aria-label={t("inContacts")} />
                   )}
                 </span>
               )}
@@ -254,7 +256,7 @@ export function RecipientInput({ value, onChange, placeholder, inputRef }: Recip
     <div ref={containerRef} className="relative flex min-w-0 flex-1">
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 overflow-y-auto py-1.5 max-h-20">
       {tokens.map((token, i) => (
-        <Chip key={`${i}-${token}`} onRemove={() => removeToken(i)}>
+        <Chip key={`${i}-${token}`} onRemove={() => removeToken(i)} removeLabel={t("remove", { recipient: token })}>
           {token}
         </Chip>
       ))}

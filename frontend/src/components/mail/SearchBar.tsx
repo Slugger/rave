@@ -20,22 +20,24 @@ import {
   parseSearchQuery,
   removeFilterFromQuery,
 } from "@/lib/search-parser";
+import { translate, useTranslations } from "@/lib/i18n";
 
+/** The operators are syntax (always English); their descriptions are search.tip.<desc>. */
 const SEARCH_TIPS = [
-  { operator: "from:", example: "from:alice@example.com", desc: "Filter by sender" },
-  { operator: "to:", example: "to:bob@example.com", desc: "Filter by recipient" },
-  { operator: "cc:", example: "cc:alice@example.com", desc: "Filter by CC recipient" },
-  { operator: "subject:", example: 'subject:"meeting notes"', desc: "Search subject only" },
-  { operator: "in: / folder:", example: "in:Sent", desc: "Filter by folder" },
-  { operator: "date:", example: "date:2022  or  date:2022-06", desc: "Year, month, or exact date" },
-  { operator: "after:", example: "after:2024-01-01  or  after:last-week", desc: "After a date or relative period" },
-  { operator: "before:", example: "before:2023  or  before:yesterday", desc: "Before a date or relative period" },
-  { operator: "has:attachment", example: "has:attachment", desc: "Has attachments" },
-  { operator: "has:invite", example: "has:invite", desc: "Meeting invitations" },
-  { operator: "is:", example: "is:unread  /  is:flagged  /  is:read", desc: "Filter by read/flag state" },
-  { operator: "tag:", example: 'tag:work  or  tag:"to do"', desc: "Messages with a tag" },
-  { operator: "-operator:", example: "-from:newsletter@  /  -tag:work  /  -is:read", desc: "Exclude — negate any operator with -" },
-];
+  { operator: "from:", example: "from:alice@example.com", desc: "from" },
+  { operator: "to:", example: "to:bob@example.com", desc: "to" },
+  { operator: "cc:", example: "cc:alice@example.com", desc: "cc" },
+  { operator: "subject:", example: 'subject:"meeting notes"', desc: "subject" },
+  { operator: "in: / folder:", example: "in:Sent", desc: "folder" },
+  { operator: "date:", example: "date:2022  or  date:2022-06", desc: "date" },
+  { operator: "after:", example: "after:2024-01-01  or  after:last-week", desc: "after" },
+  { operator: "before:", example: "before:2023  or  before:yesterday", desc: "before" },
+  { operator: "has:attachment", example: "has:attachment", desc: "attachment" },
+  { operator: "has:invite", example: "has:invite", desc: "invite" },
+  { operator: "is:", example: "is:unread  /  is:flagged  /  is:read", desc: "is" },
+  { operator: "tag:", example: 'tag:work  or  tag:"to do"', desc: "tag" },
+  { operator: "-operator:", example: "-from:newsletter@  /  -tag:work  /  -is:read", desc: "negate" },
+] as const;
 
 /** A Date as YYYY-MM-DD in local time. */
 function isoDay(d: Date): string {
@@ -49,24 +51,26 @@ function dateSuggestions(op: string): { key: string; label: string; sub?: string
   const y = now.getFullYear();
   const m = now.getMonth();
   const month = (yy: number, mm: number) => `${yy}-${String(mm + 1).padStart(2, "0")}`;
+  const t = translate("search.dateSuggestion");
+  const tt = translate("time");
   if (op === "date") {
     const lastMonth = new Date(y, m - 1, 1);
     return [
-      { key: "today", label: "Today", sub: isoDay(now), insert: isoDay(now) },
-      { key: "month", label: "This month", sub: month(y, m), insert: month(y, m) },
-      { key: "lastmonth", label: "Last month", sub: month(lastMonth.getFullYear(), lastMonth.getMonth()), insert: month(lastMonth.getFullYear(), lastMonth.getMonth()) },
-      { key: "year", label: "This year", sub: String(y), insert: String(y) },
-      { key: "lastyear", label: "Last year", sub: String(y - 1), insert: String(y - 1) },
+      { key: "today", label: tt("today"), sub: isoDay(now), insert: isoDay(now) },
+      { key: "month", label: t("thisMonth"), sub: month(y, m), insert: month(y, m) },
+      { key: "lastmonth", label: t("lastMonth"), sub: month(lastMonth.getFullYear(), lastMonth.getMonth()), insert: month(lastMonth.getFullYear(), lastMonth.getMonth()) },
+      { key: "year", label: t("thisYear"), sub: String(y), insert: String(y) },
+      { key: "lastyear", label: t("lastYear"), sub: String(y - 1), insert: String(y - 1) },
     ];
   }
   return [
-    { key: "today", label: "Today", sub: "today", insert: "today" },
-    { key: "yesterday", label: "Yesterday", sub: "yesterday", insert: "yesterday" },
-    { key: "week", label: "A week ago", sub: "last-week", insert: "last-week" },
-    { key: "month", label: "A month ago", sub: "last-month", insert: "last-month" },
-    { key: "monthstart", label: "Start of this month", sub: isoDay(new Date(y, m, 1)), insert: isoDay(new Date(y, m, 1)) },
-    { key: "yearstart", label: "Start of this year", sub: `${y}-01-01`, insert: `${y}-01-01` },
-    { key: "lastyearstart", label: "Start of last year", sub: `${y - 1}-01-01`, insert: `${y - 1}-01-01` },
+    { key: "today", label: tt("today"), sub: "today", insert: "today" },
+    { key: "yesterday", label: tt("yesterday"), sub: "yesterday", insert: "yesterday" },
+    { key: "week", label: t("weekAgo"), sub: "last-week", insert: "last-week" },
+    { key: "month", label: t("monthAgo"), sub: "last-month", insert: "last-month" },
+    { key: "monthstart", label: t("monthStart"), sub: isoDay(new Date(y, m, 1)), insert: isoDay(new Date(y, m, 1)) },
+    { key: "yearstart", label: t("yearStart"), sub: `${y}-01-01`, insert: `${y}-01-01` },
+    { key: "lastyearstart", label: t("lastYearStart"), sub: `${y - 1}-01-01`, insert: `${y - 1}-01-01` },
   ];
 }
 
@@ -82,6 +86,7 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
   const clearSearch = useUiStore((s) => s.clearSearch);
   const searchResultCount = useUiStore((s) => s.searchResultCount);
 
+  const t = useTranslations("search");
   const isMobile = useIsMobile();
   const [inputValue, setInputValue] = useState(searchQuery);
   const [showTips, setShowTips] = useState(false);
@@ -424,7 +429,7 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
             aria-autocomplete="list"
             aria-activedescendant={(showRecent || showOps) && highlight >= 0 ? `${recentId}-${highlight}` : undefined}
             autoComplete="off"
-            placeholder={isMobile ? "Search mail..." : "Search mail... (Ctrl+K)"}
+            placeholder={isMobile ? t("placeholder") : t("placeholderShortcut")}
             data-search-input
             className="h-8 w-full rounded-md border border-border bg-background py-1 pl-8 pr-20 text-sm placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
           />
@@ -435,8 +440,8 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
                 onClick={() =>
                   savedMatch ? deleteSavedSearch.mutate(savedMatch.id) : saveSearch.mutate({ query: searchQuery })
                 }
-                aria-label={savedMatch ? "Remove from saved searches" : "Save search"}
-                title={savedMatch ? `Saved as "${savedMatch.name}" (click to remove)` : "Save search (shown in the folder list)"}
+                aria-label={savedMatch ? t("removeSaved") : t("save")}
+                title={savedMatch ? t("savedAs", { name: savedMatch.name }) : t("saveHint")}
                 className="touch-expand flex size-4 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
               >
                 {savedMatch ? <BookmarkCheck className="size-3.5 text-primary" /> : <Bookmark className="size-3.5" />}
@@ -446,7 +451,7 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
               <button
                 type="button"
                 onClick={handleClear}
-                aria-label="Clear search"
+                aria-label={t("clear")}
                 className="touch-expand flex size-4 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
               >
                 <X className="size-3.5" />
@@ -468,7 +473,7 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
               }}
               aria-expanded={showTips}
               aria-controls={tipsId}
-              aria-label="Search tips"
+              aria-label={t("tips")}
               className="touch-expand flex size-4 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
             >
               <HelpCircle className="size-3.5" />
@@ -480,7 +485,7 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
             <div
               id={recentId}
               role="listbox"
-              aria-label={isPersonOp ? "People" : op === "in" || op === "folder" ? "Folders" : "Dates"}
+              aria-label={isPersonOp ? t("people") : op === "in" || op === "folder" ? t("folders") : t("dates")}
               className="absolute left-0 top-full z-50 mt-1 w-full overflow-hidden rounded-md border border-border bg-popover py-1 shadow-md"
             >
               {opItems.map((item, i) => (
@@ -511,7 +516,7 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
             <div
               id={recentId}
               role="listbox"
-              aria-label="Recent searches"
+              aria-label={t("recent")}
               className="absolute left-0 top-full z-50 mt-1 w-full overflow-hidden rounded-md border border-border bg-popover py-1 shadow-md"
             >
               {recentShown.map((q, i) => (
@@ -532,7 +537,7 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
                   <button
                     type="button"
                     tabIndex={-1}
-                    aria-label={`Remove "${q}" from recent searches`}
+                    aria-label={t("removeRecent", { query: q })}
                     onMouseDown={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
@@ -554,7 +559,7 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
                   }}
                   className="mt-1 w-full border-t border-border px-2.5 pt-1.5 pb-0.5 text-left text-xs text-muted-foreground hover:text-foreground"
                 >
-                  Clear recent searches
+                  {t("clearRecent")}
                 </button>
               )}
             </div>
@@ -566,11 +571,11 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
               ref={tipsRef}
               id={tipsId}
               role="dialog"
-              aria-label="Search operators"
+              aria-label={t("operators")}
               className="absolute left-0 top-full z-50 mt-1 w-full rounded-md border border-border bg-popover p-2 shadow-md"
             >
               <p className="mb-1.5 text-xs font-medium text-foreground">
-                Search operators
+                {t("operators")}
               </p>
               <div className="space-y-1">
                 {SEARCH_TIPS.map((tip) => (
@@ -584,7 +589,7 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
                       {tip.operator}
                     </code>
                     <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                      {tip.desc}
+                      {t(`tip.${tip.desc}`)}
                     </span>
                   </button>
                 ))}
@@ -594,7 +599,7 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
         </div>
         {searchActive && searchResultCount != null && (
           <span className="shrink-0 text-xs text-muted-foreground">
-            {searchResultCount} result{searchResultCount !== 1 ? "s" : ""}
+            {t("resultCount", { count: searchResultCount })}
           </span>
         )}
       </div>
@@ -607,7 +612,7 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
               key={`${filter.operator}-${idx}`}
               variant={filter.negated ? "destructive" : "default"}
               onRemove={() => handleRemoveFilter(filter.raw)}
-              removeLabel={`Remove ${filter.operator} filter`}
+              removeLabel={t("removeFilter", { operator: filter.operator })}
             >
               {getFilterLabel(filter)}
             </Chip>

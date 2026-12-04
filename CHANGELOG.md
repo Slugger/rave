@@ -25,10 +25,12 @@ version may change configuration or behaviour. Details of each change are in
 ### Added
 - **Swedish translation** of the app shell and navigation (icon rail, bottom tabs, command
   palette, keyboard shortcuts), the message list, bulk actions, the reading pane and its
-  actions, the folder tree and all of Settings, with their toasts and confirmations. Dates,
+  actions, the folder tree and all of Settings, compose (editor, recipients, templates,
+  emoji, send later, attachment reminder, PGP prompts) and search (field, results, operator
+  tips, date suggestions), with their toasts and confirmations. Dates,
   times, numbers and sizes follow the language (24-hour clock and decimal comma in Swedish;
-  the ISO date format keeps working). Compose, calendar, contacts, the search bar and the
-  login page are still in English. See [docs/translating.md](docs/translating.md).
+  the ISO date format keeps working). The attachment reminder also skips a forward made in
+  Swedish. Calendar, contacts and the login page are still in English. See [docs/translating.md](docs/translating.md).
 - **Language setting** (Settings → Appearance → Language): *Automatic* (the browser's
   language, else English; the new default), English or Svenska. Applies at once, without a
   reload; the settings search also finds Swedish words (“mörkt”, “frånvaro”).

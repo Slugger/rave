@@ -13,6 +13,7 @@ import {
   toLocalInputValue,
   tomorrowAt,
 } from "@/lib/sendLater";
+import { useTranslations } from "@/lib/i18n";
 
 interface SendLaterMenuProps {
   disabled?: boolean;
@@ -22,6 +23,7 @@ interface SendLaterMenuProps {
 
 /** The arrow half of the split Send button: quick picks and a custom time. */
 export function SendLaterMenu({ disabled, onPick }: SendLaterMenuProps) {
+  const t = useTranslations("compose.sendLater");
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState<string | null>(null);
   // Fixed while the menu is open, so the listed times do not drift.
@@ -50,8 +52,8 @@ export function SendLaterMenu({ disabled, onPick }: SendLaterMenuProps) {
         <button
           type="button"
           disabled={disabled}
-          aria-label="Send later"
-          title="Send later"
+          aria-label={t("title")}
+          title={t("title")}
           className={cn(
             "inline-flex items-center self-stretch rounded-r-lg border-l border-primary-foreground/25 px-2 text-sm transition-colors",
             "bg-primary text-primary-foreground hover:bg-primary/90",
@@ -68,7 +70,7 @@ export function SendLaterMenu({ disabled, onPick }: SendLaterMenuProps) {
           sideOffset={6}
           className="z-[60] w-64 rounded-lg border border-border bg-background p-1 shadow-lg"
         >
-          <p className="px-2 py-1.5 text-xs font-medium text-muted-foreground">Send later</p>
+          <p className="px-2 py-1.5 text-xs font-medium text-muted-foreground">{t("title")}</p>
           {quickPicks(now).map((p) => (
             <button
               key={p.key}
@@ -76,7 +78,7 @@ export function SendLaterMenu({ disabled, onPick }: SendLaterMenuProps) {
               onClick={() => pick(p.key === "hour" ? inOneHour(new Date()) : p.at)}
               className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
             >
-              <span>{p.label}</span>
+              <span>{t(p.key)}</span>
               <span className="text-xs text-muted-foreground">{formatSendTime(p.at, now)}</span>
             </button>
           ))}
@@ -88,7 +90,7 @@ export function SendLaterMenu({ disabled, onPick }: SendLaterMenuProps) {
               className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
             >
               <CalendarClock className="size-4 text-muted-foreground" />
-              Pick date and time…
+              {t("pickDateTime")}
             </button>
           ) : (
             <form
@@ -98,16 +100,16 @@ export function SendLaterMenu({ disabled, onPick }: SendLaterMenuProps) {
                 if (customAt && customAt.getTime() > Date.now()) pick(customAt);
               }}
             >
-              <DateTimeField ariaLabel="Send at" value={custom} onChange={setCustom} autoFocus />
+              <DateTimeField ariaLabel={t("sendAt")} value={custom} onChange={setCustom} autoFocus />
               {custom && !customValid && (
-                <p className="text-xs text-destructive">Pick a time in the future.</p>
+                <p className="text-xs text-destructive">{t("futureTime")}</p>
               )}
               <button
                 type="submit"
                 disabled={!customValid}
                 className="w-full rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               >
-                Schedule send
+                {t("schedule")}
               </button>
             </form>
           )}

@@ -31,14 +31,14 @@ export function inOneHour(now: Date): Date {
   return t;
 }
 
-export type QuickPick = { key: "hour" | "tomorrow" | "monday"; label: string; at: Date };
+export type QuickPick = { key: "hour" | "tomorrow" | "monday"; at: Date };
 
-/** The quick picks shown next to Send, in menu order. */
+/** The quick picks shown next to Send, in menu order (labels: compose.sendLater.<key>). */
 export function quickPicks(now: Date): QuickPick[] {
   return [
-    { key: "tomorrow", label: "Tomorrow 08:00", at: tomorrowAt(now) },
-    { key: "monday", label: "Monday 08:00", at: nextMondayAt(now) },
-    { key: "hour", label: "In 1 hour", at: inOneHour(now) },
+    { key: "tomorrow", at: tomorrowAt(now) },
+    { key: "monday", at: nextMondayAt(now) },
+    { key: "hour", at: inOneHour(now) },
   ];
 }
 

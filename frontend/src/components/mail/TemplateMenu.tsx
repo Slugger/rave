@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { Loader2, Save } from "lucide-react";
 import { toast } from "sonner";
 import { useCreateTemplate, useTemplates, type Template } from "@/hooks/useTemplates";
+import { useTranslations } from "@/lib/i18n";
 
 /**
  * The compose editor's template menu: the saved templates (click one to
@@ -25,6 +26,9 @@ export function TemplateMenu({
   getCurrent: () => { body_html: string; subject: string; droppedImages?: boolean } | null;
   onClose: () => void;
 }) {
+  const t = useTranslations("compose.templates");
+  const tc = useTranslations("common");
+  const te = useTranslations("compose.editor");
   const { data: templates, isLoading } = useTemplates();
   const createTemplate = useCreateTemplate();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -71,7 +75,7 @@ export function TemplateMenu({
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = templates ?? [];
-    return q ? list.filter((t) => t.name.toLowerCase().includes(q)) : list;
+    return q ? list.filter((tpl) => tpl.name.toLowerCase().includes(q)) : list;
   }, [templates, query]);
 
   const save = () => {
@@ -79,7 +83,7 @@ export function TemplateMenu({
     const current = getCurrent();
     if (!trimmed) return;
     if (!current) {
-      toast.error("The message is empty");
+      toast.error(t("messageEmpty"));
       return;
     }
     createTemplate.mutate(
@@ -88,12 +92,12 @@ export function TemplateMenu({
         onSuccess: () => {
           toast.success(
             current.droppedImages
-              ? `Template "${trimmed}" saved without its images (add them in Settings → Templates)`
-              : `Template "${trimmed}" saved`,
+              ? t("savedWithoutImages", { name: trimmed })
+              : t("saved", { name: trimmed }),
           );
           onClose();
         },
-        onError: (e) => toast.error(`Could not save the template: ${e.message}`),
+        onError: (e) => toast.error(t("saveFailed", { error: e.message })),
       },
     );
   };
@@ -103,7 +107,7 @@ export function TemplateMenu({
     <div
       ref={rootRef}
       role="dialog"
-      aria-label="Templates"
+      aria-label={te("templates")}
       style={pos ? { left: pos.left, top: pos.top } : { visibility: "hidden" }}
       className="fixed z-[80] flex max-h-80 w-64 flex-col rounded-lg border border-border bg-popover text-sm shadow-lg"
     >
@@ -119,35 +123,35 @@ export function TemplateMenu({
                 onPick(shown[0]);
               }
             }}
-            placeholder="Search templates"
-            aria-label="Search templates"
+            placeholder={t("search")}
+            aria-label={t("search")}
             className="w-full rounded border border-input bg-background px-2 py-1 text-sm outline-none focus:border-ring focus:ring-1 focus:ring-ring/50"
           />
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto p-1" role="menu">
-        {isLoading && <p className="px-2 py-1.5 text-xs text-muted-foreground">Loading…</p>}
+        {isLoading && <p className="px-2 py-1.5 text-xs text-muted-foreground">{tc("loading")}</p>}
         {!isLoading && (templates?.length ?? 0) === 0 && (
           <p className="px-2 py-1.5 text-xs text-muted-foreground">
-            No templates yet. Write a message and save it as a template.
+            {t("empty")}
           </p>
         )}
         {templates && templates.length > 0 && shown.length === 0 && (
-          <p className="px-2 py-1.5 text-xs text-muted-foreground">No template found</p>
+          <p className="px-2 py-1.5 text-xs text-muted-foreground">{t("noneFound")}</p>
         )}
-        {shown.map((t) => (
+        {shown.map((tpl) => (
           <button
-            key={t.id}
+            key={tpl.id}
             type="button"
             role="menuitem"
-            title={t.subject ? `Subject: ${t.subject}` : undefined}
+            title={tpl.subject ? t("subject", { subject: tpl.subject }) : undefined}
             onMouseDown={(e) => {
               e.preventDefault();
-              onPick(t);
+              onPick(tpl);
             }}
             className="block w-full truncate rounded px-2 py-1.5 text-left hover:bg-accent"
           >
-            {t.name}
+            {tpl.name}
           </button>
         ))}
       </div>
@@ -164,8 +168,8 @@ export function TemplateMenu({
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Template name"
-              aria-label="Template name"
+              placeholder={t("name")}
+              aria-label={t("name")}
               maxLength={100}
               className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-sm outline-none focus:border-ring focus:ring-1 focus:ring-ring/50"
             />
@@ -174,7 +178,7 @@ export function TemplateMenu({
               disabled={!name.trim() || createTemplate.isPending}
               className="rounded bg-primary px-2 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50"
             >
-              {createTemplate.isPending ? <Loader2 className="size-3.5 animate-spin" /> : "Save"}
+              {createTemplate.isPending ? <Loader2 className="size-3.5 animate-spin" /> : tc("save")}
             </button>
           </form>
         ) : (
@@ -187,7 +191,7 @@ export function TemplateMenu({
             className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
           >
             <Save className="size-3.5 text-muted-foreground" />
-            Save as template…
+            {t("saveAs")}
           </button>
         )}
       </div>

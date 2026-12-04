@@ -28,6 +28,7 @@ import { TemplateMenu } from "./TemplateMenu";
 import type { Template } from "@/hooks/useTemplates";
 import { fillPlaceholders, templateBodyFromCompose } from "@/lib/templates";
 import { removeSignatureFromBody } from "@/stores/useComposeStore";
+import { useTranslations } from "@/lib/i18n";
 
 const EmojiPicker = dynamic(() => import("./EmojiPicker").then((m) => m.EmojiPicker), { ssr: false });
 import {
@@ -113,11 +114,13 @@ export function RichTextEditor({
   content,
   onChange,
   onImageUpload,
-  placeholder = "Write your message...",
+  placeholder,
   className,
   compact = false,
   templates,
 }: RichTextEditorProps) {
+  const t = useTranslations("compose.editor");
+  const tCompose = useTranslations("compose");
   const imageInputRef = useRef<HTMLInputElement>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const emojiAnchorRef = useRef<HTMLSpanElement>(null);
@@ -192,7 +195,7 @@ export function RichTextEditor({
         allowBase64: true,
       }),
       Placeholder.configure({
-        placeholder,
+        placeholder: placeholder ?? tCompose("bodyPlaceholder"),
       }),
       Underline,
       SignatureNode,
@@ -248,7 +251,7 @@ export function RichTextEditor({
       return;
     }
 
-    const url = window.prompt("URL");
+    const url = window.prompt(t("linkPrompt"));
     if (url) {
       editor
         .chain()
@@ -257,7 +260,7 @@ export function RichTextEditor({
         .setLink({ href: url })
         .run();
     }
-  }, [editor]);
+  }, [editor, t]);
 
   // Whether an image is selected, and its width (for the size buttons).
   const imageSelection = useEditorState({
@@ -322,21 +325,21 @@ export function RichTextEditor({
         <ToolbarButton
           onClick={() => editor.chain().focus().toggleBold().run()}
           active={editor.isActive("bold")}
-          title="Bold (Ctrl+B)"
+          title={t("bold")}
         >
           <Bold className="size-4" />
         </ToolbarButton>
         <ToolbarButton
           onClick={() => editor.chain().focus().toggleItalic().run()}
           active={editor.isActive("italic")}
-          title="Italic (Ctrl+I)"
+          title={t("italic")}
         >
           <Italic className="size-4" />
         </ToolbarButton>
         <ToolbarButton
           onClick={() => editor.chain().focus().toggleUnderline().run()}
           active={editor.isActive("underline")}
-          title="Underline (Ctrl+U)"
+          title={t("underline")}
         >
           <UnderlineIcon className="size-4" />
         </ToolbarButton>
@@ -346,7 +349,7 @@ export function RichTextEditor({
         <ToolbarButton
           onClick={handleLink}
           active={editor.isActive("link")}
-          title="Link"
+          title={t("link")}
         >
           <LinkIcon className="size-4" />
         </ToolbarButton>
@@ -354,14 +357,14 @@ export function RichTextEditor({
         {onImageUpload && (
           <ToolbarButton
             onClick={() => imageInputRef.current?.click()}
-            title="Insert image"
+            title={t("insertImage")}
           >
             <ImageIcon className="size-4" />
           </ToolbarButton>
         )}
 
         <span ref={emojiAnchorRef} className="inline-flex">
-          <ToolbarButton onClick={() => setEmojiOpen((o) => !o)} active={emojiOpen} title="Insert emoji">
+          <ToolbarButton onClick={() => setEmojiOpen((o) => !o)} active={emojiOpen} title={t("insertEmoji")}>
             <Smile className="size-4" />
           </ToolbarButton>
         </span>
@@ -376,7 +379,7 @@ export function RichTextEditor({
         {templates && (
           <>
             <span ref={templatesAnchorRef} className="inline-flex">
-              <ToolbarButton onClick={() => setTemplatesOpen((o) => !o)} active={templatesOpen} title="Templates">
+              <ToolbarButton onClick={() => setTemplatesOpen((o) => !o)} active={templatesOpen} title={t("templates")}>
                 <FileText className="size-4" />
               </ToolbarButton>
             </span>
@@ -396,14 +399,14 @@ export function RichTextEditor({
         <ToolbarButton
           onClick={() => editor.chain().focus().toggleBulletList().run()}
           active={editor.isActive("bulletList")}
-          title="Bullet List"
+          title={t("bulletList")}
         >
           <List className="size-4" />
         </ToolbarButton>
         <ToolbarButton
           onClick={() => editor.chain().focus().toggleOrderedList().run()}
           active={editor.isActive("orderedList")}
-          title="Ordered List"
+          title={t("orderedList")}
         >
           <ListOrdered className="size-4" />
         </ToolbarButton>
@@ -413,14 +416,14 @@ export function RichTextEditor({
         <ToolbarButton
           onClick={() => editor.chain().focus().undo().run()}
           disabled={!editor.can().undo()}
-          title="Undo (Ctrl+Z)"
+          title={t("undo")}
         >
           <Undo className="size-4" />
         </ToolbarButton>
         <ToolbarButton
           onClick={() => editor.chain().focus().redo().run()}
           disabled={!editor.can().redo()}
-          title="Redo (Ctrl+Shift+Z)"
+          title={t("redo")}
         >
           <Redo className="size-4" />
         </ToolbarButton>
@@ -431,7 +434,7 @@ export function RichTextEditor({
             {IMAGE_WIDTHS.map((w) => (
               <ToolbarButton
                 key={w}
-                title={`Image width ${w}`}
+                title={t("imageWidth", { width: w })}
                 active={imageSelection.width === w}
                 onClick={() =>
                   editor

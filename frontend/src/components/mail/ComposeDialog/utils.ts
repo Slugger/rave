@@ -1,3 +1,5 @@
+import { formatFileSize as fmtSize } from "@/lib/i18n/format";
+
 /** Count the total number of recipients across To, Cc, Bcc fields. */
 export function countRecipients(...fields: string[]): number {
   return fields.reduce(
@@ -11,11 +13,9 @@ export function countRecipients(...fields: string[]): number {
   );
 }
 
-/** Format bytes as human-readable file size. */
+/** Format bytes as human-readable file size, in the language shown. */
 export function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return fmtSize(bytes);
 }
 
 /** Strip HTML tags to produce a plain-text fallback. */

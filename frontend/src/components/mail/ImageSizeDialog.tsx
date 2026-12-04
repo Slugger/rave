@@ -11,6 +11,7 @@ import {
   type ImageInfo,
   type ImageSize,
 } from "@/lib/imageResize";
+import { useTranslations } from "@/lib/i18n";
 
 interface ImageSizeDialogProps {
   file: File;
@@ -20,6 +21,8 @@ interface ImageSizeDialogProps {
 
 /** Asks how large an inserted image should be; shows each option's real size. */
 export function ImageSizeDialog({ file, info, onChoose }: ImageSizeDialogProps) {
+  const t = useTranslations("compose.imageSize");
+  const tc = useTranslations("common");
   const [choice, setChoice] = useState<ImageSize>("medium");
   const [remember, setRemember] = useState(false);
   const [bytes, setBytes] = useState<Partial<Record<ImageSize, number>>>({ original: file.size });
@@ -58,8 +61,8 @@ export function ImageSizeDialog({ file, info, onChoose }: ImageSizeDialogProps) 
   }, [choice, remember, onChoose]);
 
   const options: { id: ImageSize; label: string; dims: ImageInfo }[] = [
-    ...IMAGE_SIZES.map((s) => ({ id: s.id as ImageSize, label: s.label, dims: scaledSize(info, s.maxSide) })),
-    { id: "original", label: "Original", dims: info },
+    ...IMAGE_SIZES.map((s) => ({ id: s.id as ImageSize, label: t(s.id), dims: scaledSize(info, s.maxSide) })),
+    { id: "original", label: t("original"), dims: info },
   ];
 
   // Rendered inside the compose dialog (not portalled to <body>): a click
@@ -68,11 +71,11 @@ export function ImageSizeDialog({ file, info, onChoose }: ImageSizeDialogProps) 
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-4" onClick={() => onChoose(null, false)}>
       <div
         role="dialog"
-        aria-label="Image size"
+        aria-label={t("title")}
         className="w-full max-w-sm rounded-lg border border-border bg-background p-4 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 className="text-sm font-semibold">Image size</h2>
+        <h2 className="text-sm font-semibold">{t("title")}</h2>
         <p className="mt-0.5 truncate text-xs text-muted-foreground">{file.name}</p>
 
         <div className="mt-3 space-y-1" role="radiogroup">
@@ -101,20 +104,20 @@ export function ImageSizeDialog({ file, info, onChoose }: ImageSizeDialogProps) 
         </div>
 
         <p className="mt-2 text-[11px] text-muted-foreground">
-          Smaller sizes also remove location and camera data from photos.
+          {t("metadataHint")}
         </p>
 
         <label className="mt-3 flex items-center gap-2 text-xs">
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-          Remember my choice (change it under Settings → Composing)
+          {t("remember")}
         </label>
 
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="outline" size="sm" onClick={() => onChoose(null, false)}>
-            Cancel
+            {tc("cancel")}
           </Button>
           <Button size="sm" onClick={() => onChoose(choice, remember)}>
-            Insert
+            {t("insert")}
           </Button>
         </div>
       </div>

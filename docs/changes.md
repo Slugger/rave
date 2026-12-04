@@ -122,7 +122,8 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 - **Translations** (use-intl, ICU MessageFormat): one messages file per language
   (`frontend/src/messages/en.json` and `sv.json`), with typed keys and a test that every language has
   exactly English's keys, valid messages and the same placeholders. Swedish so far covers the app
-  shell, the message list, the reader, the folder tree and Settings. The language is a setting of the
+  shell, the message list, the reader, the folder tree, Settings, compose and search (search operators
+  stay English: they are syntax). The language is a setting of the
   account (`display_preferences.language`: `auto`, `en`, `sv`; V062 moves the old `en` default to
   `auto`), remembered on the device so a reload starts in it; *Automatic* follows the browser. Only the
   shown language's messages are loaded. Dates and numbers follow the language and the date format
