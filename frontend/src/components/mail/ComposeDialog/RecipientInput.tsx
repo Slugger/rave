@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { AnimatePresence } from "framer-motion";
 import { useAutocomplete } from "@/hooks/useAutocomplete";
+import type { RecipientSort } from "@/lib/fuzzySearch";
 import { Chip } from "@/components/ui/Chip";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
@@ -26,6 +27,17 @@ function HighlightedText({ html }: { html: string }) {
       className="[&_mark]:bg-primary/20 [&_mark]:font-semibold [&_mark]:text-primary"
     />
   );
+}
+
+const RECIPIENT_SORT_KEY = "rav-recipient-sort";
+
+/** The chosen order of suggestions (per device): recent contacts first, or A–Z. */
+function readRecipientSort(): RecipientSort {
+  try {
+    return localStorage.getItem(RECIPIENT_SORT_KEY) === "az" ? "az" : "recent";
+  } catch {
+    return "recent";
+  }
 }
 
 function parseRecipients(value: string): string[] {
@@ -51,7 +63,17 @@ export function RecipientInput({ value, onChange, placeholder, inputRef }: Recip
   const tokens = useMemo(() => parseRecipients(value), [value]);
 
   const query = inputValue.trim();
-  const { results } = useAutocomplete(query);
+  const [sort, setSortState] = useState<RecipientSort>(readRecipientSort);
+  const setSort = (next: RecipientSort) => {
+    setSortState(next);
+    setSelectedIndex(0);
+    try {
+      localStorage.setItem(RECIPIENT_SORT_KEY, next);
+    } catch {
+      // not remembered
+    }
+  };
+  const { results } = useAutocomplete(query, 200, sort);
   const hasResults = results.length > 0 && query.length >= 2;
   const showDropdown = dropdownOpen && hasResults;
 
@@ -173,6 +195,27 @@ export function RecipientInput({ value, onChange, placeholder, inputRef }: Recip
             floating ? "fixed z-[60]" : "absolute left-0 top-full z-50 mt-1 max-h-64",
           )}
         >
+          <div className="sticky top-0 z-10 flex items-center justify-end gap-1 border-b border-border bg-popover px-2 py-1 text-[11px] text-muted-foreground">
+            <span className="mr-auto">Sort</span>
+            {(["recent", "az"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                // mousedown + preventDefault keeps the focus (and the list) in the field
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setSort(mode);
+                }}
+                aria-pressed={sort === mode}
+                className={cn(
+                  "rounded px-1.5 py-0.5 transition-colors",
+                  sort === mode ? "bg-accent font-medium text-foreground" : "hover:text-foreground",
+                )}
+              >
+                {mode === "recent" ? "Recent" : "A–Z"}
+              </button>
+            ))}
+          </div>
           {results.map((result, idx) => (
             <button
               key={result.item.email}

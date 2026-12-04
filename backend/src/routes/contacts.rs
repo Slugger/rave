@@ -91,6 +91,12 @@ pub struct AutocompleteSuggestion {
     pub email: String,
     pub name: String,
     pub source: Option<String>,
+    /// Unix time the user last sent mail to this address (0 = never).
+    #[serde(default)]
+    pub last_sent: i64,
+    /// Unix time mail from this address last arrived (0 = never).
+    #[serde(default)]
+    pub last_received: i64,
 }
 
 /// Response envelope for `GET /api/contacts/autocomplete`.
@@ -211,6 +217,8 @@ pub async fn autocomplete_handler(
     let suggestions = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         // Search contacts first
         let contacts = db::contacts::search_contacts(conn, &query, params.limit)?;
+        let recency = db::contacts::address_recency(conn)?;
+        let when = |email: &str| recency.get(&email.to_lowercase()).copied().unwrap_or((0, 0));
 
         // Build suggestions from contacts with deduplication by email (lowercase)
         let mut seen_emails = std::collections::HashSet::new();
@@ -219,10 +227,13 @@ pub async fn autocomplete_handler(
         for c in contacts {
             let email_lower = c.email.to_lowercase();
             if seen_emails.insert(email_lower) {
+                let (last_sent, last_received) = when(&c.email);
                 suggestions.push(AutocompleteSuggestion {
                     email: c.email,
                     name: c.name,
                     source: Some("contact".to_string()),
+                    last_sent,
+                    last_received,
                 });
             }
         }
@@ -235,10 +246,13 @@ pub async fn autocomplete_handler(
             for k in known {
                 let email_lower = k.email.to_lowercase();
                 if seen_emails.insert(email_lower) {
+                    let (last_sent, last_received) = when(&k.email);
                     suggestions.push(AutocompleteSuggestion {
                         email: k.email,
                         name: k.name,
                         source: Some("known".to_string()),
+                        last_sent,
+                        last_received,
                     });
                 }
             }
@@ -266,6 +280,8 @@ pub async fn autocomplete_all_handler(
     let suggestions = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
         let contacts = db::contacts::list_contacts(conn, None, 50000, 0)?;
         let known = db::contacts::search_known_addresses(conn, "", 50000)?;
+        let recency = db::contacts::address_recency(conn)?;
+        let when = |email: &str| recency.get(&email.to_lowercase()).copied().unwrap_or((0, 0));
 
         let mut seen_emails = std::collections::HashSet::new();
         let mut suggestions: Vec<AutocompleteSuggestion> = Vec::new();
@@ -273,10 +289,13 @@ pub async fn autocomplete_all_handler(
         for c in contacts {
             let email_lower = c.email.to_lowercase();
             if seen_emails.insert(email_lower) {
+                let (last_sent, last_received) = when(&c.email);
                 suggestions.push(AutocompleteSuggestion {
                     email: c.email,
                     name: c.name,
                     source: Some("contact".to_string()),
+                    last_sent,
+                    last_received,
                 });
             }
         }
@@ -284,10 +303,13 @@ pub async fn autocomplete_all_handler(
         for k in known {
             let email_lower = k.email.to_lowercase();
             if seen_emails.insert(email_lower) {
+                let (last_sent, last_received) = when(&k.email);
                 suggestions.push(AutocompleteSuggestion {
                     email: k.email,
                     name: k.name,
                     source: Some("known".to_string()),
+                    last_sent,
+                    last_received,
                 });
             }
         }

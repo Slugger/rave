@@ -397,6 +397,7 @@ async fn index_one_body(
 /// All rows go in one transaction (one commit instead of one per message and
 /// per known address); a failing row only skips its own statement.
 fn upsert_headers(conn: &rusqlite::Connection, folder_name: &str, headers: &[ImapMessageHeader]) {
+    let direction = db::folders::mail_direction(conn, folder_name);
     // Without a transaction (another one open) each row commits on its own, as before.
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate).ok();
     for header in headers {
@@ -412,7 +413,7 @@ fn upsert_headers(conn: &rusqlite::Connection, folder_name: &str, headers: &[Ima
             continue;
         }
 
-        let _ = db::contacts::populate_known_addresses(conn, from_address, from_name, &to_json, &cc_json);
+        let _ = db::contacts::populate_known_addresses(conn, from_address, from_name, &to_json, &cc_json, header.date_epoch, direction);
     }
     if let Some(tx) = tx
         && let Err(e) = tx.commit()

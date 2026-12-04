@@ -396,6 +396,7 @@ pub(crate) fn upsert_and_index_headers(
     user_hash: &str,
 ) -> Result<(), String> {
     // One transaction (one commit) for the whole batch; an error rolls it back.
+    let direction = db::folders::mail_direction(conn, folder);
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| format!("Database error: {e}"))?;
     for header in headers {
@@ -411,7 +412,7 @@ pub(crate) fn upsert_and_index_headers(
         .map_err(|e| format!("Database error: {e}"))?;
 
         // Populate denormalized known_addresses table.
-        db::contacts::populate_known_addresses(conn, from_address, from_name, &to_json, &cc_json)
+        db::contacts::populate_known_addresses(conn, from_address, from_name, &to_json, &cc_json, header.date_epoch, direction)
             .map_err(|e| format!("Known addresses error: {e}"))?;
     }
     tx.commit().map_err(|e| format!("Database error: {e}"))?;

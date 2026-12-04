@@ -5,6 +5,9 @@ export interface SearchableItem {
   email: string
   name?: string
   source: "contact" | "known"
+  /** Unix time mail was last sent to / received from this address (0 = never). */
+  lastSent?: number
+  lastReceived?: number
 }
 
 export interface SearchResult {
@@ -112,4 +115,28 @@ export function fuzzySearch(
   }
   searcherInstance.setItems(items)
   return searcherInstance.search(query, limit)
+}
+
+export type RecipientSort = "recent" | "az"
+
+/**
+ * Order matches for the recipient field. Matches that contain the typed text
+ * (in the name or the address) come before looser fuzzy ones; within each group
+ * either the people last written to first (then those last heard from), or A–Z.
+ */
+export function sortRecipientResults(results: SearchResult[], query: string, sort: RecipientSort): SearchResult[] {
+  const q = query.trim().toLowerCase()
+  const contains = (r: SearchResult) =>
+    (r.item.name ?? "").toLowerCase().includes(q) || r.item.email.toLowerCase().includes(q)
+  const label = (r: SearchResult) => (r.item.name || r.item.email).toLowerCase()
+  return [...results].sort((a, b) => {
+    const tier = Number(contains(b)) - Number(contains(a))
+    if (tier !== 0) return tier
+    if (sort === "az") return label(a).localeCompare(label(b))
+    const sent = (b.item.lastSent ?? 0) - (a.item.lastSent ?? 0)
+    if (sent !== 0) return sent
+    const received = (b.item.lastReceived ?? 0) - (a.item.lastReceived ?? 0)
+    if (received !== 0) return received
+    return b.score - a.score
+  })
 }

@@ -2,13 +2,15 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useDebouncedValue } from "./useDebouncedValue";
-import { FuzzySearcher, type SearchableItem, type SearchResult } from "@/lib/fuzzySearch";
+import { FuzzySearcher, sortRecipientResults, type RecipientSort, type SearchableItem, type SearchResult } from "@/lib/fuzzySearch";
 import { apiGet } from "@/lib/api";
 
 export interface AutocompleteSuggestion {
   email: string;
   name: string;
   source?: "contact" | "known";
+  last_sent?: number;
+  last_received?: number;
 }
 
 export interface AutocompleteResult extends SearchResult {
@@ -23,7 +25,8 @@ const MIN_QUERY_LENGTH = 2;
 
 export function useAutocomplete(
   query: string,
-  debounceMs: number = 200
+  debounceMs: number = 200,
+  sort: RecipientSort = "recent",
 ): {
   results: AutocompleteResult[];
   isLoading: boolean;
@@ -58,11 +61,13 @@ export function useAutocomplete(
         email: s.email,
         name: s.name,
         source: s.source ?? "known",
+        lastSent: s.last_sent ?? 0,
+        lastReceived: s.last_received ?? 0,
       }));
 
       const searcher = new FuzzySearcher();
       searcher.setItems(searchableItems);
-      return searcher.search(debouncedQuery, 20) as AutocompleteResult[];
+      return sortRecipientResults(searcher.search(debouncedQuery, 500), debouncedQuery, sort).slice(0, 20) as AutocompleteResult[];
     }
 
     if (serverResults?.suggestions) {
@@ -70,11 +75,13 @@ export function useAutocomplete(
         email: s.email,
         name: s.name,
         source: s.source ?? "known",
+        lastSent: s.last_sent ?? 0,
+        lastReceived: s.last_received ?? 0,
       }));
 
       const searcher = new FuzzySearcher();
       searcher.setItems(searchableItems);
-      return searcher.search(debouncedQuery, 20) as AutocompleteResult[];
+      return sortRecipientResults(searcher.search(debouncedQuery, 500), debouncedQuery, sort).slice(0, 20) as AutocompleteResult[];
     }
 
     return [];

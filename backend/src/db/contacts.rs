@@ -267,37 +267,62 @@ pub fn search_known_addresses(
     Ok(addresses)
 }
 
-/// Populate the `known_addresses` table from a single message's header fields.
-/// Uses INSERT OR IGNORE so existing rows are not overwritten.
+/// `(last_sent, last_received)` per lower-cased known address.
+pub fn address_recency(conn: &Connection) -> Result<std::collections::HashMap<String, (i64, i64)>, String> {
+    let mut stmt = conn
+        .prepare("SELECT lower(email), MAX(last_sent), MAX(last_received) FROM known_addresses GROUP BY lower(email)")
+        .map_err(|e| format!("Failed to prepare address_recency: {e}"))?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))))
+        .map_err(|e| format!("Failed to query address_recency: {e}"))?;
+    Ok(rows.flatten().collect())
+}
+
+/// Which way a message went, for the recency of its addresses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MailDirection {
+    /// In a sent folder: its recipients are people the user writes to.
+    Sent,
+    /// Received mail: its sender wrote to the user.
+    Received,
+    /// Junk or trash: the addresses are remembered, without recency.
+    Ignored,
+}
+
+/// Populate the `known_addresses` table from a single message's header fields,
+/// and move `last_sent` (recipients of sent mail) or `last_received` (the
+/// sender of received mail) forward to the message's date.
 pub fn populate_known_addresses(
     conn: &Connection,
     from_address: &str,
     from_name: &str,
     to_json: &str,
     cc_json: &str,
+    date_epoch: i64,
+    direction: MailDirection,
 ) -> Result<(), String> {
-    // Insert from address.
     if !from_address.is_empty() {
+        let received = if direction == MailDirection::Received { date_epoch } else { 0 };
         conn.execute(
-            "INSERT INTO known_addresses (email, name) VALUES (?1, ?2)
-             ON CONFLICT(email) DO UPDATE SET name = excluded.name WHERE excluded.name != ''",
-            params![from_address, from_name],
+            "INSERT INTO known_addresses (email, name, last_received) VALUES (?1, ?2, ?3)
+             ON CONFLICT(email) DO UPDATE SET
+                 name = CASE WHEN excluded.name != '' THEN excluded.name ELSE name END,
+                 last_received = MAX(last_received, excluded.last_received)",
+            params![from_address, from_name, received],
         )
         .map_err(|e| format!("Failed to insert known address (from): {e}"))?;
     }
 
-    // Insert to addresses from JSON array.
-    insert_addresses_from_json(conn, to_json)?;
-
-    // Insert cc addresses from JSON array.
-    insert_addresses_from_json(conn, cc_json)?;
+    let sent = if direction == MailDirection::Sent { date_epoch } else { 0 };
+    insert_addresses_from_json(conn, to_json, sent)?;
+    insert_addresses_from_json(conn, cc_json, sent)?;
 
     Ok(())
 }
 
 /// Parse a JSON array of `{"address": "...", "name": "..."}` objects and insert
 /// each into `known_addresses`.
-fn insert_addresses_from_json(conn: &Connection, json: &str) -> Result<(), String> {
+fn insert_addresses_from_json(conn: &Connection, json: &str, last_sent: i64) -> Result<(), String> {
     let entries: Vec<serde_json::Value> = match serde_json::from_str(json) {
         Ok(v) => v,
         Err(_) => return Ok(()), // Invalid JSON, skip silently.
@@ -313,9 +338,11 @@ fn insert_addresses_from_json(conn: &Connection, json: &str) -> Result<(), Strin
         }
         let name = entry.get("name").and_then(|v| v.as_str()).unwrap_or("");
         conn.execute(
-            "INSERT INTO known_addresses (email, name) VALUES (?1, ?2)
-             ON CONFLICT(email) DO UPDATE SET name = excluded.name WHERE excluded.name != ''",
-            params![email, name],
+            "INSERT INTO known_addresses (email, name, last_sent) VALUES (?1, ?2, ?3)
+             ON CONFLICT(email) DO UPDATE SET
+                 name = CASE WHEN excluded.name != '' THEN excluded.name ELSE name END,
+                 last_sent = MAX(last_sent, excluded.last_sent)",
+            params![email, name, last_sent],
         )
         .map_err(|e| format!("Failed to insert known address (json): {e}"))?;
     }
@@ -502,22 +529,20 @@ mod tests {
         let conn = open_test_db();
 
         // Populate known_addresses directly (simulating what happens at sync time).
-        populate_known_addresses(&conn, "alice@test.com", "Alice From", "[]", "[]").unwrap();
+        populate_known_addresses(&conn, "alice@test.com", "Alice From", "[]", "[]", 0, MailDirection::Ignored).unwrap();
         populate_known_addresses(
             &conn,
             "sender@other.com",
             "Sender",
             r#"[{"name":"Bob To","address":"bob@test.com"}]"#,
-            "[]",
-        )
+            "[]", 0, MailDirection::Ignored)
         .unwrap();
         populate_known_addresses(
             &conn,
             "sender@other.com",
             "Sender",
             "[]",
-            r#"[{"name":"Charlie Cc","address":"charlie@test.com"}]"#,
-        )
+            r#"[{"name":"Charlie Cc","address":"charlie@test.com"}]"#, 0, MailDirection::Ignored)
         .unwrap();
 
         let results = search_known_addresses(&conn, "test.com", 10).unwrap();
@@ -543,22 +568,20 @@ mod tests {
         .unwrap();
 
         // Populate known_addresses (simulating sync).
-        populate_known_addresses(&conn, "alice@test.com", "Alice From", "[]", "[]").unwrap();
+        populate_known_addresses(&conn, "alice@test.com", "Alice From", "[]", "[]", 0, MailDirection::Ignored).unwrap();
         populate_known_addresses(
             &conn,
             "bob@test.com",
             "Bob From",
             r#"[{"name":"Alice To","address":"alice@test.com"}]"#,
-            "[]",
-        )
+            "[]", 0, MailDirection::Ignored)
         .unwrap();
         populate_known_addresses(
             &conn,
             "charlie@test.com",
             "Charlie",
             "[]",
-            r#"[{"name":"Alice Cc","address":"alice@test.com"}]"#,
-        )
+            r#"[{"name":"Alice Cc","address":"alice@test.com"}]"#, 0, MailDirection::Ignored)
         .unwrap();
 
         // Search for "test.com" should exclude alice@test.com (she's a contact).
@@ -577,22 +600,20 @@ mod tests {
         let conn = open_test_db();
 
         // Populate known_addresses (simulating sync).
-        populate_known_addresses(&conn, "valid@test.com", "Valid User", "[]", "[]").unwrap();
+        populate_known_addresses(&conn, "valid@test.com", "Valid User", "[]", "[]", 0, MailDirection::Ignored).unwrap();
         populate_known_addresses(
             &conn,
             "sender@other.com",
             "Sender",
             r#"[{"name":"","address":"emptyname@test.com"}]"#,
-            r#"[{"name":"Cc Person","address":"ccperson@test.com"}]"#,
-        )
+            r#"[{"name":"Cc Person","address":"ccperson@test.com"}]"#, 0, MailDirection::Ignored)
         .unwrap();
         populate_known_addresses(
             &conn,
             "sender@other.com",
             "Sender",
             r#"[{"name":"Json Person","address":"json@test.com"}]"#,
-            "[]",
-        )
+            "[]", 0, MailDirection::Ignored)
         .unwrap();
 
         let results = search_known_addresses(&conn, "test.com", 10).unwrap();
@@ -609,9 +630,9 @@ mod tests {
     fn test_populate_known_addresses_deduplicates() {
         let conn = open_test_db();
 
-        populate_known_addresses(&conn, "alice@test.com", "Alice", "[]", "[]").unwrap();
+        populate_known_addresses(&conn, "alice@test.com", "Alice", "[]", "[]", 0, MailDirection::Ignored).unwrap();
         // Same email again with non-empty name -- should update the name.
-        populate_known_addresses(&conn, "alice@test.com", "Alice Different", "[]", "[]").unwrap();
+        populate_known_addresses(&conn, "alice@test.com", "Alice Different", "[]", "[]", 0, MailDirection::Ignored).unwrap();
 
         let results = search_known_addresses(&conn, "alice@test.com", 10).unwrap();
         assert_eq!(results.len(), 1);
@@ -623,7 +644,7 @@ mod tests {
         let conn = open_test_db();
 
         // Invalid JSON in to_addresses should not cause an error.
-        populate_known_addresses(&conn, "sender@test.com", "Sender", "not valid json", "[]")
+        populate_known_addresses(&conn, "sender@test.com", "Sender", "not valid json", "[]", 0, MailDirection::Ignored)
             .unwrap();
 
         let results = search_known_addresses(&conn, "sender@test.com", 10).unwrap();
@@ -654,5 +675,19 @@ mod tests {
         assert_eq!(count_contacts(&conn, Some("example.com")).unwrap(), 2);
         // No match.
         assert_eq!(count_contacts(&conn, Some("nobody")).unwrap(), 0);
+    }
+
+    #[test]
+    fn recency_moves_forward_by_direction() {
+        let conn = open_test_db();
+        let to = r#"[{"address":"Bob@test.com","name":"Bob"}]"#;
+        populate_known_addresses(&conn, "me@test.com", "Me", to, "[]", 100, MailDirection::Sent).unwrap();
+        populate_known_addresses(&conn, "bob@test.com", "Bob", "[]", "[]", 200, MailDirection::Received).unwrap();
+        populate_known_addresses(&conn, "me@test.com", "Me", to, "[]", 50, MailDirection::Sent).unwrap(); // older
+        populate_known_addresses(&conn, "spam@test.com", "S", "[]", "[]", 300, MailDirection::Ignored).unwrap();
+        let r = address_recency(&conn).unwrap();
+        assert_eq!(r["bob@test.com"], (100, 200));
+        assert_eq!(r["me@test.com"], (0, 0));
+        assert_eq!(r["spam@test.com"], (0, 0));
     }
 }

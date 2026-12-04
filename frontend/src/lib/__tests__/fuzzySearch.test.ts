@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest"
-import { FuzzySearcher, fuzzySearch, type SearchableItem } from "../fuzzySearch"
+import { FuzzySearcher, fuzzySearch, sortRecipientResults, type SearchableItem } from "../fuzzySearch"
 
 describe("FuzzySearcher", () => {
   let searcher: FuzzySearcher
@@ -151,3 +151,29 @@ describe("fuzzySearch (standalone function)", () => {
     expect(results).toEqual([])
   })
 })
+
+
+describe("sortRecipientResults", () => {
+  const r = (email: string, name: string, lastSent = 0, lastReceived = 0, score = 0) => ({
+    item: { email, name, source: "known" as const, lastSent, lastReceived },
+    score,
+    highlightedName: name,
+    highlightedEmail: email,
+  });
+
+  it("puts people written to first, then those heard from, with containing matches before fuzzy ones", () => {
+    const list = [
+      r("anna@x.se", "Anna Ancient", 0, 10),
+      r("annika@x.se", "Annika", 500, 0),
+      r("bo@x.se", "Andreas Nilsson Nordin", 0, 0, 5), // fuzzy only for "ann" (a..n..n)? contains? no
+      r("annie@x.se", "Annie", 100, 900),
+    ];
+    const out = sortRecipientResults(list, "ann", "recent").map((x) => x.item.email);
+    expect(out).toEqual(["annika@x.se", "annie@x.se", "anna@x.se", "bo@x.se"]);
+  });
+
+  it("sorts A–Z within the containing matches", () => {
+    const list = [r("c@x.se", "Cecilia Ann"), r("a@x.se", "Ann Ek"), r("b@x.se", "Bo Annborg")];
+    expect(sortRecipientResults(list, "ann", "az").map((x) => x.item.name)).toEqual(["Ann Ek", "Bo Annborg", "Cecilia Ann"]);
+  });
+});

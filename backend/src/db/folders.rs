@@ -376,6 +376,25 @@ pub fn find_folder_by_attribute(conn: &Connection, attribute: &str) -> Result<Op
     .map_err(|e| e.to_string())
 }
 
+/// Whether mail in this folder was sent by the user, received, or is junk/trash
+/// (special-use flags from the cached folder list, else the folder's name).
+pub fn mail_direction(conn: &Connection, folder: &str) -> crate::db::contacts::MailDirection {
+    use crate::db::contacts::MailDirection;
+    let flags: String = conn
+        .query_row("SELECT flags FROM folders WHERE name = ?1", [folder], |r| r.get(0))
+        .unwrap_or_default();
+    if crate::folder_kind::flags_mark_junk_or_trash(&flags) || crate::folder_kind::is_junk_or_trash_name(folder) {
+        return MailDirection::Ignored;
+    }
+    let leaf = folder.rsplit(['/', '.']).next().unwrap_or(folder).to_lowercase();
+    let sent_name = matches!(leaf.as_str(), "sent" | "sent items" | "sent messages" | "sent mail" | "skickat" | "skickade objekt");
+    if flags.split([',', ' ']).any(|f| f.eq_ignore_ascii_case("\\Sent")) || sent_name {
+        MailDirection::Sent
+    } else {
+        MailDirection::Received
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
