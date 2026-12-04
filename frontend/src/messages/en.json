@@ -1277,7 +1277,15 @@
       "sending": "Sending…",
       "title": "Outbox",
       "to": "To: {recipient}{extra, plural, =0 {} other { +# more}}"
-    }
+    },
+    "archive": "Archive",
+    "deletePermanently": "Delete permanently",
+    "forward": "Forward",
+    "headers": "Headers",
+    "moveToTrash": "Move to Trash",
+    "plainText": "Plain text",
+    "reply": "Reply",
+    "unsnooze": "Unsnooze"
   },
   "folderTree": {
     "cancelRename": "Cancel rename",
@@ -1640,5 +1648,128 @@
     "wrongPasswordOrCode": "Wrong password or verification code",
     "footer": "Secure, private, and fast email.",
     "addAccountDescription": "Sign in to another email account"
+  },
+  "calendar": {
+    "title": "Calendar",
+    "newEvent": "New event",
+    "eventButton": "Event",
+    "views": {
+      "month": "Month",
+      "week": "Week",
+      "day": "Day",
+      "monthShort": "M",
+      "weekShort": "W",
+      "dayShort": "D"
+    },
+    "weekNumber": "w{week}",
+    "weekNumberTitle": "Week {week}",
+    "allDay": "All day",
+    "moreEvents": "+{count} more",
+    "eventCount": "{count, plural, one {# event} other {# events}}",
+    "colors": {
+      "blue": "Blue",
+      "red": "Red",
+      "green": "Green",
+      "yellow": "Yellow",
+      "purple": "Purple",
+      "pink": "Pink",
+      "orange": "Orange",
+      "teal": "Teal"
+    },
+    "form": {
+      "newTitle": "New event",
+      "editTitle": "Edit event",
+      "titlePlaceholder": "Event title",
+      "titleLabel": "Event title",
+      "calendar": "Calendar",
+      "thisServer": "Rave (this server)",
+      "color": "Colour",
+      "start": "Start",
+      "end": "End",
+      "location": "Location",
+      "addLocation": "Add location",
+      "description": "Description",
+      "addDescription": "Add description",
+      "descriptionPlaceholder": "Add description…",
+      "meetingLink": "Meeting link",
+      "addMeetingLink": "Add meeting link",
+      "attendees": "Attendees",
+      "addAttendees": "Add attendees",
+      "attendeesPlaceholder": "alice@example.com, bob@example.com",
+      "reminder": "Reminder",
+      "addReminder": "Add reminder",
+      "reminderBefore": "{duration} before",
+      "removeField": "{field, select, location {Remove location} description {Remove description} meetingUrl {Remove meeting link} attendees {Remove attendees} reminder {Remove reminder} other {Remove}}",
+      "create": "Create event",
+      "update": "Update event",
+      "saveFailed": "Could not save the event: {error}"
+    },
+    "detail": {
+      "joinMeeting": "Join meeting",
+      "organizer": "Organizer: {name}",
+      "inGoogle": "In Google Calendar",
+      "googleReadOnly": "From a read-only Google calendar",
+      "source": "Source: {source}",
+      "repeats": "Repeats",
+      "deleteEvent": "Delete event",
+      "confirmDelete": "Delete this event?",
+      "deleting": "Deleting…"
+    },
+    "contextMenu": {
+      "confirmDelete": "Delete \"{title}\"?",
+      "newEventAt": "New event at {time}",
+      "newEventOn": "New event on {date}",
+      "addSticker": "Add sticker"
+    },
+    "stickers": {
+      "title": "Sticker for {date}",
+      "remove": "Remove sticker"
+    },
+    "google": {
+      "status": {
+        "accepted": "Accepted",
+        "tentative": "Maybe",
+        "declined": "Declined",
+        "needsAction": "Not answered"
+      },
+      "answers": {
+        "yes": "Yes",
+        "maybe": "Maybe",
+        "no": "No"
+      },
+      "guestStatus": "{guest} – {status}",
+      "joinWith": "Join {name}",
+      "pin": "PIN {pin}",
+      "organizer": "organizer",
+      "you": "you",
+      "optional": "optional",
+      "invitationMail": "Invitation mail",
+      "openInGoogle": "Open in Google Calendar",
+      "going": "Going?",
+      "answerSent": "Answer sent",
+      "answerFailed": "Could not answer: {error}"
+    },
+    "dateField": {
+      "pickDate": "Pick a date",
+      "pickTime": "Pick a time",
+      "datePlaceholder": "YYYY-MM-DD",
+      "timePlaceholder": "HH:MM",
+      "dateTimePlaceholder": "YYYY-MM-DD HH:MM"
+    },
+    "recurrence": {
+      "daily": "{interval, plural, one {Daily} other {Every # days}}",
+      "weekdays": "Every weekday (Monday to Friday)",
+      "weekly": "{interval, plural, one {Weekly} other {Every # weeks}}",
+      "weeklyOn": "{interval, plural, one {Weekly on {days}} other {Every # weeks on {days}}}",
+      "monthly": "{interval, plural, one {Monthly} other {Every # months}}",
+      "monthlyOnDay": "{interval, plural, one {Monthly} other {Every # months}} on the {day, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}",
+      "monthlyOnLastDay": "{interval, plural, one {Monthly} other {Every # months}} on the last day",
+      "monthlyOnWeekday": "{interval, plural, one {Monthly} other {Every # months}} on the {ordinal, select, first {first} second {second} third {third} fourth {fourth} fifth {fifth} other {last}} {weekday, select, MO {Monday} TU {Tuesday} WE {Wednesday} TH {Thursday} FR {Friday} SA {Saturday} other {Sunday}}",
+      "yearly": "{interval, plural, one {Annually} other {Every # years}}",
+      "yearlyOn": "{interval, plural, one {Annually on {date}} other {Every # years on {date}}}",
+      "other": "Repeats",
+      "withCount": "{rule}, {count, plural, one {once} other {# times}}",
+      "withUntil": "{rule}, until {date}"
+    }
   }
 }

@@ -1,10 +1,11 @@
 "use client";
 
-import { appLocale } from "@/lib/dateLocale";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
+import { formatCalendarDate } from "@/lib/i18n/format";
 import type { StickerDef } from "@/types/sticker";
 
 type StickerPickerProps = {
@@ -27,6 +28,8 @@ export function StickerPicker({
   onRemove,
   onClose,
 }: StickerPickerProps) {
+  const t = useTranslations("calendar.stickers");
+  const tc = useTranslations("common");
   const backdropRef = useRef<HTMLDivElement>(null);
   const categories = useMemo(() => {
     const seen = new Set<string>();
@@ -58,9 +61,7 @@ export function StickerPicker({
 
   if (typeof document === "undefined" || !open) return null;
 
-  const label = date
-    ? date.toLocaleDateString(appLocale(), { month: "long", day: "numeric" })
-    : "";
+  const label = date ? formatCalendarDate(date, "dayMonthLong") : "";
 
   return createPortal(
     <div
@@ -72,11 +73,12 @@ export function StickerPicker({
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-border">
           <span className="text-sm font-medium text-foreground">
-            Sticker for {label}
+            {t("title", { date: label })}
           </span>
           <button
             type="button"
             onClick={onClose}
+            aria-label={tc("close")}
             className="rounded-full p-1 text-muted-foreground hover:bg-accent"
           >
             <X className="size-4" />
@@ -140,7 +142,7 @@ export function StickerPicker({
               onClick={() => { onRemove(); onClose(); }}
               className="w-full rounded-lg py-2 text-sm text-destructive hover:bg-destructive/10"
             >
-              Remove sticker
+              {t("remove")}
             </button>
           </div>
         )}

@@ -11,6 +11,7 @@ import { useCalendarStore } from "@/stores/useCalendarStore";
 import { getEventColorClasses, formatTime } from "./calendarUtils";
 import { EventChip } from "./EventChip";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 import type { CalendarEvent } from "@/types/calendar";
 
 /** State passed to EventListPopover when open. Null = closed. */
@@ -33,6 +34,7 @@ const POPOVER_MAX_HEIGHT = 320;
 const MARGIN = 8;
 
 export function EventListPopover({ state, onClose, timeFormat, onEventContextMenu }: EventListPopoverProps) {
+  const tc = useTranslations("common");
   const selectEvent = useCalendarStore((s) => s.selectEvent);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const motionProps = useMemo(() => createScaleFadeVariants(effectiveAnimationMode), [effectiveAnimationMode]);
@@ -87,6 +89,7 @@ export function EventListPopover({ state, onClose, timeFormat, onEventContextMen
             <button
               type="button"
               onClick={onClose}
+              aria-label={tc("close")}
               className="ml-2 shrink-0 text-muted-foreground hover:text-foreground"
             >
               <X className="size-3.5" />

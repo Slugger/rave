@@ -1,4 +1,4 @@
-import { appLocale } from "@/lib/dateLocale";
+import { capitalizeFirst, formatCalendarDate, formatClock, formatDateRange, formatWeekday } from "@/lib/i18n/format";
 /**
  * Calendar utility functions for date manipulation and formatting.
  */
@@ -9,25 +9,18 @@ import { appLocale } from "@/lib/dateLocale";
  * for swatches and accents.
  */
 export const EVENT_COLORS = [
-  { name: "Blue", value: "blue", bg: "bg-blue-500/20 border-l-[3px] border-blue-500", text: "text-blue-900 dark:text-blue-100", dot: "bg-blue-500" },
-  { name: "Red", value: "red", bg: "bg-red-500/20 border-l-[3px] border-red-500", text: "text-red-900 dark:text-red-100", dot: "bg-red-500" },
-  { name: "Green", value: "green", bg: "bg-green-500/20 border-l-[3px] border-green-500", text: "text-green-900 dark:text-green-100", dot: "bg-green-500" },
-  { name: "Yellow", value: "yellow", bg: "bg-yellow-500/20 border-l-[3px] border-yellow-500", text: "text-yellow-900 dark:text-yellow-100", dot: "bg-yellow-500" },
-  { name: "Purple", value: "purple", bg: "bg-purple-500/20 border-l-[3px] border-purple-500", text: "text-purple-900 dark:text-purple-100", dot: "bg-purple-500" },
-  { name: "Pink", value: "pink", bg: "bg-pink-500/20 border-l-[3px] border-pink-500", text: "text-pink-900 dark:text-pink-100", dot: "bg-pink-500" },
-  { name: "Orange", value: "orange", bg: "bg-orange-500/20 border-l-[3px] border-orange-500", text: "text-orange-900 dark:text-orange-100", dot: "bg-orange-500" },
-  { name: "Teal", value: "teal", bg: "bg-teal-500/20 border-l-[3px] border-teal-500", text: "text-teal-900 dark:text-teal-100", dot: "bg-teal-500" },
+  { value: "blue", bg: "bg-blue-500/20 border-l-[3px] border-blue-500", text: "text-blue-900 dark:text-blue-100", dot: "bg-blue-500" },
+  { value: "red", bg: "bg-red-500/20 border-l-[3px] border-red-500", text: "text-red-900 dark:text-red-100", dot: "bg-red-500" },
+  { value: "green", bg: "bg-green-500/20 border-l-[3px] border-green-500", text: "text-green-900 dark:text-green-100", dot: "bg-green-500" },
+  { value: "yellow", bg: "bg-yellow-500/20 border-l-[3px] border-yellow-500", text: "text-yellow-900 dark:text-yellow-100", dot: "bg-yellow-500" },
+  { value: "purple", bg: "bg-purple-500/20 border-l-[3px] border-purple-500", text: "text-purple-900 dark:text-purple-100", dot: "bg-purple-500" },
+  { value: "pink", bg: "bg-pink-500/20 border-l-[3px] border-pink-500", text: "text-pink-900 dark:text-pink-100", dot: "bg-pink-500" },
+  { value: "orange", bg: "bg-orange-500/20 border-l-[3px] border-orange-500", text: "text-orange-900 dark:text-orange-100", dot: "bg-orange-500" },
+  { value: "teal", bg: "bg-teal-500/20 border-l-[3px] border-teal-500", text: "text-teal-900 dark:text-teal-100", dot: "bg-teal-500" },
 ] as const;
 
-/** Reminder options in minutes. */
-export const REMINDER_OPTIONS = [
-  { label: "None", value: null },
-  { label: "5 minutes", value: 5 },
-  { label: "15 minutes", value: 15 },
-  { label: "30 minutes", value: 30 },
-  { label: "1 hour", value: 60 },
-  { label: "1 day", value: 1440 },
-] as const;
+/** Reminder options in minutes before the event (null: none). */
+export const REMINDER_OPTIONS = [null, 5, 15, 30, 60, 1440] as const;
 
 /** Get the color classes for an event by its color value. */
 export function getEventColorClasses(color: string | null): {
@@ -92,15 +85,9 @@ export function getWeekDays(date: Date, weekStartsOn: number): Date[] {
   return days;
 }
 
-/** Get abbreviated day names in the browser locale, starting from the given week start. */
+/** Abbreviated day names in the language shown ("Mon" / "Mån"), starting from the given week start. */
 export function getDayNames(weekStartsOn: number): string[] {
-  const fmt = new Intl.DateTimeFormat(appLocale(), { weekday: "short" });
-  const result: string[] = [];
-  for (let i = 0; i < 7; i++) {
-    // 2026-01-04 is a Sunday
-    result.push(fmt.format(new Date(2026, 0, 4 + ((i + weekStartsOn) % 7))));
-  }
-  return result;
+  return Array.from({ length: 7 }, (_, i) => capitalizeFirst(formatWeekday(i + weekStartsOn, "short")));
 }
 
 /** Check if two dates are the same calendar day. */
@@ -146,27 +133,17 @@ export function formatTime(
 ): string {
   const date = new Date(dateStr);
   if (isNaN(date.getTime())) return dateStr;
-
-  return date.toLocaleTimeString(appLocale(), {
-    hour: "numeric",
-    minute: "2-digit",
-    ...(format === "24h" && { hourCycle: "h23" }),
-  });
+  return formatClock(date, format === "24h");
 }
 
-/** Format month and year for header display. */
+/** Month and year for the header: "December 2026" (capitalised in Swedish too). */
 export function formatMonthYear(date: Date): string {
-  return date.toLocaleDateString(appLocale(), { month: "long", year: "numeric" });
+  return capitalizeFirst(formatCalendarDate(date, "monthYear"));
 }
 
-/** Format a date for day view header. */
+/** The day view's header: "Friday, December 4, 2026" / "Fredag 4 december 2026". */
 export function formatDayHeader(date: Date): string {
-  return date.toLocaleDateString(appLocale(), {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
+  return capitalizeFirst(formatCalendarDate(date, "full"));
 }
 
 /** Get the start of the visible range for month view. */
@@ -336,11 +313,10 @@ export function getThreeDayRange(date: Date): { start: string; end: string } {
   };
 }
 
-/** Format a 3-day range for the header in the browser locale (e.g. "Jun 28 – 30" or "28–30 jun"). */
+/** A 3-day range for the header in the language shown ("Jun 28 – 30" / "28–30 juni"). */
 export function formatThreeDayRange(date: Date): string {
   const days = getThreeDays(date);
-  return new Intl.DateTimeFormat(appLocale(), { month: "short", day: "numeric" })
-    .formatRange(days[0], days[2]);
+  return formatDateRange(days[0], days[2]);
 }
 
 /** Calculate top position and height for an event in a time grid. */

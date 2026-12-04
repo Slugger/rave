@@ -1,7 +1,6 @@
 "use client";
 
 import { EventDescription } from "./EventDescription";
-import { appLocale } from "@/lib/dateLocale";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence } from "framer-motion";
@@ -14,6 +13,7 @@ import {
   Pencil,
   Trash2,
   ExternalLink,
+  Repeat,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/Chip";
@@ -27,6 +27,9 @@ import { useFloatingWindow } from "@/hooks/useFloatingWindow";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
+import { formatCalendarDate, formatDateRange as formatDayRange } from "@/lib/i18n/format";
+import { describeRecurrence } from "@/lib/recurrence";
 
 /** Props for the EventDetail component. */
 type EventDetailProps = {
@@ -34,6 +37,9 @@ type EventDetailProps = {
 };
 
 export function EventDetail({ timeFormat }: EventDetailProps) {
+  const t = useTranslations("calendar");
+  const td = useTranslations("calendar.detail");
+  const tc = useTranslations("common");
   const selectedEvent = useCalendarStore((s) => s.selectedEvent);
   const selectEvent = useCalendarStore((s) => s.selectEvent);
   const isMobile = useIsMobile();
@@ -95,16 +101,13 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
 
   const formatDateRange = () => {
     if (!event) return "";
-    if (event.all_day) {
-      const start = new Date(event.start_time);
-      const end = new Date(event.end_time);
-      const startStr = start.toLocaleDateString(appLocale(), { weekday: "short", month: "short", day: "numeric" });
-      const endStr = end.toLocaleDateString(appLocale(), { weekday: "short", month: "short", day: "numeric" });
-      return startStr === endStr ? startStr : `${startStr} - ${endStr}`;
-    }
     const start = new Date(event.start_time);
-    const dateStr = start.toLocaleDateString(appLocale(), { weekday: "short", month: "short", day: "numeric" });
-    return `${dateStr}, ${formatTime(event.start_time, timeFormat)} - ${formatTime(event.end_time, timeFormat)}`;
+    if (event.all_day) {
+      // "Fri, Dec 4" or "Fri, Dec 4 – Sun, Dec 6" ("fre 4 dec.–sön 6 dec.")
+      return formatDayRange(start, new Date(event.end_time), "weekdayDayMonth");
+    }
+    const dateStr = formatCalendarDate(start, "weekdayDayMonth");
+    return `${dateStr}, ${formatTime(event.start_time, timeFormat)} – ${formatTime(event.end_time, timeFormat)}`;
   };
 
   if (typeof document === "undefined") return null;
@@ -168,6 +171,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                   size="icon-sm"
                   onClick={() => selectEvent(null)}
                   className="shrink-0 text-muted-foreground"
+                  aria-label={tc("close")}
                 >
                   <X className="size-4" />
                 </Button>
@@ -178,8 +182,15 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                 <div className="flex items-center gap-2 text-sm text-foreground">
                   <Clock className="size-4 shrink-0 text-muted-foreground" />
                   <span>{formatDateRange()}</span>
-                  {event!.all_day && <Chip variant="muted">All day</Chip>}
+                  {event!.all_day && <Chip variant="muted">{t("allDay")}</Chip>}
                 </div>
+
+                {event!.recurrence_rule && (
+                  <div className="flex items-center gap-2 text-sm text-foreground">
+                    <Repeat className="size-4 shrink-0 text-muted-foreground" aria-label={td("repeats")} />
+                    <span>{describeRecurrence(event!.recurrence_rule, new Date(event!.start_time))}</span>
+                  </div>
+                )}
 
                 {event!.location && (
                   <div className="flex items-start gap-2 text-sm text-foreground">
@@ -197,7 +208,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 truncate text-primary hover:underline"
                     >
-                      Join Meeting
+                      {td("joinMeeting")}
                       <ExternalLink className="size-3 shrink-0" />
                     </a>
                   </div>
@@ -220,7 +231,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
 
                 {event!.organizer && (
                   <div className="truncate text-xs text-muted-foreground">
-                    Organizer: {event!.organizer}
+                    {td("organizer", { name: event!.organizer })}
                   </div>
                 )}
 
@@ -232,11 +243,11 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
 
                 {event!.source === "google" || event!.source === "google-readonly" ? (
                   <div className="text-xs text-muted-foreground">
-                    {event!.source === "google" ? "In Google Calendar" : "From a read-only Google calendar"}
+                    {event!.source === "google" ? td("inGoogle") : td("googleReadOnly")}
                   </div>
                 ) : event!.source !== "manual" && (
                   <div className="text-xs text-muted-foreground">
-                    Source: {event!.source}
+                    {td("source", { source: event!.source })}
                   </div>
                 )}
               </div>
@@ -245,7 +256,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
               {event!.source !== "google-readonly" && <div className="mt-4 flex justify-end gap-2">
                 <Button variant="outline" size="sm" onClick={handleEdit} className="gap-1.5">
                   <Pencil className="size-3.5" />
-                  Edit
+                  {tc("edit")}
                 </Button>
                 <div ref={deleteConfirmRef} className="relative">
                   <Button
@@ -253,9 +264,10 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                     size="sm"
                     onClick={() => setDeleteConfirmOpen((v) => !v)}
                     className="gap-1.5"
+                    title={td("deleteEvent")}
                   >
                     <Trash2 className="size-3.5" />
-                    Delete
+                    {tc("delete")}
                   </Button>
                   <AnimatePresence>
                     {deleteConfirmOpen && (
@@ -266,10 +278,10 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                         exit="exit"
                         className="absolute bottom-full right-0 z-20 mb-1 w-52 rounded-lg border border-border bg-background p-3 shadow-lg"
                       >
-                        <p className="mb-3 text-sm font-medium text-foreground">Delete this event?</p>
+                        <p className="mb-3 text-sm font-medium text-foreground">{td("confirmDelete")}</p>
                         <div className="flex justify-end gap-2">
                           <Button variant="outline" size="sm" onClick={() => setDeleteConfirmOpen(false)}>
-                            Cancel
+                            {tc("cancel")}
                           </Button>
                           <Button
                             variant="destructive"
@@ -280,7 +292,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                               setDeleteConfirmOpen(false);
                             }}
                           >
-                            {deleteEvent.isPending ? "Deleting..." : "Delete"}
+                            {deleteEvent.isPending ? td("deleting") : tc("delete")}
                           </Button>
                         </div>
                       </AnimatedDiv>

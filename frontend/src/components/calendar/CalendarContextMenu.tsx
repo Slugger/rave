@@ -1,6 +1,5 @@
 "use client";
 
-import { appLocale } from "@/lib/dateLocale";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence } from "framer-motion";
@@ -11,6 +10,8 @@ import { useUiStore } from "@/stores/useUiStore";
 import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useDeleteEvent } from "@/hooks/useCalendar";
 import { formatTime, formatDateISO } from "./calendarUtils";
+import { useTranslations } from "@/lib/i18n";
+import { formatCalendarDate } from "@/lib/i18n/format";
 
 /**
  * Context menu state. Null = closed.
@@ -37,6 +38,9 @@ const MENU_MAX_HEIGHT = 160;
 const MARGIN = 8;
 
 export function CalendarContextMenu({ state, onClose, timeFormat, onAddSticker }: CalendarContextMenuProps) {
+  const t = useTranslations("calendar.contextMenu");
+  const td = useTranslations("calendar.detail");
+  const tc = useTranslations("common");
   const openEventForm = useCalendarStore((s) => s.openEventForm);
   const setDate = useCalendarStore((s) => s.setDate);
   const selectEvent = useCalendarStore((s) => s.selectEvent);
@@ -101,7 +105,7 @@ export function CalendarContextMenu({ state, onClose, timeFormat, onAddSticker }
                 className="flex w-full items-center gap-2.5 px-3 py-1.5 text-sm text-foreground hover:bg-accent"
               >
                 <Pencil className="size-3.5 shrink-0 text-muted-foreground" />
-                Edit
+                {tc("edit")}
               </button>
               <button
                 type="button"
@@ -109,7 +113,7 @@ export function CalendarContextMenu({ state, onClose, timeFormat, onAddSticker }
                 className="flex w-full items-center gap-2.5 px-3 py-1.5 text-sm text-destructive hover:bg-destructive/10"
               >
                 <Trash2 className="size-3.5 shrink-0" />
-                Delete
+                {tc("delete")}
               </button>
             </>
           )}
@@ -117,7 +121,7 @@ export function CalendarContextMenu({ state, onClose, timeFormat, onAddSticker }
           {state.type === "event" && confirmDelete && (
             <div className="px-3 py-2">
               <p className="mb-2 truncate text-xs text-muted-foreground">
-                Delete &quot;{state.eventTitle}&quot;?
+                {t("confirmDelete", { title: state.eventTitle })}
               </p>
               <div className="flex gap-2">
                 <button
@@ -125,7 +129,7 @@ export function CalendarContextMenu({ state, onClose, timeFormat, onAddSticker }
                   onClick={() => setConfirmDelete(false)}
                   className="flex-1 rounded border border-input px-2 py-1 text-xs hover:bg-accent"
                 >
-                  Cancel
+                  {tc("cancel")}
                 </button>
                 <button
                   type="button"
@@ -137,7 +141,7 @@ export function CalendarContextMenu({ state, onClose, timeFormat, onAddSticker }
                   }}
                   className="flex-1 rounded bg-destructive px-2 py-1 text-xs text-destructive-foreground hover:bg-destructive/80 disabled:opacity-50"
                 >
-                  {deleteEvent.isPending ? "Deleting..." : "Delete"}
+                  {deleteEvent.isPending ? td("deleting") : tc("delete")}
                 </button>
               </div>
             </div>
@@ -157,10 +161,12 @@ export function CalendarContextMenu({ state, onClose, timeFormat, onAddSticker }
             >
               <Plus className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="truncate">
-                New event at {formatTime(
-                  `${formatDateISO(state.date)}T${String(state.hour).padStart(2, "0")}:00:00`,
-                  timeFormat,
-                )}
+                {t("newEventAt", {
+                  time: formatTime(
+                    `${formatDateISO(state.date)}T${String(state.hour).padStart(2, "0")}:00:00`,
+                    timeFormat,
+                  ),
+                })}
               </span>
             </button>
           )}
@@ -178,7 +184,7 @@ export function CalendarContextMenu({ state, onClose, timeFormat, onAddSticker }
               >
                 <Plus className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="truncate">
-                  New event on {state.date.toLocaleDateString(appLocale(), { month: "short", day: "numeric" })}
+                  {t("newEventOn", { date: formatCalendarDate(state.date, "dayMonth") })}
                 </span>
               </button>
               {onAddSticker && (
@@ -188,7 +194,7 @@ export function CalendarContextMenu({ state, onClose, timeFormat, onAddSticker }
                   className="flex w-full items-center gap-2.5 px-3 py-1.5 text-sm text-foreground hover:bg-accent"
                 >
                   <Smile className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate">Add sticker</span>
+                  <span className="truncate">{t("addSticker")}</span>
                 </button>
               )}
             </>

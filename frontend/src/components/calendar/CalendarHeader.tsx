@@ -1,6 +1,5 @@
 "use client";
 
-import { useMemo } from "react";
 import { ChevronLeft, ChevronRight, Plus, Calendar } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useCalendarStore } from "@/stores/useCalendarStore";
@@ -11,6 +10,7 @@ import {
 } from "./calendarUtils";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { cn } from "@/lib/utils";
+import { useTranslations } from "@/lib/i18n";
 
 type CalendarHeaderProps = {
   onPrev: () => void;
@@ -24,17 +24,22 @@ export function CalendarHeader({ onPrev, onNext, onToday }: CalendarHeaderProps)
   const setViewMode = useCalendarStore((s) => s.setViewMode);
   const openEventForm = useCalendarStore((s) => s.openEventForm);
   const isMobile = useIsMobile();
+  const t = useTranslations("calendar");
+  const tc = useTranslations("common");
+  const tt = useTranslations("time");
 
-  const headerText = useMemo(() => {
-    if (viewMode === "day") return formatDayHeader(selectedDate);
-    if (viewMode === "week" && isMobile) return formatThreeDayRange(selectedDate);
-    return formatMonthYear(selectedDate);
-  }, [viewMode, selectedDate, isMobile]);
+  // Not memoized: the names follow the language (useTranslations re-renders on a change).
+  const headerText =
+    viewMode === "day"
+      ? formatDayHeader(selectedDate)
+      : viewMode === "week" && isMobile
+        ? formatThreeDayRange(selectedDate)
+        : formatMonthYear(selectedDate);
 
   const viewModes: Array<{ label: string; short: string; value: "month" | "week" | "day" }> = [
-    { label: "Month", short: "M", value: "month" },
-    { label: "Week", short: "W", value: "week" },
-    { label: "Day", short: "D", value: "day" },
+    { label: t("views.month"), short: t("views.monthShort"), value: "month" },
+    { label: t("views.week"), short: t("views.weekShort"), value: "week" },
+    { label: t("views.day"), short: t("views.dayShort"), value: "day" },
   ];
 
   return (
@@ -42,18 +47,18 @@ export function CalendarHeader({ onPrev, onNext, onToday }: CalendarHeaderProps)
       {/* Calendar icon - desktop only shows label */}
       <div className="hidden items-center gap-2 md:flex">
         <Calendar className="size-5 text-primary" />
-        <h1 className="text-base font-semibold text-foreground">Calendar</h1>
+        <h1 className="text-base font-semibold text-foreground">{t("title")}</h1>
       </div>
 
       {/* Nav controls */}
       <div className="flex items-center gap-1">
         <Button variant="outline" size="sm" onClick={onToday} className="hidden sm:inline-flex">
-          Today
+          {tt("today")}
         </Button>
-        <Button variant="ghost" size="icon-sm" onClick={onPrev}>
+        <Button variant="ghost" size="icon-sm" onClick={onPrev} aria-label={tc("previous")}>
           <ChevronLeft className="size-4" />
         </Button>
-        <Button variant="ghost" size="icon-sm" onClick={onNext}>
+        <Button variant="ghost" size="icon-sm" onClick={onNext} aria-label={tc("next")}>
           <ChevronRight className="size-4" />
         </Button>
       </div>
@@ -67,6 +72,8 @@ export function CalendarHeader({ onPrev, onNext, onToday }: CalendarHeaderProps)
             key={m.value}
             type="button"
             onClick={() => setViewMode(m.value)}
+            aria-label={m.label}
+            aria-pressed={viewMode === m.value}
             className={cn(
               "h-8 px-2 text-xs font-medium transition-colors first:rounded-l-md last:rounded-r-md md:px-3",
               viewMode === m.value
@@ -81,9 +88,9 @@ export function CalendarHeader({ onPrev, onNext, onToday }: CalendarHeaderProps)
       </div>
 
       {/* Add event */}
-      <Button size="sm" onClick={() => openEventForm()} className="gap-1.5">
+      <Button size="sm" onClick={() => openEventForm()} className="gap-1.5" aria-label={t("newEvent")}>
         <Plus className="size-4" />
-        <span className="hidden sm:inline">Event</span>
+        <span className="hidden sm:inline">{t("eventButton")}</span>
       </Button>
     </div>
   );

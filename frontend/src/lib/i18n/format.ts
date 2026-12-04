@@ -118,3 +118,69 @@ export function formatDate(value: string | Date | number): string {
   const date = value instanceof Date ? value : new Date(value);
   return date.toLocaleDateString(appLocale(), { dateStyle: "medium" });
 }
+
+/** The first letter in upper case, for a date that starts a heading ("december 2026" → "December 2026"). */
+export function capitalizeFirst(text: string): string {
+  return text ? text.charAt(0).toLocaleUpperCase(appLocale()) + text.slice(1) : text;
+}
+
+/**
+ * The clock time of a calendar event: "2:05 PM" / "14:05". `hour24` forces a
+ * 24-hour clock (the calendar's time format setting); otherwise the language
+ * (and region) decides.
+ */
+export function formatClock(date: Date, hour24 = false): string {
+  return date.toLocaleTimeString(appLocale(), {
+    hour: "numeric",
+    minute: "2-digit",
+    ...(hour24 && { hourCycle: "h23" }),
+  });
+}
+
+/** Ways the calendar writes a date. */
+export type CalendarDateStyle =
+  /** "December 2026" / "december 2026" */
+  | "monthYear"
+  /** "Dec 4" / "4 dec." */
+  | "dayMonth"
+  /** "December 4" / "4 december" */
+  | "dayMonthLong"
+  /** "Fri, Dec 4" / "fre 4 dec." */
+  | "weekdayDayMonth"
+  /** "Friday, December 4" / "fredag 4 december" */
+  | "weekdayDayMonthLong"
+  /** "Friday, December 4, 2026" / "fredag 4 december 2026" */
+  | "full";
+
+const CALENDAR_DATE: Record<CalendarDateStyle, Intl.DateTimeFormatOptions> = {
+  monthYear: { month: "long", year: "numeric" },
+  dayMonth: { month: "short", day: "numeric" },
+  dayMonthLong: { month: "long", day: "numeric" },
+  weekdayDayMonth: { weekday: "short", month: "short", day: "numeric" },
+  weekdayDayMonthLong: { weekday: "long", month: "long", day: "numeric" },
+  full: { weekday: "long", month: "long", day: "numeric", year: "numeric" },
+};
+
+/** A date in the calendar, in the language shown (see CalendarDateStyle). */
+export function formatCalendarDate(date: Date, style: CalendarDateStyle): string {
+  return date.toLocaleDateString(appLocale(), CALENDAR_DATE[style]);
+}
+
+/**
+ * Two dates as a range, the shared parts written once: "Dec 4 – 6" /
+ * "4–6 dec.", "Dec 30, 2026 – Jan 1, 2027" / "30 dec. 2026–1 jan. 2027".
+ */
+export function formatDateRange(start: Date, end: Date, style: "dayMonth" | "weekdayDayMonth" = "dayMonth"): string {
+  return new Intl.DateTimeFormat(appLocale(), CALENDAR_DATE[style]).formatRange(start, end);
+}
+
+/** A weekday by number (0 = Sunday … 6 = Saturday): "Mon" / "mån", "Monday" / "måndag". */
+export function formatWeekday(day: number, width: "short" | "long" = "short"): string {
+  // 2026-01-04 is a Sunday.
+  return new Date(2026, 0, 4 + (((day % 7) + 7) % 7)).toLocaleDateString(appLocale(), { weekday: width });
+}
+
+/** "Monday, Tuesday and Friday" / "måndag, tisdag och fredag". */
+export function formatList(items: readonly string[], type: "conjunction" | "disjunction" = "conjunction"): string {
+  return new Intl.ListFormat(appLocale(), { style: "long", type }).format(items);
+}
