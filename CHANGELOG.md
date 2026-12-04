@@ -8,6 +8,10 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- Server-side link checks (`net_guard`) also refuse 0.0.0.0/8, 192.0.0.0/24, 198.18.0.0/15,
+  240.0.0.0/4, fec0::/10, and IPv6 addresses that carry a private IPv4 (NAT64 64:ff9b::/96,
+  IPv4-compatible, 6to4).
+
 - The calendar's next/previous month from the 29th–31st skipped a month (31 January went to 3 March); the day is now kept within the month.
 - Every sync (30 s) scanned the whole messages table looking for messages to index, reading hundreds of MB each time on a large mailbox; a partial index (V063) makes it nearly free.
 - Add account failed for an account with two-factor authentication: the dialog now asks for the code, like the login page.
@@ -35,18 +39,28 @@ version may change configuration or behaviour. Details of each change are in
   checks run) or IMAP APPEND with the original arrival time and flags. Optional fetching of the
   source's spam folder into Junk, and spam reporting both ways: moving a fetched message into or out
   of Junk here, in any mail program, moves it at the source too. Optional cleanup at the source
-  (keep N days, with a preview): only mail known to have reached this server goes to the source's
-  trash (Gmail: from All Mail). The server is found from the address (Thunderbird's ISPDB, the
-  domain's autoconfig, DNS SRV). Passwords are stored encrypted. *Sign in with Google / Microsoft*
-  (OAuth, SASL XOAUTH2) when the admin sets up the apps; Outlook.com and Hotmail need it. Status per
+  (keep N days, with a preview): only mail proven to have reached this server goes to the source's
+  trash (Gmail: from All Mail): delivered according to the ledger, or with a copy here of the same
+  Message-ID, sender, Date and size (the user's own mail: in Sent), so a forged Message-ID cannot
+  get real mail thrown away. Mail the server here refused, or over `FETCH_MAX_MESSAGE_MB` (50),
+  stays at the source, listed as not delivered with the reason. A full mailbox (also LMTP
+  552 5.2.2) waits and is retried; a refused LMTP recipient stops fetching without losing mail. The server is found from the address (Thunderbird's ISPDB, the
+  domain's autoconfig, DNS SRV; IP literals refused). Passwords and tokens are stored encrypted with a
+  key per purpose, bound to the user and account, and a saved password is used only for the server
+  and login it was entered for. *Sign in with Google / Microsoft* (OAuth with PKCE, SASL XOAUTH2)
+  when the admin sets up the apps; Outlook.com and Hotmail need it. At most `FETCH_MAX_ACCOUNTS`
+  (10) accounts per user. Status per
   account in the tab and under Settings → Account → Status. See
   [docs/other-accounts.md](docs/other-accounts.md); `FETCH_ACCOUNTS_ENABLED`, `FETCH_ALLOWED_PORTS`,
-  `FETCH_ALLOW_PRIVATE_HOSTS`, `FETCH_ALLOW_PLAIN_IMAP` (tests only), `LMTP_*`, `MICROSOFT_*`.
+  `FETCH_ALLOW_PRIVATE_HOSTS`, `FETCH_ALLOW_PLAIN_IMAP` (tests only), `FETCH_MAX_MESSAGE_MB`,
+  `FETCH_MAX_ACCOUNTS`, `LMTP_*`, `MICROSOFT_*`.
 - **Send through** (Settings → Identities, V066): an identity can send through a connected account
   (its app password or OAuth token) or another SMTP server (host, port, SSL/TLS or STARTTLS, login;
   e.g. a Mailgun relay) instead of the default server, with *Test login* and *Send test message*.
   Send now, undo send, Send later, replies and forwards all use the From identity's server. The
-  password is stored encrypted and never shown again. `IDENTITY_SMTP_ENABLED`.
+  password is stored encrypted and never shown again, and used only for the server and login it
+  was entered for; a connected account's login only goes to that account's own SMTP server. The
+  connection goes to the address checked against private networks. `IDENTITY_SMTP_ENABLED`.
 - **Swedish translation** of the app shell and navigation (icon rail, bottom tabs, command
   palette, keyboard shortcuts), the message list, bulk actions, the reading pane and its
   actions, the folder tree and all of Settings, compose (editor, recipients, templates,
