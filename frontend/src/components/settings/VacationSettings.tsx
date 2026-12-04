@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useVacation, useUpdateVacation } from "@/hooks/useVacation";
 import type { UpdateVacationResponder } from "@/types/vacation";
 import { cn } from "@/lib/utils";
+import { DateTimeField } from "@/components/calendar/DateTimeField";
 
 function Toggle({
   label,
@@ -133,24 +134,22 @@ export function VacationSettings() {
               <label className="block text-sm font-medium mb-1" htmlFor="vac-start">
                 Start date (optional)
               </label>
-              <input
+              <DateTimeField
                 id="vac-start"
-                type="date"
-                value={startDate}
-                onChange={(e) => set("start_date", e.target.value || null)}
-                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
+                dateOnly
+                value={startDate ?? ""}
+                onChange={(v) => set("start_date", v || null)}
               />
             </div>
             <div>
               <label className="block text-sm font-medium mb-1" htmlFor="vac-end">
                 End date (optional)
               </label>
-              <input
+              <DateTimeField
                 id="vac-end"
-                type="date"
-                value={endDate}
-                onChange={(e) => set("end_date", e.target.value || null)}
-                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
+                dateOnly
+                value={endDate ?? ""}
+                onChange={(v) => set("end_date", v || null)}
               />
             </div>
           </div>

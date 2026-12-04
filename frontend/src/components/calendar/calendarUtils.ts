@@ -94,7 +94,7 @@ export function getWeekDays(date: Date, weekStartsOn: number): Date[] {
 
 /** Get abbreviated day names in the browser locale, starting from the given week start. */
 export function getDayNames(weekStartsOn: number): string[] {
-  const fmt = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+  const fmt = new Intl.DateTimeFormat(appLocale(), { weekday: "short" });
   const result: string[] = [];
   for (let i = 0; i < 7; i++) {
     // 2026-01-04 is a Sunday
@@ -339,7 +339,7 @@ export function getThreeDayRange(date: Date): { start: string; end: string } {
 /** Format a 3-day range for the header in the browser locale (e.g. "Jun 28 – 30" or "28–30 jun"). */
 export function formatThreeDayRange(date: Date): string {
   const days = getThreeDays(date);
-  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" })
+  return new Intl.DateTimeFormat(appLocale(), { month: "short", day: "numeric" })
     .formatRange(days[0], days[2]);
 }
 

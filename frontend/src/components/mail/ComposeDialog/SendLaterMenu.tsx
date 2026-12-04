@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Popover } from "radix-ui";
 import { CalendarClock, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { DateTimeField } from "@/components/calendar/DateTimeField";
 import {
   formatSendTime,
   fromLocalInputValue,
@@ -97,15 +98,7 @@ export function SendLaterMenu({ disabled, onPick }: SendLaterMenuProps) {
                 if (customAt && customAt.getTime() > Date.now()) pick(customAt);
               }}
             >
-              <input
-                type="datetime-local"
-                aria-label="Send at"
-                value={custom}
-                min={toLocalInputValue(now)}
-                onChange={(e) => setCustom(e.target.value)}
-                className="w-full rounded-md border border-border bg-background px-2 py-1 text-sm"
-                autoFocus
-              />
+              <DateTimeField ariaLabel="Send at" value={custom} onChange={setCustom} autoFocus />
               {custom && !customValid && (
                 <p className="text-xs text-destructive">Pick a time in the future.</p>
               )}

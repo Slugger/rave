@@ -11,6 +11,8 @@ version may change configuration or behaviour. Details of each change are in
   Google (as the calendar's Yes/Maybe/No does), so the calendar shows it and Google
   tells the organizer; other accepted invitations are added to Rave's own calendar.
   The invitation card shows your current answer.
+- The ISO date format now holds in every date and time field (vacation dates,
+  snooze, send later, quiet hours), not only in the event form.
 
 ## [0.3.0] – 2026-12-04
 

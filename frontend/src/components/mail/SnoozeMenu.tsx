@@ -14,6 +14,7 @@ import {
   tomorrowMorning,
 } from "@/lib/snooze";
 import { cn } from "@/lib/utils";
+import { DateTimeField } from "@/components/calendar/DateTimeField";
 
 /** The quick picks and a custom date and time. */
 export function SnoozePicker({ onPick }: { onPick: (at: Date) => void }) {
@@ -49,13 +50,10 @@ export function SnoozePicker({ onPick }: { onPick: (at: Date) => void }) {
             if (picked && picked.getTime() > Date.now()) onPick(picked);
           }}
         >
-          <input
-            type="datetime-local"
-            aria-label="Snooze until date and time"
+          <DateTimeField
+            ariaLabel="Snooze until date and time"
             value={value}
-            min={toLocalInputValue(now)}
-            onChange={(e) => setValue(e.target.value)}
-            className="rounded border border-input bg-background px-2 py-1 text-sm text-foreground outline-none focus:border-ring focus:ring-1 focus:ring-ring/50"
+            onChange={setValue}
             autoFocus
           />
           <Button type="submit" size="sm" disabled={!valid}>

@@ -1,30 +1,42 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CalendarDays } from "lucide-react";
+import { CalendarDays, Clock } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { getDateFormat } from "@/lib/dateLocale";
+import { cn } from "@/lib/utils";
 
 /**
- * A date or date-and-time field. The browser's own field writes the date the
- * way the browser's language does (03/12/2026); with the ISO date format it is
- * a text field written 2026-12-03 08:23, with a button for the browser's picker.
- * The value is always `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`.
+ * A date, date-and-time or time field. The browser's own field writes the date
+ * (and the clock) the way the browser's language does (03/12/2026, 6:00 PM);
+ * with the ISO date format it is a text field written 2026-12-03 08:23 (or
+ * 18:00), with a button for the browser's picker. The value is always
+ * `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM` or `HH:MM`. Use it for every date or time
+ * the user types, so the "Date format" setting holds everywhere.
  */
 export function DateTimeField({
   id,
   value,
   dateOnly,
+  timeOnly,
   onChange,
   required,
+  ariaLabel,
+  autoFocus,
+  className,
 }: {
-  id: string;
+  id?: string;
   value: string;
-  dateOnly: boolean;
+  dateOnly?: boolean;
+  timeOnly?: boolean;
   onChange: (value: string) => void;
   required?: boolean;
+  ariaLabel?: string;
+  autoFocus?: boolean;
+  className?: string;
 }) {
   const iso = getDateFormat() === "iso";
+  const nativeType = timeOnly ? "time" : dateOnly ? "date" : "datetime-local";
   const pickerRef = useRef<HTMLInputElement>(null);
   const shown = value.replace("T", " ");
   const [draft, setDraft] = useState(shown);
@@ -36,18 +48,29 @@ export function DateTimeField({
     return (
       <Input
         id={id}
-        type={dateOnly ? "date" : "datetime-local"}
+        type={nativeType}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         required={required}
+        aria-label={ariaLabel}
+        autoFocus={autoFocus}
+        className={className}
       />
     );
   }
 
-  const pattern = dateOnly ? /^\d{4}-\d{2}-\d{2}$/ : /^\d{4}-\d{2}-\d{2}[ T]\d{1,2}:\d{2}$/;
+  const pattern = timeOnly
+    ? /^\d{1,2}:\d{2}$/
+    : dateOnly
+      ? /^\d{4}-\d{2}-\d{2}$/
+      : /^\d{4}-\d{2}-\d{2}[ T]\d{1,2}:\d{2}$/;
   const commit = (text: string) => {
     const t = text.trim();
     if (!pattern.test(t)) return;
+    if (timeOnly) {
+      onChange(t.padStart(5, "0"));
+      return;
+    }
     const [d, time] = t.split(/[ T]/);
     onChange(dateOnly ? d : `${d}T${time.padStart(5, "0")}`);
   };
@@ -58,26 +81,28 @@ export function DateTimeField({
         id={id}
         value={draft}
         inputMode="numeric"
-        placeholder={dateOnly ? "YYYY-MM-DD" : "YYYY-MM-DD HH:MM"}
+        placeholder={timeOnly ? "HH:MM" : dateOnly ? "YYYY-MM-DD" : "YYYY-MM-DD HH:MM"}
+        aria-label={ariaLabel}
+        autoFocus={autoFocus}
         onChange={(e) => {
           setDraft(e.target.value);
           commit(e.target.value);
         }}
         onBlur={() => setDraft(shown)}
         required={required}
-        className="pr-9"
+        className={cn("pr-9", className)}
       />
       <button
         type="button"
-        aria-label="Pick a date"
+        aria-label={timeOnly ? "Pick a time" : "Pick a date"}
         onClick={() => pickerRef.current?.showPicker?.()}
         className="absolute right-1 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent"
       >
-        <CalendarDays className="size-4" />
+        {timeOnly ? <Clock className="size-4" /> : <CalendarDays className="size-4" />}
       </button>
       <input
         ref={pickerRef}
-        type={dateOnly ? "date" : "datetime-local"}
+        type={nativeType}
         value={value}
         onChange={(e) => e.target.value && onChange(e.target.value)}
         tabIndex={-1}

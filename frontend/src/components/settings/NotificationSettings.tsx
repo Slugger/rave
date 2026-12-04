@@ -14,6 +14,7 @@ import { useFolders } from "@/hooks/useFolders";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { decodeImapUtf7 } from "@/lib/imapUtf7";
+import { DateTimeField } from "@/components/calendar/DateTimeField";
 
 function Toggle({
   label,
@@ -197,20 +198,20 @@ export function NotificationSettings() {
             <div className="flex items-center gap-4 rounded-lg border border-border p-4">
               <div className="flex flex-1 flex-col gap-1">
                 <label className="text-xs font-medium text-muted-foreground">From</label>
-                <input
-                  type="time"
+                <DateTimeField
+                  timeOnly
+                  ariaLabel="From"
                   value={quietHours.start}
-                  onChange={(e) => updateQuietHours({ start: e.target.value })}
-                  className="rounded-md border border-border bg-background px-2 py-1 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                  onChange={(v) => updateQuietHours({ start: v })}
                 />
               </div>
               <div className="flex flex-1 flex-col gap-1">
                 <label className="text-xs font-medium text-muted-foreground">To</label>
-                <input
-                  type="time"
+                <DateTimeField
+                  timeOnly
+                  ariaLabel="To"
                   value={quietHours.end}
-                  onChange={(e) => updateQuietHours({ end: e.target.value })}
-                  className="rounded-md border border-border bg-background px-2 py-1 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                  onChange={(v) => updateQuietHours({ end: v })}
                 />
               </div>
               <p className="mt-4 self-end text-xs text-muted-foreground">
