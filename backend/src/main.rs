@@ -141,21 +141,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db_pool_manager.clone(),
     ));
 
-    // Keep watching mail for push notifications and the vacation responder
-    // while no Rav window is open.
-    if !config.background_watch {
-        tracing::info!("Background mail watch off (BACKGROUND_WATCH=false)");
-    } else if let Err(e) = realtime::background::init(
-        &config.data_dir,
-        Duration::from_secs(config.session_timeout_hours * 3600),
-        Arc::clone(&idle_manager),
-        Arc::clone(&sync_worker_manager),
-        transport.clone(),
-        Arc::clone(&db_pool_manager),
-    ) {
-        tracing::warn!(error = %e, "Background mail watch disabled");
-    }
-
     let outbox_worker_manager = Arc::new(realtime::outbox_worker::OutboxWorkerManager::new(
         config.clone(),
         imap_client.clone(),
@@ -164,6 +149,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         event_bus.clone(),
         db_pool_manager.clone(),
     ));
+
+    // Keep watching mail for push notifications and the vacation responder,
+    // and sending scheduled mail, while no Rav window is open.
+    if !config.background_watch {
+        tracing::info!("Background mail watch off (BACKGROUND_WATCH=false)");
+    } else if let Err(e) = realtime::background::init(
+        &config.data_dir,
+        Duration::from_secs(config.session_timeout_hours * 3600),
+        Arc::clone(&idle_manager),
+        Arc::clone(&sync_worker_manager),
+        Arc::clone(&outbox_worker_manager),
+        transport.clone(),
+        Arc::clone(&db_pool_manager),
+    ) {
+        tracing::warn!(error = %e, "Background mail watch disabled");
+    }
 
     // Load or generate the MFA encryption key from the data directory.
     let mfa_crypto = Arc::new(MfaCrypto::from_data_dir(&config.data_dir)?);

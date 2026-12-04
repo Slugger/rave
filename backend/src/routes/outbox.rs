@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::extract::Path as AxumPath;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -38,8 +38,39 @@ pub struct StatusResponse {
     pub status: String,
 }
 
+/// Furthest ahead a message can be scheduled.
+const MAX_SCHEDULE_DAYS: i64 = 366;
+
+fn iso(t: DateTime<Utc>) -> String {
+    t.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+/// When a queued message goes, and whether it was scheduled by the user:
+/// the requested `send_at` if it lies beyond the undo-send window, else the
+/// undo-send delay from now (a time already past sends as a normal send).
+pub(crate) fn resolve_send_after(
+    now: DateTime<Utc>,
+    undo_delay_secs: i64,
+    send_at: Option<&str>,
+) -> Result<(String, bool), AppError> {
+    let undo_deadline = now + chrono::Duration::seconds(undo_delay_secs.max(0));
+    let Some(raw) = send_at.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok((iso(undo_deadline), false));
+    };
+    let at = DateTime::parse_from_rfc3339(raw)
+        .map_err(|_| AppError::BadRequest("send_at must be an RFC 3339 date and time".to_string()))?
+        .with_timezone(&Utc);
+    if at > now + chrono::Duration::days(MAX_SCHEDULE_DAYS) {
+        return Err(AppError::BadRequest("send_at is more than a year ahead".to_string()));
+    }
+    if at <= undo_deadline {
+        return Ok((iso(undo_deadline), false));
+    }
+    Ok((iso(at), true))
+}
+
 /// `POST /api/outbox` — Queue a message for sending after the user's
-/// undo-send delay. Returns immediately; the actual SMTP send happens in
+/// undo-send delay, or at `send_at` ("Send later"). Returns immediately; the actual SMTP send happens in
 /// the background via `OutboxWorkerManager`.
 pub async fn enqueue_handler(
     Extension(session): Extension<SessionState>,
@@ -64,11 +95,13 @@ pub async fn enqueue_handler(
         .map(|p| serde_json::to_string(&p).map_err(|e| AppError::InternalError(e.to_string())))
         .transpose()?;
 
+    // Checked up front so a bad time is a 400, not an internal error.
+    resolve_send_after(Utc::now(), 0, req.send_at.as_deref())?;
+
     let entry = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         let delay_secs = db::display_preferences::get_preferences(conn)?.undo_send_delay;
-        let send_after = (Utc::now() + chrono::Duration::seconds(delay_secs.max(0)))
-            .format("%Y-%m-%dT%H:%M:%SZ")
-            .to_string();
+        let (send_after, scheduled) = resolve_send_after(Utc::now(), delay_secs, req.send_at.as_deref())
+            .map_err(|e| e.to_string())?;
 
         let id = Uuid::new_v4().to_string();
         db::outbox::enqueue(conn, &NewOutboxEntry {
@@ -85,6 +118,7 @@ pub async fn enqueue_handler(
             from_identity_id: req.from_identity_id,
             pgp_json: pgp_json.as_deref(),
             send_after: &send_after,
+            scheduled,
         })
     })
     .await
@@ -208,4 +242,85 @@ pub async fn retry_handler(
         .await;
 
     Ok(Json(StatusResponse { status: "scheduled".to_string() }).into_response())
+}
+
+/// `POST /api/outbox/{id}/send-now` — Send a scheduled message right away
+/// instead of at its chosen time.
+pub async fn send_now_handler(
+    Extension(session): Extension<SessionState>,
+    Extension(outbox_worker_manager): Extension<Arc<OutboxWorkerManager>>,
+    Extension(event_bus): Extension<Arc<EventBus>>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Response, AppError> {
+    let moved = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
+        let id = id.clone();
+        move |conn| db::outbox::send_now(conn, &id, &iso(Utc::now()))
+    })
+    .await
+    .map_err(AppError::InternalError)?;
+    if !moved {
+        return Err(AppError::NotFound("No scheduled outbox entry with that id".to_string()));
+    }
+
+    outbox_worker_manager
+        .ensure_worker(session.user_hash.clone(), session.email.clone(), session.password.clone())
+        .notify_one();
+
+    event_bus
+        .publish(&session.user_hash, MailEvent::OutboxStateChanged {
+            id,
+            state: "scheduled".to_string(),
+            fail_reason: None,
+        })
+        .await;
+
+    Ok(Json(StatusResponse { status: "scheduled".to_string() }).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn now() -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-12-04T12:00:00Z").unwrap().with_timezone(&Utc)
+    }
+
+    #[test]
+    fn without_send_at_the_undo_delay_applies() {
+        assert_eq!(resolve_send_after(now(), 10, None).unwrap(), ("2026-12-04T12:00:10Z".to_string(), false));
+        assert_eq!(resolve_send_after(now(), 0, Some("")).unwrap(), ("2026-12-04T12:00:00Z".to_string(), false));
+    }
+
+    #[test]
+    fn a_future_send_at_is_scheduled_in_utc() {
+        // 08:00 in Stockholm (UTC+1 in December) is 07:00 UTC.
+        assert_eq!(
+            resolve_send_after(now(), 5, Some("2026-12-07T08:00:00+01:00")).unwrap(),
+            ("2026-12-07T07:00:00Z".to_string(), true),
+        );
+        assert_eq!(
+            resolve_send_after(now(), 5, Some("2026-12-04T13:00:00.000Z")).unwrap(),
+            ("2026-12-04T13:00:00Z".to_string(), true),
+        );
+    }
+
+    #[test]
+    fn a_send_at_inside_the_undo_window_or_past_is_a_normal_send() {
+        assert_eq!(
+            resolve_send_after(now(), 10, Some("2026-12-04T11:00:00Z")).unwrap(),
+            ("2026-12-04T12:00:10Z".to_string(), false),
+        );
+        assert_eq!(
+            resolve_send_after(now(), 10, Some("2026-12-04T12:00:05Z")).unwrap(),
+            ("2026-12-04T12:00:10Z".to_string(), false),
+        );
+    }
+
+    #[test]
+    fn bad_or_far_send_at_is_rejected() {
+        assert!(resolve_send_after(now(), 5, Some("tomorrow")).is_err());
+        assert!(resolve_send_after(now(), 5, Some("2026-12-07 08:00")).is_err());
+        assert!(resolve_send_after(now(), 5, Some("2028-01-01T00:00:00Z")).is_err());
+    }
 }

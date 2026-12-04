@@ -6,13 +6,9 @@ votes are welcome in the issues.
 
 ## Next
 
-- **Send later**: pick a send time in compose. The outbox that already handles *Undo send* holds
-  the message until then.
 - **Snooze**: hide a message until a chosen time; the server brings it back to the inbox (with a
   push) even when no Rave window is open.
 - **Templates**: canned replies per account, picked from compose.
-- **Attachment reminder**: warn before sending when the text mentions an attachment and none is
-  added.
 
 ## Later
 

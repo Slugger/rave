@@ -107,6 +107,15 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   are under Display);
   the account switcher only appears with more than one account, and the side rail is reduced to the
   views, theme and Settings.
+- **Send later**: the arrow next to *Send* offers Tomorrow 08:00, Monday 08:00, In 1 hour or a
+  chosen date and time (the browser's local time). The message is saved as a draft and waits in the
+  Outbox, which shows its send time and offers *Send now*, *Cancel* (back to Drafts, to edit there)
+  and *Discard*. The server sends it on time with no Rave window open and after a restart (the
+  background watch keeps the login while scheduled mail waits; with `BACKGROUND_WATCH=false`, or
+  after signing out, it goes at the next sign-in). The Sent copy is made at the actual send time.
+- **Attachment reminder**: *Send* and *Send later* ask "You mentioned an attachment but none is
+  added. Send anyway?" when the text you wrote (not the quote or the signature) mentions one, in
+  English, Swedish or German (attach, enclosed, bifogad, bilaga, Anhang, angehängt, …).
 
 *Calendars*
 

@@ -19,4 +19,10 @@ from_identity_id: number | null,
 /**
  * PGP/MIME parameters computed by the client-side worker.
  */
-pgp: PgpSendRequest | null, };
+pgp: PgpSendRequest | null, 
+/**
+ * "Send later": when to send, as an RFC 3339 instant (the browser
+ * turns the user's local pick into UTC). Only the outbox honours it;
+ * absent or null means the usual undo-send delay.
+ */
+send_at: string | null, };

@@ -253,6 +253,8 @@ vi.mock("../ComposeDialog/index", () => ({
   stripHtml: (value: string) => value,
   generateId: () => "draft-1",
   DiscardAlertDialog: () => null,
+  AttachmentReminderDialog: () => null,
+  SendLaterMenu: () => null,
   AttachmentPreviewDialog: () => null,
 }));
 

@@ -375,6 +375,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/outbox", get(outbox::list_handler).post(outbox::enqueue_handler))
         .route("/outbox/{id}", delete(outbox::delete_handler))
         .route("/outbox/{id}/retry", post(outbox::retry_handler))
+        .route("/outbox/{id}/send-now", post(outbox::send_now_handler))
         .route(
             "/messages/{folder}/{uid}",
             delete(messages::delete_message_handler),

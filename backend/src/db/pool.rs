@@ -215,6 +215,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (44, include_str!("../../migrations/V044__known_address_recency.sql")),
     (45, include_str!("../../migrations/V045__drop_malformed_addresses.sql")),
     (46, include_str!("../../migrations/V046__drop_junk_only_addresses.sql")),
+    (47, include_str!("../../migrations/V047__scheduled_send.sql")),
 ];
 
 #[cfg(test)]

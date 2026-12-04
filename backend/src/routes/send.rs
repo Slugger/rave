@@ -250,6 +250,11 @@ pub struct SendRequest {
     pub from_identity_id: Option<i64>,
     /// PGP/MIME parameters computed by the client-side worker.
     pub pgp: Option<PgpSendRequest>,
+    /// "Send later": when to send, as an RFC 3339 instant (the browser
+    /// turns the user's local pick into UTC). Only the outbox honours it;
+    /// absent or null means the usual undo-send delay.
+    #[serde(default)]
+    pub send_at: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
