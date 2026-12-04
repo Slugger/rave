@@ -3,6 +3,9 @@ use std::sync::Mutex;
 
 use crate::error::ConnectError;
 
+/// One `store_keywords` call: (folder, uids, keywords, add).
+pub type KeywordStore = (String, Vec<u32>, Vec<String>, bool);
+
 /// A mock IMAP client that returns pre-loaded data.
 ///
 /// Uses interior mutability (`Mutex`) so it can be shared behind `&self`.
@@ -20,6 +23,10 @@ pub struct MockImapClient {
     /// UIDs whose BODYSTRUCTURE "fails to parse": `fetch_headers` errors if
     /// the requested set contains any of them, `fetch_headers_basic` doesn't.
     unparseable_uids: Mutex<Vec<u32>>,
+    /// Folders whose PERMANENTFLAGS allow no new keywords.
+    keywordless_folders: Mutex<Vec<String>>,
+    /// Every `store_keywords` call that stored: (folder, uids, keywords, add).
+    pub keyword_stores: Mutex<Vec<KeywordStore>>,
 }
 
 impl MockImapClient {
@@ -35,6 +42,8 @@ impl MockImapClient {
             appended: Mutex::new(Vec::new()),
             next_uid: Mutex::new(1),
             unparseable_uids: Mutex::new(Vec::new()),
+            keywordless_folders: Mutex::new(Vec::new()),
+            keyword_stores: Mutex::new(Vec::new()),
         }
     }
 
@@ -73,6 +82,12 @@ impl MockImapClient {
     /// Make `fetch_headers` fail for any UID set containing one of these.
     pub fn with_unparseable_uids(self, uids: Vec<u32>) -> Self {
         *self.unparseable_uids.lock().unwrap() = uids;
+        self
+    }
+
+    /// Folders where `store_keywords` refuses to add keywords.
+    pub fn with_keywordless_folders(self, folders: &[&str]) -> Self {
+        *self.keywordless_folders.lock().unwrap() = folders.iter().map(|f| f.to_string()).collect();
         self
     }
 
@@ -292,6 +307,29 @@ impl ImapClient for MockImapClient {
             return Err(clone_error(err));
         }
         Ok(())
+    }
+
+    async fn store_keywords(
+        &self,
+        _creds: &ImapCredentials,
+        folder: &str,
+        uids: &[u32],
+        keywords: &[&str],
+        add: bool,
+    ) -> Result<bool, ImapError> {
+        if let Some(ref err) = *self.should_fail.lock().unwrap() {
+            return Err(clone_error(err));
+        }
+        if add && self.keywordless_folders.lock().unwrap().iter().any(|f| f == folder) {
+            return Ok(false);
+        }
+        self.keyword_stores.lock().unwrap().push((
+            folder.to_string(),
+            uids.to_vec(),
+            keywords.iter().map(|k| k.to_string()).collect(),
+            add,
+        ));
+        Ok(true)
     }
 
     async fn move_message_bulk(

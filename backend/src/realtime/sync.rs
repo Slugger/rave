@@ -140,7 +140,17 @@ pub(crate) async fn run_sync(ctx: SyncCtx<'_>) -> Result<(), String> {
         }
     }
 
+    // ── Tags: keywords from before, keywords from other clients ──────
+    if push_pending_tag_keywords(ctx).await {
+        any_changes = true;
+    }
     if any_changes {
+        // Keywords other mail programs set become tags (one pass over the
+        // distinct flag lists); the FolderUpdated below reloads the tag list.
+        let discovered = db::pool::with_user_db(db_pool_manager, user_hash, db::tags::discover_keyword_tags).await;
+        if let Err(e) = discovered {
+            tracing::debug!(error = %e, "Tag keyword scan failed");
+        }
         event_bus.publish(user_hash, MailEvent::FolderUpdated { folder: None }).await;
     }
 
@@ -152,6 +162,61 @@ pub(crate) async fn run_sync(ctx: SyncCtx<'_>) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Tags given before tags were IMAP keywords live in `message_tags`. Push
+/// them to the server as keywords once (V051 sets the marker); where the
+/// server refuses new keywords they stay local. Returns whether any cached
+/// flags changed. A connection error leaves the marker for the next cycle.
+async fn push_pending_tag_keywords(ctx: SyncCtx<'_>) -> bool {
+    let SyncCtx { user_hash, creds, imap_client, db_pool_manager, .. } = ctx;
+    let pending = match db::pool::with_user_db(db_pool_manager, user_hash, db::tags::pending_keyword_pushes).await {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::debug!(error = %e, "Reading local tags to push failed");
+            return false;
+        }
+    };
+    if pending.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    for db::tags::PendingPush { tag_id, keyword, folder, uids } in pending {
+        let stored = match imap_client.store_keywords(creds, &folder, &uids, &[keyword.as_str()], true).await {
+            Ok(stored) => stored,
+            // No connection: try again next cycle.
+            Err(e @ (crate::imap::client::ImapError::ConnectionFailed(_)
+            | crate::imap::client::ImapError::AuthenticationFailed)) => {
+                tracing::debug!(error = %e, folder = %folder, "Pushing tag keywords failed; retrying next sync");
+                return changed;
+            }
+            // The folder is gone or refuses the command: those tags stay local.
+            Err(e) => {
+                tracing::info!(error = %e, folder = %folder, "Could not push tag keywords; tags there stay in Rav only");
+                continue;
+            }
+        };
+        if !stored {
+            tracing::info!(folder = %folder, "Server refuses new keywords; tags there stay in Rav only");
+            continue;
+        }
+        let result = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+            db::tags::set_keyword_in_cache(conn, &folder, &uids, &keyword, true)?;
+            for uid in &uids {
+                db::tags::remove_tag_from_message(conn, &tag_id, *uid, &folder)?;
+            }
+            Ok(())
+        })
+        .await;
+        if let Err(e) = result {
+            tracing::warn!(error = %e, "Recording pushed tag keywords failed");
+            return changed;
+        }
+        changed = true;
+    }
+    let _ = db::pool::with_user_db(db_pool_manager, user_hash, db::tags::finish_keyword_pushes).await;
+    tracing::info!("Local tags pushed to the server as IMAP keywords");
+    changed
 }
 
 /// Batch size for one deep-index query.
@@ -1033,6 +1098,51 @@ mod tests {
         .unwrap();
 
         user_hash
+    }
+
+    #[tokio::test]
+    async fn local_tags_are_pushed_as_keywords_once() {
+        let data_dir = TempDir::new().unwrap();
+        let user_hash = seed_user_with_one_message(data_dir.path(), 0).await;
+        let db_pool_manager = test_db_pool_manager(data_dir.path());
+        db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| {
+            db::folders::upsert_folder(conn, UpsertFolderParams { name: "Archive", delimiter: None, parent: None, flags_csv: "", is_subscribed: true, total_count: 1, unread_count: 0, uid_validity: 1, highest_modseq: 0 })?;
+            db::messages::upsert_message(conn, "Archive", 7, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "Old", from_address: "carol@example.com", from_name: "Carol", to_json: "[]", cc_json: "[]", date: "2024-01-01T00:00:00Z", date_epoch: 1, flags_csv: "\\Seen", size: 512, has_attachments: false, snippet: "", reaction: None })?;
+            db::tags::create_tag(conn, "t1", "Urgent", "#000")?;
+            db::tags::add_tag_to_message(conn, "t1", 1, "INBOX")?;
+            db::tags::add_tag_to_message(conn, "t1", 7, "Archive")?;
+            conn.execute("INSERT INTO user_meta (key, value) VALUES ('tags_to_push', '1')", []).map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let mock = Arc::new(MockImapClient::new().with_keywordless_folders(&["Archive"]));
+        let creds = test_creds();
+        let event_bus = EventBus::new();
+        let search_engine = crate::search::engine::SearchEngine::new(data_dir.path().to_path_buf());
+        let ctx = SyncCtx { user_hash: &user_hash, creds: &creds, imap_client: mock.as_ref(), event_bus: &event_bus, search_engine: &search_engine, db_pool_manager: &db_pool_manager };
+        assert!(push_pending_tag_keywords(ctx).await);
+        // A second cycle has nothing left to push.
+        assert!(!push_pending_tag_keywords(ctx).await);
+        assert_eq!(
+            *mock.keyword_stores.lock().unwrap(),
+            [("INBOX".to_string(), vec![1], vec!["urgent".to_string()], true)]
+        );
+
+        let (inbox_flags, local) = db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| {
+            let flags = db::messages::get_single_message(conn, "INBOX", 1)?.unwrap().flags;
+            let local: Vec<(String, u32)> = conn
+                .prepare("SELECT message_folder, message_uid FROM message_tags").unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+                .collect::<Result<_, _>>().unwrap();
+            Ok((flags, local))
+        })
+        .await
+        .unwrap();
+        assert_eq!(inbox_flags, "urgent");
+        // The folder that refuses keywords keeps its tag locally.
+        assert_eq!(local, [("Archive".to_string(), 7)]);
     }
 
     #[test]

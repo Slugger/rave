@@ -22,7 +22,6 @@ votes are welcome in the issues.
 - **Swipe actions** in the message list on phones.
 - **Offline reading** of recent mail in the installed app.
 - **Export** a message or thread as `.eml`/mbox; forward as attachment.
-- **Tags as IMAP keywords**, so other clients see them.
 - **Large attachments as links**.
 
 ## Maybe

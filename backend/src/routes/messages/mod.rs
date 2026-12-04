@@ -327,7 +327,8 @@ pub async fn list_messages(
                 }
 
             // Batch-fetch tags for all messages in this page.
-            let message_refs: Vec<(u32, &str)> = threaded.iter().map(|t| (t.msg.uid, t.msg.folder.as_str())).collect();
+            let message_refs: Vec<(u32, &str, &str)> =
+                threaded.iter().map(|t| (t.msg.uid, t.msg.folder.as_str(), t.msg.flags.as_str())).collect();
             let tags_map = db::tags::get_tags_for_messages(conn, &message_refs).unwrap_or_default();
 
             Ok(PageResult { threaded, total_count, tags_map })

@@ -9,6 +9,12 @@ version may change configuration or behaviour. Details of each change are in
 ### Added
 - `has:invite` (also `has:meeting`, `is:invite`) finds meeting invitations, so they
   can be a saved search.
+- **Tags are IMAP keywords** on the mail server, so Thunderbird and other mail
+  programs see the same tags (Thunderbird's Important/Work/Personal/To Do/Later are
+  `$label1`–`$label5`). Keywords other programs set show up as tags; renaming a tag
+  keeps its keyword, deleting it removes the keyword from its messages. Tags given
+  before are moved to the server on the next sync. On a server that does not allow
+  new keywords, tags stay in Rave and the app says so.
 
 ### Fixed
 - Answering a meeting invitation sent to a connected Google account answers it in

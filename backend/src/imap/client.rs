@@ -184,6 +184,29 @@ pub trait ImapClient: Send + Sync {
         flags: &[&str],
     ) -> Result<(), ImapError>;
 
+    /// Add or remove keywords (tags) on messages in one IMAP command.
+    ///
+    /// Adding checks the folder's PERMANENTFLAGS first: when the server
+    /// neither allows new keywords (`\*`) nor lists these ones, nothing is
+    /// stored and `Ok(false)` comes back, so the caller can keep the tag
+    /// locally instead. A server that sends no PERMANENTFLAGS is tried.
+    /// Removing always runs and returns `Ok(true)`.
+    async fn store_keywords(
+        &self,
+        creds: &ImapCredentials,
+        folder: &str,
+        uids: &[u32],
+        keywords: &[&str],
+        add: bool,
+    ) -> Result<bool, ImapError> {
+        if add {
+            self.add_flags_bulk(creds, folder, uids, keywords).await?;
+        } else {
+            self.remove_flags_bulk(creds, folder, uids, keywords).await?;
+        }
+        Ok(true)
+    }
+
     /// Move multiple messages from one folder to another in one IMAP command.
     async fn move_message_bulk(
         &self,
@@ -1106,6 +1129,40 @@ impl ImapClient for RealImapClient {
         Ok(())
     }
 
+    async fn store_keywords(
+        &self,
+        creds: &ImapCredentials,
+        folder: &str,
+        uids: &[u32],
+        keywords: &[&str],
+        add: bool,
+    ) -> Result<bool, ImapError> {
+        if uids.is_empty() || keywords.is_empty() {
+            return Ok(true);
+        }
+        let mut session = self.cache.acquire(creds, &self.transport.imap_connect_host, &self.transport.imap_connector).await?;
+        let mailbox = session.select(folder).await.map_err(map_imap_error)?;
+        if add && !keywords_permitted(&mailbox.permanent_flags, keywords) {
+            self.cache.release(creds, session);
+            return Ok(false);
+        }
+
+        let uid_set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let flags_str = format!("{}FLAGS.SILENT ({})", if add { '+' } else { '-' }, keywords.join(" "));
+        {
+            let mut store_stream = session
+                .uid_store(&uid_set, &flags_str)
+                .await
+                .map_err(map_imap_error)?;
+            while let Some(result) = store_stream.next().await {
+                result.map_err(map_imap_error)?;
+            }
+        }
+
+        self.cache.release(creds, session);
+        Ok(true)
+    }
+
     async fn move_message_bulk(
         &self,
         creds: &ImapCredentials,
@@ -1574,6 +1631,18 @@ impl ImapClient for RealImapClient {
 
 /// Inspect the top-level MIME content type of a parsed message and return
 /// PGP status if the message uses RFC 3156 PGP/MIME structure.
+/// Whether a folder with these PERMANENTFLAGS keeps `keywords`: `\*` allows
+/// new keywords; otherwise each must be listed. No PERMANENTFLAGS at all
+/// means the server didn't say, and storing is tried.
+fn keywords_permitted(permanent: &[async_imap::types::Flag<'_>], keywords: &[&str]) -> bool {
+    use async_imap::types::Flag;
+    permanent.is_empty()
+        || permanent.iter().any(|f| matches!(f, Flag::MayCreate))
+        || keywords.iter().all(|k| {
+            permanent.iter().any(|f| matches!(f, Flag::Custom(c) if c.eq_ignore_ascii_case(k)))
+        })
+}
+
 fn detect_pgp_mime(
     parsed: &mail_parser::Message<'_>,
 ) -> Option<crate::imap::types::PgpMessageStatus> {
@@ -1653,6 +1722,19 @@ fn find_part_content(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keywords_permitted_by_permanentflags() {
+        use async_imap::types::Flag;
+        use std::borrow::Cow;
+        let may_create = [Flag::Seen, Flag::MayCreate];
+        let fixed = [Flag::Seen, Flag::Custom(Cow::Borrowed("$label1"))];
+        assert!(keywords_permitted(&may_create, &["work"]));
+        assert!(keywords_permitted(&[], &["work"]));
+        assert!(keywords_permitted(&fixed, &["$Label1"]));
+        assert!(!keywords_permitted(&fixed, &["work"]));
+        assert!(!keywords_permitted(&[Flag::Seen], &["work"]));
+    }
 
     fn parse(raw: &str) -> mail_parser::Message<'_> {
         mail_parser::MessageParser::default()
