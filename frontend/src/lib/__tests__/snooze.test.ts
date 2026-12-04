@@ -83,7 +83,7 @@ describe("custom time and labels", () => {
 
   it("labels a wake time by weekday within the week", () => {
     const now = local(2026, 12, 4, 12); // Friday
-    expect(formatSnoozeTime(local(2026, 12, 4, 18), now)).toMatch(/18[:.]00/);
+    expect(formatSnoozeTime(local(2026, 12, 4, 18), now)).toMatch(/18[:.]00|0?6[:.]00\s?PM/i); // 24 h or 12 h clock, by locale
     expect(formatSnoozeTime(local(2026, 12, 7, 8), now)).toMatch(/Mon.*08[:.]00/);
     expect(formatSnoozeTime(local(2026, 12, 20, 8), now)).toMatch(/(Dec.*20|20.*Dec).*08[:.]00/);
   });
