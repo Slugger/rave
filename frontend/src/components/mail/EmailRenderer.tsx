@@ -2,7 +2,6 @@
 
 import { useRef, useCallback, useEffect, useState, useMemo } from "react";
 import { useUiStore } from "@/stores/useUiStore";
-import { useAuthStore } from "@/stores/useAuthStore";
 import { useServerCapability } from "@/hooks/usePgp";
 import type { EmailTheme } from "@/types/message";
 
@@ -12,22 +11,6 @@ interface EmailRendererProps {
   blockRemoteResources?: boolean;
   theme?: "light" | "dark" | "auto";
   emailTheme?: EmailTheme | null;
-  /**
-   * `/api/messages/{folder}/{uid}/inline` for a message whose HTML is the cached
-   * body. Its embedded data: images are then loaded from there instead, so "Save
-   * image as" gets the attachment's filename rather than "download".
-   */
-  inlineImageBase?: string;
-}
-
-/** Same pattern as the backend's inline image route (routes/messages/inline_image.rs). */
-const DATA_IMAGE = /data:(image\/[\w.+-]+);base64,([A-Za-z0-9+/=]+)/g;
-
-/** Point the n-th data: image at `{base}/{n}`; the length lets the server check it. */
-export function linkInlineImages(html: string, base: string, accountId: string | null): string {
-  let n = 0;
-  const account = accountId ? `&account_id=${encodeURIComponent(accountId)}` : "";
-  return html.replace(DATA_IMAGE, (_m, _type: string, b64: string) => `${base}/${n++}?len=${b64.length}${account}`);
 }
 
 // We want to
@@ -35,7 +18,8 @@ const MAX_SAFE_CHARACTERS = 150000;
 
 /**
  * Origin allowed for images in the mail iframe: the server's privacy image proxy
- * (/api/img/...) and inline images (/api/messages/.../inline/...). The iframe is a
+ * (/api/img/...) and inline (cid:) images, which the server links to
+ * /api/inline/{key}/{part}/{filename}. The iframe is a
  * srcdoc document with `allow-same-origin` but without `allow-scripts`, so it shares
  * Rav's origin (cookies go with its image requests) yet runs no script; its CSP
  * names the origin explicitly.
@@ -154,7 +138,6 @@ export function EmailRenderer({
   blockRemoteResources = false,
   theme = "auto",
   emailTheme,
-  inlineImageBase,
 }: EmailRendererProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   // With the image proxy on, the server already points every remote image at
@@ -264,11 +247,9 @@ export function EmailRenderer({
     if (!html) return null;
 
     // We ensure that nothing is more than the cap to avoid performance issues with extremely large emails.
-    // Embedded images (data: URIs, e.g. a cid: screenshot inlined by the server) do not
-    // count: they are set aside while measuring and cutting, and put back afterwards.
-    const source = inlineImageBase
-      ? linkInlineImages(html, inlineImageBase, useAuthStore.getState().activeAccountId)
-      : html;
+    // Embedded images (data: URIs the sender wrote into the HTML) do not count:
+    // they are set aside while measuring and cutting, and put back afterwards.
+    const source = html;
     const dataUris: string[] = [];
     const measured = source.replace(/data:[\w.+-]+\/[\w.+-]+;base64,[A-Za-z0-9+/=\s]+/g, (m) => `__RAV_DATA_${dataUris.push(m) - 1}__`);
     let clipped = measured;
@@ -584,7 +565,7 @@ export function EmailRenderer({
   </style>
 </body>
 </html>`;
-  }, [html, inlineImageBase, imageProxyOn, blockRemoteResources, emailTheme, shouldInvert, isDark]);
+  }, [html, imageProxyOn, blockRemoteResources, emailTheme, shouldInvert, isDark]);
 
   const surface: "html" | "text" | "empty" = wrappedHtml ? "html" : text ? "text" : "empty";
   const textSignature = text ? `${text.length}:${text}` : null;

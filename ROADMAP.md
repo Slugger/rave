@@ -31,6 +31,3 @@ votes are welcome in the issues.
 
 ## Under the hood
 
-- Inline images stored apart from the cached HTML (smaller payloads, no regex passes over
-  megabytes).
-- A Content-Security-Policy for the app itself.

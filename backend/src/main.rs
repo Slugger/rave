@@ -2,12 +2,14 @@
 
 mod calendar;
 mod config;
+mod csp;
 mod error;
 mod db;
 mod email_theme;
 mod folder_cipher;
 mod folder_kind;
 mod image_proxy;
+mod inline_parts;
 mod imap;
 mod imap_utf7;
 mod tag_keywords;

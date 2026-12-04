@@ -40,6 +40,17 @@ version may change configuration or behaviour. Details of each change are in
   instead of a Message-ID search in the destination (still the fallback), also for
   snoozed mail coming back.
 
+### Changed
+- Inline (cid:) images are stored apart from the cached HTML (one row per image)
+  instead of as base64 inside it: opening a mail with a 1 MB screenshot sends about
+  1 KB of JSON instead of 1.3 MB, and the image loads from `/api/inline/…` with its
+  own filename. Replies and forwards send quoted images as real inline parts.
+  Messages cached before are converted the first time they are opened.
+- The app's pages carry a **Content-Security-Policy**: scripts only from Rave
+  itself and the inline bootstrap scripts the build hashes (`csp-hashes.json`),
+  no plugins, no framing, forms and `<base>` limited to Rave. `CSP_ENABLED=false`
+  turns it off.
+
 ### Fixed
 - Search results show the messages' tags (color dots), as the message list does.
 - Deleting a tag removes its keyword from every message on the mail server, in every

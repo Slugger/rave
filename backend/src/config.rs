@@ -99,6 +99,12 @@ pub struct AppConfig {
     #[serde(default)]
     pub image_proxy_enabled: bool,
 
+    /// Send a Content-Security-Policy with the web app's pages (inline scripts
+    /// allowed by the hashes the frontend build writes to csp-hashes.json).
+    /// Set to false to turn it off.
+    #[serde(default = "default_true")]
+    pub csp_enabled: bool,
+
     /// Keep watching mail (push notifications, vacation responder) while no
     /// Rav window is open. This keeps the user's IMAP login encrypted on disk
     /// (in the user's database, with the key in data_dir/background.key); set
@@ -317,6 +323,7 @@ mod tests {
         assert_eq!(config.static_dir, "./static");
         assert_eq!(config.environment, "development");
         assert!(config.allow_custom_mail_servers);
+        assert!(config.csp_enabled);
         assert_eq!(config.db_pool_max_connections_per_user, 4);
         assert_eq!(config.db_pool_idle_timeout_secs, 600);
         assert_eq!(config.db_pool_max_users, 500);

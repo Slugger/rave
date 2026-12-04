@@ -368,7 +368,7 @@ pub fn create_router(svc: AppServices) -> Router {
             get(messages::download_attachment),
         )
         .route(
-            "/messages/{folder}/{uid}/inline/{n}",
+            "/inline/{key}/{part}/{name}",
             get(messages::inline_image::inline_image),
         )
         .route("/messages/move", post(messages::move_message_handler))
@@ -611,7 +611,11 @@ pub fn create_router(svc: AppServices) -> Router {
         .route_service("/mail", ServeFile::new(&mail_page))
         .route_service("/mail/", ServeFile::new(&mail_page))
         .fallback_service(static_service)
-        .layer(middleware::from_fn(static_cache_headers));
+        .layer(middleware::from_fn(static_cache_headers))
+        .layer(middleware::from_fn({
+            let csp = crate::csp::AppCsp::load(&config);
+            move |req, next| crate::csp::apply(csp.clone(), req, next)
+        }));
 
     // If BASE_PATH is set (e.g. "/rav"), nest the entire app under that prefix.
     let router = match config.base_path.as_deref() {

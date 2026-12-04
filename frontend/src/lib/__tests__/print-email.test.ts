@@ -22,6 +22,15 @@ describe("print-email", () => {
     expect(doc).not.toContain("</pre><script>");
   });
 
+  it("lets inline images load from Rav's own /api/inline route", () => {
+    const doc = buildPrintFrameDocument({
+      subject: "",
+      html: `<img src="/api/inline/0123456789abcdef0123456789abcdef/0/a.png">`,
+      text: null,
+    });
+    expect(doc).toContain(`img-src ${window.location.origin} data:`);
+  });
+
   it("escapes HTML special characters", () => {
     expect(escapeHtml(`<>&"'`)).toBe("&lt;&gt;&amp;&quot;&#39;");
   });

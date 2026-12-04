@@ -117,10 +117,32 @@ pub(crate) async fn perform_send(
     };
 
     // Load attachments from draft if draft_id is provided.
-    let attachments = if let Some(ref draft_id) = job.draft_id {
+    let mut attachments = if let Some(ref draft_id) = job.draft_id {
         load_draft_attachments(db_pool_manager, &creds.user_hash, draft_id).await?
     } else {
         vec![]
+    };
+
+    // A quoted reply or a forward shows the original's inline images from
+    // /api/inline/...; send them as cid: parts of this message instead.
+    let html_body = match job.html_body {
+        Some(html) if html.contains("/api/inline/") => {
+            let (html, parts) = db::pool::with_user_db(db_pool_manager, &creds.user_hash, move |conn| {
+                Ok(crate::inline_parts::resolve_for_send(&html, |key, part| {
+                    db::inline_parts::get(conn, key, part).ok().flatten()
+                }))
+            })
+            .await
+            .map_err(AppError::InternalError)?;
+            attachments.extend(parts.into_iter().map(|p| AttachmentData {
+                filename: crate::inline_parts::display_name(p.filename.as_deref(), &p.content_type, p.part),
+                content_type: p.content_type,
+                data: p.data,
+                content_id: Some(p.content_id),
+            }));
+            Some(html)
+        }
+        other => other,
     };
 
     let message = SendableMessage {
@@ -130,7 +152,7 @@ pub(crate) async fn perform_send(
         bcc: job.bcc,
         subject: job.subject,
         text_body: job.text_body,
-        html_body: job.html_body,
+        html_body,
         in_reply_to: job.in_reply_to,
         references: job.references,
         attachments,
