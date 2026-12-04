@@ -267,6 +267,24 @@ pub fn search_known_addresses(
     Ok(addresses)
 }
 
+/// Whether an address from a message header is a real address worth suggesting:
+/// one `@`, a dotted domain, no spaces or quotes, and not one of the stand-ins
+/// IMAP servers put in for headers they could not parse (`MISSING_DOMAIN`,
+/// `SYNTAX_ERROR`, undecoded `=?charset?…?=` words).
+pub fn is_plausible_address(email: &str) -> bool {
+    let Some((local, domain)) = email.split_once('@') else { return false };
+    !local.is_empty()
+        && email.len() <= 254
+        && !domain.contains('@')
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && !email.chars().any(|c| c.is_whitespace() || matches!(c, '"' | '<' | '>' | ',' | ';'))
+        && !email.contains("=?")
+        && !domain.eq_ignore_ascii_case("MISSING_DOMAIN")
+        && !domain.eq_ignore_ascii_case("SYNTAX_ERROR")
+}
+
 /// `(last_sent, last_received)` per lower-cased known address.
 pub fn address_recency(conn: &Connection) -> Result<std::collections::HashMap<String, (i64, i64)>, String> {
     let mut stmt = conn
@@ -301,7 +319,7 @@ pub fn populate_known_addresses(
     date_epoch: i64,
     direction: MailDirection,
 ) -> Result<(), String> {
-    if !from_address.is_empty() {
+    if is_plausible_address(from_address) {
         let received = if direction == MailDirection::Received { date_epoch } else { 0 };
         conn.execute(
             "INSERT INTO known_addresses (email, name, last_received) VALUES (?1, ?2, ?3)
@@ -333,7 +351,7 @@ fn insert_addresses_from_json(conn: &Connection, json: &str, last_sent: i64) -> 
             .get("address")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        if email.is_empty() {
+        if !is_plausible_address(email) {
             continue;
         }
         let name = entry.get("name").and_then(|v| v.as_str()).unwrap_or("");
@@ -689,5 +707,23 @@ mod tests {
         assert_eq!(r["bob@test.com"], (100, 200));
         assert_eq!(r["me@test.com"], (0, 0));
         assert_eq!(r["spam@test.com"], (0, 0));
+    }
+
+    #[test]
+    fn implausible_addresses_are_not_kept() {
+        for bad in [
+            "=?ISO-8859-1?Q?=22H=E5kan?=@MISSING_DOMAIN",
+            "Loan@SYNTAX_ERROR",
+            "Undisclosed recipients",
+            "MAILER-DAEMON@localhost",
+            "a@b@c.se",
+            "",
+        ] {
+            assert!(!is_plausible_address(bad), "{bad}");
+        }
+        assert!(is_plausible_address("anna.berg+news@example.co.uk"));
+        let conn = open_test_db();
+        populate_known_addresses(&conn, "x@MISSING_DOMAIN", "X", r#"[{"address":"Undisclosed recipients","name":""}]"#, "[]", 1, MailDirection::Received).unwrap();
+        assert!(address_recency(&conn).unwrap().is_empty());
     }
 }

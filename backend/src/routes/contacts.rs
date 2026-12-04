@@ -225,6 +225,9 @@ pub async fn autocomplete_handler(
         let mut suggestions: Vec<AutocompleteSuggestion> = Vec::new();
 
         for c in contacts {
+            if !db::contacts::is_plausible_address(&c.email) {
+                continue;
+            }
             let email_lower = c.email.to_lowercase();
             if seen_emails.insert(email_lower) {
                 let (last_sent, last_received) = when(&c.email);
@@ -244,7 +247,13 @@ pub async fn autocomplete_handler(
             let known = db::contacts::search_known_addresses(conn, &query, remaining as u32)?;
 
             for k in known {
-                let email_lower = k.email.to_lowercase();
+                if !db::contacts::is_plausible_address(&k.email) {
+                    continue;
+                }
+                if !db::contacts::is_plausible_address(&k.email) {
+                continue;
+            }
+            let email_lower = k.email.to_lowercase();
                 if seen_emails.insert(email_lower) {
                     let (last_sent, last_received) = when(&k.email);
                     suggestions.push(AutocompleteSuggestion {
@@ -287,6 +296,9 @@ pub async fn autocomplete_all_handler(
         let mut suggestions: Vec<AutocompleteSuggestion> = Vec::new();
 
         for c in contacts {
+            if !db::contacts::is_plausible_address(&c.email) {
+                continue;
+            }
             let email_lower = c.email.to_lowercase();
             if seen_emails.insert(email_lower) {
                 let (last_sent, last_received) = when(&c.email);
@@ -301,6 +313,9 @@ pub async fn autocomplete_all_handler(
         }
 
         for k in known {
+            if !db::contacts::is_plausible_address(&k.email) {
+                continue;
+            }
             let email_lower = k.email.to_lowercase();
             if seen_emails.insert(email_lower) {
                 let (last_sent, last_received) = when(&k.email);

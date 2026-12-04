@@ -213,6 +213,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (42, include_str!("../../migrations/V042__saved_searches.sql")),
     (43, include_str!("../../migrations/V043__thread_list_indexes.sql")),
     (44, include_str!("../../migrations/V044__known_address_recency.sql")),
+    (45, include_str!("../../migrations/V045__drop_malformed_addresses.sql")),
 ];
 
 #[cfg(test)]
