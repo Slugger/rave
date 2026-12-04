@@ -25,6 +25,9 @@ pub struct OutboxEntry {
     pub attempt_count: i64,
     pub created_at: String,
     pub send_after: String,
+    /// Scheduled by the user for a chosen time ("Send later"), not just
+    /// waiting out the undo-send delay.
+    pub scheduled: bool,
 }
 
 /// Fields needed to enqueue a new send. `id` and `send_after` are supplied
@@ -44,11 +47,12 @@ pub struct NewOutboxEntry<'a> {
     pub from_identity_id: Option<i64>,
     pub pgp_json: Option<&'a str>,
     pub send_after: &'a str,
+    pub scheduled: bool,
 }
 
 const SELECT_COLUMNS: &str = "id, draft_id, to_addrs, cc_addrs, bcc_addrs, subject, text_body, \
      html_body, in_reply_to, references_hdr, from_identity_id, pgp_json, state, fail_reason, \
-     attempt_count, created_at, send_after";
+     attempt_count, created_at, send_after, scheduled";
 
 fn row_to_entry(row: &rusqlite::Row) -> rusqlite::Result<OutboxEntry> {
     let to_json: String = row.get(2)?;
@@ -72,6 +76,7 @@ fn row_to_entry(row: &rusqlite::Row) -> rusqlite::Result<OutboxEntry> {
         attempt_count: row.get(14)?,
         created_at: row.get(15)?,
         send_after: row.get(16)?,
+        scheduled: row.get(17)?,
     })
 }
 
@@ -84,8 +89,8 @@ pub fn enqueue(conn: &Connection, entry: &NewOutboxEntry) -> Result<OutboxEntry,
     conn.execute(
         "INSERT INTO outbox (id, draft_id, to_addrs, cc_addrs, bcc_addrs, subject, text_body,
                               html_body, in_reply_to, references_hdr, from_identity_id, pgp_json,
-                              send_after)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                              send_after, scheduled)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             entry.id,
             entry.draft_id,
@@ -100,6 +105,7 @@ pub fn enqueue(conn: &Connection, entry: &NewOutboxEntry) -> Result<OutboxEntry,
             entry.from_identity_id,
             entry.pgp_json,
             entry.send_after,
+            entry.scheduled,
         ],
     )
     .map_err(|e| format!("Failed to enqueue outbox entry: {e}"))?;
@@ -124,7 +130,7 @@ pub fn list_visible(conn: &Connection) -> Result<Vec<OutboxEntry>, String> {
     let mut stmt = conn
         .prepare(&format!(
             "SELECT {SELECT_COLUMNS} FROM outbox WHERE state IN ('scheduled', 'sending', 'failed') \
-             ORDER BY created_at ASC"
+             ORDER BY scheduled ASC, send_after ASC, created_at ASC"
         ))
         .map_err(|e| format!("Failed to prepare outbox list query: {e}"))?;
     let rows = stmt
@@ -198,6 +204,30 @@ pub fn delete(conn: &Connection, id: &str) -> Result<bool, String> {
     Ok(changed > 0)
 }
 
+/// "Send now" on a scheduled entry: bring its send time forward to `now`.
+/// Only entries still waiting are affected (not one already being sent).
+pub fn send_now(conn: &Connection, id: &str, now: &str) -> Result<bool, String> {
+    let changed = conn
+        .execute(
+            "UPDATE outbox SET send_after = ?2 WHERE id = ?1 AND state = 'scheduled' AND send_after > ?2",
+            params![id, now],
+        )
+        .map_err(|e| format!("Failed to bring outbox entry forward: {e}"))?;
+    Ok(changed > 0)
+}
+
+/// Whether the user has mail scheduled for later that is still waiting to
+/// go. The background watch keeps the login and the outbox worker alive
+/// while this holds, so the message goes on time with no client open.
+pub fn has_scheduled(conn: &Connection) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM outbox WHERE state = 'scheduled')",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(|e| format!("Failed to query scheduled outbox entries: {e}"))
+}
+
 /// User-triggered retry of a permanently failed entry: reset it back to
 /// `scheduled` with a fresh attempt count so the backoff schedule restarts.
 pub fn requeue(conn: &Connection, id: &str, send_after: &str) -> Result<bool, String> {
@@ -231,6 +261,7 @@ mod tests {
             from_identity_id: None,
             pgp_json: None,
             send_after: "2026-01-01T00:00:05Z",
+            scheduled: false,
         }
     }
 
@@ -329,5 +360,70 @@ mod tests {
 
         let visible = list_visible(&conn).unwrap();
         assert_eq!(visible.len(), 2);
+    }
+
+    fn scheduled_entry<'a>(id: &'a str, to: &'a [String], send_after: &'a str) -> NewOutboxEntry<'a> {
+        NewOutboxEntry { send_after, scheduled: true, ..sample_entry(id, to) }
+    }
+
+    #[test]
+    fn scheduled_entry_is_due_only_at_its_time() {
+        let conn = open_test_db();
+        let to = vec!["bob@example.com".to_string()];
+        let entry = enqueue(&conn, &scheduled_entry("later", &to, "2026-12-07T07:00:00Z")).unwrap();
+        assert!(entry.scheduled);
+        assert!(has_scheduled(&conn).unwrap());
+
+        // Not due the evening before, nor a second early.
+        assert!(list_due(&conn, "2026-12-06T20:00:00Z").unwrap().is_empty());
+        assert!(list_due(&conn, "2026-12-07T06:59:59Z").unwrap().is_empty());
+        assert_eq!(next_send_after(&conn).unwrap().as_deref(), Some("2026-12-07T07:00:00Z"));
+
+        // Due at and after the chosen time.
+        let due = list_due(&conn, "2026-12-07T07:00:00Z").unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].id, "later");
+        assert_eq!(list_due(&conn, "2026-12-08T00:00:00Z").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn scheduled_entry_can_be_cancelled() {
+        let conn = open_test_db();
+        let to = vec!["bob@example.com".to_string()];
+        enqueue(&conn, &scheduled_entry("later", &to, "2026-12-07T07:00:00Z")).unwrap();
+
+        assert!(delete(&conn, "later").unwrap());
+        assert!(!has_scheduled(&conn).unwrap());
+        assert!(list_due(&conn, "2026-12-08T00:00:00Z").unwrap().is_empty());
+        assert!(list_visible(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn send_now_makes_a_scheduled_entry_due() {
+        let conn = open_test_db();
+        let to = vec!["bob@example.com".to_string()];
+        enqueue(&conn, &scheduled_entry("later", &to, "2026-12-07T07:00:00Z")).unwrap();
+
+        assert!(send_now(&conn, "later", "2026-12-04T12:00:00Z").unwrap());
+        assert_eq!(list_due(&conn, "2026-12-04T12:00:00Z").unwrap().len(), 1);
+        // Already due: nothing to bring forward.
+        assert!(!send_now(&conn, "later", "2026-12-04T12:00:00Z").unwrap());
+
+        // Not while it is being sent.
+        mark_sending(&conn, "later").unwrap();
+        assert!(!send_now(&conn, "later", "2026-12-04T11:00:00Z").unwrap());
+        assert!(!has_scheduled(&conn).unwrap());
+    }
+
+    #[test]
+    fn list_visible_puts_undo_window_entries_before_scheduled_ones() {
+        let conn = open_test_db();
+        let to = vec!["bob@example.com".to_string()];
+        enqueue(&conn, &scheduled_entry("monday", &to, "2026-12-07T07:00:00Z")).unwrap();
+        enqueue(&conn, &scheduled_entry("tomorrow", &to, "2026-12-05T07:00:00Z")).unwrap();
+        enqueue(&conn, &sample_entry("now", &to)).unwrap();
+
+        let ids: Vec<String> = list_visible(&conn).unwrap().into_iter().map(|e| e.id).collect();
+        assert_eq!(ids, ["now", "tomorrow", "monday"]);
     }
 }

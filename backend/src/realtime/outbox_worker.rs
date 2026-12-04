@@ -52,7 +52,9 @@ fn parse_iso(ts: &str) -> Option<DateTime<Utc>> {
 /// worker is first spawned and held only in that task's memory for its
 /// lifetime — never persisted. If the process restarts, scheduled entries
 /// stay in the DB untouched and simply wait for the next `ensure_worker`
-/// call (the user's next login, or their next enqueue) to resume.
+/// call (the user's next login, their next enqueue, or — for mail scheduled
+/// with "Send later" — the background watch's check right after startup and
+/// every minute, which uses its stored login) to resume.
 /// A running worker's bell (to poke it) and its `JoinHandle` (to check
 /// whether it's still alive). Held together in one map entry so
 /// check-then-spawn is a single atomic operation per user — splitting this

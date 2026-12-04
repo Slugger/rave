@@ -1,6 +1,9 @@
 //! Background watch: keeps IMAP IDLE and the sync worker running for users
 //! who want mail push notifications or the vacation responder, also while no
 //! Rav window is open (normally both only run while a WebSocket is connected).
+//! It also keeps the outbox worker running for users with mail scheduled for
+//! later ("Send later"), so it goes on time without a client and after a
+//! server restart (the outbox worker itself only holds the login in memory).
 //!
 //! - A user is remembered when a WebSocket connects, with the IMAP login of
 //!   that session. The login is kept AES-256-GCM encrypted with a server key
@@ -9,10 +12,14 @@
 //!   Whoever has the whole data directory can decrypt it; that is the price of
 //!   watching without a browser.
 //! - Every minute each remembered user is checked: watched while they have a
-//!   push subscription or the vacation responder on, released otherwise.
+//!   push subscription or the vacation responder on, released otherwise; and
+//!   the outbox worker is (re)started while they have scheduled mail waiting.
+//!   The first check runs right after startup.
 //! - A user is forgotten when the last session of the mailbox signs out, when
-//!   no Rav client has been connected for the session timeout, and when the
-//!   server rejects the stored password (changed elsewhere).
+//!   no Rav client has been connected for the session timeout (not while
+//!   scheduled mail still waits), and when the server rejects the stored
+//!   password (changed elsewhere). Mail scheduled by a forgotten user waits
+//!   for their next sign-in.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -28,6 +35,7 @@ use crate::db;
 use crate::imap::client::ImapCredentials;
 use crate::mail_transport::MailTransport;
 use crate::realtime::idle::IdleManager;
+use crate::realtime::outbox_worker::OutboxWorkerManager;
 use crate::realtime::worker::SyncWorkerManager;
 
 const FILE_NAME: &str = "background.bin";
@@ -68,6 +76,7 @@ pub struct BackgroundWatch {
     timeout: Duration,
     idle_manager: Arc<IdleManager>,
     sync_worker_manager: Arc<SyncWorkerManager>,
+    outbox_worker_manager: Arc<OutboxWorkerManager>,
     transport: Arc<MailTransport>,
     db_pool_manager: Arc<db::pool::DbPoolManager>,
     users: Mutex<HashMap<String, Watch>>,
@@ -83,6 +92,7 @@ pub fn init(
     timeout: Duration,
     idle_manager: Arc<IdleManager>,
     sync_worker_manager: Arc<SyncWorkerManager>,
+    outbox_worker_manager: Arc<OutboxWorkerManager>,
     transport: Arc<MailTransport>,
     db_pool_manager: Arc<db::pool::DbPoolManager>,
 ) -> Result<(), String> {
@@ -93,6 +103,7 @@ pub fn init(
         timeout,
         idle_manager,
         sync_worker_manager,
+        outbox_worker_manager,
         transport,
         db_pool_manager,
         users: Mutex::new(HashMap::new()),
@@ -101,6 +112,8 @@ pub fn init(
     watch.load_all();
     let _ = GLOBAL.set(Arc::clone(&watch));
     tokio::spawn(async move {
+        // The first tick fires at once: scheduled mail that came due while
+        // the server was down goes right after startup.
         let mut interval = tokio::time::interval(TICK);
         loop {
             interval.tick().await;
@@ -336,8 +349,31 @@ impl BackgroundWatch {
         .unwrap_or(false)
     }
 
+    /// Whether the user has mail scheduled for later still waiting to go.
+    async fn has_scheduled_mail(&self, user_hash: &str) -> bool {
+        db::pool::with_user_db(&self.db_pool_manager, user_hash, db::outbox::has_scheduled)
+            .await
+            .unwrap_or(false)
+    }
+
+    /// Make sure an outbox worker with the stored login is running for the
+    /// user and have it look at its queue (it sleeps until the next send
+    /// time, so the ring only matters right after a restart or a reaped worker).
+    fn kick_outbox(&self, user_hash: &str) {
+        let Some(creds) = self.users.lock().unwrap().get(user_hash).map(|w| w.creds.clone()) else {
+            return;
+        };
+        self.outbox_worker_manager
+            .ensure_worker(user_hash.to_string(), creds.email, creds.password)
+            .notify_one();
+    }
+
     async fn check(self: &Arc<Self>, user_hash: &str) {
         let _one_at_a_time = self.check_lock.lock().await;
+        let scheduled = self.has_scheduled_mail(user_hash).await;
+        if scheduled {
+            self.kick_outbox(user_hash);
+        }
         let (expired, watching) = {
             let users = self.users.lock().unwrap();
             let Some(w) = users.get(user_hash) else {
@@ -348,7 +384,7 @@ impl BackgroundWatch {
                 w.keepalive.is_some(),
             )
         };
-        if expired {
+        if expired && !scheduled {
             tracing::info!("Background watch: no client for the session timeout, login dropped");
             self.forget(user_hash).await;
             return;

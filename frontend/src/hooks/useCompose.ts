@@ -25,6 +25,8 @@ type SendParams = {
   draftId: string | null;
   fromIdentityId: number | null;
   pgp?: PgpSendRequest | null;
+  /** "Send later": when to send (sent to the server as a UTC instant). */
+  sendAt?: Date | null;
 };
 
 function toSendRequest(params: SendParams): SendRequest {
@@ -40,6 +42,7 @@ function toSendRequest(params: SendParams): SendRequest {
     draft_id: params.draftId,
     from_identity_id: params.fromIdentityId,
     pgp: params.pgp ?? null,
+    send_at: params.sendAt ? params.sendAt.toISOString() : null,
   };
 }
 
