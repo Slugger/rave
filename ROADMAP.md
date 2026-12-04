@@ -30,8 +30,8 @@ votes are welcome in the issues.
 ## Maybe
 
 - Share target (share a file from the phone into a new mail), OAuth2 login for Gmail/Microsoft 365
-  IMAP accounts, tracker statistics, free/busy and shared calendars, ICS subscriptions, a date-range
-  picker in search, accessibility settings (font size, high contrast).
+  IMAP accounts, tracker statistics, free/busy and shared calendars, ICS subscriptions, accessibility
+  settings (font size).
 
 ## Under the hood
 
