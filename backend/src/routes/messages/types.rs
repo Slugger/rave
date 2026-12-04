@@ -24,6 +24,14 @@ pub(crate) struct ListMessagesQuery {
     /// (pull-to-refresh, the Refresh button).
     #[serde(default)]
     pub(crate) refresh: bool,
+    /// Group the list into conversations (one row per thread, the default),
+    /// or list every message on its own row (`threads=false`).
+    #[serde(default = "default_true")]
+    pub(crate) threads: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Request body for `PATCH /api/messages/:folder/:uid/flags`.

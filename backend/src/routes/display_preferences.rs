@@ -9,15 +9,9 @@ use crate::db::display_preferences::UpdateDisplayPreferences;
 use crate::error::AppError;
 
 fn map_update_error(message: String) -> AppError {
-    let is_invalid_preference = message.starts_with("Invalid density:")
-        || message.starts_with("Invalid theme:")
-        || message.starts_with("Invalid compose_format:")
-        || message.starts_with("Invalid animation_mode:")
-        || message.starts_with("Invalid palette:")
-        || message.starts_with("Invalid custom_accent:")
-        || message.starts_with("Invalid custom_tint:");
-
-    if is_invalid_preference {
+    // Every validation error of update_preferences starts with "Invalid <field>:";
+    // database failures start with "Failed".
+    if message.starts_with("Invalid ") {
         AppError::BadRequest(message)
     } else {
         AppError::InternalError(message)
@@ -117,6 +111,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             }),
         )
         .await;
@@ -167,6 +162,7 @@ mod tests {
                 palette: None,
                 custom_accent: None,
                 custom_tint: None,
+                ..Default::default()
             }),
         )
         .await;

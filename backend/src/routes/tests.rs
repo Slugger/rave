@@ -1289,6 +1289,106 @@
     }
 
     #[tokio::test]
+    async fn list_without_threads_returns_every_message() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let dd = data_dir.path().to_str().unwrap();
+        let config = test_config_with_imap(static_dir.path().to_str().unwrap(), dd);
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let inbox_id = crate::folder_cipher::FolderCipher::from_session_token(&token).encrypt("INBOX");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(dd, &user_hash);
+        {
+            let conn = test_open_db(dd, &user_hash);
+            crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name: "INBOX", delimiter: Some("/"), parent: None, flags_csv: "", is_subscribed: true, total_count: 3, unread_count: 2, uid_validity: 7, highest_modseq: 0 }).unwrap();
+            // A conversation of two (the reply unread) and a single unread message.
+            let msg = |uid: u32, id: &'static str, reply_to: Option<&'static str>, flags: &'static str, epoch: i64| {
+                crate::db::messages::upsert_message(&conn, "INBOX", uid, UpsertMessageParams { message_id: Some(id), in_reply_to: reply_to, references_header: reply_to, subject: "S", from_address: "a@ex", from_name: "A", to_json: "[]", cc_json: "[]", date: "", date_epoch: epoch, flags_csv: flags, size: 1, has_attachments: false, snippet: "", reaction: None }).unwrap();
+            };
+            msg(1, "<root@ex>", None, "\\Seen", 1);
+            msg(2, "<reply@ex>", Some("<root@ex>"), "", 3);
+            msg(3, "<other@ex>", None, "", 2);
+            conn.execute("UPDATE folders SET messages_updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')", []).unwrap();
+        }
+        // The cache is fresh: no IMAP call is needed.
+        let mock = MockImapClient::new().with_error(crate::imap::error::ImapError::AuthenticationFailed);
+        let imap_client: Arc<dyn ImapClient> = Arc::new(mock);
+        let app = create_router(AppServices { config, store, imap_client, search_engine: test_search_engine(dd), db_pool_manager: test_db_pool_manager(dd), ..test_services("/tmp") });
+
+        let list = |query: &'static str| {
+            let app = app.clone();
+            let mut req = Request::builder()
+                .uri(format!("/api/folders/{inbox_id}/messages?{query}"))
+                .header("x-requested-with", "XMLHttpRequest");
+            for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+                req = req.header(name, value);
+            }
+            async move {
+                let response = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap()
+            }
+        };
+
+        // Default: conversations.
+        let json = list("page=0&per_page=50").await;
+        assert_eq!(json["total_count"], 2);
+        let rows = json["messages"].as_array().unwrap();
+        assert_eq!(rows.iter().map(|m| m["uid"].as_u64().unwrap()).collect::<Vec<_>>(), vec![2, 3]);
+        assert_eq!(rows[0]["thread_count"], 2);
+        assert_eq!(rows[0]["unread_count"], 1);
+
+        // threads=false: every message, newest first, each its own row.
+        let json = list("page=0&per_page=50&threads=false").await;
+        assert_eq!(json["total_count"], 3);
+        let rows = json["messages"].as_array().unwrap();
+        assert_eq!(rows.iter().map(|m| m["uid"].as_u64().unwrap()).collect::<Vec<_>>(), vec![2, 3, 1]);
+        assert!(rows.iter().all(|m| m["thread_count"] == 1));
+        assert_eq!(rows.iter().map(|m| m["unread_count"].as_u64().unwrap()).collect::<Vec<_>>(), vec![1, 1, 0]);
+
+        // Paging counts messages, not conversations.
+        let json = list("threads=false&per_page=2&page=1").await;
+        assert_eq!(json["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(json["messages"][0]["uid"], 1);
+    }
+
+    #[tokio::test]
+    async fn display_preferences_carry_layout_options() {
+        let t = TagTestApp::new();
+        let (status, prefs) = t.call("GET", "/api/settings/display", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(prefs["reading_pane"], "right");
+        assert_eq!(prefs["conversation_view"], true);
+        assert_eq!(prefs["mark_read_delay"], 0);
+
+        let (status, prefs) = t
+            .call("PUT", "/api/settings/display", Some(serde_json::json!({ "reading_pane": "bottom", "conversation_view": false, "mark_read_delay": 5 })))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(prefs["reading_pane"], "bottom");
+        assert_eq!(prefs["conversation_view"], false);
+        assert_eq!(prefs["mark_read_delay"], 5);
+
+        // Another setting leaves them alone; a later read (another device) sees them.
+        t.call("PUT", "/api/settings/display", Some(serde_json::json!({ "density": "compact" }))).await;
+        let (_, prefs) = t.call("GET", "/api/settings/display", None).await;
+        assert_eq!(prefs["reading_pane"], "bottom");
+        assert_eq!(prefs["conversation_view"], false);
+        assert_eq!(prefs["mark_read_delay"], 5);
+
+        // Bad values are refused with 400 and change nothing.
+        for bad in [serde_json::json!({ "reading_pane": "left" }), serde_json::json!({ "mark_read_delay": 61 }), serde_json::json!({ "mark_read_delay": -2 })] {
+            let (status, _) = t.call("PUT", "/api/settings/display", Some(bad)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+        let (_, prefs) = t.call("GET", "/api/settings/display", None).await;
+        assert_eq!(prefs["reading_pane"], "bottom");
+        assert_eq!(prefs["mark_read_delay"], 5);
+    }
+
+    #[tokio::test]
     async fn get_message_returns_sanitized_html() {
         let static_dir = setup_static_dir();
         let data_dir = TempDir::new().unwrap();

@@ -248,9 +248,8 @@ fn parse_iso8601_to_epoch(s: &str) -> Result<i64, ()> {
     Ok(datetime_to_epoch(&dt))
 }
 
-/// Return a page of messages for a folder, ordered by date descending.
-/// `page` is 0-indexed.
-#[allow(dead_code)]
+/// Return a page of messages for a folder, ordered by date descending (the
+/// list with conversation view off). `page` is 0-indexed.
 pub fn get_messages(
     conn: &Connection,
     folder: &str,
@@ -302,6 +301,14 @@ pub struct ThreadedMessage {
     pub thread_count: u32,
     /// Number of unread messages in this thread.
     pub unread_count: u32,
+}
+
+impl ThreadedMessage {
+    /// A message listed on its own (conversation view off).
+    pub fn single(msg: CachedMessage) -> Self {
+        let unread_count = u32::from(!msg.flags.contains("\\Seen"));
+        ThreadedMessage { msg, thread_count: 1, unread_count }
+    }
 }
 
 /// The key messages are grouped into threads by: the thread_id, or the uid for
