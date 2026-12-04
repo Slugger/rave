@@ -28,10 +28,13 @@ version may change configuration or behaviour. Details of each change are in
   palette, keyboard shortcuts), the message list, bulk actions, the reading pane and its
   actions, the folder tree and all of Settings, compose (editor, recipients, templates,
   emoji, send later, attachment reminder, PGP prompts) and search (field, results, operator
-  tips, date suggestions), with their toasts and confirmations. Dates,
+  tips, date suggestions) and the calendar (month, week and day views, week numbers as
+  “v. 50”, the event form and event view, Google guests and answers, stickers, the date
+  fields), with their toasts and confirmations. A repeating event says how it repeats
+  (“Every 2 weeks on Monday and Wednesday”, “Varannan vecka på måndag och onsdag”). Dates,
   times, numbers and sizes follow the language (24-hour clock and decimal comma in Swedish;
   the ISO date format keeps working). The attachment reminder also skips a forward made in
-  Swedish. Calendar, contacts and the login page are still in English. See [docs/translating.md](docs/translating.md).
+  Swedish. Contacts and the login page are still in English. See [docs/translating.md](docs/translating.md).
 - **Language setting** (Settings → Appearance → Language): *Automatic* (the browser's
   language, else English; the new default), English or Svenska. Applies at once, without a
   reload; the settings search also finds Swedish words (“mörkt”, “frånvaro”).

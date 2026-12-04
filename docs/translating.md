@@ -47,7 +47,10 @@ toast.success(translate("mailList")("movedToTrash"));
 
 **Dates, times, numbers, sizes** — `@/lib/i18n/format`: `formatListDate`, `formatTime`,
 `formatDate`, `formatDateTime`, `formatRelative` ("5 minutes ago", "Yesterday"), `formatDayLabel`
-("Today"/"Yesterday"/"Tomorrow"/date), `formatNumber`, `formatFileSize`. For anything else, pass
+("Today"/"Yesterday"/"Tomorrow"/date), `formatNumber`, `formatFileSize`; for the calendar
+`formatCalendarDate(date, style)` ("December 2026", "fre 4 dec."), `formatDateRange` ("4–6 dec."),
+`formatWeekday`, `formatClock`, `formatList` ("måndag och onsdag") and `capitalizeFirst` (Swedish
+month and weekday names are lower case; a heading starts with a capital). For anything else, pass
 `appLocale()` (`@/lib/dateLocale`) to `toLocaleDateString`/`Intl.*`, never `undefined`. It follows
 the language and the date format setting (ISO keeps the language's month names: `en-SE`, `sv-SE`).
 
@@ -76,8 +79,9 @@ Note: jest-dom matchers (`toBeInTheDocument`) are not registered; use `toBeTruth
   durations), `folders` (special folders), `nav`, `shell`, `commandPalette`, `shortcuts`,
   `folderTree`, `accounts`, `errors`, `mailList`, `bulk`, `snooze`, `tags`, `moveTo`, `swipe`,
   `reader`, `invite`, `notifications`, `language`, `settings.<tab>` (plus `settings.tabs`,
-  `settings.groups`, `settings.panel`, `settings.index`). Still to come: `compose`, `search`,
-  `calendar`, `contacts`, `auth`.
+  `settings.groups`, `settings.panel`, `settings.index`), `compose`, `search`, `calendar`
+  (with `calendar.recurrence`: a repeat rule in words, `lib/recurrence.ts`). Still to come:
+  `contacts`, `auth`.
 - Keys are camelCase; nest by component or section where a namespace gets big
   (`reader.actions.reply`). One message per sentence; don't build sentences from pieces.
 - Put a word in `common`/`time` only when it really is generic; otherwise in the area's namespace,
