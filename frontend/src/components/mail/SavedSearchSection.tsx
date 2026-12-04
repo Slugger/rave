@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
-import { ChevronRight, Plus, Search, X } from "lucide-react";
+import { ChevronRight, Pencil, Plus, Search, X } from "lucide-react";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { createFadeSlideVariants } from "@/lib/motion/variants";
 import { useUiStore } from "@/stores/useUiStore";
@@ -34,33 +34,102 @@ export function SavedSearchSection() {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [query, setQuery] = useState("");
-  const [renaming, setRenaming] = useState<number | null>(null);
-  const [renameValue, setRenameValue] = useState("");
+  // A saved search being edited (name and search), or null.
+  const [editing, setEditing] = useState<number | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (creating) nameRef.current?.focus();
-  }, [creating]);
+    if (creating || editing !== null) nameRef.current?.focus();
+  }, [creating, editing]);
 
   const searches = data ?? [];
 
   const startCreate = () => {
+    setEditing(null);
     setQuery(searchActive ? searchQuery : "");
     setName("");
     setCreating(true);
     setCollapsed(false);
   };
-  const submitCreate = () => {
-    if (!query.trim()) return;
-    save.mutate({ query, name: name.trim() || undefined }, { onSuccess: () => setCreating(false) });
+  const startEdit = (s: { id: number; name: string; query: string }) => {
+    setCreating(false);
+    setEditing(s.id);
+    setName(s.name);
+    setQuery(s.query);
   };
-  const submitRename = (id: number) => {
-    if (renameValue.trim()) update.mutate({ id, name: renameValue });
-    setRenaming(null);
+  const close = () => {
+    setCreating(false);
+    setEditing(null);
+  };
+  const submit = () => {
+    if (!query.trim()) return;
+    if (editing !== null) {
+      const id = editing;
+      const wasRunning = searchActive && searches.find((s) => s.id === id)?.query === searchQuery;
+      update.mutate(
+        { id, name: name.trim() || query.trim(), query },
+        {
+          onSuccess: () => {
+            close();
+            // The changed search is shown at once if it was the one open.
+            if (wasRunning) run(query.trim());
+          },
+        },
+      );
+    } else {
+      save.mutate({ query, name: name.trim() || undefined }, { onSuccess: close });
+    }
   };
 
   const inputClass =
     "min-w-0 w-full rounded border border-input bg-background px-2 py-1 text-sm outline-none focus:border-ring focus:ring-1 focus:ring-ring/50";
+
+  const form = (
+                <div className="flex flex-col gap-1.5 px-3 py-1.5">
+                  <input
+                    ref={nameRef}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") submit();
+                      if (e.key === "Escape") close();
+                    }}
+                    placeholder="Name"
+                    aria-label="Name"
+                    className={inputClass}
+                  />
+                  <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") submit();
+                      if (e.key === "Escape") close();
+                    }}
+                    placeholder="Search, e.g. from:shop has:attachment"
+                    aria-label="Search"
+                    className={cn(inputClass, "font-mono text-xs")}
+                  />
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={submit}
+                      disabled={!query.trim() || save.isPending}
+                      className="flex-1 rounded-md bg-primary px-2 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                    >
+                      {editing !== null ? "Save changes" : "Save"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => close()}
+                      className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  {save.isError && <p className="text-xs text-destructive">{(save.error as Error).message}</p>}
+                </div>
+  );
+
 
   return (
     <div className="mt-2 border-t border-sidebar-border pt-2">
@@ -90,21 +159,8 @@ export function SavedSearchSection() {
           >
             <div className="flex flex-col gap-0.5 pt-0.5">
               {searches.map((s) =>
-                renaming === s.id ? (
-                  <div key={s.id} className="px-3 py-1">
-                    <input
-                      autoFocus
-                      value={renameValue}
-                      onChange={(e) => setRenameValue(e.target.value)}
-                      onBlur={() => submitRename(s.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") submitRename(s.id);
-                        if (e.key === "Escape") setRenaming(null);
-                      }}
-                      aria-label="Name of the saved search"
-                      className={inputClass}
-                    />
-                  </div>
+                editing === s.id ? (
+                  <div key={s.id}>{form}</div>
                 ) : (
                   <div
                     key={s.id}
@@ -112,16 +168,10 @@ export function SavedSearchSection() {
                     tabIndex={0}
                     title={s.query}
                     onClick={() => run(s.query)}
-                    onDoubleClick={() => {
-                      setRenaming(s.id);
-                      setRenameValue(s.name);
-                    }}
+                    onDoubleClick={() => startEdit(s)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") run(s.query);
-                      if (e.key === "F2") {
-                        setRenaming(s.id);
-                        setRenameValue(s.name);
-                      }
+                      if (e.key === "F2") startEdit(s);
                     }}
                     className={cn(
                       "group flex w-full cursor-pointer items-center gap-2.5 rounded-md px-3 py-1.5 text-sm transition-colors",
@@ -132,6 +182,18 @@ export function SavedSearchSection() {
                   >
                     <Search className="size-3.5 shrink-0 text-muted-foreground" />
                     <span className="flex-1 truncate text-left">{s.name}</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        startEdit(s);
+                      }}
+                      className="rounded p-0.5 text-muted-foreground opacity-0 hover:text-foreground focus:opacity-100 group-hover:opacity-100 max-md:opacity-60"
+                      title="Edit saved search"
+                      aria-label={`Edit saved search ${s.name}`}
+                    >
+                      <Pencil className="size-3" />
+                    </button>
                     <button
                       type="button"
                       onClick={(e) => {
@@ -148,51 +210,7 @@ export function SavedSearchSection() {
                 ),
               )}
 
-              {creating && (
-                <div className="flex flex-col gap-1.5 px-3 py-1.5">
-                  <input
-                    ref={nameRef}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") submitCreate();
-                      if (e.key === "Escape") setCreating(false);
-                    }}
-                    placeholder="Name"
-                    aria-label="Name"
-                    className={inputClass}
-                  />
-                  <input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") submitCreate();
-                      if (e.key === "Escape") setCreating(false);
-                    }}
-                    placeholder="Search, e.g. from:shop has:attachment"
-                    aria-label="Search"
-                    className={cn(inputClass, "font-mono text-xs")}
-                  />
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={submitCreate}
-                      disabled={!query.trim() || save.isPending}
-                      className="flex-1 rounded-md bg-primary px-2 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-                    >
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCreating(false)}
-                      className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                  {save.isError && <p className="text-xs text-destructive">{(save.error as Error).message}</p>}
-                </div>
-              )}
+              {creating && form}
             </div>
           </AnimatedDiv>
         )}
