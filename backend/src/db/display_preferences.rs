@@ -5,6 +5,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub const SWIPE_ACTIONS: &[&str] = &["none", "archive", "delete", "read", "star", "spam", "snooze"];
 pub const DEFAULT_SWIPE_RIGHT: &str = "read";
 pub const DEFAULT_SWIPE_LEFT: &str = "archive";
+/// What a swipe on an opened message can do (phones).
+pub const READER_SWIPE_ACTIONS: &[&str] = &["none", "back", "previous", "next"];
+pub const DEFAULT_READER_SWIPE_RIGHT: &str = "next";
+pub const DEFAULT_READER_SWIPE_LEFT: &str = "back";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DisplayPreferences {
@@ -21,6 +25,9 @@ pub struct DisplayPreferences {
     /// What swiping a message row right / left does on a phone (see SWIPE_ACTIONS).
     pub swipe_right: String,
     pub swipe_left: String,
+    /// The same for an opened message (see READER_SWIPE_ACTIONS).
+    pub reader_swipe_right: String,
+    pub reader_swipe_left: String,
     /// Seconds to wait before actually sending (0 = send immediately).
     pub undo_send_delay: i64,
     /// 'browser' or 'iso' (Swedish style: 2026-12-03 14:00).
@@ -53,6 +60,10 @@ pub struct UpdateDisplayPreferences {
     pub swipe_right: Option<String>,
     #[serde(default)]
     pub swipe_left: Option<String>,
+    #[serde(default)]
+    pub reader_swipe_right: Option<String>,
+    #[serde(default)]
+    pub reader_swipe_left: Option<String>,
     #[serde(default)]
     pub date_format: Option<String>,
     pub undo_send_delay: Option<i64>,
@@ -88,7 +99,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 mobile_nav_style, mobile_nav_tabs, mobile_compose, undo_send_delay, date_format,
                 palette, custom_accent, custom_tint,
                 reading_pane, conversation_view, mark_read_delay,
-                swipe_right, swipe_left
+                swipe_right, swipe_left, reader_swipe_right, reader_swipe_left
          FROM display_preferences WHERE id = 1",
         [],
         |row| {
@@ -106,6 +117,12 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 mobile_compose: row.get(9)?,
                 swipe_right: row.get::<_, Option<String>>("swipe_right")?.unwrap_or_else(|| DEFAULT_SWIPE_RIGHT.to_string()),
                 swipe_left: row.get::<_, Option<String>>("swipe_left")?.unwrap_or_else(|| DEFAULT_SWIPE_LEFT.to_string()),
+                reader_swipe_right: row
+                    .get::<_, Option<String>>("reader_swipe_right")?
+                    .unwrap_or_else(|| DEFAULT_READER_SWIPE_RIGHT.to_string()),
+                reader_swipe_left: row
+                    .get::<_, Option<String>>("reader_swipe_left")?
+                    .unwrap_or_else(|| DEFAULT_READER_SWIPE_LEFT.to_string()),
                 undo_send_delay: row.get::<_, Option<i64>>(10)?.unwrap_or(5),
                 date_format: row.get::<_, Option<String>>(11)?.unwrap_or_else(|| "browser".to_string()),
                 palette: row.get::<_, Option<String>>(12)?.unwrap_or_else(|| "rave".to_string()),
@@ -133,6 +150,8 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             mobile_compose: None,
             swipe_right: DEFAULT_SWIPE_RIGHT.to_string(),
             swipe_left: DEFAULT_SWIPE_LEFT.to_string(),
+            reader_swipe_right: DEFAULT_READER_SWIPE_RIGHT.to_string(),
+            reader_swipe_left: DEFAULT_READER_SWIPE_LEFT.to_string(),
             undo_send_delay: 5,
             date_format: "browser".to_string(),
             palette: "rave".to_string(),
@@ -231,9 +250,14 @@ pub fn update_preferences(
         values.push(Box::new(v.clone()));
         idx += 1;
     }
-    for (column, value) in [("swipe_right", &data.swipe_right), ("swipe_left", &data.swipe_left)] {
+    for (column, value, allowed) in [
+        ("swipe_right", &data.swipe_right, SWIPE_ACTIONS),
+        ("swipe_left", &data.swipe_left, SWIPE_ACTIONS),
+        ("reader_swipe_right", &data.reader_swipe_right, READER_SWIPE_ACTIONS),
+        ("reader_swipe_left", &data.reader_swipe_left, READER_SWIPE_ACTIONS),
+    ] {
         if let Some(v) = value {
-            if !SWIPE_ACTIONS.contains(&v.as_str()) {
+            if !allowed.contains(&v.as_str()) {
                 return Err(format!("Invalid {column}: {v}"));
             }
             sets.push(format!("{column} = ?{idx}"));
@@ -355,6 +379,8 @@ mod tests {
                 mobile_compose: None,
                 swipe_right: None,
                 swipe_left: None,
+                reader_swipe_right: None,
+                reader_swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -388,6 +414,8 @@ mod tests {
                 mobile_compose: None,
                 swipe_right: None,
                 swipe_left: None,
+                reader_swipe_right: None,
+                reader_swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -420,6 +448,8 @@ mod tests {
                 mobile_compose: None,
                 swipe_right: None,
                 swipe_left: None,
+                reader_swipe_right: None,
+                reader_swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -453,6 +483,8 @@ mod tests {
                 mobile_compose: None,
                 swipe_right: None,
                 swipe_left: None,
+                reader_swipe_right: None,
+                reader_swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -484,6 +516,8 @@ mod tests {
                 mobile_compose: None,
                 swipe_right: None,
                 swipe_left: None,
+                reader_swipe_right: None,
+                reader_swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -515,6 +549,8 @@ mod tests {
                 mobile_compose: None,
                 swipe_right: None,
                 swipe_left: None,
+                reader_swipe_right: None,
+                reader_swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -547,6 +583,8 @@ mod tests {
                 mobile_compose: None,
                 swipe_right: None,
                 swipe_left: None,
+                reader_swipe_right: None,
+                reader_swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -578,6 +616,8 @@ mod tests {
                 mobile_compose: None,
                 swipe_right: None,
                 swipe_left: None,
+                reader_swipe_right: None,
+                reader_swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -618,6 +658,8 @@ mod tests {
                 mobile_compose: None,
                 swipe_right: None,
                 swipe_left: None,
+                reader_swipe_right: None,
+                reader_swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -649,6 +691,8 @@ mod tests {
                 mobile_compose: None,
                 swipe_right: None,
                 swipe_left: None,
+                reader_swipe_right: None,
+                reader_swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -680,6 +724,8 @@ mod tests {
                 mobile_compose: None,
                 swipe_right: None,
                 swipe_left: None,
+                reader_swipe_right: None,
+                reader_swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -705,6 +751,8 @@ mod tests {
                 mobile_compose: None,
                 swipe_right: None,
                 swipe_left: None,
+                reader_swipe_right: None,
+                reader_swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -736,6 +784,8 @@ mod tests {
                 mobile_compose: None,
                 swipe_right: None,
                 swipe_left: None,
+                reader_swipe_right: None,
+                reader_swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -761,6 +811,8 @@ mod tests {
                 mobile_compose: None,
                 swipe_right: None,
                 swipe_left: None,
+                reader_swipe_right: None,
+                reader_swipe_left: None,
                 date_format: None,
                 undo_send_delay: None,
                 palette: None,
@@ -890,5 +942,29 @@ mod tests {
         // A rejected update changes nothing.
         let prefs = get_preferences(&conn).unwrap();
         assert_eq!((prefs.swipe_right.as_str(), prefs.swipe_left.as_str()), ("read", "archive"));
+    }
+
+    #[test]
+    fn reader_swipe_actions_default_round_trip_and_validation() {
+        let conn = open_test_db();
+        let prefs = get_preferences(&conn).unwrap();
+        assert_eq!((prefs.reader_swipe_right.as_str(), prefs.reader_swipe_left.as_str()), ("next", "back"));
+
+        let prefs = update_preferences(
+            &conn,
+            &UpdateDisplayPreferences { reader_swipe_right: Some("previous".into()), reader_swipe_left: Some("none".into()), ..blank() },
+        )
+        .unwrap();
+        assert_eq!((prefs.reader_swipe_right.as_str(), prefs.reader_swipe_left.as_str()), ("previous", "none"));
+        // The list's swipe settings are separate.
+        assert_eq!((prefs.swipe_right.as_str(), prefs.swipe_left.as_str()), ("read", "archive"));
+
+        // A list action is not a reader action, and the other way round.
+        let err = update_preferences(&conn, &UpdateDisplayPreferences { reader_swipe_left: Some("archive".into()), ..blank() }).unwrap_err();
+        assert!(err.starts_with("Invalid reader_swipe_left:"), "{err}");
+        let err = update_preferences(&conn, &UpdateDisplayPreferences { swipe_left: Some("next".into()), ..blank() }).unwrap_err();
+        assert!(err.starts_with("Invalid swipe_left:"), "{err}");
+        let prefs = get_preferences(&conn).unwrap();
+        assert_eq!(prefs.reader_swipe_left, "none");
     }
 }
