@@ -69,6 +69,11 @@ entered for: change the server, port, security or username and it must be typed 
   Message-ID is matched on a hash of Date, From, Subject and size. This also covers a source that
   renumbers its folder (a changed UIDVALIDITY) and the copy that comes back into the source's spam
   folder after you report a message.
+- The other server is not trusted: every byte it sends is checked before the IMAP library reads
+  it. A literal announced over the message limit fails the connection at once, each command may
+  only answer so much, metadata commands time out after 30 seconds, and a command that fails or
+  is cut short drops the connection (fetching reconnects). At most `FETCH_MAX_PARALLEL_DOWNLOADS`
+  message bodies are in memory at once on the whole server.
 - Messages over `FETCH_MAX_MESSAGE_MB` (50) are not downloaded. They stay at the source, are
   recorded as too large (not tried again, never cleaned up) and counted under the account as
   not delivered.
@@ -84,7 +89,8 @@ entered for: change the server, port, security or username and it must be typed 
 
 With `LMTP_HOST` set, Rave hands fetched mail to the mail server over LMTP. A full mailbox (also
 Dovecot's `552 5.2.2` with `quota_full_tempfail = no`) is temporary: fetching waits and tries
-again. A refused recipient or sender (e.g. `550 5.1.1` for a wrong `LMTP_RECIPIENT`) stops fetching
+again. A sender the server will not take (from the message's own Return-Path) is tried once more
+as the null sender `<>`. A refused recipient (e.g. `550 5.1.1` for a wrong `LMTP_RECIPIENT`) stops fetching
 with an error on the account, and nothing is recorded, so no mail is lost once it is fixed. A
 message refused for itself after DATA stays at the source and is listed as not delivered, with the
 server's reply. Dovecot then delivers
@@ -166,7 +172,10 @@ once a day. The first run is a day after the setting is saved, which leaves time
   - the mailbox here has a copy with the same Message-ID, **and** the same sender, the same Date
     and about the same size. Mail you sent yourself counts only with its copy in Sent here. A
     Message-ID alone proves nothing: anyone who has received your mail can send you a message with
-    the same ID, and that must not get your real mail at the source thrown away.
+    the same ID, and that must not get your real mail at the source thrown away. Your own mail
+    includes every address you send as at the source: anything in its Sent folder needs a copy in
+    Sent here, and in Gmail's All Mail the senders of the latest 2,000 messages in its Sent folder
+    count as yours.
   Rave checks its own cache of all folders first, then searches the mail server (and reads the
   headers) for folders whose cache is still incomplete.
 - Mail that Rave fetched but that was never delivered here (refused by the server here, or too
@@ -250,7 +259,9 @@ In Settings → Identities, *Send through* on an identity picks how its mail goe
 - **A connected account**: the account's login (app password or OAuth token) on its SMTP server.
   For OAuth accounts and known providers the server decides it (`smtp.gmail.com:465`,
   `smtp.office365.com:587`, ...); for others it is filled in from the same lookup as above and
-  must be in the same domain as the account's IMAP server. The login never goes anywhere else. Google, Microsoft, iCloud and Yahoo take the
+  must be in the same registrable domain as the account's IMAP server, by the Public Suffix List
+  (so `attacker.duckdns.org` is not "the same domain" as `mail.you.duckdns.org`); for an IMAP server
+  given as an IP address, only that very address. The login never goes anywhere else. Google, Microsoft, iCloud and Yahoo take the
   same login for SMTP as for IMAP.
 - **Another SMTP server**: host, port, SSL/TLS (465) or STARTTLS (587), username and password. Use
   this for relays such as Mailgun. The password is stored AES-256-GCM encrypted with a key derived
@@ -284,6 +295,7 @@ connects to the very address it checked (TLS is still verified for the host name
 | `FETCH_ALLOW_PLAIN_IMAP` | `false` | **Testing only**: allow unencrypted IMAP (e.g. a GreenMail test server). Never in production. |
 | `FETCH_MAX_MESSAGE_MB` | `50` | Larger messages are not fetched (they stay at the source). |
 | `FETCH_MAX_ACCOUNTS` | `10` | Most other accounts per user. |
+| `FETCH_MAX_PARALLEL_DOWNLOADS` | `4` | Message bodies fetched at once, server-wide. |
 | `LMTP_HOST` | none | Deliver fetched mail over LMTP to this host (recommended; see above). |
 | `LMTP_PORT` | `24` | |
 | `LMTP_RECIPIENT` | `{login}` | The LMTP recipient: `{login}` (the user's login), `{local}` (before the @). |

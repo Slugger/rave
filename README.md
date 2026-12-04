@@ -179,6 +179,7 @@ All configuration is via environment variables. The essentials:
 | `FETCH_ALLOW_PLAIN_IMAP` | `false` | Testing only: allow unencrypted IMAP for other accounts. |
 | `FETCH_MAX_MESSAGE_MB` | `50` | Larger messages are not fetched; they stay at the source and are listed as not delivered. |
 | `FETCH_MAX_ACCOUNTS` | `10` | Most other accounts per user. |
+| `FETCH_MAX_PARALLEL_DOWNLOADS` | `4` | Message bodies fetched at once, server-wide (each may take up to `FETCH_MAX_MESSAGE_MB` of memory). |
 | `LMTP_HOST` | none | Deliver fetched mail over LMTP (Dovecot runs Sieve, quota, dedup); without it, IMAP APPEND. |
 | `LMTP_PORT` | `24` | LMTP port. |
 | `LMTP_RECIPIENT` | `{login}` | LMTP recipient template: `{login}` or `{local}` (before the @), e.g. `{local}@example.com`. |

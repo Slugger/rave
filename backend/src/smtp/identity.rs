@@ -242,21 +242,32 @@ pub fn smtp_credentials(host: &str, port: u16, security: &str, username: &str, p
     }
 }
 
-/// The registrable part of a host name, roughly: the last two labels, or
-/// three under a two-letter country code with a generic second level
-/// (`example.co.uk`). Used only to keep a login within its provider.
-pub fn registrable_domain(host: &str) -> String {
-    let labels: Vec<&str> = host.trim_end_matches('.').split('.').collect();
-    let n = labels.len();
-    if n < 2 {
-        return host.to_ascii_lowercase();
+/// The registrable domain (eTLD+1) of a host by the Public Suffix List
+/// (the `psl` crate, ICANN and private suffixes such as duckdns.org or
+/// herokuapp.com): `smtp.example.co.uk` → `example.co.uk`. `None` for an IP
+/// address or a host under a suffix the list does not know: then only the
+/// very same host counts. Used only to keep a login within its provider.
+pub fn registrable_domain(host: &str) -> Option<String> {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if host.parse::<std::net::IpAddr>().is_ok() || host.starts_with('[') {
+        return None;
     }
-    let take = if n >= 3 && labels[n - 1].len() == 2 && ["co", "com", "net", "org", "ac", "gov", "edu", "or", "ne"].contains(&labels[n - 2]) {
-        3
-    } else {
-        2
-    };
-    labels[n - take..].join(".").to_ascii_lowercase()
+    let domain = psl::domain(host.as_bytes())?;
+    if !domain.suffix().is_known() {
+        return None;
+    }
+    String::from_utf8(domain.as_bytes().to_vec()).ok()
+}
+
+/// Whether an SMTP host may receive a login that belongs to `imap_host`: the
+/// same registrable domain, or exactly the same host when there is none.
+pub fn same_provider(smtp_host: &str, imap_host: &str) -> bool {
+    let smtp = smtp_host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let imap = imap_host.trim().trim_end_matches('.').to_ascii_lowercase();
+    match registrable_domain(&imap) {
+        Some(d) => registrable_domain(&smtp).as_deref() == Some(d.as_str()),
+        None => smtp == imap,
+    }
 }
 
 /// The SMTP server a connected account's login may be used on. OAuth
@@ -278,9 +289,9 @@ pub fn account_smtp(
         return Ok((h.to_string(), p, s.to_string()));
     }
     let host = host.trim().to_ascii_lowercase();
-    if host.is_empty() || registrable_domain(&host) != registrable_domain(&account.host) {
+    if host.is_empty() || !same_provider(&host, &account.host) {
         return Err(err(codes::HOST_MISMATCH, "This account's login can only be used on its own SMTP server")
-            .with_detail(registrable_domain(&account.host)));
+            .with_detail(registrable_domain(&account.host).unwrap_or_else(|| account.host.to_ascii_lowercase())));
     }
     Ok((host, port, security.to_string()))
 }
@@ -339,6 +350,39 @@ async fn upgrade(db: &crate::db::pool::DbPoolManager, user_hash: &str, s: &Setti
         .map_err(|e| e.to_string())
     })
     .await;
+}
+
+/// Store every custom SMTP password still in the old form again in the new
+/// one (compare-and-set per row), then, with none failed, stop reading the
+/// old form. Returns (re-sealed, unreadable, failed).
+pub async fn migrate_secrets(db: &crate::db::pool::DbPoolManager, data_dir: &str) -> (u32, u32, u32) {
+    let (mut migrated, mut unreadable, mut failed) = (0, 0, 0);
+    for user in crate::db::pool::users_with_db(data_dir) {
+        let Ok(all) = crate::db::pool::with_user_db(db, &user, all).await else {
+            failed += 1;
+            continue;
+        };
+        for s in all.into_values().filter(|s| s.password_enc.is_some()) {
+            match custom_password(&s, &user) {
+                Ok((_, true)) => {
+                    upgrade(db, &user, &s).await;
+                    let now = crate::db::pool::with_user_db(db, &user, move |c| get(c, s.identity_id)).await;
+                    match now.ok().flatten().and_then(|n| n.password_enc) {
+                        Some(enc) if open(&user, s.identity_id, &enc).is_some_and(|(_, legacy)| !legacy) => migrated += 1,
+                        _ => failed += 1,
+                    }
+                }
+                Ok((_, false)) => {}
+                Err(_) => unreadable += 1,
+            }
+        }
+    }
+    if failed == 0
+        && let Some(b) = secrets()
+    {
+        b.retire_legacy();
+    }
+    (migrated, unreadable, failed)
 }
 
 /// The transport for a send as `identity_id` / `from`: `None` for the default server.
@@ -535,6 +579,29 @@ mod tests {
         let now = crate::db::pool::with_user_db(&db, "ab12", |c| get(c, 1)).await.unwrap().unwrap();
         assert_ne!(now.password_enc.as_deref(), Some(&old[..]));
         assert_eq!(open("ab12", 1, now.password_enc.as_deref().unwrap()), Some((b"mg-old".to_vec(), false)));
+
+        // The startup migration re-seals what is left in the old form, then
+        // retires the old form (in this one test: the test key is shared).
+        let mut old2 = vec![4u8; 12];
+        old2.extend(file.encrypt(aes_gcm::Nonce::from_slice(&[4u8; 12]), &b"mg-two"[..]).unwrap());
+        let stored = old2.clone();
+        crate::db::pool::with_user_db(&db, "ab12", move |c| {
+            c.execute("INSERT INTO identities (display_name, email) VALUES ('', 'hek@mysensors.org')", []).unwrap();
+            c.execute(
+                "INSERT INTO identity_smtp (identity_id, mode, host, port, security, username, password_enc, updated_at)
+                 VALUES (2, 'custom', 'smtp.eu.mailgun.org', 587, 'starttls', 'pm', ?1, 1)",
+                [stored],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let data_dir = tmp.path().to_str().unwrap().to_string();
+        assert_eq!(migrate_secrets(&db, &data_dir).await, (1, 0, 0));
+        let two = crate::db::pool::with_user_db(&db, "ab12", |c| get(c, 2)).await.unwrap().unwrap();
+        assert_eq!(open("ab12", 2, two.password_enc.as_deref().unwrap()), Some((b"mg-two".to_vec(), false)));
+        assert!(open("ab12", 2, &old2).is_none(), "the old form is no longer read");
     }
 
     #[test]
@@ -554,10 +621,26 @@ mod tests {
 
     #[test]
     fn registrable_domains() {
-        assert_eq!(registrable_domain("imap.mail.example.org"), "example.org");
-        assert_eq!(registrable_domain("smtp.example.co.uk"), "example.co.uk");
-        assert_eq!(registrable_domain("mail.loopia.se"), "loopia.se");
-        assert_ne!(registrable_domain("smtp.evil-example.org"), registrable_domain("imap.example.org"));
+        let d = |h: &str| registrable_domain(h);
+        assert_eq!(d("imap.mail.example.org").as_deref(), Some("example.org"));
+        assert_eq!(d("smtp.example.co.uk").as_deref(), Some("example.co.uk"));
+        assert_eq!(d("mail.loopia.se").as_deref(), Some("loopia.se"));
+        // Shared suffixes: each customer's name is its own registrable domain.
+        assert_eq!(d("imap.anna.duckdns.org").as_deref(), Some("anna.duckdns.org"));
+        assert_eq!(d("203.0.113.5"), None);
+        assert_eq!(d("mail.example.notatld"), None);
+
+        assert!(same_provider("smtp.mail.example.org", "imap.example.org"));
+        assert!(!same_provider("smtp.evil-example.org", "imap.example.org"));
+        assert!(!same_provider("attacker.duckdns.org", "imap.anna.duckdns.org"));
+        assert!(same_provider("smtp.anna.duckdns.org", "imap.anna.duckdns.org"));
+        assert!(!same_provider("attacker.herokuapp.com", "mail.myapp.herokuapp.com"));
+        assert!(!same_provider("evil.ltd.uk", "mail.shop.ltd.uk"));
+        // An IP address or an unknown suffix: only the very same host.
+        assert!(!same_provider("113.5", "203.0.113.5"));
+        assert!(!same_provider("198.51.113.5", "203.0.113.5"));
+        assert!(same_provider("203.0.113.5", "203.0.113.5"));
+        assert!(!same_provider("other.example.notatld", "mail.example.notatld"));
     }
 
     #[tokio::test]

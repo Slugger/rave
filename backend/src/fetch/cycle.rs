@@ -224,10 +224,11 @@ pub async fn fetch_folder(
             own = Some(own_addresses(svc, user_hash, account).await);
         }
         let here = |meta: &RemoteMeta, key: &String| {
-            copies.get(key).is_some_and(|c| same_message(meta, c, own.as_ref().unwrap_or(&HashSet::new())))
+            copies.get(key).is_some_and(|c| same_message(meta, c, own.as_ref().unwrap_or(&HashSet::new()), false))
         };
 
         for (meta, key) in metas.iter().zip(&keys) {
+            let mut permit: Option<tokio::sync::OwnedSemaphorePermit> = None;
             let too_old = not_before > 0 && meta.internal_date.is_some_and(|d| d.timestamp() < not_before) && !backfill_set.contains(&meta.uid);
             let result = if known.contains(key) || too_old {
                 report.skipped += 1;
@@ -238,7 +239,11 @@ pub async fn fetch_folder(
             } else if meta.size > svc.max_message_bytes {
                 report.too_large += 1;
                 Some(too_large(meta.size))
-            } else if let Some(raw) = session.fetch_raw(meta.uid, svc.max_message_bytes).await? {
+            } else if let Some(raw) = {
+                // Held until the message is delivered (it is in memory until then).
+                permit = Some(svc.downloads.clone().acquire_owned().await.map_err(|_| FetchError::new(codes::PROTOCOL, "shutting down"))?);
+                session.fetch_raw(meta.uid, svc.max_message_bytes).await?
+            } {
                 match svc.deliver(&target, role, meta, raw).await {
                     Ok(d) => {
                         if matches!(d, Delivered::Rejected(_)) {
@@ -260,6 +265,7 @@ pub async fn fetch_folder(
                 report.too_large += 1;
                 Some(too_large(svc.max_message_bytes.saturating_add(1)))
             };
+            drop(permit);
             if let Some(result) = result {
                 let entry = LedgerEntry {
                     account_id: id,

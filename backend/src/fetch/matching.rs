@@ -39,18 +39,41 @@ pub fn sender_address(from: &str) -> String {
 }
 
 /// Whether one of `copies` is this remote message. `own` holds the user's
-/// own addresses (lower case): mail from them must be in Sent here.
-pub fn same_message(meta: &RemoteMeta, copies: &[LocalCopy], own: &HashSet<String>) -> bool {
+/// own addresses (lower case): mail from them must be in Sent here, and so
+/// must any message with `in_sent` (it is in the source's Sent folder, so it
+/// was sent, whatever From it shows: a send-as alias Rave does not know).
+pub fn same_message(meta: &RemoteMeta, copies: &[LocalCopy], own: &HashSet<String>, in_sent: bool) -> bool {
     let from = sender_address(&meta.from);
     let date = crate::db::messages::parse_date_epoch(&meta.date);
     if from.is_empty() || date == 0 {
         return false;
     }
-    let sent_by_user = own.contains(&from);
+    let sent_by_user = in_sent || own.contains(&from);
     copies.iter().any(|c| {
         c.from == from && c.date_epoch == date && sizes_match(c.size, meta.size) && (!sent_by_user || c.sent)
     })
 }
+
+/// Senders of the most recent mail in the source's Sent folder: the
+/// addresses (aliases included) the user sends as from that account.
+pub async fn sent_senders(session: &mut dyn super::remote::RemoteSession, sent_folder: &str) -> Result<HashSet<String>, FetchError> {
+    session.select(sent_folder).await?;
+    let mut uids = session.uids_after(0).await?;
+    let recent = uids.split_off(uids.len().saturating_sub(SENT_SAMPLE));
+    let mut out = HashSet::new();
+    for chunk in recent.chunks(200) {
+        for m in session.fetch_meta(chunk).await? {
+            let a = sender_address(&m.from);
+            if a.contains('@') {
+                out.insert(a);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// How many of the latest sent messages `sent_senders` looks at.
+const SENT_SAMPLE: usize = 2000;
 
 /// The user's own addresses: their login here, the account's login, and
 /// every identity.
@@ -160,11 +183,11 @@ mod tests {
     fn needs_sender_date_and_size() {
         let own = HashSet::new();
         let m = meta("Carol <Carol@Example.com>", DATE, 10_000);
-        assert!(same_message(&m, &[copy("carol@example.com", 10_150, false)], &own), "an added header is fine");
-        assert!(!same_message(&m, &[copy("mallory@example.com", 10_000, false)], &own));
-        assert!(!same_message(&m, &[copy("carol@example.com", 40_000, false)], &own));
-        assert!(!same_message(&meta("carol@example.com", "Sat, 5 Dec 2026 10:00:00 +0100", 10_000), &[copy("carol@example.com", 10_000, false)], &own));
-        assert!(!same_message(&meta("carol@example.com", "not a date", 10_000), &[copy("carol@example.com", 10_000, false)], &own));
+        assert!(same_message(&m, &[copy("carol@example.com", 10_150, false)], &own, false), "an added header is fine");
+        assert!(!same_message(&m, &[copy("mallory@example.com", 10_000, false)], &own, false));
+        assert!(!same_message(&m, &[copy("carol@example.com", 40_000, false)], &own, false));
+        assert!(!same_message(&meta("carol@example.com", "Sat, 5 Dec 2026 10:00:00 +0100", 10_000), &[copy("carol@example.com", 10_000, false)], &own, false));
+        assert!(!same_message(&meta("carol@example.com", "not a date", 10_000), &[copy("carol@example.com", 10_000, false)], &own, false));
     }
 
     /// The forged copy of the user's own sent mail arrives in the Inbox: it
@@ -173,8 +196,18 @@ mod tests {
     fn mail_from_the_user_must_be_in_sent() {
         let own: HashSet<String> = ["henrik@gmail.com".to_string()].into();
         let m = meta("Henrik <henrik@gmail.com>", DATE, 5000);
-        assert!(!same_message(&m, &[copy("henrik@gmail.com", 5000, false)], &own));
-        assert!(same_message(&m, &[copy("henrik@gmail.com", 5800, true)], &own), "Gmail's Sent copy has a DKIM signature more");
+        assert!(!same_message(&m, &[copy("henrik@gmail.com", 5000, false)], &own, false));
+        assert!(same_message(&m, &[copy("henrik@gmail.com", 5800, true)], &own, false), "Gmail's Sent copy has a DKIM signature more");
+    }
+
+    /// In the source's Sent folder the message was sent, whatever its From
+    /// says (an alias Rave does not know): only a copy in Sent counts.
+    #[test]
+    fn mail_in_the_source_sent_folder_must_be_in_sent() {
+        let own = HashSet::new();
+        let m = meta("Henrik <alias@unknown.example>", DATE, 5000);
+        assert!(!same_message(&m, &[copy("alias@unknown.example", 5000, false)], &own, true));
+        assert!(same_message(&m, &[copy("alias@unknown.example", 5000, true)], &own, true));
     }
 
     #[test]

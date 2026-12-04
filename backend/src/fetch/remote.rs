@@ -16,7 +16,12 @@ use tokio::sync::Notify;
 
 use super::FetchError;
 use crate::error::ConnectError;
+use super::guard::{Budget, Guarded};
 use crate::imap::connection::ImapStream;
+
+/// The connection to another account's server: every byte it sends goes
+/// through the guard first (see `guard`).
+type Stream = Guarded<ImapStream>;
 
 /// How the connection is secured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,14 +278,22 @@ impl NetPolicy {
 /// Connects for real.
 pub struct RealConnector {
     pub policy: NetPolicy,
+    /// The largest literal a server may announce (a message plus room for
+    /// headers): FETCH_MAX_MESSAGE_MB + 1 MiB.
+    pub max_literal: u64,
 }
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Most UIDs a search keeps, folders a listing keeps.
 const MAX_SEARCH: usize = 200_000;
 const MAX_FOLDERS: usize = 10_000;
-/// Any one command; a big message on a slow link gets the same.
+/// A message body, or a move / expunge of many messages.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+/// Anything else (LIST, SELECT, SEARCH, FETCH of headers, login).
+const META_TIMEOUT: Duration = Duration::from_secs(30);
+/// What a command other than a body FETCH may answer, in bytes (200 000 UIDs
+/// of SEARCH are about 1.4 MB, the header FETCH of 200 messages far less).
+const META_BUDGET: u64 = 16 << 20;
 
 fn connect_failed(e: ConnectError) -> FetchError {
     FetchError::new(e.code(), &e.to_string())
@@ -293,11 +306,20 @@ fn protocol(e: async_imap::error::Error) -> FetchError {
     }
 }
 
-async fn timed<T>(f: impl std::future::Future<Output = Result<T, async_imap::error::Error>>) -> Result<T, FetchError> {
-    match tokio::time::timeout(COMMAND_TIMEOUT, f).await {
+async fn timed_for<T>(limit: Duration, f: impl std::future::Future<Output = Result<T, async_imap::error::Error>>) -> Result<T, FetchError> {
+    match tokio::time::timeout(limit, f).await {
         Ok(r) => r.map_err(protocol),
         Err(_) => Err(connect_failed(ConnectError::Timeout)),
     }
+}
+
+async fn timed<T>(f: impl std::future::Future<Output = Result<T, async_imap::error::Error>>) -> Result<T, FetchError> {
+    timed_for(META_TIMEOUT, f).await
+}
+
+/// A stream of answers was longer than asked for: the session is out of step.
+fn too_many() -> FetchError {
+    FetchError::new(super::codes::PROTOCOL, "The other server sent more answers than asked for")
 }
 
 #[async_trait]
@@ -327,31 +349,34 @@ impl RemoteConnector for RealConnector {
 
         // Strict certificate checks against the system roots only.
         let tls = async_native_tls::TlsConnector::new();
+        let budget = Budget::default();
+        budget.reset(META_BUDGET);
+        let guard = |s: ImapStream| Guarded::new(s, self.max_literal, budget.clone());
         let client = match login.security {
             Security::Tls => {
                 let stream = tokio::time::timeout(CONNECT_TIMEOUT, tls.connect(&login.host, tcp))
                     .await
                     .map_err(|_| connect_failed(ConnectError::Timeout))?
                     .map_err(|_| connect_failed(ConnectError::TlsHandshake))?;
-                let mut client = async_imap::Client::new(ImapStream::Tls(stream));
+                let mut client = async_imap::Client::new(guard(ImapStream::Tls(stream)));
                 read_greeting(&mut client).await?;
                 client
             }
             Security::StartTls => {
-                let mut client = async_imap::Client::new(ImapStream::Plain(tcp));
+                let mut client = async_imap::Client::new(guard(ImapStream::Plain(tcp)));
                 read_greeting(&mut client).await?;
                 timed(client.run_command_and_check_ok("STARTTLS", None)).await.map_err(|_| {
                     FetchError::new(super::codes::STARTTLS_FAILED, "The server does not offer STARTTLS")
                 })?;
-                let ImapStream::Plain(tcp) = client.into_inner() else { unreachable!() };
+                let ImapStream::Plain(tcp) = client.into_inner().into_inner() else { unreachable!() };
                 let stream = tokio::time::timeout(CONNECT_TIMEOUT, tls.connect(&login.host, tcp))
                     .await
                     .map_err(|_| connect_failed(ConnectError::Timeout))?
                     .map_err(|_| connect_failed(ConnectError::TlsHandshake))?;
-                async_imap::Client::new(ImapStream::Tls(stream))
+                async_imap::Client::new(guard(ImapStream::Tls(stream)))
             }
             Security::Plain => {
-                let mut client = async_imap::Client::new(ImapStream::Plain(tcp));
+                let mut client = async_imap::Client::new(guard(ImapStream::Plain(tcp)));
                 read_greeting(&mut client).await?;
                 client
             }
@@ -364,7 +389,7 @@ impl RemoteConnector for RealConnector {
                 client.login(&login.username, &login.password).await
             }
         };
-        let session = match tokio::time::timeout(COMMAND_TIMEOUT, attempt).await {
+        let session = match tokio::time::timeout(META_TIMEOUT, attempt).await {
             Err(_) => return Err(connect_failed(ConnectError::Timeout)),
             Ok(Err((async_imap::error::Error::No(_), _))) => {
                 return Err(FetchError::new(super::codes::AUTH_FAILED, "The other server rejected the login"));
@@ -372,11 +397,11 @@ impl RemoteConnector for RealConnector {
             Ok(Err((e, _))) => return Err(protocol(e)),
             Ok(Ok(s)) => s,
         };
-        Ok(Box::new(RealSession { session: Some(session), idle_capable: None }))
+        Ok(Box::new(RealSession { session: Some(session), idle_capable: None, budget, max_literal: self.max_literal }))
     }
 }
 
-async fn read_greeting(client: &mut async_imap::Client<ImapStream>) -> Result<(), FetchError> {
+async fn read_greeting(client: &mut async_imap::Client<Stream>) -> Result<(), FetchError> {
     match tokio::time::timeout(CONNECT_TIMEOUT, client.read_response()).await {
         Ok(Ok(Some(_))) => Ok(()),
         Ok(_) => Err(connect_failed(ConnectError::BadServerResponse)),
@@ -384,24 +409,67 @@ async fn read_greeting(client: &mut async_imap::Client<ImapStream>) -> Result<()
     }
 }
 
+/// A logged-in connection. A command that fails or is cut short leaves the
+/// session out of step (untagged answers or the tagged OK still to come), so
+/// the session is dropped then: the next command fails and the caller
+/// reconnects.
 struct RealSession {
-    /// `None` only while IDLE holds it.
-    session: Option<async_imap::Session<ImapStream>>,
+    /// `None` while IDLE holds it, and after a broken command.
+    session: Option<async_imap::Session<Stream>>,
     idle_capable: Option<bool>,
+    budget: Budget,
+    max_literal: u64,
 }
 
 impl RealSession {
-    fn s(&mut self) -> Result<&mut async_imap::Session<ImapStream>, FetchError> {
+    /// The session for a command that may answer `budget` bytes.
+    fn s(&mut self, budget: u64) -> Result<&mut async_imap::Session<Stream>, FetchError> {
+        self.budget.reset(budget);
         self.session
             .as_mut()
             .ok_or_else(|| connect_failed(ConnectError::Unreachable))
     }
 
+    /// Drop the session when a command failed.
+    fn check<T>(&mut self, r: Result<T, FetchError>) -> Result<T, FetchError> {
+        if r.is_err() {
+            self.session = None;
+        }
+        r
+    }
+
+    /// `UID SEARCH`, keeping at most `MAX_SEARCH` UIDs (the rest of the answer
+    /// is read and dropped, within the command's byte budget).
     async fn search(&mut self, query: String) -> Result<Vec<u32>, FetchError> {
-        let s = self.s()?;
-        let mut uids: Vec<u32> = timed(s.uid_search(query)).await?.into_iter().collect();
+        use async_imap::imap_proto::{MailboxDatum, Response, Status};
+        let s = self.s(META_BUDGET)?;
+        let r = timed(async {
+            let id = s.run_command(format!("UID SEARCH {query}")).await?;
+            let mut uids = Vec::new();
+            loop {
+                let Some(resp) = s.read_response().await? else {
+                    return Err(async_imap::error::Error::ConnectionLost);
+                };
+                match resp.parsed() {
+                    Response::MailboxData(MailboxDatum::Search(found)) => {
+                        let room = MAX_SEARCH.saturating_sub(uids.len());
+                        uids.extend(found.iter().take(room).copied());
+                    }
+                    Response::Done { tag, status, information, .. } if *tag == id => {
+                        let text = information.as_ref().map(|i| i.to_string()).unwrap_or_default();
+                        return match status {
+                            Status::Ok => Ok(uids),
+                            Status::No => Err(async_imap::error::Error::No(text)),
+                            _ => Err(async_imap::error::Error::Bad(text)),
+                        };
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await;
+        let mut uids = self.check(r)?;
         uids.sort_unstable();
-        uids.truncate(MAX_SEARCH);
         Ok(uids)
     }
 }
@@ -409,15 +477,20 @@ impl RealSession {
 #[async_trait]
 impl RemoteSession for RealSession {
     async fn list_folders(&mut self) -> Result<Vec<RemoteFolder>, FetchError> {
-        let s = self.s()?;
-        let names: Vec<_> = timed(async {
+        let s = self.s(META_BUDGET)?;
+        let r = timed(async {
             let stream = s.list(Some(""), Some("*")).await?;
-            Ok(stream.take(MAX_FOLDERS).collect::<Vec<_>>().await)
+            Ok(stream.take(MAX_FOLDERS + 1).collect::<Vec<_>>().await)
         })
-        .await?;
+        .await;
+        let names = self.check(r)?;
+        if names.len() > MAX_FOLDERS {
+            return self.check(Err(too_many()));
+        }
+        // A failed answer in the stream leaves the session out of step too.
+        let names = self.check(names.into_iter().collect::<Result<Vec<_>, _>>().map_err(protocol))?;
         let mut out = Vec::new();
         for n in names {
-            let n = n.map_err(protocol)?;
             out.push(RemoteFolder {
                 name: n.name().to_string(),
                 attributes: n.attributes().iter().map(crate::imap::parse::name_attribute_to_string).collect(),
@@ -427,8 +500,13 @@ impl RemoteSession for RealSession {
     }
 
     async fn select(&mut self, folder: &str) -> Result<Selected, FetchError> {
-        let s = self.s()?;
-        let mb = timed(s.select(folder)).await?;
+        let s = self.s(META_BUDGET)?;
+        let r = timed(s.select(folder)).await;
+        // A missing folder (NO) leaves the session usable.
+        let mb = match r {
+            Err(e) if e.code == super::codes::PROTOCOL && e.message.contains("NO") => return Err(e),
+            other => self.check(other)?,
+        };
         Ok(Selected {
             uid_validity: mb.uid_validity.unwrap_or(0),
             uid_next: mb.uid_next.unwrap_or(0),
@@ -461,21 +539,27 @@ impl RemoteSession for RealSession {
             return Ok(Vec::new());
         }
         let set = uid_set(uids);
-        let s = self.s()?;
-        let fetches: Vec<_> = timed(async {
+        let limit = uids.len() + 16;
+        let s = self.s(META_BUDGET)?;
+        let r = timed(async {
             let stream = s
                 .uid_fetch(
                     &set,
                     "(UID RFC822.SIZE INTERNALDATE FLAGS BODY.PEEK[HEADER.FIELDS (MESSAGE-ID DATE FROM SUBJECT)])",
                 )
                 .await?;
-            // No more answers than UIDs asked for (a server may send others).
-            Ok(stream.take(uids.len() + 16).collect::<Vec<_>>().await)
+            // No more answers than UIDs asked for (a server may send a few others).
+            Ok(stream.take(limit + 1).collect::<Vec<_>>().await)
         })
-        .await?;
+        .await;
+        let fetches = self.check(r)?;
+        if fetches.len() > limit {
+            return self.check(Err(too_many()));
+        }
+        let fetches = self.check(fetches.into_iter().collect::<Result<Vec<_>, _>>().map_err(protocol))?;
         let mut out = Vec::new();
         for f in fetches {
-            if let Some(m) = meta_from_fetch(&f.map_err(protocol)?) {
+            if let Some(m) = meta_from_fetch(&f) {
                 out.push(m);
             }
         }
@@ -484,17 +568,22 @@ impl RemoteSession for RealSession {
     }
 
     async fn fetch_raw(&mut self, uid: u32, max: u32) -> Result<Option<Vec<u8>>, FetchError> {
-        let s = self.s()?;
         // A partial fetch: an honest server sends at most max + 1 bytes even
-        // when RFC822.SIZE was understated.
+        // when RFC822.SIZE was understated; the guard stops a dishonest one.
+        let budget = self.max_literal + (1 << 20);
+        let s = self.s(budget)?;
         let query = format!("BODY.PEEK[]<0.{}>", max as u64 + 1);
-        let fetches: Vec<_> = timed(async {
+        let r = timed_for(COMMAND_TIMEOUT, async {
             let stream = s.uid_fetch(uid.to_string(), &query).await?;
-            Ok(stream.take(4).collect::<Vec<_>>().await)
+            Ok(stream.take(5).collect::<Vec<_>>().await)
         })
-        .await?;
+        .await;
+        let fetches = self.check(r)?;
+        if fetches.len() > 4 {
+            return self.check(Err(too_many()));
+        }
+        let fetches = self.check(fetches.into_iter().collect::<Result<Vec<_>, _>>().map_err(protocol))?;
         for f in fetches {
-            let f = f.map_err(protocol)?;
             if f.uid == Some(uid)
                 && let Some(body) = f.body()
             {
@@ -509,16 +598,17 @@ impl RemoteSession for RealSession {
             return Ok(());
         }
         let set = uid_set(uids);
-        let s = self.s()?;
+        let s = self.s(META_BUDGET)?;
         match tokio::time::timeout(COMMAND_TIMEOUT, s.uid_mv(&set, folder)).await {
-            Err(_) => Err(connect_failed(ConnectError::Timeout)),
+            Err(_) => self.check(Err(connect_failed(ConnectError::Timeout))),
             Ok(Ok(())) => Ok(()),
             // No MOVE extension: copy, then delete the originals.
             Ok(Err(async_imap::error::Error::Bad(_) | async_imap::error::Error::No(_))) => {
-                timed(s.uid_copy(&set, folder)).await?;
+                let r = timed_for(COMMAND_TIMEOUT, s.uid_copy(&set, folder)).await;
+                self.check(r)?;
                 self.delete(uids).await
             }
-            Ok(Err(e)) => Err(protocol(e)),
+            Ok(Err(e)) => self.check(Err(protocol(e))),
         }
     }
 
@@ -527,36 +617,40 @@ impl RemoteSession for RealSession {
             return Ok(());
         }
         let set = uid_set(uids);
-        let s = self.s()?;
-        timed(async {
+        let s = self.s(META_BUDGET)?;
+        let r = timed_for(COMMAND_TIMEOUT, async {
             let stream = s.uid_store(&set, "+FLAGS.SILENT (\\Deleted)").await?;
             let _ = stream.collect::<Vec<_>>().await;
             Ok(())
         })
-        .await?;
+        .await;
+        self.check(r)?;
+        let s = self.s(META_BUDGET)?;
         // UID EXPUNGE (UIDPLUS) removes only these; a plain EXPUNGE would also
         // remove other messages someone marked \Deleted.
-        let uid_expunge = timed(async {
+        let uid_expunge = timed_for(COMMAND_TIMEOUT, async {
             let stream = s.uid_expunge(&set).await?;
             let _ = stream.collect::<Vec<_>>().await;
             Ok(())
         })
         .await;
         if uid_expunge.is_err() {
-            timed(async {
+            let r = timed_for(COMMAND_TIMEOUT, async {
                 let stream = s.expunge().await?;
                 let _ = stream.collect::<Vec<_>>().await;
                 Ok(())
             })
-            .await?;
+            .await;
+            self.check(r)?;
         }
         Ok(())
     }
 
     async fn idle(&mut self, timeout: Duration, wake: &Notify) -> Result<bool, FetchError> {
         if self.idle_capable.is_none() {
-            let s = self.s()?;
-            let caps = timed(s.capabilities()).await?;
+            let s = self.s(META_BUDGET)?;
+            let r = timed(s.capabilities()).await;
+            let caps = self.check(r)?;
             self.idle_capable = Some(caps.has_str("IDLE"));
         }
         if self.idle_capable == Some(false) {
@@ -566,6 +660,8 @@ impl RemoteSession for RealSession {
             }
             return Ok(false);
         }
+        // What the server may say while we wait: a few lines of news.
+        self.budget.reset(META_BUDGET);
         let session = self.session.take().ok_or_else(|| connect_failed(ConnectError::Unreachable))?;
         let mut handle = session.idle();
         timed(handle.init()).await?;
@@ -589,6 +685,7 @@ impl RemoteSession for RealSession {
     }
 
     async fn logout(&mut self) {
+        self.budget.reset(1 << 16);
         if let Some(s) = self.session.as_mut() {
             let _ = tokio::time::timeout(Duration::from_secs(5), s.logout()).await;
         }
@@ -644,9 +741,106 @@ mod tests {
 
     #[tokio::test]
     async fn private_hosts_are_refused() {
-        let c = RealConnector { policy: NetPolicy { allowed_ports: vec![993], allow_private: false, allow_plain: false } };
+        let c = RealConnector { policy: NetPolicy { allowed_ports: vec![993], allow_private: false, allow_plain: false }, max_literal: 1 << 20 };
         let l = RemoteLogin { host: "127.0.0.1".into(), port: 993, security: Security::Tls, username: "u".into(), password: "p".into(), xoauth2: false };
         let e = c.connect(&l).await.err().unwrap();
         assert_eq!(e.code, super::super::codes::HOST_NOT_ALLOWED);
+    }
+
+    /// A scripted plain IMAP server on localhost: LOGIN and SELECT succeed;
+    /// every other command gets `reply(command, tag)`.
+    async fn hostile(reply: fn(&str, &str) -> Vec<u8>) -> u16 {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((sock, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let (r, mut w) = tokio::io::split(sock);
+                    let mut lines = BufReader::new(r).lines();
+                    let _ = w.write_all(b"* OK hostile ready\r\n").await;
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        let tag = line.split(' ').next().unwrap_or("").to_string();
+                        let out = if line.contains(" LOGIN ") {
+                            format!("{tag} OK logged in\r\n").into_bytes()
+                        } else if line.contains(" SELECT ") {
+                            format!("* 3 EXISTS\r\n* OK [UIDVALIDITY 7] x\r\n* OK [UIDNEXT 9] x\r\n{tag} OK [READ-WRITE] done\r\n").into_bytes()
+                        } else {
+                            reply(&line, &tag)
+                        };
+                        if w.write_all(&out).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    async fn session_to(port: u16) -> Box<dyn RemoteSession> {
+        let c = RealConnector {
+            policy: NetPolicy { allowed_ports: vec![port], allow_private: true, allow_plain: true },
+            max_literal: 1 << 20,
+        };
+        let login = RemoteLogin { host: "127.0.0.1".into(), port, security: Security::Plain, username: "u".into(), password: "p".into(), xoauth2: false };
+        c.connect(&login).await.unwrap()
+    }
+
+    /// A server announcing a huge literal and then going silent: the
+    /// connection fails at once, before async-imap reserves the memory.
+    #[tokio::test]
+    async fn a_huge_announced_literal_fails_at_once() {
+        let port = hostile(|_, _| b"* 1 FETCH (UID 5 BODY[]<0> {536000000}\r\n".to_vec()).await;
+        let mut s = session_to(port).await;
+        s.select("INBOX").await.unwrap();
+        let started = std::time::Instant::now();
+        assert!(s.fetch_raw(5, 1000).await.is_err());
+        assert!(started.elapsed() < Duration::from_secs(5), "not left waiting for the timeout");
+        // The session is gone: the next command fails and the caller reconnects.
+        assert!(s.select("INBOX").await.is_err());
+    }
+
+    /// More answers than asked for leave the session out of step: it is dropped.
+    #[tokio::test]
+    async fn too_many_answers_drop_the_session() {
+        let port = hostile(|line, tag| {
+            if line.contains("UID FETCH") {
+                let mut out = String::new();
+                for i in 1..=40 {
+                    out.push_str(&format!("* {i} FETCH (UID {i} RFC822.SIZE 10 FLAGS ())\r\n"));
+                }
+                out.push_str(&format!("{tag} OK done\r\n"));
+                out.into_bytes()
+            } else {
+                format!("{tag} OK\r\n").into_bytes()
+            }
+        })
+        .await;
+        let mut s = session_to(port).await;
+        s.select("INBOX").await.unwrap();
+        let e = s.fetch_meta(&[1]).await.unwrap_err();
+        assert_eq!(e.code, super::super::codes::PROTOCOL);
+        assert!(s.select("INBOX").await.is_err(), "session dropped");
+    }
+
+    /// SEARCH keeps reading the answer but stops collecting at the cap, and
+    /// the session stays in step for the next command.
+    #[tokio::test]
+    async fn search_answers_are_collected_up_to_the_cap() {
+        let port = hostile(|line, tag| {
+            if line.contains("UID SEARCH") {
+                let ids: Vec<String> = (1..=MAX_SEARCH as u32 + 500).map(|i| i.to_string()).collect();
+                format!("* SEARCH {}\r\n{tag} OK done\r\n", ids.join(" ")).into_bytes()
+            } else {
+                format!("{tag} OK\r\n").into_bytes()
+            }
+        })
+        .await;
+        let mut s = session_to(port).await;
+        s.select("INBOX").await.unwrap();
+        let uids = s.uids_after(0).await.unwrap();
+        assert_eq!(uids.len(), MAX_SEARCH);
+        assert_eq!(s.select("INBOX").await.unwrap().uid_validity, 7, "still in step");
     }
 }

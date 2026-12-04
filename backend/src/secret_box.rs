@@ -11,6 +11,12 @@
 //! - Format: `0x02 || nonce (12) || ciphertext`. Values stored before (nonce ||
 //!   ciphertext under the file key itself, no associated data) still open with
 //!   `open`, which says so, so the caller can store them again in the new form.
+//!   At startup every stored secret is re-sealed (`migrate_secrets` in
+//!   `fetch` and `smtp::identity`); once none is left in the old form,
+//!   `retire_legacy` turns the fallback off.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
@@ -25,6 +31,8 @@ pub struct SecretBox {
     key: Aes256Gcm,
     /// The file key itself, for values from before (only where some exist).
     legacy: Option<Aes256Gcm>,
+    /// Off once every stored value is in the new form (shared by clones).
+    legacy_on: Arc<AtomicBool>,
 }
 
 impl SecretBox {
@@ -38,7 +46,13 @@ impl SecretBox {
         SecretBox {
             key: Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key)),
             legacy: legacy.then(|| Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(file_key))),
+            legacy_on: Arc::new(AtomicBool::new(legacy)),
         }
+    }
+
+    /// No value is stored in the old form any more: stop reading it.
+    pub fn retire_legacy(&self) {
+        self.legacy_on.store(false, Ordering::Relaxed);
     }
 
     /// Seal `plain`, bound to `aad` (purpose, user, row).
@@ -66,7 +80,7 @@ impl SecretBox {
             }
         }
         // Old form: a random nonce may well start with 0x02 too.
-        let legacy = self.legacy.as_ref()?;
+        let legacy = self.legacy.as_ref().filter(|_| self.legacy_on.load(Ordering::Relaxed))?;
         if data.len() < 12 {
             return None;
         }
@@ -107,5 +121,9 @@ mod tests {
         assert_eq!(accounts.open("fetch-account|ab12|7", &old), Some((b"old-password".to_vec(), true)));
         // Where there never was an old form, it does not open.
         assert!(SecretBox::derive(&FILE_KEY, "oauth-state", false).open("x", &old).is_none());
+        // Retired (after the startup migration): the old form no longer opens.
+        let clone = accounts.clone();
+        accounts.retire_legacy();
+        assert!(clone.open("fetch-account|ab12|7", &old).is_none());
     }
 }

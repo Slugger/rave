@@ -228,6 +228,11 @@ pub struct AppConfig {
     #[serde(default = "default_fetch_max_message_mb")]
     pub fetch_max_message_mb: u32,
 
+    /// Message bodies fetched from other accounts at once, server-wide (each
+    /// can take up to FETCH_MAX_MESSAGE_MB of memory while it is delivered).
+    #[serde(default = "default_fetch_max_parallel_downloads")]
+    pub fetch_max_parallel_downloads: u32,
+
     /// Most other accounts one user may add.
     #[serde(default = "default_fetch_max_accounts")]
     pub fetch_max_accounts: u32,
@@ -352,6 +357,10 @@ fn default_fetch_allowed_ports() -> String {
 
 fn default_fetch_max_message_mb() -> u32 {
     50
+}
+
+fn default_fetch_max_parallel_downloads() -> u32 {
+    4
 }
 
 fn default_fetch_max_accounts() -> u32 {
@@ -489,7 +498,7 @@ mod tests {
         assert_eq!(config.password_min_length, 8);
         assert_eq!(config.password_change_timeout_secs, 10);
         assert!(config.fetch_accounts_enabled);
-        assert_eq!((config.fetch_max_message_mb, config.fetch_max_accounts), (50, 10));
+        assert_eq!((config.fetch_max_message_mb, config.fetch_max_accounts, config.fetch_max_parallel_downloads), (50, 10, 4));
         assert_eq!(config.fetch_allowed_ports, "993,143");
         assert!(!config.fetch_allow_private_hosts);
         assert!(!config.fetch_allow_plain_imap);

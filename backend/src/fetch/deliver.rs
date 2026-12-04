@@ -78,8 +78,18 @@ pub fn fetched_from_header(account_name: &str) -> Vec<u8> {
 }
 
 /// The envelope sender for LMTP: the message's Return-Path, else empty.
+///
+/// Only the header section counts: up to the first empty line (CRLF or bare
+/// LF), never the body. A message without one is all header, read at most
+/// 64 KB far.
 pub fn return_path(raw: &[u8]) -> String {
-    let head_end = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(raw.len().min(64 * 1024));
+    let crlf = raw.windows(4).position(|w| w == b"\r\n\r\n");
+    let lf = raw.windows(2).position(|w| w == b"\n\n");
+    let head_end = match (crlf, lf) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) | (None, Some(a)) => a,
+        (None, None) => raw.len().min(64 * 1024),
+    };
     let head = String::from_utf8_lossy(&raw[..head_end]);
     for line in head.lines() {
         if let Some((name, value)) = line.split_once(':')
@@ -180,6 +190,9 @@ mod tests {
     fn return_path_and_dates() {
         assert_eq!(return_path(b"Received: x\r\nReturn-Path: <bounce@list.example>\r\nFrom: a\r\n\r\nbody"), "bounce@list.example");
         assert_eq!(return_path(b"From: a\r\n\r\nReturn-Path: <no@body>"), "");
+        // Bare-LF line ends: the body is not searched either.
+        assert_eq!(return_path(b"From: a\nSubject: s\n\nReturn-Path: <evil@body>\n"), "");
+        assert_eq!(return_path(b"Return-Path: <b@list.example>\nFrom: a\n\nbody"), "b@list.example");
         let d = chrono::DateTime::parse_from_rfc3339("2026-02-01T09:05:03+01:00").unwrap();
         assert_eq!(imap_internal_date(&d), "\"01-Feb-2026 09:05:03 +0100\"");
     }

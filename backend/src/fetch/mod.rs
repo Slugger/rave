@@ -33,6 +33,7 @@ pub mod cycle;
 pub mod deliver;
 #[cfg(test)]
 pub mod fake;
+pub mod guard;
 pub mod lmtp;
 pub mod matching;
 pub mod oauth;
@@ -174,6 +175,9 @@ pub struct FetchService {
     pub max_message_bytes: u32,
     /// FETCH_MAX_ACCOUNTS.
     pub max_accounts: u32,
+    /// Message bodies downloaded at once, server-wide
+    /// (FETCH_MAX_PARALLEL_DOWNLOADS): bounds the memory they take.
+    pub downloads: Arc<tokio::sync::Semaphore>,
     /// Logins of open sessions, for APPEND when no background login is kept.
     session_logins: Mutex<HashMap<String, ImapCredentials>>,
     /// OAuth providers the admin set up (Google, Microsoft).
@@ -204,10 +208,15 @@ pub async fn init(
         return Ok(None);
     }
     let key = crate::link_proxy::load_or_create_key_file(&config.data_dir, "fetch_account.key")?;
-    let connector = Arc::new(remote::RealConnector { policy: remote::NetPolicy::from_config(config) });
+    let max_message_bytes = config.fetch_max_message_mb.clamp(1, 1024).saturating_mul(1024 * 1024);
+    let connector = Arc::new(remote::RealConnector {
+        policy: remote::NetPolicy::from_config(config),
+        max_literal: max_message_bytes as u64 + (1 << 20),
+    });
     let mut svc = FetchService::new(&key, db, connector, local_imap, LmtpTarget::from_config(config), config.fetch_allow_plain_imap);
     svc.oauth = oauth::providers(config);
-    svc.max_message_bytes = config.fetch_max_message_mb.clamp(1, 1024).saturating_mul(1024 * 1024);
+    svc.max_message_bytes = max_message_bytes;
+    svc.downloads = Arc::new(tokio::sync::Semaphore::new(config.fetch_max_parallel_downloads.max(1) as usize));
     svc.max_accounts = config.fetch_max_accounts;
     let svc = Arc::new(svc);
     if !svc.oauth.is_empty() {
@@ -221,6 +230,12 @@ pub async fn init(
         Some(l) => tracing::info!(host = %l.host, port = l.port, "Other accounts: delivering over LMTP"),
         None => tracing::info!("Other accounts: delivering with IMAP APPEND (no LMTP_HOST)"),
     }
+    // Secrets from before purpose keys: store them anew, then stop reading the old form.
+    let (migrated, unreadable, failed) = svc.migrate_secrets(&config.data_dir).await;
+    if failed == 0 {
+        svc.secrets.retire_legacy();
+    }
+    tracing::info!(migrated, unreadable, failed, legacy_off = failed == 0, "Other accounts: stored secrets checked");
     let _ = GLOBAL.set(Arc::clone(&svc));
     worker::start(Arc::clone(&svc), &config.data_dir).await;
     Ok(Some(svc))
@@ -245,6 +260,7 @@ impl FetchService {
             allow_plain,
             max_message_bytes: 50 * 1024 * 1024,
             max_accounts: 10,
+            downloads: Arc::new(tokio::sync::Semaphore::new(4)),
             session_logins: Mutex::new(HashMap::new()),
             oauth: Vec::new(),
             tokens: oauth::TokenCache::default(),
@@ -339,6 +355,43 @@ impl FetchService {
             && db::pool::with_user_db(db, user_hash, |c| Ok(db::fetch_accounts::has_enabled(c)))
                 .await
                 .unwrap_or(false)
+    }
+
+    /// Drop the logins of users without a live session (signed out, or timed
+    /// out: called after the session store's periodic purge).
+    pub fn retain_sessions(&self, alive: impl Fn(&str) -> bool) {
+        self.session_logins.lock().unwrap().retain(|user, _| alive(user));
+    }
+
+    /// Store every account secret still in the old form again in the new one
+    /// (compare-and-set per row, so a concurrent change wins and an
+    /// interrupted run is finished at the next start). Returns
+    /// (re-sealed, unreadable, failed).
+    pub async fn migrate_secrets(&self, data_dir: &str) -> (u32, u32, u32) {
+        let (mut migrated, mut unreadable, mut failed) = (0, 0, 0);
+        for user in db::pool::users_with_db(data_dir) {
+            let accounts = match db::pool::with_user_db(&self.db, &user, db::fetch_accounts::list_accounts).await {
+                Ok(a) => a,
+                Err(_) => {
+                    failed += 1;
+                    continue;
+                }
+            };
+            for a in accounts {
+                match self.open_secret(&user, &a) {
+                    Ok((plain, true)) => {
+                        if self.store_secret(&user, a.id, a.password_enc.clone(), &plain).await {
+                            migrated += 1;
+                        } else {
+                            failed += 1;
+                        }
+                    }
+                    Ok((_, false)) => {}
+                    Err(_) => unreadable += 1,
+                }
+            }
+        }
+        (migrated, unreadable, failed)
     }
 
     /// The user's last session here ended: drop the login kept from it.
@@ -448,6 +501,46 @@ mod tests {
         assert!(svc.open_secret("cd34", &account).is_err());
     }
 
+    /// The startup migration re-seals old-form secrets (compare-and-set) and
+    /// then retires the old form.
+    #[tokio::test]
+    async fn startup_migration_reseals_old_secrets() {
+        use aes_gcm::aead::{Aead, KeyInit};
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_str().unwrap().to_string();
+        crate::auth::user_data::provision_user_data(&dir, "ab12").unwrap();
+        let db = Arc::new(db::pool::DbPoolManager::new(dir.clone(), 2, std::time::Duration::from_secs(60), 10));
+        let svc = fake::service(Arc::clone(&db), fake::FakeRemote::new(), None);
+        let file = aes_gcm::Aes256Gcm::new(aes_gcm::Key::<aes_gcm::Aes256Gcm>::from_slice(&[3u8; 32]));
+        let mut old = vec![7u8; 12];
+        old.extend(file.encrypt(aes_gcm::Nonce::from_slice(&[7u8; 12]), &b"secret"[..]).unwrap());
+        let stored = old.clone();
+        let id = db::pool::with_user_db(&db, "ab12", move |c| {
+            c.execute(
+                "INSERT INTO fetch_accounts (name, host, username, password_enc, created_at, updated_at) VALUES ('g', 'h', 'u', ?1, 1, 1)",
+                [stored],
+            )
+            .map_err(|e| e.to_string())?;
+            c.execute(
+                "INSERT INTO fetch_accounts (name, host, username, password_enc, created_at, updated_at) VALUES ('x', 'h', 'u', x'0011', 1, 1)",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(c.last_insert_rowid() - 1)
+        })
+        .await
+        .unwrap();
+        assert_eq!(svc.migrate_secrets(&dir).await, (1, 1, 0));
+        let account = svc.load("ab12", id).await.unwrap();
+        assert_eq!(svc.open_secret("ab12", &account).unwrap(), ("secret".to_string(), false));
+        // Run again: nothing left to do.
+        assert_eq!(svc.migrate_secrets(&dir).await, (0, 1, 0));
+        svc.secrets.retire_legacy();
+        let mut stale = account.clone();
+        stale.password_enc = old;
+        assert!(svc.open_secret("ab12", &stale).is_err(), "the old form is no longer read");
+    }
+
     #[tokio::test]
     async fn logins_are_kept_only_as_long_as_needed() {
         let tmp = tempfile::tempdir().unwrap();
@@ -460,6 +553,12 @@ mod tests {
         assert!(svc.local_login("ab12").is_some());
         svc.forget_session("ab12");
         assert!(svc.local_login("ab12").is_none(), "gone with the last session");
+        // A session that timed out: dropped after the session store's purge.
+        svc.note_session("ab12", ImapCredentials { host: "h".into(), port: 993, tls: true, email: "a@h".into(), password: "pw".into() });
+        svc.note_session("cd34", ImapCredentials { host: "h".into(), port: 993, tls: true, email: "b@h".into(), password: "pw".into() });
+        svc.retain_sessions(|user| user == "cd34");
+        assert!(svc.local_login("ab12").is_none());
+        assert!(svc.local_login("cd34").is_some());
 
         assert!(!svc.needs_login(&db, "ab12").await, "no accounts");
         db::pool::with_user_db(&db, "ab12", |c| {
