@@ -80,6 +80,10 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   browser's Back/Forward move between views.
 - **Saved searches**: the bookmark in the search field saves the search; saved searches are listed
   under the folders (click runs it, double-click renames, × removes) and kept on the server.
+- **Emoji button** in the editor: search in English or Swedish, recently used ones, a tab per group;
+  the emoji data loads only when the picker is opened.
+- **Recipient suggestions by recency**: people you last wrote to first (then those you last heard
+  from), or A–Z; the choice is remembered per device.
 - **Recent searches**: the last ten searches (run with Enter or used to open a result) are kept on
   the server, so every device lists them under the search field. Arrow keys and Enter pick one; ×
   or Delete forgets one, and *Clear recent searches* forgets them all. Search results show a star

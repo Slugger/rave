@@ -18,9 +18,13 @@ import {
   ListOrdered,
   Undo,
   Redo,
+  Smile,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { cn } from "@/lib/utils";
 import { ImageSizeDialog } from "./ImageSizeDialog";
+
+const EmojiPicker = dynamic(() => import("./EmojiPicker").then((m) => m.EmojiPicker), { ssr: false });
 import {
   IMAGE_SIZES,
   canResize,
@@ -103,6 +107,8 @@ export function RichTextEditor({
   compact = false,
 }: RichTextEditorProps) {
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const emojiAnchorRef = useRef<HTMLSpanElement>(null);
   const [isReady, setIsReady] = useState(false);
   const [sizePrompt, setSizePrompt] = useState<{
     file: File;
@@ -317,6 +323,19 @@ export function RichTextEditor({
           >
             <ImageIcon className="size-4" />
           </ToolbarButton>
+        )}
+
+        <span ref={emojiAnchorRef} className="inline-flex">
+          <ToolbarButton onClick={() => setEmojiOpen((o) => !o)} active={emojiOpen} title="Insert emoji">
+            <Smile className="size-4" />
+          </ToolbarButton>
+        </span>
+        {emojiOpen && (
+          <EmojiPicker
+            anchor={emojiAnchorRef}
+            onPick={(emoji) => editor.chain().focus().insertContent(emoji).run()}
+            onClose={() => setEmojiOpen(false)}
+          />
         )}
 
         <div className="mx-1 h-4 w-px bg-border" />
