@@ -6,6 +6,9 @@ use crate::error::ConnectError;
 /// One `store_keywords` call: (folder, uids, keywords, add).
 pub type KeywordStore = (String, Vec<u32>, Vec<String>, bool);
 
+/// One `append_dated` call: (folder, message, flags, INTERNALDATE).
+pub type DatedAppend = (String, Vec<u8>, Vec<String>, Option<String>);
+
 /// A mock IMAP client that returns pre-loaded data.
 ///
 /// Uses interior mutability (`Mutex`) so it can be shared behind `&self`.
@@ -19,6 +22,10 @@ pub struct MockImapClient {
     folder_status_ext: Mutex<Option<FolderStatusExtended>>,
     should_fail: Mutex<Option<ImapError>>,
     pub appended: Mutex<Vec<(String, Vec<u8>)>>,
+    /// Message-IDs on the "server" per folder, for `find_uids_by_message_id`.
+    server_message_ids: Mutex<Vec<(String, String)>>,
+    /// Every `append_dated`: (folder, message, flags, INTERNALDATE).
+    pub appended_dated: Mutex<Vec<DatedAppend>>,
     next_uid: Mutex<u32>,
     /// UIDs whose BODYSTRUCTURE "fails to parse": `fetch_headers` errors if
     /// the requested set contains any of them, `fetch_headers_basic` doesn't.
@@ -49,6 +56,8 @@ impl MockImapClient {
             folder_status_ext: Mutex::new(None),
             should_fail: Mutex::new(None),
             appended: Mutex::new(Vec::new()),
+            appended_dated: Mutex::new(Vec::new()),
+            server_message_ids: Mutex::new(Vec::new()),
             next_uid: Mutex::new(1),
             unparseable_uids: Mutex::new(Vec::new()),
             keywordless_folders: Mutex::new(Vec::new()),
@@ -69,6 +78,12 @@ impl MockImapClient {
             .entry((folder.to_string(), keyword.to_ascii_lowercase()))
             .or_default()
             .extend(uids);
+        self
+    }
+
+    /// A message with this Message-ID is in `folder` on the server.
+    pub fn with_server_message_id(self, folder: &str, message_id: &str) -> Self {
+        self.server_message_ids.lock().unwrap().push((folder.to_string(), message_id.to_string()));
         self
     }
 
@@ -457,6 +472,36 @@ impl ImapClient for MockImapClient {
             None
         };
         Ok(uid)
+    }
+
+    async fn find_uids_by_message_id(
+        &self,
+        _creds: &ImapCredentials,
+        folder: &str,
+        message_id: &str,
+    ) -> Result<Vec<u32>, ImapError> {
+        let found = self.server_message_ids.lock().unwrap().iter().any(|(f, m)| f == folder && m == message_id);
+        Ok(if found { vec![1] } else { vec![] })
+    }
+
+    async fn append_dated(
+        &self,
+        _creds: &ImapCredentials,
+        folder: &str,
+        message_bytes: &[u8],
+        flags: &[&str],
+        date: Option<&str>,
+    ) -> Result<(), ImapError> {
+        if let Some(ref err) = *self.should_fail.lock().unwrap() {
+            return Err(clone_error(err));
+        }
+        self.appended_dated.lock().unwrap().push((
+            folder.to_string(),
+            message_bytes.to_vec(),
+            flags.iter().map(|f| f.to_string()).collect(),
+            date.map(str::to_string),
+        ));
+        Ok(())
     }
 
     async fn create_folder(

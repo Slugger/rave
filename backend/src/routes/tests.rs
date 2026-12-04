@@ -60,6 +60,13 @@
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            fetch_accounts_enabled: true,
+            fetch_allowed_ports: "993,143".to_string(),
+            fetch_allow_private_hosts: false,
+            fetch_allow_plain_imap: false,
+            lmtp_host: None,
+            lmtp_port: 24,
+            lmtp_recipient: "{login}".to_string(),
         })
     }
 
@@ -106,6 +113,13 @@
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            fetch_accounts_enabled: true,
+            fetch_allowed_ports: "993,143".to_string(),
+            fetch_allow_private_hosts: false,
+            fetch_allow_plain_imap: false,
+            lmtp_host: None,
+            lmtp_port: 24,
+            lmtp_recipient: "{login}".to_string(),
         })
     }
 
@@ -152,6 +166,13 @@
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            fetch_accounts_enabled: true,
+            fetch_allowed_ports: "993,143".to_string(),
+            fetch_allow_private_hosts: false,
+            fetch_allow_plain_imap: false,
+            lmtp_host: None,
+            lmtp_port: 24,
+            lmtp_recipient: "{login}".to_string(),
         })
     }
 
@@ -311,6 +332,13 @@
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            fetch_accounts_enabled: true,
+            fetch_allowed_ports: "993,143".to_string(),
+            fetch_allow_private_hosts: false,
+            fetch_allow_plain_imap: false,
+            lmtp_host: None,
+            lmtp_port: 24,
+            lmtp_recipient: "{login}".to_string(),
         }).expect("test PasskeyService with WebAuthn"))
     }
 
@@ -357,6 +385,13 @@
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            fetch_accounts_enabled: true,
+            fetch_allowed_ports: "993,143".to_string(),
+            fetch_allow_private_hosts: false,
+            fetch_allow_plain_imap: false,
+            lmtp_host: None,
+            lmtp_port: 24,
+            lmtp_recipient: "{login}".to_string(),
         }).expect("test PasskeyService"))
     }
 
@@ -401,6 +436,7 @@
             link_proxy_secret: None,
             draft_locks: Arc::new(crate::routes::drafts::DraftLocks::new()),
             db_pool_manager,
+            fetch: None,
         }
     }
 
@@ -5000,4 +5036,143 @@
         let json: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(json["storage"]["indexed"], 2);
         assert!(json["storage"]["search_index_bytes"].as_u64().unwrap() > 0);
+    }
+
+    // -----------------------------------------------------------------------
+    // Other accounts (fetch accounts)
+    // -----------------------------------------------------------------------
+
+    mod fetch_accounts {
+        use super::*;
+        use crate::fetch::fake::{service, FakeRemote};
+
+        async fn call_json(app: axum::Router, method: &str, uri: &str, auth: (&str, &str, &str), body: &str) -> (StatusCode, serde_json::Value) {
+            let mut req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("x-requested-with", "XMLHttpRequest")
+                .header("content-type", "application/json");
+            for (name, value) in auth_headers(auth.0, auth.1, auth.2) {
+                req = req.header(name, value);
+            }
+            let response = app.oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+        }
+
+        struct Setup {
+            _data: TempDir,
+            app: axum::Router,
+            auth: (String, String, String),
+            remote: FakeRemote,
+        }
+
+        fn setup(enabled: bool) -> Setup {
+            let data = TempDir::new().unwrap();
+            let dir = data.path().to_str().unwrap().to_string();
+            let store = test_store();
+            let auth = setup_test_account(&store, "anna@example.com");
+            provision_user_db(&dir, &crate::auth::user_data::hash_email("anna@example.com"));
+            let pool = test_db_pool_manager(&dir);
+            let remote = FakeRemote::gmail();
+            let fetch = enabled.then(|| Arc::new(service(Arc::clone(&pool), remote.clone(), None)));
+            let app = create_router(AppServices {
+                config: test_config_with_imap("/tmp", &dir),
+                store,
+                db_pool_manager: pool,
+                search_engine: test_search_engine(&dir),
+                fetch,
+                ..test_services("/tmp")
+            });
+            Setup { _data: data, app, auth, remote }
+        }
+
+        fn auth(s: &Setup) -> (&str, &str, &str) {
+            (&s.auth.0, &s.auth.1, &s.auth.2)
+        }
+
+        const NEW: &str = r#"{"name":"Gmail","host":"imap.gmail.com","port":993,"security":"tls","username":"anna@gmail.com","password":"secret","fetch_spam":true,"cleanup_days":7}"#;
+
+        #[tokio::test]
+        async fn crud_never_returns_the_password() {
+            let s = setup(true);
+            let (status, list) = call_json(s.app.clone(), "GET", "/api/fetch-accounts", auth(&s), "").await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(list["accounts"], serde_json::json!([]));
+            assert_eq!(list["lmtp"], false);
+
+            let (status, test) = call_json(s.app.clone(), "POST", "/api/fetch-accounts/test", auth(&s), NEW).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(test["spam_folder"], "[Gmail]/Spam");
+            assert_eq!(test["trash_folder"], "[Gmail]/Trash");
+            assert_eq!(test["all_mail"], true);
+
+            let (status, created) = call_json(s.app.clone(), "POST", "/api/fetch-accounts", auth(&s), NEW).await;
+            assert_eq!(status, StatusCode::CREATED, "{created}");
+            let id = created["id"].as_i64().unwrap();
+            assert_eq!(created["cleanup_days"], 7);
+            assert_eq!(created["username"], "anna@gmail.com");
+
+            // Saved without a password: the stored one is kept.
+            let edit = r#"{"name":"Private","host":"imap.gmail.com","port":993,"security":"tls","username":"anna@gmail.com","fetch_spam":false}"#;
+            let (status, updated) = call_json(s.app.clone(), "PUT", &format!("/api/fetch-accounts/{id}"), auth(&s), edit).await;
+            assert_eq!(status, StatusCode::OK, "{updated}");
+            assert_eq!(updated["name"], "Private");
+            // Testing a saved account without typing the password again.
+            let (status, _) = call_json(s.app.clone(), "POST", "/api/fetch-accounts/test", auth(&s), &edit.replace('{', &format!("{{\"id\":{id},"))).await;
+            assert_eq!(status, StatusCode::OK);
+
+            let (_, list) = call_json(s.app.clone(), "GET", "/api/fetch-accounts", auth(&s), "").await;
+            let text = list.to_string();
+            assert!(!text.contains("secret") && !text.contains("password_enc") && !text.contains("\"password\":"), "{text}");
+            assert_eq!(list["accounts"][0]["name"], "Private");
+
+            let (status, status_json) = call_json(s.app.clone(), "GET", "/api/status", auth(&s), "").await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(status_json["other_accounts"][0]["name"], "Private");
+
+            let (status, report) = call_json(s.app.clone(), "POST", &format!("/api/fetch-accounts/{id}/fetch"), auth(&s), "").await;
+            assert_eq!(status, StatusCode::OK, "{report}");
+            assert_eq!(report["fetched"], 0);
+
+            let (status, plan) = call_json(s.app.clone(), "POST", &format!("/api/fetch-accounts/{id}/cleanup"), auth(&s), r#"{"days":7}"#).await;
+            assert_eq!(status, StatusCode::OK, "{plan}");
+            assert_eq!(plan["trash"], "[Gmail]/Trash");
+
+            let (status, _) = call_json(s.app.clone(), "DELETE", &format!("/api/fetch-accounts/{id}"), auth(&s), "").await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+            let (_, list) = call_json(s.app.clone(), "GET", "/api/fetch-accounts", auth(&s), "").await;
+            assert_eq!(list["accounts"], serde_json::json!([]));
+        }
+
+        #[tokio::test]
+        async fn a_wrong_password_or_plain_imap_is_refused_with_a_code() {
+            let s = setup(true);
+            let wrong = NEW.replace("secret", "nope");
+            let (status, body) = call_json(s.app.clone(), "POST", "/api/fetch-accounts", auth(&s), &wrong).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(body["error"]["code"], "FETCH_AUTH_FAILED");
+            let plain = NEW.replace("\"tls\"", "\"plain\"");
+            let (_, body) = call_json(s.app.clone(), "POST", "/api/fetch-accounts/test", auth(&s), &plain).await;
+            assert_eq!(body["error"]["code"], "FETCH_PLAIN_NOT_ALLOWED");
+            let (_, body) = call_json(s.app.clone(), "POST", "/api/fetch-accounts/test", auth(&s), &NEW.replace("imap.gmail.com", "")).await;
+            assert_eq!(body["error"]["code"], "FETCH_INVALID");
+            assert_eq!(body["error"]["detail"], "host");
+            assert_eq!(s.remote.state.lock().unwrap().logins, 0);
+        }
+
+        #[tokio::test]
+        async fn the_feature_can_be_turned_off() {
+            let s = setup(false);
+            let (status, body) = call_json(s.app.clone(), "GET", "/api/fetch-accounts", auth(&s), "").await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(body["error"]["code"], "FETCH_DISABLED");
+            let (status, _) = call_json(s.app.clone(), "POST", "/api/fetch-accounts", auth(&s), NEW).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            let (_, status_json) = call_json(s.app.clone(), "GET", "/api/status", auth(&s), "").await;
+            assert!(status_json["other_accounts"].is_null());
+            let (_, health) = call_json(s.app.clone(), "GET", "/api/health", auth(&s), "").await;
+            assert!(!health["capabilities"].as_array().unwrap().iter().any(|c| c == "fetch_accounts"));
+        }
     }

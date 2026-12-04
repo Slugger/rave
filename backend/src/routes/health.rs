@@ -17,6 +17,7 @@ pub struct HealthResponse {
 /// Returns `200 OK` with server status and the set of enabled capabilities.
 pub async fn health_check(
     Extension(config): Extension<Arc<AppConfig>>,
+    Extension(fetch): Extension<Option<Arc<crate::fetch::FetchService>>>,
 ) -> Json<HealthResponse> {
     let mut capabilities: Vec<&'static str> = Vec::new();
     if crate::image_proxy::global().is_some() {
@@ -27,6 +28,15 @@ pub async fn health_check(
     }
     if config.password_change_command.is_some() {
         capabilities.push("password_change");
+    }
+    if let Some(f) = &fetch {
+        capabilities.push("fetch_accounts");
+        if f.lmtp.is_some() {
+            capabilities.push("fetch_lmtp");
+        }
+        if f.allow_plain {
+            capabilities.push("fetch_plain");
+        }
     }
     Json(HealthResponse {
         status: "ok".to_string(),
@@ -92,6 +102,13 @@ mod tests {
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            fetch_accounts_enabled: true,
+            fetch_allowed_ports: "993,143".to_string(),
+            fetch_allow_private_hosts: false,
+            fetch_allow_plain_imap: false,
+            lmtp_host: None,
+            lmtp_port: 24,
+            lmtp_recipient: "{login}".to_string(),
         });
         let store = Arc::new(SessionStore::new(Duration::from_secs(3600)));
         let transport = Arc::new(crate::mail_transport::MailTransport {
@@ -154,6 +171,7 @@ mod tests {
             passkey_service,
             link_proxy_secret: None,
             draft_locks: Arc::new(crate::routes::drafts::DraftLocks::new()),
+            fetch: None,
         });
 
         let response = app

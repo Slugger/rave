@@ -21,7 +21,8 @@
 //!   right after startup.
 //! - A user is forgotten when the last session of the mailbox signs out, when
 //!   no Rav client has been connected for the session timeout (not while
-//!   scheduled mail still waits), and when the server rejects the stored
+//!   scheduled mail still waits, nor while they fetch mail from other
+//!   accounts, see `crate::fetch`), and when the server rejects the stored
 //!   password (changed elsewhere). Mail scheduled by a forgotten user waits
 //!   for their next sign-in.
 
@@ -370,6 +371,11 @@ impl BackgroundWatch {
         })
     }
 
+    /// The stored login of a user (for fetching from other accounts).
+    pub fn creds(&self, user_hash: &str) -> Option<ImapCredentials> {
+        self.users.lock().unwrap().get(user_hash).map(|w| w.creds.clone())
+    }
+
     /// Logged out: stop watching and delete the stored login.
     pub async fn forget(&self, user_hash: &str) {
         if !valid_user_hash(user_hash) {
@@ -439,7 +445,7 @@ impl BackgroundWatch {
                 w.keepalive.is_some(),
             )
         };
-        if expired && !scheduled {
+        if expired && !scheduled && !crate::fetch::user_has_accounts(&self.db_pool_manager, user_hash).await {
             tracing::info!("Background watch: no client for the session timeout, login dropped");
             self.forget(user_hash).await;
             return;

@@ -1,0 +1,358 @@
+//! Other accounts: fetch mail from the user's other IMAP accounts (Gmail, a
+//! work account, ...) into their mailbox here, like Gmail's "Check mail from
+//! other accounts", and optionally clean old mail up at the source.
+//!
+//! - Each user manages their own accounts (Settings → Mail → Other accounts);
+//!   the server admin can turn the feature off (`FETCH_ACCOUNTS_ENABLED`).
+//!   Passwords (app passwords) are stored AES-256-GCM encrypted with a server
+//!   key in `data_dir/fetch_account.key`, like the background login, and are
+//!   never sent back to the browser.
+//! - Fetching runs in the server, also while no Rave window is open: one task
+//!   per fetched remote folder (INBOX, optionally Spam) IDLEs there and checks
+//!   at least every 5 minutes, reconnecting with backoff (see `worker`).
+//! - What was fetched is kept in a ledger (account, remote folder and UID,
+//!   Message-ID, size, time, delivery). A message whose Message-ID (or, without
+//!   one, hash of Date+From+Subject+size) is in the ledger is not fetched
+//!   again, which also covers a changed UIDVALIDITY (see `cycle`).
+//! - A new account fetches only mail that arrives from then on, unless the
+//!   user asks for the last N days too; those are skipped when the mailbox
+//!   here already has them (by Message-ID).
+//! - Delivery (see `deliver`): over LMTP when the server has `LMTP_HOST`
+//!   (Dovecot then runs the user's Sieve script, quota and duplicate checks
+//!   as for any incoming mail), else IMAP APPEND into INBOX / Junk with the
+//!   original arrival time and flags, with the user's own login (the
+//!   background login, or the open session's).
+//! - Cleanup at the source (see `cleanup`) moves mail older than N days to
+//!   the other account's trash, but only mail that is known to have reached
+//!   this server.
+
+pub mod cleanup;
+pub mod cycle;
+pub mod deliver;
+#[cfg(test)]
+pub mod fake;
+pub mod lmtp;
+pub mod remote;
+pub mod spam;
+#[cfg(test)]
+mod flow_tests;
+pub mod worker;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::{Aes256Gcm, Key, Nonce};
+use rand::RngCore;
+
+use crate::config::AppConfig;
+use crate::db;
+use crate::db::fetch_accounts::FetchAccount;
+use crate::imap::client::{ImapClient, ImapCredentials};
+use remote::{RemoteConnector, RemoteLogin, Security};
+
+/// Error codes of this feature (translated in the frontend, `errors.server`).
+pub mod codes {
+    /// The feature is turned off on this server.
+    pub const DISABLED: &str = "FETCH_DISABLED";
+    /// The other server rejected the username or password.
+    pub const AUTH_FAILED: &str = "FETCH_AUTH_FAILED";
+    /// The port is not one the admin allows; `detail` has it.
+    pub const PORT_NOT_ALLOWED: &str = "FETCH_PORT_NOT_ALLOWED";
+    /// The host is on a private network and the admin does not allow that.
+    pub const HOST_NOT_ALLOWED: &str = "FETCH_HOST_NOT_ALLOWED";
+    /// Unencrypted IMAP is only for test servers.
+    pub const PLAIN_NOT_ALLOWED: &str = "FETCH_PLAIN_NOT_ALLOWED";
+    /// STARTTLS was asked for but the server would not start TLS.
+    pub const STARTTLS_FAILED: &str = "FETCH_STARTTLS_FAILED";
+    /// The other server answered something unexpected; `detail` has it.
+    pub const PROTOCOL: &str = "FETCH_PROTOCOL";
+    /// The remote folder is missing.
+    pub const FOLDER_MISSING: &str = "FETCH_FOLDER_MISSING";
+    /// Delivering here failed (LMTP or APPEND); `detail` has why.
+    pub const DELIVERY_FAILED: &str = "FETCH_DELIVERY_FAILED";
+    /// Without LMTP, fetched mail is appended with the user's login, which
+    /// the server only has while they are signed in (or watched in the background).
+    pub const NEEDS_LOGIN: &str = "FETCH_NEEDS_LOGIN";
+    /// A required field is empty or out of range; `detail` names it.
+    pub const INVALID: &str = "FETCH_INVALID";
+}
+
+/// A failure with a code for the frontend and an English message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FetchError {
+    pub code: &'static str,
+    pub message: String,
+    pub detail: Option<String>,
+}
+
+impl FetchError {
+    pub fn new(code: &'static str, message: &str) -> Self {
+        FetchError { code, message: message.to_string(), detail: None }
+    }
+
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn is_auth(&self) -> bool {
+        self.code == codes::AUTH_FAILED
+    }
+}
+
+impl std::fmt::Display for FetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.detail {
+            Some(d) => write!(f, "{} ({d})", self.message),
+            None => write!(f, "{}", self.message),
+        }
+    }
+}
+
+impl From<FetchError> for crate::error::AppError {
+    fn from(e: FetchError) -> Self {
+        let err = crate::error::AppError::BadRequest(e.to_string()).with_code(e.code);
+        match e.detail {
+            Some(d) => err.with_detail(d),
+            None => err,
+        }
+    }
+}
+
+pub fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+/// Where fetched mail is delivered.
+#[derive(Debug, Clone)]
+pub struct LmtpTarget {
+    pub host: String,
+    pub port: u16,
+    /// `{login}` / `{local}` template for the recipient.
+    pub recipient: String,
+}
+
+impl LmtpTarget {
+    pub fn from_config(config: &AppConfig) -> Option<Self> {
+        let host = config.lmtp_host.clone().filter(|h| !h.trim().is_empty())?;
+        Some(LmtpTarget { host, port: config.lmtp_port, recipient: config.lmtp_recipient.clone() })
+    }
+
+    /// The LMTP recipient for a user whose login here is `login`.
+    pub fn recipient_for(&self, login: &str) -> String {
+        let local = login.split('@').next().unwrap_or(login);
+        self.recipient.replace("{login}", login).replace("{local}", local)
+    }
+}
+
+type AccountLock = Arc<tokio::sync::Mutex<()>>;
+
+/// The other-accounts feature of this server.
+pub struct FetchService {
+    cipher: Aes256Gcm,
+    pub db: Arc<db::pool::DbPoolManager>,
+    pub connector: Arc<dyn RemoteConnector>,
+    /// The local mail server (APPEND, Message-ID lookups).
+    pub local_imap: Arc<dyn ImapClient>,
+    pub lmtp: Option<LmtpTarget>,
+    pub allow_plain: bool,
+    /// Logins of open sessions, for APPEND when no background login is kept.
+    session_logins: Mutex<HashMap<String, ImapCredentials>>,
+    /// One fetch or cleanup per account at a time.
+    account_locks: Mutex<HashMap<(String, i64), AccountLock>>,
+    pub(crate) workers: worker::Workers,
+}
+
+static GLOBAL: OnceLock<Arc<FetchService>> = OnceLock::new();
+
+/// The running service, when the feature is on.
+pub fn global() -> Option<&'static Arc<FetchService>> {
+    GLOBAL.get()
+}
+
+/// Set up the feature (unless `FETCH_ACCOUNTS_ENABLED=false`) and start the
+/// background workers of users with accounts.
+pub async fn init(
+    config: &AppConfig,
+    db: Arc<db::pool::DbPoolManager>,
+    local_imap: Arc<dyn ImapClient>,
+) -> Result<Option<Arc<FetchService>>, String> {
+    if !config.fetch_accounts_enabled {
+        tracing::info!("Other accounts off (FETCH_ACCOUNTS_ENABLED=false)");
+        return Ok(None);
+    }
+    let key = crate::link_proxy::load_or_create_key_file(&config.data_dir, "fetch_account.key")?;
+    let connector = Arc::new(remote::RealConnector { policy: remote::NetPolicy::from_config(config) });
+    let svc = Arc::new(FetchService::new(&key, db, connector, local_imap, LmtpTarget::from_config(config), config.fetch_allow_plain_imap));
+    if config.fetch_allow_plain_imap {
+        tracing::warn!("FETCH_ALLOW_PLAIN_IMAP is on: other accounts may use unencrypted IMAP (for testing only)");
+    }
+    match &svc.lmtp {
+        Some(l) => tracing::info!(host = %l.host, port = l.port, "Other accounts: delivering over LMTP"),
+        None => tracing::info!("Other accounts: delivering with IMAP APPEND (no LMTP_HOST)"),
+    }
+    let _ = GLOBAL.set(Arc::clone(&svc));
+    worker::start(Arc::clone(&svc), &config.data_dir).await;
+    Ok(Some(svc))
+}
+
+impl FetchService {
+    pub fn new(
+        key: &[u8],
+        db: Arc<db::pool::DbPoolManager>,
+        connector: Arc<dyn RemoteConnector>,
+        local_imap: Arc<dyn ImapClient>,
+        lmtp: Option<LmtpTarget>,
+        allow_plain: bool,
+    ) -> Self {
+        FetchService {
+            cipher: Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key)),
+            db,
+            connector,
+            local_imap,
+            lmtp,
+            allow_plain,
+            session_logins: Mutex::new(HashMap::new()),
+            account_locks: Mutex::new(HashMap::new()),
+            workers: worker::Workers::default(),
+        }
+    }
+
+    pub fn seal(&self, plain: &[u8]) -> Vec<u8> {
+        let mut nonce = [0u8; 12];
+        rand::rng().fill_bytes(&mut nonce);
+        let mut out = nonce.to_vec();
+        out.extend(self.cipher.encrypt(Nonce::from_slice(&nonce), plain).expect("AES-GCM encrypt"));
+        out
+    }
+
+    pub fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        if sealed.len() < 12 {
+            return None;
+        }
+        let (nonce, ct) = sealed.split_at(12);
+        self.cipher.decrypt(Nonce::from_slice(nonce), ct).ok()
+    }
+
+    /// The login of a stored account.
+    pub fn login_of(&self, account: &FetchAccount) -> Result<RemoteLogin, FetchError> {
+        let password = self
+            .open(&account.password_enc)
+            .and_then(|p| String::from_utf8(p).ok())
+            .ok_or_else(|| FetchError::new(codes::AUTH_FAILED, "The stored password cannot be read; enter it again"))?;
+        Ok(RemoteLogin {
+            host: account.host.clone(),
+            port: account.port,
+            security: Security::parse(&account.security).unwrap_or(Security::Tls),
+            username: account.username.clone(),
+            password,
+            xoauth2: false,
+        })
+    }
+
+    /// The login to use now (OAuth accounts get a fresh access token).
+    pub async fn login_for(&self, _user_hash: &str, account: &FetchAccount) -> Result<RemoteLogin, FetchError> {
+        self.login_of(account)
+    }
+
+    /// Keep the login of an open session for APPEND (in memory only).
+    pub fn note_session(&self, user_hash: &str, creds: ImapCredentials) {
+        self.session_logins.lock().unwrap().insert(user_hash.to_string(), creds);
+    }
+
+    /// The user's own login for APPEND and lookups: the background login, else
+    /// that of a session seen since the server started.
+    pub fn local_login(&self, user_hash: &str) -> Option<ImapCredentials> {
+        crate::realtime::background::global()
+            .and_then(|w| w.creds(user_hash))
+            .or_else(|| self.session_logins.lock().unwrap().get(user_hash).cloned())
+    }
+
+    /// Forget a session login the server rejected.
+    pub fn session_rejected(&self, user_hash: &str, password: &str) {
+        let mut logins = self.session_logins.lock().unwrap();
+        if logins.get(user_hash).is_some_and(|c| c.password == password) {
+            logins.remove(user_hash);
+        }
+    }
+
+    pub fn account_lock(&self, user_hash: &str, id: i64) -> Arc<tokio::sync::Mutex<()>> {
+        self.account_locks
+            .lock()
+            .unwrap()
+            .entry((user_hash.to_string(), id))
+            .or_default()
+            .clone()
+    }
+
+    /// Fetch one account now (all its folders), waiting for a fetch already
+    /// running. Records the outcome in the account's status.
+    pub async fn fetch_now(&self, user_hash: &str, id: i64) -> Result<cycle::Report, FetchError> {
+        let lock = self.account_lock(user_hash, id);
+        let _one = lock.lock().await;
+        let account = self.load(user_hash, id).await?;
+        let result = cycle::run_account(self, user_hash, &account).await;
+        self.record(user_hash, id, result.as_ref().map(|_| ()).map_err(Clone::clone)).await;
+        result
+    }
+
+    pub async fn load(&self, user_hash: &str, id: i64) -> Result<FetchAccount, FetchError> {
+        db::pool::with_user_db(&self.db, user_hash, move |c| db::fetch_accounts::get_account(c, id))
+            .await
+            .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?
+            .ok_or_else(|| FetchError::new(codes::INVALID, "No such account"))
+    }
+
+    /// Store how a fetch went.
+    pub async fn record(&self, user_hash: &str, id: i64, result: Result<(), FetchError>) {
+        let at = now();
+        let saved = db::pool::with_user_db(&self.db, user_hash, move |c| match &result {
+            Ok(()) => db::fetch_accounts::set_ok(c, id, at),
+            Err(e) => db::fetch_accounts::set_error(c, id, e.code, &e.to_string(), at),
+        })
+        .await;
+        if let Err(e) = saved {
+            tracing::warn!(error = %e, "Other accounts: could not save the status");
+        }
+    }
+}
+
+/// Whether the user has an account to fetch from (keeps their background
+/// login while they do).
+pub async fn user_has_accounts(db: &db::pool::DbPoolManager, user_hash: &str) -> bool {
+    global().is_some()
+        && db::pool::with_user_db(db, user_hash, |c| Ok(db::fetch_accounts::has_enabled(c)))
+            .await
+            .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passwords_are_sealed_and_opened() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Arc::new(db::pool::DbPoolManager::new(tmp.path().to_str().unwrap().into(), 2, std::time::Duration::from_secs(60), 10));
+        let svc = fake::service(db, fake::FakeRemote::new(), None);
+        let sealed = svc.seal(b"app-password");
+        assert!(!sealed.windows(12).any(|w| w == b"app-password"));
+        assert_ne!(sealed, svc.seal(b"app-password"), "a fresh nonce each time");
+        assert_eq!(svc.open(&sealed).unwrap(), b"app-password");
+        let mut tampered = sealed.clone();
+        *tampered.last_mut().unwrap() ^= 1;
+        assert!(svc.open(&tampered).is_none());
+        // Another key cannot open it.
+        let other = FetchService::new(&[7u8; 32], Arc::clone(&svc.db), Arc::new(fake::FakeRemote::new()), Arc::new(crate::imap::client::mock::MockImapClient::new()), None, false);
+        assert!(other.open(&sealed).is_none());
+    }
+
+    #[test]
+    fn lmtp_recipients() {
+        let t = LmtpTarget { host: "mail".into(), port: 24, recipient: "{login}".into() };
+        assert_eq!(t.recipient_for("hek@example.com"), "hek@example.com");
+        let t = LmtpTarget { recipient: "{local}@example.com".into(), ..t };
+        assert_eq!(t.recipient_for("hek"), "hek@example.com");
+    }
+}

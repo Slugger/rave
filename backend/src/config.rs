@@ -206,6 +206,55 @@ pub struct AppConfig {
     /// Seconds the password change helper may run before it is killed.
     #[serde(default = "default_password_change_timeout_secs")]
     pub password_change_timeout_secs: u64,
+
+    /// Let users fetch mail from their other IMAP accounts (Settings → Other
+    /// accounts) into their mailbox here. Set to false to turn the feature off.
+    #[serde(default = "default_true")]
+    pub fetch_accounts_enabled: bool,
+
+    /// Ports other accounts may be reached on (comma-separated). Rave connects
+    /// only to the host and port the user entered, and only to these ports.
+    #[serde(default = "default_fetch_allowed_ports")]
+    pub fetch_allowed_ports: String,
+
+    /// Allow other accounts on private, loopback or link-local addresses
+    /// (a mail server on the LAN). Off: such hosts are refused, so the feature
+    /// cannot be used to probe the server's own network.
+    #[serde(default)]
+    pub fetch_allow_private_hosts: bool,
+
+    /// FOR TESTING ONLY: allow other accounts over unencrypted IMAP (e.g. a
+    /// GreenMail test server). Never set this in production: the password and
+    /// all mail would cross the network in clear text.
+    #[serde(default)]
+    pub fetch_allow_plain_imap: bool,
+
+    /// LMTP server that fetched mail is delivered to (e.g. Dovecot's LMTP
+    /// listener), so the server's Sieve filters, quota and duplicate checks run
+    /// as for any incoming mail. Unset: fetched mail is APPENDed over IMAP.
+    #[serde(default)]
+    pub lmtp_host: Option<String>,
+
+    /// LMTP server port.
+    #[serde(default = "default_lmtp_port")]
+    pub lmtp_port: u16,
+
+    /// LMTP recipient for a user: `{login}` is the user's IMAP login name,
+    /// `{local}` the part of it before the `@` (e.g. `{local}@example.com`).
+    #[serde(default = "default_lmtp_recipient")]
+    pub lmtp_recipient: String,
+}
+
+fn default_fetch_allowed_ports() -> String {
+    "993,143".to_string()
+}
+
+fn default_lmtp_port() -> u16 {
+    24
+}
+
+fn default_lmtp_recipient() -> String {
+    "{login}".to_string()
 }
 
 fn default_pgp_enabled() -> bool {
@@ -330,6 +379,13 @@ mod tests {
         assert!(config.password_change_command.is_none());
         assert_eq!(config.password_min_length, 8);
         assert_eq!(config.password_change_timeout_secs, 10);
+        assert!(config.fetch_accounts_enabled);
+        assert_eq!(config.fetch_allowed_ports, "993,143");
+        assert!(!config.fetch_allow_private_hosts);
+        assert!(!config.fetch_allow_plain_imap);
+        assert!(config.lmtp_host.is_none());
+        assert_eq!(config.lmtp_port, 24);
+        assert_eq!(config.lmtp_recipient, "{login}");
     }
 
     #[test]
