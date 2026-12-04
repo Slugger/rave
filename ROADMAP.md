@@ -10,6 +10,9 @@ votes are welcome in the issues.
 
 ## Later
 
+- **Gmail mode**: OAuth2 sign-in for Gmail accounts, labels shown either as tags (through
+  Gmail's `X-GM-LABELS`, one message with several labels) or as folders, *All Mail* as the
+  archive, and the `[Gmail]` duplicates hidden. The choice is made when the account is added.
 - **UI languages** (the interface is English only).
 - **CardDAV / CalDAV** for contacts and calendars beyond Google, so phones and other clients see
   the same data.
