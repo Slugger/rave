@@ -359,22 +359,36 @@ export function ReadingPane() {
   // On mobile, only start the timer when the reading pane is visible.
   // All mutable values (data, mutate fn, folder) are accessed via refs so that
   // flag changes (e.g. starring) do not restart the timer.
+  // Like Gmail, reading a conversation marks all of it read: an older unread
+  // message in the same thread (e.g. two notifications a second apart) kept
+  // the row unread although the conversation had been opened.
   useEffect(() => {
     if (isMobile && mobilePanelView !== "reading") return;
     const current = dataRef.current;
-    if (!current || current.flags.includes("\\Seen")) return;
+    if (!current) return;
+    const unreadSelf = !current.flags.includes("\\Seen");
+    const knownFolders = new Set(
+      (queryClient.getQueryData<{ folders: { name: string }[] }>(["folders"])?.folders ?? []).map((f) => f.name),
+    );
+    const unreadOthers = (current.thread ?? []).filter(
+      (m) =>
+        !(m.uid === current.uid && m.folder_name === current.folder_name) &&
+        !m.flags.includes("\\Seen") &&
+        knownFolders.has(m.folder_name),
+    );
+    if (!unreadSelf && unreadOthers.length === 0) return;
 
     const uid = current.uid;
     const timer = setTimeout(() => {
-      updateFlagsMutateRef.current({
-        folder: activeFolderRef.current,
-        uid,
-        flags: ["\\Seen"],
-        add: true,
-      });
+      if (unreadSelf) {
+        updateFlagsMutateRef.current({ folder: activeFolderRef.current, uid, flags: ["\\Seen"], add: true });
+      }
+      for (const m of unreadOthers) {
+        updateFlagsMutateRef.current({ folder: m.folder_name, uid: m.uid, flags: ["\\Seen"], add: true });
+      }
     }, isMobile ? 0 : 1500);
     return () => clearTimeout(timer);
-  }, [data?.uid, data?.folder_name, mobilePanelView, isMobile]);
+  }, [data?.uid, data?.folder_name, mobilePanelView, isMobile, queryClient]);
 
   // No message selected
   if (selectedMessageUid === null) {

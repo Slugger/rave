@@ -63,6 +63,7 @@ const { mockUiState, mockAuthState, mockUseMessage } = vi.hoisted(() => ({
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({
     invalidateQueries: vi.fn(),
+    getQueryData: () => undefined,
   }),
 }));
 
