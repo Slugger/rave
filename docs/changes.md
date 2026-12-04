@@ -230,6 +230,15 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   are tinted for readable titles. The chosen view (month/week/day) is remembered per device;
   double-clicking an event opens it for editing; on phones the month fits the screen (two events per
   day plus "+N more").
+- **Swiping the calendar** (phones and tablets): the previous and next month, three days or day are
+  rendered beside the current one and follow the finger, events included, so you see where you are
+  going. Letting go past 28% of the width or after a quick flick pages; otherwise it springs back.
+  Same rules as the mail swipes: the first 10 px decide between paging and scrolling the time grid,
+  touches at the screen edges, two fingers and a zoomed page are left alone, and the phone buzzes
+  when the threshold is crossed. The arrows and Today slide the same track; animations off or
+  reduced motion switch without sliding. The neighbours' events are fetched once (not polled), and
+  the time grids beside each other scroll together, so 08:00 stays 08:00 after paging. Desktops
+  with a mouse keep the old slide.
 
 *Speed*
 

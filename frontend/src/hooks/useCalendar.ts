@@ -12,7 +12,11 @@ import type {
   MeetingTemplatesResponse,
 } from "@/types/calendar";
 
-export function useCalendarEvents(start: string, end: string) {
+/**
+ * Events in a range. `background`: a page shown only beside the current one
+ * (the calendar's swipe neighbours) - fetched once and kept, not polled.
+ */
+export function useCalendarEvents(start: string, end: string, { background = false }: { background?: boolean } = {}) {
   return useQuery({
     queryKey: ["calendar-events", start, end],
     queryFn: () =>
@@ -21,7 +25,8 @@ export function useCalendarEvents(start: string, end: string) {
       ),
     enabled: !!start && !!end,
     // Google calendars are synced in the background on each fetch (at most once a minute).
-    refetchInterval: 60_000,
+    refetchInterval: background ? false : 60_000,
+    staleTime: background ? 60_000 : undefined,
   });
 }
 

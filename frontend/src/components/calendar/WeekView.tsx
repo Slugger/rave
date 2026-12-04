@@ -1,7 +1,7 @@
 "use client";
 
 import { appLocale } from "@/lib/dateLocale";
-import { useMemo, useRef, useEffect, useState } from "react";
+import { useMemo, useRef, useEffect, useLayoutEffect, useState } from "react";
 import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useCalendarEvents } from "@/hooks/useCalendar";
 import {
@@ -29,10 +29,15 @@ type WeekViewProps = {
   weekStartsOn: number;
   showWeekNumbers?: boolean;
   timeFormat: string;
+  /** The date shown (default: the selected date). A swipe neighbour shows its own period. */
+  date?: Date;
+  /** A swipe neighbour beside the current page: its events are fetched but not polled. */
+  background?: boolean;
 };
 
-export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat }: WeekViewProps) {
-  const selectedDate = useCalendarStore((s) => s.selectedDate);
+export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat, date, background = false }: WeekViewProps) {
+  const storeDate = useCalendarStore((s) => s.selectedDate);
+  const selectedDate = date ?? storeDate;
   const setDate = useCalendarStore((s) => s.setDate);
   const selectEvent = useCalendarStore((s) => s.selectEvent);
   const openEventForm = useCalendarStore((s) => s.openEventForm);
@@ -50,13 +55,14 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat }: 
     () => isMobile ? getThreeDayRange(selectedDate) : getWeekViewRange(selectedDate, weekStartsOn),
     [selectedDate, weekStartsOn, isMobile],
   );
-  const { data } = useCalendarEvents(range.start, range.end);
+  const { data } = useCalendarEvents(range.start, range.end, { background });
   const events = useMemo(() => data?.events ?? [], [data]);
 
   const hours = getHours();
 
-  // Scroll to 8am on mount
-  useEffect(() => {
+  // Scroll to 8am on mount (before paint; the calendar panel may then move
+  // it to where the page beside it is scrolled).
+  useLayoutEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 8 * 60; // 8 hours * 60px/hour
     }
@@ -215,7 +221,7 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat }: 
       )}
 
       {/* Time grid */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto">
+      <div ref={scrollRef} data-calendar-scroll className="flex-1 overflow-y-auto">
         <div className="relative grid" style={{ gridTemplateColumns: `60px repeat(${days.length}, 1fr)` }}>
           {/* Time labels */}
           <div className="border-r border-border">

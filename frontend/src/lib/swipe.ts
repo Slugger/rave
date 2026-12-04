@@ -202,6 +202,8 @@ export interface SwipeSides {
   /** Whether letting go can perform the action (default yes); false = the row moves but always springs back. */
   canCommitRight?: boolean;
   canCommitLeft?: boolean;
+  /** Share of the width past which the swipe is armed (default COMMIT_RATIO). */
+  commitRatio?: number;
 }
 
 export function swipeStart(x: number, y: number, viewportWidth: number): SwipeState {
@@ -209,8 +211,8 @@ export function swipeStart(x: number, y: number, viewportWidth: number): SwipeSt
   return { phase: nearEdge ? "ignored" : "pending", startX: x, startY: y, dx: 0, armed: false };
 }
 
-export function swipeThreshold(width: number): number {
-  return width * COMMIT_RATIO;
+export function swipeThreshold(width: number, ratio: number = COMMIT_RATIO): number {
+  return width * ratio;
 }
 
 export function swipeMove(state: SwipeState, x: number, y: number, sides: SwipeSides): SwipeState {
@@ -229,7 +231,7 @@ export function swipeMove(state: SwipeState, x: number, y: number, sides: SwipeS
   if (dx < 0 && !sides.canSwipeLeft) dx = 0;
   dx = Math.max(-sides.width, Math.min(sides.width, dx));
   const commit = dx > 0 ? sides.canCommitRight !== false : sides.canCommitLeft !== false;
-  return { ...state, phase: "swiping", dx, armed: commit && dx !== 0 && Math.abs(dx) >= swipeThreshold(sides.width) };
+  return { ...state, phase: "swiping", dx, armed: commit && dx !== 0 && Math.abs(dx) >= swipeThreshold(sides.width, sides.commitRatio) };
 }
 
 /** On release: which side's action to perform, or null to spring back. */
