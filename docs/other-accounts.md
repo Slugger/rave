@@ -172,7 +172,10 @@ once a day. The first run is a day after the setting is saved, which leaves time
   - the mailbox here has a copy with the same Message-ID, **and** the same sender, the same Date
     and about the same size. Mail you sent yourself counts only with its copy in Sent here. A
     Message-ID alone proves nothing: anyone who has received your mail can send you a message with
-    the same ID, and that must not get your real mail at the source thrown away.
+    the same ID, and that must not get your real mail at the source thrown away. Your own mail
+    includes every address you send as at the source: anything in its Sent folder needs a copy in
+    Sent here, and in Gmail's All Mail the senders of the latest 2,000 messages in its Sent folder
+    count as yours.
   Rave checks its own cache of all folders first, then searches the mail server (and reads the
   headers) for folders whose cache is still incomplete.
 - Mail that Rave fetched but that was never delivered here (refused by the server here, or too
@@ -256,7 +259,9 @@ In Settings → Identities, *Send through* on an identity picks how its mail goe
 - **A connected account**: the account's login (app password or OAuth token) on its SMTP server.
   For OAuth accounts and known providers the server decides it (`smtp.gmail.com:465`,
   `smtp.office365.com:587`, ...); for others it is filled in from the same lookup as above and
-  must be in the same domain as the account's IMAP server. The login never goes anywhere else. Google, Microsoft, iCloud and Yahoo take the
+  must be in the same registrable domain as the account's IMAP server, by the Public Suffix List
+  (so `attacker.duckdns.org` is not "the same domain" as `mail.you.duckdns.org`); for an IMAP server
+  given as an IP address, only that very address. The login never goes anywhere else. Google, Microsoft, iCloud and Yahoo take the
   same login for SMTP as for IMAP.
 - **Another SMTP server**: host, port, SSL/TLS (465) or STARTTLS (587), username and password. Use
   this for relays such as Mailgun. The password is stored AES-256-GCM encrypted with a key derived
