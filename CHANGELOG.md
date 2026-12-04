@@ -8,6 +8,7 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- The calendar's next/previous month from the 29th–31st skipped a month (31 January went to 3 March); the day is now kept within the month.
 - Every sync (30 s) scanned the whole messages table looking for messages to index, reading hundreds of MB each time on a large mailbox; a partial index (V063) makes it nearly free.
 - The search index never merged its segments: every indexed message left one behind (28 000 for one mailbox), costing CPU on every search and write and filling the file system cache. Writes now let their merges finish, and an index with more than 200 segments is compacted to one when it is first opened.
 
@@ -58,6 +59,11 @@ version may change configuration or behaviour. Details of each change are in
   list, previous message, next message or nothing (Settings → Mobile).
   Previous and next follow the list the message was opened from, also search results.
   Wide mails that scroll sideways keep scrolling until their edge; pinch zoom still works.
+- **Swiping the calendar on phones and tablets** shows what you swipe to: the month, three
+  days or day follows the finger with the next or previous one beside it, events and all.
+  Past about a quarter of the width (or with a quick flick) it pages, otherwise it springs
+  back. The arrow and Today buttons slide the same way; with animations off or reduced
+  motion it switches at once. Week and day keep their scroll position between pages.
 - **Templates** (canned replies): the Templates button in the compose toolbar inserts a
   template at the cursor (its subject fills an empty subject) and saves the current text
   and subject as a new one; Settings → Templates lists, renames, edits and deletes them.
