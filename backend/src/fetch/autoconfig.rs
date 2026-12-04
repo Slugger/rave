@@ -164,9 +164,15 @@ async fn get_text(client: &reqwest::Client, url: &str) -> Option<String> {
     String::from_utf8(body).ok()
 }
 
-/// A domain we may put into URLs and DNS names: letters, digits, dots, dashes.
+/// A domain we may put into URLs and DNS names: letters, digits, dots, dashes,
+/// and not an IP address in any spelling (reqwest connects to an IP literal
+/// without asking the guarded resolver, and `0x7f.1` or `127.1` parse as IPv4).
 fn valid_domain(domain: &str) -> bool {
-    !domain.is_empty()
+    let last = domain.rsplit('.').next().unwrap_or("");
+    let looks_numeric = last.chars().all(|c| c.is_ascii_digit()) || last.to_ascii_lowercase().starts_with("0x");
+    domain.parse::<std::net::IpAddr>().is_err()
+        && !looks_numeric
+        && !domain.is_empty()
         && domain.len() <= 253
         && domain.contains('.')
         && domain.split('.').all(|l| !l.is_empty() && l.len() <= 63 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
@@ -383,6 +389,11 @@ mod tests {
         assert!(!valid_domain("localhost"));
         assert!(!valid_domain("a/b.com"));
         assert!(!valid_domain("evil.com:8080"));
+        // IP literals in any spelling.
+        for ip in ["10.0.0.1", "127.1", "0x7f.1", "0x7f000001.0X1", "1.2.3.4", "169.254.169.254"] {
+            assert!(!valid_domain(ip), "{ip}");
+        }
+        assert!(valid_domain("mail.0xide.com"));
     }
 
     #[tokio::test]
