@@ -282,7 +282,7 @@ impl UserIndex {
     /// Remove every document (before the index is rebuilt).
     pub fn clear(&self) -> Result<(), String> {
         let _writing = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut writer: IndexWriter = self
+        let writer: IndexWriter = self
             .index
             .writer(15_000_000)
             .map_err(|e| format!("Failed to create index writer: {e}"))?;
