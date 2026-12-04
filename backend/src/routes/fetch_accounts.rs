@@ -7,6 +7,10 @@
 //! - `POST /api/fetch-accounts/{id}/fetch`: fetch now
 //! - `POST /api/fetch-accounts/{id}/cleanup`: preview (`execute: false`) or run a cleanup
 //!
+//! - `POST /api/fetch-accounts/oauth/{provider}/start`: the provider's sign-in page
+//! - `GET /api/fetch-accounts/oauth/microsoft/callback` (and Google's through
+//!   `/api/calendar/google/callback`): where the provider returns the browser
+//!
 //! All answer 404 `FETCH_DISABLED` when the server has the feature off.
 
 use std::sync::Arc;
@@ -122,6 +126,8 @@ pub struct ListResponse {
     pub lmtp: bool,
     /// Unencrypted IMAP is allowed (test servers only).
     pub allow_plain: bool,
+    /// OAuth sign-in offered: "google", "microsoft".
+    pub oauth: Vec<&'static str>,
 }
 
 /// `GET /api/fetch-accounts`
@@ -129,7 +135,8 @@ pub async fn list(Extension(session): Extension<SessionState>, Extension(fetch):
     let svc = service(fetch)?;
     note(&svc, &session);
     let accounts = list_views(&svc.db, &session.user_hash).await.map_err(AppError::InternalError)?;
-    Ok(Json(ListResponse { accounts, lmtp: svc.lmtp.is_some(), allow_plain: svc.allow_plain }).into_response())
+    let oauth = svc.oauth.iter().map(|p| p.id).collect();
+    Ok(Json(ListResponse { accounts, lmtp: svc.lmtp.is_some(), allow_plain: svc.allow_plain, oauth }).into_response())
 }
 
 /// What the settings form sends.
@@ -255,7 +262,13 @@ async fn login_from(svc: &FetchService, user_hash: &str, input: &AccountInput, i
     let f = fields(svc, input, local)?;
     let password = match (input.password.as_deref().filter(|p| !p.is_empty()), id) {
         (Some(p), _) => p.to_string(),
-        (None, Some(id)) => svc.login_of(&svc.load(user_hash, id).await?)?.password,
+        (None, Some(id)) => {
+            let account = svc.load(user_hash, id).await?;
+            if account.auth != "password" {
+                return Ok(svc.login_for(user_hash, &account).await?);
+            }
+            svc.login_of(&account)?.password
+        }
         (None, None) => return Err(invalid("password")),
     };
     Ok(RemoteLogin {
@@ -310,8 +323,13 @@ pub async fn update(
     let svc = service(fetch)?;
     note(&svc, &session);
     let old = svc.load(&session.user_hash, id).await?;
-    let f = fields(&svc, &input, &session.email)?;
-    let new_password = input.password.as_deref().filter(|p| !p.is_empty()).map(str::to_string);
+    let mut f = fields(&svc, &input, &session.email)?;
+    let mut new_password = input.password.as_deref().filter(|p| !p.is_empty()).map(str::to_string);
+    if old.auth != "password" {
+        // Signed in with OAuth: the server and login come from the provider.
+        (f.host, f.port, f.security, f.username, f.auth) = (old.host.clone(), old.port, old.security.clone(), old.username.clone(), old.auth.clone());
+        new_password = None;
+    }
     let login_changed = new_password.is_some()
         || f.host != old.host
         || f.port != old.port
@@ -405,4 +423,152 @@ pub async fn autoconfig(
     service(fetch)?;
     let found = crate::fetch::autoconfig::lookup(&q.email).await.ok_or_else(|| invalid("email"))?;
     Ok(Json(found).into_response())
+}
+
+const OAUTH_BACK: &str = "#/settings/otherAccounts";
+
+/// `POST /api/fetch-accounts/oauth/{provider}/start`: the sign-in page to open,
+/// with the form's options carried in the state.
+pub async fn oauth_start(
+    Extension(session): Extension<SessionState>,
+    Extension(fetch): Fetch,
+    Extension(config): Extension<Arc<crate::config::AppConfig>>,
+    Path(provider): Path<String>,
+    Json(options): Json<crate::fetch::oauth::Options>,
+) -> Result<Response, AppError> {
+    let svc = service(fetch)?;
+    note(&svc, &session);
+    if options.cleanup_days.is_some_and(|d| d == 0 || d > 3650) || options.backfill_days.is_some_and(|d| d == 0 || d > 365) {
+        return Err(invalid("days"));
+    }
+    let (url, nonce) = svc.oauth_start(&provider, &session.user_hash, &session.email, options)?;
+    // Lax, so it comes back with the provider's top-level redirect.
+    let secure = if config.environment != "development" { " Secure;" } else { "" };
+    let base = config.base_path.clone().unwrap_or_default();
+    let cookie = format!(
+        "{}={nonce}; HttpOnly;{secure} SameSite=Lax; Path={base}/api; Max-Age={}",
+        crate::fetch::oauth::NONCE_COOKIE,
+        crate::fetch::oauth::STATE_TTL_SECS
+    );
+    let mut res = Json(serde_json::json!({ "url": url })).into_response();
+    if let Ok(v) = axum::http::HeaderValue::from_str(&cookie) {
+        res.headers_mut().insert(axum::http::header::SET_COOKIE, v);
+    }
+    Ok(res)
+}
+
+#[derive(Deserialize)]
+pub struct OAuthCallback {
+    pub code: Option<String>,
+    pub state: Option<String>,
+    pub error: Option<String>,
+}
+
+fn cookie_value(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get_all(axum::http::header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|kv| kv.trim().strip_prefix(&format!("{name}=")).map(str::to_string))
+}
+
+/// Finish a sign-in and send the browser back to Settings → Other accounts
+/// with the outcome (`?fetch_oauth=connected|cancelled|expired|failed|imap`).
+pub async fn oauth_finish(
+    fetch: Option<Arc<FetchService>>,
+    config: &crate::config::AppConfig,
+    q: OAuthCallback,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let base = config.base_path.clone().unwrap_or_default();
+    let back = |status: &str| {
+        (
+            axum::http::StatusCode::SEE_OTHER,
+            [(axum::http::header::LOCATION, format!("{base}/mail?fetch_oauth={status}{OAUTH_BACK}"))],
+        )
+            .into_response()
+    };
+    let Some(svc) = fetch else { return back("unavailable") };
+    if q.error.is_some() {
+        return back("cancelled");
+    }
+    let (Some(code), Some(state)) = (q.code, q.state) else { return back("failed") };
+    let nonce = cookie_value(headers, crate::fetch::oauth::NONCE_COOKIE);
+    let Some(st) = svc.oauth_verify_state(&state, nonce.as_deref()) else { return back("expired") };
+    match connect_oauth(&svc, &st, &code).await {
+        Ok(()) => back("connected"),
+        Err(e) => {
+            tracing::warn!(provider = %st.provider, error = %e, "Other accounts: OAuth sign-in failed");
+            back(if e.code == codes::AUTH_FAILED { "imap" } else { "failed" })
+        }
+    }
+}
+
+/// Exchange the code, check that IMAP accepts the token, and save the
+/// account (or the new sign-in of one already there).
+async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State, code: &str) -> Result<(), FetchError> {
+    let p = svc.provider(&st.provider).ok_or_else(|| FetchError::new(codes::INVALID, "not set up"))?.clone();
+    let (email, refresh, access, expires_in) = svc.oauth_exchange(&st.provider, code).await?;
+    let login = RemoteLogin {
+        host: p.imap_host.to_string(),
+        port: p.imap_port,
+        security: Security::Tls,
+        username: email.clone(),
+        password: access.clone(),
+        xoauth2: true,
+    };
+    try_login(svc, &login).await?;
+    let o = st.options.clone();
+    let f = AccountFields {
+        name: if o.name.trim().is_empty() { email.clone() } else { o.name.trim().chars().take(100).collect() },
+        host: p.imap_host.to_string(),
+        port: p.imap_port,
+        security: "tls".into(),
+        username: email.clone(),
+        auth: p.id.to_string(),
+        fetch_spam: o.fetch_spam,
+        enabled: true,
+        apply_filters: o.apply_filters,
+        cleanup_days: o.cleanup_days,
+        backfill_days: o.backfill_days,
+        local_login: st.login.clone(),
+    };
+    let sealed = svc.seal(refresh.as_bytes());
+    let now = crate::fetch::now();
+    let user = st.user.clone();
+    let id = db::pool::with_user_db(&svc.db, &user, move |c| {
+        let existing = db::fetch_accounts::list_accounts(c)?
+            .into_iter()
+            .find(|a| a.auth == f.auth && a.username.eq_ignore_ascii_case(&f.username));
+        match existing {
+            // Signed in again (e.g. after revoking access): keep its settings.
+            Some(a) => {
+                c.execute(
+                    "UPDATE fetch_accounts SET password_enc = ?2, updated_at = ?3 WHERE id = ?1",
+                    rusqlite::params![a.id, sealed, now],
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(a.id)
+            }
+            None => db::fetch_accounts::insert_account(c, &f, &sealed, now),
+        }
+    })
+    .await
+    .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?;
+    svc.cache_token(&user, id, &access, expires_in);
+    tracing::info!(provider = p.id, "Other accounts: account signed in with OAuth");
+    svc.accounts_changed(&user).await;
+    Ok(())
+}
+
+/// `GET /api/fetch-accounts/oauth/microsoft/callback` (no session: the user
+/// comes from the sealed state).
+pub async fn oauth_callback(
+    Extension(fetch): Fetch,
+    Extension(config): Extension<Arc<crate::config::AppConfig>>,
+    axum::extract::Query(q): axum::extract::Query<OAuthCallback>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    oauth_finish(fetch, &config, q, &headers).await
 }

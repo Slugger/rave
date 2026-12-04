@@ -566,6 +566,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/fetch-accounts", get(fetch_accounts::list).post(fetch_accounts::create))
         .route("/fetch-accounts/test", post(fetch_accounts::test_connection))
         .route("/fetch-accounts/autoconfig", get(fetch_accounts::autoconfig))
+        .route("/fetch-accounts/oauth/{provider}/start", post(fetch_accounts::oauth_start))
         .route("/fetch-accounts/{id}", put(fetch_accounts::update).delete(fetch_accounts::remove))
         .route("/fetch-accounts/{id}/fetch", post(fetch_accounts::fetch_now))
         .route("/fetch-accounts/{id}/cleanup", post(fetch_accounts::cleanup))
@@ -609,6 +610,8 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/link/{user}", get(link_proxy::redirect))
         // Google returns the browser here after login; the user comes from the signed state.
         .route("/calendar/google/callback", get(google_calendar::callback))
+        // Microsoft returns the browser here after "Sign in with Microsoft" (Other accounts).
+        .route("/fetch-accounts/oauth/microsoft/callback", get(fetch_accounts::oauth_callback))
         .nest("/auth", auth_router)
         .merge(ws_route)
         .merge(protected_data)

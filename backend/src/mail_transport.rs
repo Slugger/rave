@@ -160,6 +160,10 @@ mod tests {
             lmtp_host: None,
             lmtp_port: 24,
             lmtp_recipient: "{login}".to_string(),
+            microsoft_client_id: None,
+            microsoft_client_secret: None,
+            microsoft_redirect_uri: None,
+            microsoft_tenant: None,
         }
     }
 

@@ -243,6 +243,21 @@ pub struct AppConfig {
     /// `{local}` the part of it before the `@` (e.g. `{local}@example.com`).
     #[serde(default = "default_lmtp_recipient")]
     pub lmtp_recipient: String,
+
+    /// Microsoft OAuth app (Azure app registration) for "Sign in with
+    /// Microsoft" in Other accounts (Outlook.com / Hotmail / Microsoft 365
+    /// IMAP). All three must be set; see docs/other-accounts.md.
+    #[serde(default)]
+    pub microsoft_client_id: Option<String>,
+    #[serde(default)]
+    pub microsoft_client_secret: Option<String>,
+    /// e.g. `https://mail.example.com/api/fetch-accounts/oauth/microsoft/callback`.
+    #[serde(default)]
+    pub microsoft_redirect_uri: Option<String>,
+    /// Directory tenant: `common` (default: personal and work accounts),
+    /// `consumers`, `organizations` or a tenant id.
+    #[serde(default)]
+    pub microsoft_tenant: Option<String>,
 }
 
 /// A list like "993,143" stays text, but a single port ("3143") comes from

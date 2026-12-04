@@ -109,6 +109,10 @@ mod tests {
             lmtp_host: None,
             lmtp_port: 24,
             lmtp_recipient: "{login}".to_string(),
+            microsoft_client_id: None,
+            microsoft_client_secret: None,
+            microsoft_redirect_uri: None,
+            microsoft_tenant: None,
         });
         let store = Arc::new(SessionStore::new(Duration::from_secs(3600)));
         let transport = Arc::new(crate::mail_transport::MailTransport {

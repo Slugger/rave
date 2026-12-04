@@ -1,0 +1,321 @@
+//! OAuth 2.0 sign-in for other accounts at Google and Microsoft: IMAP then
+//! logs in with SASL XOAUTH2 and an access token instead of a password.
+//! Outlook.com / Hotmail accept nothing else for IMAP.
+//!
+//! - Offered only for providers the admin set up: Google with the calendar's
+//!   OAuth client (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+//!   `GOOGLE_REDIRECT_URI`; the same redirect URI, the callback hands mail
+//!   sign-ins over here), Microsoft with `MICROSOFT_CLIENT_ID`,
+//!   `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_REDIRECT_URI` (and
+//!   `MICROSOFT_TENANT`, default `common`).
+//! - Scopes: Google `https://mail.google.com/` (+ `openid email`);
+//!   Microsoft `offline_access openid email
+//!   https://outlook.office.com/IMAP.AccessAsUser.All`.
+//! - The refresh token is stored like a password (encrypted with the server
+//!   key); access tokens are kept in memory and renewed when they are about to
+//!   expire. Microsoft may hand out a new refresh token on renewal; it is saved.
+//! - The `state` sent to the provider is sealed with the server key and holds
+//!   the user, the provider, an expiry, a nonce also set as a cookie in the
+//!   browser that started (so a link cannot attach someone else's account),
+//!   and the options chosen in the form.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+
+use super::{codes, now, FetchError, FetchService};
+use crate::config::AppConfig;
+
+/// How long a sign-in may take.
+pub const STATE_TTL_SECS: i64 = 15 * 60;
+/// States of mail sign-ins start with this (the Google callback is shared with calendars).
+pub const STATE_PREFIX: &str = "m.";
+pub const NONCE_COOKIE: &str = "rav_mail_oauth";
+
+/// One OAuth provider for IMAP.
+#[derive(Debug, Clone)]
+pub struct Provider {
+    pub id: &'static str,
+    pub client_id: String,
+    pub client_secret: String,
+    pub redirect_uri: String,
+    pub auth_url: String,
+    pub token_url: String,
+    pub scope: &'static str,
+    pub imap_host: &'static str,
+    pub imap_port: u16,
+}
+
+/// The providers this server offers.
+pub fn providers(config: &AppConfig) -> Vec<Provider> {
+    let set = |v: &Option<String>| v.clone().filter(|s| !s.trim().is_empty());
+    let mut out = Vec::new();
+    if let (Some(id), Some(secret), Some(redirect)) =
+        (set(&config.google_client_id), set(&config.google_client_secret), set(&config.google_redirect_uri))
+    {
+        out.push(Provider {
+            id: "google",
+            client_id: id,
+            client_secret: secret,
+            redirect_uri: redirect,
+            auth_url: "https://accounts.google.com/o/oauth2/v2/auth".into(),
+            token_url: "https://oauth2.googleapis.com/token".into(),
+            scope: "openid email https://mail.google.com/",
+            imap_host: "imap.gmail.com",
+            imap_port: 993,
+        });
+    }
+    if let (Some(id), Some(secret), Some(redirect)) =
+        (set(&config.microsoft_client_id), set(&config.microsoft_client_secret), set(&config.microsoft_redirect_uri))
+    {
+        let tenant = set(&config.microsoft_tenant).unwrap_or_else(|| "common".into());
+        out.push(Provider {
+            id: "microsoft",
+            client_id: id,
+            client_secret: secret,
+            redirect_uri: redirect,
+            auth_url: format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"),
+            token_url: format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"),
+            scope: "offline_access openid email https://outlook.office.com/IMAP.AccessAsUser.All",
+            imap_host: "outlook.office365.com",
+            imap_port: 993,
+        });
+    }
+    out
+}
+
+/// The options chosen in the form before signing in.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Options {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub fetch_spam: bool,
+    #[serde(default = "yes")]
+    pub apply_filters: bool,
+    #[serde(default)]
+    pub cleanup_days: Option<u32>,
+    #[serde(default)]
+    pub backfill_days: Option<u32>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct State {
+    pub user: String,
+    pub provider: String,
+    pub exp: i64,
+    pub nonce: String,
+    /// The user's login here (LMTP recipient).
+    pub login: String,
+    pub options: Options,
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: String,
+    #[serde(default)]
+    expires_in: i64,
+    refresh_token: Option<String>,
+    id_token: Option<String>,
+}
+
+/// The address an ID token was issued for (taken from the token endpoint over
+/// TLS, so its signature need not be checked).
+pub fn id_token_email(id_token: &str) -> Option<String> {
+    let payload = id_token.split('.').nth(1)?;
+    let claims: serde_json::Value = serde_json::from_slice(&B64.decode(payload.trim_end_matches('=')).ok()?).ok()?;
+    ["email", "preferred_username", "upn"]
+        .iter()
+        .find_map(|k| claims.get(*k).and_then(|v| v.as_str()))
+        .filter(|e| e.contains('@'))
+        .map(str::to_string)
+}
+
+fn url_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
+}
+
+/// Access tokens in memory: (user, account) → (token, expires at).
+#[derive(Default)]
+pub struct TokenCache(Mutex<HashMap<(String, i64), (String, i64)>>);
+
+impl FetchService {
+    pub fn provider(&self, id: &str) -> Option<&Provider> {
+        self.oauth.iter().find(|p| p.id == id)
+    }
+
+    /// The provider's login page for this user, and the nonce for the cookie.
+    pub fn oauth_start(&self, provider: &str, user: &str, login: &str, options: Options) -> Result<(String, String), FetchError> {
+        let p = self.provider(provider).ok_or_else(|| FetchError::new(codes::INVALID, "This sign-in is not set up").with_detail("provider"))?;
+        let nonce = crate::auth::session::SessionStore::generate_token();
+        let state = State { user: user.into(), provider: p.id.into(), exp: now() + STATE_TTL_SECS, nonce: nonce.clone(), login: login.into(), options };
+        let sealed = format!("{STATE_PREFIX}{}", B64.encode(self.seal(&serde_json::to_vec(&state).expect("state json"))));
+        let mut q = vec![
+            ("client_id", p.client_id.as_str()),
+            ("redirect_uri", p.redirect_uri.as_str()),
+            ("response_type", "code"),
+            ("scope", p.scope),
+            ("state", sealed.as_str()),
+        ];
+        if p.id == "google" {
+            // A refresh token every time, also when the account was connected before.
+            q.extend([("access_type", "offline"), ("prompt", "consent select_account"), ("include_granted_scopes", "true")]);
+        } else {
+            q.push(("prompt", "select_account"));
+        }
+        let query: Vec<String> = q.iter().map(|(k, v)| format!("{k}={}", url_encode(v))).collect();
+        Ok((format!("{}?{}", p.auth_url, query.join("&")), nonce))
+    }
+
+    /// A genuine, recent state that was issued to this browser.
+    pub fn oauth_verify_state(&self, state: &str, cookie_nonce: Option<&str>) -> Option<State> {
+        let raw = B64.decode(state.strip_prefix(STATE_PREFIX)?).ok()?;
+        let st: State = serde_json::from_slice(&self.open(&raw)?).ok()?;
+        let same_browser = cookie_nonce.is_some_and(|c| !c.is_empty() && c == st.nonce);
+        (st.exp >= now() && same_browser).then_some(st)
+    }
+
+    async fn token_request(&self, p: &Provider, form: &[(&str, &str)]) -> Result<TokenResponse, FetchError> {
+        let mut all = vec![("client_id", p.client_id.as_str()), ("client_secret", p.client_secret.as_str())];
+        all.extend_from_slice(form);
+        let body: Vec<String> = all.iter().map(|(k, v)| format!("{k}={}", url_encode(v))).collect();
+        let resp = self
+            .http
+            .post(&p.token_url)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(body.join("&"))
+            .send()
+            .await
+            .map_err(|e| FetchError::new(codes::PROTOCOL, "The sign-in service could not be reached").with_detail(e.to_string()))?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            // invalid_grant: revoked, expired, or the password changed.
+            let code = if text.contains("invalid_grant") { codes::AUTH_FAILED } else { codes::PROTOCOL };
+            return Err(FetchError::new(code, "The sign-in was not accepted; sign in again").with_detail(format!("{status}")));
+        }
+        serde_json::from_str(&text).map_err(|e| FetchError::new(codes::PROTOCOL, "Unexpected answer from the sign-in service").with_detail(e.to_string()))
+    }
+
+    /// Exchange the code from the callback: (address, refresh token, access token, expires in).
+    pub async fn oauth_exchange(&self, provider: &str, code: &str) -> Result<(String, String, String, i64), FetchError> {
+        let p = self.provider(provider).ok_or_else(|| FetchError::new(codes::INVALID, "This sign-in is not set up"))?.clone();
+        let t = self
+            .token_request(&p, &[("grant_type", "authorization_code"), ("code", code), ("redirect_uri", p.redirect_uri.as_str())])
+            .await?;
+        let email = t
+            .id_token
+            .as_deref()
+            .and_then(id_token_email)
+            .ok_or_else(|| FetchError::new(codes::PROTOCOL, "The sign-in did not say which address it is for"))?;
+        let refresh = t
+            .refresh_token
+            .ok_or_else(|| FetchError::new(codes::PROTOCOL, "The sign-in gave no lasting access (no refresh token)"))?;
+        Ok((email, refresh, t.access_token, t.expires_in))
+    }
+
+    pub fn cache_token(&self, user: &str, id: i64, token: &str, expires_in: i64) {
+        self.tokens.0.lock().unwrap().insert((user.into(), id), (token.into(), now() + expires_in.max(60)));
+    }
+
+    /// A valid access token for an OAuth account, renewed when needed.
+    pub async fn access_token(&self, user: &str, account: &crate::db::fetch_accounts::FetchAccount) -> Result<String, FetchError> {
+        if let Some((token, exp)) = self.tokens.0.lock().unwrap().get(&(user.to_string(), account.id))
+            && *exp > now() + 120
+        {
+            return Ok(token.clone());
+        }
+        let p = self
+            .provider(&account.auth)
+            .ok_or_else(|| FetchError::new(codes::AUTH_FAILED, "Sign-in with this provider is no longer set up on this server"))?
+            .clone();
+        let refresh = self
+            .open(&account.password_enc)
+            .and_then(|r| String::from_utf8(r).ok())
+            .ok_or_else(|| FetchError::new(codes::AUTH_FAILED, "The stored sign-in cannot be read; sign in again"))?;
+        let t = self.token_request(&p, &[("grant_type", "refresh_token"), ("refresh_token", refresh.as_str())]).await?;
+        if let Some(new_refresh) = t.refresh_token.filter(|r| *r != refresh) {
+            let sealed = self.seal(new_refresh.as_bytes());
+            let id = account.id;
+            let _ = crate::db::pool::with_user_db(&self.db, user, move |c| {
+                c.execute("UPDATE fetch_accounts SET password_enc = ?2 WHERE id = ?1", rusqlite::params![id, sealed])
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            })
+            .await;
+        }
+        self.cache_token(user, account.id, &t.access_token, t.expires_in);
+        Ok(t.access_token)
+    }
+}
+
+/// HTTP client for the token endpoints.
+pub fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn svc_with_providers() -> FetchService {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Arc::new(crate::db::pool::DbPoolManager::new(tmp.path().to_str().unwrap().into(), 2, Duration::from_secs(60), 10));
+        let mut svc = super::super::fake::service(db, super::super::fake::FakeRemote::new(), None);
+        svc.oauth = vec![
+            Provider {
+                id: "google",
+                client_id: "cid".into(),
+                client_secret: "sec".into(),
+                redirect_uri: "https://rave.example/api/calendar/google/callback".into(),
+                auth_url: "https://accounts.google.com/o/oauth2/v2/auth".into(),
+                token_url: "https://oauth2.googleapis.com/token".into(),
+                scope: "openid email https://mail.google.com/",
+                imap_host: "imap.gmail.com",
+                imap_port: 993,
+            },
+        ];
+        svc
+    }
+
+    #[test]
+    fn states_are_sealed_bound_to_the_browser_and_expire() {
+        let svc = svc_with_providers();
+        let opts = Options { fetch_spam: true, cleanup_days: Some(7), ..Options::default() };
+        let (url, nonce) = svc.oauth_start("google", "ab12", "anna@here", opts.clone()).unwrap();
+        assert!(url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?client_id=cid&"));
+        assert!(url.contains("scope=openid%20email%20https%3A%2F%2Fmail.google.com%2F"));
+        assert!(url.contains("access_type=offline"));
+        let state = url.split("state=").nth(1).unwrap().split('&').next().unwrap();
+        let state = state.replace("%2E", ".");
+        assert!(state.starts_with(STATE_PREFIX));
+        let st = svc.oauth_verify_state(&state, Some(&nonce)).unwrap();
+        assert_eq!((st.user.as_str(), st.provider.as_str(), st.options), ("ab12", "google", opts));
+        assert!(svc.oauth_verify_state(&state, Some("other")).is_none(), "another browser");
+        assert!(svc.oauth_verify_state(&state, None).is_none());
+        assert!(svc.oauth_start("microsoft", "ab12", "a", Options::default()).is_err(), "not set up");
+    }
+
+    #[test]
+    fn id_token_addresses() {
+        let claims = B64.encode(br#"{"email":"anna@gmail.com","sub":"1"}"#);
+        assert_eq!(id_token_email(&format!("h.{claims}.s")).as_deref(), Some("anna@gmail.com"));
+        let ms = B64.encode(br#"{"preferred_username":"bo@hotmail.com"}"#);
+        assert_eq!(id_token_email(&format!("h.{ms}.s")).as_deref(), Some("bo@hotmail.com"));
+        assert!(id_token_email("garbage").is_none());
+    }
+}

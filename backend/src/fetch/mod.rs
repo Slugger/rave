@@ -33,6 +33,7 @@ pub mod deliver;
 #[cfg(test)]
 pub mod fake;
 pub mod lmtp;
+pub mod oauth;
 pub mod remote;
 pub mod spam;
 #[cfg(test)]
@@ -160,6 +161,10 @@ pub struct FetchService {
     pub allow_plain: bool,
     /// Logins of open sessions, for APPEND when no background login is kept.
     session_logins: Mutex<HashMap<String, ImapCredentials>>,
+    /// OAuth providers the admin set up (Google, Microsoft).
+    pub oauth: Vec<oauth::Provider>,
+    pub(crate) tokens: oauth::TokenCache,
+    pub(crate) http: reqwest::Client,
     /// One fetch or cleanup per account at a time.
     account_locks: Mutex<HashMap<(String, i64), AccountLock>>,
     pub(crate) workers: worker::Workers,
@@ -185,7 +190,13 @@ pub async fn init(
     }
     let key = crate::link_proxy::load_or_create_key_file(&config.data_dir, "fetch_account.key")?;
     let connector = Arc::new(remote::RealConnector { policy: remote::NetPolicy::from_config(config) });
-    let svc = Arc::new(FetchService::new(&key, db, connector, local_imap, LmtpTarget::from_config(config), config.fetch_allow_plain_imap));
+    let mut svc = FetchService::new(&key, db, connector, local_imap, LmtpTarget::from_config(config), config.fetch_allow_plain_imap);
+    svc.oauth = oauth::providers(config);
+    let svc = Arc::new(svc);
+    if !svc.oauth.is_empty() {
+        let ids: Vec<&str> = svc.oauth.iter().map(|p| p.id).collect();
+        tracing::info!(providers = ?ids, "Other accounts: OAuth sign-in offered");
+    }
     if config.fetch_allow_plain_imap {
         tracing::warn!("FETCH_ALLOW_PLAIN_IMAP is on: other accounts may use unencrypted IMAP (for testing only)");
     }
@@ -215,6 +226,9 @@ impl FetchService {
             lmtp,
             allow_plain,
             session_logins: Mutex::new(HashMap::new()),
+            oauth: Vec::new(),
+            tokens: oauth::TokenCache::default(),
+            http: oauth::http_client(),
             account_locks: Mutex::new(HashMap::new()),
             workers: worker::Workers::default(),
         }
@@ -253,8 +267,19 @@ impl FetchService {
     }
 
     /// The login to use now (OAuth accounts get a fresh access token).
-    pub async fn login_for(&self, _user_hash: &str, account: &FetchAccount) -> Result<RemoteLogin, FetchError> {
-        self.login_of(account)
+    pub async fn login_for(&self, user_hash: &str, account: &FetchAccount) -> Result<RemoteLogin, FetchError> {
+        if account.auth == "password" {
+            return self.login_of(account);
+        }
+        let token = self.access_token(user_hash, account).await?;
+        Ok(RemoteLogin {
+            host: account.host.clone(),
+            port: account.port,
+            security: Security::parse(&account.security).unwrap_or(Security::Tls),
+            username: account.username.clone(),
+            password: token,
+            xoauth2: true,
+        })
     }
 
     /// Keep the login of an open session for APPEND (in memory only).

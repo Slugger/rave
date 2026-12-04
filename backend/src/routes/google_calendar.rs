@@ -79,9 +79,15 @@ pub struct CallbackQuery {
 pub async fn callback(
     Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
     Extension(config): Extension<Arc<crate::config::AppConfig>>,
+    Extension(fetch): Extension<Option<Arc<crate::fetch::FetchService>>>,
     Query(q): Query<CallbackQuery>,
     headers: axum::http::HeaderMap,
 ) -> Response {
+    // The same redirect URI serves "Sign in with Google" in Other accounts.
+    if q.state.as_deref().is_some_and(|s| s.starts_with(crate::fetch::oauth::STATE_PREFIX)) {
+        let q = crate::routes::fetch_accounts::OAuthCallback { code: q.code, state: q.state, error: q.error };
+        return crate::routes::fetch_accounts::oauth_finish(fetch, &config, q, &headers).await;
+    }
     let base = config.base_path.clone().unwrap_or_default();
     let back = |status: &str| {
         (
