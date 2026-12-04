@@ -4,6 +4,8 @@ Rave's releases. Versions follow [SemVer](https://semver.org/); before 1.0 a min
 version may change configuration or behaviour. Details of each change are in
 [docs/changes.md](docs/changes.md).
 
+## [Unreleased]
+
 ## [0.3.0] – 2026-12-04
 
 The first release of Rave, the fork of [Rav](https://github.com/naust-mail/rav)
