@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuthStore } from "@/stores/useAuthStore";
+import { useUiStore } from "@/stores/useUiStore";
 import { UsersSettings } from "../UsersSettings";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -20,13 +21,16 @@ const USERS = [
 ];
 
 /** A server whose admin routes want a re-authentication until /admin/reauth got the password. */
-function stubServer({ reauthed }: { reauthed: boolean }) {
+function stubServer({ reauthed, twoStepRequired = false }: { reauthed: boolean; twoStepRequired?: boolean }) {
   const state = { reauthed };
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^.*\/api/, "");
     const method = init?.method ?? "GET";
     if (path === "/auth/accounts") return json(200, { accounts: [ANNA] });
     if (path === "/mfa/status") return json(200, { totp_enabled: false, passkey_count: 0, passkey_only: false });
+    if (twoStepRequired && path.startsWith("/admin/")) {
+      return json(403, { error: { code: "ADMIN_2FA_REQUIRED", message: "Administrators must turn on two-step verification first", status: 403 } });
+    }
     if (path === "/admin/reauth" && method === "POST") {
       if (JSON.parse(String(init?.body)).password !== "anna-secret") {
         return json(403, { error: { code: "INVALID_CURRENT_PASSWORD", message: "wrong", status: 403 } });
@@ -111,5 +115,24 @@ describe("UsersSettings", () => {
 
     fireEvent.click(within(shown).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText(OTP)).toBeNull());
+  });
+
+  it("shows that two-step verification is required, with the way to Security, instead of the users", async () => {
+    const fetchMock = stubServer({ reauthed: true, twoStepRequired: true });
+    const setSettingsTab = vi.fn();
+    useUiStore.setState({ setSettingsTab });
+    renderUsers();
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Two-step verification is required")).toBeDefined();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add user" })).toBeNull();
+    // Not the recommendation as well, and no password dialog.
+    expect(screen.queryByText("Turn on two-step verification")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls(fetchMock, "/admin/reauth")).toBe(0);
+
+    fireEvent.click(within(alert).getByRole("button", { name: "Open Security" }));
+    expect(setSettingsTab).toHaveBeenCalledWith("security");
   });
 });

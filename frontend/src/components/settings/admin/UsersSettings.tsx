@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, ShieldAlert, UserPlus } from "lucide-react";
+import { Loader2, ShieldAlert, ShieldX, UserPlus } from "lucide-react";
 import { toast } from "sonner";
-import { errorMessage } from "@/lib/apiErrors";
+import { ApiRequestError, errorMessage } from "@/lib/apiErrors";
 import { useAddUser, useAdminLog, useAdminUsers, useResetPassword, useSetUserDisabled } from "@/hooks/useAdmin";
 import { useMfaStatus } from "@/hooks/useMfa";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -80,9 +80,31 @@ export function UsersSettings() {
   const actionLabel = (action: string) =>
     action in ACTIONS ? t(`actions.${ACTIONS[action as keyof typeof ACTIONS]}`) : action;
 
+  // RAVE_ADMIN_REQUIRE_2FA: the server answers nothing until the
+  // administrator has an authenticator app or a passkey.
+  const twoStepRequired = [users.error, log.error].some(
+    (e) => e instanceof ApiRequestError && e.code === "ADMIN_2FA_REQUIRED",
+  );
+  if (twoStepRequired) {
+    return (
+      <SettingsPage title={t("title")} description={t("description")}>
+        <div role="alert" className="flex flex-wrap items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/10 p-4">
+          <ShieldX className="mt-0.5 size-4 shrink-0 text-destructive" />
+          <div className="min-w-48 flex-1 text-sm">
+            <div className="font-medium">{t("twoStepRequiredTitle")}</div>
+            <p className="mt-0.5 text-xs text-muted-foreground">{t("twoStepRequiredDescription")}</p>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => setSettingsTab("security")}>
+            {t("twoStepRequiredOpen")}
+          </Button>
+        </div>
+      </SettingsPage>
+    );
+  }
+
   return (
     <SettingsPage title={t("title")} description={t("description")}>
-      {mfa && !mfa.totp_enabled && (
+      {mfa && !mfa.totp_enabled && mfa.passkey_count === 0 && (
         <div role="status" className="flex flex-wrap items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
           <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />
           <div className="min-w-48 flex-1 text-sm">

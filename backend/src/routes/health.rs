@@ -108,6 +108,8 @@ mod tests {
             password_change_timeout_secs: 10,
             user_directory_command: None,
             rave_admins: String::new(),
+            rave_admin_require_2fa: true,
+            login_case: "exact".to_string(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,

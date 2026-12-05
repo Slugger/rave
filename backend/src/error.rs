@@ -101,6 +101,8 @@ pub mod codes {
     pub const ADMIN_DISABLED: &str = "ADMIN_DISABLED";
     /// The password (and code) must be entered again first.
     pub const REAUTH_REQUIRED: &str = "REAUTH_REQUIRED";
+    /// An administrator without two-step verification (RAVE_ADMIN_REQUIRE_2FA).
+    pub const ADMIN_2FA_REQUIRED: &str = "ADMIN_2FA_REQUIRED";
     /// Re-authentication needs the two-step verification code.
     pub const TOTP_REQUIRED: &str = "TOTP_REQUIRED";
     /// An administrator cannot do this to themselves or another administrator.

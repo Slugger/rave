@@ -1291,6 +1291,9 @@
       "twoStepTitle": "Turn on two-step verification",
       "twoStepDescription": "Administrators can change other users' accounts. A code from an authenticator app keeps a stolen password from being enough.",
       "twoStepSetUp": "Set up",
+      "twoStepRequiredTitle": "Two-step verification is required",
+      "twoStepRequiredDescription": "This server lets administrators manage users only once they have two-step verification: a code from an authenticator app or a passkey. Turn one of them on under My account → Security, then come back here.",
+      "twoStepRequiredOpen": "Open Security",
       "reauth": {
         "title": "Confirm it is you",
         "description": "Enter your password again to manage users. You will not be asked again for ten minutes.",
@@ -1750,6 +1753,7 @@
       "notAdmin": "Only administrators can do this",
       "adminDisabled": "Administration is not enabled on this server",
       "reauthRequired": "Enter your password again to continue",
+      "admin2faRequired": "Administrators must turn on two-step verification first",
       "totpRequired": "Enter the code from your authenticator app",
       "adminProtected": "Administrators cannot do this to themselves or another administrator here",
       "userExists": "A user with this login exists already",

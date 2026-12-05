@@ -62,6 +62,8 @@
             password_change_timeout_secs: 10,
             user_directory_command: None,
             rave_admins: String::new(),
+            rave_admin_require_2fa: true,
+            login_case: "exact".to_string(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -133,6 +135,8 @@
             password_change_timeout_secs: 10,
             user_directory_command: None,
             rave_admins: String::new(),
+            rave_admin_require_2fa: true,
+            login_case: "exact".to_string(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -204,6 +208,8 @@
             password_change_timeout_secs: 10,
             user_directory_command: None,
             rave_admins: String::new(),
+            rave_admin_require_2fa: true,
+            login_case: "exact".to_string(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -389,6 +395,8 @@
             password_change_timeout_secs: 10,
             user_directory_command: None,
             rave_admins: String::new(),
+            rave_admin_require_2fa: true,
+            login_case: "exact".to_string(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -460,6 +468,8 @@
             password_change_timeout_secs: 10,
             user_directory_command: None,
             rave_admins: String::new(),
+            rave_admin_require_2fa: true,
+            login_case: "exact".to_string(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -6109,6 +6119,12 @@ exit 0
             }
 
             async fn build(with_directory: bool) -> Self {
+                Self::build_with(with_directory, |_| {}).await
+            }
+
+            /// As `build`, with the configuration changed by `change` (two-step
+            /// verification for administrators is off unless it turns it on).
+            async fn build_with(with_directory: bool, change: impl FnOnce(&mut AppConfig)) -> Self {
                 let dir = TempDir::new().unwrap();
                 let static_dir = setup_static_dir();
                 let data = dir.path().join("data").to_string_lossy().into_owned();
@@ -6117,6 +6133,8 @@ exit 0
                 let mut config = (*test_config_with_imap(static_dir.path().to_str().unwrap(), &data)).clone();
                 config.user_directory_command = with_directory.then_some(helper);
                 config.rave_admins = "Anna@example.com, dave@example.com".to_string();
+                config.rave_admin_require_2fa = false;
+                change(&mut config);
                 let config = Arc::new(config);
                 let passwords = Arc::new(Mutex::new(vec![crate::test_support::FAKE_PASSWORD.to_string()]));
                 let imap_port = fake_imap(passwords.clone()).await;
@@ -6234,6 +6252,154 @@ exit 0
 
         fn code(body: &serde_json::Value) -> &str {
             body["error"]["code"].as_str().unwrap_or("")
+        }
+
+        #[tokio::test]
+        async fn administrators_need_two_step_verification() {
+            let env = Env::build_with(true, |c| c.rave_admin_require_2fa = true).await;
+            let anna = env.admin_session("anna@example.com");
+            let anna_hash = crate::auth::user_data::hash_email("anna@example.com");
+            provision_user_db(&env.data, &anna_hash);
+            // Every admin route, reauth included.
+            for (method, uri) in [("GET", "/api/admin/users"), ("GET", "/api/admin/log"), ("POST", "/api/admin/reauth")] {
+                let (status, body) = env
+                    .call(method, uri, &anna, Some(serde_json::json!({ "password": crate::test_support::FAKE_PASSWORD })))
+                    .await;
+                assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "ADMIN_2FA_REQUIRED"), "{uri}");
+            }
+            // A non-administrator still learns only that.
+            let bob = env.admin_session("bob@example.com");
+            let (status, body) = env.call("GET", "/api/admin/users", &bob, None).await;
+            assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "NOT_ADMIN"));
+
+            // An authenticator app.
+            let conn = test_open_db(&env.data, &anna_hash);
+            crate::db::mfa::upsert_totp_secret(&conn, &[1u8; 32], &[2u8; 12]).unwrap();
+            drop(conn);
+            let (status, body) = env.call("GET", "/api/admin/users", &anna, None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+
+            // A passkey.
+            let dave = env.admin_session("dave@example.com");
+            let dave_hash = crate::auth::user_data::hash_email("dave@example.com");
+            provision_user_db(&env.data, &dave_hash);
+            let (status, body) = env.call("GET", "/api/admin/log", &dave, None).await;
+            assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "ADMIN_2FA_REQUIRED"));
+            let conn = test_open_db(&env.data, &dave_hash);
+            crate::db::mfa::insert_passkey(
+                &conn,
+                crate::db::mfa::NewPasskey {
+                    credential_id: "cred-dave",
+                    passkey_json: r#"{"test":true}"#,
+                    prf_salt: &[0u8; 32],
+                    encrypted_imap: &[0u8; 16],
+                    imap_nonce: &[0u8; 12],
+                    name: "Key",
+                },
+                ServerEndpoint { host: "imap.example.com".to_string(), port: 993, tls: true },
+                ServerEndpoint { host: "smtp.example.com".to_string(), port: 587, tls: true },
+            )
+            .unwrap();
+            drop(conn);
+            let (status, body) = env.call("GET", "/api/admin/log", &dave, None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+
+            // Not required: no second factor needed (the default of these tests).
+            let env = Env::new().await;
+            let anna = env.admin_session("anna@example.com");
+            let (status, body) = env.call("GET", "/api/admin/users", &anna, None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+
+        fn data_dirs(env: &Env) -> Vec<String> {
+            let mut dirs: Vec<String> = std::fs::read_dir(&env.data)
+                .unwrap()
+                .flatten()
+                .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| crate::db::pool::valid_user_hash(n))
+                .collect();
+            dirs.sort();
+            dirs
+        }
+
+        async fn logins(env: &Env) -> Vec<(String, String)> {
+            crate::db::server::with_server_db(&env.server_db, crate::db::server::list_users)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|u| (u.login, u.user_hash))
+                .collect()
+        }
+
+        #[tokio::test]
+        async fn login_case_lower_gives_one_directory_and_one_row() {
+            let env = Env::build_with(true, |c| c.login_case = "lower".to_string()).await;
+            let lower = crate::auth::user_data::hash_email("carol@example.com");
+            let (status, first) = env.login("Carol@Example.com", crate::test_support::FAKE_PASSWORD).await;
+            assert_eq!(status, StatusCode::CREATED, "{first}");
+            assert_eq!(first["account"]["email"], "Carol@Example.com", "the login as typed is kept for the mail server");
+            let (status, body) = env.login("carol@example.com", crate::test_support::FAKE_PASSWORD).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            assert_eq!(data_dirs(&env), std::slice::from_ref(&lower));
+            assert_eq!(logins(&env).await, [("carol@example.com".to_string(), lower.clone())]);
+            // The session's data directory is the lower-case one.
+            let sessions: Vec<_> = env.store.user_sessions(&lower);
+            assert_eq!(sessions.len(), 2);
+        }
+
+        #[tokio::test]
+        async fn login_case_exact_keeps_two_directories() {
+            let env = Env::new().await;
+            for login in ["Carol@Example.com", "carol@example.com"] {
+                let (status, body) = env.login(login, crate::test_support::FAKE_PASSWORD).await;
+                assert_eq!(status, StatusCode::CREATED, "{body}");
+            }
+            let (typed, lower) = (
+                crate::auth::user_data::hash_email("Carol@Example.com"),
+                crate::auth::user_data::hash_email("carol@example.com"),
+            );
+            let mut expected = vec![typed.clone(), lower.clone()];
+            expected.sort();
+            assert_eq!(data_dirs(&env), expected);
+            assert_eq!(
+                logins(&env).await,
+                [("Carol@Example.com".to_string(), typed), ("carol@example.com".to_string(), lower)]
+            );
+        }
+
+        #[tokio::test]
+        async fn login_case_lower_moves_an_older_directory_at_sign_in() {
+            // Signed in under exact, as typed ...
+            let mut env = Env::new().await;
+            let (status, body) = env.login("Carol@Example.com", crate::test_support::FAKE_PASSWORD).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            let typed = crate::auth::user_data::hash_email("Carol@Example.com");
+            let lower = crate::auth::user_data::hash_email("carol@example.com");
+            let conn = test_open_db(&env.data, &typed);
+            conn.execute("INSERT INTO user_meta (key, value) VALUES ('test_mark', 'mine')", []).unwrap();
+            drop(conn);
+            let old = env.sign_in("Carol@Example.com", crate::test_support::FAKE_PASSWORD);
+            let (status, _) = env.call("GET", "/api/auth/session", &old, None).await;
+            assert_eq!(status, StatusCode::OK);
+
+            // ... then the server switches to lower and restarts.
+            let mut config = (*env.config).clone();
+            config.login_case = "lower".to_string();
+            env.config = Arc::new(config);
+            env.restart().await;
+            let (status, _) = env.call("GET", "/api/auth/session", &old, None).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "a session of the old directory is not restored");
+
+            let (status, body) = env.login("Carol@Example.com", crate::test_support::FAKE_PASSWORD).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            assert_eq!(data_dirs(&env), std::slice::from_ref(&lower), "moved, not copied");
+            let conn = test_open_db(&env.data, &lower);
+            let mark: String = conn.query_row("SELECT value FROM user_meta WHERE key = 'test_mark'", [], |r| r.get(0)).unwrap();
+            assert_eq!(mark, "mine");
+            let rows = logins(&env).await;
+            assert!(rows.iter().all(|(_, h)| *h == lower), "{rows:?}");
+            assert!(rows.iter().any(|(l, _)| l == "carol@example.com"), "{rows:?}");
         }
 
         #[tokio::test]

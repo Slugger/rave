@@ -4,6 +4,7 @@
 pub mod directory;
 pub mod flags;
 pub mod gate;
+pub mod login_case;
 pub mod shutdown;
 
 use crate::db::pool::DbPoolManager;
@@ -43,7 +44,8 @@ pub async fn load_flags(server_db: &ServerDb, db_pool_manager: &DbPoolManager) -
 /// `rav-email-server server-db forget <login>`: drop the login's rows from
 /// the server database after `rave-stack deluser` removed the user, and note
 /// it in the administrators' log. Returns the exit code.
-pub async fn server_db_cli(data_dir: &str, args: &[String]) -> i32 {
+pub async fn server_db_cli(config: &crate::config::AppConfig, args: &[String]) -> i32 {
+    let data_dir = config.data_dir.as_str();
     let (Some("forget"), Some(login), None) = (args.first().map(String::as_str), args.get(1), args.get(2)) else {
         eprintln!("usage: rav-email-server server-db forget <login>");
         return 2;
@@ -55,6 +57,8 @@ pub async fn server_db_cli(data_dir: &str, args: &[String]) -> i32 {
             return 3;
         }
     };
+    // Every spelling of the login, in either LOGIN_CASE (flags and the user
+    // directory compare logins without case too).
     let login = login.trim().to_lowercase();
     let now = chrono::Utc::now().timestamp();
     let result = server::with_server_db(&db, move |c| {
@@ -72,5 +76,35 @@ pub async fn server_db_cli(data_dir: &str, args: &[String]) -> i32 {
             eprintln!("server-db: {e}");
             3
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn forget_in(mode: &str) -> Vec<String> {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().to_str().unwrap();
+        let config: crate::config::AppConfig =
+            figment::Figment::new().merge(("data_dir", data)).merge(("login_case", mode)).extract().unwrap();
+        let db = ServerDb::open(data).unwrap();
+        for (login, hash) in [("Anna@example.com", "aa"), ("anna@example.com", "bb"), ("bob@example.com", "cc")] {
+            server::with_server_db(&db, move |c| server::record_login(c, login, hash, 1)).await.unwrap();
+        }
+        drop(db);
+        assert_eq!(server_db_cli(&config, &["forget".into(), "ANNA@example.com".into()]).await, 0);
+        let db = ServerDb::open(data).unwrap();
+        let log = server::with_server_db(&db, |c| server::list_admin_log(c, 10)).await.unwrap();
+        assert_eq!(log[0].target.as_deref(), Some("anna@example.com"));
+        server::with_server_db(&db, server::list_users).await.unwrap().into_iter().map(|u| u.login).collect()
+    }
+
+    #[tokio::test]
+    async fn server_db_forget_takes_every_spelling_in_both_modes() {
+        assert_eq!(forget_in("lower").await, ["bob@example.com"]);
+        assert_eq!(forget_in("exact").await, ["bob@example.com"], "unchanged");
+        let config: crate::config::AppConfig = figment::Figment::new().extract().unwrap();
+        assert_eq!(server_db_cli(&config, &["forget".into()]).await, 2);
     }
 }

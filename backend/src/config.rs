@@ -221,6 +221,22 @@ pub struct AppConfig {
     #[serde(default)]
     pub rave_admins: String,
 
+    /// Administrators must have two-step verification (an authenticator app
+    /// or a passkey) before any `/api/admin/*` route answers them (403
+    /// `ADMIN_2FA_REQUIRED`). False: only a recommendation in the web.
+    #[serde(default = "default_true")]
+    pub rave_admin_require_2fa: bool,
+
+    /// How a login names the person, for everything Rave keeps about them
+    /// (data directory, server database, sessions): `exact` (default) as
+    /// typed, so `Anna@` and `anna@` are two users; `lower` in lower case,
+    /// for mail servers that compare logins without case (Dovecot with
+    /// `auth_username_format = %{user | lower}`). The login sent to the mail
+    /// server is always the one typed. Never `lower` where the mail server's
+    /// logins are case-sensitive: two people would share one data directory.
+    #[serde(default = "default_login_case")]
+    pub login_case: String,
+
     /// Let users fetch mail from their other IMAP accounts (Settings → Other
     /// accounts) into their mailbox here. Set to false to turn the feature off.
     #[serde(default = "default_true")]
@@ -511,6 +527,33 @@ impl AppConfig {
         !login.is_empty() && self.rave_admins.split(',').any(|a| a.trim().to_lowercase() == login)
     }
 
+    /// LOGIN_CASE=lower (see `login_case`). Checked at start by
+    /// [`AppConfig::check_login_case`].
+    pub fn lower_logins(&self) -> bool {
+        self.login_case.trim().eq_ignore_ascii_case("lower")
+    }
+
+    /// An unknown LOGIN_CASE stops the server: a typo silently meaning
+    /// `exact` would split people's data again.
+    pub fn check_login_case(&self) -> Result<(), String> {
+        match self.login_case.trim().to_ascii_lowercase().as_str() {
+            "exact" | "lower" => Ok(()),
+            other => Err(format!("LOGIN_CASE must be `exact` or `lower`, not `{other}`")),
+        }
+    }
+
+    /// The login as Rave keys the person by it: lower case with
+    /// LOGIN_CASE=lower, else as typed. Never what is sent to the mail server.
+    pub fn login_key(&self, login: &str) -> String {
+        if self.lower_logins() { login.to_lowercase() } else { login.to_string() }
+    }
+
+    /// The person's data directory name under DATA_DIR: the hash of
+    /// [`AppConfig::login_key`].
+    pub fn user_hash(&self, login: &str) -> String {
+        crate::auth::user_data::hash_email(&self.login_key(login))
+    }
+
     /// The helper that changes a user's own password: PASSWORD_CHANGE_COMMAND,
     /// else the user directory helper (it takes the same input).
     pub fn password_helper(&self) -> Option<&str> {
@@ -520,6 +563,10 @@ impl AppConfig {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_login_case() -> String {
+    "exact".to_string()
 }
 
 #[cfg(test)]
@@ -565,6 +612,27 @@ mod tests {
         assert_eq!(config.server_search_mode(), ServerSearchMode::Auto);
         assert_eq!((config.body_cache_days.as_str(), config.body_cache_recent_open_days), ("30", 14));
         assert_eq!(config.body_cache_vacuum_hours, "2-5");
+        assert!(config.rave_admin_require_2fa);
+        assert!(!config.lower_logins() && config.check_login_case().is_ok());
+    }
+
+    #[test]
+    fn login_case_modes() {
+        let exact: AppConfig = Figment::new().extract().unwrap();
+        assert_eq!(exact.login_key("Anna@Example.com"), "Anna@Example.com");
+        assert_ne!(exact.user_hash("Anna@example.com"), exact.user_hash("anna@example.com"));
+        assert_eq!(exact.user_hash("Anna@example.com"), crate::auth::user_data::hash_email("Anna@example.com"));
+
+        let lower: AppConfig = Figment::new().merge(("login_case", "LOWER")).extract().unwrap();
+        assert!(lower.lower_logins() && lower.check_login_case().is_ok());
+        assert_eq!(lower.login_key("Anna@Example.com"), "anna@example.com");
+        assert_eq!(lower.user_hash("Anna@example.com"), lower.user_hash("anna@example.com"));
+        assert_eq!(lower.user_hash("ANNA@example.com"), crate::auth::user_data::hash_email("anna@example.com"));
+
+        let typo: AppConfig = Figment::new().merge(("login_case", "lowercase")).extract().unwrap();
+        assert!(typo.check_login_case().is_err());
+        let off: AppConfig = Figment::new().merge(("rave_admin_require_2fa", false)).extract().unwrap();
+        assert!(!off.rave_admin_require_2fa);
     }
 
     #[test]

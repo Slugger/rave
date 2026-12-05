@@ -172,6 +172,8 @@ All configuration is via environment variables. The essentials:
 | `PASSWORD_CHANGE_TIMEOUT_SECS` | `10`        | Seconds the password helper (and the user directory helper) may run before it is killed |
 | `USER_DIRECTORY_COMMAND`     | none          | User directory helper (list, add, reset, disable, enable users); enables Settings → Administration → Users for `RAVE_ADMINS`. Also changes passwords when `PASSWORD_CHANGE_COMMAND` is unset |
 | `RAVE_ADMINS`                | none          | Administrators: logins, comma-separated (case does not matter). Only settable here, never from the web |
+| `RAVE_ADMIN_REQUIRE_2FA`     | `true`        | Administrators need two-step verification (an authenticator app or a passkey) before any admin route answers them (403 `ADMIN_2FA_REQUIRED`, also for re-authentication). Operators who reach Rave only on a private network may set it to `false`: then it is only recommended |
+| `LOGIN_CASE`                 | `exact`       | How a login names the person for Rave's own data (data directory, server database, sessions). `exact`: as typed, so `Anna@` and `anna@` get two separate data directories. `lower`: in lower case, so they are one person; an older directory made under the login as typed is moved at that person's next sign-in. The login sent to the mail server is always the one typed. Use `lower` only when the mail server compares logins without case (e.g. Dovecot with `auth_username_format = %{user \| lower}`); where logins are case-sensitive, two different people would share one data directory. Any other value stops Rave at start |
 | `RUST_LOG`                   | `info`        | Log level filter                                                               |
 
 | `SIEVE_SCRIPT` | none | Edit this server-side script as the filter rules (a name, or `active`). Needs `SIEVE_HOST`. Without it, rules stay in SQLite as upstream. |
@@ -247,7 +249,10 @@ user* and *Reset password* with a generated one-time password shown once (the
 user must choose their own at the next sign-in, and is signed out
 everywhere on a reset); *Disable* and *Enable*; and a log of every action.
 Every admin call checks `RAVE_ADMINS` again and wants the administrator's
-password (and two-step code) re-entered within the last ten minutes.
+password (and two-step code) re-entered within the last ten minutes. With
+`RAVE_ADMIN_REQUIRE_2FA` (the default) an administrator without two-step
+verification (TOTP or a passkey) is refused every admin call, re-authentication
+included, and the Users tab points them to Settings → My account → Security.
 Administrators cannot reset or disable themselves or each other in the web.
 A disabled user stays disabled across restarts (Rave's own record in
 `DATA_DIR/server.sqlite`), even if the mail server would let them in.

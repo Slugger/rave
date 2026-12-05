@@ -198,6 +198,12 @@ pub fn hashes_for_login(conn: &Connection, login: &str) -> Result<Vec<String>, S
     rows.collect::<Result<_, _>>().map_err(sql)
 }
 
+/// The data directory `from` was moved to `to` (LOGIN_CASE=lower, see
+/// `users::login_case`): its rows follow it. Returns how many.
+pub fn move_user_hash(conn: &Connection, from: &str, to: &str) -> Result<usize, String> {
+    conn.execute("UPDATE users SET user_hash = ?2 WHERE user_hash = ?1", params![from, to]).map_err(sql)
+}
+
 /// Drop the login's rows (the user was deleted on the command line). The log
 /// keeps its entries. Returns how many rows went.
 pub fn forget_user(conn: &Connection, login: &str) -> Result<usize, String> {
