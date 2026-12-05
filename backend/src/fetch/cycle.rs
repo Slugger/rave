@@ -12,6 +12,8 @@
 //! - "Also fetch existing mail from the last N days" looks at those days
 //!   once; messages the mailbox here already has (by Message-ID, in Rave's
 //!   cache or else on the server) are recorded as `local` and not delivered.
+//!   Mail from the user's own address is only recorded so when its copy here
+//!   is in Sent; with a copy in another folder it is skipped unrecorded.
 //! - A failed delivery stops the run where it is, so the next run retries
 //!   from that message (also a full mailbox, and a recipient the LMTP server
 //!   refuses: a setup error). A message the server here refuses for good
@@ -243,11 +245,22 @@ pub async fn fetch_folder(
         let here = |meta: &RemoteMeta, key: &String| {
             copies.get(key).is_some_and(|c| same_message(meta, c, own.as_ref().unwrap_or(&HashSet::new()), false))
         };
+        // Mail from the user's own address with its copy here outside Sent
+        // (notices a system sends as the user, filed by a rule): the same
+        // message, so not delivered twice, but not recorded as delivered
+        // either, since cleanup at the source trusts the ledger and such a
+        // copy could be forged. Cleanup checks it again itself (and keeps it).
+        let here_unrecorded = |meta: &RemoteMeta, key: &String| {
+            backfill_set.contains(&meta.uid) && copies.get(key).is_some_and(|c| same_message(meta, c, &HashSet::new(), false))
+        };
 
         for (meta, key) in metas.iter().zip(&keys) {
             let mut permit: Option<tokio::sync::OwnedSemaphorePermit> = None;
             let too_old = not_before > 0 && meta.internal_date.is_some_and(|d| d.timestamp() < not_before) && !backfill_set.contains(&meta.uid);
             let result = if known.contains(key) || too_old {
+                report.skipped += 1;
+                None
+            } else if !here(meta, key) && here_unrecorded(meta, key) {
                 report.skipped += 1;
                 None
             } else if here(meta, key) || arrived.get(key).is_some_and(|c| same_message(meta, c, &HashSet::new(), false)) {

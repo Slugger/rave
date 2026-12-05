@@ -208,6 +208,25 @@ async fn backfill_skips_mail_already_here() {
 }
 
 #[tokio::test]
+async fn backfill_skips_own_notices_filed_outside_sent_without_recording_them() {
+    let e = env();
+    let remote = FakeRemote::new();
+    // A monitoring notice sent as the user, filed into "Homelab" here by a rule.
+    let notice = remote.add_from("INBOX", "anna@gmail.example", "<notice@x>", "Disk full", 1);
+    let local = Arc::new(MockImapClient::new());
+    let svc = service_with(Arc::clone(&e.db), remote.clone(), None, local.clone());
+    svc.note_session(USER, local_creds());
+    cache_copy(&svc, &remote, "INBOX", notice, "Homelab", 1, "<notice@x>").await;
+
+    let account = add_account(&svc, fields(false, Some(7))).await;
+    let r = run_account(&svc, USER, &account).await.unwrap();
+    assert_eq!((r.fetched, r.skipped), (0, 1), "not delivered a second time");
+    assert!(local.appended_dated.lock().unwrap().is_empty());
+    // Not in the ledger: cleanup at the source decides on its own (Sent rule).
+    assert!(ledger(&svc).await.iter().all(|l| l.1 != "<notice@x>"));
+}
+
+#[tokio::test]
 async fn delivers_into_the_chosen_folder_creating_it_and_spam_still_to_junk() {
     let e = env();
     let remote = FakeRemote::gmail();
