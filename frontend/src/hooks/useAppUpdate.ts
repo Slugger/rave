@@ -7,17 +7,28 @@ import { translate } from "@/lib/i18n/runtime";
 
 const CHECK_EVERY_MS = 5 * 60_000;
 
+/** This build's id (next.config.ts); the server's pages carry the id of the build they belong to. */
+const BUILD_ID = process.env.NEXT_PUBLIC_BUILD_ID ?? "";
+
+/**
+ * Whether the page the server sends now belongs to another build than the
+ * running app. Compared by build id: the script tags of the running page are
+ * no guide, since chunks loaded later (dialogs, other views) are never in the
+ * page, which made every check after a while look like a new version.
+ */
+export function isOtherBuild(html: string, buildId: string = BUILD_ID): boolean {
+  return buildId !== "" && html.includes("_next/static/") && !html.includes(buildId);
+}
+
 /**
  * Notice a new deploy and switch to it. The page is fetched again now and then;
- * when it no longer refers to the scripts this tab is running, a newer version
- * is out. The app then reloads the next time it is in the background (not while
- * a message is being written); while in front it offers a Reload button.
+ * when it belongs to another build, a newer version is out. The app then reloads
+ * the next time it is in the background (not while a message is being written);
+ * while in front it offers a Reload button.
  */
 export function useAppUpdate() {
   useEffect(() => {
-    const running = Array.from(document.querySelectorAll<HTMLScriptElement>('script[src*="/_next/static/"]'))
-      .map((s) => new URL(s.src).pathname);
-    if (running.length === 0) return;
+    if (!BUILD_ID) return;
 
     let outdated = false;
     let offered = false;
@@ -32,7 +43,7 @@ export function useAppUpdate() {
         const res = await fetch(window.location.pathname, { cache: "no-store" });
         if (!res.ok) return;
         const html = await res.text();
-        if (!running.some((path) => !html.includes(path))) return;
+        if (!isOtherBuild(html)) return;
         outdated = true;
         reloadIfIdle();
         if (!offered && !document.hidden) {
