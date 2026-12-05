@@ -451,9 +451,28 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
         let today = chrono_today();
         let in_range = vacation_in_date_range(&vacation, &today);
         if in_range {
+            // Replies go out like mail sent from the user's own address: through
+            // its Send through server (e.g. a connected account) when it has one,
+            // else SMTP_HOST with the user's login, else not at all.
+            let own = match crate::smtp::identity::credentials(
+                db_pool_manager,
+                user_hash,
+                None,
+                &creds.email,
+                config,
+                crate::fetch::global().map(|f| f.as_ref()),
+            )
+            .await
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::warn!(error = %e, "vacation: the address's Send through server cannot be used");
+                    None
+                }
+            };
             let smtp_host = config.smtp_host.as_deref().unwrap_or_default();
-            if !smtp_host.is_empty() {
-                let smtp_creds = SmtpCredentials {
+            let smtp_creds = own.or_else(|| {
+                (!smtp_host.is_empty()).then(|| SmtpCredentials {
                     host: smtp_host.to_string(),
                     connect_host: transport.smtp_connect_host.clone(),
                     port: config.smtp_port,
@@ -463,7 +482,9 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
                     tls_params: transport.smtp_tls_params.clone(),
                     starttls: None,
                     xoauth2: false,
-                };
+                })
+            });
+            if let Some(smtp_creds) = smtp_creds {
                 for msg in &new_messages {
                     // Don't reply to own address, empty sender, or automated mail.
                     if msg.from_address.is_empty()

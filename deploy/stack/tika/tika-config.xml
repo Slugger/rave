@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Tika server settings for the Rave stack.
+
+  Tika parses each file in a separate (forked) Java process, so a file that
+  crashes the parser or runs out of memory only restarts that process.
+  Keep the heap below the container's mem_limit (TIKA_MEMORY in .env, default
+  1536m) minus ~400 MB for the supervising process and Java's own overhead.
+-->
+<properties>
+  <server>
+    <params>
+      <!-- Rave gives up on one attachment after TIKA_TIMEOUT_SECS (30 s). -->
+      <taskTimeoutMillis>60000</taskTimeoutMillis>
+      <!-- Restart the parsing process now and then to return memory. -->
+      <maxFiles>2000</maxFiles>
+      <forkedJvmArgs>
+        <arg>-Xmx1g</arg>
+        <arg>-XX:+ExitOnOutOfMemoryError</arg>
+      </forkedJvmArgs>
+    </params>
+  </server>
+</properties>

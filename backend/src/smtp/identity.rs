@@ -385,6 +385,27 @@ pub async fn migrate_secrets(db: &crate::db::pool::DbPoolManager, data_dir: &str
     (migrated, unreadable, failed)
 }
 
+/// Whether a send as `identity_id` / `from` has a server of its own (Send
+/// through), so it does not need SMTP_HOST. Reads the database only.
+pub async fn has_own_transport(
+    db: &crate::db::pool::DbPoolManager,
+    user_hash: &str,
+    identity_id: Option<i64>,
+    from: &str,
+    config: &crate::config::AppConfig,
+) -> Result<bool, AppError> {
+    if !config.identity_smtp_enabled {
+        return Ok(false);
+    }
+    let from = from.to_string();
+    crate::db::pool::with_user_db(db, user_hash, move |c| match identity_for(c, identity_id, &from)? {
+        Some(id) => Ok(get(c, id)?.is_some()),
+        None => Ok(false),
+    })
+    .await
+    .map_err(AppError::InternalError)
+}
+
 /// The transport for a send as `identity_id` / `from`: `None` for the default server.
 pub async fn credentials(
     db: &crate::db::pool::DbPoolManager,
@@ -528,6 +549,34 @@ mod tests {
             username: "postmaster@company.example".into(),
             password: password.map(str::to_string),
         }
+    }
+
+    #[tokio::test]
+    async fn own_transport_is_found_by_identity_or_address() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_str().unwrap().to_string();
+        crate::auth::user_data::provision_user_data(&dir, "ab12").unwrap();
+        let db = crate::db::pool::DbPoolManager::new(dir, 2, std::time::Duration::from_secs(60), 10);
+        crate::db::pool::with_user_db(&db, "ab12", |c| {
+            c.execute("INSERT INTO identities (display_name, email) VALUES ('', 'anna@example.com')", []).unwrap();
+            c.execute("INSERT INTO identities (display_name, email) VALUES ('', 'other@example.com')", []).unwrap();
+            c.execute(
+                "INSERT INTO identity_smtp (identity_id, mode, host, port, security, username, password_enc, updated_at)
+                 VALUES (1, 'custom', 'smtp.example.com', 587, 'starttls', 'anna', NULL, 1)",
+                [],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let config: crate::config::AppConfig = figment::Figment::new().extract().unwrap();
+        assert!(has_own_transport(&db, "ab12", Some(1), "x", &config).await.unwrap());
+        assert!(has_own_transport(&db, "ab12", None, "Anna@example.com", &config).await.unwrap(), "by address");
+        assert!(!has_own_transport(&db, "ab12", Some(2), "anna@example.com", &config).await.unwrap(), "the chosen identity decides");
+        assert!(!has_own_transport(&db, "ab12", None, "nobody@example.com", &config).await.unwrap());
+        let off: crate::config::AppConfig = figment::Figment::new().merge(("identity_smtp_enabled", false)).extract().unwrap();
+        assert!(!has_own_transport(&db, "ab12", Some(1), "x", &off).await.unwrap());
     }
 
     #[test]

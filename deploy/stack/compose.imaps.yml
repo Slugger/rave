@@ -1,0 +1,17 @@
+# Optional: IMAPS for native mail apps (Thunderbird, Apple Mail, a phone),
+# next to Rave. Off by default. Add it to COMPOSE_FILE in .env:
+#
+#   COMPOSE_FILE=docker-compose.yml:compose.imaps.yml
+#
+# It publishes port 993 (TLS from the first byte; plain IMAP is never
+# published) and uses the certificate in IMAPS_CERT_DIR: tls.crt (with the
+# full chain) and tls.key. See README, "Native mail apps".
+services:
+  dovecot:
+    ports:
+      - "${IMAPS_BIND:-0.0.0.0}:${IMAPS_PORT:-993}:993"
+    volumes:
+      - ${IMAPS_CERT_DIR:?Set IMAPS_CERT_DIR in .env (a directory with tls.crt and tls.key)}:/etc/dovecot/ssl:ro
+    networks:
+      # A published port needs a network that is not internal.
+      - edge

@@ -1,0 +1,302 @@
+#!/usr/bin/env bash
+# awk programs and container-side scripts are single-quoted on purpose.
+# shellcheck disable=SC2016
+
+# Manage the users of a Rave stack (deploy/stack). Run it from anywhere; it
+# works on the stack in its own directory (and its .env).
+#
+#   ./rave-stack adduser <login>          add a user (asks for the password)
+#   ./rave-stack passwd <login>           set a new password
+#   ./rave-stack deluser <login>          remove a user, their mail and Rave data
+#   ./rave-stack list                     users with mail and Rave data sizes
+#   ./rave-stack export <login> [file]    the user's Maildir + Rave data as .tar.gz
+#   ./rave-stack backup <dir>             a consistent copy of all volumes
+#
+# A login is the user's e-mail address in lower case (anna@example.com). It is
+# what they sign in to Rave with. Bare names (anna) are accepted for an
+# existing single-user Maildir (README, "Using an existing Maildir").
+#
+# Options: --yes skips the confirmations (deluser asks you to type the login);
+# --password-stdin reads the password from standard input instead of asking.
+set -euo pipefail
+
+STACK_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+PASSWD=/etc/dovecot/auth/passwd
+
+die() {
+  echo "rave-stack: $*" >&2
+  exit 1
+}
+
+usage() {
+  sed -n '5,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  exit "${1:-0}"
+}
+
+dc() {
+  docker compose --progress quiet --project-directory "$STACK_DIR" "$@"
+}
+
+# Run a command in the running Dovecot container. Standard input is not
+# passed on (it may hold the password for --password-stdin).
+dovecot_exec() {
+  dc exec -T "$@" </dev/null
+}
+
+# Run a command in a one-off container of the Rave image with Rave's volumes
+# (works while the rave service is stopped or paused).
+rave_run() {
+  dc run --rm --no-deps -T --entrypoint "$1" rave "${@:2}" </dev/null
+}
+
+require_running() {
+  local id
+  id=$(dc ps -q --status running dovecot 2>/dev/null </dev/null || true)
+  [[ -n $id ]] || die "the dovecot service is not running (docker compose up -d)"
+}
+
+YES=0
+PASSWORD_STDIN=0
+ARGS=()
+for a in "$@"; do
+  case $a in
+    --yes | -y) YES=1 ;;
+    --password-stdin) PASSWORD_STDIN=1 ;;
+    -h | --help) usage ;;
+    -*) die "unknown option $a" ;;
+    *) ARGS+=("$a") ;;
+  esac
+done
+set -- "${ARGS[@]+"${ARGS[@]}"}"
+
+# A login: lower case, an address or a bare name, nothing that could be a
+# path or break the passwd-file.
+check_login() {
+  local login=$1
+  [[ -n $login ]] || die "give the user's login (their e-mail address)"
+  [[ $login == "${login,,}" ]] || die "logins are lower case: use ${login,,}"
+  [[ $login =~ ^[a-z0-9][a-z0-9._%+-]*(@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)?$ ]] ||
+    die "'$login' is not a valid login (an e-mail address such as anna@example.com)"
+  [[ ${#login} -le 254 ]] || die "login too long"
+}
+
+# Whether the login is in the user list (exact match on the first field).
+user_exists() {
+  dovecot_exec -e LOGIN="$1" dovecot sh -c 'awk -F: -v u="$LOGIN" '\''$1 == u { found = 1 } END { exit !found }'\'' '"$PASSWD"
+}
+
+read_password() {
+  local p1 p2
+  if ((PASSWORD_STDIN)); then
+    IFS= read -r p1 || true
+    p2=$p1
+  else
+    [[ -t 0 ]] || die "no terminal to ask for the password; use --password-stdin"
+    IFS= read -r -s -p "New password: " p1
+    echo >&2
+    IFS= read -r -s -p "Repeat it: " p2
+    echo >&2
+  fi
+  [[ $p1 == "$p2" ]] || die "the passwords differ"
+  [[ ${#p1} -ge 10 ]] || die "use at least 10 characters"
+  [[ $p1 != *$'\n'* && $p1 != *:* ]] || die "the password cannot contain ':' or a line break"
+  PASSWORD=$p1
+}
+
+# ARGON2ID hash of $PASSWORD, made by Dovecot (the password goes over stdin,
+# never on a command line).
+hash_password() {
+  printf '%s\n%s\n' "$PASSWORD" "$PASSWORD" | dc exec -T dovecot doveadm pw -s ARGON2ID | tr -d '\r\n'
+}
+
+# Rewrite the user list under a lock: $1 is an awk program that reads the old
+# list and prints the new one (LOGIN and HASH are in its environment).
+edit_passwd() {
+  local prog=$1 login=$2 hash=${3:-}
+  dovecot_exec -e LOGIN="$login" -e HASH="$hash" -e PROG="$prog" dovecot sh -c '
+    set -e
+    umask 077
+    exec 9>>'"$PASSWD"'.lock
+    flock 9
+    awk -F: -v u="$LOGIN" -v h="$HASH" "$PROG" '"$PASSWD"' > '"$PASSWD"'.new
+    mv '"$PASSWD"'.new '"$PASSWD"'
+  '
+  # Dovecot looks at the file again at most once a second.
+  sleep 1.1
+}
+
+user_home() {
+  dovecot_exec dovecot doveadm user -f home "$1" | tr -d '\r'
+}
+
+rave_dir() {
+  rave_run /app/rav-email-server user-dir "$1" | tr -d '\r'
+}
+
+# A home that may be removed: below /srv/vmail and not the volume itself
+# (a single-user setup whose home is the whole mail volume).
+removable_home() {
+  [[ $1 == /srv/vmail/?* && $1 != *..* ]]
+}
+
+cmd_adduser() {
+  local login=${1:-}
+  check_login "$login"
+  require_running
+  ! user_exists "$login" || die "$login already exists (./rave-stack passwd $login to change the password)"
+  read_password
+  local hash
+  hash=$(hash_password)
+  [[ $hash == '{ARGON2ID}'* ]] || die "hashing the password failed"
+  edit_passwd '{ print } END { print u ":" h "::::::" }' "$login" "$hash"
+  # Create the home and Maildir now (Dovecot would on first use).
+  dovecot_exec dovecot doveadm mailbox status -u "$login" messages INBOX >/dev/null
+  echo "Added $login (mail in $(user_home "$login")). They sign in to Rave with this address."
+}
+
+cmd_passwd() {
+  local login=${1:-}
+  check_login "$login"
+  require_running
+  user_exists "$login" || die "no user $login (./rave-stack list)"
+  read_password
+  local hash
+  hash=$(hash_password)
+  [[ $hash == '{ARGON2ID}'* ]] || die "hashing the password failed"
+  edit_passwd 'BEGIN { OFS = ":" } $1 == u { $2 = h } { print }' "$login" "$hash"
+  dovecot_exec dovecot doveadm auth cache flush "$login" >/dev/null 2>&1 || true
+  echo "Password changed for $login. Their Rave sessions ask for the new password when they next need the mailbox."
+}
+
+cmd_list() {
+  require_running
+  local logins login home msize
+  logins=$(dovecot_exec dovecot awk -F: 'NF && $1 !~ /^#/ { print $1 }' "$PASSWD" | tr -d '\r')
+  [[ -n $logins ]] || {
+    echo "No users yet: ./rave-stack adduser <address>"
+    return
+  }
+  # Rave's data directories of all logins, and their sizes, in one go.
+  local -A rsizes=()
+  local -a list
+  mapfile -t list <<<"$logins"
+  while IFS=$'\t' read -r login _ rsize; do
+    [[ -n $login ]] || continue
+    rsizes[$login]=$rsize
+  done < <(rave_run sh -c '
+    for l; do
+      d=$(/app/rav-email-server user-dir "$l")
+      s=$( [ -d "$d" ] && du -sh "$d" | cut -f1 || echo -)
+      printf "%s\t%s\t%s\n" "$l" "$d" "$s"
+    done' sh "${list[@]}" | tr -d '\r')
+  printf '%-40s %8s %8s  %s\n' LOGIN MAIL RAVE HOME
+  while read -r login; do
+    home=$(user_home "$login")
+    msize=$(dovecot_exec -e HOME_DIR="$home" dovecot sh -c '[ -d "$HOME_DIR" ] && du -sh "$HOME_DIR" | cut -f1 || echo -' | tr -d '\r')
+    printf '%-40s %8s %8s  %s\n' "$login" "${msize:--}" "${rsizes[$login]:--}" "$home"
+  done <<<"$logins"
+}
+
+cmd_export() {
+  local login=${1:-} out=${2:-}
+  check_login "$login"
+  require_running
+  user_exists "$login" || die "no user $login (./rave-stack list)"
+  out=${out:-rave-export-${login//@/_at_}-$(date +%Y%m%d-%H%M%S).tar.gz}
+  [[ ! -e $out ]] || die "$out already exists"
+  local home rdir tmp
+  home=$(user_home "$login")
+  rdir=$(rave_dir "$login")
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' RETURN
+  echo "Exporting $login: mail from $home, Rave data from $rdir"
+  dovecot_exec -e HOME_DIR="$home" dovecot sh -c 'tar -C "$HOME_DIR" -cf - .' >"$tmp/mail.tar"
+  # Rave is paused while its SQLite database is copied, so the copy is
+  # consistent; nobody is signed out.
+  dc pause rave >/dev/null
+  if ! rave_run sh -c 'if [ -d "$0" ]; then tar -C "$0" -cf - .; else tar -cf - -T /dev/null; fi' "$rdir" >"$tmp/rave-data.tar"; then
+    dc unpause rave >/dev/null
+    die "copying Rave's data failed"
+  fi
+  dc unpause rave >/dev/null
+  printf 'login=%s\nmail_home=%s\nrave_dir=%s\nexported=%s\n' "$login" "$home" "$rdir" "$(date -Is)" >"$tmp/export-info.txt"
+  tar -C "$tmp" -czf "$out" export-info.txt mail.tar rave-data.tar
+  echo "Wrote $out ($(du -h "$out" | cut -f1))."
+}
+
+cmd_deluser() {
+  local login=${1:-}
+  check_login "$login"
+  require_running
+  user_exists "$login" || die "no user $login (./rave-stack list)"
+  local home rdir answer
+  home=$(user_home "$login")
+  rdir=$(rave_dir "$login")
+  echo "This removes $login:"
+  echo "  - the login from the user list"
+  if removable_home "$home"; then
+    echo "  - all their mail and filters: $home ($(dovecot_exec dovecot du -sh "$home" | cut -f1 | tr -d '\r'))"
+  else
+    echo "  - (their mail in $home is kept: it is not a per-user directory)"
+  fi
+  echo "  - their Rave data (settings, connected accounts, search index): $rdir"
+  echo "Rave restarts for a moment while its data is removed; nobody else is signed out."
+  if ((!YES)); then
+    [[ -t 0 ]] || die "no terminal to confirm; use --yes"
+    read -r -p "Export their mail and Rave data first? [Y/n] " answer
+    if [[ ${answer,,} != n* ]]; then
+      cmd_export "$login"
+    fi
+    read -r -p "Type the login to remove it for good: " answer
+    [[ $answer == "$login" ]] || die "not removed"
+  fi
+
+  edit_passwd '$1 != u { print }' "$login"
+  dovecot_exec dovecot doveadm auth cache flush "$login" >/dev/null 2>&1 || true
+  user_exists "$login" && die "$login is still in the user list"
+  if removable_home "$home"; then
+    dovecot_exec -e HOME_DIR="$home" dovecot sh -c 'rm -rf -- "$HOME_DIR"'
+  fi
+  # Rave holds the user's database and fetch tasks in memory: stop it while
+  # the directory goes.
+  dc stop rave >/dev/null
+  rave_run sh -c 'case "$0" in /data/????????????????????????????????????????????????????????????????) rm -rf -- "$0" ;; *) echo "refusing to remove $0" >&2; exit 1 ;; esac' "$rdir"
+  dc start rave >/dev/null
+  echo "Removed $login."
+}
+
+cmd_backup() {
+  local dir=${1:-}
+  [[ -n $dir ]] || die "give a directory for the backup"
+  require_running
+  mkdir -p "$dir"
+  local stamp out
+  stamp=$(date +%Y%m%d-%H%M%S)
+  out="$dir/rave-backup-$stamp"
+  mkdir "$out"
+  echo "Stopping Rave (fetching and sending pause; sessions are kept)..."
+  dc stop rave >/dev/null
+  # Restart Rave whatever happens below.
+  trap 'dc start rave >/dev/null' RETURN
+  echo "Copying the user list, mailboxes and Rave data to $out"
+  dovecot_exec dovecot tar -C /etc/dovecot/auth -cf - . | gzip >"$out/dovecot-auth.tar.gz"
+  dovecot_exec dovecot tar -C /srv/vmail -cf - . | gzip >"$out/mail.tar.gz"
+  rave_run tar -C /data -cf - . | gzip >"$out/rave-data.tar.gz"
+  echo "Done: $(du -sh "$out" | cut -f1) in $out"
+}
+
+cmd=${1:-}
+[[ $# -gt 0 ]] && shift
+case $cmd in
+  adduser) cmd_adduser "$@" ;;
+  passwd) cmd_passwd "$@" ;;
+  deluser) cmd_deluser "$@" ;;
+  list | users) cmd_list ;;
+  export) cmd_export "$@" ;;
+  backup) cmd_backup "$@" ;;
+  "" | help) usage ;;
+  *)
+    echo "rave-stack: unknown command $cmd" >&2
+    usage 1
+    ;;
+esac

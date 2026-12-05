@@ -1,0 +1,8 @@
+# Optional HTTPS for Rave (docker compose --profile caddy up -d).
+# Caddy gets a certificate for RAVE_DOMAIN from Let's Encrypt by itself; the
+# domain's DNS must point at this host, and ports 80 and 443 must be open.
+{$RAVE_DOMAIN} {
+	encode zstd gzip
+	# WebSockets (new-mail events) pass through as they are.
+	reverse_proxy rave:3001
+}

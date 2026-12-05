@@ -100,8 +100,14 @@ pub async fn enqueue_handler(
     send::validate_send_request(&req)?;
     let draft_id = send::normalize_optional_draft_id(req.draft_id.as_deref())?;
 
-    if config.smtp_host.is_none() {
-        return Err(AppError::ServiceUnavailable("SMTP server not configured".to_string()));
+    // Without SMTP_HOST (e.g. a stack where all mail leaves through connected
+    // accounts), only identities with a Send through server can send.
+    if config.smtp_host.is_none()
+        && !crate::smtp::identity::has_own_transport(&db_pool_manager, &session.user_hash, req.from_identity_id, &session.email, &config).await?
+    {
+        return Err(AppError::ServiceUnavailable(
+            "No server to send through: choose a connected account under Send through (Settings → Accounts)".to_string(),
+        ));
     }
 
     let pgp_json = req

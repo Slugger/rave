@@ -1,0 +1,180 @@
+# Rave stack: webmail + mail store + attachment reader, for collecting all your
+# mail in one place. See README.md in this directory.
+#
+#   rave     the webmail (http://127.0.0.1:3001 by default; put HTTPS in front)
+#   dovecot  the mailbox store: IMAP, LMTP and ManageSieve for Rave only
+#   tika     reads PDF/Office attachments for Rave's search index
+#   caddy    optional automatic HTTPS (`--profile caddy`)
+#
+# There is no MX and no SMTP server: Rave fetches mail from the users' other
+# accounts and sends through those accounts' own SMTP servers.
+#
+# All settings live in .env (copy .env.example). Rave also reads every other
+# variable in .env (OAuth clients, FETCH_*, ...), but the stack's wiring below
+# (IMAP_HOST, LMTP_HOST, ...) always wins.
+
+name: ${COMPOSE_PROJECT_NAME:-rave}
+
+services:
+  rave:
+    image: ${RAVE_IMAGE:-ghcr.io/henrikekblad/rave:latest}
+    restart: unless-stopped
+    depends_on:
+      dovecot:
+        condition: service_healthy
+      tika:
+        condition: service_started
+    env_file:
+      # RAVE_ENV_FILE: another file instead of .env (test.sh uses its own).
+      - path: ${RAVE_ENV_FILE:-.env}
+        required: false
+    environment:
+      # --- Mail store (fixed: the dovecot service) --------------------------
+      # People sign in with their login from `./rave-stack adduser`.
+      IMAP_HOST: dovecot
+      IMAP_PORT: "143"
+      # Plain IMAP/ManageSieve on the internal network, which has no published
+      # ports. (Connected accounts and Send through always use TLS.)
+      TLS_ENABLED: "false"
+      ALLOW_CUSTOM_MAIL_SERVERS: "false"
+      # No SMTP_HOST: there is no local mail server to send through. Every
+      # address sends through a connected account (or another SMTP server
+      # under Send through); see README, "Sending".
+      #
+      # Filters are the user's Sieve script on Dovecot, edited through
+      # ManageSieve, and run by Dovecot when fetched mail is delivered.
+      SIEVE_HOST: dovecot
+      SIEVE_PORT: "4190"
+      SIEVE_SCRIPT: active
+      # Fetched mail is delivered over LMTP to the user's own mailbox. The
+      # Dovecot login is the user's full address, and so is the recipient.
+      LMTP_HOST: dovecot
+      LMTP_PORT: "24"
+      LMTP_RECIPIENT: "{login}"
+      # --- Attachment search -----------------------------------------------
+      TIKA_URL: http://tika:9998
+      # Dovecot has no full-text index here; asking it for body matches would
+      # make it read every message. Rave's own index answers searches.
+      SERVER_SEARCH: ${SERVER_SEARCH:-off}
+      # --- Connected accounts ----------------------------------------------
+      FETCH_ACCOUNTS_ENABLED: "true"
+      IDENTITY_SMTP_ENABLED: "true"
+      FETCH_MAX_ACCOUNTS: ${FETCH_MAX_ACCOUNTS:-10}
+      FETCH_MAX_MESSAGE_MB: ${FETCH_MAX_MESSAGE_MB:-50}
+      FETCH_MAX_PARALLEL_DOWNLOADS: ${FETCH_MAX_PARALLEL_DOWNLOADS:-4}
+      # Watch mail with no window open: push notifications and the vacation
+      # responder (fetching itself needs no login with LMTP).
+      BACKGROUND_WATCH: "true"
+      # --- Web -------------------------------------------------------------
+      # production: Secure cookies, which need HTTPS (or http://localhost).
+      ENVIRONMENT: ${RAVE_ENVIRONMENT:-production}
+      # Forwarded client addresses are believed from these (the reverse proxy
+      # or Caddy reach Rave from a Docker network).
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}
+      WEBAUTHN_RP_ID: ${RAVE_DOMAIN:?Set RAVE_DOMAIN in .env}
+      WEBAUTHN_RP_ORIGIN: https://${RAVE_DOMAIN}
+      GOOGLE_REDIRECT_URI: https://${RAVE_DOMAIN}/api/calendar/google/callback
+      MICROSOFT_REDIRECT_URI: https://${RAVE_DOMAIN}/api/fetch-accounts/oauth/microsoft/callback
+      PUSH_SUBJECT: ${PUSH_SUBJECT:-https://github.com/henrikekblad/rave}
+      # Keep people signed in across restarts and upgrades (stored encrypted).
+      SESSION_PERSIST: "true"
+      SESSION_TIMEOUT_HOURS: ${SESSION_TIMEOUT_HOURS:-720}
+      IMAGE_PROXY_ENABLED: ${IMAGE_PROXY_ENABLED:-true}
+      DATA_DIR: /data
+      RUST_LOG: ${RUST_LOG:-info,tantivy=warn,async_imap=warn}
+    volumes:
+      # Per-user caches, search indexes and settings (DATA_DIR/<hash>/), and
+      # the server keys that encrypt stored logins (DATA_DIR/*.key).
+      - rave-data:/data
+    ports:
+      # Only this host by default; your reverse proxy forwards to it.
+      - "${RAVE_BIND:-127.0.0.1}:${RAVE_PORT:-3001}:3001"
+    networks:
+      - internal
+      - edge
+
+  dovecot:
+    # The -root variant starts as root so it can run as any MAIL_UID (an
+    # existing Maildir keeps its owner); mail is only ever touched as MAIL_UID.
+    image: ${DOVECOT_IMAGE:-dovecot/dovecot:2.4.5-root}
+    restart: unless-stopped
+    command: ["sh", "/stack/start.sh"]
+    # Storage settings from .env; empty means start.sh's default (see
+    # .env.example and dovecot/start.sh).
+    environment:
+      MAIL_UID: ${MAIL_UID:-}
+      MAIL_GID: ${MAIL_GID:-}
+      MAIL_HOME: ${MAIL_HOME:-}
+      MAIL_PATH: ${MAIL_PATH:-}
+      MAIL_LAYOUT: ${MAIL_LAYOUT:-}
+      MAIL_UTF8: ${MAIL_UTF8:-}
+      MAIL_INBOX_DIR: ${MAIL_INBOX_DIR:-}
+      MAIL_FOLDERS_AUTO: ${MAIL_FOLDERS_AUTO:-}
+      MAIL_QUOTA: ${MAIL_QUOTA:-}
+    volumes:
+      - ./dovecot/dovecot.conf:/etc/dovecot/dovecot.conf:ro
+      - ./dovecot/start.sh:/stack/start.sh:ro
+      # The user list (passwd-file with ARGON2ID hashes).
+      - dovecot-auth:/etc/dovecot/auth
+      # The mailboxes: a named volume, or an existing directory on the host
+      # (MAIL_DATA=/path; see README, "Using an existing Maildir").
+      - ${MAIL_DATA:-mail}:/srv/vmail
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "143"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+    networks:
+      - internal
+
+  tika:
+    image: ${TIKA_IMAGE:-apache/tika:3.4.0.0}
+    restart: unless-stopped
+    # tika-config.xml limits the parsing process's Java heap (1 GB) and how
+    # long one file may take; mem_limit caps the whole container.
+    command: ["-c", "/tika-config.xml"]
+    volumes:
+      - ./tika/tika-config.xml:/tika-config.xml:ro
+    environment:
+      # The supervising process needs little.
+      JAVA_TOOL_OPTIONS: -Xmx256m
+    mem_limit: ${TIKA_MEMORY:-1536m}
+    # No ports and no internet: it parses untrusted files.
+    networks:
+      - internal
+
+  caddy:
+    # Optional HTTPS with automatic certificates: `docker compose --profile
+    # caddy up -d`. Needs RAVE_DOMAIN pointing at this host and ports 80/443.
+    image: ${CADDY_IMAGE:-caddy:2.10}
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on:
+      - rave
+    environment:
+      RAVE_DOMAIN: ${RAVE_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - edge
+
+networks:
+  # Rave, Dovecot and Tika. No way out to the internet, no published ports.
+  internal:
+    internal: true
+  # Rave's way out (fetching other accounts, sending, OAuth) and Caddy's in.
+  edge: {}
+
+volumes:
+  mail:
+  dovecot-auth:
+  rave-data:
+  caddy-data:
+  caddy-config:
