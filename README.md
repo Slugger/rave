@@ -108,6 +108,15 @@ server-side filters (ManageSieve).
 **Updating:** `docker compose pull && docker compose up -d`. Database migrations run on start,
 and with `SESSION_PERSIST=true` nobody is signed out.
 
+### Self-host the full stack
+
+No mail server yet? [deploy/stack](deploy/stack/README.md) is a ready-made Docker Compose
+bundle: Rave, a preconfigured Dovecot 2.4 as the mailbox store (IMAP, LMTP, Sieve) and Apache
+Tika for attachment search, with a `rave-stack` script for users and backups. Rave fetches
+mail from your Gmail, Outlook.com and work accounts into it and sends through each account's
+own SMTP server, so there is no MX and no SMTP server to run: a self-hosted replacement for
+Gmail's *Check mail from other accounts* and *Send mail as*, which Google removes in January 2027.
+
 ### Local Development
 
 ```bash

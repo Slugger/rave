@@ -20,6 +20,11 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- Without `SMTP_HOST`, mail can still be sent from addresses that send through a connected
+  account or another server (*Send through*); sending from an address without one is refused
+  with a message that says what to choose. Before, every send was refused.
+- The vacation responder replies through the address's *Send through* server when it has one
+  (before: always `SMTP_HOST` with the user's login).
 - The week's first day is Automatic by default: it follows the language and region (Monday in Swedish, Sunday in US English). Settings still on the old default, Sunday, move to Automatic (V064).
 - Calendar on phones: the header's + gave way to a Today button showing today's date (new events come from the floating button).
 - The icon rail starts with Mail, then Compose and Contacts; a line sets the calendar apart.
@@ -32,6 +37,14 @@ version may change configuration or behaviour. Details of each change are in
   arrow.
 
 ### Added
+- **Self-hosting bundle** ([deploy/stack](deploy/stack/README.md)): Docker Compose with Rave, a
+  preconfigured Dovecot 2.4 as the mail store (passwd-file users, IMAP, LMTP delivery with Sieve,
+  ManageSieve, no FTS, optional IMAPS for native apps and optional quota) and Apache Tika, plus
+  an optional Caddy for HTTPS. Mail is fetched from connected accounts and sent through them, so
+  no MX or SMTP server is needed. `rave-stack` adds, changes, lists, exports and removes users
+  and makes consistent backups; an existing Maildir (Maildir++ or fs layout, UTF-8 names, any
+  owner) can be mounted instead of the volume. `test.sh` tests the whole stack end to end.
+- `rav-email-server user-dir <login>` prints a user's data directory.
 - **Search inside attachments with Rave's own index** (`TIKA_URL`, V068): the text of PDF, Office,
   OpenDocument, RTF, text, CSV, HTML and attached e-mail attachments is extracted by an Apache Tika
   server and indexed with the message (at most 1 MB of text per message, not stored in the cache).

@@ -1,0 +1,14 @@
+# Build Rave from this checkout instead of pulling the published image.
+# Add it to COMPOSE_FILE in .env:
+#
+#   COMPOSE_FILE=docker-compose.yml:compose.build.yml
+#
+# then `docker compose build rave && docker compose up -d`.
+services:
+  rave:
+    image: ${RAVE_IMAGE:-rave-local:latest}
+    build:
+      # The repository root (this file is in deploy/stack/).
+      context: ../..
+      args:
+        - NEXT_PUBLIC_BASE_PATH=

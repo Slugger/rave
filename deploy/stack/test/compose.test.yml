@@ -1,0 +1,16 @@
+# Used by test.sh only: a second Dovecot that plays the user's "other
+# account" (Gmail, Outlook, ...), reached over plain IMAP inside the test.
+services:
+  provider:
+    image: ${PROVIDER_IMAGE:-dovecot/dovecot:2.4.5}
+    environment:
+      # The image's default: any user name, this password.
+      USER_PASSWORD: provider-pass
+    volumes:
+      - ./test/provider.conf:/etc/dovecot/conf.d/zz-test.conf:ro
+    networks:
+      - internal
+  rave:
+    depends_on:
+      provider:
+        condition: service_started

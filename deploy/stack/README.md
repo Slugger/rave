@@ -1,0 +1,561 @@
+# Rave stack: all your mail in one self-hosted mailbox
+
+A ready-made Docker Compose setup that turns Rave into a "collect all your mail" service:
+Rave fetches the mail of your Gmail, Outlook.com, work and other accounts into a mailbox
+of your own, runs your filters on it, and sends each reply through the account it
+belongs to. Search covers everything, including the text inside PDF and Office
+attachments.
+
+```
+                  your other accounts (Gmail, Outlook, work, ...)
+                       ▲ IMAP: fetch, spam reports, cleanup
+                       │ SMTP: sending as each account
+ browser ──HTTPS──▶  rave ──IMAP 143, ManageSieve 4190, LMTP 24──▶ dovecot ──▶ Maildir
+ (your proxy                 │                                     (mail store only)
+  or Caddy)                  └──HTTP 9998──▶ tika (attachment text)
+```
+
+- **rave**: the webmail. The only service that reaches the internet.
+- **dovecot**: the mail store (Dovecot 2.4). IMAP, LMTP and ManageSieve for Rave, on an
+  internal network with no way out and no published ports. No full-text index: Rave keeps
+  its own.
+- **tika**: Apache Tika, which reads attachments for Rave's search index. Internal only.
+- **caddy** (optional): HTTPS with automatic certificates, for hosts without a reverse proxy.
+
+There is no MX record and no SMTP server. Mail arrives because Rave fetches it, and leaves
+through your accounts' own SMTP servers. Nothing here needs port 25, and your domain's DNS
+does not change.
+
+Contents: [Quick start](#quick-start) · [Users](#users) · [Sending](#sending) ·
+[Connecting accounts](#connecting-accounts) · [HTTPS](#https) · [Several users](#several-users) ·
+[Using an existing Maildir](#using-an-existing-maildir) · [Native mail apps](#native-mail-apps-imaps) ·
+[Filters and vacation](#filters-and-vacation) · [Backup and restore](#backup-and-restore) ·
+[Upgrading](#upgrading) · [Resources](#resources) ·
+[Coming from Gmail's "Check mail from other accounts"](#coming-from-gmails-check-mail-from-other-accounts) ·
+[Testing](#testing)
+
+## Quick start
+
+You need Docker with the compose plugin, about 2 GB of free memory and a host name for Rave.
+
+```bash
+git clone https://github.com/henrikekblad/rave.git
+cd rave/deploy/stack
+cp .env.example .env
+$EDITOR .env                    # at least RAVE_DOMAIN=mail.example.com
+docker compose up -d
+./rave-stack adduser you@example.com
+```
+
+Rave now answers on `http://127.0.0.1:3001` on this machine. Open it there to try it (browsers
+treat `localhost` as secure), sign in with the address and password you just made, and go to
+**Settings → Accounts → Connected accounts → Add account**.
+
+For use from other devices, put it behind HTTPS ([HTTPS](#https)): with your own reverse
+proxy, or with `docker compose --profile caddy up -d` if the host has none.
+
+> The stack needs a Rave image with connected accounts, LMTP delivery and Tika (released after
+> 0.3.0). Until the published `latest` image has them, build from this checkout: set
+> `COMPOSE_FILE=docker-compose.yml:compose.build.yml` in `.env`, then
+> `docker compose build rave && docker compose up -d`.
+
+## Users
+
+Rave has no admin pages; users are managed with `./rave-stack` next to the compose file:
+
+| Command | What it does |
+|---|---|
+| `./rave-stack adduser anna@example.com` | Asks for a password (10 characters or more), stores an ARGON2ID hash and creates the user's home and Maildir. |
+| `./rave-stack passwd anna@example.com` | Sets a new password. |
+| `./rave-stack list` | Users, with the size of their mail and of their Rave data. |
+| `./rave-stack export anna@example.com [file]` | A `.tar.gz` with the user's home (Maildir, Sieve scripts) and Rave data. |
+| `./rave-stack deluser anna@example.com` | Offers an export, asks you to type the login, then removes the login, the home and the Rave data. |
+| `./rave-stack backup /backups` | A consistent copy of all volumes ([Backup and restore](#backup-and-restore)). |
+
+The **login is the user's full e-mail address in lower case**, e.g. `anna@example.com`. Users on
+different domains never collide. It does not have to be an address that receives mail here (no
+mail does): use the address the user mostly sends from, such as their Gmail address, so that
+their default sender is that account (see [Sending](#sending)). Users sign in to Rave with
+exactly this login, in lower case.
+
+The list of users is a Dovecot passwd-file in the `dovecot-auth` volume, readable by root only.
+`--password-stdin` reads the password from standard input, for scripts.
+
+## Sending
+
+There is no local mail server to send through, so Rave runs **without `SMTP_HOST`**. Every
+address sends through its own server, set under *Send through*:
+
+- **A connected account** (the usual case): mail from `you@gmail.com` goes out through
+  `smtp.gmail.com` with the same app password or Google sign-in used for fetching. When you add
+  an account with *Send* on, its address becomes a sender identity that sends through it.
+- **Your sign-in address**: if your login is the address of one of your accounts (as suggested
+  above), adding that account takes the identity over, so your default sender also sends
+  through that account.
+- **Another SMTP server** (Settings → Accounts → Your mailbox → an address → *Send through*):
+  e.g. a relay such as Mailgun, or your ISP's server, for an address without a connected account.
+
+Sending as an address that has none of these is refused at once, with "No server to send
+through: choose a connected account under Send through". Scheduled sends, undo send, replies
+and forwards all use the same rule, and so does the vacation responder (below). Rave keeps a
+copy of everything sent in Sent here; Gmail and Outlook keep one too.
+
+`SMTP_HOST` would be "this server's mail server", used with the user's own login. If you do
+have a submission server that accepts these logins on the internal network, you can add
+`SMTP_HOST`/`SMTP_PORT` to `.env`; note that `TLS_ENABLED=false` (needed for the internal IMAP)
+also applies to it.
+
+## Connecting accounts
+
+Each user adds their accounts under **Settings → Accounts → Connected accounts → Add account**:
+type the address, and Rave finds the servers itself (Thunderbird's provider database, the
+domain's autoconfig, DNS SRV). Pick *Receive* and *Send*, sign in once. The full description
+of fetching, cleanup at the source and spam reporting is in
+[docs/other-accounts.md](../../docs/other-accounts.md).
+
+**Gmail / Google Workspace.** Two ways:
+
+- An **app password**: turn on 2-Step Verification for the Google account, then create one at
+  <https://myaccount.google.com/apppasswords> and paste it as the password. Nothing to set up
+  on the server.
+- **Sign in with Google** (OAuth): needs an OAuth client of your own in Google Cloud Console,
+  shared by all users of this server. Create a *Web application* client with the redirect URI
+  `https://<RAVE_DOMAIN>/api/calendar/google/callback`, enable the Gmail API (and the Calendar
+  API for calendars), add the scope `https://mail.google.com/` to the consent screen, and keep
+  the app in *Testing* with your users added as test users. Then in `.env`:
+
+  ```
+  GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+  GOOGLE_CLIENT_SECRET=...
+  ```
+
+  The redirect URI is set from `RAVE_DOMAIN`. Details:
+  [docs/google-calendar.md](../../docs/google-calendar.md) and
+  [docs/other-accounts.md](../../docs/other-accounts.md#sign-in-with-google--microsoft-oauth-20).
+  The same sign-in can also bring the account's Google calendars.
+
+**Outlook.com, Hotmail, Microsoft 365.** Microsoft refuses passwords for IMAP, so this needs
+**Sign in with Microsoft**: an app registration in the Azure portal (personal and work
+accounts) with the redirect URI `https://<RAVE_DOMAIN>/api/fetch-accounts/oauth/microsoft/callback`,
+a client secret, and the delegated permissions `IMAP.AccessAsUser.All`, `SMTP.Send`,
+`offline_access`, `openid` and `email`. Then:
+
+```
+MICROSOFT_CLIENT_ID=<Application (client) ID>
+MICROSOFT_CLIENT_SECRET=<the secret's value>
+MICROSOFT_TENANT=common
+```
+
+Step by step: [docs/other-accounts.md](../../docs/other-accounts.md#sign-in-with-google--microsoft-oauth-20).
+Microsoft 365 tenants must allow IMAP and authenticated SMTP for the mailbox.
+
+**A work or hosting account** (One.com, Loopia, your company's mail server, ...): the normal
+mailbox password usually works. If the server is not found automatically, enter the IMAP
+server by hand. iCloud and Yahoo want an app password from the account's security settings.
+
+Options per account: also fetch the spam folder, run your filters on fetched mail (on by
+default here), fetch the last N days once, deliver into a folder of its own, and clean up the
+source after N days.
+
+## HTTPS
+
+Rave must be served over HTTPS for anything but a test on `localhost`: sessions use `Secure`
+cookies (`RAVE_ENVIRONMENT=production`, the default), and the installable app, push
+notifications and passkeys need a secure origin.
+
+**Your own reverse proxy (expected).** Rave listens on `127.0.0.1:3001` (`RAVE_BIND`,
+`RAVE_PORT`). Proxy `https://<RAVE_DOMAIN>/` to it, WebSockets included;
+[docs/reverse-proxy.md](../../docs/reverse-proxy.md) has Caddy, Traefik and nginx examples.
+`RAVE_DOMAIN` must be the host name in the browser: passkeys (`WEBAUTHN_RP_ID`/`_ORIGIN`) and the
+OAuth redirect URIs are made from it. Rave believes forwarded client addresses only from
+`TRUSTED_PROXIES` (Docker's private ranges by default; narrow it if you like). Serving under a
+path (`/webmail`) is not supported by the stack.
+
+**Caddy, for a host without a proxy.** Point `RAVE_DOMAIN`'s DNS at the host, open ports 80 and
+443, and start the stack with the profile:
+
+```bash
+docker compose --profile caddy up -d
+```
+
+Caddy gets and renews a Let's Encrypt certificate by itself (see `Caddyfile`). Keep
+`RAVE_BIND=127.0.0.1`: Caddy reaches Rave over the Docker network.
+
+**Plain http on a LAN, for a test only:** `RAVE_ENVIRONMENT=development` and `RAVE_BIND=0.0.0.0`.
+Never on the internet: cookies are then not `Secure` and cross-origin checks are relaxed.
+
+## Several users
+
+The stack is made for a family or a small group: one login per person, all mail files owned by
+one virtual user (`MAIL_UID`, the image's `vmail`, uid 1000).
+
+```
+mail volume (/srv/vmail, or MAIL_DATA on the host)
+├── example.com/
+│   ├── anna/                     anna@example.com's home
+│   │   ├── Maildir/              INBOX, .Sent, .Archive, ... (Maildir++)
+│   │   ├── sieve/                her Sieve scripts (Rave's filter editor)
+│   │   └── .dovecot.sieve        -> sieve/rav-filters.sieve (the active one)
+│   └── bob/
+└── example.org/
+    └── carl/
+
+dovecot-auth volume (/etc/dovecot/auth)
+└── passwd                        logins and ARGON2ID hashes
+
+rave-data volume (/data)
+├── <sha256 of anna's login>/     her Rave data: db.sqlite (cache, settings, connected
+│   ├── db.sqlite                 accounts with their logins encrypted), tantivy/ (search
+│   ├── tantivy/                  index), image cache, ...
+│   └── ...
+├── <sha256 of bob's login>/
+├── sessions/                     persisted sessions, each encrypted with its own token
+└── *.key                         server keys (see below)
+```
+
+`./rave-stack export <login>` and `deluser` find a user's Rave directory with
+`rav-email-server user-dir <login>` (it is the SHA-256 of the login), so everything about one
+user is two directories: their home and their Rave data.
+
+**Per user, not shared:** mail, Sieve filters, Rave settings, the search index, connected
+accounts and their stored passwords or OAuth tokens (sealed with keys bound to the user and the
+account), identities, calendars, push subscriptions. A user sees only what their own login
+opens.
+
+**Shared by all users:**
+
+- **Tika** and Rave's server-wide limits (`FETCH_MAX_PARALLEL_DOWNLOADS`, ...).
+- **The OAuth apps.** `GOOGLE_CLIENT_ID` and `MICROSOFT_CLIENT_ID` are one app per server: every
+  user's *Sign in with Google / Microsoft* goes through it, and its consent screen shows your
+  app's name. With a Google app in *Testing*, each user's Google address must be listed as a
+  test user. Each user's tokens are still their own.
+- **The server keys** in `/data` (`fetch_account.key`, `identity_smtp.key`, `google_token.key`,
+  `background.key`, `.mfa_key`, `vapid.key`, `link_proxy.key`, `image_proxy.key`). They encrypt
+  every user's stored logins and authenticator secrets; lose them and users must sign in to
+  their accounts again. Back them up with the rest
+  of `rave-data`, and keep that backup as private as the mail.
+
+**Usage and quotas.** `./rave-stack list` shows each user's mail and Rave data; Rave shows the
+user their own storage under Settings → Security & status → Status. There are no limits by
+default. For one, set e.g. `MAIL_QUOTA=20G` in `.env` and `docker compose up -d`: Dovecot's
+quota plugin (count driver) then limits each user, IMAP apps see it, and mail over the limit
+is refused for now and fetching waits, so it stays at the source.
+
+**Per-user backup and restore.** `./rave-stack export anna@example.com` writes
+`export-info.txt`, `mail.tar` (her home) and `rave-data.tar`. To restore it (same or another
+stack), make the user and unpack both:
+
+```bash
+./rave-stack adduser anna@example.com
+tar -xzf rave-export-anna_at_example.com-*.tar.gz
+docker compose exec -T -e U=anna@example.com dovecot sh -c 'h=$(doveadm user -f home "$U") && tar -C "$h" -xf - && chown -R "$(doveadm user -f uid "$U"):$(doveadm user -f gid "$U")" "$h"' < mail.tar
+docker compose stop rave
+docker compose run --rm --no-deps -T --entrypoint sh rave -c 'd=$(/app/rav-email-server user-dir anna@example.com); mkdir -p "$d" && tar -C "$d" -xf -' < rave-data.tar
+docker compose start rave
+```
+
+Her connected accounts only work again on a stack with the same server keys (the same
+`rave-data` volume, or one restored from its backup); otherwise she signs in to them again.
+
+**Removing a user.** `./rave-stack deluser anna@example.com` shows what will go, offers an
+export, and asks for the login to be typed. It removes the passwd line, the home and the Rave
+directory, restarting Rave for a moment so it lets go of the user's database; other users stay
+signed in. In a single-user setup ([below](#single-user-mode)) the home is the whole mail
+directory and is kept.
+
+## Using an existing Maildir
+
+The mail store can be a directory on the host instead of the `mail` volume, e.g. the Maildir
+of a server you are moving from, or a ZFS clone of it to test with. Everything is set in `.env`:
+
+| Setting | Meaning |
+|---|---|
+| `MAIL_DATA=/path` | The host directory mounted at `/srv/vmail`. Unset: the `mail` volume. |
+| `MAIL_UID`, `MAIL_GID` | The numeric owner of the mail files. Dovecot reads and writes as this uid only. |
+| `MAIL_HOME` | Each user's home (Sieve scripts), a Dovecot template. Default `/srv/vmail/%{user \| domain}/%{user \| username}`. |
+| `MAIL_PATH` | The Maildir. Default `%{home}/Maildir`. |
+| `MAIL_LAYOUT` | `maildir++` (folders as `.Folder` dirs, INBOX at the root; the default) or `fs` (folders as plain directories, `Archive/2024`). |
+| `MAIL_UTF8` | `yes`: folder names on disk in UTF-8 (`Köp`); `no`: IMAP's modified UTF-7 (`K&APY-p`, the default). |
+| `MAIL_INBOX_DIR` | INBOX as a directory below the Maildir, e.g. `Inbox` (fs layouts). Empty: the Maildir root. |
+| `MAIL_FOLDERS_AUTO` | `subscribe` (default) creates Sent, Drafts, Junk, Trash, Archive; `no` leaves an existing tree alone. |
+
+These map to Dovecot 2.4's `mail_uid`, `mail_gid`, `mail_home`, `mail_path`,
+`mailbox_list_layout`, `mailbox_list_utf8`, `mail_inbox_path` and the namespace's `auto`;
+`dovecot/start.sh` writes them to `/etc/dovecot/stack.conf` at every start.
+
+**Owner.** Mail on the old host belongs to some user there; inside the container only the
+number counts. Check it and use the numbers:
+
+```bash
+stat -c '%u %g %U' /tank/mail-test/Maildir
+# 1000 1000 anna   ->  MAIL_UID=1000  MAIL_GID=1000
+```
+
+Dovecot never changes the owner of existing files (`start.sh` only takes over the top
+directory of a new, empty, root-owned volume).
+
+**Dovecot's own files** in the Maildir (`dovecot.index*`, `dovecot-uidlist`,
+`dovecot-keywords`, `dovecot.list.index*`) are reused as they are, which keeps message UIDs and
+keywords (Rave's tags), so other mail apps do not download everything again. If the old server
+kept its indexes elsewhere (`mail_index_path`), Dovecot rebuilds them here; that is safe but
+takes a while for a large archive.
+
+**Never let two Dovecots serve the same Maildir at once.** Both would write `dovecot-uidlist`
+and the indexes, and UIDs or flags can be lost. Test on a copy or a clone, or stop the old
+server first.
+
+### Single-user mode
+
+An existing server often logs in with a bare name (`anna`) and has one Maildir. Point the home
+at a fixed directory and add that login:
+
+```
+MAIL_DATA=/srv/old-mail          # contains Maildir/ (or mail/, Inbox/, ...)
+MAIL_HOME=/srv/vmail             # every login's home is the whole directory
+MAIL_PATH=%{home}/Maildir
+```
+
+```bash
+./rave-stack adduser anna
+```
+
+Only one user makes sense this way (every login would see the same mailbox). Fetched mail goes
+to the LMTP recipient `anna`, which is the login (`LMTP_RECIPIENT={login}`), so nothing else
+changes. `deluser` removes the login and the Rave data but keeps the mail.
+
+### Example: fs layout with UTF-8 folder names
+
+A tree like `mail/Inbox`, `mail/Archive`, `mail/Work`, `mail/Köp`, owned by uid 1000:
+
+```
+MAIL_DATA=/tank/mail-test
+MAIL_UID=1000
+MAIL_GID=1000
+MAIL_HOME=/srv/vmail
+MAIL_PATH=%{home}/mail
+MAIL_LAYOUT=fs
+MAIL_UTF8=yes
+MAIL_INBOX_DIR=Inbox
+MAIL_FOLDERS_AUTO=no
+```
+
+Check what Dovecot sees before signing in to Rave:
+
+```bash
+docker compose up -d
+./rave-stack adduser anna
+docker compose exec dovecot doveadm mailbox list -u anna
+docker compose exec dovecot doveadm mailbox status -u anna messages '*'
+```
+
+If your Sent, Drafts, Junk and Trash folders have other names, Rave still finds them when they
+carry special-use flags; otherwise it guesses common names.
+
+### Testing against a ZFS clone of the real archive
+
+A clone costs no space until it is written to, and the real dataset is never touched.
+`tank/mail` stands for the dataset that holds the Maildir:
+
+```bash
+# 1. A snapshot and a writable clone of it
+zfs snapshot tank/mail@rave-test
+zfs clone -o mountpoint=/tank/mail-rave-test tank/mail@rave-test tank/mail-rave-test
+
+# 2. The stack on the clone (in .env): MAIL_DATA=/tank/mail-rave-test (or the directory
+#    inside it that holds the Maildir) plus the layout settings above, then
+docker compose up -d
+./rave-stack adduser anna            # the login the old server used
+
+# 3. Test: sign in, search, add a connected account, ...
+
+# 4. Throw it all away
+docker compose down -v               # -v: also Rave's cache and the test user list
+zfs destroy tank/mail-rave-test
+zfs destroy tank/mail@rave-test
+```
+
+The clone has its own copy of Dovecot's index files, so the old server can keep running on the
+real dataset meanwhile. Do not point the test at the live dataset itself.
+
+## Native mail apps (IMAPS)
+
+Rave is the intended way in, but Thunderbird, Apple Mail or a phone's mail app can use the same
+mailbox over IMAPS. It is off by default. To turn it on:
+
+1. Put a certificate for the host name the apps will use in a directory, as `tls.crt` (with
+   the full chain) and `tls.key`, e.g. copied from your reverse proxy. A self-signed one works
+   too, but apps will warn:
+
+   ```bash
+   mkdir certs && openssl req -x509 -newkey rsa:2048 -nodes -days 825 \
+     -subj /CN=mail.example.com -keyout certs/tls.key -out certs/tls.crt
+   ```
+
+2. In `.env`:
+
+   ```
+   COMPOSE_FILE=docker-compose.yml:compose.imaps.yml
+   IMAPS_CERT_DIR=./certs
+   #IMAPS_PORT=993
+   ```
+
+3. `docker compose up -d`, open port 993 in the firewall, and set up the app with server
+   `mail.example.com`, port 993, SSL/TLS, normal password, and the Rave login as user name.
+
+Only IMAPS (TLS from the first byte) is published; plain IMAP, LMTP and ManageSieve stay on the
+internal network. A renewed certificate needs `docker compose restart dovecot`. For sending,
+the app uses each account's own SMTP server, as Rave does.
+
+## Filters and vacation
+
+Filters are each user's Sieve script on Dovecot, edited in Rave (Settings → Filters) over
+ManageSieve (`SIEVE_SCRIPT=active`). Dovecot runs the script when Rave delivers fetched mail
+over LMTP, also when nobody has Rave open. Rules can file into folders (made when missing),
+mark as read, star and tag (Rave's tags are IMAP keywords, set with `imap4flags`).
+
+Sieve cannot send mail in this stack, since there is no mail server: the `vacation` and
+`enotify` extensions are off (a script using them is refused when saved), and `redirect`
+(Rave's *Forward* action) fails at delivery, which keeps the message in INBOX. Use Rave's own
+**vacation responder** (Settings → Vacation): it answers through the account of the address
+the mail is for (*Send through*), while `BACKGROUND_WATCH` keeps watching with no window open.
+
+## Backup and restore
+
+What to back up:
+
+| Volume | Holds |
+|---|---|
+| `mail` (or `MAIL_DATA`) | Everyone's mail and Sieve filters. |
+| `dovecot-auth` | The user list (password hashes). |
+| `rave-data` | Rave's per-user databases, search indexes and settings, connected accounts, sessions, and the **server keys** that decrypt the stored account logins. |
+
+Caddy's volumes only hold certificates it can get again. The Tika container is stateless.
+
+**A consistent copy** with Rave stopped (nothing is fetched, sent or written meanwhile; people
+stay signed in):
+
+```bash
+./rave-stack backup /backups
+# /backups/rave-backup-<time>/{mail,dovecot-auth,rave-data}.tar.gz
+```
+
+Mail that is still at the source when Rave is stopped is fetched after the restart, so a backup
+loses nothing. With `MAIL_DATA` on ZFS or btrfs you can instead stop Rave, snapshot, and start
+it again (`docker compose stop rave`, `zfs snapshot ...`, `docker compose start rave`), and back
+up `rave-data` and `dovecot-auth` as above.
+
+**Restore** into an empty stack (same `.env`):
+
+```bash
+docker compose down -v            # careful: removes the current volumes
+docker compose up -d dovecot      # creates fresh volumes
+docker compose exec -T dovecot tar -C /etc/dovecot/auth -xzf - < dovecot-auth.tar.gz
+docker compose exec -T dovecot tar -C /srv/vmail -xzf - < mail.tar.gz
+docker compose run --rm --no-deps -T --entrypoint tar rave -C /data -xzf - < rave-data.tar.gz
+docker compose up -d
+```
+
+Per-user export and restore: [Several users](#several-users).
+
+## Upgrading
+
+```bash
+git pull                        # new compose and Dovecot config
+docker compose pull             # new images (or `docker compose build rave` with compose.build.yml)
+docker compose up -d
+```
+
+Rave runs its database migrations on start; with `SESSION_PERSIST=true` nobody is signed out.
+Read the [changelog](../../CHANGELOG.md) first: some releases rebuild the search index in the
+background. The Dovecot and Tika images are pinned (`DOVECOT_IMAGE`, `TIKA_IMAGE`); raise them
+deliberately, and back up before a new Dovecot version.
+
+## Resources
+
+| Service | Memory | Notes |
+|---|---|---|
+| Rave | 150–500 MB | Grows with the number of users and open mailboxes; fetching holds up to `FETCH_MAX_PARALLEL_DOWNLOADS` × `FETCH_MAX_MESSAGE_MB` at once. |
+| Dovecot | 50–200 MB | ARGON2ID costs 64 MB for a moment per password check; checks are cached for an hour. |
+| Tika | up to `TIKA_MEMORY` (1.5 GB) | Java; the parser's heap is 1 GB (`tika/tika-config.xml`). Busiest while old mail is read for the first time. |
+
+So about 2 GB of RAM in all, and 1–2 CPU cores. Disk: the mail itself, plus Rave's cache and
+index, which for a mailbox whose bodies are all cached is roughly as large again.
+
+On a small machine you can leave Tika out with `docker compose up -d --scale tika=0`: Rave then
+reports Tika as unreachable, indexes attachment names but not their text, and catches up when
+Tika is back.
+
+## Coming from Gmail's "Check mail from other accounts"
+
+Google is removing Gmail's support for third-party accounts (Gmail Help, *Learn about changes
+to third-party email account support in Gmail*,
+[answer 17101213](https://support.google.com/mail/answer/17101213)). According to that page:
+
+- Gmail will no longer **fetch mail from other accounts with POP** ("Check mail from other
+  accounts").
+- **Gmailify** ends: Gmail's spam protection and inbox organisation no longer apply to the
+  third-party account.
+- **"Send mail as"** through another provider's SMTP server is no longer available.
+- New setups are restricted during the transition in the second half of 2026; the features are
+  removed in **January 2027**.
+- Mail already imported into Gmail stays there.
+
+Google's suggestions are the other provider's own website or app, the Gmail mobile app (which
+keeps third-party accounts on Android and iOS), or a mail client that uses IMAP and SMTP.
+
+This stack is such a client, running on your own server, and keeps the "everything in one
+inbox" part:
+
+| Gmail feature | In the Rave stack |
+|---|---|
+| Check mail from other accounts (POP) | Connected accounts, fetched over **IMAP** (IDLE, so within seconds, plus a check every 5 minutes), also with no browser open. Gmail itself can be one of the accounts. |
+| "Leave a copy on the server" | *Clean up at the source after N days*: old mail is moved to the account's trash only once Rave knows it is safely here. Off by default. |
+| Send mail as | Each address sends through **its own account's SMTP server** with its own login, so SPF and DKIM pass for that domain. |
+| Gmailify's spam filtering | The provider still filters; its spam folder can be fetched into Junk here, and moving mail into or out of Junk teaches the provider's filter both ways. |
+| Filters and labels | Sieve filters run on delivery (folders, stars, tags), editable in Rave. |
+| Gmail search | Rave's own index of everything, including text in PDF and Office attachments. |
+| Mobile | Rave installs as an app with push notifications; native apps can use IMAPS. |
+
+Moving over:
+
+1. Start the stack and make your login your main address (e.g. your Gmail address).
+2. Add your Gmail account and each account Gmail used to fetch from, with *Receive* and *Send*.
+   Use *Also fetch existing mail from the last N days* to pull in recent mail; mail already in
+   the mailbox is skipped by Message-ID.
+3. Turn Gmail's own "Check mail from other accounts" off, so the other accounts are not read
+   twice.
+4. When it works, consider *Clean up at the source* per account.
+
+Older mail can be copied in once with any IMAP copy tool (e.g. `imapsync`) into the user's
+mailbox, through the optional IMAPS port.
+
+## Testing
+
+`./test.sh` builds Rave from this checkout, starts the stack under a throwaway project name
+(your `.env` and volumes are not touched), checks it, and removes everything it made, including
+the image it built. It uses a second Dovecot as a fake provider, so no real accounts are
+needed. `RAVE_TEST_IMAGE=<image>` tests an existing image instead; `KEEP=1` leaves the stack
+running for a look. Needs docker, curl and jq.
+
+It checks: Rave's health; two users made with `rave-stack`; sign-in; IMAP from Rave to
+Dovecot; a filter saved over ManageSieve; mail fetched from the provider and delivered over
+LMTP with the Sieve rule applied (folder and flag); that each user sees only their own mail;
+that Tika is reachable from Rave; that sending without a *Send through* server is refused
+clearly; `passwd`, `export`, `list`, and that `deluser` removes exactly one user. A second phase
+mounts a Maildir made by the test in the fs layout with a UTF-8 folder (`Köp`) and a bare login,
+and checks the folders in Rave and an LMTP delivery filed by Sieve into `Köp` on disk.
+
+## Files
+
+| File | |
+|---|---|
+| `docker-compose.yml` | The services, networks, volumes and Rave's settings for the stack. |
+| `.env.example` | Everything you may set; copy to `.env`. |
+| `compose.build.yml` | Build Rave from this checkout. |
+| `compose.imaps.yml` | Publish IMAPS for native apps. |
+| `dovecot/dovecot.conf` | Dovecot 2.4: passwd-file users, IMAP/LMTP/ManageSieve, Sieve, no FTS. |
+| `dovecot/start.sh` | Writes the storage settings from `.env`, then starts Dovecot. |
+| `tika/tika-config.xml` | Tika's memory and time limits. |
+| `Caddyfile` | The optional HTTPS proxy. |
+| `rave-stack` | User management, export and backup. |
+| `test.sh`, `test/` | The end-to-end test. |

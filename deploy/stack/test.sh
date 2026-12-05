@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+# End-to-end test of the Rave stack. Brings the stack up under a throwaway
+# project name (its own containers, volumes and networks; your .env is not
+# used), checks it, and removes everything again.
+#
+#   ./test.sh                          build Rave from this checkout, test, clean up
+#   RAVE_TEST_IMAGE=img:tag ./test.sh  test an existing image instead of building
+#   KEEP=1 ./test.sh                   leave the stack running for a look afterwards
+#
+# Needs docker (with compose), curl and jq.
+#
+# Phase 1, a fresh multi-user install:
+#   Rave health; two users from `rave-stack adduser`; login; IMAP from Rave to
+#   Dovecot; a filter saved through ManageSieve; mail fetched from a fake
+#   provider (a second Dovecot, playing Gmail) and delivered over LMTP with the
+#   user's Sieve rule applied; each user sees only their own mail; Tika
+#   reachable from Rave; sending without a Send through server is refused
+#   clearly; `passwd`; `export`; `deluser` removes exactly one user.
+# Phase 2, an existing Maildir from the host in the fs layout with UTF-8
+#   folder names ("Köp") and a bare login: folders seen through Rave, and LMTP
+#   delivery filed by Sieve into the UTF-8 folder on disk.
+set -euo pipefail
+
+STACK_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cd "$STACK_DIR"
+
+for tool in docker curl jq; do
+  command -v "$tool" >/dev/null || {
+    echo "test.sh needs $tool" >&2
+    exit 2
+  }
+done
+
+PROJECT="ravestacktest$$"
+TMP=$(mktemp -d)
+ENV_FILE="$TMP/test.env"
+BUILT_IMAGE=""
+PASS=0
+FAIL=0
+
+# A free port on 127.0.0.1 for Rave.
+while :; do
+  PORT=$((20000 + RANDOM % 20000))
+  (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null || break
+done
+API="http://127.0.0.1:$PORT/api"
+
+if [[ -n ${RAVE_TEST_IMAGE:-} ]]; then
+  IMAGE=$RAVE_TEST_IMAGE
+  COMPOSE_FILES="docker-compose.yml:test/compose.test.yml"
+else
+  IMAGE="$PROJECT-rave:test"
+  BUILT_IMAGE=$IMAGE
+  COMPOSE_FILES="docker-compose.yml:compose.build.yml:test/compose.test.yml"
+fi
+
+write_env() {
+  cat >"$ENV_FILE" <<EOF
+COMPOSE_PROJECT_NAME=$PROJECT
+COMPOSE_FILE=$COMPOSE_FILES
+RAVE_IMAGE=$IMAGE
+RAVE_DOMAIN=localhost
+RAVE_PORT=$PORT
+# Plain http in the test, so no Secure cookies.
+RAVE_ENVIRONMENT=development
+# The fake provider: plain IMAP on a private address and port 31143.
+FETCH_ALLOW_PLAIN_IMAP=true
+FETCH_ALLOW_PRIVATE_HOSTS=true
+FETCH_ALLOWED_PORTS=31143
+EOF
+  if [[ $# -gt 0 ]]; then printf '%s\n' "$@" >>"$ENV_FILE"; fi
+}
+
+# docker compose and rave-stack both work on the test project only.
+export COMPOSE_ENV_FILES="$ENV_FILE" RAVE_ENV_FILE="$ENV_FILE"
+dc() { docker compose --progress quiet --project-directory "$STACK_DIR" "$@"; }
+
+cleanup() {
+  local rc=$?
+  if [[ -n ${KEEP:-} ]]; then
+    echo "KEEP set: stack $PROJECT left running on http://127.0.0.1:$PORT (env: $ENV_FILE)."
+    echo "Remove with: COMPOSE_ENV_FILES=$ENV_FILE docker compose --project-directory $STACK_DIR down -v"
+    exit "$rc"
+  fi
+  echo "--- Tearing down $PROJECT"
+  dc down -v --remove-orphans >/dev/null 2>&1 || true
+  if [[ -n $BUILT_IMAGE ]]; then docker image rm -f "$BUILT_IMAGE" >/dev/null 2>&1 || true; fi
+  rm -rf "$TMP"
+  exit "$rc"
+}
+trap cleanup EXIT
+
+ok() {
+  PASS=$((PASS + 1))
+  echo "  ok   $*"
+}
+bad() {
+  FAIL=$((FAIL + 1))
+  echo "  FAIL $*"
+}
+# check <description> <command...>
+check() {
+  local what=$1
+  shift
+  if "$@"; then ok "$what"; else bad "$what"; fi
+}
+
+# --- Rave API helpers -----------------------------------------------------------
+# login <name> <login> <password>: a cookie jar and account id per name.
+declare -A ACCOUNT=()
+login() {
+  local name=$1 user=$2 password=$3 body
+  body=$(jq -nc --arg e "$user" --arg p "$password" '{email: $e, password: $p}')
+  ACCOUNT[$name]=$(curl -s -c "$TMP/jar-$name" -H 'X-Requested-With: XMLHttpRequest' \
+    -H 'Content-Type: application/json' -d "$body" "$API/auth/login" | jq -r '.account.id // empty')
+  [[ -n ${ACCOUNT[$name]} ]]
+}
+api() {
+  local name=$1
+  shift
+  curl -s -b "$TMP/jar-$name" -H "X-Active-Account: ${ACCOUNT[$name]}" \
+    -H 'X-Requested-With: XMLHttpRequest' -H 'Content-Type: application/json' "$@"
+}
+folder_id() { api "$1" "$API/folders" | jq -r --arg n "$2" '.folders[] | select(.name == $n) | .id'; }
+# Subjects in a folder, one per line (Rave syncs it from Dovecot on the way).
+subjects() {
+  local id
+  id=$(folder_id "$1" "$2")
+  [[ -n $id ]] || return 0
+  api "$1" "$API/folders/$id/messages" | jq -r '.messages[]? | .subject'
+}
+flags_of() {
+  local id
+  id=$(folder_id "$1" "$2")
+  api "$1" "$API/folders/$id/messages" | jq -r --arg s "$3" '.messages[]? | select(.subject == $s) | .flags'
+}
+# wait_for <seconds> <command...>
+wait_for() {
+  local t=$1
+  shift
+  local end=$((SECONDS + t))
+  until "$@"; do
+    ((SECONDS < end)) || return 1
+    sleep 2
+  done
+}
+
+# Save a message at the fake provider.
+provider_mail() {
+  local user=$1 subject=$2 id=$3
+  printf 'From: sender@example.org\r\nTo: %s\r\nSubject: %s\r\nMessage-ID: <%s@example.org>\r\nDate: %s\r\n\r\nTest message.\r\n' \
+    "$user" "$subject" "$id" "$(date -R)" | dc exec -T provider doveadm save -u "$user" >/dev/null 2>&1
+}
+
+dove() { dc exec -T dovecot "$@" </dev/null; }
+mailbox_has() { [[ $(dove doveadm mailbox status -u "$1" messages "$2" 2>/dev/null) == *"messages=$3"* ]]; }
+rave_dir() { dc run --rm --no-deps -T --entrypoint /app/rav-email-server rave user-dir "$1" </dev/null | tr -d '\r'; }
+rave_dir_exists() { dc exec -T rave test -d "$1" </dev/null; }
+
+PW_ANNA="anna-test-password-1"
+PW_BOB="bob-test-password-1"
+
+# ================================================================================
+echo "=== Phase 1: fresh multi-user stack ($PROJECT, http://127.0.0.1:$PORT)"
+write_env
+if [[ -n $BUILT_IMAGE ]]; then
+  echo "--- Building Rave from this checkout (cached layers make reruns quick)"
+  dc build rave
+fi
+echo "--- Starting"
+dc up -d --wait --wait-timeout 300
+
+check "Rave health" bash -c "curl -sf '$API/health' | jq -e '.status == \"ok\" and (.capabilities | index(\"fetch_accounts\"))' >/dev/null"
+
+echo "$PW_ANNA" | ./rave-stack adduser anna@example.test --password-stdin >/dev/null
+echo "$PW_BOB" | ./rave-stack adduser bob@example.test --password-stdin >/dev/null
+check "adduser: two users in the passwd-file" bash -c "[[ \$(docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot awk -F: '{print \$1}' /etc/dovecot/auth/passwd | tr -d '\r' | sort | tr '\n' ' ') == 'anna@example.test bob@example.test ' ]]"
+check "adduser: per-user homes" dove test -d /srv/vmail/example.test/anna/Maildir -a -d /srv/vmail/example.test/bob/Maildir
+check "adduser: an existing login is refused" bash -c "! echo '$PW_ANNA' | ./rave-stack adduser anna@example.test --password-stdin 2>/dev/null"
+check "adduser: an upper-case login is refused" bash -c "! echo '$PW_ANNA' | ./rave-stack adduser Carl@example.test --password-stdin 2>/dev/null"
+check "password hashes are ARGON2ID" bash -c "docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot grep -c '{ARGON2ID}' /etc/dovecot/auth/passwd | grep -q '^2'"
+
+check "login as anna" login anna anna@example.test "$PW_ANNA"
+check "login as bob" login bob bob@example.test "$PW_BOB"
+check "login with a wrong password is refused" bash -c "! curl -s -H 'X-Requested-With: XMLHttpRequest' -H 'Content-Type: application/json' -d '{\"email\":\"anna@example.test\",\"password\":\"wrong-password\"}' '$API/auth/login' | jq -e '.account.id' >/dev/null"
+check "IMAP from Rave to Dovecot (anna's folders: INBOX, Sent, Junk)" bash -c "[[ \$(curl -s -b '$TMP/jar-anna' -H 'X-Active-Account: ${ACCOUNT[anna]}' '$API/folders' | jq -r '[.folders[].name] | (index(\"INBOX\") != null and index(\"Sent\") != null and index(\"Junk\") != null)') == true ]]"
+
+# A filter saved through ManageSieve into anna's active Sieve script.
+api anna -X POST -d '{"name":"Bills","conditions":[{"field":"subject","op":"contains","value":"invoice"}],"actions":[{"action_type":"move","action_value":"Bills"},{"action_type":"mark_starred","action_value":null}]}' "$API/filters" >/dev/null
+check "ManageSieve: Rave reads the rule back" bash -c "[[ \$(curl -s -b '$TMP/jar-anna' -H 'X-Active-Account: ${ACCOUNT[anna]}' '$API/filters' | jq -r '[.rules[].name] | index(\"Bills\") != null') == true ]]"
+check "ManageSieve: the script is active in anna's home" bash -c "docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot doveadm sieve list -u anna@example.test | grep -q ACTIVE"
+
+# Connected accounts at the fake provider, fetched into each mailbox.
+for u in anna bob; do
+  api "$u" -X POST -d "$(jq -nc --arg u "$u-ext@provider.test" '{name: "Provider", host: "provider", port: 31143, security: "plain", username: $u, password: "provider-pass"}')" "$API/fetch-accounts" >"$TMP/acct-$u.json"
+done
+check "connected account added (anna)" jq -e '.id' "$TMP/acct-anna.json" >/dev/null
+check "connected account added (bob)" jq -e '.id' "$TMP/acct-bob.json" >/dev/null
+sleep 3
+provider_mail anna-ext@provider.test "Your invoice 42" inv42
+provider_mail anna-ext@provider.test "Hello anna" hello-anna
+provider_mail bob-ext@provider.test "Hello bob" hello-bob
+for u in anna bob; do
+  api "$u" -X POST "$API/fetch-accounts/$(jq -r .id "$TMP/acct-$u.json")/fetch" >/dev/null || true
+done
+check "fetch + LMTP: anna's mail delivered" wait_for 90 mailbox_has anna@example.test INBOX 1
+check "fetch + LMTP + Sieve: the invoice filed into Bills" wait_for 60 mailbox_has anna@example.test Bills 1
+check "fetch + LMTP: bob's mail delivered" wait_for 60 mailbox_has bob@example.test INBOX 1
+check "Sieve imap4flags: the invoice is flagged" bash -c "docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot doveadm fetch -u anna@example.test flags mailbox Bills | grep -q Flagged"
+check "Rave shows anna her mail" wait_for 30 bash -c "$(declare -f api folder_id subjects); $(declare -p ACCOUNT TMP API); subjects anna INBOX | grep -qx 'Hello anna'"
+check "Rave shows anna the filed invoice, starred" wait_for 30 bash -c "$(declare -f api folder_id flags_of); $(declare -p ACCOUNT TMP API); [[ \$(flags_of anna Bills 'Your invoice 42') == *Flagged* ]]"
+check "anna does not see bob's mail" bash -c "$(declare -f api folder_id subjects); $(declare -p ACCOUNT TMP API); ! subjects anna INBOX | grep -q 'Hello bob'"
+check "Rave shows bob his mail, and only his" bash -c "$(declare -f api folder_id subjects); $(declare -p ACCOUNT TMP API); [[ \$(subjects bob INBOX) == 'Hello bob' ]] && [[ -z \$(subjects bob Bills) ]]"
+
+check "Tika reachable from Rave" bash -c "docker compose --progress quiet --project-directory '$STACK_DIR' exec -T rave curl -sf http://tika:9998/version | grep -q 'Apache Tika'"
+check "Rave reports Tika connected" bash -c "[[ \$(curl -s -b '$TMP/jar-anna' -H 'X-Active-Account: ${ACCOUNT[anna]}' '$API/status' | jq -r .search.tika) == connected ]]"
+check "sending without a Send through server is refused with a reason" bash -c "curl -s -b '$TMP/jar-anna' -H 'X-Active-Account: ${ACCOUNT[anna]}' -H 'X-Requested-With: XMLHttpRequest' -H 'Content-Type: application/json' -d '{\"to\":[\"x@example.org\"],\"subject\":\"t\",\"text_body\":\"t\"}' '$API/outbox' | jq -e '.error.status == 503 and (.error.message | test(\"Send through\"))' >/dev/null"
+
+# passwd
+echo "anna-new-password-2" | ./rave-stack passwd anna@example.test --password-stdin >/dev/null
+check "passwd: the new password works" login anna2 anna@example.test anna-new-password-2
+check "passwd: the old password no longer works" bash -c "! curl -s -H 'X-Requested-With: XMLHttpRequest' -H 'Content-Type: application/json' -d '{\"email\":\"anna@example.test\",\"password\":\"$PW_ANNA\"}' '$API/auth/login' | jq -e '.account.id' >/dev/null"
+
+# user-dir and export
+ANNA_DIR=$(rave_dir anna@example.test)
+BOB_DIR=$(rave_dir bob@example.test)
+check "user-dir is DATA_DIR/sha256(login)" [ "$ANNA_DIR" = "/data/$(printf '%s' anna@example.test | sha256sum | cut -d' ' -f1)" ]
+check "Rave data dirs exist for both" bash -c "docker compose --progress quiet --project-directory '$STACK_DIR' exec -T rave test -d '$ANNA_DIR' -a -d '$BOB_DIR'"
+./rave-stack export anna@example.test "$TMP/anna.tar.gz" >/dev/null
+check "export: mail and Rave data in the tarball" bash -c "tar -xzOf '$TMP/anna.tar.gz' mail.tar | tar -t | grep -q 'Maildir/' && tar -xzOf '$TMP/anna.tar.gz' rave-data.tar | tar -t | grep -q 'db.sqlite'"
+check "list shows both users" bash -c "[[ \$(./rave-stack list | grep -c '@example.test') == 2 ]]"
+
+# deluser removes bob and nothing of anna's
+./rave-stack deluser bob@example.test --yes >/dev/null
+check "deluser: bob is gone from the passwd-file" bash -c "! docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot grep -q '^bob@' /etc/dovecot/auth/passwd"
+check "deluser: bob's home is gone" bash -c "! docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot test -e /srv/vmail/example.test/bob"
+dc up -d --wait --wait-timeout 120 rave
+check "deluser: bob's Rave data is gone" bash -c "! docker compose --progress quiet --project-directory '$STACK_DIR' exec -T rave test -e '$BOB_DIR'"
+check "deluser: anna is still in the passwd-file" bash -c "docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot grep -q '^anna@example.test:' /etc/dovecot/auth/passwd"
+check "deluser: anna's mail is untouched" mailbox_has anna@example.test Bills 1
+check "deluser: anna's Rave data is untouched" rave_dir_exists "$ANNA_DIR"
+check "deluser: anna still signs in and sees her mail" bash -c "$(declare -f login api folder_id subjects); $(declare -p ACCOUNT TMP API); login anna3 anna@example.test anna-new-password-2 && subjects anna3 INBOX | grep -qx 'Hello anna'"
+check "deluser: bob cannot sign in" bash -c "! curl -s -H 'X-Requested-With: XMLHttpRequest' -H 'Content-Type: application/json' -d '{\"email\":\"bob@example.test\",\"password\":\"$PW_BOB\"}' '$API/auth/login' | jq -e '.account.id' >/dev/null"
+check "deluser: an unknown user is refused" bash -c "! ./rave-stack deluser carl@example.test --yes 2>/dev/null"
+
+# ================================================================================
+echo "=== Phase 2: an existing Maildir (fs layout, UTF-8 folder names, bare login)"
+dc down -v --remove-orphans >/dev/null
+MAILDIR="$TMP/existing"
+for d in Inbox Köp Archive/2024; do mkdir -p "$MAILDIR/mail/$d/cur" "$MAILDIR/mail/$d/new" "$MAILDIR/mail/$d/tmp"; done
+printf 'From: a@example.org\r\nSubject: Old inbox mail\r\nMessage-ID: <old1@example.org>\r\n\r\nx\r\n' >"$MAILDIR/mail/Inbox/cur/1700000000.1.host:2,S"
+printf 'From: shop@example.org\r\nSubject: Kvitto 1\r\nMessage-ID: <old2@example.org>\r\n\r\nx\r\n' >"$MAILDIR/mail/Köp/cur/1700000000.2.host:2,S"
+write_env "MAIL_DATA=$MAILDIR" "MAIL_UID=$(id -u)" "MAIL_GID=$(id -g)" \
+  "MAIL_HOME=/srv/vmail" "MAIL_PATH=%{home}/mail" "MAIL_LAYOUT=fs" "MAIL_UTF8=yes" \
+  "MAIL_INBOX_DIR=Inbox" "MAIL_FOLDERS_AUTO=no"
+dc up -d --wait --wait-timeout 300
+echo "owner-test-password-1" | ./rave-stack adduser owner --password-stdin >/dev/null
+check "fs layout: Dovecot sees Inbox, Köp and Archive/2024" bash -c "[[ \$(docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot doveadm mailbox list -u owner | tr -d '\r' | sort | tr '\n' ' ') == 'Archive Archive/2024 INBOX Köp ' ]]"
+check "fs layout: login with a bare name" login owner owner owner-test-password-1
+# IMAP names are modified UTF-7 on the wire ("Köp" is "K&APY-p"); Rave's web
+# app shows them decoded, and its filter editor sends them encoded.
+check "fs layout: Rave shows the UTF-8 folder and its mail" wait_for 30 bash -c "$(declare -f api folder_id subjects); $(declare -p ACCOUNT TMP API); subjects owner 'K&APY-p' | grep -qx 'Kvitto 1'"
+check "fs layout: Rave shows the old INBOX mail" wait_for 30 bash -c "$(declare -f api folder_id subjects); $(declare -p ACCOUNT TMP API); subjects owner INBOX | grep -qx 'Old inbox mail'"
+api owner -X POST -d '{"name":"Kvitton","conditions":[{"field":"subject","op":"contains","value":"kvitto"}],"actions":[{"action_type":"move","action_value":"K&APY-p"}]}' "$API/filters" >/dev/null
+printf 'LHLO test\r\nMAIL FROM:<shop@example.org>\r\nRCPT TO:<owner>\r\nDATA\r\nFrom: shop@example.org\r\nSubject: Kvitto 2\r\nMessage-ID: <new2@example.org>\r\n\r\nx\r\n.\r\nQUIT\r\n' |
+  dc exec -T dovecot nc -q 5 127.0.0.1 24 >"$TMP/lmtp.log" 2>&1 || true
+check "fs layout: LMTP delivery accepted" grep -q '^250 2.0.0 <owner>' "$TMP/lmtp.log"
+check "fs layout: Sieve filed it into the UTF-8 folder on disk" bash -c "ls '$MAILDIR/mail/Köp/new' '$MAILDIR/mail/Köp/cur' | grep -c '^[0-9]' | grep -qx 2"
+check "fs layout: no UTF-7 or Maildir++ duplicates were made" bash -c "[[ -z \$(find '$MAILDIR/mail' -maxdepth 1 \\( -name '.*' -o -name '*&*' \\) -print) ]]"
+check "fs layout: new files belong to MAIL_UID" bash -c "[[ -z \$(find '$MAILDIR' ! -uid $(id -u) -print) ]]"
+check "fs layout: deluser keeps a shared home" bash -c "./rave-stack deluser owner --yes >/dev/null && [[ -d '$MAILDIR/mail/Köp/cur' ]]"
+
+echo "=== $PASS passed, $FAIL failed"
+((FAIL == 0))
