@@ -173,13 +173,19 @@ export interface CleanupPlan {
 
 const KEY = "fetch-accounts";
 
-export function useFetchAccounts() {
+/**
+ * The connected accounts. Settings polls them for their status; elsewhere
+ * (`poll: false`) they are only read, and `enabled: false` skips the request
+ * on a server without the feature.
+ */
+export function useFetchAccounts({ enabled = true, poll = true }: { enabled?: boolean; poll?: boolean } = {}) {
   const account = useAuthStore((s) => s.activeAccountId);
   return useQuery({
     queryKey: [KEY, account],
     queryFn: () => apiGet<FetchAccountsResponse>("/fetch-accounts"),
-    enabled: !!account,
-    refetchInterval: 60_000,
+    enabled: !!account && enabled,
+    refetchInterval: poll ? 60_000 : false,
+    staleTime: poll ? 0 : 5 * 60_000,
   });
 }
 
@@ -228,9 +234,21 @@ export function useDeleteFetchAccount() {
   const invalidate = useInvalidate();
   return useMutation({
     mutationFn: ({ id, identity = "keep", calendar = "keep" }: { id: number } & Partial<RemoveOptions>) =>
-      apiDelete<{ deleted: boolean }>(`/fetch-accounts/${id}?identity=${identity}&calendar=${calendar}`),
+      apiDelete<{ deleted: boolean; unrouted?: string[] }>(`/fetch-accounts/${id}?identity=${identity}&calendar=${calendar}`),
     onSuccess: invalidate,
   });
+}
+
+/**
+ * What the account Send switch changed (backend `SendOutcome`): on, the
+ * addresses that now send through the account and those left alone because
+ * they have a route of their own; off, those that lost their route.
+ */
+export interface SendResult {
+  send: boolean;
+  updated?: string[];
+  skipped?: { email: string; via: string }[];
+  unrouted?: string[];
 }
 
 /** Send as the account's address through its own server (tried first), or stop. */
@@ -238,7 +256,7 @@ export function useSetSend() {
   const invalidate = useInvalidate();
   return useMutation({
     mutationFn: ({ id, enabled, host, port, security }: { id: number; enabled: boolean; host?: string; port?: number; security?: string }) =>
-      apiPut<{ send: boolean }>(`/fetch-accounts/${id}/send`, { enabled, host, port, security }),
+      apiPut<SendResult>(`/fetch-accounts/${id}/send`, { enabled, host, port, security }),
     onSuccess: invalidate,
   });
 }

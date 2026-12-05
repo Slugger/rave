@@ -185,6 +185,10 @@ vi.mock("@/hooks/useIdentities", () => ({
   useIdentities: () => ({ data: [] }),
 }));
 
+vi.mock("@/hooks/useReplyIdentity", () => ({
+  useReplyIdentity: () => () => null,
+}));
+
 vi.mock("@/hooks/useFolders", () => ({
   useFolders: () => ({
     data: {

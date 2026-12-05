@@ -11,6 +11,7 @@ import { useMobileNav } from "@/hooks/useMobileNav";
 import { useMessage, useMessages as useFolderMessages, useDeleteMessage, useMoveMessage } from "@/hooks/useMessages";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { useReplyToOpenMessage } from "@/hooks/useReplyToOpenMessage";
+import { useSwipeActions } from "@/hooks/useSwipeActions";
 import { formatFolderName } from "@/components/mail/FolderTree";
 import { withYear } from "@/lib/messageLists";
 import {
@@ -94,6 +95,8 @@ function ReadingHeader() {
   const { data } = useMessage(activeFolder, selectedMessageUid ?? 0);
   const deleteMessage = useDeleteMessage();
   const moveMessage = useMoveMessage();
+  const { folders: specialFolders, archiveOpen } = useSwipeActions();
+  const archiveFolder = specialFolders.archive;
 
   const [menuOpen, setMenuOpenState] = useState(false);
   // The More menu shows the snooze picker in its place.
@@ -158,11 +161,14 @@ function ReadingHeader() {
     );
   };
 
+  // Like the toolbar and the archive swipe: the whole conversation in this
+  // folder, into the server's archive folder (special use or a common name), with Undo.
   const handleArchive = () => {
     if (!data) return;
-    moveMessage.mutate({ fromFolder: activeFolder, toFolder: "Archive", uid: data.uid });
-    selectMessage(null);
     setMenuOpen(false);
+    // Without an archive folder the message stays open (archiveOpen says why).
+    if (archiveFolder) selectMessage(null);
+    void archiveOpen(data, activeFolder);
   };
 
   const handleForward = () => {
