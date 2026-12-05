@@ -112,7 +112,7 @@ entered for: change the server, port, security or username and it must be typed 
 - The other server is not trusted. The IMAP library (async-imap, vendored with a small patch, see
   `backend/vendor/async-imap/RAVE-PATCH.md`) refuses an answer that would need more buffer than
   the command allows (4 MiB, or the message limit for a message body) before reserving it, every
-  byte is also counted against the command's budget before the library reads it, metadata commands time out after 30 seconds, and a command that fails or
+  byte is also counted against the command's budget before the library reads it, metadata commands time out after 30 seconds, searches run over UID windows of 50 000 (a server answers a search on one line, which for a folder with hundreds of thousands of matches would be over the limit), and a command that fails or
   is cut short drops the connection (fetching reconnects). At most `FETCH_MAX_PARALLEL_DOWNLOADS`
   message bodies are in memory at once on the whole server.
 - Messages over `FETCH_MAX_MESSAGE_MB` (50) are not downloaded. They stay at the source, are
@@ -335,7 +335,13 @@ it is set up under *Send mail as*.
 
 Only ports 465, 587 and 2525 are used, certificates are checked against the system's trusted
 roots, and servers on private networks are refused unless `FETCH_ALLOW_PRIVATE_HOSTS=true`. Rave
-connects to the very address it checked (TLS is still verified for the host name).
+connects to the very address it checked (TLS is still verified for the host name). Known limit: lettre (the SMTP library) checks the length of a
+server's reply line only after reading it, so a hostile SMTP server you enter yourself can make
+Rave buffer one long line while a message is sent; there is no hook to guard its connection.
+
+**GreenMail (test server)** answers a partial `BODY.PEEK[]<0.N>` fetch with `BODY[]<0>{N}` (no
+space before the literal), which the IMAP parser rejects, so fetching message bodies from a
+GreenMail test account fails; real servers (Gmail, Outlook, Dovecot, ...) send the space.
 
 ## Settings for the admin
 
