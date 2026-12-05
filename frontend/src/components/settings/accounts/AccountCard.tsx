@@ -90,6 +90,50 @@ function MailStatus({ mail }: { mail: FetchAccount }) {
   );
 }
 
+/**
+ * Fetch the account's mail of the last N days once more, skipping what this
+ * mailbox already has (by Message-ID): for an account connected later than the
+ * old fetching stopped, or after a pause.
+ */
+function BackfillRow({ mail }: { mail: FetchAccount }) {
+  const t = useTranslations("settings.accounts");
+  const to = useTranslations("settings.otherAccounts");
+  const save = useSaveFetchAccount();
+  const fetchNow = useFetchNow();
+  const [daysText, setDaysText] = useState("2");
+  const days = Math.max(1, Math.min(365, parseInt(daysText, 10) || 2));
+  const busy = save.isPending || fetchNow.isPending || mail.backfill_pending;
+  const run = () =>
+    save.mutate(
+      { id: mail.id, input: accountInput(mail, { backfill_days: days }) },
+      {
+        onSuccess: () =>
+          fetchNow.mutate(mail.id, {
+            onSuccess: (r) => toast.success(to("fetchedNow", { count: r.fetched })),
+            onError: (e) => toast.error(errorMessage(e)),
+          }),
+        onError: (e) => toast.error(errorMessage(e)),
+      },
+    );
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <span>{t("backfillLabel")}</span>
+      <input
+        aria-label={to("backfillDays")}
+        inputMode="numeric"
+        value={daysText}
+        onChange={(e) => setDaysText(e.target.value.replace(/\D/g, ""))}
+        className="w-14 rounded-md border border-border bg-background px-2 py-1 text-sm"
+      />
+      <span>{to("days")}</span>
+      <Button type="button" size="sm" variant="outline" onClick={run} disabled={busy}>
+        {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+        {t("backfillRun")}
+      </Button>
+    </div>
+  );
+}
+
 /** Receiving: what is fetched, where it goes, cleanup at the source. */
 function ReceiveSettings({ mail, ctx }: { mail: FetchAccount; ctx: AccountsContext }) {
   const t = useTranslations("settings.accounts");
@@ -170,6 +214,7 @@ function ReceiveSettings({ mail, ctx }: { mail: FetchAccount; ctx: AccountsConte
           {to("fetchNow")}
         </Button>
       </div>
+      <BackfillRow mail={mail} />
       {mail.cleanup_days != null && <CleanupPanel account={mail} />}
       {mail.cleanup_days != null && mail.last_cleanup_at != null && (
         <p className="text-xs text-muted-foreground">

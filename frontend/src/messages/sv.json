@@ -1185,6 +1185,8 @@
       "sendNotOn": "Kontot är tillagt, men det gick inte att slå på att skicka via det: {reason}",
       "mail": "E-post",
       "mailUnavailable": "Att hämta e-post från andra konton är avstängt på den här servern.",
+      "backfillLabel": "Hämta befintlig e-post från de senaste",
+      "backfillRun": "Hämta",
       "mailAddHint": "Logga in med Google en gång till för att också hämta och skicka kontots e-post.",
       "receive": "Ta emot",
       "receiveDescription": "Hämta ny e-post till den här brevlådan, även när Rave är stängt.",

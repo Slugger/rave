@@ -1185,6 +1185,8 @@
       "sendNotOn": "Account added, but sending through it could not be turned on: {reason}",
       "mail": "Mail",
       "mailUnavailable": "Fetching mail from other accounts is turned off on this server.",
+      "backfillLabel": "Fetch existing mail from the last",
+      "backfillRun": "Fetch",
       "mailAddHint": "Sign in with Google once more to fetch and send this account's mail as well.",
       "receive": "Receive",
       "receiveDescription": "Fetch new mail into this mailbox, also while Rave is closed.",
