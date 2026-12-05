@@ -250,7 +250,14 @@ MAILDIR="$TMP/existing"
 for d in Inbox Köp Archive/2024; do mkdir -p "$MAILDIR/mail/$d/cur" "$MAILDIR/mail/$d/new" "$MAILDIR/mail/$d/tmp"; done
 printf 'From: a@example.org\r\nSubject: Old inbox mail\r\nMessage-ID: <old1@example.org>\r\n\r\nx\r\n' >"$MAILDIR/mail/Inbox/cur/1700000000.1.host:2,S"
 printf 'From: shop@example.org\r\nSubject: Kvitto 1\r\nMessage-ID: <old2@example.org>\r\n\r\nx\r\n' >"$MAILDIR/mail/Köp/cur/1700000000.2.host:2,S"
-write_env "MAIL_DATA=$MAILDIR" "MAIL_UID=$(id -u)" "MAIL_GID=$(id -g)" \
+# The Maildir belongs to whoever runs the test, except root: the stack refuses
+# MAIL_UID 0, so as root the tree is handed to an ordinary uid first.
+OWNER_UID=$(id -u) OWNER_GID=$(id -g)
+if ((OWNER_UID == 0)); then
+  OWNER_UID=5000 OWNER_GID=5000
+  chown -R "$OWNER_UID:$OWNER_GID" "$MAILDIR"
+fi
+write_env "MAIL_DATA=$MAILDIR" "MAIL_UID=$OWNER_UID" "MAIL_GID=$OWNER_GID" \
   "MAIL_HOME=/srv/vmail" "MAIL_PATH=%{home}/mail" "MAIL_LAYOUT=fs" "MAIL_UTF8=yes" \
   "MAIL_INBOX_DIR=Inbox" "MAIL_FOLDERS_AUTO=no"
 dc up -d --wait --wait-timeout 300
@@ -267,7 +274,7 @@ printf 'LHLO test\r\nMAIL FROM:<shop@example.org>\r\nRCPT TO:<owner>\r\nDATA\r\n
 check "fs layout: LMTP delivery accepted" grep -q '^250 2.0.0 <owner>' "$TMP/lmtp.log"
 check "fs layout: Sieve filed it into the UTF-8 folder on disk" bash -c "ls '$MAILDIR/mail/Köp/new' '$MAILDIR/mail/Köp/cur' | grep -c '^[0-9]' | grep -qx 2"
 check "fs layout: no UTF-7 or Maildir++ duplicates were made" bash -c "[[ -z \$(find '$MAILDIR/mail' -maxdepth 1 \\( -name '.*' -o -name '*&*' \\) -print) ]]"
-check "fs layout: new files belong to MAIL_UID" bash -c "[[ -z \$(find '$MAILDIR' ! -uid $(id -u) -print) ]]"
+check "fs layout: new files belong to MAIL_UID" bash -c "[[ -z \$(find '$MAILDIR' ! -uid $OWNER_UID -print) ]]"
 check "fs layout: deluser keeps a shared home" bash -c "./rave-stack deluser owner --yes >/dev/null && [[ -d '$MAILDIR/mail/Köp/cur' ]]"
 
 echo "=== $PASS passed, $FAIL failed"
