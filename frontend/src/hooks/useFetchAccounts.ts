@@ -31,6 +31,56 @@ export interface FetchAccount {
   /** Left at the source, not delivered here (refused here, or too large), and the latest reason. */
   not_delivered: number;
   last_not_delivered: string | null;
+  /** "Import the whole account" (Gmail): its progress; null/absent when never asked for. */
+  import?: ImportJob | null;
+}
+
+/** What an import has done so far (backend db/fetch_import.rs `Counts`). */
+export interface ImportCounts {
+  processed: number;
+  imported: number;
+  already_here: number;
+  deleted_here: number;
+  drafts: number;
+  too_large: number;
+  failed: number;
+  bytes: number;
+}
+
+/** An account's import (backend fetch/import.rs `ImportView`). */
+export interface ImportJob {
+  state: "offered" | "running" | "stopped" | "done" | "error";
+  started_at: number | null;
+  finished_at: number | null;
+  total_estimate: number | null;
+  bytes_estimate: number | null;
+  /** Tags could be stored here; else labels are only in the X-Gmail-Labels header. */
+  tags_ok: boolean | null;
+  wait_until: number | null;
+  wait_reason: "budget" | "lockout" | "backoff" | "login" | "sign_in" | "indexing" | null;
+  last_error: string | null;
+  last_error_code: string | null;
+  counts: ImportCounts;
+  /** The latest reasons messages failed. */
+  failures: string[];
+  /** Downloaded from the account in the last 24 hours, and the daily budget. */
+  bytes_today: number;
+  daily_bytes: number;
+}
+
+/** What importing the whole account would take (backend `Estimate`). */
+export interface ImportEstimate {
+  /** All Mail's (localised) name. */
+  folder: string;
+  messages: number;
+  bytes: number;
+  /** What Gmail says the account uses (Drive and Photos included). */
+  storage_used: number | null;
+  days: number;
+  daily_bytes: number;
+  /** Free space in the mailbox here, when it has a quota. */
+  local_free: number | null;
+  disk_warning: boolean;
 }
 
 export type FetchSecurity = "tls" | "starttls" | "plain";
@@ -64,6 +114,8 @@ export interface FetchAccountInput {
   send?: boolean;
   /** New accounts: the sender name of the account's identity. */
   sender_name?: string;
+  /** New accounts: "The whole account" was chosen (the card then offers the import with its estimate). */
+  import_whole?: boolean;
 }
 
 /** A created account; `send_error` when sending could not be turned on. */
@@ -105,12 +157,14 @@ export interface CleanupPlan {
   not_delivered: number;
   /** Of the kept: delivered, but gone here without being deleted on purpose. */
   missing_here?: number;
+  /** Of the kept: brought by an import (never cleaned up). */
+  imported?: number;
   kept_examples: {
     folder: string;
     date: string;
     from: string;
     subject: string;
-    reason: "not_here" | "not_delivered" | "different" | "missing_here" | "deleted_elsewhere";
+    reason: "not_here" | "not_delivered" | "different" | "missing_here" | "deleted_elsewhere" | "imported";
     detail: string | null;
   }[];
   capped: boolean;
@@ -212,6 +266,8 @@ export interface OAuthOptions {
   calendar?: boolean;
   /** The address to sign in as. */
   login_hint?: string;
+  /** "The whole account" was chosen. */
+  import_whole?: boolean;
 }
 
 /** Start "Sign in with Google / Microsoft": the browser goes to the provider and comes back to Settings. */
@@ -232,4 +288,43 @@ export function useCleanup() {
       apiPost<CleanupPlan>(`/fetch-accounts/${id}/cleanup`, { days, execute }),
     onSettled: invalidate,
   });
+}
+
+const IMPORT_KEY = "fetch-import";
+
+/** An account's import, polled while it runs. */
+export function useImportStatus(id: number, running: boolean) {
+  return useQuery({
+    queryKey: [IMPORT_KEY, id],
+    queryFn: () => apiGet<ImportJob | null>(`/fetch-accounts/${id}/import`),
+    enabled: running,
+    refetchInterval: running ? 5_000 : false,
+  });
+}
+
+/** Look at the account: messages, size and days (Gmail only). */
+export function useImportEstimate() {
+  return useMutation({
+    mutationFn: (id: number) => apiPost<ImportEstimate>(`/fetch-accounts/${id}/import/estimate`, {}),
+  });
+}
+
+function useImportAction(action: "start" | "stop") {
+  const invalidate = useInvalidate();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => apiPost<ImportJob | null>(`/fetch-accounts/${id}/import/${action}`, {}),
+    onSuccess: (job, id) => qc.setQueryData([IMPORT_KEY, id], job),
+    onSettled: invalidate,
+  });
+}
+
+/** Start the import, or resume it after Stop. */
+export function useImportStart() {
+  return useImportAction("start");
+}
+
+/** Stop the import; what was imported stays. */
+export function useImportStop() {
+  return useImportAction("stop");
 }
