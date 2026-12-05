@@ -160,6 +160,41 @@ describe("Connected accounts", () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/fetch-accounts/1/send", { enabled: false }));
   });
 
+  it("adds mail to a calendar-only account with the chosen options, by Google or an app password", async () => {
+    api.post.mockImplementation(async (path: string) => {
+      if (path === "/fetch-accounts/oauth/google/start") return new Promise(() => {});
+      if (path === "/fetch-accounts") return { ...gmail, id: 7, username: "anna@corp.example", send_error: null };
+      throw new Error(`unexpected POST ${path}`);
+    });
+    oauth = ["google"];
+    renderIt();
+    const w = await card("anna@corp.example");
+    // The switch opens the choices; nothing is connected yet.
+    fireEvent.click(within(w).getByRole("switch", { name: "Receive" }));
+    expect(api.post).not.toHaveBeenCalled();
+
+    fireEvent.click(within(w).getByRole("button", { name: "Use an app password instead" }));
+    fireEvent.change(within(w).getByLabelText("Password or app password"), { target: { value: "app-pass" } });
+    fireEvent.click(within(w).getByRole("button", { name: "Connect mail" }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        "/fetch-accounts",
+        expect.objectContaining({ host: "imap.gmail.com", username: "anna@corp.example", password: "app-pass", fetch_spam: true, backfill_days: 2 }),
+      ),
+    );
+    // Connected: the panel closes. Opened again, Google is the first choice.
+    await waitFor(() => expect(within(w).queryByTestId("add-mail-panel")).toBeNull());
+    fireEvent.click(within(w).getByRole("switch", { name: "Receive" }));
+    fireEvent.click(within(w).getByRole("button", { name: "Sign in with Google" }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        "/fetch-accounts/oauth/google/start",
+        expect.objectContaining({ fetch_spam: true, backfill_days: 2, login_hint: "anna@corp.example", calendar: true }),
+      ),
+    );
+
+  });
+
   it("tells when the filters decide over the chosen folder", async () => {
     accounts = [{ ...work, apply_filters: true }];
     renderIt();

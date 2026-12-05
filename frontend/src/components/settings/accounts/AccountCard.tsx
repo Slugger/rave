@@ -9,7 +9,6 @@ import {
   useAutoconfig,
   useDeleteFetchAccount,
   useFetchNow,
-  useOAuthStart,
   useSaveFetchAccount,
   useSetSend,
   type FetchAccount,
@@ -28,6 +27,7 @@ import { formatAgo } from "../format";
 import { CleanupPanel, SUGGESTED_DAYS } from "./CleanupPanel";
 import { DeliverFolderPicker } from "./DeliverFolder";
 import { SignInForm } from "./SignInForm";
+import { AddMailPanel } from "./AddMailPanel";
 import { ProviderIcon } from "./ProviderIcon";
 import { accountInput, sendsThrough, type AccountsContext, type ConnectedAccount } from "./model";
 
@@ -225,6 +225,23 @@ function ReceiveSettings({ mail, ctx }: { mail: FetchAccount; ctx: AccountsConte
   );
 }
 
+/** Mail for a calendar-only account: off until its choices are made. */
+function AddMailRow({ account, ctx }: { account: ConnectedAccount; ctx: AccountsContext }) {
+  const t = useTranslations("settings.accounts");
+  const [open, setOpen] = useState(false);
+  return (
+    <ServiceRow
+      icon={Mail}
+      title={t("mail")}
+      description={t("mailAddHint")}
+      testId="service-mail"
+      control={<Switch aria-label={t("receive")} checked={open} onChange={() => setOpen(!open)} />}
+    >
+      {open && <AddMailPanel account={account} ctx={ctx} onCancel={() => setOpen(false)} />}
+    </ServiceRow>
+  );
+}
+
 /** Mail: receive and send, and the sender identity of the account's address. */
 function MailService({ account, ctx }: { account: ConnectedAccount; ctx: AccountsContext }) {
   const t = useTranslations("settings.accounts");
@@ -232,7 +249,6 @@ function MailService({ account, ctx }: { account: ConnectedAccount; ctx: Account
   const save = useSaveFetchAccount();
   const setSend = useSetSend();
   const autoconfig = useAutoconfig();
-  const oauthStart = useOAuthStart();
   const sending = sendsThrough(account);
 
   if (!ctx.fetchEnabled) {
@@ -240,32 +256,9 @@ function MailService({ account, ctx }: { account: ConnectedAccount; ctx: Account
   }
 
   if (!mail) {
-    // A calendar-only Google account: adding mail is one more sign-in.
-    const canSignIn = ctx.oauth.includes("google");
-    return (
-      <ServiceRow
-        icon={Mail}
-        title={t("mail")}
-        description={canSignIn ? t("mailAddHint") : t("mailUnavailable")}
-        testId="service-mail"
-        control={
-          <Switch
-            aria-label={t("receive")}
-            checked={false}
-            disabled={!canSignIn || oauthStart.isPending}
-            onChange={() =>
-              oauthStart.mutate(
-                {
-                  provider: "google",
-                  options: { name: account.email, fetch_spam: false, apply_filters: true, cleanup_days: null, backfill_days: null, login_hint: account.email, calendar: true },
-                },
-                { onError: (e) => toast.error(errorMessage(e)) },
-              )
-            }
-          />
-        }
-      />
-    );
+    // A calendar-only Google account: the toggle opens the choices for mail
+    // (spam, existing mail, Google sign-in or an app password).
+    return <AddMailRow account={account} ctx={ctx} />;
   }
 
   const toggleReceive = (on: boolean) =>
