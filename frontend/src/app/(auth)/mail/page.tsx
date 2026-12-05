@@ -1,6 +1,7 @@
 "use client";
 
 import { useAppUpdate } from "@/hooks/useAppUpdate";
+import { useMailtoLaunch } from "@/hooks/useMailtoLaunch";
 import { useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ThreePanelLayout } from "@/components/shared/ThreePanelLayout";
@@ -38,6 +39,7 @@ export default function MailPage() {
   useKeyboardShortcuts();
   useDocumentTitle();
   useAppUpdate();
+  useMailtoLaunch();
   useUrlSync();
   useMobileNav();
   usePreloadLazyPanels();
