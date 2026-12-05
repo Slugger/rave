@@ -326,7 +326,7 @@ impl SmtpClient for RealSmtpClient {
         for addr in &message.to {
             let mailbox: Mailbox = addr
                 .parse()
-                .map_err(|e: lettre::address::AddressError| SmtpError::SendFailed(e.to_string()))?;
+                .map_err(|_: lettre::address::AddressError| SmtpError::InvalidAddress(addr.clone()))?;
             builder = builder.to(mailbox);
         }
 
@@ -334,7 +334,7 @@ impl SmtpClient for RealSmtpClient {
         for addr in &message.cc {
             let mailbox: Mailbox = addr
                 .parse()
-                .map_err(|e: lettre::address::AddressError| SmtpError::SendFailed(e.to_string()))?;
+                .map_err(|_: lettre::address::AddressError| SmtpError::InvalidAddress(addr.clone()))?;
             builder = builder.cc(mailbox);
         }
 
@@ -342,7 +342,7 @@ impl SmtpClient for RealSmtpClient {
         for addr in &message.bcc {
             let mailbox: Mailbox = addr
                 .parse()
-                .map_err(|e: lettre::address::AddressError| SmtpError::SendFailed(e.to_string()))?;
+                .map_err(|_: lettre::address::AddressError| SmtpError::InvalidAddress(addr.clone()))?;
             builder = builder.bcc(mailbox);
         }
 

@@ -23,6 +23,7 @@ export const SERVER_ERROR_KEYS = {
   SEND_REJECTED: "sendRejected",
   SEND_FAILED: "sendFailed",
   NO_RECIPIENTS: "noRecipients",
+  INVALID_RECIPIENT: "invalidRecipient",
   EMPTY_MESSAGE: "emptyMessage",
   ATTACHMENT_TOO_LARGE: "attachmentTooLarge",
   QUOTA_EXCEEDED: "quotaExceeded",

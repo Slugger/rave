@@ -13,6 +13,7 @@ import { createFadeSlideVariants } from "@/lib/motion/variants";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { BookUser } from "lucide-react";
 import { useTranslations } from "@/lib/i18n";
+import { cleanRecipient } from "@/lib/recipients";
 
 type RecipientInputProps = {
   value: string;
@@ -82,7 +83,7 @@ export function RecipientInput({ value, onChange, placeholder, inputRef }: Recip
 
   const commitToken = useCallback(
     (token: string) => {
-      const trimmed = token.trim();
+      const trimmed = cleanRecipient(token);
       if (!trimmed) return;
       if (tokens.includes(trimmed)) {
         setInputValue("");

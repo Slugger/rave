@@ -1,5 +1,6 @@
 "use client";
 
+import { cleanRecipient } from "@/lib/recipients";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PgpSendRequest } from "@/types/pgp";
 import type { FolderId } from "@/types/folder";
@@ -88,14 +89,14 @@ export type DraftAttachment = {
   created_at: string;
 };
 
-type DraftAttachmentsResponse = {
+export type DraftAttachmentsResponse = {
   attachments: DraftAttachment[];
 };
 
 function parseRecipients(raw: string): string[] {
   return raw
     .split(",")
-    .map((s) => s.trim())
+    .map(cleanRecipient)
     .filter((s) => s.length > 0);
 }
 

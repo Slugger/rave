@@ -252,6 +252,9 @@ pub(crate) fn send_error(e: crate::smtp::error::SmtpError) -> AppError {
         SmtpError::AuthenticationFailed => err.with_code(codes::SMTP_AUTH_FAILED),
         SmtpError::Rejected(reply) => err.with_code(codes::SEND_REJECTED).with_detail(reply),
         SmtpError::SendFailed(reason) => err.with_code(codes::SEND_FAILED).with_detail(reason),
+        SmtpError::InvalidAddress(addr) => {
+            AppError::BadRequest(format!("Not a valid address: {addr}")).with_code(codes::INVALID_RECIPIENT).with_detail(addr)
+        }
     }
 }
 
@@ -333,8 +336,9 @@ pub async fn send_message_handler(
     Extension(smtp_client): Extension<Arc<dyn SmtpClient>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
-    Json(req): Json<SendRequest>,
+    Json(mut req): Json<SendRequest>,
 ) -> Result<Response, AppError> {
+    clean_recipients(&mut req);
     validate_send_request(&req)?;
     let draft_id = normalize_optional_draft_id(req.draft_id.as_deref())?;
 
@@ -386,9 +390,42 @@ pub async fn send_message_handler(
     .into_response())
 }
 
+/// A recipient pasted from a link ("mailto:anna@example.com?subject=Hi", or
+/// "Anna <mailto:anna@example.com>") becomes the plain address.
+pub(crate) fn clean_recipient(raw: &str) -> String {
+    fn strip(s: &str) -> &str {
+        let s = s.trim();
+        let s = match s.get(..7) {
+            Some(p) if p.eq_ignore_ascii_case("mailto:") => &s[7..],
+            _ => return s,
+        };
+        s.split('?').next().unwrap_or("").trim()
+    }
+    let raw = raw.trim();
+    match (raw.find('<'), raw.ends_with('>')) {
+        (Some(open), true) => format!("{}<{}>", &raw[..open], strip(&raw[open + 1..raw.len() - 1])),
+        _ => strip(raw).to_string(),
+    }
+}
+
+/// [`clean_recipient`] on every recipient of a send request.
+pub(crate) fn clean_recipients(req: &mut SendRequest) {
+    for list in [&mut req.to, &mut req.cc, &mut req.bcc] {
+        for a in list.iter_mut() {
+            *a = clean_recipient(a);
+        }
+        list.retain(|a| !a.is_empty());
+    }
+}
+
 /// Validate recipients and subject/body presence. Shared by the immediate-send
 /// handler and the outbox enqueue route, since both take the same request shape.
 pub(crate) fn validate_send_request(req: &SendRequest) -> Result<(), AppError> {
+    if let Some(bad) = req.to.iter().chain(&req.cc).chain(&req.bcc).find(|a| a.parse::<lettre::message::Mailbox>().is_err()) {
+        return Err(AppError::BadRequest(format!("Not a valid address: {bad}"))
+            .with_code(crate::error::codes::INVALID_RECIPIENT)
+            .with_detail(bad.clone()));
+    }
     if req.to.is_empty() && req.cc.is_empty() && req.bcc.is_empty() {
         return Err(AppError::BadRequest(
             "At least one recipient is required".to_string(),
@@ -647,6 +684,30 @@ fn build_rfc822_bytes(message: &SendableMessage, message_id: &str) -> Result<Vec
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn recipients_from_mailto_links_are_plain_addresses() {
+        assert_eq!(clean_recipient("mailto:anna@example.com"), "anna@example.com");
+        assert_eq!(clean_recipient(" MAILTO:anna@example.com?subject=Hej "), "anna@example.com");
+        assert_eq!(clean_recipient("Anna <mailto:anna@example.com>"), "Anna <anna@example.com>");
+        assert_eq!(clean_recipient("Anna <anna@example.com>"), "Anna <anna@example.com>");
+        assert_eq!(clean_recipient("anna@example.com"), "anna@example.com");
+        assert_eq!(clean_recipient("mailto:"), "");
+    }
+
+    #[test]
+    fn an_invalid_recipient_is_refused_with_its_address() {
+        let mut req: SendRequest = serde_json::from_value(serde_json::json!({
+            "to": ["mailto:anna@example.com", "  "], "cc": ["bob@example.com"], "subject": "Hi"
+        }))
+        .unwrap();
+        clean_recipients(&mut req);
+        assert_eq!(req.to, vec!["anna@example.com"]);
+        assert!(validate_send_request(&req).is_ok());
+        req.bcc = vec!["not an address".into()];
+        let err = validate_send_request(&req).unwrap_err();
+        assert_eq!(err.error_code(), "INVALID_RECIPIENT");
+    }
     use super::*;
     use crate::smtp::error::SmtpError;
 
@@ -682,6 +743,9 @@ mod tests {
     #[test]
     fn permanent_rejections_and_auth_failures_are_not_retryable() {
         assert!(!is_retryable(&send_error(SmtpError::Rejected("permanent error (554): access denied".into()))));
+        let bad = send_error(SmtpError::InvalidAddress("mailto:anna@example.com".into()));
+        assert!(!is_retryable(&bad), "a bad address does not get better on retry");
+        assert_eq!(bad.error_code(), "INVALID_RECIPIENT");
         assert!(!is_retryable(&send_error(SmtpError::AuthenticationFailed)));
     }
 }

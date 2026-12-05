@@ -257,9 +257,10 @@ async fn process_entry(entry: &OutboxEntry, creds: &SendCredentials, deps: &Outb
     };
 
     let job = SendJob {
-        to: entry.to_addrs.clone(),
-        cc: entry.cc_addrs.clone(),
-        bcc: entry.bcc_addrs.clone(),
+        // Entries queued before recipients were cleaned at enqueue time.
+        to: entry.to_addrs.iter().map(|a| crate::routes::send::clean_recipient(a)).collect(),
+        cc: entry.cc_addrs.iter().map(|a| crate::routes::send::clean_recipient(a)).collect(),
+        bcc: entry.bcc_addrs.iter().map(|a| crate::routes::send::clean_recipient(a)).collect(),
         subject: entry.subject.clone(),
         text_body: entry.text_body.clone(),
         html_body: entry.html_body.clone(),

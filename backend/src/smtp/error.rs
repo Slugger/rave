@@ -16,6 +16,8 @@ pub enum SmtpError {
     SendFailed(String),
     /// The server permanently rejected the message (5xx reply).
     Rejected(String),
+    /// A recipient is not a valid address; retrying cannot help.
+    InvalidAddress(String),
 }
 
 impl fmt::Display for SmtpError {
@@ -25,6 +27,7 @@ impl fmt::Display for SmtpError {
             SmtpError::AuthenticationFailed => write!(f, "Authentication failed"),
             SmtpError::SendFailed(msg) => write!(f, "Send failed: {msg}"),
             SmtpError::Rejected(msg) => write!(f, "Rejected by server: {msg}"),
+            SmtpError::InvalidAddress(addr) => write!(f, "Not a valid address: {addr}"),
         }
     }
 }

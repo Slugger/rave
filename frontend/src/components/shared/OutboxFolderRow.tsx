@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Popover } from "radix-ui";
-import { Send, X, RotateCcw, AlertTriangle, Clock, CalendarClock, FilePen, Trash2 } from "lucide-react";
+import { Send, X, RotateCcw, AlertTriangle, Clock, CalendarClock, FilePen, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   useOutboxList,
@@ -11,7 +12,12 @@ import {
   useSendNowOutbox,
   useDeleteDraft,
 } from "@/hooks/useCompose";
-import type { OutboxEntry } from "@/hooks/useCompose";
+import type { DraftAttachmentsResponse, OutboxEntry } from "@/hooks/useCompose";
+import { apiGet } from "@/lib/api";
+import { cleanRecipient } from "@/lib/recipients";
+import { generateId } from "@/components/mail/ComposeDialog/utils";
+import { useComposeStore } from "@/stores/useComposeStore";
+import { useAuthStore } from "@/stores/useAuthStore";
 import { forgetDraft } from "@/lib/recentDrafts";
 import { formatSendTime } from "@/lib/sendLater";
 import { useUiStore } from "@/stores/useUiStore";
@@ -21,6 +27,91 @@ import { useTranslations } from "@/lib/i18n";
 /** Server send time ("2026-12-07T07:00:00Z", UTC) as a local Date. */
 function sendAfterDate(entry: OutboxEntry): Date {
   return new Date(entry.send_after);
+}
+
+/**
+ * Take a queued or failed send out of the Outbox and open it in the editor,
+ * with its attachments (kept with the draft until a send succeeds). The entry
+ * is removed only once everything for the editor is fetched, so nothing is lost.
+ */
+function useEditOutboxEntry() {
+  const queryClient = useQueryClient();
+  const cancelMutation = useCancelOutbox();
+  const [busy, setBusy] = useState(false);
+  const edit = useCallback(
+    async (entry: OutboxEntry) => {
+      setBusy(true);
+      try {
+        const draftId = entry.draft_id ?? generateId();
+        const attachments = entry.draft_id
+          ? (
+              await queryClient.fetchQuery({
+                queryKey: ["draft-attachments", draftId],
+                queryFn: () => apiGet<DraftAttachmentsResponse>(`/drafts/${draftId}/attachments`),
+                staleTime: 0,
+              })
+            ).attachments
+          : [];
+        const isHtml = !!entry.html_body?.trim();
+        // Inline images went to the queue as cid: references; the editor shows them by URL.
+        const accountId = useAuthStore.getState().activeAccountId;
+        const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
+        const body = isHtml
+          ? entry.html_body!.replace(/cid:([A-Za-z0-9._-]+)/g, (match, id: string) =>
+              attachments.some((a) => a.id === id)
+                ? `${base}/api/drafts/${draftId}/attachments/${id}/content` +
+                  (accountId ? `?account_id=${encodeURIComponent(accountId)}` : "")
+                : match,
+            )
+          : entry.text_body;
+        await cancelMutation.mutateAsync(entry.id);
+        const compose = useComposeStore.getState();
+        compose.openDraft({
+          id: draftId,
+          to: entry.to_addrs.map(cleanRecipient).join(", "),
+          cc: entry.cc_addrs.map(cleanRecipient).join(", "),
+          bcc: entry.bcc_addrs.map(cleanRecipient).join(", "),
+          subject: entry.subject,
+          body,
+          inReplyTo: entry.in_reply_to,
+          references: entry.references_hdr,
+          attachments: attachments.map((a) => ({
+            id: a.id,
+            filename: a.filename,
+            contentType: a.content_type,
+            size: a.size,
+            inline: body.includes(`/attachments/${a.id}/content`),
+          })),
+          isHtml,
+        });
+        compose.setFromIdentityId(entry.from_identity_id);
+        useUiStore.getState().setOutboxOpen(false);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : String(error));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [queryClient, cancelMutation],
+  );
+  return { edit, busy };
+}
+
+function EditButton({ entry }: { entry: OutboxEntry }) {
+  const t = useTranslations("shell.outbox");
+  const { edit, busy } = useEditOutboxEntry();
+  return (
+    <button
+      type="button"
+      onClick={() => void edit(entry)}
+      disabled={busy || entry.state === "sending"}
+      aria-label={t("edit")}
+      title={t("editHint")}
+      className={iconButton}
+    >
+      <Pencil className="size-4" />
+    </button>
+  );
 }
 
 const iconButton =
@@ -132,6 +223,7 @@ function OutboxRow({ entry }: { entry: OutboxEntry }) {
           <ScheduledActions entry={entry} />
         ) : (
           <>
+            <EditButton entry={entry} />
             {entry.state === "failed" ? (
               <button
                 type="button"

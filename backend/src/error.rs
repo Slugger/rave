@@ -105,6 +105,8 @@ pub mod codes {
     /// Sending failed otherwise; `detail` has the reason.
     pub const SEND_FAILED: &str = "SEND_FAILED";
     pub const NO_RECIPIENTS: &str = "NO_RECIPIENTS";
+    /// A recipient is not an email address; `detail` has it.
+    pub const INVALID_RECIPIENT: &str = "INVALID_RECIPIENT";
     pub const EMPTY_MESSAGE: &str = "EMPTY_MESSAGE";
     /// An attachment is over the upload limit; `detail` has the file name.
     pub const ATTACHMENT_TOO_LARGE: &str = "ATTACHMENT_TOO_LARGE";

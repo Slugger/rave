@@ -95,8 +95,9 @@ pub async fn enqueue_handler(
     Extension(outbox_worker_manager): Extension<Arc<OutboxWorkerManager>>,
     Extension(event_bus): Extension<Arc<EventBus>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
-    Json(req): Json<SendRequest>,
+    Json(mut req): Json<SendRequest>,
 ) -> Result<Response, AppError> {
+    send::clean_recipients(&mut req);
     send::validate_send_request(&req)?;
     let draft_id = send::normalize_optional_draft_id(req.draft_id.as_deref())?;
 

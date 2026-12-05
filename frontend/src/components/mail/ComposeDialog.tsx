@@ -460,7 +460,8 @@ export function ComposeDialog() {
         },
         onError: (error) => {
           toast.error(translate("compose.toast")("queueFailed", { error: error.message }));
-          if (sendAt) useComposeStore.setState({ isOpen: true });
+          // Nothing was queued (e.g. an address that is not one): back to the message.
+          useComposeStore.setState({ isOpen: true });
         },
       }
     )).catch((error: unknown) => {
