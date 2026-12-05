@@ -1426,7 +1426,8 @@
     "star": "Stjärnmärk",
     "tagTitle": "Etikett: {name}",
     "undoFailed": "Det gick inte att ångra: {error}",
-    "unstar": "Ta bort stjärna"
+    "unstar": "Ta bort stjärna",
+    "noArchiveFolder": "Servern har ingen arkivmapp"
   },
   "bulk": {
     "addTag": "Lägg till etikett",

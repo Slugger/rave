@@ -55,6 +55,7 @@ export function unreadConversationUids(row: MessageHeader, detail: MessageDetail
 export function useSwipeActions(): {
   folders: SwipeFolders;
   run: (action: SwipeAction, row: MessageHeader) => Promise<void>;
+  archiveOpen: (detail: MessageDetail, folder: string) => Promise<void>;
 } {
   const queryClient = useQueryClient();
   const { data: foldersData } = useFolders();
@@ -93,11 +94,9 @@ export function useSwipeActions(): {
     [queryClient],
   );
 
-  /** Move the conversation, then offer Undo (back with the new UIDs). */
-  const moveConversation = useCallback(
-    async (row: MessageHeader, toFolder: string, label: string, undoExtra?: (uid: number) => void) => {
-      const from = row.folder_name;
-      const uids = conversationUids(row, await loadConversation(row));
+  /** Move these messages, then offer Undo (back with the new UIDs). */
+  const moveUids = useCallback(
+    async (from: string, uids: number[], toFolder: string, label: string, undoExtra?: (uid: number) => void) => {
       const results = await Promise.allSettled(uids.map((uid) => move({ fromFolder: from, toFolder, uid })));
       const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
       if (failed) {
@@ -123,7 +122,31 @@ export function useSwipeActions(): {
           : undefined,
       });
     },
-    [move, loadConversation],
+    [move],
+  );
+
+  /** Move the conversation, then offer Undo (back with the new UIDs). */
+  const moveConversation = useCallback(
+    async (row: MessageHeader, toFolder: string, label: string, undoExtra?: (uid: number) => void) =>
+      moveUids(row.folder_name, conversationUids(row, await loadConversation(row)), toFolder, label, undoExtra),
+    [moveUids, loadConversation],
+  );
+
+  /**
+   * Archive an open message's conversation (its messages in this folder), like
+   * the archive swipe: into the server's archive folder, found by its special
+   * use or a common name, not a fixed "Archive".
+   */
+  const archiveOpen = useCallback(
+    async (detail: MessageDetail, folder: string) => {
+      if (!folders.archive) {
+        toast.error(translate("mailList")("noArchiveFolder"));
+        return;
+      }
+      const uids = conversationUids({ uid: detail.uid, folder_name: folder } as MessageHeader, detail);
+      await moveUids(folder, uids, folders.archive, translate("mailList")("archived"));
+    },
+    [folders.archive, moveUids],
   );
 
   const run = useCallback(
@@ -175,7 +198,7 @@ export function useSwipeActions(): {
     [folders, loadConversation, moveConversation, setFlags, spam, ham, remove],
   );
 
-  return { folders, run };
+  return { folders, run, archiveOpen };
 }
 
 /**

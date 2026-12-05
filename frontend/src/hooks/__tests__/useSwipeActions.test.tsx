@@ -153,3 +153,29 @@ describe("useSwipeActions", () => {
     expect(m.toast).not.toHaveBeenCalled();
   });
 });
+
+describe("archiving the open message (toolbar)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    m.move.mockResolvedValue({ new_uid: 99 });
+  });
+
+  it("moves the conversation in this folder to the server's archive folder, found by its special use", async () => {
+    m.folders = [{ name: "INBOX", attributes: [] }, { name: "Arkiv", attributes: ["\\Archive"] }];
+    const { result } = renderHook(() => useSwipeActions());
+    const detail = { ...thread([10, "INBOX", ""], [11, "INBOX", ""], [12, "Sent", ""]), uid: 10 } as unknown as MessageDetail;
+    await act(() => result.current.archiveOpen(detail, "INBOX"));
+    expect(m.move.mock.calls.map((c) => c[0])).toEqual([
+      { fromFolder: "INBOX", toFolder: "Arkiv", uid: 10 },
+      { fromFolder: "INBOX", toFolder: "Arkiv", uid: 11 },
+    ]);
+  });
+
+  it("says so when the server has no archive folder", async () => {
+    m.folders = folderList("INBOX", "Sent");
+    const { result } = renderHook(() => useSwipeActions());
+    await act(() => result.current.archiveOpen({ uid: 10, thread: [] } as unknown as MessageDetail, "INBOX"));
+    expect(m.move).not.toHaveBeenCalled();
+    expect(m.toast.error).toHaveBeenCalled();
+  });
+});

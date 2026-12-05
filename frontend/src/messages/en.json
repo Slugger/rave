@@ -1426,7 +1426,8 @@
     "star": "Star",
     "tagTitle": "Tag: {name}",
     "undoFailed": "Undo failed: {error}",
-    "unstar": "Unstar"
+    "unstar": "Unstar",
+    "noArchiveFolder": "There is no archive folder on this server"
   },
   "bulk": {
     "addTag": "Add tag",

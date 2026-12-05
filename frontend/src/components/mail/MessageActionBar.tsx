@@ -1,5 +1,6 @@
 "use client";
 
+import { useSwipeActions } from "@/hooks/useSwipeActions";
 import { useState, useMemo } from "react";
 import {
   Reply,
@@ -85,6 +86,8 @@ export function MessageActionBar() {
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
   const updateFlags = useUpdateFlags();
   const moveMessage = useMoveMessage();
+  const { folders: specialFolders, archiveOpen } = useSwipeActions();
+  const archiveFolder = specialFolders.archive;
   const deleteMessage = useDeleteMessage();
   const reportSpam = useReportSpam();
   const junkSender = useJunkSender();
@@ -295,10 +298,12 @@ export function MessageActionBar() {
     }, 5000);
   };
 
+  // The same as the archive swipe: the whole conversation in this folder, into
+  // the server's archive folder (special use or a common name).
   const handleArchive = () => {
     if (!data) return;
     setActionFeedback("archive");
-    moveWithUndo("Archive", tt("archived"));
+    void archiveOpen(data, activeFolder).finally(() => setActionFeedback(null));
   };
 
   const handleJunk = () => {
@@ -429,7 +434,7 @@ export function MessageActionBar() {
 
       {/* Archive */}
       <ActionTooltip label={t("archive")}>
-      <Button aria-label={t("archive")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled || activeFolder === "Archive"} onClick={handleArchive}>
+      <Button aria-label={t("archive")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled || !archiveFolder || activeFolder === archiveFolder} onClick={handleArchive}>
         {shouldAnimate ? (
           <AnimatePresence mode="wait" initial={false}>
             <motion.span
