@@ -250,11 +250,46 @@ fn parse_iso8601_to_epoch(s: &str) -> Result<i64, ()> {
     Ok(datetime_to_epoch(&dt))
 }
 
+/// A half-open range of `date_epoch` values, `[after, before)`: the list of
+/// one year (archive by year). `DateRange::ALL` is the whole folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DateRange {
+    pub after: i64,
+    pub before: i64,
+}
+
+impl DateRange {
+    pub const ALL: DateRange = DateRange { after: i64::MIN, before: i64::MAX };
+
+    /// Calendar year `year` in a time zone `tz_offset_min` minutes east of
+    /// UTC (the offset in force at New Year), as epoch seconds.
+    pub fn year(year: i32, tz_offset_min: i32) -> Option<DateRange> {
+        let start = |y: i32| {
+            chrono::NaiveDate::from_ymd_opt(y, 1, 1)
+                .and_then(|d| d.and_hms_opt(0, 0, 0))
+                .map(|dt| dt.and_utc().timestamp() - i64::from(tz_offset_min) * 60)
+        };
+        Some(DateRange { after: start(year)?, before: start(year + 1)? })
+    }
+}
+
 /// Return a page of messages for a folder, ordered by date descending (the
 /// list with conversation view off). `page` is 0-indexed.
+#[cfg(test)]
 pub fn get_messages(
     conn: &Connection,
     folder: &str,
+    page: u32,
+    per_page: u32,
+) -> Result<Vec<CachedMessage>, String> {
+    get_messages_in(conn, folder, DateRange::ALL, page, per_page)
+}
+
+/// `get_messages` limited to messages dated within `range`.
+pub fn get_messages_in(
+    conn: &Connection,
+    folder: &str,
+    range: DateRange,
     page: u32,
     per_page: u32,
 ) -> Result<Vec<CachedMessage>, String> {
@@ -262,7 +297,7 @@ pub fn get_messages(
     let sql = format!(
         "SELECT {MSG_SELECT_COLS}
          FROM messages
-         WHERE folder = ?1
+         WHERE folder = ?1 AND date_epoch >= ?4 AND date_epoch < ?5
          ORDER BY date_epoch DESC, uid DESC
          LIMIT ?2 OFFSET ?3"
     );
@@ -272,7 +307,7 @@ pub fn get_messages(
         .map_err(|e| format!("Failed to prepare get_messages: {e}"))?;
 
     let rows = stmt
-        .query_map(params![folder, per_page, offset], |row| {
+        .query_map(params![folder, per_page, offset, range.after, range.before], |row| {
             row_to_cached_message(row)
         })
         .map_err(|e| format!("Failed to query messages: {e}"))?;
@@ -292,6 +327,61 @@ pub fn count_messages(conn: &Connection, folder: &str) -> Result<u32, String> {
         |row| row.get(0),
     )
     .map_err(|e| format!("Failed to count messages: {e}"))
+}
+
+/// The number of cached messages of a folder dated within `range`.
+pub fn count_messages_in(conn: &Connection, folder: &str, range: DateRange) -> Result<u32, String> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM messages WHERE folder = ?1 AND date_epoch >= ?2 AND date_epoch < ?3",
+        params![folder, range.after, range.before],
+        |row| row.get(0),
+    )
+    .map_err(|e| format!("Failed to count messages: {e}"))
+}
+
+/// Messages and unread messages of one year of a folder (archive by year).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+pub struct YearCount {
+    pub year: i32,
+    pub count: u32,
+    pub unread: u32,
+}
+
+/// The years a folder's cached messages are dated in, newest first, with the
+/// number of messages and unread messages in each; years counted in a time
+/// zone `tz_offset_min` minutes east of UTC. Only years with mail.
+///
+/// Two index-only GROUP BYs: all messages on idx_messages_folder_date_thread,
+/// the unread ones on the partial idx_messages_folder_unread_date (V074).
+pub fn count_by_year(conn: &Connection, folder: &str, tz_offset_min: i32) -> Result<Vec<YearCount>, String> {
+    let offset_secs = i64::from(tz_offset_min) * 60;
+    let group = |sql: &str| -> Result<Vec<(i32, u32)>, String> {
+        let mut stmt = conn.prepare_cached(sql).map_err(|e| format!("Failed to prepare year counts: {e}"))?;
+        let rows = stmt
+            .query_map(params![folder, offset_secs], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|e| format!("Failed to query year counts: {e}"))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| format!("Failed to read year count row: {e}"))
+    };
+    let totals = group(
+        "SELECT CAST(strftime('%Y', date_epoch + ?2, 'unixepoch') AS INTEGER) AS y, COUNT(*)
+         FROM messages WHERE folder = ?1
+         GROUP BY y",
+    )?;
+    let unread: std::collections::HashMap<i32, u32> = group(
+        "SELECT CAST(strftime('%Y', date_epoch + ?2, 'unixepoch') AS INTEGER) AS y, COUNT(*)
+         FROM messages WHERE folder = ?1 AND flags NOT LIKE '%\\Seen%'
+         GROUP BY y",
+    )?
+    .into_iter()
+    .collect();
+    let mut years: Vec<YearCount> = totals
+        .into_iter()
+        .map(|(year, count)| YearCount { year, count, unread: unread.get(&year).copied().unwrap_or(0) })
+        .collect();
+    years.sort_by_key(|y| std::cmp::Reverse(y.year));
+    Ok(years)
 }
 
 /// A row returned by the threaded list query: the latest message in each thread
@@ -336,6 +426,19 @@ pub fn get_threaded_messages(
     page: u32,
     per_page: u32,
 ) -> Result<Vec<ThreadedMessage>, String> {
+    get_threaded_messages_in(conn, folder, DateRange::ALL, page, per_page)
+}
+
+/// `get_threaded_messages` limited to messages dated within `range`: threads
+/// are made of their messages in the range, so a conversation that spans New
+/// Year shows in both years with the messages of each.
+pub fn get_threaded_messages_in(
+    conn: &Connection,
+    folder: &str,
+    range: DateRange,
+    page: u32,
+    per_page: u32,
+) -> Result<Vec<ThreadedMessage>, String> {
     let offset = page as usize * per_page as usize;
     let wanted = offset + per_page as usize;
     if per_page == 0 {
@@ -348,12 +451,12 @@ pub fn get_threaded_messages(
         let mut stmt = conn
             .prepare_cached(&format!(
                 "SELECT uid, {THREAD_KEY} FROM messages
-                 WHERE folder = ?1
+                 WHERE folder = ?1 AND date_epoch >= ?2 AND date_epoch < ?3
                  ORDER BY date_epoch DESC, uid DESC"
             ))
             .map_err(|e| format!("Failed to prepare get_threaded_messages: {e}"))?;
         let mut rows = stmt
-            .query(params![folder])
+            .query(params![folder, range.after, range.before])
             .map_err(|e| format!("Failed to query threaded messages: {e}"))?;
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         while threads.len() < wanted {
@@ -381,11 +484,17 @@ pub fn get_threaded_messages(
                 "SELECT {THREAD_KEY}, COUNT(*),
                         SUM(CASE WHEN flags NOT LIKE '%\\Seen%' THEN 1 ELSE 0 END)
                  FROM messages
-                 WHERE folder = ? AND {THREAD_KEY} IN ({placeholders})
+                 WHERE folder = ? AND date_epoch >= ? AND date_epoch < ? AND {THREAD_KEY} IN ({placeholders})
                  GROUP BY {THREAD_KEY}"
             ))
             .map_err(|e| format!("Failed to prepare thread counts: {e}"))?;
-        let args = std::iter::once(folder).chain(chunk.iter().map(|(_, k)| k.as_str()));
+        let args = [
+            rusqlite::types::Value::from(folder.to_string()),
+            rusqlite::types::Value::from(range.after),
+            rusqlite::types::Value::from(range.before),
+        ]
+        .into_iter()
+        .chain(chunk.iter().map(|(_, k)| rusqlite::types::Value::from(k.clone())));
         let rows = stmt
             .query_map(rusqlite::params_from_iter(args), |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))
             .map_err(|e| format!("Failed to query thread counts: {e}"))?;
@@ -427,10 +536,15 @@ pub fn get_threaded_messages(
 
 /// Return the number of distinct threads in a folder (for pagination).
 pub fn count_threads(conn: &Connection, folder: &str) -> Result<u32, String> {
+    count_threads_in(conn, folder, DateRange::ALL)
+}
+
+/// The number of distinct threads among a folder's messages dated within `range`.
+pub fn count_threads_in(conn: &Connection, folder: &str, range: DateRange) -> Result<u32, String> {
     conn.query_row(
         "SELECT COUNT(DISTINCT COALESCE(thread_id, CAST(uid AS TEXT)))
-         FROM messages WHERE folder = ?1",
-        params![folder],
+         FROM messages WHERE folder = ?1 AND date_epoch >= ?2 AND date_epoch < ?3",
+        params![folder, range.after, range.before],
         |row| row.get(0),
     )
     .map_err(|e| format!("Failed to count threads: {e}"))
@@ -1287,6 +1401,125 @@ mod tests {
 
     fn tag(keyword: &str) -> crate::db::tags::TagRef {
         crate::db::tags::TagRef { id: String::new(), keyword: keyword.to_string() }
+    }
+
+    /// Helper: a message at `epoch`, read or unread, optionally a reply to `<parent@example.com>`.
+    fn insert_at(conn: &Connection, folder: &str, uid: u32, epoch: i64, seen: bool, reply: bool) {
+        let mid = format!("<y{uid}@example.com>");
+        let mid = if uid == 1 { "<parent@example.com>".to_string() } else { mid };
+        upsert_message(conn, folder, uid, UpsertMessageParams { message_id: Some(&mid), in_reply_to: reply.then_some("<parent@example.com>"), references_header: reply.then_some("<parent@example.com>"), subject: "Year", from_address: "alice@example.com", from_name: "", to_json: "[]", cc_json: "[]", date: "", date_epoch: epoch, flags_csv: if seen { "\\Seen" } else { "" }, size: 1, has_attachments: false, snippet: "", reaction: None })
+            .unwrap();
+    }
+
+    /// 2025-01-01T00:00:00Z
+    const NEW_YEAR_2025: i64 = 1_735_689_600;
+
+    #[test]
+    fn year_range_follows_the_time_zone() {
+        let r = DateRange::year(2025, 0).unwrap();
+        assert_eq!(r, DateRange { after: NEW_YEAR_2025, before: 1_767_225_600 });
+        // UTC+1: New Year comes an hour earlier in UTC.
+        let r = DateRange::year(2025, 60).unwrap();
+        assert_eq!(r.after, NEW_YEAR_2025 - 3600);
+        // UTC-5.
+        assert_eq!(DateRange::year(2025, -300).unwrap().after, NEW_YEAR_2025 + 5 * 3600);
+    }
+
+    #[test]
+    fn count_by_year_groups_in_the_users_time_zone() {
+        let conn = open_test_db();
+        ensure_folder(&conn, "Archive");
+        ensure_folder(&conn, "INBOX");
+        // 23:30 UTC on New Year's Eve: still 2024 in UTC, already 2025 in UTC+1.
+        insert_at(&conn, "Archive", 1, NEW_YEAR_2025 - 1800, true, false);
+        // 00:30 UTC on New Year's Day: 2025 in UTC and UTC+1, 2024 in UTC-5.
+        insert_at(&conn, "Archive", 2, NEW_YEAR_2025 + 1800, false, false);
+        insert_at(&conn, "Archive", 3, NEW_YEAR_2025 + 200 * 86_400, true, false);
+        // 2023, unread.
+        insert_at(&conn, "Archive", 4, NEW_YEAR_2025 - 400 * 86_400, false, false);
+        // Another folder is not counted.
+        insert_at(&conn, "INBOX", 5, NEW_YEAR_2025, false, false);
+
+        let y = |year, count, unread| YearCount { year, count, unread };
+        assert_eq!(count_by_year(&conn, "Archive", 0).unwrap(), vec![y(2025, 2, 1), y(2024, 1, 0), y(2023, 1, 1)]);
+        assert_eq!(count_by_year(&conn, "Archive", 60).unwrap(), vec![y(2025, 3, 1), y(2023, 1, 1)]);
+        assert_eq!(count_by_year(&conn, "Archive", -300).unwrap(), vec![y(2025, 1, 0), y(2024, 2, 1), y(2023, 1, 1)]);
+        assert!(count_by_year(&conn, "Empty", 0).unwrap().is_empty());
+
+        // The year's list holds exactly what the year's count says.
+        for tz in [0, 60, -300] {
+            for yc in count_by_year(&conn, "Archive", tz).unwrap() {
+                let range = DateRange::year(yc.year, tz).unwrap();
+                assert_eq!(count_messages_in(&conn, "Archive", range).unwrap(), yc.count, "{yc:?} tz {tz}");
+                assert_eq!(get_messages_in(&conn, "Archive", range, 0, 100).unwrap().len() as u32, yc.count);
+            }
+        }
+    }
+
+    #[test]
+    fn year_counts_use_index_only_scans() {
+        let conn = open_test_db();
+        let plan = |sql: &str| -> Vec<String> {
+            conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap()
+                .query_map(params!["Archive", 3600], |r| r.get::<_, String>(3))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        let all = plan("SELECT CAST(strftime('%Y', date_epoch + ?2, 'unixepoch') AS INTEGER) AS y, COUNT(*) FROM messages WHERE folder = ?1 GROUP BY y");
+        assert!(all.iter().any(|p| p.contains("COVERING INDEX")), "{all:?}");
+        let unread = plan("SELECT CAST(strftime('%Y', date_epoch + ?2, 'unixepoch') AS INTEGER) AS y, COUNT(*) FROM messages WHERE folder = ?1 AND flags NOT LIKE '%\\Seen%' GROUP BY y");
+        assert!(unread.iter().any(|p| p.contains("idx_messages_folder_unread_date")), "{unread:?}");
+    }
+
+    #[test]
+    fn year_list_pages_through_one_year_only() {
+        let conn = open_test_db();
+        ensure_folder(&conn, "Archive");
+        // 120 messages in 2025 (one a day), 30 in 2024, 10 in 2026.
+        for i in 0..120u32 {
+            insert_at(&conn, "Archive", 1000 + i, NEW_YEAR_2025 + i64::from(i) * 86_400, true, false);
+        }
+        for i in 0..30u32 {
+            insert_at(&conn, "Archive", 2000 + i, NEW_YEAR_2025 - 86_400 * (1 + i64::from(i)), true, false);
+        }
+        for i in 0..10u32 {
+            insert_at(&conn, "Archive", 3000 + i, 1_767_225_600 + i64::from(i) * 86_400, true, false);
+        }
+        let year = DateRange::year(2025, 0).unwrap();
+        assert_eq!(count_threads_in(&conn, "Archive", year).unwrap(), 120);
+        assert_eq!(count_threads(&conn, "Archive").unwrap(), 160);
+        let mut seen = Vec::new();
+        for page in 0..3 {
+            let rows = get_threaded_messages_in(&conn, "Archive", year, page, 50).unwrap();
+            assert_eq!(rows.len(), [50, 50, 20][page as usize], "page {page}");
+            seen.extend(rows.iter().map(|t| t.msg.uid));
+            let flat = get_messages_in(&conn, "Archive", year, page, 50).unwrap();
+            assert_eq!(flat.iter().map(|m| m.uid).collect::<Vec<_>>(), rows.iter().map(|t| t.msg.uid).collect::<Vec<_>>());
+        }
+        // Newest first, every message of the year once, none of another year.
+        let expected: Vec<u32> = (0..120u32).rev().map(|i| 1000 + i).collect();
+        assert_eq!(seen, expected);
+        assert!(get_threaded_messages_in(&conn, "Archive", year, 3, 50).unwrap().is_empty());
+    }
+
+    #[test]
+    fn year_threads_count_only_the_years_messages() {
+        let conn = open_test_db();
+        ensure_folder(&conn, "Archive");
+        // A conversation across New Year: started in 2024, answered twice in 2025.
+        insert_at(&conn, "Archive", 1, NEW_YEAR_2025 - 86_400, true, false);
+        insert_at(&conn, "Archive", 2, NEW_YEAR_2025 + 86_400, false, true);
+        insert_at(&conn, "Archive", 3, NEW_YEAR_2025 + 2 * 86_400, true, true);
+        let all = get_threaded_messages(&conn, "Archive", 0, 10).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].thread_count, 3);
+
+        let y2025 = get_threaded_messages_in(&conn, "Archive", DateRange::year(2025, 0).unwrap(), 0, 10).unwrap();
+        assert_eq!((y2025[0].msg.uid, y2025[0].thread_count, y2025[0].unread_count), (3, 2, 1));
+        let y2024 = get_threaded_messages_in(&conn, "Archive", DateRange::year(2024, 0).unwrap(), 0, 10).unwrap();
+        assert_eq!((y2024[0].msg.uid, y2024[0].thread_count, y2024[0].unread_count), (1, 1, 0));
     }
 
     #[test]

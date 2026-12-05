@@ -28,6 +28,71 @@ pub(crate) struct ListMessagesQuery {
     /// or list every message on its own row (`threads=false`).
     #[serde(default = "default_true")]
     pub(crate) threads: bool,
+    /// Only the messages dated in this calendar year (archive by year),
+    /// counted in the time zone `tz_offset` minutes east of UTC.
+    #[serde(default)]
+    pub(crate) year: Option<i32>,
+    /// Minutes east of UTC at New Year in the user's time zone (the browser's
+    /// `-new Date(year, 0, 1).getTimezoneOffset()`); 0 when left out.
+    #[serde(default)]
+    pub(crate) tz_offset: Option<i32>,
+}
+
+/// Earliest and latest year `year=` accepts (1970 holds mail without a date).
+pub(crate) const YEAR_RANGE: std::ops::RangeInclusive<i32> = 1900..=9999;
+/// Widest offsets from UTC in use (UTC-12 to UTC+14), in minutes.
+pub(crate) const TZ_OFFSET_RANGE: std::ops::RangeInclusive<i32> = -720..=840;
+
+/// Check a `tz_offset` query value (None = UTC).
+pub(crate) fn validate_tz_offset(tz_offset: Option<i32>) -> Result<i32, crate::error::AppError> {
+    let tz = tz_offset.unwrap_or(0);
+    if !TZ_OFFSET_RANGE.contains(&tz) {
+        return Err(crate::error::AppError::BadRequest("tz_offset must be between -720 and 840 minutes".to_string()));
+    }
+    Ok(tz)
+}
+
+impl ListMessagesQuery {
+    /// The date range `year`/`tz_offset` ask for (`DateRange::ALL` without a
+    /// year), or a 400 for values out of range.
+    pub(crate) fn date_range(&self) -> Result<crate::db::messages::DateRange, crate::error::AppError> {
+        use crate::db::messages::DateRange;
+        let tz = validate_tz_offset(self.tz_offset)?;
+        let Some(year) = self.year else {
+            return Ok(DateRange::ALL);
+        };
+        if !YEAR_RANGE.contains(&year) {
+            return Err(crate::error::AppError::BadRequest("year must be between 1900 and 9999".to_string()));
+        }
+        DateRange::year(year, tz).ok_or_else(|| crate::error::AppError::BadRequest("invalid year".to_string()))
+    }
+}
+
+/// Query parameters for `GET /api/folders/:folder/years`.
+#[derive(Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+pub(crate) struct FolderYearsQuery {
+    /// Minutes east of UTC at New Year in the user's time zone; 0 when left out.
+    #[serde(default)]
+    pub(crate) tz_offset: Option<i32>,
+}
+
+/// Response for `GET /api/folders/:folder/years`: the years the folder's
+/// cached messages are dated in, newest first.
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+pub(crate) struct FolderYearsResponse {
+    pub(crate) years: Vec<crate::db::messages::YearCount>,
+    /// Messages of the folder in Rave's cache (the sum of the years' counts).
+    pub(crate) cached_count: u32,
+    /// Messages in the folder on the server at the last check.
+    pub(crate) total_count: u32,
+    /// False while the cache does not hold every message of the folder yet:
+    /// the counts are what is cached so far and the sync worker is filling in
+    /// the rest (the client shows that it is still syncing).
+    pub(crate) complete: bool,
 }
 
 fn default_true() -> bool {

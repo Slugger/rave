@@ -13,4 +13,14 @@ refresh: boolean,
  * Group the list into conversations (one row per thread, the default),
  * or list every message on its own row (`threads=false`).
  */
-threads: boolean, };
+threads: boolean, 
+/**
+ * Only the messages dated in this calendar year (archive by year),
+ * counted in the time zone `tz_offset` minutes east of UTC.
+ */
+year: number | null, 
+/**
+ * Minutes east of UTC at New Year in the user's time zone (the browser's
+ * `-new Date(year, 0, 1).getTimezoneOffset()`); 0 when left out.
+ */
+tz_offset: number | null, };

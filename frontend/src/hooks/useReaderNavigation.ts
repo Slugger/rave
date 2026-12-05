@@ -25,6 +25,7 @@ export function useReaderNavigation(): {
   open: (target: ReaderTarget) => void;
 } {
   const activeFolder = useUiStore((s) => s.activeFolder);
+  const activeYear = useUiStore((s) => s.activeYear);
   const activeTagId = useUiStore((s) => s.activeTagId);
   const selectedUid = useUiStore((s) => s.selectedMessageUid);
   const searchActive = useUiStore((s) => s.searchActive);
@@ -32,7 +33,7 @@ export function useReaderNavigation(): {
   const searchSortOrder = useUiStore((s) => s.searchSortOrder);
   const inSearch = searchActive && isValidCommittedSearch(normalizeSearchQuery(searchQuery));
 
-  const { data: folderData } = useMessages(inSearch || activeTagId ? "" : activeFolder);
+  const { data: folderData } = useMessages(inSearch || activeTagId ? "" : activeFolder, activeYear);
   const { data: tagData } = useTagMessages(inSearch ? null : activeTagId);
   const { data: searchData } = useSearch(inSearch ? searchQuery : "", undefined, searchSortOrder);
 

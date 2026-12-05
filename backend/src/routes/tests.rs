@@ -1560,6 +1560,101 @@
     }
 
     #[tokio::test]
+    async fn archive_by_year_counts_and_lists_one_year() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let dd = data_dir.path().to_str().unwrap();
+        let config = test_config_with_imap(static_dir.path().to_str().unwrap(), dd);
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let archive_id = crate::folder_cipher::FolderCipher::from_session_token(&token).encrypt("Archive");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(dd, &user_hash);
+        // 2025-01-01T00:00:00Z
+        const NEW_YEAR: i64 = 1_735_689_600;
+        {
+            let conn = test_open_db(dd, &user_hash);
+            // The server has 7 messages; 6 are cached so far.
+            crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name: "Archive", delimiter: Some("/"), parent: None, flags_csv: "\\Archive", is_subscribed: true, total_count: 7, unread_count: 1, uid_validity: 7, highest_modseq: 0 }).unwrap();
+            let msg = |uid: u32, epoch: i64, flags: &'static str| {
+                let id = format!("<m{uid}@example.com>");
+                crate::db::messages::upsert_message(&conn, "Archive", uid, UpsertMessageParams { message_id: Some(&id), in_reply_to: None, references_header: None, subject: "S", from_address: "a@example.com", from_name: "A", to_json: "[]", cc_json: "[]", date: "", date_epoch: epoch, flags_csv: flags, size: 1, has_attachments: false, snippet: "", reaction: None }).unwrap();
+            };
+            // 2025: five messages, one unread; the first at 00:30 UTC on New Year's Day.
+            msg(1, NEW_YEAR + 1800, "\\Seen");
+            msg(2, NEW_YEAR + 86_400, "");
+            msg(3, NEW_YEAR + 2 * 86_400, "\\Seen");
+            msg(4, NEW_YEAR + 3 * 86_400, "\\Seen");
+            msg(5, NEW_YEAR + 4 * 86_400, "\\Seen");
+            // 2024.
+            msg(6, NEW_YEAR - 10 * 86_400, "\\Seen");
+            conn.execute("UPDATE folders SET messages_updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')", []).unwrap();
+        }
+        let mock = MockImapClient::new().with_error(crate::imap::error::ImapError::AuthenticationFailed);
+        let imap_client: Arc<dyn ImapClient> = Arc::new(mock);
+        let app = create_router(AppServices { config, store, imap_client, search_engine: test_search_engine(dd), db_pool_manager: test_db_pool_manager(dd), ..test_services("/tmp") });
+
+        let call = |path: String| {
+            let app = app.clone();
+            let mut req = Request::builder().uri(path).header("x-requested-with", "XMLHttpRequest");
+            for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+                req = req.header(name, value);
+            }
+            async move {
+                let response = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+                let status = response.status();
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                (status, serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default())
+            }
+        };
+
+        // Years, newest first, with their unread messages; not complete yet (6 of 7).
+        let (status, json) = call(format!("/api/folders/{archive_id}/years?tz_offset=60")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["years"], serde_json::json!([{ "year": 2025, "count": 5, "unread": 1 }, { "year": 2024, "count": 1, "unread": 0 }]));
+        assert_eq!(json["cached_count"], 6);
+        assert_eq!(json["total_count"], 7);
+        assert_eq!(json["complete"], false);
+        // UTC-5: the message of 00:30 UTC on New Year's Day is still 2024 there.
+        let (_, json) = call(format!("/api/folders/{archive_id}/years?tz_offset=-300")).await;
+        assert_eq!(json["years"][0]["count"], 4);
+        assert_eq!(json["years"][1]["count"], 2);
+
+        // Page 2 of 2025 (two per page), newest first.
+        let (status, json) = call(format!("/api/folders/{archive_id}/messages?year=2025&tz_offset=60&per_page=2&page=1")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["total_count"], 5);
+        let uids: Vec<u64> = json["messages"].as_array().unwrap().iter().map(|m| m["uid"].as_u64().unwrap()).collect();
+        assert_eq!(uids, vec![3, 2]);
+        let (_, json) = call(format!("/api/folders/{archive_id}/messages?year=2025&tz_offset=60&per_page=2&page=2&threads=false")).await;
+        assert_eq!(json["messages"].as_array().unwrap().iter().map(|m| m["uid"].as_u64().unwrap()).collect::<Vec<_>>(), vec![1]);
+        // In UTC-5 the New Year's Day message belongs to 2024.
+        let (_, json) = call(format!("/api/folders/{archive_id}/messages?year=2024&tz_offset=-300")).await;
+        assert_eq!(json["total_count"], 2);
+        // Without a year: the whole folder, as before.
+        let (_, json) = call(format!("/api/folders/{archive_id}/messages?per_page=50")).await;
+        assert_eq!(json["total_count"], 6);
+
+        // Input validation.
+        for query in ["year=1899", "year=10000", "year=abc", "year=2025&tz_offset=841", "year=2025&tz_offset=-721"] {
+            let (status, _) = call(format!("/api/folders/{archive_id}/messages?{query}")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+        }
+        for query in ["tz_offset=900", "tz_offset=x"] {
+            let (status, _) = call(format!("/api/folders/{archive_id}/years?{query}")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+        }
+
+        // Once every message is cached the counts are complete.
+        {
+            let conn = test_open_db(dd, &user_hash);
+            conn.execute("UPDATE folders SET total_count = 6 WHERE name = 'Archive'", []).unwrap();
+        }
+        let (_, json) = call(format!("/api/folders/{archive_id}/years")).await;
+        assert_eq!(json["complete"], true);
+    }
+
+    #[tokio::test]
     async fn display_preferences_carry_layout_options() {
         let t = TagTestApp::new();
         let (status, prefs) = t.call("GET", "/api/settings/display", None).await;
@@ -1567,6 +1662,13 @@
         assert_eq!(prefs["reading_pane"], "right");
         assert_eq!(prefs["conversation_view"], true);
         assert_eq!(prefs["mark_read_delay"], 0);
+        assert_eq!(prefs["archive_by_year"], true);
+
+        let (status, prefs) = t
+            .call("PUT", "/api/settings/display", Some(serde_json::json!({ "archive_by_year": false })))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(prefs["archive_by_year"], false);
 
         let (status, prefs) = t
             .call("PUT", "/api/settings/display", Some(serde_json::json!({ "reading_pane": "bottom", "conversation_view": false, "mark_read_delay": 5 })))

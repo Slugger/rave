@@ -15,6 +15,23 @@ describe("urlState", () => {
     expect(viewToHash({ ...DEFAULT_VIEW, folder: "Old/Jobb", uid: 5 })).toBe("#/mail/Old%2FJobb/5");
   });
 
+  it("round-trips a year of the archive", () => {
+    const views = [
+      { ...DEFAULT_VIEW, folder: "Archive", year: 2025 },
+      { ...DEFAULT_VIEW, folder: "Archive", year: 2025, uid: 7, query: "invoice" },
+    ];
+    for (const v of views) {
+      expect(hashToView(viewToHash(v))).toEqual(v);
+    }
+    expect(viewToHash(views[0])).toBe("#/mail/Archive?year=2025");
+    expect(viewToHash(views[1])).toBe("#/mail/Archive/7?year=2025&q=invoice");
+    // Not a year: the whole folder.
+    expect(hashToView("#/mail/Archive?year=abc")?.year).toBeNull();
+    expect(hashToView("#/mail/Archive?year=20255")?.year).toBeNull();
+    // A tag view has no year.
+    expect(hashToView("#/tag/t1?year=2025")?.year).toBeNull();
+  });
+
   it("round-trips the other views", () => {
     expect(hashToView(viewToHash({ ...DEFAULT_VIEW, viewMode: "settings", settingsTab: "filters" }))?.settingsTab).toBe("filters");
     expect(hashToView("#/contacts")?.viewMode).toBe("contacts");

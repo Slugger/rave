@@ -3,7 +3,8 @@
 import { Keyboard, PanelBottom, PanelRight, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useUiStore } from "@/stores/useUiStore";
-import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
+import { useDisplayPreferences, useUpdateDisplayPreferences } from "@/hooks/useDisplayPreferences";
+import { Switch } from "@/components/ui/switch";
 import { useLayoutPrefs } from "@/hooks/useLayoutPrefs";
 import { useTranslations } from "@/lib/i18n";
 import { ResetButton, SegmentedControl, SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
@@ -15,6 +16,7 @@ const MARK_READ_SECONDS = [2, 5, 10];
 export function ReadingSettings() {
   const { data: prefs, isLoading } = useDisplayPreferences();
   const layout = useLayoutPrefs();
+  const updatePrefs = useUpdateDisplayPreferences();
   const t = useTranslations("settings.reading");
   const tt = useTranslations("time");
   const tc = useTranslations("common");
@@ -28,6 +30,7 @@ export function ReadingSettings() {
     layout.setReadingPane("right");
     layout.setConversationView(true);
     layout.setMarkReadDelay(0);
+    if (prefs?.archive_by_year === false) updatePrefs.mutate({ archive_by_year: true });
   };
 
   if (isLoading) return <SettingsLoading label={t("loading")} />;
@@ -57,6 +60,13 @@ export function ReadingSettings() {
               { value: "off", label: tc("off") },
             ]}
             onChange={(v) => layout.setConversationView(v === "on")}
+          />
+        </SettingsRow>
+        <SettingsRow id="setting-archive-by-year" label={t("archiveByYear")} description={t("archiveByYearDescription")}>
+          <Switch
+            aria-label={t("archiveByYear")}
+            checked={prefs.archive_by_year !== false}
+            onChange={(on) => updatePrefs.mutate({ archive_by_year: on })}
           />
         </SettingsRow>
         <SettingsRow id="setting-mark-read" label={t("markRead")} description={t("markReadDescription")}>

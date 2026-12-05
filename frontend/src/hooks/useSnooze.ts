@@ -8,6 +8,7 @@ import { resolveFolderId } from "@/lib/folders";
 import { useUiStore } from "@/stores/useUiStore";
 import type { MessagesResponse } from "@/types/message";
 import { DEFAULT_SNOOZED_FOLDER, rememberSnoozedFolder } from "@/lib/snoozedFolder";
+import { patchMessageLists, restoreMessageLists, shownListKey, snapshotMessageLists } from "@/lib/messageLists";
 
 export { DEFAULT_SNOOZED_FOLDER };
 
@@ -79,29 +80,29 @@ export function useSnooze() {
       if (folder === snoozed) return { prev: undefined };
       // Like a move: the rows leave the list at once, and the next one opens.
       const { selectedMessageUid, selectMessage } = useUiStore.getState();
-      const prev = queryClient.getQueryData<InfiniteData<MessagesResponse>>(["messages", folder]);
+      const shown = queryClient.getQueryData<InfiniteData<MessagesResponse>>(shownListKey(folder));
       if (selectedMessageUid !== null && uids.includes(selectedMessageUid)) {
-        const all = prev?.pages.flatMap((p) => p.messages) ?? [];
+        const all = shown?.pages.flatMap((p) => p.messages) ?? [];
         const idx = all.findIndex((m) => m.uid === selectedMessageUid);
         const rest = all.filter((m) => !uids.includes(m.uid));
         const next = all.slice(idx + 1).find((m) => !uids.includes(m.uid)) ?? rest[rest.length - 1] ?? null;
         selectMessage(idx >= 0 ? (next?.uid ?? null) : null);
       }
       await queryClient.cancelQueries({ queryKey: ["messages", folder] });
-      if (prev) {
-        queryClient.setQueryData<InfiniteData<MessagesResponse>>(["messages", folder], {
-          ...prev,
-          pages: prev.pages.map((page) => ({
-            ...page,
-            messages: page.messages.filter((m) => !uids.includes(m.uid)),
-            total_count: Math.max(0, page.total_count - page.messages.filter((m) => uids.includes(m.uid)).length),
-          })),
-        });
-      }
+      // Every loaded list of the folder (the whole one, a year of the archive).
+      const prev = snapshotMessageLists(queryClient, folder);
+      patchMessageLists(queryClient, folder, (old) => ({
+        ...old,
+        pages: old.pages.map((page) => ({
+          ...page,
+          messages: page.messages.filter((m) => !uids.includes(m.uid)),
+          total_count: Math.max(0, page.total_count - page.messages.filter((m) => uids.includes(m.uid)).length),
+        })),
+      }));
       return { prev };
     },
-    onError: (_err, { folder }, context) => {
-      if (context?.prev) queryClient.setQueryData(["messages", folder], context.prev);
+    onError: (_err, _vars, context) => {
+      restoreMessageLists(queryClient, context?.prev);
     },
     onSettled: (data, _err, { folder }) => {
       void queryClient.invalidateQueries({ queryKey: ["messages", folder] });

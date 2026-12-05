@@ -130,6 +130,7 @@ pub async fn list_messages(
         ..
     } = services;
     let folder = cipher_for(&session).decrypt(&folder_id)?;
+    let range = query.date_range()?;
     let mut syncing = false;
 
     // Check the cache and, if the folder isn't fresh, gather what we need to
@@ -316,24 +317,25 @@ pub async fn list_messages(
         let folder = folder.clone();
         db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
             let (threaded, total_count) = if query.threads {
-                let threaded = db::messages::get_threaded_messages(conn, &folder, query.page, query.per_page)?;
-                let total_count = db::messages::count_threads(conn, &folder)?;
+                let threaded = db::messages::get_threaded_messages_in(conn, &folder, range, query.page, query.per_page)?;
+                let total_count = db::messages::count_threads_in(conn, &folder, range)?;
 
                 // For Drafts, keep total_count in sync with thread count so the folder
                 // badge matches the list (raw IMAP EXISTS inflates it when phantom
-                // copies exist).
-                if let Ok(Some(f)) = db::folders::get_folder(conn, &folder)
+                // copies exist). Not from one year's list.
+                if range == db::messages::DateRange::ALL
+                    && let Ok(Some(f)) = db::folders::get_folder(conn, &folder)
                     && f.flags.contains("\\Drafts") {
                         let _ = db::folders::set_folder_total_count(conn, &folder, total_count);
                     }
                 (threaded, total_count)
             } else {
                 // Conversation view off: every message on its own row.
-                let threaded = db::messages::get_messages(conn, &folder, query.page, query.per_page)?
+                let threaded = db::messages::get_messages_in(conn, &folder, range, query.page, query.per_page)?
                     .into_iter()
                     .map(db::messages::ThreadedMessage::single)
                     .collect();
-                (threaded, db::messages::count_messages(conn, &folder)?)
+                (threaded, db::messages::count_messages_in(conn, &folder, range)?)
             };
 
             // Batch-fetch tags for all messages in this page.
@@ -353,6 +355,7 @@ pub async fn list_messages(
         page_messages = threaded.len(),
         page = query.page,
         per_page = query.per_page,
+        year = ?query.year,
         "list_messages: returning results"
     );
 
@@ -393,6 +396,41 @@ pub async fn list_messages(
         syncing,
     })
     .into_response())
+}
+
+/// `GET /api/folders/:folder/years?tz_offset=60`
+///
+/// Archive by year: the years the folder's cached messages are dated in
+/// (newest first, only years with mail), each with its message and unread
+/// counts, counted in the user's time zone. Answered from the cache alone; a
+/// folder whose cache is not complete yet (`complete: false`) wakes the sync
+/// worker, which backfills the missing headers and announces them over the
+/// WebSocket, and the client asks again.
+pub async fn list_folder_years(
+    Extension(session): Extension<SessionState>,
+    services: super::AppServices,
+    Path(folder_id): Path<FolderId>,
+    Query(query): Query<FolderYearsQuery>,
+) -> Result<Response, AppError> {
+    let folder = cipher_for(&session).decrypt(&folder_id)?;
+    let tz = validate_tz_offset(query.tz_offset)?;
+    let response = db::pool::with_user_db(&services.db_pool_manager, &session.user_hash, move |conn| {
+        let years = db::messages::count_by_year(conn, &folder, tz)?;
+        let cached_count: u32 = years.iter().map(|y| y.count).sum();
+        let server = db::folders::get_folder(conn, &folder)?;
+        // Never checked against the server (uid_validity 0): not known to be complete.
+        let complete = server.as_ref().is_some_and(|f| f.uid_validity != 0 && cached_count >= f.total_count);
+        let total_count = server.map(|f| f.total_count).unwrap_or(0).max(cached_count);
+        Ok(FolderYearsResponse { years, cached_count, total_count, complete })
+    })
+    .await
+    .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
+
+    if !response.complete {
+        let creds = build_creds(&session, &services.config)?;
+        services.sync_worker_manager.ensure_worker(session.user_hash.clone(), creds).notify_one();
+    }
+    Ok(Json(response).into_response())
 }
 
 // ---------------------------------------------------------------------------

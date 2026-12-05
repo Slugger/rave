@@ -115,6 +115,8 @@ lists what your mail server adds (IMAP NOTIFY, ManageSieve, LMTP).
 - A phone layout with swipe actions and pull to refresh; a three-pane desktop with movable compose
   windows. Conversations as a tree, tags, stars, undo, keyboard shortcuts, dark theme, several
   accounts side by side.
+- A big archive folder by year: the years sit under it in the folder list with their counts, and
+  each opens the archive's list for that year.
 - English and Swedish, following the browser ([translations welcome](docs/translating.md)).
 
 **Privacy and security**

@@ -1,14 +1,16 @@
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { renderWithIntl } from "@/test/intl";
 import { ReadingSettings } from "../ReadingSettings";
 import { ChangePasswordCard } from "../ChangePasswordCard";
 
+const updatePrefs = vi.fn();
 vi.mock("@/hooks/useDisplayPreferences", () => ({
   useDisplayPreferences: () => ({
     data: { reading_pane: "right", conversation_view: true, mark_read_delay: 0 },
     isLoading: false,
   }),
+  useUpdateDisplayPreferences: () => ({ mutate: updatePrefs }),
 }));
 vi.mock("@/hooks/useLayoutPrefs", () => ({
   useLayoutPrefs: () => ({ setReadingPane: vi.fn(), setConversationView: vi.fn(), setMarkReadDelay: vi.fn() }),
@@ -25,6 +27,15 @@ describe("settings in Swedish", () => {
     expect(screen.getByText("När det öppnas")).toBeDefined();
     expect(screen.getByText("5 s")).toBeDefined();
     expect(screen.getByText("Aldrig")).toBeDefined();
+    expect(screen.getByText("Visa arkivet per år")).toBeDefined();
+  });
+
+  it("archive by year is on by default and switches off", () => {
+    renderWithIntl(<ReadingSettings />);
+    const toggle = screen.getByRole("switch", { name: "Show the archive by year" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggle);
+    expect(updatePrefs).toHaveBeenCalledWith({ archive_by_year: false });
   });
 
   it("Reading tab in English keeps its wording", () => {

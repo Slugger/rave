@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { translate } from "@/lib/i18n";
 import { apiGet, apiPost, apiPut, apiDelete } from "@/lib/api";
@@ -9,7 +9,8 @@ import { resolveFolderId } from "@/lib/folders";
 import { noteOwnFlagChange } from "@/lib/ownFlagChanges";
 import type { Tag, MessageTag } from "@/types/tag";
 import type { TagMessagesResult } from "@/types/generated/TagMessagesResult";
-import type { MessageDetail, MessageHeader, MessagesResponse } from "@/types/message";
+import type { MessageDetail, MessageHeader } from "@/types/message";
+import { patchMessageLists } from "@/lib/messageLists";
 
 interface ListTagsResponse {
   tags: Tag[];
@@ -69,8 +70,7 @@ function patchTagged(
   }
   for (const [folder, uids] of byFolder) {
     noteOwnFlagChange(folder);
-    queryClient.setQueryData<InfiniteData<MessagesResponse>>(["messages", folder], (old) =>
-      old && {
+    patchMessageLists(queryClient, folder, (old) => ({
         ...old,
         pages: old.pages.map((page) => ({
           ...page,
@@ -84,8 +84,7 @@ function patchTagged(
               : m,
           ),
         })),
-      },
-    );
+      }));
     for (const uid of uids) {
       queryClient.setQueryData<MessageDetail>(["message", folder, uid], (old) =>
         old && { ...old, flags: withKeyword(old.flags, tag.keyword, add) },

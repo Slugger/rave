@@ -36,6 +36,8 @@ export interface DisplayPreferences {
   reading_pane?: ReadingPanePosition;
   conversation_view?: boolean;
   mark_read_delay?: number;
+  /** The archive folder's years in the folder tree (on unless switched off). */
+  archive_by_year?: boolean;
 }
 
 interface UpdateDisplayPreferences {
@@ -60,6 +62,8 @@ interface UpdateDisplayPreferences {
   reading_pane?: ReadingPanePosition;
   conversation_view?: boolean;
   mark_read_delay?: number;
+  /** The archive folder's years in the folder tree (on unless switched off). */
+  archive_by_year?: boolean;
 }
 
 /** Safely parse the mobile_nav_tabs JSON array. Malformed input returns []. */
