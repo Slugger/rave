@@ -146,7 +146,9 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             theme: "system".to_string(),
             language: DEFAULT_LANGUAGE.to_string(),
             compose_format: "html".to_string(),
-            deep_index: false,
+            // Full-text search (bodies and attachments) is what people come for:
+            // on for new users; a stored row keeps the user's own choice.
+            deep_index: true,
             animation_mode: None,
             updated_at: String::new(),
             mobile_nav_style: None,
@@ -179,7 +181,7 @@ pub fn update_preferences(
     conn.execute(
         // The reader swipe defaults are set here: their column defaults (V059) were swapped by V060.
         // So is the language: its column default is still 'en' (V013), now "auto" (V062).
-        "INSERT OR IGNORE INTO display_preferences (id, reader_swipe_right, reader_swipe_left, language) VALUES (1, ?1, ?2, ?3)",
+        "INSERT OR IGNORE INTO display_preferences (id, reader_swipe_right, reader_swipe_left, language, deep_index) VALUES (1, ?1, ?2, ?3, 1)",
         rusqlite::params![DEFAULT_READER_SWIPE_RIGHT, DEFAULT_READER_SWIPE_LEFT, DEFAULT_LANGUAGE],
     )
     .map_err(|e| format!("Failed to ensure preferences row: {e}"))?;
@@ -1021,4 +1023,17 @@ mod tests {
         let prefs = get_preferences(&conn).unwrap();
         assert_eq!(prefs.reader_swipe_left, "none");
     }
+
+    #[test]
+    fn full_text_indexing_is_on_for_new_users_and_a_choice_is_kept() {
+        let conn = crate::db::pool::open_test_db();
+        assert!(get_preferences(&conn).unwrap().deep_index, "no row yet: on");
+        // The first saved preference (any) creates the row with indexing on.
+        update_preferences(&conn, &UpdateDisplayPreferences { theme: Some("dark".into()), ..Default::default() }).unwrap();
+        assert!(get_preferences(&conn).unwrap().deep_index);
+        // Turned off by the user: stays off.
+        update_preferences(&conn, &UpdateDisplayPreferences { deep_index: Some(false), ..Default::default() }).unwrap();
+        assert!(!get_preferences(&conn).unwrap().deep_index);
+    }
+
 }

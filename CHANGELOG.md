@@ -34,6 +34,9 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- **Full-text indexing is on for new users** (Settings → Search → Search indexing: Full text):
+  search over message bodies and attachment text works without changing a setting. Users who
+  already saved preferences keep their choice.
 - **Settings: My account.** The mailbox and its addresses, connected accounts, sign-in, security
   and PGP keys are one group, *My account*. Status moved to its own group, *Server*. Tab links are
   unchanged.

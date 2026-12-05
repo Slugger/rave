@@ -51,8 +51,9 @@ The default types are `application/pdf`, `application/msword`, `application/vnd.
 Attachments sent as `application/octet-stream` are judged by their file name (`.pdf`, `.docx`,
 `.xlsx`, `.odt`, `.eml`, ...). Images, archives, audio and video are never sent.
 
-Each user also needs **Settings → Search → Search indexing: Full text** (the deep indexer): Rave
-reads attachments when it fetches message bodies for the index.
+Rave reads attachments when it fetches message bodies for the index, which needs **Settings →
+Search → Search indexing: Full text** (the deep indexer). It is on for new users; users who had
+Rave before December 2026 and never turned it on still have it off.
 
 ## How it works
 
