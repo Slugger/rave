@@ -37,6 +37,8 @@ WORKDIR /app/backend
 
 # Copy manifests first for dependency caching
 COPY backend/Cargo.toml backend/Cargo.lock ./
+# Patched crates ([patch.crates-io] in Cargo.toml), needed to resolve dependencies.
+COPY backend/vendor/ vendor/
 
 # Copy migrations (needed at compile time by refinery embed_migrations! macro)
 COPY backend/migrations/ migrations/
