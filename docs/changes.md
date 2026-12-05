@@ -18,13 +18,22 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   retries with backoff and a resumable backfill for mail indexed before. Results name the
   attachment that matched; `filename:` searches names. `SERVER_SEARCH=auto` stops asking the IMAP
   server once Rave's index covers the mailbox, so Dovecot can run without FTS.
+- **Accounts** ([other-accounts.md](other-accounts.md)): Settings → Accounts is built around
+  accounts, like Apple's Internet Accounts: *Your mailbox* (the sign-in mailbox and its addresses,
+  each with sender name, signature, Reply-To and *Send through*) and *Connected accounts*, a card
+  per account with its services (receive, send, sender identity, Google calendar; CalDAV and
+  contacts marked as coming later). Adding one takes the address, finds the servers, lets you pick
+  the services and signs in once (one Google sign-in serves mail and calendar). Identities, fetch
+  accounts and Google calendar connections are linked (V069); removing an account asks about its
+  identity and calendar and never touches mail already here.
 - **Other accounts** ([other-accounts.md](other-accounts.md)): fetch mail from other IMAP accounts
   into the mailbox, in the background with IDLE, deduplicated by a ledger of Message-IDs, delivered
   over LMTP (so Sieve, quota and duplicate checks run) or IMAP APPEND. Spam folder fetching and spam
   reporting back to the source both ways, found from the cache so moves in any client count.
   Cleanup at the source moves only mail known to be here into the source's trash (Gmail: All Mail →
   Trash, as Gmail IMAP only drops a label otherwise). Server found by ISPDB/autoconfig/SRV; *Sign in
-  with Google / Microsoft* with XOAUTH2.
+  with Google / Microsoft* with XOAUTH2. *Deliver to folder* puts an account's mail into a folder of
+  its own (APPEND, made when missing; with LMTP and filters Sieve decides).
 - **Send through, per identity**: send through a connected account or any SMTP server (relay),
   chosen by the From identity on every send path including the outbox worker.
 
@@ -175,7 +184,7 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   a restart are listed and can be signed out too. Push subscriptions are listed (by push service) and
   can be removed. `GET /api/auth/sessions`, `DELETE /api/auth/sessions/{id}`,
   `POST /api/auth/sessions/sign-out-others`, `GET`/`DELETE /api/push/devices`.
-- **Status** (Settings → Account): the IDLE connection's state (or its last error), the last
+- **Status** (Settings → Security & status): the IDLE connection's state (or its last error), the last
   successful sync, the background watch, push devices and when a push was last sent (since the server
   started); mailbox usage, the size of the user's database and search index on the server; *Rebuild
   search index* (clears the user's index and indexes the cached headers and bodies again,
@@ -218,7 +227,8 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   (re-read from the stored message, LAN and loopback targets refused, no redirects followed), or else
   the unsubscribe mail to the list's `mailto:` address from the default identity; a list with only a
   web page opens it in a new tab. Not shown in Junk or Trash.
-- **Settings → Account** holds the account list, *Add account*, *Sign out* and the keyboard shortcuts;
+- **Settings → Sign-in** (once *Account*) holds the signed-in mailboxes, signing in to another and
+  *Sign out* (the keyboard shortcuts are under Reading);
   the account switcher only appears with more than one account, and the side rail is reduced to the
   views, theme and Settings.
 - **Send later**: the arrow next to *Send* offers Tomorrow 08:00, Monday 08:00, In 1 hour or a
@@ -237,7 +247,7 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   *Accept / Maybe / Decline*; the answer goes to the organizer as a `METHOD:REPLY` from the invited
   identity, so Google Calendar, Outlook and Apple Calendar record it.
   Google Calendar's own Yes/No/Maybe buttons inside such a mail (which only lead to Google) are hidden.
-- **Google calendars** (`GOOGLE_*`): connect one or more Google accounts under Settings → Calendars and
+- **Google calendars** (`GOOGLE_*`): connect one or more Google accounts under Settings → Accounts → Connected accounts and
   pick which calendars to show. Events are synced incrementally (sync tokens, recurring events
   expanded) and shown next to Rav's own; a meeting seen through two accounts is shown once. New
   events can be created in any writable Google calendar, and Google events edited or deleted (guests

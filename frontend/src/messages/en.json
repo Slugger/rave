@@ -153,7 +153,7 @@
     },
     "composing": {
       "title": "Composing",
-      "description": "Writing and sending messages. Signatures are set per sender identity (Mail › Identities).",
+      "description": "Writing and sending messages. Signatures are set per sender identity (Accounts › Your mailbox, and on each connected account).",
       "loading": "Loading settings...",
       "writing": "Writing",
       "composeFormat": "Compose format",
@@ -523,7 +523,7 @@
       "releaseNotes": "Release notes",
       "releaseNotesDescription": "What changed in each version",
       "openGithub": "Open on GitHub",
-      "otherAccounts": "Other accounts",
+      "otherAccounts": "Connected accounts",
       "otherAccountsFetched": "{count, plural, =0 {Nothing fetched today} one {# message fetched today} other {# messages fetched today}}",
       "otherAccountsLast": "Last checked {ago}",
       "otherAccountsNever": "Not checked yet",

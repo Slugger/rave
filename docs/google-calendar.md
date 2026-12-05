@@ -1,6 +1,6 @@
 # Google calendars
 
-Rave can show and edit the calendars of one or more Google accounts (Settings → Calendars). Rave
+Rave can show and edit the calendars of one or more Google accounts (Settings → Accounts → Connected accounts, the account's Calendar service). Rave
 only calls Google; it needs no public address.
 
 Google requires each installation to have its own OAuth client:
