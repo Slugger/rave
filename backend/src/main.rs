@@ -21,6 +21,7 @@ mod net_guard;
 mod sieve;
 mod smtp;
 mod auth;
+mod body_cache;
 mod realtime;
 mod routes;
 mod search;
@@ -127,6 +128,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.db_pool_max_users,
     ));
     Arc::clone(&db_pool_manager).spawn_eviction_sweep();
+
+    // Message bodies outside the cache policy are dropped (they are in the
+    // search index and on the IMAP server), and the disk space given back.
+    body_cache::init(&config);
+    body_cache::spawn_maintenance(Arc::clone(&db_pool_manager), config.data_dir.clone());
 
     // Google calendars, when an OAuth client is configured.
     if let Err(e) = calendar::google::init(&config) {

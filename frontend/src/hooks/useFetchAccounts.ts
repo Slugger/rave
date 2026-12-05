@@ -95,17 +95,22 @@ export interface FetchReport {
 export interface CleanupPlan {
   trash: string | null;
   folders: string[];
+  /** Fetched by Rave and still here. */
   by_ledger: number;
+  /** Fetched by Rave and deleted here on purpose. */
+  by_deleted?: number;
   by_local: number;
   kept: number;
   /** Of the kept: fetched but never delivered here. */
   not_delivered: number;
+  /** Of the kept: delivered, but gone here without being deleted on purpose. */
+  missing_here?: number;
   kept_examples: {
     folder: string;
     date: string;
     from: string;
     subject: string;
-    reason: "not_here" | "not_delivered" | "different";
+    reason: "not_here" | "not_delivered" | "different" | "missing_here" | "deleted_elsewhere";
     detail: string | null;
   }[];
   capped: boolean;

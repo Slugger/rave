@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 mod embedded {
     use refinery::embed_migrations;
     // The macro reads migrations/ at compile time; this file is edited when one
-    // is added so the build picks it up (latest: V069).
+    // is added so the build picks it up (latest: V071).
     embed_migrations!("migrations");
 }
 
@@ -51,6 +51,11 @@ pub fn provision_user_data(data_dir: &str, user_hash: &str) -> Result<PathBuf, S
     let mut conn =
         Connection::open(&db_path).map_err(|e| format!("failed to open sqlite: {e}"))?;
 
+    // Freed pages go back to the disk bit by bit (`crate::body_cache`). Only
+    // takes effect on a new database: an older one is switched by its
+    // one-time VACUUM.
+    conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")
+        .map_err(|e| format!("failed to set auto_vacuum: {e}"))?;
     conn.execute_batch("PRAGMA journal_mode=WAL;")
         .map_err(|e| format!("failed to enable WAL: {e}"))?;
     conn.execute_batch("PRAGMA foreign_keys=ON;")

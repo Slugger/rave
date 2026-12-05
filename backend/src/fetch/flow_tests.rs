@@ -311,9 +311,10 @@ async fn gmail_cleanup_moves_known_mail_from_all_mail_to_trash() {
     let svc = service(Arc::clone(&e.db), remote.clone(), None);
     svc.note_session(USER, local_creds());
     let account = add_account(&svc, fields(false, None)).await;
-    // Fetched by Rave (in the ledger), whatever happened to it here since.
+    // Fetched by Rave (in the ledger), and still here, wherever the user filed it.
     let fetched = remote.add("[Gmail]/All Mail", Some("<fetched@x>"), "Fetched", 20, &[]);
     ledger_row(&svc, &remote, account.id, "[Gmail]/All Mail", fetched, "<fetched@x>", "append").await;
+    cache_copy(&svc, &remote, "[Gmail]/All Mail", fetched, "Archive", 7, "<fetched@x>").await;
     // Here from the old scripts (in the cache).
     let local = remote.add("[Gmail]/All Mail", Some("<local@x>"), "Local", 20, &[]);
     cache_copy(&svc, &remote, "[Gmail]/All Mail", local, "INBOX", 1, "<local@x>").await;
@@ -515,6 +516,116 @@ async fn a_forged_message_id_does_not_clean_up_real_mail() {
     assert_eq!((p.by_local, p.kept), (1, 2));
 }
 
+/// The ledger alone does not trash mail at the source: the copy here must
+/// still be here (in any folder, also mail from the user's own address), or
+/// have been deleted on purpose (for good in Rave, or from the Trash). One
+/// that is just gone, or deleted outside the Trash by another mail program,
+/// keeps the source copy, and the preview says which.
+#[tokio::test]
+async fn cleanup_needs_the_copy_here_or_a_deliberate_deletion() {
+    let e = env();
+    let remote = FakeRemote::gmail();
+    let svc = service(Arc::clone(&e.db), remote.clone(), None);
+    let account = add_account(&svc, fields(false, None)).await;
+    let mut uids = Vec::new();
+    for (i, id) in ["<here@x>", "<gone@x>", "<deleted@x>", "<elsewhere@x>", "<trash@x>", "<self@x>", "<pending@x>"].into_iter().enumerate() {
+        let uid = if id == "<self@x>" {
+            remote.add_from("[Gmail]/All Mail", "Anna <anna@gmail.example>", id, "To myself", 20)
+        } else {
+            remote.add("[Gmail]/All Mail", Some(id), id, 20, &[])
+        };
+        let result = if id == "<pending@x>" { "pending" } else { "append" };
+        ledger_row(&svc, &remote, account.id, "[Gmail]/All Mail", uid, id, result).await;
+        if id != "<gone@x>" && id != "<pending@x>" {
+            let folder = if id == "<trash@x>" { "Trash" } else { "INBOX" };
+            cache_copy(&svc, &remote, "[Gmail]/All Mail", uid, folder, i as u32 + 1, id).await;
+        }
+        uids.push(uid);
+    }
+    db::pool::with_user_db(&svc.db, USER, |c| {
+        c.execute("UPDATE folders SET flags = '\\Trash' WHERE name = 'Trash'", []).unwrap();
+        // Deleted for good in Rave.
+        fa::record_deleted(c, "INBOX", Some(&[3]), fa::origin::USER, 0)?;
+        // Vanished on the server: from INBOX (another mail program), and from the Trash.
+        fa::record_vanished(c, "INBOX", &[4], 0)?;
+        fa::record_vanished(c, "Trash", &[5], 0)?;
+        c.execute("DELETE FROM messages WHERE uid IN (3, 4, 5)", []).unwrap();
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let p = svc.cleanup_now(USER, account.id, 7, false).await.unwrap();
+    assert_eq!((p.by_ledger, p.by_deleted, p.missing_here, p.not_delivered, p.kept), (2, 2, 2, 1, 3), "{p:?}");
+    let reason = |subject: &str| p.kept_examples.iter().find(|k| k.subject == subject).map(|k| k.reason);
+    assert_eq!(reason("<gone@x>"), Some("missing_here"));
+    assert_eq!(reason("<elsewhere@x>"), Some("deleted_elsewhere"));
+    assert_eq!(reason("<pending@x>"), Some("not_delivered"));
+
+    let p = svc.cleanup_now(USER, account.id, 7, true).await.unwrap();
+    assert_eq!(p.moved, 4);
+    let moved = remote.state.lock().unwrap().moves[0].1.clone();
+    assert_eq!(moved, vec![uids[0], uids[2], uids[4], uids[5]]);
+}
+
+/// A tombstone is only written for mail the ledger has, and only one of the
+/// same message counts (a forged copy's deletion is another sender).
+#[tokio::test]
+async fn deletion_records_are_kept_for_fetched_mail_only() {
+    let e = env();
+    let remote = FakeRemote::gmail();
+    let svc = service(Arc::clone(&e.db), remote.clone(), None);
+    let account = add_account(&svc, fields(false, None)).await;
+    let fetched = remote.add("[Gmail]/All Mail", Some("<f@x>"), "F", 20, &[]);
+    ledger_row(&svc, &remote, account.id, "[Gmail]/All Mail", fetched, "<f@x>", "lmtp").await;
+    cache_copy(&svc, &remote, "[Gmail]/All Mail", fetched, "INBOX", 1, "<f@x>").await;
+    cache(&svc, "INBOX", 2, "<not-fetched@x>").await;
+    let n = db::pool::with_user_db(&svc.db, USER, |c| fa::record_deleted(c, "INBOX", None, fa::origin::USER, 0)).await.unwrap();
+    assert_eq!(n, 1);
+    // Another message of that ID (a forgery from someone else) deleted for good.
+    db::pool::with_user_db(&svc.db, USER, |c| {
+        c.execute("UPDATE fetch_tombstones SET from_address = 'mallory@example.com'", []).unwrap();
+        c.execute("DELETE FROM messages", []).unwrap();
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let p = svc.cleanup_now(USER, account.id, 7, false).await.unwrap();
+    assert_eq!((p.by_deleted, p.missing_here), (0, 1));
+}
+
+/// Delivery and its ledger result are two steps. A crash between them leaves
+/// the row `pending`: the next run finds the message here and records it,
+/// instead of delivering it twice; one that did not arrive is delivered again.
+#[tokio::test]
+async fn a_crash_between_delivery_and_ledger_is_checked_not_redelivered() {
+    let e = env();
+    let remote = FakeRemote::new();
+    let local = Arc::new(MockImapClient::new());
+    let svc = service_with(Arc::clone(&e.db), remote.clone(), None, local.clone());
+    svc.note_session(USER, local_creds());
+    let account = add_account(&svc, fields(false, None)).await;
+    run_account(&svc, USER, &account).await.unwrap();
+    let arrived = remote.add("INBOX", Some("<arrived@x>"), "Arrived", 0, &[]);
+    let lost = remote.add("INBOX", Some("<lost@x>"), "Lost", 0, &[]);
+    // The crash: both rows pending, only the first message delivered here.
+    for (uid, key) in [(arrived, "<arrived@x>"), (lost, "<lost@x>")] {
+        ledger_row(&svc, &remote, account.id, "INBOX", uid, key, "pending").await;
+    }
+    cache_copy(&svc, &remote, "INBOX", arrived, "INBOX", 1, "<arrived@x>").await;
+    let p = svc.cleanup_now(USER, account.id, 0, false).await.unwrap();
+    assert_eq!(p.by_ledger + p.by_local + p.by_deleted, 0, "pending never counts for cleanup");
+
+    let r = run_account(&svc, USER, &account).await.unwrap();
+    assert_eq!((r.fetched, r.skipped), (1, 1));
+    let appended = local.appended_dated.lock().unwrap().clone();
+    assert_eq!(appended.len(), 1);
+    assert!(String::from_utf8_lossy(&appended[0].1).contains("<lost@x>"));
+    let mut rows = ledger(&svc).await;
+    rows.sort();
+    assert_eq!(rows, vec![("INBOX".into(), "<arrived@x>".into(), "local".into()), ("INBOX".into(), "<lost@x>".into(), "append".into())]);
+}
+
 #[tokio::test]
 async fn cleanup_skips_a_folder_renumbered_before_the_move() {
     let e = env();
@@ -523,6 +634,7 @@ async fn cleanup_skips_a_folder_renumbered_before_the_move() {
     let account = add_account(&svc, fields(false, None)).await;
     let m = remote.add("[Gmail]/All Mail", Some("<m@x>"), "M", 20, &[]);
     ledger_row(&svc, &remote, account.id, "[Gmail]/All Mail", m, "<m@x>", "append").await;
+    cache_copy(&svc, &remote, "[Gmail]/All Mail", m, "INBOX", 1, "<m@x>").await;
     // Planned on the first SELECT, renumbered by the second.
     remote.state.lock().unwrap().renumber_on_select = Some(("[Gmail]/All Mail".into(), 2));
     let p = svc.cleanup_now(USER, account.id, 7, true).await.unwrap();

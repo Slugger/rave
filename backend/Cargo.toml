@@ -14,6 +14,7 @@ tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 tower-http = { version = "0.7", features = ["cors", "compression-gzip", "compression-br", "trace", "fs"] }
 tower = "0.5"
 dashmap = "6"
+libc = "0.2"
 async-imap = { version = "0.11", default-features = false, features = ["runtime-tokio"] }
 async-native-tls = { version = "0.6", default-features = false, features = ["runtime-tokio"] }
 native-tls = "0.2"

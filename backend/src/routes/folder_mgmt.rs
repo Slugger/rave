@@ -210,8 +210,10 @@ pub async fn delete_folder(
         .await
         .map_err(|e| folder_error("delete_folder", codes::FOLDER_DELETE_FAILED, e))?;
 
-    // Remove from local cache.
+    // Remove from local cache. Fetched mail in it was deleted on purpose
+    // (cleanup at the other account may then trash its copy there).
     db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+        db::fetch_accounts::record_deleted(conn, &name, None, db::fetch_accounts::origin::USER, crate::body_cache::now())?;
         db::folders::delete_folder_and_messages(conn, &name)
     })
     .await

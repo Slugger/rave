@@ -18,8 +18,14 @@
 //!   (5xx after DATA) is recorded as rejected, and one over
 //!   FETCH_MAX_MESSAGE_MB as too large: both stay at the source, are not
 //!   tried again and are never cleaned up there.
+//! - The ledger row is written as `pending` before a message is delivered
+//!   and gets its result after. A crash (or a lost connection) in between
+//!   leaves `pending`: the next run first looks for the message here (Rave's
+//!   cache, then the server here) and records it as `local` when it arrived,
+//!   delivering it again only when it did not. Cleanup at the source never
+//!   counts a `pending` row as delivered.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{Duration as ChronoDuration, NaiveDate, TimeZone, Utc};
 
@@ -206,12 +212,22 @@ pub async fn fetch_folder(
     for chunk in candidates.chunks(META_CHUNK) {
         let metas = session.fetch_meta(chunk).await?;
         let keys: Vec<String> = metas.iter().map(message_key).collect();
-        let known = {
+        let (known, pending) = {
             let keys = keys.clone();
-            db::pool::with_user_db(dbm, user_hash, move |c| db::fetch_accounts::ledger_known(c, id, &keys))
-                .await
-                .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?
+            db::pool::with_user_db(dbm, user_hash, move |c| {
+                Ok((db::fetch_accounts::ledger_known(c, id, &keys)?, db::fetch_accounts::ledger_pending(c, id, &keys)?))
+            })
+            .await
+            .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?
         };
+        // Delivery begun but not confirmed (a crash in between): did it arrive?
+        let unconfirmed: Vec<String> = metas
+            .iter()
+            .zip(&keys)
+            .filter(|(m, k)| pending.contains(*k) && m.message_id.is_some())
+            .map(|(_, k)| k.clone())
+            .collect();
+        let arrived = arrived_here(svc, user_hash, local_creds.as_ref(), &target, role, &unconfirmed, &mut local_searches).await?;
         // Backfilled mail the mailbox here already has is not delivered again
         // (the same Message-ID, sender, date and size; see `matching`).
         let backfill_ids: Vec<String> = metas
@@ -234,7 +250,7 @@ pub async fn fetch_folder(
             let result = if known.contains(key) || too_old {
                 report.skipped += 1;
                 None
-            } else if here(meta, key) {
+            } else if here(meta, key) || arrived.get(key).is_some_and(|c| same_message(meta, c, &HashSet::new(), false)) {
                 report.skipped += 1;
                 Some("local".to_string())
             } else if meta.size > svc.max_message_bytes {
@@ -245,6 +261,11 @@ pub async fn fetch_folder(
                 permit = Some(svc.downloads.clone().acquire_owned().await.map_err(|_| FetchError::new(codes::PROTOCOL, "shutting down"))?);
                 session.fetch_raw(meta.uid, svc.max_message_bytes).await?
             } {
+                // Durably noted before delivering (see the module docs).
+                let entry = ledger_entry(id, remote_name, meta, selected.uid_validity, key, db::fetch_accounts::PENDING);
+                db::pool::with_user_db(dbm, user_hash, move |c| db::fetch_accounts::ledger_begin(c, &entry))
+                    .await
+                    .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?;
                 match svc.deliver(&target, role, meta, raw).await {
                     Ok(d) => {
                         if matches!(d, Delivered::Rejected(_)) {
@@ -256,6 +277,13 @@ pub async fn fetch_folder(
                         Some(d.ledger_result())
                     }
                     Err(e) => {
+                        // Certainly not delivered (refused before the message
+                        // was sent): no trace. Otherwise it may have arrived;
+                        // `pending` makes the next run look first.
+                        if [codes::RECIPIENT_REFUSED, codes::NEEDS_LOGIN, crate::error::codes::QUOTA_EXCEEDED].contains(&e.code) {
+                            let k = key.clone();
+                            let _ = db::pool::with_user_db(dbm, user_hash, move |c| db::fetch_accounts::ledger_forget_pending(c, id, &k)).await;
+                        }
                         // Retry from this message next time.
                         save_state(last_uid).await?;
                         return Err(e);
@@ -268,17 +296,7 @@ pub async fn fetch_folder(
             };
             drop(permit);
             if let Some(result) = result {
-                let entry = LedgerEntry {
-                    account_id: id,
-                    remote_folder: remote_name.to_string(),
-                    remote_uid: meta.uid,
-                    uid_validity: selected.uid_validity,
-                    message_key: key.clone(),
-                    size: meta.size,
-                    fetched_at: now(),
-                    result,
-                };
-                record(svc, user_hash, entry).await?;
+                record(svc, user_hash, ledger_entry(id, remote_name, meta, selected.uid_validity, key, &result)).await?;
             }
             last_uid = last_uid.max(meta.uid);
         }
@@ -294,8 +312,68 @@ pub async fn fetch_folder(
     Ok(report)
 }
 
+fn ledger_entry(account_id: i64, remote_folder: &str, meta: &RemoteMeta, uid_validity: u32, key: &str, result: &str) -> LedgerEntry {
+    LedgerEntry {
+        account_id,
+        remote_folder: remote_folder.to_string(),
+        remote_uid: meta.uid,
+        uid_validity,
+        message_key: key.to_string(),
+        size: meta.size,
+        fetched_at: now(),
+        result: result.to_string(),
+    }
+}
+
+/// Copies here of messages whose delivery was begun but not confirmed: from
+/// Rave's cache and the folders it has not fully loaded (`local_copies`),
+/// else searched for on the server in the folders delivery puts mail in.
+async fn arrived_here(
+    svc: &FetchService,
+    user_hash: &str,
+    creds: Option<&crate::imap::client::ImapCredentials>,
+    target: &Target<'_>,
+    role: Role,
+    keys: &[String],
+    searches: &mut usize,
+) -> Result<HashMap<String, Vec<db::fetch_accounts::LocalCopy>>, FetchError> {
+    let mut found = local_copies(svc, user_hash, creds, keys, searches).await?;
+    let Some(creds) = creds else { return Ok(found) };
+    let junk = db::pool::with_user_db(&svc.db, user_hash, |c| Ok(db::fetch_accounts::local_junk_folder(c))).await.unwrap_or_else(|_| "Junk".into());
+    let folders: Vec<String> = match role {
+        Role::Spam => vec![junk],
+        Role::Inbox => ["INBOX".to_string()].into_iter().chain(target.deliver_folder.map(String::from)).chain([junk]).collect(),
+    };
+    let missing: Vec<&String> = keys.iter().filter(|k| !found.contains_key(*k)).collect();
+    for key in missing {
+        for folder in &folders {
+            let uids = svc.local_imap.find_uids_by_message_id(creds, folder, key).await.unwrap_or_default();
+            if uids.is_empty() {
+                continue;
+            }
+            let headers = svc.local_imap.fetch_headers_basic(creds, folder, &super::remote::uid_set(&uids)).await.unwrap_or_default();
+            let copies: Vec<_> = headers
+                .into_iter()
+                .filter(|h| h.message_id.as_deref() == Some(key.as_str()))
+                .map(|h| db::fetch_accounts::LocalCopy {
+                    folder: folder.clone(),
+                    from: h.from.first().map(|a| a.address.to_lowercase()).unwrap_or_default(),
+                    date_epoch: h.date_epoch,
+                    size: h.size,
+                    sent: false,
+                })
+                .collect();
+            if !copies.is_empty() {
+                found.insert(key.clone(), copies);
+                break;
+            }
+        }
+    }
+    Ok(found)
+}
+
 async fn record(svc: &FetchService, user_hash: &str, entry: LedgerEntry) -> Result<(), FetchError> {
-    db::pool::with_user_db(&svc.db, user_hash, move |c| db::fetch_accounts::ledger_insert(c, &entry))
+    db::pool::with_user_db(&svc.db, user_hash, move |c| db::fetch_accounts::ledger_record(c, &entry))
         .await
         .map(|_| ())
         .map_err(|e| FetchError::new(codes::PROTOCOL, &e))

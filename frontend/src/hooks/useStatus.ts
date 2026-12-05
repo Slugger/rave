@@ -34,6 +34,8 @@ export interface ServerStatus {
     bodies_cached: number;
     indexed: number;
     rebuild_progress: number | null;
+    /** Message bodies kept on the server (backend body_cache.rs). */
+    body_cache?: BodyCacheStatus;
   };
   /** Other accounts mail is fetched from; null when the server has the feature off. */
   other_accounts?: {
@@ -64,6 +66,27 @@ export interface ServerStatus {
   };
 }
 
+export interface BodyCacheStatus {
+  /** Bodies of mail at most this many days old stay cached; null: every body. */
+  recent_days: number | null;
+  /** Bodies of mail opened in the last this many days stay cached. */
+  open_days: number;
+  bodies_bytes: number;
+  /** Free space inside the database file that reclaiming gives back. */
+  reclaimable_bytes: number;
+  auto_vacuum: "none" | "full" | "incremental";
+  /** Bodies the search index still waits for (fetched by the deep indexer). */
+  to_index: number;
+  /** Free disk space the one-time rewrite needs while it runs (0 when not needed). */
+  reclaim_needs_bytes: number;
+  reclaim: {
+    running: boolean;
+    finished_at: number | null;
+    freed_bytes: number | null;
+    error: string | null;
+  } | null;
+}
+
 export function useServerStatus() {
   const account = useAuthStore((s) => s.activeAccountId);
   return useQuery({
@@ -71,7 +94,16 @@ export function useServerStatus() {
     queryFn: () => apiGet<ServerStatus>("/status"),
     enabled: !!account,
     // Faster while the search index is being rebuilt.
-    refetchInterval: (q) => (q.state.data?.storage.rebuild_progress != null ? 2000 : 30_000),
+    refetchInterval: (q) =>
+      q.state.data?.storage.rebuild_progress != null || q.state.data?.storage.body_cache?.reclaim?.running ? 2000 : 30_000,
+  });
+}
+
+export function useReclaimSpace() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiPost<{ status: string; reclaimable_bytes: number }>("/status/reclaim", {}),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["server-status"] }),
   });
 }
 

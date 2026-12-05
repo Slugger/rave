@@ -946,11 +946,11 @@ mod tests {
             async move { db::pool::with_user_db(pool, &user, move |c| c.execute_batch(sql).map_err(|e| e.to_string())).await.unwrap() }
         };
         run("INSERT INTO folders (name) VALUES ('INBOX');
-             INSERT INTO messages (uid, folder, subject, date, has_attachments, body_cached) VALUES (1, 'INBOX', 's', '', 1, 0);").await;
+             INSERT INTO messages (uid, folder, subject, date, has_attachments, indexed) VALUES (1, 'INBOX', 's', '', 1, 0);").await;
         assert!(!index_complete_with(&pool, &user, true).await, "deep indexing is off");
         run("INSERT OR REPLACE INTO display_preferences (id, deep_index) VALUES (1, 1);").await;
         assert!(!index_complete_with(&pool, &user, true).await, "a body to fetch");
-        run("UPDATE messages SET body_cached = 1;").await;
+        run("UPDATE messages SET indexed = 1;").await;
         assert!(!index_complete_with(&pool, &user, true).await, "an attachment to read");
         run("UPDATE messages SET attachment_state = 1;").await;
         assert!(index_complete_with(&pool, &user, true).await);

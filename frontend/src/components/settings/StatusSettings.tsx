@@ -2,11 +2,17 @@
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, RefreshCw, Trash2 } from "lucide-react";
+import { Archive, ExternalLink, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useQuota } from "@/hooks/useQuota";
-import { useRebuildSearchIndex, useServerStatus, type ServerStatus } from "@/hooks/useStatus";
+import {
+  useReclaimSpace,
+  useRebuildSearchIndex,
+  useServerStatus,
+  type BodyCacheStatus,
+  type ServerStatus,
+} from "@/hooks/useStatus";
 import { clearLocalCache } from "@/lib/clearLocalCache";
 import { cn } from "@/lib/utils";
 import { formatAgo, formatDateTime, formatSize } from "./format";
@@ -79,6 +85,53 @@ function ServerSearchRow({ search }: { search: SearchStatus }) {
   return (
     <SettingsRow id="setting-server-search" label={t("serverSearch")} description={state.text}>
       <StatusBadge tone={state.tone}>{state.badge}</StatusBadge>
+    </SettingsRow>
+  );
+}
+
+/**
+ * Message bodies kept on the server: the policy, their size, and the space
+ * that dropped ones left in the database file ("Reclaim space").
+ */
+function BodyCacheRow({ cache }: { cache: BodyCacheStatus }) {
+  const t = useTranslations("settings.status");
+  const reclaim = useReclaimSpace();
+  const running = !!cache.reclaim?.running || reclaim.isPending;
+  const policy =
+    cache.recent_days == null
+      ? t("bodyCacheAll")
+      : t("bodyCachePolicy", { days: cache.recent_days, openDays: cache.open_days });
+  const parts = [
+    t("bodyCacheSize", { size: formatSize(cache.bodies_bytes) }),
+    policy,
+    cache.to_index > 0 ? t("bodyCacheToIndex", { count: formatNumber(cache.to_index) }) : "",
+    cache.reclaim?.error
+      ? t("reclaimFailed", { error: cache.reclaim.error })
+      : cache.reclaim?.freed_bytes != null && cache.reclaim.finished_at
+        ? t("reclaimDone", { size: formatSize(cache.reclaim.freed_bytes), ago: formatAgo(cache.reclaim.finished_at).toLocaleLowerCase() })
+        : "",
+  ];
+  const start = () => {
+    const message =
+      cache.auto_vacuum === "incremental"
+        ? t("confirmReclaimIncremental", { size: formatSize(cache.reclaimable_bytes) })
+        : t("confirmReclaim", { size: formatSize(cache.reclaimable_bytes), needs: formatSize(cache.reclaim_needs_bytes) });
+    if (!window.confirm(message)) return;
+    reclaim.mutate(undefined, {
+      onSuccess: () => toast.success(t("reclaimStarted")),
+      onError: (e) => toast.error(t("reclaimFailed", { error: e.message })),
+    });
+  };
+  return (
+    <SettingsRow id="setting-body-cache" label={t("bodyCache")} description={parts.filter(Boolean).join(" ")}>
+      <Button variant="outline" size="sm" onClick={start} disabled={running || cache.reclaimable_bytes === 0}>
+        <Archive className="size-4" />
+        {running
+          ? t("reclaiming")
+          : cache.reclaimable_bytes > 0
+            ? t("reclaimSize", { size: formatSize(cache.reclaimable_bytes) })
+            : t("reclaimNothing")}
+      </Button>
     </SettingsRow>
   );
 }
@@ -222,6 +275,7 @@ export function StatusSettings() {
             >
               <span className="text-sm">{formatSize(status.storage.database_bytes)}</span>
             </SettingsRow>
+            {status.storage.body_cache && <BodyCacheRow cache={status.storage.body_cache} />}
             <SettingsRow
               id="setting-rebuild-index"
               label={t("searchIndex")}

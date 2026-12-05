@@ -2692,6 +2692,7 @@ dependencies = [
  "ical",
  "ipnet",
  "lettre",
+ "libc",
  "mail-parser",
  "native-tls",
  "p256",

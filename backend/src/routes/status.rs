@@ -2,7 +2,10 @@
 //! storage on the server, and the Rave version.
 //!
 //! - `GET /api/status`
-//! - `POST /api/search/rebuild`: rebuild the search index from the cache.
+//! - `POST /api/search/rebuild`: rebuild the search index (from the cache,
+//!   bodies no longer cached fetched again by the deep indexer).
+//! - `POST /api/status/reclaim`: give the space of dropped message bodies back
+//!   to the disk (see `crate::body_cache`).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -108,6 +111,21 @@ pub struct StorageStatus {
     pub indexed: u64,
     /// Messages indexed so far while a rebuild runs.
     pub rebuild_progress: Option<u64>,
+    pub body_cache: BodyCacheStatus,
+}
+
+/// The message body cache (`crate::body_cache`).
+#[derive(Debug, Serialize)]
+pub struct BodyCacheStatus {
+    /// BODY_CACHE_DAYS (`None`: every body is kept) and BODY_CACHE_RECENT_OPEN_DAYS.
+    pub recent_days: Option<u32>,
+    pub open_days: u32,
+    #[serde(flatten)]
+    pub stats: crate::body_cache::CacheStats,
+    /// Disk space a full VACUUM needs while it runs (with auto_vacuum "none").
+    pub reclaim_needs_bytes: u64,
+    /// The last (or running) reclaim since the server started.
+    pub reclaim: Option<crate::body_cache::ReclaimState>,
 }
 
 /// Total size of the files under `path` (0 when it does not exist).
@@ -167,11 +185,19 @@ pub async fn get_status(
     let watch = crate::realtime::background::global().and_then(|w| w.status(&user));
     let push = crate::web_push::global();
 
-    let (devices, (messages_cached, bodies_cached)) = db::pool::with_user_db(&db_pool_manager, &user, |c| {
-        Ok((db::push::count_subscriptions(c)?, db::messages::cache_counts(c)?))
+    let uh = user.clone();
+    let (devices, (messages_cached, bodies_cached), cache_stats, vacuum) = db::pool::with_user_db(&db_pool_manager, &user, move |c| {
+        crate::folder_kind::load_flags(&uh, c);
+        Ok((
+            db::push::count_subscriptions(c)?,
+            db::messages::cache_counts(c)?,
+            crate::body_cache::stats(c)?,
+            crate::body_cache::vacuum_estimate(c)?,
+        ))
     })
     .await
     .map_err(AppError::InternalError)?;
+    let policy = crate::body_cache::policy();
 
     let user_dir = Path::new(&config.data_dir).join(&user);
     let (database_bytes, search_index_bytes) = {
@@ -248,6 +274,13 @@ pub async fn get_status(
             bodies_cached,
             indexed,
             rebuild_progress: crate::search::rebuild::progress(&user),
+            body_cache: BodyCacheStatus {
+                recent_days: policy.recent_days,
+                open_days: policy.open_days,
+                reclaim_needs_bytes: if cache_stats.auto_vacuum == "incremental" { 0 } else { vacuum.needs_bytes },
+                stats: cache_stats,
+                reclaim: crate::body_cache::reclaim_state(&user),
+            },
         },
         other_accounts,
         search,
@@ -256,15 +289,35 @@ pub async fn get_status(
 }
 
 /// `POST /api/search/rebuild`: clear the user's search index and index the
-/// cached messages again, in the background. 409 while one is running.
+/// messages again, in the background (`search::rebuild`). 409 while one is running.
 pub async fn rebuild_search_index(
     Extension(session): Extension<SessionState>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Extension(search_engine): Extension<Arc<SearchEngine>>,
 ) -> Response {
-    if crate::search::rebuild::start(search_engine, db_pool_manager, session.user_hash.clone()) {
+    if crate::search::rebuild::start(search_engine, db_pool_manager, session.user_hash.clone(), true) {
         (axum::http::StatusCode::ACCEPTED, Json(serde_json::json!({ "status": "started" }))).into_response()
     } else {
         (axum::http::StatusCode::CONFLICT, Json(serde_json::json!({ "status": "running" }))).into_response()
+    }
+}
+
+/// `POST /api/status/reclaim`: give the free space in the user's database
+/// back to the disk, in the background. 202 with the expected savings; 409
+/// while one runs; 503 when the disk has no room for the one-time VACUUM.
+pub async fn reclaim_space(
+    Extension(session): Extension<SessionState>,
+    Extension(config): Extension<Arc<AppConfig>>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+) -> Result<Response, AppError> {
+    use crate::body_cache::ReclaimRefused;
+    match crate::body_cache::reclaim(db_pool_manager, config.data_dir.clone(), session.user_hash.clone()).await {
+        Ok(estimate) => Ok((
+            axum::http::StatusCode::ACCEPTED,
+            Json(serde_json::json!({ "status": "started", "reclaimable_bytes": estimate.free_bytes_in_file })),
+        )
+            .into_response()),
+        Err(ReclaimRefused::Running) => Ok((axum::http::StatusCode::CONFLICT, Json(serde_json::json!({ "status": "running" }))).into_response()),
+        Err(ReclaimRefused::NoRoom(e)) => Err(AppError::ServiceUnavailable(e)),
     }
 }

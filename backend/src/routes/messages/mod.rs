@@ -560,7 +560,9 @@ pub async fn get_message_by_message_id(
 /// `GET /api/messages/:folder/:uid`
 ///
 /// Returns the full message detail including body and attachment metadata.
-/// Fetches from IMAP and caches if not already cached.
+/// Fetches from IMAP and caches if not already cached: never fetched yet, or
+/// dropped by the body cache policy (`crate::body_cache`). Either way the
+/// message counts as opened now, which keeps its body cached for a while.
 pub async fn get_message(
     Extension(session): Extension<SessionState>,
     Extension(config): Extension<Arc<AppConfig>>,
@@ -599,6 +601,9 @@ pub async fn get_message(
             let Some(cached) = usable_cache else {
                 return Ok(CachedBodyOutcome::NeedsFetch);
             };
+            if let Err(e) = crate::body_cache::touch(conn, &folder, uid, crate::body_cache::now()) {
+                tracing::debug!(error = %e, "Could not note the message as opened");
+            }
 
             let attachments: Vec<AttachmentMeta> = cached
                 .attachments_json
@@ -666,13 +671,18 @@ pub async fn get_message(
 
             let body = match body {
                 Ok(b) => b,
+                // IMAP out of reach: the message is still there. Bodies are
+                // fetched on demand now (body cache policy), so this is no
+                // reason to forget it.
+                Err(app_err @ AppError::ServiceUnavailable(_)) => return Err(app_err),
                 Err(app_err) => {
-                    // Message exists in local DB but IMAP couldn't serve it
-                    // (deleted server-side, or IMAP unreachable) — remove the
-                    // stale cache entry, search index entry, and invalidate
-                    // the folder so the list refreshes.
+                    // Message exists in local DB but the server no longer has
+                    // it (deleted server-side) — remove the stale cache entry,
+                    // search index entry, and invalidate the folder so the
+                    // list refreshes.
                     let folder2 = folder.clone();
                     let _ = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+                        let _ = db::fetch_accounts::record_vanished(conn, &folder2, &[uid], crate::body_cache::now());
                         let _ = db::messages::delete_message(conn, &folder2, uid);
                         let _ = db::folders::invalidate_folder_freshness(conn, &folder2);
                         Ok::<(), String>(())
@@ -699,7 +709,7 @@ pub async fn get_message(
                     if let Some(ref ical) = invite_uid {
                         let _ = crate::calendar::invite::record_invite_message(conn, &folder, uid, ical);
                     }
-                    db::messages::cache_message_body(conn, &folder, uid, CacheMessageBodyParams { html: resolved_html.as_deref(), text: text_plain.as_deref(), attachments_json: att_json.as_deref(), raw_headers: Some(&raw_headers), email_theme: detected_theme, inline_key: Some(&inline_key), inline_parts: &inline_parts })
+                    db::messages::cache_message_body(conn, &folder, uid, CacheMessageBodyParams { html: resolved_html.as_deref(), text: text_plain.as_deref(), attachments_json: att_json.as_deref(), raw_headers: Some(&raw_headers), email_theme: detected_theme, inline_key: Some(&inline_key), inline_parts: &inline_parts, opened_at: Some(crate::body_cache::now()) })
                 })
                 .await
                 .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
@@ -744,28 +754,40 @@ pub async fn get_message(
     // Re-index message with full body text for search, off the async
     // runtime: an index commit is blocking disk work, and the response
     // doesn't depend on it. Skip indexing for Spam/Junk/Trash folders.
-    if fetched_body
-        && let Some(ref text) = body_text
-        && !crate::folder_kind::is_excluded(&session.user_hash, &folder)
-    {
-        let indexable = IndexableMessage {
+    // Once the index has the body, the deep indexer can pass the message
+    // (`indexed`), and the body cache may drop it later. Junk and trash are
+    // not indexed: nothing to wait for there.
+    if fetched_body {
+        let excluded = crate::folder_kind::is_excluded(&session.user_hash, &folder);
+        let text = crate::snippet::body_text(body_text.as_deref(), body_html.as_deref());
+        let indexable = (!excluded).then(|| IndexableMessage {
             uid: msg.uid,
             folder: msg.folder.clone(),
             subject: msg.subject.clone(),
             from_address: msg.from_address.clone(),
             from_name: msg.from_name.clone(),
             to_addresses: msg.to_addresses.clone(),
-            body_text: text.clone(),
+            body_text: text,
             date_epoch: msg.date_epoch,
             has_attachments: msg.has_attachments,
             attachments: None,
-        };
+        });
         let search_engine = Arc::clone(&search_engine);
+        let db_pool_manager = Arc::clone(&db_pool_manager);
         let user_hash = session.user_hash.clone();
-        tokio::task::spawn_blocking(move || {
-            if let Ok(user_index) = search_engine.open_user_index(&user_hash) {
-                let _ = user_index.index_message(&indexable);
+        let done = vec![(folder.clone(), uid)];
+        tokio::spawn(async move {
+            if let Some(indexable) = indexable {
+                let uh = user_hash.clone();
+                let indexed = tokio::task::spawn_blocking(move || {
+                    search_engine.open_user_index(&uh).and_then(|ix| ix.index_message(&indexable))
+                })
+                .await;
+                if !matches!(indexed, Ok(Ok(()))) {
+                    return;
+                }
             }
+            let _ = db::pool::with_user_db(&db_pool_manager, &user_hash, move |conn| db::messages::mark_indexed(conn, &done)).await;
         });
     }
 
@@ -1403,9 +1425,11 @@ pub async fn delete_message_handler(
 
     remove_from_search_index(&search_engine, &session.user_hash, &folder, vec![uid]).await;
 
-    // Delete from SQLite cache.
+    // Delete from SQLite cache, noting the deletion of fetched mail (for
+    // cleanup at the other account, see `fetch::cleanup`).
     db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         db::snooze::cancel_for_uids(conn, &folder, &[uid])?;
+        db::fetch_accounts::record_deleted(conn, &folder, Some(&[uid]), db::fetch_accounts::origin::USER, crate::body_cache::now())?;
         db::messages::delete_message(conn, &folder, uid)?;
         // Refresh unread count for folder.
         db::folders::refresh_unread_count(conn, &folder)?;
@@ -1460,7 +1484,9 @@ pub async fn bulk_delete_messages(
         failed_uids.sort_unstable();
 
         db::snooze::cancel_for_uids(&tx, &folder, &uids)?;
-        for uid in uids.iter().filter(|u| found.contains(u)) {
+        let deleted: Vec<u32> = uids.iter().copied().filter(|u| found.contains(u)).collect();
+        db::fetch_accounts::record_deleted(&tx, &folder, Some(&deleted), db::fetch_accounts::origin::USER, crate::body_cache::now())?;
+        for uid in &deleted {
             db::messages::delete_message(&tx, &folder, *uid)?;
         }
         db::folders::refresh_unread_count(&tx, &folder)?;
