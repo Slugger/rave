@@ -209,6 +209,7 @@ export const SETTINGS_INDEX: IndexDef[] = [
   { tab: "security", id: "setting-passkeys", key: "passkeys" },
   { tab: "security", id: "setting-sessions", key: "sessions" },
   { tab: "security", id: "setting-push-devices", key: "pushDevices" },
+  { tab: "security", id: "setting-app-tokens", key: "appTokens" },
   { tab: "pgp", id: "setting-pgp-keys", key: "pgpKeys", requires: "pgp" },
   { tab: "status", id: "setting-sync-status", key: "syncStatus" },
   { tab: "status", id: "setting-storage", key: "storage" },

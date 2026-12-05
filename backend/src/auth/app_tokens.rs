@@ -1,0 +1,174 @@
+//! App tokens: `rave_<id>_<secret>`, a narrow bearer credential a user makes
+//! in Settings → Security for a program of their own (the Linux badge script),
+//! so it needs neither the mail password nor a browser session. The id is
+//! public (it names the row); the secret is 32 random bytes, base64url, shown
+//! once and stored only as its SHA-256.
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use rand::RngCore;
+use sha2::{Digest, Sha256};
+use tokio::sync::broadcast;
+
+pub const PREFIX: &str = "rave_";
+/// The only scope so far: read the unread count.
+pub const SCOPE_UNREAD: &str = "unread:read";
+/// Tokens one user may have.
+pub const MAX_PER_USER: u32 = 10;
+
+/// A new token: its id, the whole token (shown once) and the secret's hash.
+pub struct Minted {
+    pub id: String,
+    pub token: String,
+    pub secret_sha256: String,
+}
+
+pub fn mint() -> Minted {
+    let mut id = [0u8; 9];
+    let mut secret = [0u8; 32];
+    rand::rng().fill_bytes(&mut id);
+    rand::rng().fill_bytes(&mut secret);
+    // Hex id: no '_' in it, so the token splits unambiguously.
+    let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
+    let secret = URL_SAFE_NO_PAD.encode(secret);
+    Minted { token: format!("{PREFIX}{id}_{secret}"), secret_sha256: hash_secret(&secret), id }
+}
+
+pub fn hash_secret(secret: &str) -> String {
+    Sha256::digest(secret.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `(id, secret)` of a token in the `rave_<id>_<secret>` form.
+pub fn parse(token: &str) -> Option<(&str, &str)> {
+    let (id, secret) = token.strip_prefix(PREFIX)?.split_once('_')?;
+    let hex = |s: &str| !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    (hex(id) && !secret.is_empty() && secret.len() <= 128).then_some((id, secret))
+}
+
+/// Compare two hashes without stopping at the first difference.
+pub fn same_hash(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+pub fn has_scope(scope: &str, wanted: &str) -> bool {
+    scope.split_whitespace().any(|s| s == wanted)
+}
+
+/// Failed bearer authentications per client address: after `max` within
+/// `window`, the address is refused (429) until the window has passed, without
+/// looking the token up. Guessing a 256-bit secret is hopeless anyway; this
+/// keeps a misconfigured or hostile client from hammering the database.
+pub struct FailureLimiter {
+    max: u32,
+    window: Duration,
+    failures: Mutex<HashMap<IpAddr, (u32, Instant)>>,
+}
+
+impl FailureLimiter {
+    pub fn new(max: u32, window: Duration) -> Self {
+        Self { max, window, failures: Mutex::new(HashMap::new()) }
+    }
+
+    pub fn blocked(&self, ip: IpAddr) -> bool {
+        let map = self.failures.lock().unwrap();
+        map.get(&ip).is_some_and(|(n, since)| *n >= self.max && since.elapsed() < self.window)
+    }
+
+    pub fn fail(&self, ip: IpAddr) {
+        let mut map = self.failures.lock().unwrap();
+        // Bounded: forget windows that are over once the map grows.
+        if map.len() > 10_000 {
+            map.retain(|_, (_, since)| since.elapsed() < self.window);
+        }
+        let entry = map.entry(ip).or_insert((0, Instant::now()));
+        if entry.1.elapsed() >= self.window {
+            *entry = (0, Instant::now());
+        }
+        entry.0 += 1;
+    }
+}
+
+/// Shared by the token and badge routes (an `Extension`): the failure
+/// limiter, and revocations, so an open badge stream ends at once.
+pub struct AppTokenState {
+    pub limiter: FailureLimiter,
+    revoked: broadcast::Sender<String>,
+    /// How often an open stream sends a keep-alive (and checks its token).
+    pub keepalive: Duration,
+}
+
+impl Default for AppTokenState {
+    fn default() -> Self {
+        Self {
+            limiter: FailureLimiter::new(20, Duration::from_secs(600)),
+            revoked: broadcast::channel(64).0,
+            keepalive: Duration::from_secs(30),
+        }
+    }
+}
+
+impl AppTokenState {
+    pub fn announce_revoked(&self, id: &str) {
+        // No receiver: no stream open, nothing to end.
+        let _ = self.revoked.send(id.to_string());
+    }
+
+    pub fn revocations(&self) -> broadcast::Receiver<String> {
+        self.revoked.subscribe()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minted_tokens_parse_and_hash() {
+        let m = mint();
+        let (id, secret) = parse(&m.token).unwrap();
+        assert_eq!(id, m.id);
+        assert!(secret.len() >= 43, "32 bytes of base64url");
+        assert!(same_hash(&hash_secret(secret), &m.secret_sha256));
+        assert!(!m.secret_sha256.contains(secret));
+        assert_ne!(mint().token, m.token);
+    }
+
+    #[test]
+    fn malformed_tokens_are_refused() {
+        for bad in ["", "rave_", "rave__abc", "rave_abc_", "rav_abc_def", "rave_xyz_def", "Bearer rave_ab_cd"] {
+            assert!(parse(bad).is_none(), "{bad}");
+        }
+        // The secret may contain '_' (base64url).
+        assert_eq!(parse("rave_0a1b_c_d-e"), Some(("0a1b", "c_d-e")));
+    }
+
+    #[test]
+    fn scopes_and_hashes() {
+        assert!(has_scope("unread:read", SCOPE_UNREAD));
+        assert!(has_scope("other unread:read", SCOPE_UNREAD));
+        assert!(!has_scope("unread:readx", SCOPE_UNREAD));
+        assert!(!same_hash("abcd", "abce"));
+        assert!(!same_hash("abcd", "abc"));
+    }
+
+    #[test]
+    fn limiter_blocks_after_max_failures_per_address() {
+        let l = FailureLimiter::new(3, Duration::from_secs(60));
+        let (a, b): (IpAddr, IpAddr) = ("192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap());
+        for _ in 0..3 {
+            assert!(!l.blocked(a));
+            l.fail(a);
+        }
+        assert!(l.blocked(a));
+        assert!(!l.blocked(b));
+        let l = FailureLimiter::new(1, Duration::from_millis(1));
+        l.fail(a);
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(!l.blocked(a), "the window passed");
+    }
+}

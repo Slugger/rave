@@ -2,14 +2,21 @@
 
 On Windows, macOS and ChromeOS the installed Rave app shows the number of unread
 messages on its icon. Chrome does not do this on Linux: it ignores the web app's
-badge there. `rave-badge` fills the gap. It counts unread mail over IMAP and
-sends the count to the desktop with the Unity LauncherEntry D-Bus API, which
-**Dash to Panel**, **Dash to Dock**, **Plank**, **KDE Plasma**'s task manager and
-other docks show on the icon.
+badge there. `rave-badge` fills the gap. It gets the unread count and sends it
+to the desktop with the Unity LauncherEntry D-Bus API, which **Dash to Panel**,
+**Dash to Dock**, **Plank**, **KDE Plasma**'s task manager and other docks show
+on the icon.
 
-It counts like Rave's tab title: unseen mail in subscribed folders, except junk
-and trash. With Python 3.12 or newer it listens with IMAP IDLE on the inbox, so
-the count changes as mail arrives; other folders are recounted every minute.
+There are two ways to get the count:
+
+- **From Rave** (`--rave`, recommended): with an *app token* that can only read
+  the unread count. No mail password is stored on the desktop, and the count is
+  exactly Rave's own (subscribed folders except junk and trash). It follows
+  Rave's badge stream, so the count changes as mail arrives or is read, and
+  polls while the stream cannot be used.
+- **Over IMAP** (`--host`/`--user`): counts unseen mail itself, the same way,
+  with the mail password from the keyring. With Python 3.12 or newer it listens
+  with IMAP IDLE on the inbox; other folders are recounted every minute.
 
 ## Install
 
@@ -19,21 +26,58 @@ the address bar), so there is an icon to put the count on.
 
 ```bash
 install -m 755 rave-badge ~/.local/bin/
-# The IMAP password goes into the desktop keyring:
-secret-tool store --label="Rave badge" service rave-badge account you@example.com
-rave-badge --host mail.example.com --user you@example.com --once   # prints the count
+```
+
+### From Rave (app token)
+
+In Rave, open **Settings → Security → App tokens**, choose *Create token*, give
+it a name (the computer it is for) and copy the token; it is shown only once.
+
+```bash
+# The token goes into the desktop keyring (paste it at the prompt):
+secret-tool store --label="Rave badge" service rave-badge url https://mail.example.com
+rave-badge --rave https://mail.example.com --once   # prints the count
 
 cp rave-badge.service ~/.config/systemd/user/
-# edit --host and --user in ~/.config/systemd/user/rave-badge.service
+# edit the address in ~/.config/systemd/user/rave-badge.service
 systemctl --user enable --now rave-badge
 ```
 
-Options: `--security tls|starttls|none` (default `tls`, port 993), `--port`, `--cafile`
-(PEM of your own CA, for a server with a private certificate),
-`--interval` (seconds between full counts, default 60), `--app-name` (the
-installed app's name, default `Rave Mail`). Instead of the keyring, the password
-can come from `RAVE_BADGE_PASSWORD`.
+Instead of the keyring, the token can come from `RAVE_BADGE_TOKEN`. When the
+token is revoked in Rave (or an administrator disables the account), the script
+stops with a message; make a new token and store it again.
+
+The count stays current while no Rave window is open: as long as the badge
+script asks, Rave keeps watching the mailbox with the login it kept from your
+last Rave session (as it does for push notifications). After you sign out of
+Rave everywhere it has no login to watch with, and the count only changes again
+once you sign in.
+
+### Over IMAP
+
+```bash
+# The IMAP password goes into the desktop keyring:
+secret-tool store --label="Rave badge" service rave-badge account you@example.com
+rave-badge --host mail.example.com --user you@example.com --once   # prints the count
+```
+
+and in `rave-badge.service` use the `--host`/`--user` line. Options:
+`--security tls|starttls|none` (default `tls`, port 993), `--port`. Instead of
+the keyring, the password can come from `RAVE_BADGE_PASSWORD`.
+
+## Options for both
+
+`--cafile` (PEM of your own CA, for a server with a private certificate),
+`--interval` (seconds between full IMAP counts, or between polls while Rave's
+stream is down; default 60), `--app-name` (the installed app's name, default
+`Rave Mail`).
 
 The app is found by its desktop file (`~/.local/share/applications/chrome-*-Default.desktop`
 with `Name=Rave Mail`); after reinstalling the app the new file is picked up by
 itself.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s contrib/linux-badge
+```

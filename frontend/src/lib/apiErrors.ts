@@ -89,6 +89,7 @@ export const SERVER_ERROR_KEYS = {
   INVALID_LOGIN: "invalidLogin",
   USER_DIRECTORY_FAILED: "userDirectoryFailed",
   RATE_LIMITED: "rateLimited",
+  TOKEN_LIMIT: "tokenLimit",
 } as const;
 
 type ServerErrorCode = keyof typeof SERVER_ERROR_KEYS;

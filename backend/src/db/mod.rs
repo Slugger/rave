@@ -1,3 +1,4 @@
+pub mod app_tokens;
 pub mod calendar;
 pub mod mfa;
 #[cfg(feature = "stickers")]

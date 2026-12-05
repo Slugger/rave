@@ -565,6 +565,27 @@
       "serverSearchUsedBadge": "Används",
       "serverSearchOffBadge": "Av"
     },
+    "appTokens": {
+      "title": "Apptoken",
+      "description": "För egna program som bara läser antalet olästa, som skriptet rave-badge som visar det på appikonen i Linux. En token kan inte läsa eller skicka mejl och behöver inget lösenord.",
+      "create": "Skapa token",
+      "name": "Namn på token",
+      "namePlaceholder": "Namn, t.ex. Jobbdatorn",
+      "createdFor": "Token för {name}:",
+      "shownOnce": "Kopiera den nu: den visas bara en gång. Rave sparar bara ett fingeravtryck av den.",
+      "createFailed": "Kunde inte skapa token: {error}",
+      "loading": "Läser in token...",
+      "loadFailed": "Kunde inte läsa in token.",
+      "none": "Inga apptoken.",
+      "created": "Skapad {time}",
+      "lastUsed": "Senast använd {ago}",
+      "neverUsed": "Aldrig använd",
+      "revoke": "Återkalla",
+      "revokeNamed": "Återkalla {name}",
+      "confirmRevoke": "Återkalla token {name}? Program som använder den slutar fungera.",
+      "revoked": "Token återkallad",
+      "revokeFailed": "Kunde inte återkalla: {error}"
+    },
     "sessions": {
       "title": "Sessioner",
       "description": "Webbläsare och appar som är inloggade i den här e-postlådan i Rave. Loggar du ut en avslutas den direkt.",
@@ -1081,6 +1102,11 @@
         "label": "Sessioner",
         "description": "Var du är inloggad",
         "keywords": "enheter, inloggad, logga ut överallt, webbläsare"
+      },
+      "appTokens": {
+        "label": "Apptoken",
+        "description": "Antal olästa för egna program",
+        "keywords": "token, api, märke, linux, skript, rave-badge, olästa, ikon"
       },
       "pushDevices": {
         "label": "Push-enheter",
@@ -1760,7 +1786,8 @@
       "userNotFound": "Användaren finns inte",
       "invalidLogin": "Ogiltig inloggning. Använd en adress som anna@example.com",
       "userDirectoryFailed": "Användarlistan kunde inte läsas eller ändras. Försök igen senare",
-      "rateLimited": "För många användare tillagda eller återställda på kort tid. Vänta några minuter"
+      "rateLimited": "För många användare tillagda eller återställda på kort tid. Vänta några minuter",
+      "tokenLimit": "Du har så många apptoken som tillåts. Återkalla en först"
     }
   },
   "compose": {

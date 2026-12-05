@@ -109,3 +109,8 @@ debugging/
 
 # Internal design documents (proposals, reviews); not published.
 docs/design/
+
+# =============================================================================
+# Python
+# =============================================================================
+__pycache__/

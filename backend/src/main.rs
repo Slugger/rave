@@ -30,6 +30,7 @@ mod snippet;
 mod unsubscribe;
 mod users;
 mod snooze;
+mod unread_badge;
 mod web_push;
 #[cfg(test)]
 mod test_support;

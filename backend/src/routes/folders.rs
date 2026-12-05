@@ -135,17 +135,8 @@ pub async fn list_folders(
     }
 
     let FoldersPage { cached, folder_previews, tags_map } = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-        // Refresh unread counts from cached messages — but skip folders whose
-        // messages cache has been invalidated (messages_updated_at IS NULL).
-        // Those folders have a manually adjusted unread_count (via adjust_unread_count)
-        // that should be preserved until the folder's messages are resynced from IMAP.
-        let all_folders = db::folders::get_all_folders(conn)?;
-        for f in &all_folders {
-            let invalidated = db::folders::is_folder_messages_invalidated(conn, &f.name)?;
-            if !invalidated {
-                db::folders::refresh_unread_count(conn, &f.name)?;
-            }
-        }
+        // Refresh unread counts from cached messages (as the badge API does).
+        db::folders::refresh_unread_counts(conn)?;
 
         // Read back from cache to get the refreshed counts.
         let cached = db::folders::get_all_folders(conn)?;

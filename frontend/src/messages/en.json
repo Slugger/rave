@@ -565,6 +565,27 @@
       "serverSearchUsedBadge": "In use",
       "serverSearchOffBadge": "Off"
     },
+    "appTokens": {
+      "title": "App tokens",
+      "description": "For programs of your own that only read the unread count, such as the rave-badge script that shows it on the app icon on Linux. A token cannot read or send mail, and needs no password.",
+      "create": "Create token",
+      "name": "Token name",
+      "namePlaceholder": "Name, e.g. Work laptop",
+      "createdFor": "Token for {name}:",
+      "shownOnce": "Copy it now: it is shown only once. Rave keeps only a fingerprint of it.",
+      "createFailed": "Could not create the token: {error}",
+      "loading": "Loading tokens...",
+      "loadFailed": "Could not load the tokens.",
+      "none": "No app tokens.",
+      "created": "Created {time}",
+      "lastUsed": "Last used {ago}",
+      "neverUsed": "Never used",
+      "revoke": "Revoke",
+      "revokeNamed": "Revoke {name}",
+      "confirmRevoke": "Revoke the token {name}? Programs using it stop working.",
+      "revoked": "Token revoked",
+      "revokeFailed": "Could not revoke: {error}"
+    },
     "sessions": {
       "title": "Sessions",
       "description": "Browsers and apps signed in to this mailbox in Rave. Signing one out ends it at once.",
@@ -1081,6 +1102,11 @@
         "label": "Sessions",
         "description": "Where you are signed in",
         "keywords": "devices, signed in, sign out everywhere, logout, browsers"
+      },
+      "appTokens": {
+        "label": "App tokens",
+        "description": "Unread count for your own programs",
+        "keywords": "token, api, badge, linux, script, rave-badge, unread, icon"
       },
       "pushDevices": {
         "label": "Push devices",
@@ -1760,7 +1786,8 @@
       "userNotFound": "There is no such user",
       "invalidLogin": "Not a valid login. Use an address such as anna@example.com",
       "userDirectoryFailed": "The user list could not be read or changed. Try again later",
-      "rateLimited": "Too many users added or reset in a short time. Wait a few minutes"
+      "rateLimited": "Too many users added or reset in a short time. Wait a few minutes",
+      "tokenLimit": "You have as many app tokens as allowed. Revoke one first"
     }
   },
   "compose": {

@@ -2,16 +2,28 @@
 """Unread mail count on the installed Rave web app's icon on Linux desktops.
 
 Chrome does not pass web app badges (navigator.setAppBadge) on to the desktop
-on Linux. This counts unread mail over IMAP and sends the count with the Unity
-LauncherEntry D-Bus API, which Dash to Panel, Dash to Dock, Plank, KDE Plasma's
-task manager and others show on the app's icon.
+on Linux. This gets the unread count and sends it with the Unity LauncherEntry
+D-Bus API, which Dash to Panel, Dash to Dock, Plank, KDE Plasma's task manager
+and others show on the app's icon.
 
-Counted like Rave's own tab and favicon: unseen mail in subscribed folders,
-except junk and trash (special-use flags or common names). With Python 3.12+
-it waits on IMAP IDLE in INBOX, so new mail shows at once; otherwise, and for
-the other folders, it checks every --interval seconds.
+Two ways to get the count:
 
-The password is read from the desktop keyring (secret-tool, libsecret):
+--rave https://mail.example.com (preferred): asks Rave itself, with an app
+token made in Rave under Settings -> Security -> App tokens. The token can only
+read the unread count; no mail password is kept on the desktop, and the count
+is Rave's own. It listens on /api/badge/stream (Server-Sent Events), so changes
+show at once, reconnects with backoff, and polls /api/badge while the stream
+cannot be used. The token is read from the keyring:
+
+    secret-tool store --label="Rave badge" service rave-badge url https://mail.example.com
+
+or from the RAVE_BADGE_TOKEN environment variable.
+
+--host/--user: counts over IMAP itself, like Rave's own tab and favicon:
+unseen mail in subscribed folders, except junk and trash (special-use flags or
+common names). With Python 3.12+ it waits on IMAP IDLE in INBOX, so new mail
+shows at once; otherwise, and for the other folders, it checks every
+--interval seconds. The password is read from the desktop keyring:
 
     secret-tool store --label="Rave badge" service rave-badge account you@example.com
 
@@ -21,12 +33,15 @@ or from the RAVE_BADGE_PASSWORD environment variable.
 import argparse
 import glob
 import imaplib
+import json
 import os
 import re
 import ssl
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 
 JUNK_OR_TRASH = {
     "trash", "junk", "spam", "bin", "deleted", "deleted items", "deleted messages",
@@ -57,6 +72,26 @@ def password(user):
             f"  secret-tool store --label='Rave badge' service rave-badge account {user}"
         )
     return out.stdout.rstrip("\n")
+
+
+def rave_token(url):
+    env = os.environ.get("RAVE_BADGE_TOKEN")
+    if env:
+        return env.strip()
+    try:
+        out = subprocess.run(
+            ["secret-tool", "lookup", "service", "rave-badge", "url", url],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        sys.exit(f"rave-badge: cannot run secret-tool ({e}); set RAVE_BADGE_TOKEN instead")
+    if out.returncode != 0 or not out.stdout.strip():
+        sys.exit(
+            "rave-badge: no token in the keyring. Make one in Rave (Settings > Security > App tokens)"
+            " and store it with\n"
+            f"  secret-tool store --label='Rave badge' service rave-badge url {url}"
+        )
+    return out.stdout.strip()
 
 
 def connect(args, pw):
@@ -167,17 +202,170 @@ def wait_for_news(idler, seconds):
             break  # anything changed: recount now
 
 
+def parse_sse(lines):
+    """(event, data) for each Server-Sent Event in an iterable of text lines.
+
+    Comments (keep-alives) and fields other than event/data are skipped; an
+    event without a name is "message", as in browsers.
+    """
+    event, data = None, []
+    for line in lines:
+        line = line.rstrip("\r\n")
+        if not line:
+            if data:
+                yield event or "message", "\n".join(data)
+            event, data = None, []
+            continue
+        if line.startswith(":"):
+            continue
+        field, _, value = line.partition(":")
+        value = value[1:] if value.startswith(" ") else value
+        if field == "event":
+            event = value
+        elif field == "data":
+            data.append(value)
+
+
+def count_from(data):
+    """The count in a badge body ({"unread": N}), or None."""
+    try:
+        n = json.loads(data).get("unread")
+    except (ValueError, AttributeError):
+        return None
+    return n if isinstance(n, int) and n >= 0 else None
+
+
+class TokenRejected(Exception):
+    pass
+
+
+class Badge:
+    """Sends the count to the app's icon: on a change, and again now and then
+    (a dock restarted meanwhile has forgotten it)."""
+
+    RESEND = 300
+
+    def __init__(self, app_name):
+        self.app_name = app_name
+        self.last = None
+        self.sent_at = 0.0
+
+    def show(self, count):
+        desktop = desktop_file(self.app_name)
+        if not desktop:
+            self.last = None
+            return
+        if (count, desktop) != self.last or time.monotonic() - self.sent_at > self.RESEND:
+            emit(desktop, count)
+            self.last = (count, desktop)
+            self.sent_at = time.monotonic()
+
+    def refresh(self):
+        if self.last is not None and time.monotonic() - self.sent_at > self.RESEND:
+            self.show(self.last[0])
+
+
+def rave_request(args, token, path, stream=False):
+    req = urllib.request.Request(
+        args.rave + path,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "text/event-stream" if stream else "application/json",
+            "User-Agent": "rave-badge",
+        },
+    )
+    ctx = ssl.create_default_context(cafile=args.cafile)
+    # Keep-alives come every 30 s: a stream silent for 90 s is dead.
+    try:
+        return urllib.request.urlopen(req, timeout=90 if stream else 30, context=ctx)
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            e.close()
+            raise TokenRejected() from None
+        raise
+
+
+def rave_poll(args, token):
+    with rave_request(args, token, "/api/badge") as resp:
+        n = count_from(resp.read().decode("utf-8", "replace"))
+    if n is None:
+        raise OSError("unexpected answer from /api/badge")
+    return n
+
+
+def rave_stream(args, token, badge):
+    """Follow the badge stream until it ends or fails."""
+    with rave_request(args, token, "/api/badge/stream", stream=True) as resp:
+        lines = (raw.decode("utf-8", "replace") for raw in resp)
+
+        def keepalive_aware(lines):
+            for line in lines:
+                badge.refresh()
+                yield line
+
+        for event, data in parse_sse(keepalive_aware(lines)):
+            n = count_from(data) if event == "unread" else None
+            if n is not None:
+                badge.show(n)
+
+
+def rave_main(args):
+    args.rave = args.rave.rstrip("/")
+    token = rave_token(args.rave)
+    badge = Badge(args.app_name)
+    if args.once:
+        try:
+            n = rave_poll(args, token)
+        except TokenRejected:
+            sys.exit("rave-badge: Rave rejected the token (revoked?); make a new one")
+        badge.show(n)
+        print(n)
+        return
+    backoff = 5
+    while True:
+        started = time.monotonic()
+        try:
+            rave_stream(args, token, badge)
+            log("rave-badge: stream ended; reconnecting")
+        except TokenRejected:
+            sys.exit("rave-badge: Rave rejected the token (revoked?); make a new one")
+        except (OSError, urllib.error.URLError, ValueError) as e:
+            log(f"rave-badge: stream: {e}")
+        if time.monotonic() - started > 120:
+            backoff = 5  # it ran a while: a fresh failure
+        # Until the stream is back, poll (a proxy may not pass the stream on).
+        deadline = time.monotonic() + backoff
+        while True:
+            try:
+                badge.show(rave_poll(args, token))
+            except TokenRejected:
+                sys.exit("rave-badge: Rave rejected the token (revoked?); make a new one")
+            except (OSError, urllib.error.URLError, ValueError) as e:
+                log(f"rave-badge: {e}")
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            time.sleep(min(left, args.interval))
+        backoff = min(backoff * 2, 600)
+
+
 def main():
     p = argparse.ArgumentParser(description="Unread mail count on the Rave app icon (Linux).")
-    p.add_argument("--host", required=True, help="IMAP server")
-    p.add_argument("--user", required=True, help="IMAP login")
+    p.add_argument("--rave", metavar="URL", help="Rave's address, e.g. https://mail.example.com (uses an app token)")
+    p.add_argument("--host", help="IMAP server (counting over IMAP instead of asking Rave)")
+    p.add_argument("--user", help="IMAP login")
     p.add_argument("--port", type=int, help="IMAP port (993 for tls, 143 otherwise)")
     p.add_argument("--security", choices=["tls", "starttls", "none"], default="tls")
     p.add_argument("--cafile", help="CA certificate (PEM) to trust, for a server with its own CA")
     p.add_argument("--app-name", default="Rave Mail", help="Name of the installed web app")
-    p.add_argument("--interval", type=int, default=60, help="Seconds between full counts")
+    p.add_argument("--interval", type=int, default=60,
+                   help="Seconds between full counts (IMAP), or between polls while Rave's stream is down")
     p.add_argument("--once", action="store_true", help="Count, send once and exit")
     args = p.parse_args()
+    if args.rave:
+        return rave_main(args)
+    if not (args.host and args.user):
+        p.error("give --rave URL, or --host and --user to count over IMAP")
     args.port = args.port or (993 if args.security == "tls" else 143)
     pw = password(args.user)
 

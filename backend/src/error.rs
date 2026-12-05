@@ -177,6 +177,10 @@ pub mod codes {
     pub const INVALID_SETTING: &str = "INVALID_SETTING";
     /// The uploaded vCard file is missing or unreadable.
     pub const CONTACTS_IMPORT_INVALID: &str = "CONTACTS_IMPORT_INVALID";
+
+    // App tokens (routes/app_tokens.rs)
+    /// The user has as many app tokens as allowed.
+    pub const TOKEN_LIMIT: &str = "TOKEN_LIMIT";
 }
 
 /// Whether a mail server's reply says the mailbox is over its quota (IMAP

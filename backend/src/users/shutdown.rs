@@ -11,7 +11,8 @@
 //!   `sessions` table; one from before that table cannot be found, but the
 //!   auth guard refuses it while the gate is closed);
 //! - forgets the background watch's stored login and the push subscriptions
-//!   (as signing out of the last session does);
+//!   (as signing out of the last session does), and revokes their app tokens
+//!   (open badge streams end with the event bus channel below);
 //! - stops the sync, outbox, IDLE and fetch tasks and waits for them;
 //! - closes the event bus channel (open WebSockets end), the IMAP
 //!   connections kept for their login, the search index;
@@ -87,6 +88,8 @@ pub struct ShutdownReport {
     /// Sessions known from the user's `sessions` table (their persisted
     /// files deleted, whether or not they were in memory).
     pub session_records: usize,
+    /// App tokens revoked.
+    pub app_tokens: usize,
     /// Background tasks stopped (sync, outbox, IDLE, fetch).
     pub tasks: usize,
     /// Steps that did not finish within the wait; what they waited for ends
@@ -128,6 +131,11 @@ pub async fn shutdown_user(ctx: &UserServices, user_hash: &str) -> ShutdownRepor
     }
     if let Some(push) = crate::web_push::global() {
         push.unsubscribe_all(user_hash).await;
+    }
+    let hash = user_hash.to_string();
+    match db::server::with_server_db(&ctx.server_db, move |c| db::app_tokens::revoke_user(c, &hash)).await {
+        Ok(n) => report.app_tokens = n,
+        Err(e) => tracing::warn!(error = %e, "Shutdown: could not revoke the app tokens"),
     }
 
     let mut tasks: Vec<JoinHandle<()>> = Vec::new();

@@ -116,8 +116,24 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 *In the app*
 
 - **Unread count on the app icon on Linux**: Chrome ignores web app badges there;
-  [`contrib/linux-badge`](../contrib/linux-badge) counts unread mail over IMAP (IDLE) and shows it
-  on the icon in Dash to Panel, Dash to Dock, Plank or KDE.
+  [`contrib/linux-badge`](../contrib/linux-badge) shows it on the icon in Dash to Panel, Dash to
+  Dock, Plank or KDE. It asks Rave with an app token (`--rave`), or counts over IMAP (IDLE) itself.
+- **App tokens and the badge API** (Settings → Security → App tokens): tokens for the user's own
+  programs, `rave_<id>_<secret>` with 32 random bytes of secret, scope `unread:read` only, at most
+  10 per user. They live in the server database (`app_tokens`, V010) with the SHA-256 of the secret,
+  never the secret; the token is shown once on creation (`Cache-Control: no-store`).
+  `GET`/`POST /api/tokens`, `DELETE /api/tokens/{id}` (session). With
+  `Authorization: Bearer <token>`: `GET /api/badge` → `{"unread": N}`, and `GET /api/badge/stream`,
+  Server-Sent Events (`event: unread`, `data: {"unread": N}`) on connect and whenever the count
+  changes, a keep-alive comment every 30 s, ending when the token is revoked or the user is shut
+  down. N is counted like the tab title (`lib/unreadBadge.ts` and `unread_badge.rs` share test
+  cases). `last_used_at` is noted at most every 5 minutes; more than 20 failed bearer attempts in
+  10 minutes from one address are answered 429. Tokens are revoked by their owner and by
+  `shutdown_user` (an administrator disabling the user, resetting their password, deleting their
+  data); not by the user's own password change, since a token reads only the count and is managed
+  on the same page. A badge client counts as a client for the background watch: it keeps the stored
+  login and has the mailbox watched while it asked in the last 10 minutes, so the count stays fresh
+  without a window; with no stored login (signed out everywhere) the last cached count is served.
 - **Installable app**: web app manifest, icons and a service worker, so Chrome and Android install
   Rav as an app with its own window. The unread count is shown in the tab title, on the favicon and,
   where the platform supports it, on the app icon; the window title names the open folder and the
@@ -193,7 +209,7 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
     **Vacation**.
   - *Calendar*: **Calendars**.
   - *Account*: **Account** (accounts, sign-out, keyboard shortcuts), **Security** (password,
-    authenticator app, passkeys, sessions and push devices), **PGP keys** (when enabled), **Status**.
+    authenticator app, passkeys, sessions, push devices and app tokens), **PGP keys** (when enabled), **Status**.
 
   The old *Display* tab was split over the General tabs; `#/settings/display` opens Appearance.
   *Reset to defaults* resets the settings of the open tab. The search matches labels, descriptions

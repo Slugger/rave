@@ -1,0 +1,158 @@
+//! App tokens in the server database (`app_tokens`, V010): narrow bearer
+//! tokens for a user's own programs (see `crate::auth::app_tokens`). Only the
+//! SHA-256 of a token's secret is kept.
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+
+/// A token as its owner sees it in Settings (never the secret or its hash).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AppToken {
+    pub id: String,
+    pub name: String,
+    pub scope: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+}
+
+/// What a bearer request needs to check a token.
+#[derive(Debug, Clone)]
+pub struct StoredToken {
+    pub id: String,
+    pub user_hash: String,
+    pub login: String,
+    pub scope: String,
+    pub secret_sha256: String,
+}
+
+pub struct NewToken<'a> {
+    pub id: &'a str,
+    pub user_hash: &'a str,
+    pub login: &'a str,
+    pub name: &'a str,
+    pub scope: &'a str,
+    pub secret_sha256: &'a str,
+    pub created_at: i64,
+}
+
+fn sql(e: rusqlite::Error) -> String {
+    e.to_string()
+}
+
+/// Store a new token unless the user has `max` already (one statement, so
+/// two requests at once cannot both pass the count). False when at the limit.
+pub fn create(conn: &Connection, t: &NewToken, max: u32) -> Result<bool, String> {
+    let n = conn
+        .execute(
+            "INSERT INTO app_tokens (id, user_hash, login, name, scope, secret_sha256, created_at)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+             WHERE (SELECT COUNT(*) FROM app_tokens WHERE user_hash = ?2) < ?8",
+            params![t.id, t.user_hash, t.login, t.name, t.scope, t.secret_sha256, t.created_at, max],
+        )
+        .map_err(sql)?;
+    Ok(n == 1)
+}
+
+/// The user's tokens, newest first.
+pub fn list(conn: &Connection, user_hash: &str) -> Result<Vec<AppToken>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, name, scope, created_at, last_used_at FROM app_tokens
+             WHERE user_hash = ?1 ORDER BY created_at DESC, id",
+        )
+        .map_err(sql)?;
+    let rows = stmt
+        .query_map([user_hash], |r| {
+            Ok(AppToken { id: r.get(0)?, name: r.get(1)?, scope: r.get(2)?, created_at: r.get(3)?, last_used_at: r.get(4)? })
+        })
+        .map_err(sql)?;
+    rows.collect::<Result<_, _>>().map_err(sql)
+}
+
+pub fn find(conn: &Connection, id: &str) -> Result<Option<StoredToken>, String> {
+    conn.query_row(
+        "SELECT id, user_hash, login, scope, secret_sha256 FROM app_tokens WHERE id = ?1",
+        [id],
+        |r| Ok(StoredToken { id: r.get(0)?, user_hash: r.get(1)?, login: r.get(2)?, scope: r.get(3)?, secret_sha256: r.get(4)? }),
+    )
+    .optional()
+    .map_err(sql)
+}
+
+/// Whether the token still exists (an open badge stream checks now and then).
+pub fn exists(conn: &Connection, id: &str) -> Result<bool, String> {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM app_tokens WHERE id = ?1)", [id], |r| r.get(0)).map_err(sql)
+}
+
+/// Revoke one of the user's tokens. False if they have none with this id.
+pub fn revoke(conn: &Connection, user_hash: &str, id: &str) -> Result<bool, String> {
+    conn.execute("DELETE FROM app_tokens WHERE id = ?1 AND user_hash = ?2", params![id, user_hash])
+        .map(|n| n == 1)
+        .map_err(sql)
+}
+
+/// Revoke every token reading this data directory (the user was shut down
+/// or deleted). Returns how many.
+pub fn revoke_user(conn: &Connection, user_hash: &str) -> Result<usize, String> {
+    conn.execute("DELETE FROM app_tokens WHERE user_hash = ?1", [user_hash]).map_err(sql)
+}
+
+/// Note a use, coarsely: only when the last noted one is `every` seconds old,
+/// so an open stream does not write on every tick.
+pub fn touch(conn: &Connection, id: &str, now: i64, every: i64) -> Result<(), String> {
+    conn.execute(
+        "UPDATE app_tokens SET last_used_at = ?2 WHERE id = ?1 AND (last_used_at IS NULL OR last_used_at <= ?2 - ?3)",
+        params![id, now, every],
+    )
+    .map(|_| ())
+    .map_err(sql)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::server::{ServerDb, with_server_db};
+
+    fn new<'a>(id: &'a str, user_hash: &'a str, at: i64) -> NewToken<'a> {
+        NewToken {
+            id,
+            user_hash,
+            login: "anna@example.com",
+            name: "Laptop",
+            scope: "unread:read",
+            secret_sha256: "00ff",
+            created_at: at,
+        }
+    }
+
+    #[tokio::test]
+    async fn create_list_limit_revoke_touch() {
+        let db = ServerDb::open_in_memory();
+        with_server_db(&db, |c| {
+            assert!(create(c, &new("t1", "aa11", 10), 2)?);
+            assert!(create(c, &new("t2", "aa11", 20), 2)?);
+            assert!(!create(c, &new("t3", "aa11", 30), 2)?, "at the limit");
+            assert!(create(c, &new("t4", "bb22", 30), 2)?, "the limit is per user");
+
+            let mine = list(c, "aa11")?;
+            assert_eq!(mine.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t2", "t1"]);
+            assert_eq!(find(c, "t1")?.unwrap().secret_sha256, "00ff");
+
+            touch(c, "t1", 1000, 300)?;
+            touch(c, "t1", 1100, 300)?;
+            assert_eq!(list(c, "aa11")?[1].last_used_at, Some(1000), "not again within 300 s");
+            touch(c, "t1", 1300, 300)?;
+            assert_eq!(list(c, "aa11")?[1].last_used_at, Some(1300));
+
+            assert!(!revoke(c, "bb22", "t1")?, "only the owner revokes");
+            assert!(revoke(c, "aa11", "t1")?);
+            assert!(!exists(c, "t1")?);
+            assert_eq!(revoke_user(c, "aa11")?, 1);
+            assert!(list(c, "aa11")?.is_empty());
+            assert!(exists(c, "t4")?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+}
