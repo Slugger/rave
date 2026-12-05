@@ -233,7 +233,7 @@ export function AddAccountForm({ ctx, onDone }: { ctx: AccountsContext; onDone: 
               </div>
               <p className="text-xs text-muted-foreground">{ctx.lmtp && applyFilters ? t("deliverySieve") : deliverFolder ? t("deliveryFolder") : ctx.lmtp ? to("deliveryLmtp") : to("deliveryAppend")}</p>
               <CheckRow checked={fetchSpam} onChange={() => setFetchSpam(!fetchSpam)}>{to("fetchSpam")}</CheckRow>
-              <CheckRow checked={applyFilters} disabled={!ctx.lmtp} onChange={() => setApplyFilters(!applyFilters)}>{to("applyFilters")}</CheckRow>
+              <CheckRow checked={ctx.lmtp && applyFilters} disabled={!ctx.lmtp} onChange={() => setApplyFilters(!applyFilters)}>{to("applyFilters")}</CheckRow>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="min-w-0 flex-1">
                   <CheckRow checked={backfill} onChange={() => setBackfill(!backfill)}>{to("backfill")}</CheckRow>

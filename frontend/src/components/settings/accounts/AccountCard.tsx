@@ -114,7 +114,7 @@ function ReceiveSettings({ mail, ctx }: { mail: FetchAccount; ctx: AccountsConte
         <CheckRow checked={mail.fetch_spam} disabled={save.isPending} onChange={() => patch({ fetch_spam: !mail.fetch_spam })}>
           {to("fetchSpam")}
         </CheckRow>
-        <CheckRow checked={mail.apply_filters} disabled={!ctx.lmtp || save.isPending} onChange={() => patch({ apply_filters: !mail.apply_filters })}>
+        <CheckRow checked={ctx.lmtp && mail.apply_filters} disabled={!ctx.lmtp || save.isPending} onChange={() => patch({ apply_filters: !mail.apply_filters })}>
           {to("applyFilters")}
         </CheckRow>
         <div className="flex flex-wrap items-center justify-between gap-2 py-2">
