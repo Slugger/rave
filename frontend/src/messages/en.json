@@ -799,7 +799,8 @@
       "general": "General",
       "mail": "Mail",
       "calendar": "Calendar",
-      "server": "Server"
+      "server": "Server",
+      "admin": "Administration"
     },
     "tabs": {
       "appearance": "Appearance",
@@ -817,7 +818,8 @@
       "signin": "Sign-in",
       "security": "Security",
       "pgp": "PGP keys",
-      "status": "Status"
+      "status": "Status",
+      "users": "Users"
     },
     "panel": {
       "title": "Settings",
@@ -1141,6 +1143,21 @@
         "label": "Deliver to folder",
         "description": "Put an account's fetched mail into a folder of its own",
         "keywords": "folder, inbox, sort, fetch, separate"
+      },
+      "adminUsers": {
+        "label": "Users",
+        "description": "The users of this mail server: reset a password, disable or enable",
+        "keywords": "accounts, administrator, admin, mailboxes, disable, reset password"
+      },
+      "adminAddUser": {
+        "label": "Add user",
+        "description": "A new mailbox with a one-time password",
+        "keywords": "new user, create account, new mailbox"
+      },
+      "adminLog": {
+        "label": "Administrators' log",
+        "description": "What administrators have done",
+        "keywords": "audit, history, log"
       }
     },
     "mailbox": {
@@ -1229,6 +1246,57 @@
       "removeMailStays": "Mail already fetched stays in your mailbox; nothing more is fetched from the account.",
       "removeCalendarOnly": "Its calendars disappear from Rave.",
       "removed": "{name} removed"
+    },
+    "admin": {
+      "title": "Users",
+      "description": "The mailboxes on this server. Administrators are set on the server (RAVE_ADMINS) and cannot be changed here.",
+      "users": "Users",
+      "addUser": "Add user",
+      "addTitle": "Add user",
+      "addDescription": "A one-time password is made for the new user. They choose their own the first time they sign in.",
+      "login": "Login",
+      "created": "Created",
+      "createdBy": "by {admin}",
+      "lastSignIn": "Last sign-in",
+      "never": "Never",
+      "data": "Rave data",
+      "twoStep": "Two-step",
+      "actionsHeading": "Actions",
+      "admin": "Administrator",
+      "disabled": "Disabled",
+      "mustChange": "Must change password",
+      "you": "You",
+      "resetPassword": "Reset password",
+      "disable": "Disable",
+      "enable": "Enable",
+      "confirmReset": "Reset the password of {login}? They are signed out everywhere and get a one-time password to sign in with.",
+      "confirmDisable": "Disable {login}? They are signed out everywhere and cannot sign in. Their mail is kept and still delivered.",
+      "confirmEnable": "Enable {login} again?",
+      "disabledToast": "{login} is disabled",
+      "enabledToast": "{login} is enabled",
+      "oneTimeTitle": "One-time password",
+      "oneTimeDescription": "Give this password to {login}. They will be asked to choose their own when they sign in.",
+      "oneTimeNote": "It is shown only once. Copy it now: it cannot be shown again, only reset.",
+      "log": "Administrators' log",
+      "logDescription": "Every change made here, newest first",
+      "logEmpty": "Nothing yet",
+      "by": "by {admin}",
+      "actions": {
+        "addUser": "User added",
+        "resetPassword": "Password reset",
+        "disableUser": "User disabled",
+        "enableUser": "User enabled",
+        "deleteUser": "User deleted"
+      },
+      "twoStepTitle": "Turn on two-step verification",
+      "twoStepDescription": "Administrators can change other users' accounts. A code from an authenticator app keeps a stolen password from being enough.",
+      "twoStepSetUp": "Set up",
+      "reauth": {
+        "title": "Confirm it is you",
+        "description": "Enter your password again to manage users. You will not be asked again for ten minutes.",
+        "password": "Your password",
+        "code": "Code from your authenticator app"
+      }
     }
   },
   "mailList": {
@@ -1676,7 +1744,19 @@
       "fetchTooManyAccounts": "You already have the most other accounts this server allows ({detail})",
       "fetchPasswordRequired": "Enter the password again: the server or username changed, and the saved password is only used for the server it was given for",
       "identitySmtpHostMismatch": "This account's login can only be used on its own SMTP server (in {detail})",
-      "identitySmtpPasswordRequired": "Enter the password again: the server or username changed, and the saved password is only used for the server it was given for"
+      "identitySmtpPasswordRequired": "Enter the password again: the server or username changed, and the saved password is only used for the server it was given for",
+      "accountDisabled": "This account is disabled. Contact your administrator.",
+      "passwordChangeRequired": "Choose a new password first",
+      "notAdmin": "Only administrators can do this",
+      "adminDisabled": "Administration is not enabled on this server",
+      "reauthRequired": "Enter your password again to continue",
+      "totpRequired": "Enter the code from your authenticator app",
+      "adminProtected": "Administrators cannot do this to themselves or another administrator here",
+      "userExists": "A user with this login exists already",
+      "userNotFound": "There is no such user",
+      "invalidLogin": "Not a valid login. Use an address such as anna@example.com",
+      "userDirectoryFailed": "The user list could not be read or changed. Try again later",
+      "rateLimited": "Too many users added or reset in a short time. Wait a few minutes"
     }
   },
   "compose": {
@@ -1944,7 +2024,14 @@
     "useDifferentAccount": "Use a different account",
     "wrongPasswordOrCode": "Wrong password or verification code",
     "footer": "Secure, private, and fast email.",
-    "addAccountDescription": "Sign in to another email account"
+    "addAccountDescription": "Sign in to another email account",
+    "mustChange": {
+      "title": "Choose a new password",
+      "description": "An administrator set the password you signed in with. Choose your own to continue.",
+      "current": "Password you signed in with",
+      "submit": "Save password",
+      "signOut": "Sign out"
+    }
   },
   "calendar": {
     "title": "Calendar",

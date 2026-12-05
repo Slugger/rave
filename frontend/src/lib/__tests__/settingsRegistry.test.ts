@@ -26,7 +26,7 @@ describe("settings registry", () => {
     }
     const tabs = settingsGroups().flatMap((g) => g.tabs.map((t) => t.id));
     expect(new Set(tabs).size).toBe(tabs.length);
-    expect(settingsGroups().map((g) => g.label)).toEqual(["My account", "General", "Mail", "Calendar", "Server"]);
+    expect(settingsGroups().map((g) => g.label)).toEqual(["My account", "General", "Mail", "Calendar", "Server", "Administration"]);
   });
 
   it("finds settings by label, description and synonyms", () => {
@@ -64,6 +64,15 @@ describe("settings registry", () => {
     expect(tabs).toContain("status");
   });
 
+  it("offers Administration only with the admin requirement", () => {
+    const notAdmin = (r: SettingsRequirement) => r !== "admin";
+    expect(availableGroups(notAdmin).map((g) => g.id)).not.toContain("admin");
+    expect(searchSettings("add user", notAdmin)).toEqual([]);
+    expect(availableGroups(all).find((g) => g.id === "admin")?.tabs.map((t) => t.id)).toEqual(["users"]);
+    expect(top("add user")).toBe("Users › Add user");
+    expect(top("audit")).toBe("Users › Administrators' log");
+  });
+
   it("maps old tab names to the new tabs", () => {
     expect(normalizeSettingsTab("display")).toBe("appearance");
     expect(normalizeSettingsTab("filters")).toBe("filters");
@@ -82,7 +91,7 @@ describe("settings registry", () => {
 
     it("labels groups, tabs and settings in Swedish", () => {
       setTestLocale("sv");
-      expect(settingsGroups().map((g) => g.label)).toEqual(["Mitt konto", "Allmänt", "E-post", "Kalender", "Server"]);
+      expect(settingsGroups().map((g) => g.label)).toEqual(["Mitt konto", "Allmänt", "E-post", "Kalender", "Server", "Administration"]);
       expect(settingsTab("mailbox")?.label).toBe("Brevlåda");
       expect(settingsTab("connected")?.label).toBe("Anslutna konton");
       expect(settingsTab("signin")?.label).toBe("Inloggning");

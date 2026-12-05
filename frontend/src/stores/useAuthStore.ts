@@ -37,6 +37,10 @@ export interface Account {
   email: string;
   imapHost: string;
   smtpHost: string;
+  /** Named in RAVE_ADMINS (display only: the server checks every admin call). */
+  isAdmin?: boolean;
+  /** Must choose a new password before using anything else. */
+  mustChangePassword?: boolean;
 }
 
 interface AuthState {
@@ -48,6 +52,7 @@ interface AuthState {
   removeAccount: (id: string) => void;
   setActiveAccount: (id: string) => void;
   activeAccount: () => Account | undefined;
+  setMustChangePassword: (id: string, value: boolean) => void;
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -98,4 +103,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
   
   activeAccount: () => get().accounts.find((a) => a.id === get().activeAccountId),
+
+  setMustChangePassword: (id, value) =>
+    set((state) => ({
+      accounts: state.accounts.map((a) => (a.id === id ? { ...a, mustChangePassword: value } : a)),
+    })),
 }));

@@ -76,6 +76,18 @@ export const SERVER_ERROR_KEYS = {
   IDENTITY_SMTP_HOST_NOT_ALLOWED: "identitySmtpHostNotAllowed",
   IDENTITY_SMTP_HOST_MISMATCH: "identitySmtpHostMismatch",
   IDENTITY_SMTP_PASSWORD_REQUIRED: "identitySmtpPasswordRequired",
+  ACCOUNT_DISABLED: "accountDisabled",
+  PASSWORD_CHANGE_REQUIRED: "passwordChangeRequired",
+  NOT_ADMIN: "notAdmin",
+  ADMIN_DISABLED: "adminDisabled",
+  REAUTH_REQUIRED: "reauthRequired",
+  TOTP_REQUIRED: "totpRequired",
+  ADMIN_PROTECTED: "adminProtected",
+  USER_EXISTS: "userExists",
+  USER_NOT_FOUND: "userNotFound",
+  INVALID_LOGIN: "invalidLogin",
+  USER_DIRECTORY_FAILED: "userDirectoryFailed",
+  RATE_LIMITED: "rateLimited",
 } as const;
 
 type ServerErrorCode = keyof typeof SERVER_ERROR_KEYS;

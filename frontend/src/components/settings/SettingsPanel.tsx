@@ -33,6 +33,8 @@ import { ConnectedAccountsSettings } from "./accounts/ConnectedAccountsSettings"
 import { SecuritySettings } from "./SecuritySettings";
 import { PgpSettings } from "./PgpSettings";
 import { StatusSettings } from "./StatusSettings";
+import { UsersSettings } from "./admin/UsersSettings";
+import { useAuthStore } from "@/stores/useAuthStore";
 
 const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
   appearance: () => <AppearanceSettings />,
@@ -51,6 +53,7 @@ const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
   security: () => <SecuritySettings />,
   pgp: () => <PgpSettings />,
   status: () => <StatusSettings />,
+  users: () => <UsersSettings />,
 };
 
 /**
@@ -68,8 +71,18 @@ export function SettingsPanel() {
   const passwordChange = useServerCapability("password_change", false);
   const fetchAccounts = useServerCapability("fetch_accounts", false);
   const identitySmtp = useServerCapability("identity_smtp", false);
+  const adminCapable = useServerCapability("admin", false);
+  const isAdmin = useAuthStore((s) => s.accounts.find((a) => a.id === s.activeAccountId)?.isAdmin ?? false);
   const has = (r: SettingsRequirement) =>
-    r === "pgp" ? pgp : r === "fetch_accounts" ? fetchAccounts : r === "identity_smtp" ? identitySmtp : passwordChange;
+    r === "pgp"
+      ? pgp
+      : r === "fetch_accounts"
+        ? fetchAccounts
+        : r === "identity_smtp"
+          ? identitySmtp
+          : r === "admin"
+            ? adminCapable && isAdmin
+            : passwordChange;
 
   const tabs = availableGroups(has).flatMap((g) => g.tabs);
   // "" (or a tab this server does not offer): the phone shows the list of tabs,

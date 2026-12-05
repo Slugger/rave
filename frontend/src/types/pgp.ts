@@ -4,7 +4,8 @@ export type ServerCapability =
   | 'password_change'
   | 'image_proxy'
   | 'fetch_accounts'
-  | 'identity_smtp';
+  | 'identity_smtp'
+  | 'admin';
 
 /** Response shape of `GET /api/health`. */
 export type HealthResponse = {

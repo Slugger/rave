@@ -2,15 +2,18 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "@/stores/useUiStore";
+import { useAuthStore } from "@/stores/useAuthStore";
 import { SettingsPanel } from "../SettingsPanel";
 
-vi.mock("@/hooks/usePgp", () => ({ useServerCapability: (cap: string) => cap === "pgp" }));
+const caps = vi.hoisted(() => ({ on: new Set(["pgp"]) }));
+vi.mock("@/hooks/usePgp", () => ({ useServerCapability: (cap: string) => caps.on.has(cap) }));
 
 // The tabs themselves are tested on their own; here they are placeholders
 // with the row a search result points to.
 vi.mock("../AppearanceSettings", () => ({ AppearanceSettings: () => <div id="setting-theme">Appearance tab</div> }));
 vi.mock("../SecuritySettings", () => ({ SecuritySettings: () => <div id="setting-authenticator">Security tab</div> }));
 vi.mock("../VacationSettings", () => ({ VacationSettings: () => <div id="setting-vacation">Vacation tab</div> }));
+vi.mock("../admin/UsersSettings", () => ({ UsersSettings: () => <div id="setting-admin-users">Users tab</div> }));
 
 function renderPanel() {
   return render(
@@ -29,6 +32,8 @@ describe("SettingsPanel", () => {
       useUiStore.getState().setSettingsTab("");
     });
     Element.prototype.scrollIntoView = vi.fn();
+    caps.on = new Set(["pgp"]);
+    useAuthStore.setState({ accounts: [], activeAccountId: null });
   });
 
   it("groups the tabs and opens the first one on a wide screen", () => {
@@ -81,5 +86,30 @@ describe("SettingsPanel", () => {
     expect(useUiStore.getState().settingsTab).toBe("");
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(useUiStore.getState().viewMode).toBe("mail");
+  });
+
+  it("shows Administration only to an administrator on a server with a user directory", async () => {
+    const account = { id: "a1", email: "bob@example.com", imapHost: "imap", smtpHost: "smtp", isAdmin: false };
+    caps.on = new Set(["pgp", "admin"]);
+    useAuthStore.setState({ accounts: [account], activeAccountId: "a1" });
+    const { unmount } = renderPanel();
+    expect(screen.queryByText("Administration")).toBeNull();
+    fireEvent.change(sidebarSearch(), { target: { value: "add user" } });
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    unmount();
+
+    // An administrator, but no user directory on this server.
+    useAuthStore.setState({ accounts: [{ ...account, isAdmin: true }], activeAccountId: "a1" });
+    caps.on = new Set(["pgp"]);
+    const second = renderPanel();
+    expect(screen.queryByText("Administration")).toBeNull();
+    second.unmount();
+
+    caps.on = new Set(["pgp", "admin"]);
+    renderPanel();
+    expect(screen.getAllByText("Administration").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByRole("button", { name: "Users" })[0]);
+    expect(useUiStore.getState().settingsTab).toBe("users");
+    expect(await screen.findByText("Users tab")).toBeDefined();
   });
 });

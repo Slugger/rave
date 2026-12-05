@@ -799,7 +799,8 @@
       "general": "Allmänt",
       "mail": "E-post",
       "calendar": "Kalender",
-      "server": "Server"
+      "server": "Server",
+      "admin": "Administration"
     },
     "tabs": {
       "appearance": "Utseende",
@@ -817,7 +818,8 @@
       "signin": "Inloggning",
       "security": "Säkerhet",
       "pgp": "PGP-nycklar",
-      "status": "Status"
+      "status": "Status",
+      "users": "Användare"
     },
     "panel": {
       "title": "Inställningar",
@@ -1141,6 +1143,21 @@
         "label": "Leverera till mapp",
         "description": "Lägg ett kontos hämtade e-post i en egen mapp",
         "keywords": "mapp, inkorg, sortera, hämta, separat"
+      },
+      "adminUsers": {
+        "label": "Användare",
+        "description": "E-postserverns användare: återställ lösenord, inaktivera eller aktivera",
+        "keywords": "konton, administratör, admin, brevlådor, inaktivera, återställ lösenord"
+      },
+      "adminAddUser": {
+        "label": "Lägg till användare",
+        "description": "En ny brevlåda med ett engångslösenord",
+        "keywords": "ny användare, skapa konto, ny brevlåda"
+      },
+      "adminLog": {
+        "label": "Administratörslogg",
+        "description": "Vad administratörerna har gjort",
+        "keywords": "granskning, historik, logg"
       }
     },
     "mailbox": {
@@ -1229,6 +1246,57 @@
       "removeMailStays": "E-post som redan hämtats finns kvar i din brevlåda. Inget mer hämtas från kontot.",
       "removeCalendarOnly": "Kontots kalendrar försvinner från Rave.",
       "removed": "{name} är borttaget"
+    },
+    "admin": {
+      "title": "Användare",
+      "description": "Brevlådorna på den här servern. Administratörer bestäms på servern (RAVE_ADMINS) och kan inte ändras här.",
+      "users": "Användare",
+      "addUser": "Lägg till användare",
+      "addTitle": "Lägg till användare",
+      "addDescription": "Den nya användaren får ett engångslösenord och väljer ett eget första gången hen loggar in.",
+      "login": "Inloggning",
+      "created": "Skapad",
+      "createdBy": "av {admin}",
+      "lastSignIn": "Senast inloggad",
+      "never": "Aldrig",
+      "data": "Rave-data",
+      "twoStep": "Tvåstegs",
+      "actionsHeading": "Åtgärder",
+      "admin": "Administratör",
+      "disabled": "Inaktiverad",
+      "mustChange": "Måste byta lösenord",
+      "you": "Du",
+      "resetPassword": "Återställ lösenord",
+      "disable": "Inaktivera",
+      "enable": "Aktivera",
+      "confirmReset": "Återställa lösenordet för {login}? Hen loggas ut överallt och får ett engångslösenord att logga in med.",
+      "confirmDisable": "Inaktivera {login}? Hen loggas ut överallt och kan inte logga in. E-posten sparas och levereras fortfarande.",
+      "confirmEnable": "Aktivera {login} igen?",
+      "disabledToast": "{login} är inaktiverad",
+      "enabledToast": "{login} är aktiverad",
+      "oneTimeTitle": "Engångslösenord",
+      "oneTimeDescription": "Ge det här lösenordet till {login}. Hen ombeds välja ett eget vid inloggningen.",
+      "oneTimeNote": "Det visas bara den här gången. Kopiera det nu: det kan inte visas igen, bara återställas.",
+      "log": "Administratörslogg",
+      "logDescription": "Allt som har ändrats här, senaste först",
+      "logEmpty": "Inget än",
+      "by": "av {admin}",
+      "actions": {
+        "addUser": "Användare tillagd",
+        "resetPassword": "Lösenord återställt",
+        "disableUser": "Användare inaktiverad",
+        "enableUser": "Användare aktiverad",
+        "deleteUser": "Användare borttagen"
+      },
+      "twoStepTitle": "Slå på tvåstegsverifiering",
+      "twoStepDescription": "Administratörer kan ändra andras konton. Med en kod från en autentiseringsapp räcker det inte med ett stulet lösenord.",
+      "twoStepSetUp": "Kom igång",
+      "reauth": {
+        "title": "Bekräfta att det är du",
+        "description": "Ange ditt lösenord igen för att hantera användare. Du blir inte tillfrågad igen på tio minuter.",
+        "password": "Ditt lösenord",
+        "code": "Kod från autentiseringsappen"
+      }
     }
   },
   "mailList": {
@@ -1676,7 +1744,19 @@
       "fetchTooManyAccounts": "Du har redan så många andra konton som den här servern tillåter ({detail})",
       "fetchPasswordRequired": "Skriv lösenordet igen: servern eller användarnamnet har ändrats, och det sparade lösenordet används bara för den server det angavs för",
       "identitySmtpHostMismatch": "Kontots inloggning kan bara användas på kontots egen SMTP-server (i {detail})",
-      "identitySmtpPasswordRequired": "Skriv lösenordet igen: servern eller användarnamnet har ändrats, och det sparade lösenordet används bara för den server det angavs för"
+      "identitySmtpPasswordRequired": "Skriv lösenordet igen: servern eller användarnamnet har ändrats, och det sparade lösenordet används bara för den server det angavs för",
+      "accountDisabled": "Kontot är inaktiverat. Kontakta din administratör.",
+      "passwordChangeRequired": "Välj ett nytt lösenord först",
+      "notAdmin": "Bara administratörer kan göra det här",
+      "adminDisabled": "Administration är inte påslagen på den här servern",
+      "reauthRequired": "Ange ditt lösenord igen för att fortsätta",
+      "totpRequired": "Ange koden från autentiseringsappen",
+      "adminProtected": "Administratörer kan inte göra det här med sig själva eller andra administratörer här",
+      "userExists": "Det finns redan en användare med den inloggningen",
+      "userNotFound": "Användaren finns inte",
+      "invalidLogin": "Ogiltig inloggning. Använd en adress som anna@example.com",
+      "userDirectoryFailed": "Användarlistan kunde inte läsas eller ändras. Försök igen senare",
+      "rateLimited": "För många användare tillagda eller återställda på kort tid. Vänta några minuter"
     }
   },
   "compose": {
@@ -1944,7 +2024,14 @@
     "useDifferentAccount": "Använd ett annat konto",
     "wrongPasswordOrCode": "Fel lösenord eller verifieringskod",
     "footer": "Säker, privat och snabb e-post.",
-    "addAccountDescription": "Logga in på ett annat e-postkonto"
+    "addAccountDescription": "Logga in på ett annat e-postkonto",
+    "mustChange": {
+      "title": "Välj ett nytt lösenord",
+      "description": "En administratör har satt lösenordet du loggade in med. Välj ett eget för att fortsätta.",
+      "current": "Lösenordet du loggade in med",
+      "submit": "Spara lösenord",
+      "signOut": "Logga ut"
+    }
   },
   "calendar": {
     "title": "Kalender",

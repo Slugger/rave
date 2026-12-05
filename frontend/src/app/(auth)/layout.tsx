@@ -7,6 +7,7 @@ import { loginUrlKeepingView } from "@/lib/urlState";
 import { stashMailtoFromLocation } from "@/lib/mailto";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { ComposeDialog } from "@/components/shared/LazyPanels";
+import { ForcedPasswordChange } from "@/components/shared/ForcedPasswordChange";
 import { useTranslations } from "@/lib/i18n";
 
 export default function AuthLayout({
@@ -23,6 +24,9 @@ export default function AuthLayout({
   // of a spinner until /auth/accounts has answered and only then asking for
   // folders. If the check finds no session, it goes to the login page.
   const rememberedAccount = useAuthStore((s) => s.activeAccountId);
+  const mustChangePassword = useAuthStore(
+    (s) => s.accounts.find((a) => a.id === s.activeAccountId)?.mustChangePassword ?? false,
+  );
   const [authenticated, setAuthenticated] = useState(existingAccounts.length > 0);
   const [verified, setVerified] = useState(existingAccounts.length > 0);
 
@@ -72,6 +76,9 @@ export default function AuthLayout({
       </div>
     );
   }
+
+  // An administrator's one-time password: nothing else until it is changed.
+  if (mustChangePassword) return <ForcedPasswordChange />;
 
   return (
     <>
