@@ -4,7 +4,7 @@
 //!
 //! It reads one JSON request on stdin and follows the password change helper
 //! contract (`auth/password_change.rs`): exit 0 done, 1 rejected (invalid
-//! input, or `add` of an existing login), 2 no such user, 3 failure. So the
+//! input), 2 no such user, 3 failure, 4 `add` of an existing login. So the
 //! stack can point `PASSWORD_CHANGE_COMMAND` straight at it, the legacy input
 //! `{"username", "new_password"}` (no `op`) is `set_password`.
 //!
@@ -60,6 +60,8 @@ pub enum DirError {
     Rejected(String),
     /// No such user (exit 2).
     NoUser,
+    /// `add` of a login that exists (exit 4).
+    Exists,
     /// Reading or writing the list failed (exit 3).
     Failed(String),
 }
@@ -70,6 +72,7 @@ impl DirError {
             DirError::Rejected(_) => 1,
             DirError::NoUser => 2,
             DirError::Failed(_) => 3,
+            DirError::Exists => 4,
         }
     }
 }
@@ -122,7 +125,7 @@ impl PasswdFile {
                 let hash = self.hash(password()?)?;
                 self.edit(|lines| {
                     if lines.iter().any(|l| line_login(l) == Some(login.as_str())) {
-                        return Err(DirError::Rejected(format!("{login} already exists")));
+                        return Err(DirError::Exists);
                     }
                     if lines.last().is_some_and(|l| !l.ends_with('\n')) {
                         lines.last_mut().unwrap().push('\n');
@@ -260,6 +263,7 @@ pub fn run_cli(args: &[String]) -> i32 {
             match &e {
                 DirError::Rejected(m) | DirError::Failed(m) => eprintln!("user-directory: {m}"),
                 DirError::NoUser => eprintln!("user-directory: no such user"),
+                DirError::Exists => eprintln!("user-directory: the login exists already"),
             }
             e.exit_code()
         }
@@ -437,8 +441,8 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let (f, path) = dir_file(&dir, OTHERS);
         let r = req(&f, serde_json::json!({"op": "add", "username": "bob@example.com", "password": "secret-1"}));
-        assert!(matches!(r, Err(DirError::Rejected(_))));
-        assert_eq!(r.unwrap_err().exit_code(), 1);
+        assert_eq!(r, Err(DirError::Exists));
+        assert_eq!(r.unwrap_err().exit_code(), 4);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), OTHERS);
 
         std::fs::remove_file(&path).unwrap();

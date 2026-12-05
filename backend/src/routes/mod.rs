@@ -1,3 +1,4 @@
+pub mod admin;
 pub mod attachments;
 pub mod auth;
 pub mod mfa;
@@ -59,7 +60,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
 use crate::auth::csrf::csrf_protection;
-use crate::auth::middleware::auth_guard;
+use crate::auth::middleware::{auth_guard, auth_guard_allow_password_change};
 #[cfg(test)]
 use crate::auth::session::ServerEndpoint;
 use crate::auth::session::SessionStore;
@@ -201,6 +202,8 @@ pub struct AppServices {
     pub server_db: Arc<crate::db::server::ServerDb>,
     /// Other accounts; `None` when FETCH_ACCOUNTS_ENABLED is off.
     pub fetch: Option<Arc<crate::fetch::FetchService>>,
+    /// Administrators' re-authentications and rate limits.
+    pub admin: Arc<admin::AdminState>,
 }
 
 /// Lets handlers take a single `AppServices` param instead of one `Extension<Arc<X>>`
@@ -249,6 +252,7 @@ where
             db_pool_manager: ext!(Arc<crate::db::pool::DbPoolManager>),
             server_db: ext!(Arc<crate::db::server::ServerDb>),
             fetch: ext!(Option<Arc<crate::fetch::FetchService>>),
+            admin: ext!(Arc<admin::AdminState>),
         })
     }
 }
@@ -273,6 +277,7 @@ pub fn create_router(svc: AppServices) -> Router {
         db_pool_manager,
         server_db,
         fetch,
+        admin,
     } = svc;
     let key_extractor = RealIpKeyExtractor {
         trusted: parse_trusted_proxies(&config.trusted_proxies),
@@ -321,10 +326,16 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/accounts", get(auth::list_accounts))
         .route("/accounts/{id}", delete(auth::remove_account).layer(middleware::from_fn(csrf_protection)));
 
-    // Protected auth routes (auth_guard + CSRF).
-    let protected_auth = Router::new()
+    // What a user who must choose a new password may still use: the session
+    // (the app shell asks for it) and signing out. The password route below.
+    let password_change_allowed = Router::new()
         .route("/session", get(auth::get_session))
         .route("/logout", post(auth::logout))
+        .layer(middleware::from_fn(auth_guard_allow_password_change))
+        .layer(middleware::from_fn(csrf_protection));
+
+    // Protected auth routes (auth_guard + CSRF).
+    let protected_auth = Router::new()
         .route("/sessions", get(sessions::list_sessions))
         .route("/sessions/sign-out-others", post(sessions::revoke_other_sessions))
         .route("/sessions/{id}", delete(sessions::revoke_session))
@@ -334,7 +345,7 @@ pub fn create_router(svc: AppServices) -> Router {
     // Password change: GovernorLayer (outermost) -> CSRF -> auth_guard -> handler.
     let password_auth = Router::new()
         .route("/password", post(auth::change_password))
-        .layer(middleware::from_fn(auth_guard))
+        .layer(middleware::from_fn(auth_guard_allow_password_change))
         .layer(middleware::from_fn(csrf_protection))
         .layer(GovernorLayer::new(password_governor));
 
@@ -342,8 +353,35 @@ pub fn create_router(svc: AppServices) -> Router {
         .merge(public_passkey)
         .merge(public_auth)
         .merge(browser_routes)
+        .merge(password_change_allowed)
         .merge(protected_auth)
         .merge(password_auth);
+
+    // Administration: CSRF -> auth_guard -> RAVE_ADMINS -> recent re-auth.
+    // Re-authentication checks a password over IMAP: limited per IP as login.
+    let reauth_governor = GovernorConfigBuilder::default()
+        .key_extractor(key_extractor.clone())
+        .period(Duration::from_secs(12))
+        .burst_size(5)
+        .finish()
+        .expect("valid governor config");
+    let admin_reauth = Router::new()
+        .route("/reauth", post(admin::reauth))
+        .layer(middleware::from_fn(admin::admin_guard))
+        .layer(middleware::from_fn(auth_guard))
+        .layer(middleware::from_fn(csrf_protection))
+        .layer(GovernorLayer::new(reauth_governor));
+    let admin_router = Router::new()
+        .route("/users", get(admin::list_users).post(admin::add_user))
+        .route("/users/{login}/reset-password", post(admin::reset_password))
+        .route("/users/{login}/disable", post(admin::disable_user))
+        .route("/users/{login}/enable", post(admin::enable_user))
+        .route("/log", get(admin::admin_log))
+        .layer(middleware::from_fn(admin::require_recent_auth))
+        .layer(middleware::from_fn(admin::admin_guard))
+        .layer(middleware::from_fn(auth_guard))
+        .layer(middleware::from_fn(csrf_protection))
+        .merge(admin_reauth);
 
     // Protected data routes (auth_guard + CSRF).
     let protected_data = Router::new()
@@ -625,6 +663,7 @@ pub fn create_router(svc: AppServices) -> Router {
         // Microsoft returns the browser here after "Sign in with Microsoft" (Other accounts).
         .route("/fetch-accounts/oauth/microsoft/callback", get(fetch_accounts::oauth_callback))
         .nest("/auth", auth_router)
+        .nest("/admin", admin_router)
         .merge(ws_route)
         .merge(protected_data)
         // Outermost: bring back persisted sessions before any route looks them up.
@@ -675,6 +714,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .layer(Extension(db_pool_manager))
         .layer(Extension(server_db))
         .layer(Extension(fetch))
+        .layer(Extension(admin))
         .layer(Extension(config.clone()))
         .layer(compression_layer())
         .layer(TraceLayer::new_for_http());

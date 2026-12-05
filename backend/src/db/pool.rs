@@ -8,6 +8,7 @@ use r2d2::{CustomizeConnection, Pool};
 use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::Connection;
 
+use crate::users::flags::UserFlags;
 use crate::users::gate::UserGate;
 
 /// Runs once per newly-created physical SQLite connection (not per checkout):
@@ -60,6 +61,8 @@ pub struct DbPoolManager {
     pools: Mutex<HashMap<String, PoolEntry>>,
     /// Users shut down (see `crate::users::shutdown`).
     gate: Arc<UserGate>,
+    /// Disabled users and those who must change their password.
+    flags: Arc<UserFlags>,
 }
 
 impl DbPoolManager {
@@ -76,6 +79,7 @@ impl DbPoolManager {
             max_users,
             pools: Mutex::new(HashMap::new()),
             gate: Arc::new(UserGate::default()),
+            flags: Arc::new(UserFlags::default()),
         }
     }
 
@@ -83,6 +87,12 @@ impl DbPoolManager {
     /// their directory.
     pub fn gate(&self) -> &Arc<UserGate> {
         &self.gate
+    }
+
+    /// Held here, next to the gate, since every request path that needs them
+    /// already has the manager.
+    pub fn flags(&self) -> &Arc<UserFlags> {
+        &self.flags
     }
 
     /// Drop the user's pool (see `crate::users::shutdown`) and hand it back,

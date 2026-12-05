@@ -59,6 +59,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.get(1).map(String::as_str) == Some("user-directory") {
         std::process::exit(users::directory::run_cli(&args[2..]));
     }
+    // `rav-email-server server-db forget <login>`: rave-stack deluser drops
+    // the user's rows from DATA_DIR/server.sqlite (run with Rave stopped).
+    if args.get(1).map(String::as_str) == Some("server-db") {
+        let config = AppConfig::load()?;
+        std::process::exit(users::server_db_cli(&config.data_dir, &args[2..]).await);
+    }
     if args.get(1).map(String::as_str) == Some("user-dir") {
         let Some(login) = args.get(2).filter(|l| !l.is_empty()) else {
             eprintln!("usage: rav-email-server user-dir <login>");
@@ -147,6 +153,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // The server database (users, administrators' log), migrated now.
     let server_db = Arc::new(db::server::ServerDb::open(&config.data_dir)?);
+    // Disabled users stay disabled across a restart: before anything starts work for them.
+    let (disabled, must_change) = users::load_flags(&server_db, &db_pool_manager).await?;
+    tracing::info!(disabled, must_change, "User flags loaded from the server database");
 
     // Create the Tantivy search engine for full-text indexing. It shares the
     // pools' gate: a deleted user's index is not made again.
@@ -298,6 +307,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db_pool_manager,
         server_db,
         fetch: fetch_service,
+        admin: Default::default(),
     });
 
     // Bind to the configured host and port.

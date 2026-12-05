@@ -60,6 +60,8 @@
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            user_directory_command: None,
+            rave_admins: String::new(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -129,6 +131,8 @@
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            user_directory_command: None,
+            rave_admins: String::new(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -198,6 +202,8 @@
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            user_directory_command: None,
+            rave_admins: String::new(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -381,6 +387,8 @@
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            user_directory_command: None,
+            rave_admins: String::new(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -450,6 +458,8 @@
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            user_directory_command: None,
+            rave_admins: String::new(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -519,6 +529,7 @@
             db_pool_manager,
             server_db: Arc::new(crate::db::server::ServerDb::open_in_memory()),
             fetch: None,
+            admin: Default::default(),
         }
     }
 
@@ -6003,5 +6014,475 @@
             let id = identity(&s, "anna@company.example").await;
             let (status, body) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), MAILGUN).await;
             assert_eq!((status, &body["error"]["code"]), (StatusCode::NOT_FOUND, &serde_json::json!("IDENTITY_SMTP_DISABLED")));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Administration (routes/admin.rs), must change password, disabled users
+    // -----------------------------------------------------------------------
+    mod admin_routes {
+        use super::*;
+        use crate::routes::admin::{AdminState, RATE_LIMIT, REAUTH_TTL};
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::Mutex;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+        /// An IMAP server that accepts LOGIN with any of `passwords`.
+        async fn fake_imap(passwords: Arc<Mutex<Vec<String>>>) -> u16 {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                while let Ok((sock, _)) = listener.accept().await {
+                    let passwords = passwords.clone();
+                    tokio::spawn(async move {
+                        let (r, mut w) = sock.into_split();
+                        let mut lines = tokio::io::BufReader::new(r).lines();
+                        let _ = w.write_all(b"* OK fake IMAP ready\r\n").await;
+                        while let Ok(Some(line)) = lines.next_line().await {
+                            let mut parts = line.splitn(3, ' ');
+                            let tag = parts.next().unwrap_or("*").to_string();
+                            let reply = match parts.next().unwrap_or("").to_ascii_uppercase().as_str() {
+                                "LOGIN" => {
+                                    let ok = passwords.lock().unwrap().iter().any(|p| line.ends_with(&format!("\"{p}\"")));
+                                    if ok { format!("{tag} OK done\r\n") } else { format!("{tag} NO [AUTHENTICATIONFAILED] no\r\n") }
+                                }
+                                "LOGOUT" => {
+                                    let _ = w.write_all(format!("* BYE\r\n{tag} OK\r\n").as_bytes()).await;
+                                    break;
+                                }
+                                _ => format!("{tag} OK\r\n"),
+                            };
+                            let _ = w.write_all(reply.as_bytes()).await;
+                        }
+                    });
+                }
+            });
+            port
+        }
+
+        /// A user directory helper that logs each request and answers by
+        /// rule: `exists@` exists, `ghost@` does not.
+        fn mock_helper(dir: &std::path::Path) -> (String, std::path::PathBuf) {
+            let path = dir.join("user-directory.sh");
+            let requests = dir.join("requests.log");
+            std::fs::write(
+                &path,
+                format!(
+                    r#"#!/bin/sh
+in=$(cat)
+echo "$in" >> '{log}'
+case "$in" in
+  *'"op":"list"'*) echo '{{"users":[{{"username":"anna@example.com","disabled":false}},{{"username":"carol@example.com","disabled":false}},{{"username":"dave@example.com","disabled":true}}]}}' ;;
+  *'"op":"add"'*'"username":"exists@example.com"'*) exit 4 ;;
+  *'"username":"ghost@example.com"'*) exit 2 ;;
+esac
+exit 0
+"#,
+                    log = requests.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            (path.to_string_lossy().into_owned(), requests)
+        }
+
+        type Auth = (String, String, String);
+
+        struct Env {
+            _dir: TempDir,
+            _static: TempDir,
+            data: String,
+            config: Arc<AppConfig>,
+            store: Arc<SessionStore>,
+            pool: Arc<crate::db::pool::DbPoolManager>,
+            server_db: Arc<crate::db::server::ServerDb>,
+            admin: Arc<AdminState>,
+            app: Router,
+            requests: std::path::PathBuf,
+            passwords: Arc<Mutex<Vec<String>>>,
+            imap_port: u16,
+        }
+
+        impl Env {
+            async fn new() -> Self {
+                Self::build(true).await
+            }
+
+            async fn build(with_directory: bool) -> Self {
+                let dir = TempDir::new().unwrap();
+                let static_dir = setup_static_dir();
+                let data = dir.path().join("data").to_string_lossy().into_owned();
+                std::fs::create_dir_all(&data).unwrap();
+                let (helper, requests) = mock_helper(dir.path());
+                let mut config = (*test_config_with_imap(static_dir.path().to_str().unwrap(), &data)).clone();
+                config.user_directory_command = with_directory.then_some(helper);
+                config.rave_admins = "Anna@example.com, dave@example.com".to_string();
+                let config = Arc::new(config);
+                let passwords = Arc::new(Mutex::new(vec![crate::test_support::FAKE_PASSWORD.to_string()]));
+                let imap_port = fake_imap(passwords.clone()).await;
+                let store = persisting_store(&dir.path().join("sessions"));
+                let server_db = Arc::new(crate::db::server::ServerDb::open(&data).unwrap());
+                let mut env = Env {
+                    pool: test_db_pool_manager(&data),
+                    admin: Arc::new(AdminState::default()),
+                    app: Router::new(),
+                    _dir: dir,
+                    _static: static_dir,
+                    data,
+                    config,
+                    store,
+                    server_db,
+                    requests,
+                    passwords,
+                    imap_port,
+                };
+                env.rebuild_app();
+                env
+            }
+
+            fn rebuild_app(&mut self) {
+                self.app = create_router(AppServices {
+                    config: self.config.clone(),
+                    store: self.store.clone(),
+                    db_pool_manager: self.pool.clone(),
+                    search_engine: test_search_engine(&self.data),
+                    server_db: self.server_db.clone(),
+                    admin: self.admin.clone(),
+                    ..test_services("/tmp")
+                });
+            }
+
+            /// "Restart": everything in memory anew from the same data directory.
+            async fn restart(&mut self) {
+                self.store = persisting_store(&self._dir.path().join("sessions"));
+                self.pool = test_db_pool_manager(&self.data);
+                self.server_db = Arc::new(crate::db::server::ServerDb::open(&self.data).unwrap());
+                self.admin = Arc::new(AdminState::default());
+                crate::users::load_flags(&self.server_db, &self.pool).await.unwrap();
+                self.rebuild_app();
+            }
+
+            /// A signed-in session on the fake IMAP server.
+            fn sign_in(&self, email: &str, password: &str) -> Auth {
+                let browser = self.store.create_browser();
+                let endpoint = |host: &str, port| ServerEndpoint { host: host.to_string(), port, tls: false };
+                let (token, account) = self.store.add_account_to_browser(
+                    &browser,
+                    email.to_string(),
+                    password.to_string(),
+                    crate::auth::user_data::hash_email(email),
+                    endpoint("imap.example.com", self.imap_port),
+                    endpoint("smtp.example.com", 587),
+                );
+                (browser, account, token)
+            }
+
+            /// An administrator session that re-authenticated just now.
+            fn admin_session(&self, email: &str) -> Auth {
+                let auth = self.sign_in(email, crate::test_support::FAKE_PASSWORD);
+                self.admin.stamp_ago(&auth.1, Duration::from_secs(1));
+                auth
+            }
+
+            async fn call(&self, method: &str, uri: &str, auth: &Auth, body: Option<serde_json::Value>) -> (StatusCode, serde_json::Value) {
+                let mut req = Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header("x-requested-with", "XMLHttpRequest")
+                    .header("content-type", "application/json");
+                for (name, value) in auth_headers(&auth.0, &auth.1, &auth.2) {
+                    req = req.header(name, value);
+                }
+                let body = body.map_or_else(Body::empty, |b| Body::from(b.to_string()));
+                let response = self.app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+                let status = response.status();
+                let bytes = response.into_body().collect().await.unwrap().to_bytes();
+                (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+            }
+
+            async fn login(&self, email: &str, password: &str) -> (StatusCode, serde_json::Value) {
+                let body = serde_json::json!({
+                    "email": email, "password": password,
+                    "imap_host": "imap.example.com", "imap_port": self.imap_port, "imap_tls": false,
+                });
+                let req = Request::builder()
+                    .method("POST")
+                    .uri("/api/auth/login")
+                    .header("content-type", "application/json")
+                    .header("x-requested-with", "XMLHttpRequest")
+                    .body(Body::from(body.to_string()))
+                    .unwrap();
+                let response = self.app.clone().oneshot(req).await.unwrap();
+                let status = response.status();
+                let bytes = response.into_body().collect().await.unwrap().to_bytes();
+                (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+            }
+
+            fn requests(&self) -> String {
+                std::fs::read_to_string(&self.requests).unwrap_or_default()
+            }
+
+            async fn user(&self, login: &str) -> Option<crate::db::server::ServerUser> {
+                let login = login.to_string();
+                crate::db::server::with_server_db(&self.server_db, move |c| crate::db::server::get_user(c, &login)).await.unwrap()
+            }
+
+            async fn log(&self) -> Vec<crate::db::server::AdminLogEntry> {
+                crate::db::server::with_server_db(&self.server_db, |c| crate::db::server::list_admin_log(c, 100)).await.unwrap()
+            }
+        }
+
+        fn code(body: &serde_json::Value) -> &str {
+            body["error"]["code"].as_str().unwrap_or("")
+        }
+
+        #[tokio::test]
+        async fn only_administrators_with_a_user_directory() {
+            let env = Env::new().await;
+            let bob = env.sign_in("bob@example.com", crate::test_support::FAKE_PASSWORD);
+            env.admin.stamp_ago(&bob.1, Duration::from_secs(1));
+            for (method, uri) in [("GET", "/api/admin/users"), ("GET", "/api/admin/log"), ("POST", "/api/admin/reauth")] {
+                let (status, body) = env.call(method, uri, &bob, Some(serde_json::json!({ "password": "x", "login": "x" }))).await;
+                assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "NOT_ADMIN"), "{uri}");
+            }
+
+            let env = Env::build(false).await;
+            let anna = env.admin_session("anna@example.com");
+            let (status, body) = env.call("GET", "/api/admin/users", &anna, None).await;
+            assert_eq!((status, code(&body)), (StatusCode::NOT_FOUND, "ADMIN_DISABLED"));
+            let (_, body) = env.call("GET", "/api/auth/session", &anna, None).await;
+            assert_eq!(body["user"]["isAdmin"], false, "no Administration without a user directory");
+        }
+
+        #[tokio::test]
+        async fn admin_routes_need_a_recent_reauthentication() {
+            let env = Env::new().await;
+            let anna = env.sign_in("anna@example.com", crate::test_support::FAKE_PASSWORD);
+            let (status, body) = env.call("GET", "/api/admin/users", &anna, None).await;
+            assert_eq!((status, code(&body)), (StatusCode::UNAUTHORIZED, "REAUTH_REQUIRED"));
+
+            // Stale.
+            env.admin.stamp_ago(&anna.1, REAUTH_TTL + Duration::from_secs(5));
+            let (status, body) = env.call("GET", "/api/admin/log", &anna, None).await;
+            assert_eq!((status, code(&body)), (StatusCode::UNAUTHORIZED, "REAUTH_REQUIRED"));
+
+            // A wrong password is refused, the right one (checked over IMAP) stamps the session.
+            let (status, body) = env.call("POST", "/api/admin/reauth", &anna, Some(serde_json::json!({ "password": "wrong" }))).await;
+            assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "INVALID_CURRENT_PASSWORD"));
+            let (status, body) = env
+                .call("POST", "/api/admin/reauth", &anna, Some(serde_json::json!({ "password": crate::test_support::FAKE_PASSWORD })))
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+
+            let (status, body) = env.call("GET", "/api/admin/users", &anna, None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let users = body["users"].as_array().unwrap();
+            assert_eq!(users.len(), 3);
+            assert_eq!(users[0]["login"], "anna@example.com");
+            assert_eq!(users[0]["isAdmin"], true);
+            assert_eq!(users[2]["disabled"], true, "the directory's own flag");
+            assert!(users[1]["dataBytes"].is_null(), "carol has no data directory");
+
+            // Another session of the same admin is not re-authenticated by it.
+            let other = env.sign_in("anna@example.com", crate::test_support::FAKE_PASSWORD);
+            let (status, _) = env.call("GET", "/api/admin/users", &other, None).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+
+        #[tokio::test]
+        async fn add_reset_disable_enable_and_the_log() {
+            let env = Env::new().await;
+            let anna = env.admin_session("anna@example.com");
+
+            let logs = LogBuffer::default();
+            let subscriber = tracing_subscriber::fmt().json().with_writer(logs.clone()).finish();
+            let _guard = tracing::subscriber::set_default(subscriber);
+
+            // Add.
+            let (status, body) = env.call("POST", "/api/admin/users", &anna, Some(serde_json::json!({ "login": " Carol@Example.com " }))).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            assert_eq!(body["login"], "carol@example.com");
+            let first = body["password"].as_str().unwrap().to_string();
+            assert!(first.replace('-', "").len() >= 20, "{first}");
+            assert!(env.requests().contains(r#""op":"add""#) && env.requests().contains(&first), "the password goes on stdin");
+            let carol = env.user("carol@example.com").await.unwrap();
+            assert_eq!(carol.created_by.as_deref(), Some("anna@example.com"));
+            assert!(carol.must_change_password && carol.created_at.is_some());
+            assert!(env.pool.flags().must_change("carol@example.com"));
+
+            let (status, body) = env.call("POST", "/api/admin/users", &anna, Some(serde_json::json!({ "login": "exists@example.com" }))).await;
+            assert_eq!((status, code(&body)), (StatusCode::CONFLICT, "USER_EXISTS"));
+            let (status, body) = env.call("POST", "/api/admin/users", &anna, Some(serde_json::json!({ "login": "bad:login@example.com" }))).await;
+            assert_eq!((status, code(&body)), (StatusCode::BAD_REQUEST, "INVALID_LOGIN"));
+
+            // Reset signs carol out.
+            let carol_session = env.sign_in("carol@example.com", &first);
+            let (status, body) = env.call("POST", "/api/admin/users/carol@example.com/reset-password", &anna, None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let second = body["password"].as_str().unwrap().to_string();
+            assert_ne!(first, second);
+            let (status, _) = env.call("GET", "/api/auth/session", &carol_session, None).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+            let (status, body) = env.call("POST", "/api/admin/users/ghost@example.com/reset-password", &anna, None).await;
+            assert_eq!((status, code(&body)), (StatusCode::NOT_FOUND, "USER_NOT_FOUND"));
+
+            // Disable signs out and is recorded; enable undoes it.
+            let carol_session = env.sign_in("carol@example.com", &second);
+            let (status, body) = env.call("POST", "/api/admin/users/carol@example.com/disable", &anna, None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(env.requests().contains(r#""op":"disable""#));
+            let (status, _) = env.call("GET", "/api/auth/session", &carol_session, None).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+            assert!(env.user("carol@example.com").await.unwrap().disabled_at.is_some());
+            assert!(env.pool.flags().is_disabled("carol@example.com"));
+
+            let (status, body) = env.call("POST", "/api/admin/users/carol@example.com/enable", &anna, None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(env.user("carol@example.com").await.unwrap().disabled_at.is_none());
+            assert!(!env.pool.flags().is_disabled("carol@example.com"));
+
+            let (status, body) = env.call("GET", "/api/admin/log?limit=10", &anna, None).await;
+            assert_eq!(status, StatusCode::OK);
+            let actions: Vec<_> = body["entries"].as_array().unwrap().iter().map(|e| e["action"].as_str().unwrap()).collect();
+            assert_eq!(actions, ["enable_user", "disable_user", "reset_password", "add_user"]);
+            let log = env.log().await;
+            assert!(log.iter().all(|e| e.admin == "anna@example.com" && e.target.as_deref() == Some("carol@example.com")));
+
+            // The one-time passwords are in no log. (Which lines were caught
+            // depends on tests running in parallel: tracing caches its
+            // callsites process-wide.)
+            let logged = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+            for p in [&first, &second] {
+                assert!(!logged.contains(p.as_str()));
+                assert!(log.iter().all(|e| !format!("{e:?}").contains(p.as_str())));
+            }
+        }
+
+        #[tokio::test]
+        async fn not_on_oneself_or_another_administrator() {
+            let env = Env::new().await;
+            let anna = env.admin_session("anna@example.com");
+            for target in ["anna@example.com", "ANNA@example.com", "dave@example.com"] {
+                for action in ["reset-password", "disable"] {
+                    let (status, body) = env.call("POST", &format!("/api/admin/users/{target}/{action}"), &anna, None).await;
+                    assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "ADMIN_PROTECTED"), "{action} {target}");
+                }
+            }
+            assert_eq!(env.requests(), "", "the helper was never run");
+            assert!(env.log().await.is_empty());
+        }
+
+        #[tokio::test]
+        async fn additions_and_resets_are_rate_limited_per_admin() {
+            let env = Env::new().await;
+            let anna = env.admin_session("anna@example.com");
+            for i in 0..RATE_LIMIT {
+                let login = format!("user{i}@example.com");
+                let (status, body) = env.call("POST", "/api/admin/users", &anna, Some(serde_json::json!({ "login": login }))).await;
+                assert_eq!(status, StatusCode::CREATED, "{body}");
+            }
+            let (status, body) = env.call("POST", "/api/admin/users/carol@example.com/reset-password", &anna, None).await;
+            assert_eq!((status, code(&body)), (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED"));
+            // Another administrator is not affected.
+            let dave = env.admin_session("dave@example.com");
+            let (status, _) = env.call("POST", "/api/admin/users", &dave, Some(serde_json::json!({ "login": "erin@example.com" }))).await;
+            assert_eq!(status, StatusCode::CREATED);
+        }
+
+        #[tokio::test]
+        async fn must_change_password_allows_only_the_change() {
+            let env = Env::new().await;
+            let anna = env.admin_session("anna@example.com");
+            let (_, body) = env.call("POST", "/api/admin/users", &anna, Some(serde_json::json!({ "login": "carol@example.com" }))).await;
+            let otp = body["password"].as_str().unwrap().to_string();
+            env.passwords.lock().unwrap().push(otp.clone());
+
+            // Carol signs in (over the fake IMAP server) and is told to change it.
+            let (status, body) = env.login("carol@example.com", &otp).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            assert_eq!(body["account"]["mustChangePassword"], true);
+            assert_eq!(body["account"]["isAdmin"], false);
+            let carol = env.sign_in("carol@example.com", &otp);
+
+            for (method, uri) in [("GET", "/api/folders"), ("GET", "/api/auth/sessions"), ("GET", "/api/mfa/status"), ("GET", "/api/settings/display")] {
+                let (status, body) = env.call(method, uri, &carol, None).await;
+                assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "PASSWORD_CHANGE_REQUIRED"), "{uri}");
+            }
+            let (status, body) = env.call("GET", "/api/auth/session", &carol, None).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body["user"]["mustChangePassword"], true);
+
+            // The change itself is allowed and clears the flag.
+            env.passwords.lock().unwrap().push("carols-own-password".into());
+            let (status, body) = env
+                .call(
+                    "POST",
+                    "/api/auth/password",
+                    &carol,
+                    Some(serde_json::json!({ "current_password": otp, "new_password": "carols-own-password" })),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(env.requests().contains("carols-own-password"), "through the user directory helper");
+            assert!(!env.pool.flags().must_change("carol@example.com"));
+            assert!(!env.user("carol@example.com").await.unwrap().must_change_password);
+            let (status, _) = env.call("GET", "/api/auth/sessions", &carol, None).await;
+            assert_eq!(status, StatusCode::OK);
+
+            // Signing out works while the flag is set too.
+            env.pool.flags().set_must_change("carol@example.com", true);
+            let (status, _) = env.call("POST", "/api/auth/logout", &carol, None).await;
+            assert_eq!(status, StatusCode::OK);
+        }
+
+        #[tokio::test]
+        async fn disabled_stays_disabled_across_a_restart() {
+            let mut env = Env::new().await;
+            let anna = env.admin_session("anna@example.com");
+            // Carol has a persisted session from before.
+            let carol = env.sign_in("carol@example.com", crate::test_support::FAKE_PASSWORD);
+            let carol_hash = crate::auth::user_data::hash_email("carol@example.com");
+            let (status, _) = env.call("POST", "/api/admin/users/carol@example.com/disable", &anna, None).await;
+            assert_eq!(status, StatusCode::OK);
+
+            // A session file that shutdown could not have known (made after it).
+            let late = env.sign_in("carol@example.com", crate::test_support::FAKE_PASSWORD);
+
+            env.restart().await;
+            assert!(env.pool.flags().is_disabled("carol@example.com"));
+            assert!(env.pool.gate().is_closed(&carol_hash), "no worker starts for her");
+            for auth in [&carol, &late] {
+                let (status, _) = env.call("GET", "/api/auth/session", auth, None).await;
+                assert_eq!(status, StatusCode::UNAUTHORIZED);
+                assert!(!env.store.restore(&auth.0, &auth.1, &auth.2), "the persisted session is gone");
+            }
+
+            // The mail server would let her in (the fake one does); Rave does not.
+            let (status, body) = env.login("carol@example.com", crate::test_support::FAKE_PASSWORD).await;
+            assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "ACCOUNT_DISABLED"));
+            // A wrong password says nothing about the account.
+            let (status, body) = env.login("carol@example.com", "wrong").await;
+            assert_eq!((status, code(&body)), (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS"));
+
+            let anna = env.admin_session("anna@example.com");
+            let (status, _) = env.call("POST", "/api/admin/users/carol@example.com/enable", &anna, None).await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, body) = env.login("carol@example.com", crate::test_support::FAKE_PASSWORD).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+        }
+
+        #[tokio::test]
+        async fn admin_status_reaches_the_client() {
+            let env = Env::new().await;
+            let anna = env.sign_in("anna@example.com", crate::test_support::FAKE_PASSWORD);
+            let bob = env.sign_in("bob@example.com", crate::test_support::FAKE_PASSWORD);
+            let (_, body) = env.call("GET", "/api/auth/accounts", &anna, None).await;
+            assert_eq!(body["accounts"][0]["isAdmin"], true);
+            assert_eq!(body["accounts"][0]["mustChangePassword"], false);
+            let (_, body) = env.call("GET", "/api/auth/accounts", &bob, None).await;
+            assert_eq!(body["accounts"][0]["isAdmin"], false);
+            let (_, body) = env.call("GET", "/api/health", &bob, None).await;
+            assert!(body["capabilities"].as_array().unwrap().iter().any(|c| c == "admin"));
+            assert!(body["capabilities"].as_array().unwrap().iter().any(|c| c == "password_change"));
         }
     }

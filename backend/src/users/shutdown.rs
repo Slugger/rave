@@ -62,7 +62,6 @@ pub struct UserServices {
 }
 
 impl UserServices {
-    #[allow(dead_code)] // for the administration routes
     pub fn from_app(svc: &crate::routes::AppServices) -> Self {
         Self {
             data_dir: svc.config.data_dir.clone(),
@@ -97,7 +96,6 @@ pub struct ShutdownReport {
 
 /// Shut the user down (see the module docs). Safe to call for a user who is
 /// not signed in, or twice.
-#[allow(dead_code)] // for the administration routes
 pub async fn shutdown_user(ctx: &UserServices, user_hash: &str) -> ShutdownReport {
     let mut report = ShutdownReport::default();
     ctx.db_pool_manager.gate().close(user_hash);

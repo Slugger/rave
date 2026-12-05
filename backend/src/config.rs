@@ -208,6 +208,19 @@ pub struct AppConfig {
     #[serde(default = "default_password_change_timeout_secs")]
     pub password_change_timeout_secs: u64,
 
+    /// A helper that manages the mail server's users (list, add, set_password,
+    /// disable, enable), same contract and arguments as
+    /// `PASSWORD_CHANGE_COMMAND` with an `op` in the request (see
+    /// `users/directory.rs`). Without it there is no Administration in the web.
+    #[serde(default)]
+    pub user_directory_command: Option<String>,
+
+    /// Administrators: logins, comma-separated, compared in lower case. Only
+    /// settable here (no web path), so a taken-over admin session cannot add
+    /// another administrator.
+    #[serde(default)]
+    pub rave_admins: String,
+
     /// Let users fetch mail from their other IMAP accounts (Settings → Other
     /// accounts) into their mailbox here. Set to false to turn the feature off.
     #[serde(default = "default_true")]
@@ -490,6 +503,19 @@ impl AppConfig {
             .merge(Env::raw())
             .extract()
     }
+
+    /// Whether `login` is named in RAVE_ADMINS. Read on every request, never
+    /// kept in a session.
+    pub fn is_admin(&self, login: &str) -> bool {
+        let login = login.trim().to_lowercase();
+        !login.is_empty() && self.rave_admins.split(',').any(|a| a.trim().to_lowercase() == login)
+    }
+
+    /// The helper that changes a user's own password: PASSWORD_CHANGE_COMMAND,
+    /// else the user directory helper (it takes the same input).
+    pub fn password_helper(&self) -> Option<&str> {
+        self.password_change_command.as_deref().or(self.user_directory_command.as_deref())
+    }
 }
 
 fn default_true() -> bool {
@@ -539,6 +565,22 @@ mod tests {
         assert_eq!(config.server_search_mode(), ServerSearchMode::Auto);
         assert_eq!((config.body_cache_days.as_str(), config.body_cache_recent_open_days), ("30", 14));
         assert_eq!(config.body_cache_vacuum_hours, "2-5");
+    }
+
+    #[test]
+    fn administrators_and_password_helper() {
+        let config: AppConfig = Figment::new().extract().unwrap();
+        assert!(!config.is_admin("anna@example.com") && !config.is_admin(""));
+        assert!(config.user_directory_command.is_none() && config.password_helper().is_none());
+
+        let config: AppConfig = Figment::new()
+            .merge(("rave_admins", " Anna@example.com ,bob@example.com,"))
+            .merge(("user_directory_command", "/usr/local/bin/dir passwd-file /etc/passwd"))
+            .extract()
+            .unwrap();
+        assert!(config.is_admin("anna@example.com") && config.is_admin("BOB@example.com"));
+        assert!(!config.is_admin("carol@example.com") && !config.is_admin(" "));
+        assert_eq!(config.password_helper(), Some("/usr/local/bin/dir passwd-file /etc/passwd"));
     }
 
     #[test]

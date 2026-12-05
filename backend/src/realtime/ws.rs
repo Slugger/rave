@@ -36,6 +36,7 @@ pub async fn ws_handler(
         event_bus,
         idle_manager,
         sync_worker_manager,
+        db_pool_manager,
         ..
     } = services;
     let browser_id = headers
@@ -56,6 +57,9 @@ pub async fn ws_handler(
     // auth_guard requires for every API call; the browser cookie alone is
     // readable by page script and must not be enough.
     let tokens = crate::auth::middleware::session_cookies(&headers);
+    // Not for a user who must choose a new password or is disabled: nothing
+    // is synced for them until then.
+    let flags = db_pool_manager.flags();
     let accounts: Vec<AccountSession> = store
         .get_browser_accounts(&browser_id)
         .into_iter()
@@ -63,6 +67,9 @@ pub async fn ws_handler(
             tokens
                 .iter()
                 .any(|(id, token)| id == &a.account_id && store.get_account_session(&browser_id, id, token).is_some())
+                && !flags.must_change(&a.email)
+                && !flags.is_disabled(&a.email)
+                && !db_pool_manager.gate().is_closed(&a.user_hash)
         })
         .collect();
 

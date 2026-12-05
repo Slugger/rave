@@ -10,7 +10,12 @@
 //! - exit 0: password changed
 //! - exit 1: new password rejected (policy, invalid input)
 //! - exit 2: no matching (active) user
+//! - exit 4: (user directory `add` only) the login already exists
 //! - anything else, or running past the timeout: failure
+//!
+//! The user directory helper (`USER_DIRECTORY_COMMAND`, see
+//! `users/directory.rs`) takes the same contract with an `op` in the request;
+//! [`run_request`] runs it and, for `list`, returns what it printed.
 //!
 //! The command may carry arguments, separated by spaces (no shell, no
 //! quoting), so the stack can run the built-in helper as
@@ -43,6 +48,8 @@ pub enum ChangeError {
     Rejected,
     /// The helper found no matching active user (exit 2).
     UnknownUser,
+    /// The login to add exists already (exit 4, user directory `add`).
+    Exists,
     /// The helper could not be run, crashed, timed out or exited otherwise.
     Failed(String),
 }
@@ -73,6 +80,17 @@ pub async fn run_helper(
     new_password: &str,
     timeout: Duration,
 ) -> Result<(), ChangeError> {
+    let input = serde_json::json!({ "username": username, "new_password": new_password });
+    run_request(command, &input, timeout).await.map(|_| ())
+}
+
+/// Most a helper may print (a `list` of users); more is a failure, so a
+/// broken helper cannot fill memory.
+pub const MAX_HELPER_OUTPUT: u64 = 4 * 1024 * 1024;
+
+/// Run the helper at `command` with `input` (JSON) on stdin. Returns what it
+/// printed on stdout (empty for most requests).
+pub async fn run_request(command: &str, input: &serde_json::Value, timeout: Duration) -> Result<String, ChangeError> {
     let mut argv = command.split_ascii_whitespace();
     let Some(program) = argv.next() else {
         return Err(ChangeError::Failed("the helper command is empty".to_string()));
@@ -82,7 +100,7 @@ pub async fn run_helper(
         .env_clear()
         .env("PATH", HELPER_PATH)
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     if let Some(dir) = std::env::var_os("CREDENTIALS_DIRECTORY") {
@@ -105,7 +123,7 @@ pub async fn run_helper(
         }
     };
 
-    let input = serde_json::json!({ "username": username, "new_password": new_password }).to_string();
+    let input = input.to_string();
 
     let interaction = async {
         if let Some(mut stdin) = child.stdin.take() {
@@ -113,27 +131,46 @@ pub async fn run_helper(
             // its exit status below is what decides the outcome.
             let _ = stdin.write_all(input.as_bytes()).await;
         }
-        let mut stderr = String::new();
-        if let Some(mut err) = child.stderr.take() {
-            let _ = err.read_to_string(&mut stderr).await;
-        }
+        // Both pipes at once: a helper blocked on a full one would never exit.
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let read_out = async {
+            let mut out = Vec::new();
+            if let Some(o) = stdout {
+                let _ = o.take(MAX_HELPER_OUTPUT + 1).read_to_end(&mut out).await;
+            }
+            out
+        };
+        let read_err = async {
+            let mut err = Vec::new();
+            if let Some(e) = stderr {
+                let _ = e.take(64 * 1024).read_to_end(&mut err).await;
+            }
+            String::from_utf8_lossy(&err).into_owned()
+        };
+        let (stdout, stderr) = tokio::join!(read_out, read_err);
         let status = child.wait().await;
-        (status, stderr)
+        (status, stdout, stderr)
     };
 
-    let (status, stderr) = tokio::time::timeout(timeout, interaction)
+    let (status, stdout, stderr) = tokio::time::timeout(timeout, interaction)
         .await
         .map_err(|_| ChangeError::Failed(format!("{command} timed out after {}s", timeout.as_secs())))?;
     let status = status.map_err(|e| ChangeError::Failed(format!("waiting for {command}: {e}")))?;
 
+    // Cut off, the helper may have died of SIGPIPE: the size is the reason.
+    if stdout.len() as u64 > MAX_HELPER_OUTPUT {
+        return Err(ChangeError::Failed(format!("{command} printed more than {MAX_HELPER_OUTPUT} bytes")));
+    }
     let detail = stderr.lines().next().unwrap_or("").trim().to_string();
     match status.code() {
-        Some(0) => Ok(()),
+        Some(0) => String::from_utf8(stdout).map_err(|_| ChangeError::Failed(format!("{command} printed invalid UTF-8"))),
         Some(1) => {
             tracing::info!(helper_message = %detail, "password change helper rejected the new password");
             Err(ChangeError::Rejected)
         }
         Some(2) => Err(ChangeError::UnknownUser),
+        Some(4) => Err(ChangeError::Exists),
         Some(code) => Err(ChangeError::Failed(format!("{command} exited with {code}: {detail}"))),
         None => Err(ChangeError::Failed(format!("{command} was killed by a signal"))),
     }
@@ -241,11 +278,26 @@ mod tests {
             let helper = script(&dir, "cat >/dev/null; exit 2");
             assert_eq!(run_helper(&helper, "u", "p", TIMEOUT).await, Err(ChangeError::UnknownUser));
 
+            let helper = script(&dir, "cat >/dev/null; exit 4");
+            assert_eq!(run_helper(&helper, "u", "p", TIMEOUT).await, Err(ChangeError::Exists));
+
             let helper = script(&dir, "cat >/dev/null; echo 'db down' >&2; exit 3");
             match run_helper(&helper, "u", "p", TIMEOUT).await {
                 Err(ChangeError::Failed(msg)) => assert!(msg.contains("db down"), "{msg}"),
                 other => panic!("expected Failed, got {other:?}"),
             }
+        }
+
+        #[tokio::test]
+        async fn request_returns_stdout_up_to_a_limit() {
+            let dir = TempDir::new().unwrap();
+            let helper = script(&dir, "cat >/dev/null; echo '{\"users\":[]}'");
+            let out = run_request(&helper, &serde_json::json!({"op": "list"}), TIMEOUT).await.unwrap();
+            assert_eq!(out.trim(), r#"{"users":[]}"#);
+
+            let helper = script(&dir, &format!("cat >/dev/null; head -c {} /dev/zero", MAX_HELPER_OUTPUT + 10));
+            let r = run_request(&helper, &serde_json::json!({"op": "list"}), TIMEOUT).await;
+            assert!(matches!(r, Err(ChangeError::Failed(m)) if m.contains("more than")));
         }
 
         #[tokio::test]

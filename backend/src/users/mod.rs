@@ -2,9 +2,11 @@
 //! and open files) and recording sign-ins in the server database.
 
 pub mod directory;
+pub mod flags;
 pub mod gate;
 pub mod shutdown;
 
+use crate::db::pool::DbPoolManager;
 use crate::db::server::{self, ServerDb};
 
 /// A sign-in passed every check: note it in the server database. A failure
@@ -14,5 +16,61 @@ pub(crate) async fn record_login(server_db: &ServerDb, login: &str, user_hash: &
     let now = chrono::Utc::now().timestamp();
     if let Err(e) = server::with_server_db(server_db, move |c| server::record_login(c, &login, &user_hash, now)).await {
         tracing::warn!(error = %e, "Could not record the sign-in in the server database");
+    }
+}
+
+/// At start: the server database is the authority on who is disabled or
+/// must change their password. A disabled user's gate is closed before any
+/// worker (background watch, fetching) could start for them, and their
+/// persisted sessions are not restored (see `auth::middleware`).
+pub async fn load_flags(server_db: &ServerDb, db_pool_manager: &DbPoolManager) -> Result<(usize, usize), String> {
+    let users = server::with_server_db(server_db, server::list_users).await?;
+    let (mut disabled, mut must_change) = (0, 0);
+    for u in &users {
+        if u.disabled_at.is_some() {
+            db_pool_manager.flags().set_disabled(&u.login, true);
+            db_pool_manager.gate().close(&u.user_hash);
+            disabled += 1;
+        }
+        if u.must_change_password {
+            db_pool_manager.flags().set_must_change(&u.login, true);
+            must_change += 1;
+        }
+    }
+    Ok((disabled, must_change))
+}
+
+/// `rav-email-server server-db forget <login>`: drop the login's rows from
+/// the server database after `rave-stack deluser` removed the user, and note
+/// it in the administrators' log. Returns the exit code.
+pub async fn server_db_cli(data_dir: &str, args: &[String]) -> i32 {
+    let (Some("forget"), Some(login), None) = (args.first().map(String::as_str), args.get(1), args.get(2)) else {
+        eprintln!("usage: rav-email-server server-db forget <login>");
+        return 2;
+    };
+    let db = match ServerDb::open(data_dir) {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("server-db: {e}");
+            return 3;
+        }
+    };
+    let login = login.trim().to_lowercase();
+    let now = chrono::Utc::now().timestamp();
+    let result = server::with_server_db(&db, move |c| {
+        let n = server::forget_user(c, &login)?;
+        server::log_admin_action(c, now, "(command line)", "delete_user", Some(&login), None)?;
+        Ok(n)
+    })
+    .await;
+    match result {
+        Ok(n) => {
+            println!("server-db: forgot {n} row(s)");
+            0
+        }
+        Err(e) => {
+            eprintln!("server-db: {e}");
+            3
+        }
     }
 }

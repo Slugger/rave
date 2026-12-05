@@ -26,8 +26,13 @@ pub async fn health_check(
     if config.pgp_enabled {
         capabilities.push("pgp");
     }
-    if config.password_change_command.is_some() {
+    if config.password_helper().is_some() {
         capabilities.push("password_change");
+    }
+    // Administration needs a user directory; who is an administrator is told
+    // to signed-in users only (their account's isAdmin).
+    if config.user_directory_command.is_some() {
+        capabilities.push("admin");
     }
     if config.identity_smtp_enabled {
         capabilities.push("identity_smtp");
@@ -101,6 +106,8 @@ mod tests {
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            user_directory_command: None,
+            rave_admins: String::new(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -188,6 +195,7 @@ mod tests {
             draft_locks: Arc::new(crate::routes::drafts::DraftLocks::new()),
             server_db: Arc::new(crate::db::server::ServerDb::open_in_memory()),
             fetch: None,
+            admin: Default::default(),
         });
 
         let response = app

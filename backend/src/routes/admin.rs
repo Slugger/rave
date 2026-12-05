@@ -1,0 +1,568 @@
+//! Administration → Users: the administrators named in RAVE_ADMINS manage the
+//! mail server's users through the user directory helper
+//! (`USER_DIRECTORY_COMMAND`, see `users/directory.rs`).
+//!
+//! Every route checks RAVE_ADMINS again (never kept in the session), and all
+//! but `reauth` need the administrator's password (and two-step code, when
+//! enrolled) entered within the last ten minutes. Each change is written to
+//! the administrators' log; one-time passwords appear only in the response.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::extract::{Path, Query, Request};
+use axum::http::StatusCode;
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use rand::Rng;
+use serde::{Deserialize, Serialize};
+
+use crate::auth::imap_auth::AuthResult;
+use crate::auth::password_change::{self, ChangeError};
+use crate::auth::session::SessionState;
+use crate::auth::user_data;
+use crate::config::AppConfig;
+use crate::db;
+use crate::db::server;
+use crate::error::codes;
+use crate::mfa::totp;
+use crate::routes::AppServices;
+use crate::routes::auth::json_error;
+use crate::users::shutdown::{UserServices, shutdown_user};
+
+/// How long a re-authentication lasts.
+pub const REAUTH_TTL: Duration = Duration::from_secs(10 * 60);
+/// User additions and password resets per administrator in [`RATE_WINDOW`].
+pub const RATE_LIMIT: usize = 10;
+pub const RATE_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// Characters of a one-time password (plus a dash between groups of four):
+/// about 137 bits from an alphabet without look-alikes (0/O, 1/l/I).
+const OTP_CHARS: usize = 24;
+const OTP_ALPHABET: &[u8] = b"abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/// In-memory state of the admin routes. Re-authentications are kept per
+/// signed-in account (one per session) and are lost on restart, which only
+/// means asking again.
+#[derive(Debug, Default)]
+pub struct AdminState {
+    reauth: Mutex<HashMap<String, Instant>>,
+    recent: Mutex<HashMap<String, Vec<Instant>>>,
+}
+
+impl AdminState {
+    fn stamp(&self, account_id: &str, at: Instant) {
+        let mut map = self.reauth.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, t| t.elapsed() < REAUTH_TTL);
+        map.insert(account_id.to_string(), at);
+    }
+
+    /// Pretend the account re-authenticated `ago`.
+    #[cfg(test)]
+    pub fn stamp_ago(&self, account_id: &str, ago: Duration) {
+        self.stamp(account_id, Instant::now().checked_sub(ago).expect("clock far enough from boot"));
+    }
+
+    fn recently_authenticated(&self, account_id: &str) -> bool {
+        self.reauth.lock().unwrap_or_else(|e| e.into_inner()).get(account_id).is_some_and(|t| t.elapsed() < REAUTH_TTL)
+    }
+
+    /// Count one addition or reset for `admin`; false when over the limit.
+    fn take(&self, admin: &str) -> bool {
+        let mut map = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+        let times = map.entry(admin.to_lowercase()).or_default();
+        times.retain(|t| t.elapsed() < RATE_WINDOW);
+        if times.len() >= RATE_LIMIT {
+            return false;
+        }
+        times.push(Instant::now());
+        true
+    }
+}
+
+/// After `auth_guard`: a user directory is configured and the signed-in
+/// account is named in RAVE_ADMINS, checked now.
+pub async fn admin_guard(req: Request, next: Next) -> Response {
+    let config = req.extensions().get::<Arc<AppConfig>>().cloned();
+    let session = req.extensions().get::<SessionState>().cloned();
+    let (Some(config), Some(session)) = (config, session) else {
+        return json_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Invalid or expired session");
+    };
+    if config.user_directory_command.is_none() {
+        return json_error(StatusCode::NOT_FOUND, codes::ADMIN_DISABLED, "Administration is not enabled on this server");
+    }
+    if !config.is_admin(&session.email) {
+        return json_error(StatusCode::FORBIDDEN, codes::NOT_ADMIN, "Only administrators can do this");
+    }
+    next.run(req).await
+}
+
+/// After `admin_guard`: the password was entered again within [`REAUTH_TTL`].
+pub async fn require_recent_auth(req: Request, next: Next) -> Response {
+    let fresh = match (req.extensions().get::<Arc<AdminState>>(), req.extensions().get::<SessionState>()) {
+        (Some(state), Some(session)) => state.recently_authenticated(&session.account_id),
+        _ => false,
+    };
+    if !fresh {
+        return json_error(StatusCode::UNAUTHORIZED, codes::REAUTH_REQUIRED, "Enter your password again to continue");
+    }
+    next.run(req).await
+}
+
+#[derive(Deserialize)]
+pub struct ReauthRequest {
+    pub password: String,
+    pub totp_code: Option<String>,
+}
+
+enum TotpCheck {
+    NotEnrolled,
+    Missing,
+    LockedOut,
+    Ready { secret: String, code: String },
+}
+
+/// `POST /api/admin/reauth`: the administrator's current password, checked
+/// over IMAP as a password change does, and their two-step code if enrolled.
+pub async fn reauth(
+    Extension(session): Extension<SessionState>,
+    Extension(state): Extension<Arc<AdminState>>,
+    services: AppServices,
+    Json(body): Json<ReauthRequest>,
+) -> Response {
+    if body.password.is_empty() {
+        return json_error(StatusCode::BAD_REQUEST, "BAD_REQUEST", "The password is required");
+    }
+    let (db_pool_manager, mfa_crypto) = (services.db_pool_manager.clone(), services.mfa_crypto.clone());
+    let code = body.totp_code.clone().filter(|c| !c.trim().is_empty());
+    let check = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+        if !db::mfa::is_totp_enrolled(conn).unwrap_or(false) {
+            return Ok(TotpCheck::NotEnrolled);
+        }
+        if totp::is_locked_out(conn).unwrap_or(false) {
+            return Ok(TotpCheck::LockedOut);
+        }
+        Ok(match (code, crate::routes::auth::load_totp_secret(conn, &mfa_crypto)) {
+            (None, _) => TotpCheck::Missing,
+            (Some(_), None) => TotpCheck::LockedOut,
+            (Some(code), Some(secret)) => TotpCheck::Ready { secret, code },
+        })
+    })
+    .await
+    .unwrap_or(TotpCheck::NotEnrolled);
+    match check {
+        TotpCheck::Missing => {
+            return json_error(StatusCode::BAD_REQUEST, codes::TOTP_REQUIRED, "Enter the code from your authenticator app");
+        }
+        TotpCheck::LockedOut => {
+            return json_error(StatusCode::FORBIDDEN, "INVALID_CODE", "The code is not valid");
+        }
+        _ => {}
+    }
+
+    match crate::routes::auth::verify_password(&session, &services.transport, &body.password).await {
+        AuthResult::Success => {}
+        AuthResult::InvalidCredentials => {
+            tracing::warn!(admin = %session.email, "Admin re-authentication: wrong password");
+            return json_error(StatusCode::FORBIDDEN, "INVALID_CURRENT_PASSWORD", "The current password is incorrect");
+        }
+        AuthResult::ServerUnreachable(e) => {
+            return json_error(StatusCode::SERVICE_UNAVAILABLE, e.code(), &e.to_string());
+        }
+    }
+
+    if let TotpCheck::Ready { secret, code } = check {
+        let ok = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+            totp::verify_and_record(conn, &secret, &code)
+        })
+        .await;
+        if !matches!(ok, Ok(true)) {
+            tracing::warn!(admin = %session.email, "Admin re-authentication: wrong code");
+            return json_error(StatusCode::FORBIDDEN, "INVALID_CODE", "The code is not valid");
+        }
+    }
+
+    state.stamp(&session.account_id, Instant::now());
+    (StatusCode::OK, Json(serde_json::json!({ "status": "ok", "validSeconds": REAUTH_TTL.as_secs() }))).into_response()
+}
+
+/// One line of the helper's `list`.
+#[derive(Deserialize)]
+struct DirectoryUser {
+    username: String,
+    #[serde(default)]
+    disabled: bool,
+}
+
+#[derive(Deserialize)]
+struct DirectoryList {
+    users: Vec<DirectoryUser>,
+}
+
+/// A user as the administrator sees them.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminUser {
+    login: String,
+    is_admin: bool,
+    disabled: bool,
+    disabled_at: Option<i64>,
+    created_at: Option<i64>,
+    created_by: Option<String>,
+    last_login_at: Option<i64>,
+    must_change_password: bool,
+    /// Bytes of Rave's own data (database, search index, cached bodies).
+    data_bytes: Option<u64>,
+    /// Two-step verification enrolled; `None` when it could not be read.
+    totp: Option<bool>,
+}
+
+fn helper_timeout(config: &AppConfig) -> Duration {
+    Duration::from_secs(config.password_change_timeout_secs)
+}
+
+fn directory_error(e: ChangeError) -> Response {
+    match e {
+        ChangeError::Rejected => json_error(StatusCode::BAD_REQUEST, codes::INVALID_LOGIN, "The user directory refused the request"),
+        ChangeError::UnknownUser => json_error(StatusCode::NOT_FOUND, codes::USER_NOT_FOUND, "No such user"),
+        ChangeError::Exists => json_error(StatusCode::CONFLICT, codes::USER_EXISTS, "A user with this login exists already"),
+        ChangeError::Failed(msg) => {
+            tracing::error!(error = %msg, "User directory helper failed");
+            json_error(StatusCode::INTERNAL_SERVER_ERROR, codes::USER_DIRECTORY_FAILED, "The user directory could not be changed")
+        }
+    }
+}
+
+/// Run one request against the user directory (the command is there: the
+/// admin guard checked).
+async fn directory(config: &AppConfig, input: serde_json::Value) -> Result<String, ChangeError> {
+    let command = config.user_directory_command.as_deref().unwrap_or_default();
+    password_change::run_request(command, &input, helper_timeout(config)).await
+}
+
+/// Size of the user's data directory, and whether TOTP is enrolled, read
+/// from their database opened read-only (no pool, no migration, nothing
+/// created). `None` where it cannot be read.
+fn user_stats(data_dir: &str, user_hash: &str) -> (Option<u64>, Option<bool>) {
+    let dir = std::path::Path::new(data_dir).join(user_hash);
+    if !dir.is_dir() {
+        return (None, None);
+    }
+    let size = dir_size(&dir);
+    let totp = rusqlite::Connection::open_with_flags(
+        dir.join("db.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()
+    .and_then(|c| {
+        let _ = c.busy_timeout(Duration::from_millis(500));
+        db::mfa::is_totp_enrolled(&c).ok()
+    });
+    (Some(size), totp)
+}
+
+fn dir_size(dir: &std::path::Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    entries
+        .flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => dir_size(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// `GET /api/admin/users`: the directory's users with what Rave knows of them.
+pub async fn list_users(services: AppServices) -> Response {
+    let config = services.config.clone();
+    let listed = match directory(&config, serde_json::json!({ "op": "list" })).await {
+        Ok(out) => out,
+        Err(e) => return directory_error(e),
+    };
+    let listed: DirectoryList = match serde_json::from_str(&listed) {
+        Ok(l) => l,
+        Err(e) => return directory_error(ChangeError::Failed(format!("unreadable list: {e}"))),
+    };
+    let rows = match server::with_server_db(&services.server_db, server::list_users).await {
+        Ok(rows) => rows,
+        Err(e) => return directory_error(ChangeError::Failed(e)),
+    };
+    let rows: HashMap<String, server::ServerUser> = rows.into_iter().map(|r| (r.login.to_lowercase(), r)).collect();
+
+    let gate = services.db_pool_manager.gate().clone();
+    let data_dir = config.data_dir.clone();
+    let users = tokio::task::spawn_blocking(move || {
+        listed
+            .users
+            .into_iter()
+            .map(|u| {
+                let login = u.username.to_lowercase();
+                let row = rows.get(&login);
+                let hash = row.map(|r| r.user_hash.clone()).unwrap_or_else(|| user_data::hash_email(&login));
+                // A directory being deleted is not opened.
+                let (data_bytes, totp) = if gate.is_deleted(&hash) { (None, None) } else { user_stats(&data_dir, &hash) };
+                AdminUser {
+                    is_admin: config.is_admin(&login),
+                    disabled: u.disabled || row.is_some_and(|r| r.disabled_at.is_some()),
+                    disabled_at: row.and_then(|r| r.disabled_at),
+                    created_at: row.and_then(|r| r.created_at),
+                    created_by: row.and_then(|r| r.created_by.clone()),
+                    last_login_at: row.and_then(|r| r.last_login_at),
+                    must_change_password: row.is_some_and(|r| r.must_change_password),
+                    data_bytes,
+                    totp,
+                    login,
+                }
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    (StatusCode::OK, Json(serde_json::json!({ "users": users }))).into_response()
+}
+
+/// A new one-time password from the OS-seeded CSPRNG, in groups of four.
+pub fn one_time_password() -> String {
+    let mut rng = rand::rng();
+    let chars: Vec<char> =
+        (0..OTP_CHARS).map(|_| OTP_ALPHABET[rng.random_range(0..OTP_ALPHABET.len())] as char).collect();
+    chars.chunks(4).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join("-")
+}
+
+/// Write an action to the administrators' log (no secrets in it).
+async fn log_action(services: &AppServices, admin: &str, action: &'static str, target: &str) {
+    let (admin, target) = (admin.to_string(), target.to_string());
+    let now = chrono::Utc::now().timestamp();
+    let logged = server::with_server_db(&services.server_db, move |c| {
+        server::log_admin_action(c, now, &admin, action, Some(&target), None)
+    })
+    .await;
+    if let Err(e) = logged {
+        tracing::error!(error = %e, action, "Could not write the administrators' log");
+    }
+}
+
+/// The login from a request, as the directory keeps it: trimmed, lower case,
+/// nothing that could break a line of it (the helper checks the rest).
+fn clean_login(raw: &str) -> Result<String, Box<Response>> {
+    let login = raw.trim().to_lowercase();
+    if login.is_empty() || login.len() > 254 || login.chars().any(|c| c == ':' || c == '/' || c.is_whitespace() || c.is_control()) {
+        return Err(Box::new(json_error(StatusCode::BAD_REQUEST, codes::INVALID_LOGIN, "Not a valid login")));
+    }
+    Ok(login)
+}
+
+/// Not on oneself or another administrator (the command line can).
+fn check_target(config: &AppConfig, session: &SessionState, login: &str) -> Result<(), Box<Response>> {
+    if login == session.email.trim().to_lowercase() || config.is_admin(login) {
+        return Err(Box::new(json_error(
+            StatusCode::FORBIDDEN,
+            codes::ADMIN_PROTECTED,
+            "Administrators cannot do this to themselves or another administrator here",
+        )));
+    }
+    Ok(())
+}
+
+fn rate_limited() -> Response {
+    json_error(StatusCode::TOO_MANY_REQUESTS, codes::RATE_LIMITED, "Too many users added or reset; wait a few minutes")
+}
+
+/// Sign the user out everywhere and stop their work (all spellings of the login).
+async fn sign_out_user(services: &AppServices, login: &str) {
+    let l = login.to_string();
+    let mut hashes = server::with_server_db(&services.server_db, move |c| server::hashes_for_login(c, &l))
+        .await
+        .unwrap_or_default();
+    hashes.push(user_data::hash_email(login));
+    hashes.sort();
+    hashes.dedup();
+    let ctx = UserServices::from_app(services);
+    for hash in hashes {
+        shutdown_user(&ctx, &hash).await;
+    }
+}
+
+#[derive(Deserialize)]
+pub struct AddUserRequest {
+    pub login: String,
+}
+
+fn one_time_response(status: StatusCode, login: &str, password: &str) -> Response {
+    let mut resp = (status, Json(serde_json::json!({ "login": login, "password": password }))).into_response();
+    // A password shown once must not be kept by a cache.
+    resp.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    resp
+}
+
+/// `POST /api/admin/users`: add a user with a one-time password, returned
+/// only here; they must choose their own at first sign-in.
+pub async fn add_user(
+    Extension(session): Extension<SessionState>,
+    Extension(state): Extension<Arc<AdminState>>,
+    services: AppServices,
+    Json(body): Json<AddUserRequest>,
+) -> Response {
+    let login = match clean_login(&body.login) {
+        Ok(l) => l,
+        Err(r) => return *r,
+    };
+    if !state.take(&session.email) {
+        return rate_limited();
+    }
+    let password = one_time_password();
+    let input = serde_json::json!({ "op": "add", "username": login, "password": password });
+    if let Err(e) = directory(&services.config, input).await {
+        return directory_error(e);
+    }
+    let (l, hash, by, now) =
+        (login.clone(), user_data::hash_email(&login), session.email.clone(), chrono::Utc::now().timestamp());
+    if let Err(e) = server::with_server_db(&services.server_db, move |c| server::add_user(c, &l, &hash, &by, now)).await {
+        tracing::error!(error = %e, "Could not record the new user in the server database");
+    }
+    let flags = services.db_pool_manager.flags();
+    flags.set_must_change(&login, true);
+    flags.set_disabled(&login, false);
+    log_action(&services, &session.email, "add_user", &login).await;
+    tracing::info!(admin = %session.email, user = %login, "Administrator added a user");
+    one_time_response(StatusCode::CREATED, &login, &password)
+}
+
+/// `POST /api/admin/users/{login}/reset-password`: a new one-time password,
+/// the user signed out everywhere and made to choose their own.
+pub async fn reset_password(
+    Extension(session): Extension<SessionState>,
+    Extension(state): Extension<Arc<AdminState>>,
+    services: AppServices,
+    Path(login): Path<String>,
+) -> Response {
+    let login = match clean_login(&login) {
+        Ok(l) => l,
+        Err(r) => return *r,
+    };
+    if let Err(r) = check_target(&services.config, &session, &login) {
+        return *r;
+    }
+    if !state.take(&session.email) {
+        return rate_limited();
+    }
+    let password = one_time_password();
+    let input = serde_json::json!({ "op": "set_password", "username": login, "password": password });
+    if let Err(e) = directory(&services.config, input).await {
+        return directory_error(e);
+    }
+    let (l, hash) = (login.clone(), user_data::hash_email(&login));
+    if let Err(e) = server::with_server_db(&services.server_db, move |c| server::set_must_change(c, &l, &hash, true)).await {
+        tracing::error!(error = %e, "Could not set must_change_password");
+    }
+    services.db_pool_manager.flags().set_must_change(&login, true);
+    sign_out_user(&services, &login).await;
+    log_action(&services, &session.email, "reset_password", &login).await;
+    tracing::info!(admin = %session.email, user = %login, "Administrator reset a password");
+    one_time_response(StatusCode::OK, &login, &password)
+}
+
+/// `POST /api/admin/users/{login}/disable`: no sign-in, signed out
+/// everywhere; mail and data are kept and mail is still delivered.
+pub async fn disable_user(
+    Extension(session): Extension<SessionState>,
+    services: AppServices,
+    Path(login): Path<String>,
+) -> Response {
+    let login = match clean_login(&login) {
+        Ok(l) => l,
+        Err(r) => return *r,
+    };
+    if let Err(r) = check_target(&services.config, &session, &login) {
+        return *r;
+    }
+    if let Err(e) = directory(&services.config, serde_json::json!({ "op": "disable", "username": login })).await {
+        return directory_error(e);
+    }
+    let (l, hash, now) = (login.clone(), user_data::hash_email(&login), chrono::Utc::now().timestamp());
+    if let Err(e) = server::with_server_db(&services.server_db, move |c| server::set_disabled(c, &l, &hash, Some(now))).await {
+        tracing::error!(error = %e, "Could not record the disabled user in the server database");
+    }
+    services.db_pool_manager.flags().set_disabled(&login, true);
+    sign_out_user(&services, &login).await;
+    log_action(&services, &session.email, "disable_user", &login).await;
+    tracing::info!(admin = %session.email, user = %login, "Administrator disabled a user");
+    (StatusCode::OK, Json(serde_json::json!({ "status": "disabled" }))).into_response()
+}
+
+/// `POST /api/admin/users/{login}/enable`: sign-in allowed again.
+pub async fn enable_user(
+    Extension(session): Extension<SessionState>,
+    services: AppServices,
+    Path(login): Path<String>,
+) -> Response {
+    let login = match clean_login(&login) {
+        Ok(l) => l,
+        Err(r) => return *r,
+    };
+    if let Err(e) = directory(&services.config, serde_json::json!({ "op": "enable", "username": login })).await {
+        return directory_error(e);
+    }
+    let (l, hash) = (login.clone(), user_data::hash_email(&login));
+    if let Err(e) = server::with_server_db(&services.server_db, move |c| server::set_disabled(c, &l, &hash, None)).await {
+        tracing::error!(error = %e, "Could not record the enabled user in the server database");
+    }
+    services.db_pool_manager.flags().set_disabled(&login, false);
+    log_action(&services, &session.email, "enable_user", &login).await;
+    tracing::info!(admin = %session.email, user = %login, "Administrator enabled a user");
+    (StatusCode::OK, Json(serde_json::json!({ "status": "enabled" }))).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct LogQuery {
+    pub limit: Option<u32>,
+}
+
+/// `GET /api/admin/log?limit=`: the latest entries, newest first.
+pub async fn admin_log(services: AppServices, Query(q): Query<LogQuery>) -> Response {
+    let limit = q.limit.unwrap_or(100).clamp(1, 1000);
+    match server::with_server_db(&services.server_db, move |c| server::list_admin_log(c, limit)).await {
+        Ok(entries) => (StatusCode::OK, Json(serde_json::json!({ "entries": entries }))).into_response(),
+        Err(e) => {
+            tracing::error!(error = %e, "Could not read the administrators' log");
+            json_error(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "An internal error occurred")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_time_passwords_are_long_and_distinct() {
+        let a = one_time_password();
+        let b = one_time_password();
+        assert_ne!(a, b);
+        assert_eq!(a.replace('-', "").chars().count(), OTP_CHARS);
+        assert!(a.replace('-', "").bytes().all(|c| OTP_ALPHABET.contains(&c)));
+        assert_eq!(a.split('-').count(), OTP_CHARS / 4);
+    }
+
+    #[test]
+    fn rate_limit_per_admin() {
+        let s = AdminState::default();
+        for _ in 0..RATE_LIMIT {
+            assert!(s.take("anna@example.com"));
+        }
+        assert!(!s.take("Anna@example.com"));
+        assert!(s.take("bob@example.com"));
+    }
+
+    #[test]
+    fn reauth_expires() {
+        let s = AdminState::default();
+        assert!(!s.recently_authenticated("acc"));
+        s.stamp_ago("acc", Duration::from_secs(60));
+        assert!(s.recently_authenticated("acc"));
+        s.stamp_ago("acc", REAUTH_TTL + Duration::from_secs(1));
+        assert!(!s.recently_authenticated("acc"));
+    }
+}
