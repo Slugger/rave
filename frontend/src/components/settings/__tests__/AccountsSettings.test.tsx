@@ -382,6 +382,16 @@ describe("Accounts", () => {
     const rowOf = (email: string) =>
       screen.getAllByTestId("overview-row").find((r) => r.textContent?.includes(email))!;
 
+    it("offers a one-off check on the status line of a receiving account", async () => {
+      api.post.mockResolvedValue({ fetched: 2 });
+      renderIt();
+      const g = await card("Gmail");
+      const status = within(g).getByTestId("account-status");
+      fireEvent.click(within(status).getByRole("button", { name: "Check now" }));
+      await waitFor(() => expect(api.post).toHaveBeenCalledWith("/fetch-accounts/1/fetch", {}));
+      expect(within(g).queryByRole("button", { name: "Fetch now" })).toBeNull();
+    });
+
     it("lists every address with where it arrives, how it sends, its signature and Reply-To", async () => {
       renderIt();
       const table = await screen.findByTestId("accounts-overview");

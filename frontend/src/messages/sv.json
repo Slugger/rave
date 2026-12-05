@@ -416,7 +416,8 @@
       "keptDeletedElsewhere": "hämtades och raderades sedan i ett annat e-postprogram (inte från papperskorgen)",
       "keptImported": "hämtat av en import: rensas aldrig",
       "notDelivered": "{count, plural, one {# meddelande} other {# meddelanden}} ligger kvar hos källan, inte levererade hit. Senast: {reason}",
-      "oauthLimit": "Du har redan så många andra konton som den här servern tillåter."
+      "oauthLimit": "Du har redan så många andra konton som den här servern tillåter.",
+      "checkNow": "Kontrollera nu"
     },
     "calendars": {
       "title": "Kalendrar",

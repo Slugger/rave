@@ -77,6 +77,13 @@ function ComingLater() {
 function MailStatus({ mail }: { mail: FetchAccount }) {
   const t = useTranslations("settings.otherAccounts");
   const ti = useTranslations("settings.accounts.import");
+  const fetchNow = useFetchNow();
+  // A one-off check of what Rave already fetches on its own (IDLE, at least every 5 minutes).
+  const check = () =>
+    fetchNow.mutate(mail.id, {
+      onSuccess: (r) => toast.success(t("fetchedNow", { count: r.fetched })),
+      onError: (e) => toast.error(errorMessage(e)),
+    });
   return (
     <>
       <p className="text-xs text-muted-foreground" data-testid="account-status">
@@ -85,6 +92,20 @@ function MailStatus({ mail }: { mail: FetchAccount }) {
         {t("fetchedToday", { count: mail.fetched_today })}
         {mail.backfill_pending && ` · ${t("backfillPending")}`}
         {mail.import?.state === "running" && ` · ${ti("cardImporting", { percent: importPercent(mail.import) })}`}
+        {mail.enabled && (
+          <>
+            {" · "}
+            <button
+              type="button"
+              onClick={check}
+              disabled={fetchNow.isPending}
+              className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground disabled:opacity-60"
+            >
+              {fetchNow.isPending && <Loader2 className="size-3 animate-spin" />}
+              {t("checkNow")}
+            </button>
+          </>
+        )}
       </p>
       {mail.not_delivered > 0 && (
         <p className="text-xs text-amber-700 dark:text-amber-400">
@@ -174,17 +195,11 @@ function ReceiveSettings({ mail, ctx, gmail }: { mail: FetchAccount; ctx: Accoun
   const t = useTranslations("settings.accounts");
   const to = useTranslations("settings.otherAccounts");
   const save = useSaveFetchAccount();
-  const fetchNow = useFetchNow();
   const [cleanupDays, setCleanupDays] = useState(String(mail.cleanup_days ?? SUGGESTED_DAYS));
   const sieveDecides = ctx.lmtp && mail.apply_filters;
 
   const patch = (p: Partial<FetchAccountInput>) =>
     save.mutate({ id: mail.id, input: accountInput(mail, p) }, { onError: (e) => toast.error(errorMessage(e)) });
-  const runFetch = () =>
-    fetchNow.mutate(mail.id, {
-      onSuccess: (r) => toast.success(to("fetchedNow", { count: r.fetched })),
-      onError: (e) => toast.error(errorMessage(e)),
-    });
   const days = Math.max(1, Math.min(3650, parseInt(cleanupDays, 10) || SUGGESTED_DAYS));
 
   return (
@@ -243,12 +258,6 @@ function ReceiveSettings({ mail, ctx, gmail }: { mail: FetchAccount; ctx: Accoun
               : to("deliveryAppend")}
         {mail.cleanup_days != null && ` ${to("cleanupExplained")}`}
       </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" variant="outline" onClick={runFetch} disabled={fetchNow.isPending}>
-          {fetchNow.isPending ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
-          {to("fetchNow")}
-        </Button>
-      </div>
       <OlderMail mail={mail} wholeAccount={gmail || !!mail.import} />
       {mail.cleanup_days != null && <CleanupPanel account={mail} />}
       {mail.cleanup_days != null && mail.last_cleanup_at != null && (

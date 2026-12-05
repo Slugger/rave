@@ -416,7 +416,8 @@
       "keptDeletedElsewhere": "fetched, then deleted by another mail program (not from the Trash)",
       "keptImported": "brought by an import: never cleaned up",
       "notDelivered": "{count, plural, one {# message} other {# messages}} left at the source, not delivered here. Latest: {reason}",
-      "oauthLimit": "You already have the most other accounts this server allows."
+      "oauthLimit": "You already have the most other accounts this server allows.",
+      "checkNow": "Check now"
     },
     "calendars": {
       "title": "Calendars",
