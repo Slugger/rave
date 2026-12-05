@@ -31,8 +31,21 @@ impl Budget {
     }
 }
 
-/// The longest line end kept to find `{N}` / `~{N+}` (digits of a u64 and more).
-const TAIL: usize = 32;
+/// Where the scanner is in a possible literal announcement `{digits[+]}` CR LF.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Lit {
+    /// Not in one.
+    Out,
+    /// After `{`; the value so far (saturating, so leading zeros and any
+    /// number of digits are counted right) and whether a digit was seen.
+    Digits(u64, bool),
+    /// After `+`.
+    Plus(u64),
+    /// After `}`.
+    Close(u64),
+    /// After `}` CR.
+    Cr(u64),
+}
 
 #[derive(Debug)]
 pub struct Guarded<S> {
@@ -42,30 +55,44 @@ pub struct Guarded<S> {
     budget: Budget,
     /// Bytes of a literal still to come (passed on unscanned).
     in_literal: u64,
-    /// The end of the current line so far.
-    tail: Vec<u8>,
+    state: Lit,
 }
 
 impl<S> Guarded<S> {
     pub fn new(inner: S, max_literal: u64, budget: Budget) -> Self {
-        Guarded { inner, max_literal, budget, in_literal: 0, tail: Vec::with_capacity(TAIL) }
+        Guarded { inner, max_literal, budget, in_literal: 0, state: Lit::Out }
     }
 
     pub fn into_inner(self) -> S {
         self.inner
     }
 
-    /// The literal announced at the end of a line (`{N}`, `{N+}`, `~{N}`), if any.
-    fn announced(line_end: &[u8]) -> Option<u64> {
-        let line = line_end.strip_suffix(b"\r")?;
-        let inner = line.strip_suffix(b"}")?;
-        let inner = inner.strip_suffix(b"+").unwrap_or(inner);
-        let open = inner.iter().rposition(|&b| b == b'{')?;
-        let digits = &inner[open + 1..];
-        if digits.is_empty() || digits.len() > 19 || !digits.iter().all(u8::is_ascii_digit) {
-            return None;
+    /// The next state after byte `b`; `Some(n)` when it completes an
+    /// announcement of an `n`-byte literal.
+    fn step(state: Lit, b: u8) -> (Lit, Option<u64>) {
+        let digit = |v: u64| v.saturating_mul(10).saturating_add((b - b'0') as u64);
+        match (state, b) {
+            (Lit::Digits(v, _), b'0'..=b'9') => (Lit::Digits(digit(v), true), None),
+            (Lit::Digits(v, true), b'+') => (Lit::Plus(v), None),
+            (Lit::Digits(v, true), b'}') | (Lit::Plus(v), b'}') => (Lit::Close(v), None),
+            (Lit::Close(v), b'\r') => (Lit::Cr(v), None),
+            (Lit::Cr(v), b'\n') => (Lit::Out, Some(v)),
+            (_, b'{') => (Lit::Digits(0, false), None),
+            _ => (Lit::Out, None),
         }
-        std::str::from_utf8(digits).ok()?.parse().ok()
+    }
+
+    /// The literal a line end announces (for tests).
+    #[cfg(test)]
+    fn announced(line: &[u8]) -> Option<u64> {
+        let mut state = Lit::Out;
+        let mut found = None;
+        for &b in line.iter().chain(b"\n") {
+            let (next, n) = Self::step(state, b);
+            state = next;
+            found = n;
+        }
+        found
     }
 
     /// Scan bytes just read: fails when a literal is too long.
@@ -78,24 +105,17 @@ impl<S> Guarded<S> {
                 i += skip;
                 continue;
             }
-            let b = data[i];
+            let (next, announced) = Self::step(self.state, data[i]);
+            self.state = next;
             i += 1;
-            if b == b'\n' {
-                if let Some(n) = Self::announced(&self.tail) {
-                    if n > self.max_literal {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            format!("server announced a {n}-byte literal, over the {} limit", self.max_literal),
-                        ));
-                    }
-                    self.in_literal = n;
+            if let Some(n) = announced {
+                if n > self.max_literal {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("server announced a {n}-byte literal, over the {} limit", self.max_literal),
+                    ));
                 }
-                self.tail.clear();
-            } else {
-                if self.tail.len() == TAIL {
-                    self.tail.remove(0);
-                }
-                self.tail.push(b);
+                self.in_literal = n;
             }
         }
         Ok(())
@@ -171,6 +191,11 @@ mod tests {
         assert_eq!(Guarded::<()>::announced(b"* 1 FETCH (BINARY[] ~{7}\r"), Some(7));
         assert_eq!(Guarded::<()>::announced(b"* OK {not}\r"), None);
         assert_eq!(Guarded::<()>::announced(b"* OK done\r"), None);
+        // Leading zeros and any number of digits.
+        assert_eq!(Guarded::<()>::announced(b"* 1 FETCH (BODY[] {0000000000000000000000000536000000}\r"), Some(536000000));
+        assert_eq!(Guarded::<()>::announced(b"{99999999999999999999999999999}\r"), Some(u64::MAX));
+        assert_eq!(Guarded::<()>::announced(b"{}\r"), None);
+        assert_eq!(Guarded::<()>::announced(b"{+}\r"), None);
     }
 
     #[tokio::test]

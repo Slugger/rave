@@ -16,6 +16,9 @@ use tokio::sync::Notify;
 
 use super::FetchError;
 use crate::error::ConnectError;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
 use super::guard::{Budget, Guarded};
 use crate::imap::connection::ImapStream;
 
@@ -294,6 +297,20 @@ const META_TIMEOUT: Duration = Duration::from_secs(30);
 /// What a command other than a body FETCH may answer, in bytes (200 000 UIDs
 /// of SEARCH are about 1.4 MB, the header FETCH of 200 messages far less).
 const META_BUDGET: u64 = 16 << 20;
+/// The largest single response such a command may make async-imap buffer
+/// (a SEARCH line of 200 000 UIDs fits; a header literal is far smaller).
+const META_RESPONSE: usize = 4 << 20;
+
+/// The per-command limit on one response's buffer, shared with the patched
+/// async-imap (`Connection::set_response_limit`, see vendor/async-imap).
+#[derive(Clone, Default)]
+struct ResponseLimit(Arc<AtomicUsize>);
+
+impl ResponseLimit {
+    fn set(&self, bytes: usize) {
+        self.0.store(bytes, Ordering::Relaxed);
+    }
+}
 
 fn connect_failed(e: ConnectError) -> FetchError {
     FetchError::new(e.code(), &e.to_string())
@@ -351,19 +368,27 @@ impl RemoteConnector for RealConnector {
         let tls = async_native_tls::TlsConnector::new();
         let budget = Budget::default();
         budget.reset(META_BUDGET);
+        let limit = ResponseLimit::default();
+        limit.set(META_RESPONSE);
         let guard = |s: ImapStream| Guarded::new(s, self.max_literal, budget.clone());
+        // Every client gets the response limit (also the one after STARTTLS).
+        let new_client = |s: ImapStream| {
+            let mut c = async_imap::Client::new(guard(s));
+            c.set_response_limit(limit.0.clone());
+            c
+        };
         let client = match login.security {
             Security::Tls => {
                 let stream = tokio::time::timeout(CONNECT_TIMEOUT, tls.connect(&login.host, tcp))
                     .await
                     .map_err(|_| connect_failed(ConnectError::Timeout))?
                     .map_err(|_| connect_failed(ConnectError::TlsHandshake))?;
-                let mut client = async_imap::Client::new(guard(ImapStream::Tls(stream)));
+                let mut client = new_client(ImapStream::Tls(stream));
                 read_greeting(&mut client).await?;
                 client
             }
             Security::StartTls => {
-                let mut client = async_imap::Client::new(guard(ImapStream::Plain(tcp)));
+                let mut client = new_client(ImapStream::Plain(tcp));
                 read_greeting(&mut client).await?;
                 timed(client.run_command_and_check_ok("STARTTLS", None)).await.map_err(|_| {
                     FetchError::new(super::codes::STARTTLS_FAILED, "The server does not offer STARTTLS")
@@ -373,10 +398,10 @@ impl RemoteConnector for RealConnector {
                     .await
                     .map_err(|_| connect_failed(ConnectError::Timeout))?
                     .map_err(|_| connect_failed(ConnectError::TlsHandshake))?;
-                async_imap::Client::new(guard(ImapStream::Tls(stream)))
+                new_client(ImapStream::Tls(stream))
             }
             Security::Plain => {
-                let mut client = async_imap::Client::new(guard(ImapStream::Plain(tcp)));
+                let mut client = new_client(ImapStream::Plain(tcp));
                 read_greeting(&mut client).await?;
                 client
             }
@@ -397,7 +422,7 @@ impl RemoteConnector for RealConnector {
             Ok(Err((e, _))) => return Err(protocol(e)),
             Ok(Ok(s)) => s,
         };
-        Ok(Box::new(RealSession { session: Some(session), idle_capable: None, budget, max_literal: self.max_literal }))
+        Ok(Box::new(RealSession { session: Some(session), idle_capable: None, budget, limit, max_literal: self.max_literal }))
     }
 }
 
@@ -418,13 +443,20 @@ struct RealSession {
     session: Option<async_imap::Session<Stream>>,
     idle_capable: Option<bool>,
     budget: Budget,
+    limit: ResponseLimit,
     max_literal: u64,
 }
 
 impl RealSession {
-    /// The session for a command that may answer `budget` bytes.
+    /// The session for a command that may answer `budget` bytes in all, and
+    /// make async-imap buffer at most `response` bytes for one answer.
     fn s(&mut self, budget: u64) -> Result<&mut async_imap::Session<Stream>, FetchError> {
+        self.s_with(budget, META_RESPONSE)
+    }
+
+    fn s_with(&mut self, budget: u64, response: usize) -> Result<&mut async_imap::Session<Stream>, FetchError> {
         self.budget.reset(budget);
+        self.limit.set(response);
         self.session
             .as_mut()
             .ok_or_else(|| connect_failed(ConnectError::Unreachable))
@@ -571,7 +603,8 @@ impl RemoteSession for RealSession {
         // A partial fetch: an honest server sends at most max + 1 bytes even
         // when RFC822.SIZE was understated; the guard stops a dishonest one.
         let budget = self.max_literal + (1 << 20);
-        let s = self.s(budget)?;
+        // The only command whose answer may hold a whole message.
+        let s = self.s_with(budget, (self.max_literal + (64 << 10)) as usize)?;
         let query = format!("BODY.PEEK[]<0.{}>", max as u64 + 1);
         let r = timed_for(COMMAND_TIMEOUT, async {
             let stream = s.uid_fetch(uid.to_string(), &query).await?;
@@ -662,6 +695,7 @@ impl RemoteSession for RealSession {
         }
         // What the server may say while we wait: a few lines of news.
         self.budget.reset(META_BUDGET);
+        self.limit.set(META_RESPONSE);
         let session = self.session.take().ok_or_else(|| connect_failed(ConnectError::Unreachable))?;
         let mut handle = session.idle();
         timed(handle.init()).await?;
@@ -686,6 +720,7 @@ impl RemoteSession for RealSession {
 
     async fn logout(&mut self) {
         self.budget.reset(1 << 16);
+        self.limit.set(1 << 16);
         if let Some(s) = self.session.as_mut() {
             let _ = tokio::time::timeout(Duration::from_secs(5), s.logout()).await;
         }
@@ -763,10 +798,11 @@ mod tests {
                         let tag = line.split(' ').next().unwrap_or("").to_string();
                         let out = if line.contains(" LOGIN ") {
                             format!("{tag} OK logged in\r\n").into_bytes()
-                        } else if line.contains(" SELECT ") {
+                        } else if line.contains(" SELECT ") && !reply(&line, &tag).starts_with(b"*!") {
                             format!("* 3 EXISTS\r\n* OK [UIDVALIDITY 7] x\r\n* OK [UIDNEXT 9] x\r\n{tag} OK [READ-WRITE] done\r\n").into_bytes()
                         } else {
-                            reply(&line, &tag)
+                            let out = reply(&line, &tag);
+                            out.strip_prefix(b"*!").map(<[u8]>::to_vec).unwrap_or(out)
                         };
                         if w.write_all(&out).await.is_err() {
                             return;
@@ -779,9 +815,13 @@ mod tests {
     }
 
     async fn session_to(port: u16) -> Box<dyn RemoteSession> {
+        session_with(port, 1 << 20).await
+    }
+
+    async fn session_with(port: u16, max_literal: u64) -> Box<dyn RemoteSession> {
         let c = RealConnector {
             policy: NetPolicy { allowed_ports: vec![port], allow_private: true, allow_plain: true },
-            max_literal: 1 << 20,
+            max_literal,
         };
         let login = RemoteLogin { host: "127.0.0.1".into(), port, security: Security::Plain, username: "u".into(), password: "p".into(), xoauth2: false };
         c.connect(&login).await.unwrap()
@@ -842,5 +882,111 @@ mod tests {
         let uids = s.uids_after(0).await.unwrap();
         assert_eq!(uids.len(), MAX_SEARCH);
         assert_eq!(s.select("INBOX").await.unwrap().uid_validity, 7, "still in step");
+    }
+
+    /// The production limit for a body: FETCH_MAX_MESSAGE_MB (50) + 1 MiB.
+    const BODY_LIMIT: u64 = (50 << 20) + (1 << 20);
+
+    async fn fails_fast<T>(f: impl std::future::Future<Output = Result<T, FetchError>>) {
+        let started = std::time::Instant::now();
+        assert!(f.await.is_err());
+        assert!(started.elapsed() < Duration::from_secs(5), "failed at once, not after a timeout");
+    }
+
+    /// `{0000…0536000000}`: leading zeros do not hide the length.
+    #[tokio::test]
+    async fn a_literal_with_leading_zeros_fails_at_once() {
+        let port = hostile(|_, _| b"* 1 FETCH (UID 5 BODY[]<0> {0000000000000000000000000536000000}\r\n".to_vec()).await;
+        let mut s = session_with(port, BODY_LIMIT).await;
+        s.select("INBOX").await.unwrap();
+        fails_fast(s.fetch_raw(5, 50 << 20)).await;
+    }
+
+    /// `* OK hello {64}` is text to imap-proto, not a literal: the real large
+    /// literal on the next line is caught by the patched async-imap even though
+    /// the byte guard skips over it.
+    #[tokio::test]
+    async fn a_fake_literal_cannot_hide_a_real_one() {
+        let port = hostile(|_, _| {
+            let real = b"* 1 FETCH (UID 5 BODY[]<0> {536000000}\r\n".to_vec();
+            let mut out = format!("* OK hello {{{}}}\r\n", real.len()).into_bytes();
+            out.extend(real);
+            out
+        })
+        .await;
+        let mut s = session_with(port, BODY_LIMIT).await;
+        s.select("INBOX").await.unwrap();
+        fails_fast(s.fetch_raw(5, 50 << 20)).await;
+    }
+
+    /// A 51 MB literal (under the body limit) in answer to commands that are
+    /// not a body FETCH: their own, small limit applies.
+    #[tokio::test]
+    async fn a_large_literal_in_list_select_or_idle_fails_at_once() {
+        const BIG: &str = "{53000000}";
+        let port = hostile(|line, tag| {
+            if line.contains(" LIST ") {
+                format!("* LIST () \"/\" {BIG}\r\n").into_bytes()
+            } else {
+                format!("{tag} OK\r\n").into_bytes()
+            }
+        })
+        .await;
+        let mut s = session_with(port, BODY_LIMIT).await;
+        fails_fast(s.list_folders()).await;
+
+        let port = hostile(|line, _| {
+            if line.contains(" SELECT ") {
+                // An unsolicited FETCH with a literal, in the middle of SELECT's answers.
+                format!("*!* 3 EXISTS\r\n* 1 FETCH (BODY[] {BIG}\r\n").into_bytes()
+            } else {
+                b"*!".to_vec()
+            }
+        })
+        .await;
+        let mut s = session_with(port, BODY_LIMIT).await;
+        fails_fast(s.select("INBOX")).await;
+
+        let port = hostile(|line, tag| {
+            if line.contains("CAPABILITY") {
+                format!("* CAPABILITY IMAP4rev1 IDLE\r\n{tag} OK\r\n").into_bytes()
+            } else if line.ends_with("IDLE") {
+                format!("+ idling\r\n* 1 FETCH (BODY[] {BIG}\r\n").into_bytes()
+            } else {
+                format!("{tag} OK\r\n").into_bytes()
+            }
+        })
+        .await;
+        let mut s = session_with(port, BODY_LIMIT).await;
+        s.select("INBOX").await.unwrap();
+        let wake = Notify::new();
+        fails_fast(s.idle(Duration::from_secs(60), &wake)).await;
+    }
+
+    /// The patched async-imap refuses the response before growing its buffer
+    /// (the bound on what is allocated, checked through its test hook).
+    #[tokio::test]
+    async fn the_buffer_is_not_grown_for_a_refused_response() {
+        use tokio::io::AsyncWriteExt;
+        for wire in [
+            &b"* 1 FETCH (BODY[] {536000000}\r\n"[..],
+            b"* 1 FETCH (BODY[] {0000000000000000000000000536000000}\r\n",
+            b"* OK hello {38}\r\n* 1 FETCH (UID 5 BODY[]<0> {536000000}\r\n",
+        ] {
+            let (client_end, mut server) = tokio::io::duplex(1 << 16);
+            server.write_all(wire).await.unwrap();
+            let mut client = async_imap::Client::new(client_end);
+            let limit = Arc::new(AtomicUsize::new(1 << 20));
+            client.set_response_limit(limit);
+            let mut result = Ok(None);
+            for _ in 0..3 {
+                result = tokio::time::timeout(Duration::from_secs(2), client.read_response()).await.unwrap();
+                if result.is_err() {
+                    break;
+                }
+            }
+            assert!(result.is_err(), "{:?}", String::from_utf8_lossy(wire));
+            assert!(client.buffer_capacity() <= 64 << 10, "grew to {}", client.buffer_capacity());
+        }
     }
 }

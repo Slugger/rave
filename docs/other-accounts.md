@@ -69,9 +69,10 @@ entered for: change the server, port, security or username and it must be typed 
   Message-ID is matched on a hash of Date, From, Subject and size. This also covers a source that
   renumbers its folder (a changed UIDVALIDITY) and the copy that comes back into the source's spam
   folder after you report a message.
-- The other server is not trusted: every byte it sends is checked before the IMAP library reads
-  it. A literal announced over the message limit fails the connection at once, each command may
-  only answer so much, metadata commands time out after 30 seconds, and a command that fails or
+- The other server is not trusted. The IMAP library (async-imap, vendored with a small patch, see
+  `backend/vendor/async-imap/RAVE-PATCH.md`) refuses an answer that would need more buffer than
+  the command allows (4 MiB, or the message limit for a message body) before reserving it, every
+  byte is also counted against the command's budget before the library reads it, metadata commands time out after 30 seconds, and a command that fails or
   is cut short drops the connection (fetching reconnects). At most `FETCH_MAX_PARALLEL_DOWNLOADS`
   message bodies are in memory at once on the whole server.
 - Messages over `FETCH_MAX_MESSAGE_MB` (50) are not downloaded. They stay at the source, are
