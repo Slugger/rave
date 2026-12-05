@@ -335,10 +335,65 @@ pub fn ledger_insert(conn: &Connection, e: &LedgerEntry) -> Result<bool, String>
     Ok(n > 0)
 }
 
-/// Which of `keys` the ledger has for the account.
+/// The ledger result of a message whose delivery has begun but is not
+/// confirmed yet (written before delivering, see `fetch::cycle`).
+pub const PENDING: &str = "pending";
+
+/// Note that a message is about to be delivered (result `pending`), before
+/// delivering it. A crash before [`ledger_record`] leaves this row: the next
+/// run then checks whether the message did arrive here instead of
+/// delivering it blindly again, and cleanup never counts it as delivered.
+pub fn ledger_begin(conn: &Connection, e: &LedgerEntry) -> Result<(), String> {
+    ledger_insert(conn, &LedgerEntry { result: PENDING.into(), ..e.clone() }).map(|_| ())
+}
+
+/// Record a message's result: a new row, or the result of a `pending` one.
+/// A settled row is left as it is (false).
+pub fn ledger_record(conn: &Connection, e: &LedgerEntry) -> Result<bool, String> {
+    if !e.message_key.starts_with("hash:") && !crate::imap::parse::safe_message_id(&e.message_key) {
+        return Err("ledger: Message-ID with unsafe characters".into());
+    }
+    let n = conn
+        .execute(
+            "INSERT INTO fetch_ledger
+                 (account_id, remote_folder, remote_uid, uid_validity, message_key, size, fetched_at, result)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT (account_id, message_key) DO UPDATE SET
+                 remote_folder = excluded.remote_folder, remote_uid = excluded.remote_uid,
+                 uid_validity = excluded.uid_validity, size = excluded.size,
+                 fetched_at = excluded.fetched_at, result = excluded.result
+             WHERE fetch_ledger.result = 'pending'",
+            params![e.account_id, e.remote_folder, e.remote_uid, e.uid_validity, e.message_key, e.size, e.fetched_at, e.result],
+        )
+        .map_err(err("ledger record"))?;
+    Ok(n > 0)
+}
+
+/// Drop the `pending` row of a message that was certainly not delivered.
+pub fn ledger_forget_pending(conn: &Connection, account_id: i64, key: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM fetch_ledger WHERE account_id = ?1 AND message_key = ?2 AND result = 'pending'", params![account_id, key])
+        .map(|_| ())
+        .map_err(err("ledger"))
+}
+
+/// Which of `keys` have a `pending` ledger row (delivery begun, not confirmed).
+pub fn ledger_pending(conn: &Connection, account_id: i64, keys: &[String]) -> Result<HashSet<String>, String> {
+    let mut stmt = conn
+        .prepare_cached("SELECT 1 FROM fetch_ledger WHERE account_id = ?1 AND message_key = ?2 AND result = 'pending'")
+        .map_err(err("ledger lookup"))?;
+    let mut out = HashSet::new();
+    for k in keys {
+        if stmt.exists(params![account_id, k]).map_err(err("ledger lookup"))? {
+            out.insert(k.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// Which of `keys` the ledger has settled for the account (not `pending`).
 pub fn ledger_known(conn: &Connection, account_id: i64, keys: &[String]) -> Result<HashSet<String>, String> {
     let mut stmt = conn
-        .prepare_cached("SELECT 1 FROM fetch_ledger WHERE account_id = ?1 AND message_key = ?2")
+        .prepare_cached("SELECT 1 FROM fetch_ledger WHERE account_id = ?1 AND message_key = ?2 AND result != 'pending'")
         .map_err(err("ledger lookup"))?;
     let mut out = HashSet::new();
     for k in keys {
@@ -381,14 +436,14 @@ pub fn ledger_rows(conn: &Connection, account_id: i64, keys: &[String]) -> Resul
 pub fn not_delivered(conn: &Connection, account_id: i64) -> (u32, Option<String>) {
     let count = conn
         .query_row(
-            "SELECT COUNT(*) FROM fetch_ledger WHERE account_id = ?1 AND result NOT IN ('lmtp', 'append', 'local')",
+            "SELECT COUNT(*) FROM fetch_ledger WHERE account_id = ?1 AND result NOT IN ('lmtp', 'append', 'local', 'pending')",
             [account_id],
             |r| r.get(0),
         )
         .unwrap_or(0);
     let last = conn
         .query_row(
-            "SELECT result FROM fetch_ledger WHERE account_id = ?1 AND result NOT IN ('lmtp', 'append', 'local')
+            "SELECT result FROM fetch_ledger WHERE account_id = ?1 AND result NOT IN ('lmtp', 'append', 'local', 'pending')
              ORDER BY fetched_at DESC, id DESC LIMIT 1",
             [account_id],
             |r| r.get(0),
@@ -550,6 +605,81 @@ pub fn incompletely_cached_folders(conn: &Connection) -> Result<Vec<String>, Str
         .map_err(err("cache coverage"))?;
     let rows = stmt.query_map([], |r| r.get(0)).map_err(err("cache coverage"))?;
     rows.collect::<Result<Vec<_>, _>>().map_err(err("cache coverage"))
+}
+
+// ---------------------------------------------------------------------------
+// Deletion records (tombstones, V071)
+// ---------------------------------------------------------------------------
+
+/// Who deleted a fetched message here (see V071).
+pub mod origin {
+    /// Deleted for good in Rave: deliberate.
+    pub const USER: &str = "user";
+    /// Vanished from the Trash folder here: deliberate.
+    pub const TRASH: &str = "trash";
+    /// Vanished from another folder (another mail program): not deliberate
+    /// as far as cleanup knows.
+    pub const SERVER: &str = "server";
+
+    pub fn deliberate(origin: &str) -> bool {
+        origin == USER || origin == TRASH
+    }
+}
+
+/// Record the deletion of these cached messages of `folder` (`None`: all of
+/// the folder's), for the ones the fetch ledger has. Call before the rows go.
+pub fn record_deleted(conn: &Connection, folder: &str, uids: Option<&[u32]>, origin: &str, now: i64) -> Result<usize, String> {
+    let insert = "INSERT INTO fetch_tombstones (message_key, folder, from_address, date_epoch, size, origin, deleted_at)
+         SELECT m.message_id, m.folder, lower(m.from_address), m.date_epoch, m.size, ?2, ?3 FROM messages m
+         WHERE m.folder = ?1 AND m.message_id IS NOT NULL
+           AND EXISTS (SELECT 1 FROM fetch_ledger l WHERE l.message_key = m.message_id)";
+    match uids {
+        None => conn.execute(insert, params![folder, origin, now]).map_err(err("record deletions")),
+        Some(uids) => {
+            let mut stmt = conn.prepare_cached(&format!("{insert} AND m.uid = ?4")).map_err(err("record deletions"))?;
+            let mut n = 0;
+            for uid in uids {
+                n += stmt.execute(params![folder, origin, now, uid]).map_err(err("record deletions"))?;
+            }
+            Ok(n)
+        }
+    }
+}
+
+/// Messages that vanished from `folder` on the server (seen by the sync):
+/// deliberate when the folder is the Trash, not otherwise.
+pub fn record_vanished(conn: &Connection, folder: &str, uids: &[u32], now: i64) -> Result<usize, String> {
+    let flags: String = conn
+        .query_row("SELECT flags FROM folders WHERE name = ?1", [folder], |r| r.get(0))
+        .optional()
+        .map_err(err("folder flags"))?
+        .unwrap_or_default();
+    let origin = if crate::folder_kind::is_trash(folder, &flags) { origin::TRASH } else { origin::SERVER };
+    record_deleted(conn, folder, Some(uids), origin, now)
+}
+
+/// The deletion records of these Message-IDs (as [`LocalCopy`], with `folder`
+/// where it was), and whether each was deliberate.
+pub fn tombstones(conn: &Connection, message_ids: &[String]) -> Result<HashMap<String, Vec<(LocalCopy, bool)>>, String> {
+    let mut stmt = conn
+        .prepare_cached("SELECT folder, from_address, date_epoch, size, origin FROM fetch_tombstones WHERE message_key = ?1")
+        .map_err(err("deletion records"))?;
+    let mut out: HashMap<String, Vec<(LocalCopy, bool)>> = HashMap::new();
+    for id in message_ids {
+        let rows = stmt
+            .query_map([id], |r| {
+                let origin: String = r.get(4)?;
+                Ok((
+                    LocalCopy { folder: r.get(0)?, from: r.get(1)?, date_epoch: r.get(2)?, size: r.get(3)?, sent: false },
+                    origin::deliberate(&origin),
+                ))
+            })
+            .map_err(err("deletion records"))?;
+        for row in rows {
+            out.entry(id.clone()).or_default().push(row.map_err(err("deletion records"))?);
+        }
+    }
+    Ok(out)
 }
 
 /// The local folder that takes spam: the one marked `\Junk`, else a folder

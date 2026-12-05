@@ -17,11 +17,12 @@ fn backoff_secs(attempts: i64) -> i64 {
 }
 
 /// Messages whose attachments are still to be indexed (newest first): body
-/// cached, never looked at or due for another try, in a searched folder.
+/// indexed (cached or not), never looked at or due for another try, in a
+/// searched folder.
 pub fn pending(conn: &Connection, limit: u32, now: i64) -> Result<Vec<(String, u32)>, String> {
     let sql = format!(
         "SELECT folder, uid FROM messages
-         WHERE has_attachments = 1 AND body_cached = 1 AND attachment_state IN (0, 2)
+         WHERE has_attachments = 1 AND indexed = 1 AND attachment_state IN (0, 2)
            AND (attachment_state = 0 OR attachment_retry_at <= ?2) AND {}
          ORDER BY date_epoch DESC LIMIT ?1",
         crate::folder_kind::sql_not_excluded(conn, "folder")
@@ -117,10 +118,10 @@ pub fn index_complete(conn: &Connection, with_attachments: bool) -> Result<bool,
         conn.query_row(&format!("SELECT EXISTS(SELECT 1 FROM messages WHERE {where_} AND {not_excluded})"), [], |r| r.get(0))
             .map_err(|e| format!("Failed to check the search index: {e}"))
     };
-    if exists("body_cached = 0 AND index_failures < 3")? {
+    if exists("indexed = 0 AND index_failures < 3")? {
         return Ok(false);
     }
-    Ok(!with_attachments || !exists("has_attachments = 1 AND body_cached = 1 AND attachment_state IN (0, 2)")?)
+    Ok(!with_attachments || !exists("has_attachments = 1 AND indexed = 1 AND attachment_state IN (0, 2)")?)
 }
 
 #[cfg(test)]
@@ -129,11 +130,11 @@ mod tests {
     use crate::db::messages::{UpsertMessageParams, upsert_message};
     use crate::db::pool::open_test_db;
 
-    fn insert(conn: &Connection, folder: &str, uid: u32, has_attachments: bool, body_cached: bool) {
+    fn insert(conn: &Connection, folder: &str, uid: u32, has_attachments: bool, indexed: bool) {
         conn.execute("INSERT OR IGNORE INTO folders (name) VALUES (?1)", params![folder]).unwrap();
         upsert_message(conn, folder, uid, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "s", from_address: "a@b", from_name: "", to_json: "[]", cc_json: "[]", date: "", date_epoch: i64::from(uid), flags_csv: "", size: 1, has_attachments, snippet: "", reaction: None }).unwrap();
-        if body_cached {
-            conn.execute("UPDATE messages SET body_cached = 1 WHERE folder = ?1 AND uid = ?2", params![folder, uid]).unwrap();
+        if indexed {
+            conn.execute("UPDATE messages SET indexed = 1 WHERE folder = ?1 AND uid = ?2", params![folder, uid]).unwrap();
         }
     }
 
@@ -182,7 +183,7 @@ mod tests {
         assert!(index_complete(&conn, true).unwrap());
         insert(&conn, "INBOX", 1, true, false);
         assert!(!index_complete(&conn, false).unwrap(), "a body still to fetch");
-        conn.execute("UPDATE messages SET body_cached = 1", []).unwrap();
+        conn.execute("UPDATE messages SET indexed = 1", []).unwrap();
         assert!(index_complete(&conn, false).unwrap());
         assert!(!index_complete(&conn, true).unwrap(), "an attachment still to read");
         mark_done(&conn, "INBOX", 1, 1).unwrap();
@@ -198,7 +199,7 @@ mod tests {
         let plan: Vec<String> = conn
             .prepare(&format!(
                 "EXPLAIN QUERY PLAN SELECT folder, uid FROM messages
-                 WHERE has_attachments = 1 AND body_cached = 1 AND attachment_state IN (0, 2)
+                 WHERE has_attachments = 1 AND indexed = 1 AND attachment_state IN (0, 2)
                    AND (attachment_state = 0 OR attachment_retry_at <= 5) AND {}
                  ORDER BY date_epoch DESC LIMIT 20",
                 crate::folder_kind::sql_not_excluded(&conn, "folder")

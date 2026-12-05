@@ -8,6 +8,20 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **Cleanup at the source no longer trusts the ledger alone.** A fetched message was moved to the
+  other account's trash after N days even when its copy here had silently vanished (a bug, a
+  restored backup, a wiped cache). Now it goes only while the copy here is still present, or after
+  it was deleted here on purpose (deleted for good in Rave, or from the Trash; recorded per
+  message, V071). Otherwise the preview lists it as "kept: missing here" (or "deleted elsewhere"
+  when another mail program deleted it outside the Trash).
+- **Durable commits**: the per-user databases ran with `synchronous=NORMAL`, which can lose the last
+  commits on a power cut, among them fetch ledger rows that cleanup relies on. They now use
+  `synchronous=FULL` (about 0.4 ms more per commit on an NVMe disk).
+- Delivery of fetched mail and its ledger row are two steps: the row is now written as `pending`
+  before delivering, so a crash in between makes the next run check whether the message arrived
+  instead of delivering it twice; a `pending` row never counts for cleanup.
+- Opening a message while the mail server was out of reach removed it from the list; only a
+  message the server no longer has is removed now.
 - Server-side link checks (`net_guard`) also refuse 0.0.0.0/8, 192.0.0.0/24, 198.18.0.0/15,
   240.0.0.0/4, fec0::/10, and IPv6 addresses that carry a private IPv4 (NAT64 64:ff9b::/96,
   IPv4-compatible, 6to4).
@@ -20,6 +34,16 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- **Message bodies are no longer kept in the database for ever** ([docs/body-cache.md](docs/body-cache.md)):
+  bodies of the last 30 days' mail and of mail opened in the last 14 days stay
+  (`BODY_CACHE_DAYS`, `BODY_CACHE_RECENT_OPEN_DAYS`; `BODY_CACHE_DAYS=all` keeps everything); the rest
+  are dropped once they are in the search index and fetched from the mail server when opened
+  (replies and forwards too). The deep indexer has its own cursor (`indexed`, V070) instead of
+  "body cached", and does not store old bodies at all. On a 125k-message mailbox the database goes
+  from about 4.5 GB to well under 1 GB.
+- **Rebuild search index** no longer needs the cached bodies: headers, attachment names and the
+  bodies still cached are indexed at once, the other bodies are fetched again by the deep indexer
+  (with their attachment text). It resumes after a restart.
 - The week's first day is Automatic by default: it follows the language and region (Monday in Swedish, Sunday in US English). Settings still on the old default, Sunday, move to Automatic (V064).
 - Calendar on phones: the header's + gave way to a Today button showing today's date (new events come from the floating button).
 - The icon rail starts with Mail, then Compose and Contacts; a line sets the calendar apart.
@@ -32,6 +56,12 @@ version may change configuration or behaviour. Details of each change are in
   arrow.
 
 ### Added
+
+- **Reclaim space** (Settings → Account → Status): shows what the cached bodies take, the policy,
+  and the free space dropped bodies left in the database, and gives it back to the disk. New
+  databases use incremental auto_vacuum; an older one is switched by a one-time `VACUUM`, done by
+  itself at night (`BODY_CACHE_VACUUM_HOURS`, default 02–05) when the disk has room for it, or
+  from the button. `GET /api/status` has `storage.body_cache`; `POST /api/status/reclaim`.
 - **Search inside attachments with Rave's own index** (`TIKA_URL`, V068): the text of PDF, Office,
   OpenDocument, RTF, text, CSV, HTML and attached e-mail attachments is extracted by an Apache Tika
   server and indexed with the message (at most 1 MB of text per message, not stored in the cache).

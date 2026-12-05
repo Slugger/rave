@@ -567,6 +567,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/push/devices/{id}", delete(sessions::remove_push_device))
         .route("/status", get(status::get_status))
         .route("/search/rebuild", post(status::rebuild_search_index))
+        .route("/status/reclaim", post(status::reclaim_space))
         .route("/filters/{id}", put(filters::update_filter_handler).delete(filters::delete_filter_handler))
         .route("/settings/vacation", get(vacation::get_vacation_handler).put(vacation::update_vacation_handler))
         .route("/fetch-accounts", get(fetch_accounts::list).post(fetch_accounts::create))

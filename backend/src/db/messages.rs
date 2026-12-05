@@ -106,7 +106,9 @@ pub struct UpsertMessageParams<'a> {
     pub reaction: Option<&'a str>,
 }
 
-/// Insert or replace a message header row.
+/// Insert or replace a message header row. A replaced row starts over: no
+/// cached body, not indexed (`indexed` defaults to 1 for rows from before
+/// V070, so it is set here).
 pub fn upsert_message(
     conn: &Connection,
     folder: &str,
@@ -118,8 +120,8 @@ pub fn upsert_message(
         "INSERT OR REPLACE INTO messages
             (uid, folder, message_id, in_reply_to, references_header,
              subject, from_address, from_name, to_addresses, cc_addresses,
-             date, flags, size, has_attachments, snippet, date_epoch, reaction, thread_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+             date, flags, size, has_attachments, snippet, date_epoch, reaction, thread_id, indexed)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 0)",
         params![
             uid,
             folder,
@@ -462,6 +464,9 @@ pub struct CacheMessageBodyParams<'a> {
     pub inline_key: Option<&'a str>,
     /// The inline (cid:) parts the HTML refers to, stored under `inline_key`.
     pub inline_parts: &'a [crate::db::inline_parts::InlinePart],
+    /// The message was just opened (Unix seconds): the cache keeps it for
+    /// `BODY_CACHE_RECENT_OPEN_DAYS` (see `crate::body_cache`).
+    pub opened_at: Option<i64>,
 }
 
 /// Cache a message body (HTML and/or plain text) along with attachment
@@ -480,12 +485,48 @@ pub fn cache_message_body(
     tx.execute(
         "UPDATE messages
          SET body_html = ?1, body_text = ?2, body_cached = 1,
-             attachments_json = ?3, raw_headers = ?4, email_theme = ?5, snippet = ?8, inline_key = ?9
+             attachments_json = ?3, raw_headers = ?4, email_theme = ?5, snippet = ?8, inline_key = ?9,
+             body_opened_at = MAX(body_opened_at, COALESCE(?10, 0))
          WHERE folder = ?6 AND uid = ?7",
-        params![p.html, p.text, p.attachments_json, p.raw_headers, p.email_theme, folder, uid, snippet, p.inline_key],
+        params![p.html, p.text, p.attachments_json, p.raw_headers, p.email_theme, folder, uid, snippet, p.inline_key, p.opened_at],
     )
     .map_err(|e| format!("Failed to cache message body: {e}"))?;
     tx.commit().map_err(|e| format!("Failed to commit message body: {e}"))
+}
+
+/// What the deep indexer keeps of a body the cache policy does not keep (old
+/// mail): the list preview and the attachment list. The body itself is only
+/// in the search index, and fetched from IMAP when the message is opened.
+pub fn record_uncached_body(
+    conn: &Connection,
+    folder: &str,
+    uid: u32,
+    text: Option<&str>,
+    html: Option<&str>,
+    attachments_json: Option<&str>,
+) -> Result<(), String> {
+    let snippet = crate::snippet::make_snippet(text, html);
+    conn.execute(
+        "UPDATE messages SET snippet = ?1, attachments_json = ?2 WHERE folder = ?3 AND uid = ?4",
+        params![snippet, attachments_json, folder, uid],
+    )
+    .map(|_| ())
+    .map_err(|e| format!("Failed to record the message preview: {e}"))
+}
+
+/// The search index has these messages (body and attachments): the deep
+/// indexer's cursor moves past them.
+pub fn mark_indexed(conn: &Connection, messages: &[(String, u32)]) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(|e| format!("Failed to begin: {e}"))?;
+    {
+        let mut stmt = tx
+            .prepare_cached("UPDATE messages SET indexed = 1 WHERE folder = ?1 AND uid = ?2")
+            .map_err(|e| format!("Failed to prepare mark_indexed: {e}"))?;
+        for (folder, uid) in messages {
+            stmt.execute(params![folder, uid]).map_err(|e| format!("Failed to mark indexed: {e}"))?;
+        }
+    }
+    tx.commit().map_err(|e| format!("Failed to commit mark_indexed: {e}"))
 }
 
 pub fn update_email_theme(
@@ -669,7 +710,8 @@ pub fn delete_message(conn: &Connection, folder: &str, uid: u32) -> Result<(), S
     Ok(())
 }
 
-/// Return `(folder, uid)` pairs for messages that don't have a cached body,
+/// Return `(folder, uid)` pairs for messages the search index does not have
+/// the body of yet (`indexed = 0`, whether or not a body is cached),
 /// ordered by date_epoch DESC (most recent first), limited to `limit`, skipping
 /// the first `offset` (messages that already failed in this run).
 /// Used by the deep-index background task to know which bodies to fetch.
@@ -681,7 +723,7 @@ pub fn delete_message(conn: &Connection, folder: &str, uid: u32) -> Result<(), S
 pub fn get_unindexed_messages(conn: &Connection, limit: u32, offset: u32) -> Result<Vec<(String, u32)>, String> {
     let sql = format!(
         "SELECT folder, uid FROM messages
-         WHERE body_cached = 0 AND index_failures < 3 AND {}
+         WHERE indexed = 0 AND index_failures < 3 AND {}
          ORDER BY date_epoch DESC
          LIMIT ?1 OFFSET ?2",
         crate::folder_kind::sql_not_excluded(conn, "folder")
@@ -1128,6 +1170,8 @@ pub struct IndexRow {
     pub has_attachments: bool,
     /// Attachment metadata of the cached body (JSON list with `filename`).
     pub attachments_json: Option<String>,
+    /// The body is cached (`body_text` / `body_html`); otherwise it is fetched.
+    pub body_cached: bool,
 }
 
 impl IndexRow {
@@ -1152,7 +1196,7 @@ impl IndexRow {
 }
 
 const INDEX_ROW_COLUMNS: &str = "rowid, uid, folder, subject, from_address, from_name, to_addresses, body_text, body_html,
-                date_epoch, has_attachments, attachments_json";
+                date_epoch, has_attachments, attachments_json, body_cached";
 
 fn index_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<IndexRow> {
     Ok(IndexRow {
@@ -1168,6 +1212,7 @@ fn index_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<IndexRow> {
         date_epoch: r.get(9)?,
         has_attachments: r.get::<_, i64>(10)? != 0,
         attachments_json: r.get(11)?,
+        body_cached: r.get::<_, i64>(12)? != 0,
     })
 }
 
@@ -1250,7 +1295,7 @@ mod tests {
         let conn = open_test_db();
         let sql = format!(
             "EXPLAIN QUERY PLAN SELECT folder, uid FROM messages
-             WHERE body_cached = 0 AND index_failures < 3 AND {}
+             WHERE indexed = 0 AND index_failures < 3 AND {}
              ORDER BY date_epoch DESC LIMIT 50 OFFSET 0",
             crate::folder_kind::sql_not_excluded(&conn, "folder")
         );

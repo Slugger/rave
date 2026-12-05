@@ -303,6 +303,33 @@ pub struct AppConfig {
     /// with TIKA_URL, attachments), `always`, or `off`.
     #[serde(default = "default_server_search")]
     pub server_search: String,
+
+    /// Message bodies of mail at most this many days old stay cached in the
+    /// database; older ones are dropped once indexed and fetched from IMAP
+    /// again when opened (see `crate::body_cache`). `all`: keep every body.
+    #[serde(default = "default_body_cache_days")]
+    pub body_cache_days: String,
+
+    /// Bodies of mail opened in the last this many days also stay cached.
+    #[serde(default = "default_body_cache_recent_open_days")]
+    pub body_cache_recent_open_days: u32,
+
+    /// Hours (server local time, `from-to`) in which the one-time VACUUM that
+    /// gives the space of dropped bodies back may run.
+    #[serde(default = "default_body_cache_vacuum_hours")]
+    pub body_cache_vacuum_hours: String,
+}
+
+fn default_body_cache_days() -> String {
+    "30".to_string()
+}
+
+fn default_body_cache_recent_open_days() -> u32 {
+    14
+}
+
+fn default_body_cache_vacuum_hours() -> String {
+    "2-5".to_string()
 }
 
 fn default_tika_max_bytes() -> u64 {
@@ -509,6 +536,8 @@ mod tests {
         assert_eq!(config.tika_max_bytes, 20 * 1024 * 1024);
         assert_eq!(config.tika_timeout_secs, 30);
         assert_eq!(config.server_search_mode(), ServerSearchMode::Auto);
+        assert_eq!((config.body_cache_days.as_str(), config.body_cache_recent_open_days), ("30", 14));
+        assert_eq!(config.body_cache_vacuum_hours, "2-5");
     }
 
     #[test]

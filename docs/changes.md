@@ -12,6 +12,24 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 
 *Server side*
 
+- **Message bodies are no longer kept for ever** ([body-cache.md](body-cache.md)): the
+  database keeps the bodies of the last 30 days' mail and of mail opened in the last 14 days
+  (`BODY_CACHE_DAYS`, `BODY_CACHE_RECENT_OPEN_DAYS`); the rest is dropped once it is in the search
+  index and fetched from IMAP when opened. The search index has its own cursor (`indexed`, V070)
+  instead of "body cached"; a rebuild no longer needs the cached bodies (headers and cached bodies
+  at once, the rest fetched again by the deep indexer, resumable). The space comes back to the disk
+  with incremental auto_vacuum, after a one-time `VACUUM` at night when the disk has room, or from
+  Settings → Status → *Reclaim space*. On a 125k-message mailbox: from about 4.5 GB to well under 1 GB.
+- **Durable commits**: the per-user databases use `synchronous=FULL` (was NORMAL, which could lose
+  the last commits on a power cut). The fetch ledger and the deletion records decide what cleanup
+  trashes at another account, so they must survive. Measured on an NVMe disk: a single-row commit
+  went from 0.02 ms to 0.42 ms, a 50-row transaction from 0.4 ms to 1.0 ms.
+- **Cleanup at the source does not trust the ledger alone**: a fetched message is trashed at the
+  source only while its copy here is still present, or after it was deleted here on purpose
+  (deletion records, V071). Mail whose copy is just gone is kept and listed as "missing here"; the
+  ledger row is written as `pending` before delivery, so a crash in between leads to a check, not
+  to a cleanup decision or a second delivery.
+
 - **Attachment contents in Rave's own index** ([attachment-search.md](attachment-search.md)):
   Rave sends PDF/Office/OpenDocument/text attachments to an Apache Tika server (`TIKA_URL`, only
   that URL, no redirects, size and type limits) and indexes the text, with per-message state,

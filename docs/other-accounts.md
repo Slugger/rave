@@ -105,7 +105,10 @@ entered for: change the server, port, security or username and it must be typed 
   server has no IDLE. Dropped connections are retried with backoff (5 s up to 10 min). A rejected
   login waits 30 minutes, so the provider does not lock the account.
 - What has been fetched is kept in a ledger: account, remote folder and UID, Message-ID, size and
-  time. A message whose Message-ID is already in the ledger is never fetched again. Mail without a
+  time. The row is written as `pending` before the message is delivered and gets its result after;
+  after a crash in between, the next run looks for the message here (Rave's cache, then the mail
+  server) and records it as already here instead of delivering it again. The database commits
+  durably (`synchronous=FULL`), so a recorded delivery survives a power cut. A message whose Message-ID is already in the ledger is never fetched again. Mail without a
   Message-ID is matched on a hash of Date, From, Subject and size. This also covers a source that
   renumbers its folder (a changed UIDVALIDITY) and the copy that comes back into the source's spam
   folder after you report a message.
@@ -207,9 +210,14 @@ once a day. The first run is a day after the setting is saved, which leaves time
 
 - Rave looks at the source's All Mail folder when it has one (`\All`, Gmail), else INBOX and the
   `\Sent` folder.
-- A message is moved only when Rave knows it reached this server:
-  - the ledger says Rave delivered it (whatever you did with it here since), and its size matches;
-    or, when the ledger does not have it,
+- A message is moved only when Rave knows it reached this server and its copy here is accounted
+  for:
+  - the ledger says Rave delivered it (and its size matches), **and** either the copy is still
+    here (same Message-ID, sender, Date and about the same size, in any folder, Trash included)
+    or you deleted it here on purpose: deleted for good in Rave (*Delete forever*, emptying the
+    Trash, deleting a folder), or it went from the Trash here (emptied or expired by the server or
+    another mail program). Rave records those deletions for fetched mail (V071). Or, when the
+    ledger does not have it,
   - the mailbox here has a copy with the same Message-ID, **and** the same sender, the same Date
     and about the same size. Mail you sent yourself counts only with its copy in Sent here. A
     Message-ID alone proves nothing: anyone who has received your mail can send you a message with
@@ -221,6 +229,12 @@ once a day. The first run is a day after the setting is saved, which leaves time
   headers) for folders whose cache is still incomplete.
 - Mail that Rave fetched but that was never delivered here (refused by the server here, or too
   large) stays at the source and is listed as "kept: not delivered", with the reason.
+- Mail that Rave delivered but whose copy here is gone without a deliberate deletion stays at the
+  source and is listed as "kept: missing here": a bug, a restored backup or a wiped cache must not
+  cost the copy at the source. Mail without a Message-ID cannot be looked up here, so it always
+  stays. Mail deleted outside the Trash by another mail program (Rave's sync sees it vanish) is
+  listed as "kept: deleted elsewhere": Rave cannot tell that from a mistake. Delete it in Rave,
+  or from the Trash, to let cleanup take the source copy.
 - Everything else stays, and the preview lists it as "kept: not on this server". Examples are mail
   you wrote in the provider's web mail, or mail from before you fetched it here.
 - Messages go to the folder marked `\Trash`. Only an account without one gets them deleted and

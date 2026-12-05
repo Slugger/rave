@@ -120,6 +120,9 @@ mod tests {
             tika_timeout_secs: 30,
             tika_content_types: None,
             server_search: "auto".into(),
+            body_cache_days: "30".into(),
+            body_cache_recent_open_days: 14,
+            body_cache_vacuum_hours: "2-5".into(),
             identity_smtp_enabled: true,
         });
         let store = Arc::new(SessionStore::new(Duration::from_secs(3600)));

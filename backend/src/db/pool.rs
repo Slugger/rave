@@ -10,9 +10,13 @@ use rusqlite::Connection;
 
 /// Runs once per newly-created physical SQLite connection (not per checkout):
 /// enables WAL journal mode and foreign key enforcement, plus:
-/// - synchronous=NORMAL: in WAL mode still safe against corruption; a power
-///   cut can lose only the last commits (a cache that is re-synced from IMAP),
-///   and commits no longer wait for an fsync each.
+/// - synchronous=FULL: a commit is on disk (the WAL fsynced) before it
+///   returns. NORMAL could lose the last commits on a power cut, and not all
+///   of this database is a cache that comes back from IMAP: the fetch ledger
+///   (what reached this server, which lets cleanup trash mail at the other
+///   account), its delivery results and the deletion records are written
+///   after the fact and must survive. The price is one fsync per commit (see
+///   docs/changes.md for numbers); Rave's writes are few and batched.
 /// - cache_size: 32 MiB page cache per connection (default 2 MiB), filled only
 ///   as pages are read; up to 4 connections per user.
 /// - mmap_size: read the file through the OS page cache (256 MiB window)
@@ -24,7 +28,7 @@ struct PragmaCustomizer;
 impl CustomizeConnection<Connection, rusqlite::Error> for PragmaCustomizer {
     fn on_acquire(&self, conn: &mut Connection) -> Result<(), rusqlite::Error> {
         conn.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;
+            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;
              PRAGMA cache_size=-32768; PRAGMA mmap_size=268435456; PRAGMA temp_store=MEMORY;",
         )
     }
@@ -257,6 +261,8 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (66, include_str!("../../migrations/V066__identity_smtp.sql")),
     (68, include_str!("../../migrations/V068__attachment_index.sql")),
     (69, include_str!("../../migrations/V069__accounts.sql")),
+    (70, include_str!("../../migrations/V070__body_cache.sql")),
+    (71, include_str!("../../migrations/V071__fetch_tombstones.sql")),
 ];
 
 #[cfg(test)]
@@ -357,6 +363,47 @@ mod tests {
         assert_eq!((folder, reply_to.as_str()), (None, ""));
     }
 
+    /// V070: the deep indexer's cursor moves from body_cached to `indexed`,
+    /// without rewriting the rows that hold a body (DEFAULT 1); rows without
+    /// a body are still to index. New rows start unindexed.
+    #[test]
+    fn indexed_cursor_migration() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        for &(version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < 70) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {version};")).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO folders (name) VALUES ('INBOX');
+             INSERT INTO messages (uid, folder, date, body_cached, body_text) VALUES
+                 (1, 'INBOX', '', 1, 'a cached body'),
+                 (2, 'INBOX', '', 0, NULL);",
+        )
+        .unwrap();
+        run_migrations(&conn).unwrap();
+        let state = |uid: u32| -> (i64, i64) {
+            conn.query_row("SELECT indexed, body_opened_at FROM messages WHERE uid = ?1", [uid], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+        };
+        assert_eq!(state(1), (1, 0), "a cached body was indexed when it was cached");
+        assert_eq!(state(2), (0, 0), "left for the deep indexer");
+        assert_eq!(crate::db::messages::get_unindexed_messages(&conn, 10, 0).unwrap(), [("INBOX".to_string(), 2)]);
+        crate::db::messages::upsert_message(&conn, "INBOX", 3, crate::db::messages::UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "", from_address: "", from_name: "", to_json: "[]", cc_json: "[]", date: "", date_epoch: 0, flags_csv: "", size: 0, has_attachments: false, snippet: "", reaction: None }).unwrap();
+        assert_eq!(state(3).0, 0, "a new row is not indexed yet");
+        let rebuild: i64 = conn.query_row("SELECT COUNT(*) FROM search_rebuild", [], |r| r.get(0)).unwrap();
+        assert_eq!(rebuild, 0);
+    }
+
+    /// A database created now gives freed pages back incrementally.
+    #[test]
+    fn new_databases_use_incremental_auto_vacuum() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::auth::user_data::provision_user_data(tmp.path().to_str().unwrap(), "abc").unwrap();
+        let conn = Connection::open(tmp.path().join("abc").join("db.sqlite")).unwrap();
+        let mode: i64 = conn.query_row("PRAGMA auto_vacuum", [], |r| r.get(0)).unwrap();
+        assert_eq!(mode, 2);
+    }
+
     #[test]
     fn test_open_test_db_has_tables() {
         let conn = open_test_db();
@@ -393,6 +440,9 @@ mod tests {
                 .query_row("PRAGMA journal_mode", [], |row| row.get(0))
                 .unwrap();
             assert_eq!(journal_mode.to_lowercase(), "wal");
+            // Durable commits: 2 = FULL (NORMAL, 1, could lose the last ones).
+            let synchronous: i32 = conn.query_row("PRAGMA synchronous", [], |row| row.get(0)).unwrap();
+            assert_eq!(synchronous, 2);
             Ok(())
         })
         .await

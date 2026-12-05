@@ -252,6 +252,34 @@ describe("Connected accounts", () => {
     expect(plan.textContent).toContain("150 messages older than 7 days would move to [Gmail]/Trash.");
   });
 
+  it("says which fetched mail stays because its copy here is missing", async () => {
+    api.post.mockResolvedValue({
+      trash: "[Gmail]/Trash",
+      folders: [],
+      by_ledger: 5,
+      by_deleted: 2,
+      by_local: 1,
+      kept: 2,
+      not_delivered: 0,
+      missing_here: 2,
+      kept_examples: [
+        { folder: "[Gmail]/All Mail", date: "", from: "a@x", subject: "Gone", reason: "missing_here", detail: null },
+        { folder: "[Gmail]/All Mail", date: "", from: "b@x", subject: "Elsewhere", reason: "deleted_elsewhere", detail: null },
+      ],
+      capped: false,
+      moved: 0,
+    });
+    renderIt();
+    const g = await card("Gmail");
+    fireEvent.click(within(g).getByRole("button", { name: "Preview cleanup" }));
+    const plan = await within(g).findByTestId("cleanup-plan");
+    expect(plan.textContent).toContain("8 messages older than 7 days would move to [Gmail]/Trash.");
+    expect(plan.textContent).toContain("Fetched by Rave and deleted here: 2.");
+    expect(plan.textContent).toContain("2 of them were fetched but are no longer here and were not deleted here, so they stay.");
+    expect(plan.textContent).toContain("Gone — a@x ([Gmail]/All Mail): fetched, but missing here");
+    expect(plan.textContent).toContain("fetched, then deleted by another mail program (not from the Trash)");
+  });
+
   it("says how a sign-in went when the provider sends the browser back", async () => {
     window.history.replaceState(null, "", "/mail?fetch_oauth=imap#/settings/connected");
     renderIt();

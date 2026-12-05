@@ -6,6 +6,7 @@ import { StatusSettings, RELEASES_URL } from "../StatusSettings";
 
 const h = vi.hoisted(() => ({
   rebuild: vi.fn(),
+  reclaim: vi.fn(),
   clear: vi.fn(async () => {}),
   status: null as unknown,
 }));
@@ -13,6 +14,7 @@ const h = vi.hoisted(() => ({
 vi.mock("@/hooks/useStatus", () => ({
   useServerStatus: () => ({ data: h.status, isLoading: false, isError: false }),
   useRebuildSearchIndex: () => ({ mutate: h.rebuild, isPending: false }),
+  useReclaimSpace: () => ({ mutate: h.reclaim, isPending: false }),
 }));
 vi.mock("@/hooks/useQuota", () => ({
   useQuota: () => ({ data: { usage_bytes: 3 * 1024 * 1024, limit_bytes: 1024 * 1024 * 1024 }, isLoading: false }),
@@ -121,6 +123,53 @@ describe("StatusSettings", () => {
     renderIt();
     expect(screen.getByText(/Not set up on this server \(TIKA_URL\)/)).toBeDefined();
     expect(screen.getByText("Not used (SERVER_SEARCH=off)")).toBeDefined();
+  });
+
+  it("shows the body cache and reclaims space after confirming", () => {
+    h.status = status({
+      body_cache: {
+        recent_days: 30,
+        open_days: 14,
+        bodies_bytes: 40 * 1024 * 1024,
+        reclaimable_bytes: 3 * 1024 * 1024 * 1024,
+        auto_vacuum: "none",
+        to_index: 12,
+        reclaim_needs_bytes: 2 * 1024 * 1024 * 1024,
+        reclaim: null,
+      },
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    renderIt();
+    expect(screen.getByText(/40\.0 MB kept\. Mail from the last 30 days and mail opened in the last 14 days stays/)).toBeDefined();
+    expect(screen.getByText(/12 still to be read for the search index/)).toBeDefined();
+    const button = screen.getByRole("button", { name: "Reclaim 3.00 GB" });
+    fireEvent.click(button);
+    expect(h.reclaim).not.toHaveBeenCalled();
+    expect(confirm.mock.calls[0][0]).toMatch(/needs about 2\.00 GB of free disk space/);
+    fireEvent.click(button);
+    expect(h.reclaim).toHaveBeenCalled();
+  });
+
+  it("shows a running reclaim and its result", () => {
+    const cache = {
+      recent_days: null,
+      open_days: 14,
+      bodies_bytes: 0,
+      reclaimable_bytes: 0,
+      auto_vacuum: "incremental" as const,
+      to_index: 0,
+      reclaim_needs_bytes: 0,
+      reclaim: { running: true, finished_at: null, freed_bytes: null, error: null },
+    };
+    h.status = status({ body_cache: cache });
+    const { unmount } = renderIt();
+    expect(screen.getByText(/Every message text is kept/)).toBeDefined();
+    expect((screen.getByRole("button", { name: /Reclaiming/ }) as HTMLButtonElement).disabled).toBe(true);
+    unmount();
+    h.status = status({ body_cache: { ...cache, reclaim: { running: false, finished_at: now - 60, freed_bytes: 1024 * 1024, error: null } } });
+    renderIt();
+    expect(screen.getByText(/Last reclaimed 1\.0 MB 1 min ago/)).toBeDefined();
+    expect((screen.getByRole("button", { name: "Nothing to reclaim" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("names a failing live connection", () => {

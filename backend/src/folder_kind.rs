@@ -31,6 +31,18 @@ pub fn is_junk_or_trash_name(folder: &str) -> bool {
     NAMES.contains(&leaf.as_str())
 }
 
+/// Leaf names of trash folders (a subset of `NAMES`).
+const TRASH_NAMES: &[&str] = &[
+    "trash", "bin", "deleted", "deleted items", "deleted messages", "papperskorg", "borttaget", "borttagna objekt",
+    "papierkorb", "gelöschte elemente", "corbeille", "papelera", "prullenbak", "papirkurv",
+];
+
+/// Whether the folder holds deleted mail: `\Trash` in its flags, or a trash name.
+pub fn is_trash(folder: &str, flags_csv: &str) -> bool {
+    let leaf = folder.rsplit(['/', '.']).next().unwrap_or(folder).trim().to_lowercase();
+    flags_csv.split([',', ' ']).any(|f| f.eq_ignore_ascii_case("\\Trash")) || TRASH_NAMES.contains(&leaf.as_str())
+}
+
 /// Whether a `\`-flag list marks a junk or trash folder.
 pub fn flags_mark_junk_or_trash(flags_csv: &str) -> bool {
     flags_csv

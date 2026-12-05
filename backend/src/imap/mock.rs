@@ -51,6 +51,8 @@ pub struct MockImapClient {
     missing_folders: Mutex<Vec<String>>,
     /// Every folder `create_folder` made.
     pub created_folders: Mutex<Vec<String>>,
+    /// Every `fetch_body` call: (folder, uid).
+    pub body_fetches: Mutex<Vec<(String, u32)>>,
 }
 
 impl MockImapClient {
@@ -78,7 +80,13 @@ impl MockImapClient {
             text_searches: Mutex::new(0),
             missing_folders: Mutex::new(Vec::new()),
             created_folders: Mutex::new(Vec::new()),
+            body_fetches: Mutex::new(Vec::new()),
         }
+    }
+
+    /// The `fetch_body` calls so far: (folder, uid).
+    pub fn fetch_body_calls(&self) -> Vec<(String, u32)> {
+        self.body_fetches.lock().unwrap().clone()
     }
 
     /// A folder that does not exist until it is created.
@@ -171,6 +179,11 @@ impl MockImapClient {
     pub fn with_error(self, error: ImapError) -> Self {
         *self.should_fail.lock().unwrap() = Some(error);
         self
+    }
+
+    /// From now on fail every call with this error (`None`: work again).
+    pub fn fail_with(&self, error: Option<ImapError>) {
+        *self.should_fail.lock().unwrap() = error;
     }
 }
 
@@ -292,6 +305,7 @@ impl ImapClient for MockImapClient {
         _folder: &str,
         uid: u32,
     ) -> Result<ImapMessageBody, ImapError> {
+        self.body_fetches.lock().unwrap().push((_folder.to_string(), uid));
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }

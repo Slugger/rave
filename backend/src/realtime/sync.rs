@@ -243,17 +243,20 @@ struct AttachmentUpdate {
 }
 
 /// Commit `pending` to the index (off the runtime: it can take seconds and
-/// waits for other writers), then record the attachment outcomes. A failed
-/// commit records nothing, so those messages are done again.
+/// waits for other writers), then record the attachment outcomes and mark
+/// `indexed` messages as indexed (the deep indexer's cursor). A failed commit
+/// records nothing, so those messages are done again.
 async fn flush_index(
     ix: &UserIndex,
     pending: &mut Vec<IndexableMessage>,
     updates: &mut Vec<AttachmentUpdate>,
+    indexed: &mut Vec<(String, u32)>,
     user_hash: &str,
     db_pool_manager: &db::pool::DbPoolManager,
 ) {
     let batch = std::mem::take(pending);
     let updates = std::mem::take(updates);
+    let indexed = std::mem::take(indexed);
     if !batch.is_empty() {
         let ix = ix.clone();
         match tokio::task::spawn_blocking(move || ix.index_messages_batch(&batch)).await {
@@ -262,11 +265,12 @@ async fn flush_index(
             Err(e) => return tracing::warn!(error = %e, "Deep index: batch commit task failed"),
         }
     }
-    if updates.iter().all(|u| u.outcome == Outcome::Deferred) {
+    if indexed.is_empty() && updates.iter().all(|u| u.outcome == Outcome::Deferred) {
         return;
     }
     let now = now_epoch();
     let result = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+        db::messages::mark_indexed(conn, &indexed)?;
         for u in &updates {
             match u.outcome {
                 Outcome::Done { count } => db::attachment_index::mark_done(conn, &u.folder, u.uid, count)?,
@@ -304,7 +308,9 @@ async fn index_message_bodies(
     })
     .await
     .map_err(|e| format!("DB error: {e}"))?;
-    if !enabled {
+    // A search index rebuild first indexes what the cache has; the bodies it
+    // leaves to fetch are done here once it is through.
+    if !enabled || crate::search::rebuild::progress(user_hash).is_some() {
         return Ok(false);
     }
 
@@ -326,6 +332,7 @@ async fn index_message_bodies(
     // per message took seconds on a large index (about 8 messages per cycle).
     let mut pending: Vec<IndexableMessage> = Vec::new();
     let mut updates: Vec<AttachmentUpdate> = Vec::new();
+    let mut done: Vec<(String, u32)> = Vec::new();
     let attachment_deadline = started + DEEP_INDEX_BUDGET + ATTACHMENT_GRACE;
     // No body left to fetch: time for the attachment backfill.
     let mut drained = false;
@@ -359,12 +366,13 @@ async fn index_message_bodies(
             // the next cycle fetches it now; indexing resumes after that.
             if crate::realtime::worker::wake_pending(user_hash) {
                 tracing::debug!("Deep index: yielding to new mail");
-                flush_index(user_index, &mut pending, &mut updates, user_hash, db_pool_manager).await;
+                flush_index(user_index, &mut pending, &mut updates, &mut done, user_hash, db_pool_manager).await;
                 return Ok(recent_previews);
             }
             let fetched = BodyFetch { user_hash, creds, imap_client, db_pool_manager, tika, attachment_deadline };
             match index_one_body(fetched, folder, *uid, &mut pending, &mut updates).await? {
                 Some(date_epoch) => {
+                    done.push((folder.clone(), *uid));
                     indexed += 1;
                     if date_epoch >= recent_since {
                         recent_previews = true;
@@ -373,7 +381,7 @@ async fn index_message_bodies(
                 None => failed += 1,
             }
         }
-        flush_index(user_index, &mut pending, &mut updates, user_hash, db_pool_manager).await;
+        flush_index(user_index, &mut pending, &mut updates, &mut done, user_hash, db_pool_manager).await;
     }
 
     if indexed > 0 || failed > 0 {
@@ -461,7 +469,9 @@ async fn index_one_body(
             }
         };
 
-        // Cache the body in the DB, in the same form as when a message is opened.
+        // Cache the body in the DB, in the same form as when a message is
+        // opened, if the cache policy keeps it (recent mail); of older mail
+        // only the preview and the attachment list (`crate::body_cache`).
         {
             let prepared = crate::routes::messages::prepare_body_for_cache(&body);
             let att_json = prepared.attachments_json;
@@ -475,11 +485,19 @@ async fn index_one_body(
             let text_plain = body.text_plain.clone();
             let raw_headers = body.raw_headers.clone();
             let uid = *uid;
+            let policy = crate::body_cache::policy();
             db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
                 if let Some(ref ical) = invite_uid {
                     let _ = crate::calendar::invite::record_invite_message(conn, &folder, uid, ical);
                 }
-                db::messages::cache_message_body(conn, &folder, uid, CacheMessageBodyParams { html: text_html.as_deref(), text: text_plain.as_deref(), attachments_json: att_json.as_deref(), raw_headers: Some(&raw_headers), email_theme: detected_theme, inline_key: Some(&inline_key), inline_parts: &inline_parts })
+                let (date_epoch, opened_at): (i64, i64) = conn
+                    .query_row("SELECT date_epoch, body_opened_at FROM messages WHERE folder = ?1 AND uid = ?2", rusqlite::params![folder, uid], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .unwrap_or((0, 0));
+                if policy.keeps(date_epoch, opened_at, crate::body_cache::now()) {
+                    db::messages::cache_message_body(conn, &folder, uid, CacheMessageBodyParams { html: text_html.as_deref(), text: text_plain.as_deref(), attachments_json: att_json.as_deref(), raw_headers: Some(&raw_headers), email_theme: detected_theme, inline_key: Some(&inline_key), inline_parts: &inline_parts, opened_at: None })
+                } else {
+                    db::messages::record_uncached_body(conn, &folder, uid, text_plain.as_deref(), text_html.as_deref(), att_json.as_deref())
+                }
             })
             .await
             .map_err(|e| format!("DB error: {e}"))?;
@@ -547,12 +565,13 @@ const ATTACHMENT_BATCH: u32 = 20;
 /// How long one cycle may spend on the attachment backfill.
 const ATTACHMENT_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// The attachment backfill: messages whose body is cached but whose
-/// attachments are not in the index yet (cached before Tika was set up, or
+/// The attachment backfill: messages whose body is indexed but whose
+/// attachments are not in the index yet (indexed before Tika was set up, or
 /// failed before and due again) get their attachment text added, newest
 /// first, a few per cycle. Progress is in the database (V068), so it resumes
-/// after a restart. Only the parts Tika reads are fetched from the server.
-/// Returns how many messages were done.
+/// after a restart. Only the parts Tika reads are fetched from the server,
+/// with the body when it is no longer cached (the index document is written
+/// anew, body text included). Returns how many messages were done.
 async fn index_attachments(ctx: BodyFetch<'_>, search_engine: &SearchEngine, tika: &Tika) -> usize {
     let BodyFetch { user_hash, creds, imap_client, db_pool_manager, .. } = ctx;
     // A rebuild starts the backfill over when it is done.
@@ -593,7 +612,30 @@ async fn index_attachments(ctx: BodyFetch<'_>, search_engine: &SearchEngine, tik
             // put off for ever; the rest share what is left of the budget.
             let deadline = if first { std::time::Instant::now() + tika.timeout + std::time::Duration::from_secs(5) } else { budget_end };
             let want = |ct: &str, name: Option<&str>, size: u64| attachments::wanted(tika, ct, name, size);
-            let fetched = imap_client.fetch_attachments(creds, &folder, uid, &want).await;
+            let (f, u) = (folder.clone(), uid);
+            let row = match db::pool::with_user_db(db_pool_manager, user_hash, move |conn| db::messages::index_row_of(conn, &f, u)).await {
+                Ok(Some(row)) => row,
+                Ok(None) => continue,
+                Err(e) => {
+                    tracing::debug!(error = %e, "Attachment backfill: reading the message failed");
+                    continue;
+                }
+            };
+            let mut row = row;
+            let fetched = if row.body_cached {
+                imap_client.fetch_attachments(creds, &folder, uid, &want).await
+            } else {
+                // The body is not cached (body cache policy): the new index
+                // document needs its text too.
+                imap_client.fetch_body(creds, &folder, uid).await.map(|body| {
+                    row.body_text = body.text_plain;
+                    row.body_html = body.text_html;
+                    body.attachments
+                        .into_iter()
+                        .filter(|a| attachments::wanted(tika, &a.content_type, a.filename.as_deref(), a.data.len() as u64))
+                        .collect()
+                })
+            };
             let parts = match fetched {
                 Ok(parts) => parts,
                 Err(e @ (crate::imap::client::ImapError::ConnectionFailed(_) | crate::imap::client::ImapError::AuthenticationFailed)) => {
@@ -622,19 +664,11 @@ async fn index_attachments(ctx: BodyFetch<'_>, search_engine: &SearchEngine, tik
                 outcome = Outcome::Retry { count: 0 };
             }
             first = false;
-            let (f, u) = (folder.clone(), uid);
-            let row = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| db::messages::index_row_of(conn, &f, u)).await;
-            match row {
-                Ok(Some(row)) => {
-                    pending.push(crate::search::rebuild::indexable(row, Some(fields)));
-                    updates.push(AttachmentUpdate { folder, uid, outcome });
-                    done += 1;
-                }
-                Ok(None) => {}
-                Err(e) => tracing::debug!(error = %e, "Attachment backfill: reading the message failed"),
-            }
+            pending.push(crate::search::rebuild::indexable(row, Some(fields)));
+            updates.push(AttachmentUpdate { folder, uid, outcome });
+            done += 1;
         }
-        flush_index(&user_index, &mut pending, &mut updates, user_hash, db_pool_manager).await;
+        flush_index(&user_index, &mut pending, &mut updates, &mut Vec::new(), user_hash, db_pool_manager).await;
     }
     if done > 0 {
         tracing::info!(messages = done, elapsed_ms = started.elapsed().as_millis() as u64, "Attachment backfill cycle");
@@ -996,6 +1030,11 @@ async fn sync_condstore(
                     let cached = db::messages::get_all_uids_and_flags(conn, &folder_name)
                         .unwrap_or_default();
                     let mut any_deleted = false;
+                    let vanished: Vec<u32> = cached.iter().map(|(u, _)| *u).filter(|u| !imap_uids.contains(u)).collect();
+                    // Fetched mail deleted by another mail program (see fetch::cleanup).
+                    if let Err(e) = db::fetch_accounts::record_vanished(conn, &folder_name, &vanished, crate::body_cache::now()) {
+                        tracing::debug!(error = %e, "Recording deleted mail failed");
+                    }
                     for (uid, _) in &cached {
                         if !imap_uids.contains(uid) {
                             let _ = db::messages::delete_message(conn, &folder_name, *uid);
@@ -1140,6 +1179,11 @@ async fn sync_full(
         let highest_modseq = status.highest_modseq;
         move |conn| {
             let mut folder_changed = false;
+            let vanished: Vec<u32> = cached.iter().map(|(u, _)| *u).filter(|u| !imap_map.contains_key(u)).collect();
+            // Fetched mail deleted by another mail program (see fetch::cleanup).
+            if let Err(e) = db::fetch_accounts::record_vanished(conn, &folder_name, &vanished, crate::body_cache::now()) {
+                tracing::debug!(error = %e, "Recording deleted mail failed");
+            }
             for (uid, cached_flags_csv) in &cached {
                 match imap_map.get(uid) {
                     None => {
@@ -1604,7 +1648,8 @@ mod tests {
             for uid in 1..=n {
                 db::messages::upsert_message(conn, "INBOX", uid, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "Quote", from_address: "carol@example.com", from_name: "Carol", to_json: "[]", cc_json: "[]", date: "2024-01-01T00:00:00Z", date_epoch: i64::from(uid), flags_csv: "", size: 512, has_attachments: true, snippet: "", reaction: None })?;
                 if cached {
-                    db::messages::cache_message_body(conn, "INBOX", uid, CacheMessageBodyParams { html: None, text: Some("Please see the attached quote."), attachments_json: Some(r#"[{"id":"0","filename":"offert.pdf","content_type":"application/pdf","size":10,"content_id":null,"inline":false}]"#), raw_headers: None, email_theme: None, inline_key: Some(""), inline_parts: &[] })?;
+                    db::messages::cache_message_body(conn, "INBOX", uid, CacheMessageBodyParams { html: None, text: Some("Please see the attached quote."), attachments_json: Some(r#"[{"id":"0","filename":"offert.pdf","content_type":"application/pdf","size":10,"content_id":null,"inline":false}]"#), raw_headers: None, email_theme: None, inline_key: Some(""), inline_parts: &[], opened_at: None })?;
+                    db::messages::mark_indexed(conn, &[("INBOX".to_string(), uid)])?;
                 }
             }
             Ok(())
@@ -1689,6 +1734,105 @@ mod tests {
         // Nothing left: the next cycle sends nothing.
         index_message_bodies(&user, &test_creds(), &mock, &engine, &db, Some(&tika)).await.unwrap();
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    async fn cached_and_indexed(db: &db::pool::DbPoolManager, user: &str, uid: u32) -> (bool, bool, String) {
+        db::pool::with_user_db(db, user, move |c| {
+            c.query_row("SELECT body_cached, indexed, snippet FROM messages WHERE uid = ?1", [uid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap()
+    }
+
+    /// The deep indexer indexes every body, but caches only those the body
+    /// cache policy keeps (recent mail); of old mail the preview stays.
+    #[tokio::test]
+    async fn deep_index_caches_only_recent_bodies() {
+        let data_dir = TempDir::new().unwrap();
+        let (user, db) = seed_attachments(data_dir.path(), 2, false).await;
+        let recent = crate::body_cache::now() - 86400;
+        db::pool::with_user_db(&db, &user, move |c| c.execute("UPDATE messages SET date_epoch = ?1 WHERE uid = 2", [recent]).map(|_| ()).map_err(|e| e.to_string()))
+            .await
+            .unwrap();
+        let mock = MockImapClient::new().with_bodies(vec![body_with_pdf(1, "old"), body_with_pdf(2, "new")]);
+        let engine = SearchEngine::new(data_dir.path().to_path_buf());
+
+        index_message_bodies(&user, &test_creds(), &mock, &engine, &db, None).await.unwrap();
+
+        assert_eq!(cached_and_indexed(&db, &user, 1).await, (false, true, "Please see the attached quote.".to_string()));
+        assert_eq!(cached_and_indexed(&db, &user, 2).await, (true, true, "Please see the attached quote.".to_string()));
+        assert_eq!(search(&engine, &user, "attached").len(), 2, "both bodies are in the index");
+        // Nothing left for the cursor.
+        let left = db::pool::with_user_db(&db, &user, |c| db::messages::get_unindexed_messages(c, 10, 0)).await.unwrap();
+        assert!(left.is_empty());
+    }
+
+    /// The attachment backfill of a message whose body is no longer cached
+    /// fetches the body too, so the new index document keeps the body text.
+    #[tokio::test]
+    async fn backfill_of_uncached_body_keeps_the_body_text() {
+        let data_dir = TempDir::new().unwrap();
+        let (user, db) = seed_attachments(data_dir.path(), 1, false).await;
+        db::pool::with_user_db(&db, &user, |c| db::messages::mark_indexed(c, &[("INBOX".to_string(), 1)])).await.unwrap();
+        let mock = MockImapClient::new().with_bodies(vec![body_with_pdf(1, "vibraphone")]);
+        let engine = SearchEngine::new(data_dir.path().to_path_buf());
+        let (url, _hits) = fake_tika(FakeTika::Echo).await;
+        let tika = crate::search::tika::tests::tika(&url);
+
+        index_message_bodies(&user, &test_creds(), &mock, &engine, &db, Some(&tika)).await.unwrap();
+
+        assert_eq!(search(&engine, &user, "vibraphone").len(), 1);
+        assert_eq!(search(&engine, &user, "attached").len(), 1, "the body text is indexed with it");
+        assert!(!cached_and_indexed(&db, &user, 1).await.0, "and not cached for that");
+    }
+
+    /// A rebuild no longer needs the cached bodies: pass 1 indexes what the
+    /// cache has, the deep indexer fetches the other bodies over IMAP.
+    #[tokio::test]
+    async fn rebuild_fetches_bodies_that_are_not_cached() {
+        let data_dir = TempDir::new().unwrap();
+        let (user, db) = seed_attachments(data_dir.path(), 3, false).await;
+        let mock = MockImapClient::new().with_bodies((1..=3).map(|u| body_with_pdf(u, &format!("word{u}"))).collect());
+        let engine = SearchEngine::new(data_dir.path().to_path_buf());
+        // Indexed long ago; the old bodies are not cached (dropped by the policy).
+        index_message_bodies(&user, &test_creds(), &mock, &engine, &db, None).await.unwrap();
+        assert_eq!(search(&engine, &user, "attached").len(), 3);
+        assert!(!cached_and_indexed(&db, &user, 1).await.0);
+
+        let n = crate::search::rebuild::rebuild(&engine, &db, &user, true).await.unwrap();
+        assert_eq!(n, 3);
+        assert!(search(&engine, &user, "attached").is_empty(), "only the headers so far");
+        assert_eq!(search(&engine, &user, "quote").len(), 3, "subjects are back at once");
+        assert!(!cached_and_indexed(&db, &user, 2).await.1, "left to the deep indexer");
+
+        index_message_bodies(&user, &test_creds(), &mock, &engine, &db, None).await.unwrap();
+        assert_eq!(search(&engine, &user, "attached").len(), 3, "bodies fetched over IMAP");
+        assert!((1..=3).all(|u| mock.fetch_body_calls().iter().filter(|c| c.1 == u).count() == 2));
+    }
+
+    /// A rebuild cut short by a restart resumes after the last batch indexed,
+    /// without clearing the index again.
+    #[tokio::test]
+    async fn rebuild_resumes_after_a_restart() {
+        let data_dir = TempDir::new().unwrap();
+        let (user, db) = seed_attachments(data_dir.path(), 3, true).await;
+        let engine = SearchEngine::new(data_dir.path().to_path_buf());
+        // Pass 1 had done the first message (and cleared the index) when the server stopped.
+        db::pool::with_user_db(&db, &user, |c| {
+            c.execute_batch("INSERT INTO search_rebuild (id, cleared, after_rowid, started_at) VALUES (1, 1, 1, 0);").map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap();
+        let ix = engine.open_user_index(&user).unwrap();
+        ix.index_message(&IndexableMessage { uid: 1, folder: "INBOX".into(), subject: "Quote".into(), from_address: String::new(), from_name: String::new(), to_addresses: "[]".into(), body_text: "kept from before".into(), date_epoch: 1, has_attachments: false, attachments: None }).unwrap();
+
+        let n = crate::search::rebuild::rebuild(&engine, &db, &user, false).await.unwrap();
+        assert_eq!(n, 2, "only the rest");
+        assert_eq!(search(&engine, &user, "kept").len(), 1, "not cleared again");
+        assert_eq!(search(&engine, &user, "attached").len(), 2);
+        let left = db::pool::with_user_db(&db, &user, |c| Ok(crate::search::rebuild::pending(c))).await.unwrap();
+        assert!(!left);
     }
 
     #[tokio::test]

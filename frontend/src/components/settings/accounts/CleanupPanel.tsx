@@ -48,14 +48,16 @@ export function CleanupPanel({ account }: { account: FetchAccount }) {
             {plan.moved > 0
               ? t("planMoved", { count: plan.moved, trash: plan.trash ?? "" })
               : t(plan.trash ? "planToTrash" : "planToDelete", {
-                  count: plan.by_ledger + plan.by_local,
+                  count: plan.by_ledger + plan.by_local + (plan.by_deleted ?? 0),
                   trash: plan.trash ?? "",
                   days: keep,
                 })}{" "}
             {t("planWhy", { fetched: plan.by_ledger, here: plan.by_local })}
+            {(plan.by_deleted ?? 0) > 0 && <> {t("planDeleted", { count: plan.by_deleted ?? 0 })}</>}
           </p>
           <p>{t("planKept", { count: plan.kept })}</p>
           {plan.not_delivered > 0 && <p>{t("planNotDelivered", { count: plan.not_delivered })}</p>}
+          {(plan.missing_here ?? 0) > 0 && <p>{t("planMissingHere", { count: plan.missing_here ?? 0 })}</p>}
           {plan.capped && <p>{t("planCapped")}</p>}
           {plan.kept_examples.length > 0 && (
             <ul className="max-h-40 list-disc overflow-y-auto pl-5">
@@ -66,7 +68,11 @@ export function CleanupPanel({ account }: { account: FetchAccount }) {
                     ? t("keptNotDelivered", { reason: m.detail ?? "" })
                     : m.reason === "different"
                       ? t("keptDifferent")
-                      : t("keptNotHere")}
+                      : m.reason === "missing_here"
+                        ? t("keptMissingHere")
+                        : m.reason === "deleted_elsewhere"
+                          ? t("keptDeletedElsewhere")
+                          : t("keptNotHere")}
                 </li>
               ))}
             </ul>

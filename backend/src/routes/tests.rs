@@ -79,6 +79,9 @@
             tika_timeout_secs: 30,
             tika_content_types: None,
             server_search: "auto".into(),
+            body_cache_days: "30".into(),
+            body_cache_recent_open_days: 14,
+            body_cache_vacuum_hours: "2-5".into(),
             identity_smtp_enabled: true,
         })
     }
@@ -145,6 +148,9 @@
             tika_timeout_secs: 30,
             tika_content_types: None,
             server_search: "auto".into(),
+            body_cache_days: "30".into(),
+            body_cache_recent_open_days: 14,
+            body_cache_vacuum_hours: "2-5".into(),
             identity_smtp_enabled: true,
         })
     }
@@ -211,6 +217,9 @@
             tika_timeout_secs: 30,
             tika_content_types: None,
             server_search: "auto".into(),
+            body_cache_days: "30".into(),
+            body_cache_recent_open_days: 14,
+            body_cache_vacuum_hours: "2-5".into(),
             identity_smtp_enabled: true,
         })
     }
@@ -391,6 +400,9 @@
             tika_timeout_secs: 30,
             tika_content_types: None,
             server_search: "auto".into(),
+            body_cache_days: "30".into(),
+            body_cache_recent_open_days: 14,
+            body_cache_vacuum_hours: "2-5".into(),
             identity_smtp_enabled: true,
         }).expect("test PasskeyService with WebAuthn"))
     }
@@ -457,6 +469,9 @@
             tika_timeout_secs: 30,
             tika_content_types: None,
             server_search: "auto".into(),
+            body_cache_days: "30".into(),
+            body_cache_recent_open_days: 14,
+            body_cache_vacuum_hours: "2-5".into(),
             identity_smtp_enabled: true,
         }).expect("test PasskeyService"))
     }
@@ -2320,6 +2335,16 @@
         let data_dir = TempDir::new().unwrap();
         let (app, folder_id, browser_id, account_id, token, user_hash) =
             setup_bulk_test_messages(&data_dir, "INBOX");
+        // Message 1 was fetched from another account (in the fetch ledger).
+        test_open_db(data_dir.path().to_str().unwrap(), &user_hash)
+            .execute_batch(
+                "UPDATE messages SET message_id = '<f@x>' WHERE uid = 1;
+                 INSERT INTO fetch_accounts (id, name, host, username, password_enc, created_at, updated_at)
+                     VALUES (1, 'Gmail', 'imap.gmail.com', 'a@gmail.com', x'00', 0, 0);
+                 INSERT INTO fetch_ledger (account_id, remote_folder, remote_uid, uid_validity, message_key, size, fetched_at, result)
+                     VALUES (1, 'INBOX', 9, 1, '<f@x>', 0, 0, 'lmtp');",
+            )
+            .unwrap();
 
         let mut req = Request::builder()
             .method("POST")
@@ -2333,6 +2358,15 @@
             .oneshot(req.body(Body::from(r#"{"uids":[1,2]}"#)).unwrap())
             .await
             .unwrap();
+        // Deleted for good on purpose: cleanup at the source may trash it there.
+        let tombstones: Vec<(String, String)> = test_open_db(data_dir.path().to_str().unwrap(), &user_hash)
+            .prepare("SELECT message_key, origin FROM fetch_tombstones")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(tombstones, vec![("<f@x>".to_string(), "user".to_string())]);
 
         assert_eq!(response.status(), StatusCode::OK);
         let body = response.into_body().collect().await.unwrap().to_bytes();
@@ -2536,6 +2570,122 @@
         assert_eq!(response.status(), StatusCode::OK);
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         assert!(!body_indexed(&data_path, &user_hash), "a cached body must not be indexed again");
+    }
+
+    fn body_row(data_dir: &str, user_hash: &str) -> (bool, i64, bool) {
+        test_open_db(data_dir, user_hash)
+            .query_row("SELECT body_cached, body_opened_at, indexed FROM messages WHERE uid = 42", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+    }
+
+    /// Drop the body as the cache policy would once the mail is old.
+    fn prune_body(data_dir: &str, user_hash: &str) {
+        let far_future = crate::body_cache::now() + 1000 * 86400;
+        let n = crate::body_cache::prune(&test_open_db(data_dir, user_hash), &crate::body_cache::Policy::default(), far_future, 10).unwrap();
+        assert_eq!(n, 1);
+        assert!(!body_row(data_dir, user_hash).0);
+    }
+
+    /// A body the cache policy dropped is fetched from IMAP when the message
+    /// is opened (and cached again, as opened now), also for the reply quote
+    /// (`by-message-id`). IMAP out of reach is an error, not a deleted message.
+    #[tokio::test]
+    async fn get_message_fetches_a_dropped_body_again() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let data_path = data_dir.path().to_str().unwrap().to_string();
+        let config = test_config_with_imap(static_dir.path().to_str().unwrap(), &data_path);
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let inbox_id = crate::folder_cipher::FolderCipher::from_session_token(&token).encrypt("INBOX");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(&data_path, &user_hash);
+
+        let mock = Arc::new(
+            MockImapClient::new()
+                .with_headers(vec![ImapMessageHeader {
+                    uid: 42,
+                    subject: Some("Old mail".to_string()),
+                    from: vec![EmailAddress { name: None, address: "bob@example.com".to_string() }],
+                    to: vec![],
+                    date: Some("2020-01-01T10:00:00Z".to_string()),
+                    date_epoch: 1_577_872_800,
+                    flags: vec![],
+                    has_attachments: false,
+                    size: 1024,
+                    message_id: Some("<old-1@example.com>".to_string()),
+                    in_reply_to: None,
+                    references: None,
+                    cc: vec![],
+                    reaction: None,
+                }])
+                .with_bodies(vec![ImapMessageBody {
+                    uid: 42,
+                    text_plain: Some("Hello plain text".to_string()),
+                    text_html: None,
+                    attachments: vec![],
+                    raw_headers: "Message-ID: <old-1@example.com>\r\n".to_string(),
+                    pgp_status: None,
+                }]),
+        );
+        let imap_client: Arc<dyn ImapClient> = mock.clone();
+        let app = create_router(AppServices { config, store, imap_client, search_engine: test_search_engine(&data_path), db_pool_manager: test_db_pool_manager(&data_path), ..test_services("/tmp") });
+        let request = |method: &str, uri: String, body: Option<&str>| {
+            let mut req = Request::builder().method(method).uri(uri).header("x-requested-with", "XMLHttpRequest");
+            for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+                req = req.header(name, value);
+            }
+            match body {
+                Some(b) => req.header("content-type", "application/json").body(Body::from(b.to_string())).unwrap(),
+                None => req.body(Body::empty()).unwrap(),
+            }
+        };
+        let text_of = |body: &[u8]| serde_json::from_slice::<serde_json::Value>(body).unwrap()["text"].as_str().map(String::from);
+
+        let response = app.clone().oneshot(request("GET", format!("/api/folders/{inbox_id}/messages"), None)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = app.clone().oneshot(request("GET", format!("/api/messages/{inbox_id}/42"), None)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut row = body_row(&data_path, &user_hash);
+        for _ in 0..100 {
+            if row.2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            row = body_row(&data_path, &user_hash);
+        }
+        assert!(row.0 && row.1 > 0 && row.2, "cached, opened and indexed: {row:?}");
+
+        // Old mail: dropped once it is no longer recently opened.
+        prune_body(&data_path, &user_hash);
+        let response = app.clone().oneshot(request("GET", format!("/api/messages/{inbox_id}/42"), None)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(text_of(&body).as_deref(), Some("Hello plain text"));
+        assert_eq!(mock.fetch_body_calls().len(), 2, "fetched again");
+        assert!(body_row(&data_path, &user_hash).0, "and cached again");
+
+        // A reply to it quotes the body: the draft asks for it by Message-ID.
+        prune_body(&data_path, &user_hash);
+        let response = app
+            .clone()
+            .oneshot(request("POST", "/api/messages/by-message-id".to_string(), Some(r#"{"message_id":"<old-1@example.com>"}"#)))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(text_of(&body).as_deref(), Some("Hello plain text"));
+
+        // IMAP out of reach: an error, and the message is not forgotten.
+        prune_body(&data_path, &user_hash);
+        mock.fail_with(Some(crate::imap::client::ImapError::ConnectionFailed(crate::error::ConnectError::Timeout)));
+        let response = app.clone().oneshot(request("GET", format!("/api/messages/{inbox_id}/42"), None)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let rows: i64 = test_open_db(&data_path, &user_hash).query_row("SELECT COUNT(*) FROM messages WHERE uid = 42", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 1);
+        mock.fail_with(None);
+        let response = app.oneshot(request("GET", format!("/api/messages/{inbox_id}/42"), None)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
     }
 
     // -----------------------------------------------------------------------
@@ -5170,10 +5320,10 @@
         let conn = test_open_db(data, &user_hash);
         conn.execute("INSERT INTO folders (name) VALUES ('INBOX'), ('Trash')", []).unwrap();
         conn.execute(
-            "INSERT INTO messages (uid, folder, subject, date, body_cached, body_text, has_attachments, attachment_state, attachments_json) VALUES
-             (1, 'INBOX', 'Hello', '2026-01-01', 1, 'a zebra crossing', 1, 1, '[{\"id\":\"0\",\"filename\":\"giraffe.pdf\",\"inline\":false}]'),
-             (2, 'INBOX', 'Zebra in the subject', '2026-01-01', 0, NULL, 0, 0, NULL),
-             (3, 'Trash', 'zebra in the bin', '2026-01-01', 1, 'zebra', 0, 0, NULL)",
+            "INSERT INTO messages (uid, folder, subject, date, body_cached, body_text, has_attachments, attachment_state, attachments_json, indexed) VALUES
+             (1, 'INBOX', 'Hello', '2026-01-01', 1, 'a zebra crossing', 1, 1, '[{\"id\":\"0\",\"filename\":\"giraffe.pdf\",\"inline\":false}]', 1),
+             (2, 'INBOX', 'Zebra in the subject', '2026-01-01', 0, NULL, 0, 0, NULL, 1),
+             (3, 'Trash', 'zebra in the bin', '2026-01-01', 1, 'zebra', 0, 0, NULL, 1)",
             [],
         )
         .unwrap();
@@ -5194,6 +5344,11 @@
         assert_eq!(json["search"]["attachments"], serde_json::Value::Null);
         assert_eq!(json["search"]["server_search"], "auto");
         assert_eq!(json["search"]["index_complete"], false);
+        let cache = &json["storage"]["body_cache"];
+        assert_eq!((cache["recent_days"].as_u64(), cache["open_days"].as_u64()), (Some(30), Some(14)));
+        assert_eq!(cache["bodies_bytes"], "a zebra crossing".len() + "zebra".len());
+        assert_eq!(cache["to_index"], 0);
+        assert!(cache["auto_vacuum"].is_string() && cache["reclaimable_bytes"].is_u64());
 
         let (status, _) = call_with(app.clone(), "POST", "/api/search/rebuild", auth, &[]).await;
         assert_eq!(status, StatusCode::ACCEPTED);
@@ -5217,6 +5372,17 @@
         assert_eq!(ix.search(&crate::search::engine::SearchQuery { text: "giraffe".into(), limit: 10, ..Default::default() }).unwrap().1, 1);
         let state: i64 = test_open_db(data, &user_hash).query_row("SELECT attachment_state FROM messages WHERE uid = 1", [], |r| r.get(0)).unwrap();
         assert_eq!(state, 0, "the attachment backfill starts over");
+        // The body that is not cached is left to the deep indexer (over IMAP).
+        let indexed: Vec<i64> = test_open_db(data, &user_hash)
+            .prepare("SELECT indexed FROM messages ORDER BY uid")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(indexed, [1, 0, 1]);
+        let pending: i64 = test_open_db(data, &user_hash).query_row("SELECT COUNT(*) FROM search_rebuild", [], |r| r.get(0)).unwrap();
+        assert_eq!(pending, 0, "pass 1 is done");
     }
 
     // -----------------------------------------------------------------------

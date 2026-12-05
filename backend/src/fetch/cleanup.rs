@@ -3,17 +3,27 @@
 //!
 //! - Where: the account's "All Mail" when the server marks one with the
 //!   `\All` special use (Gmail), else INBOX and the `\Sent` folder.
-//! - What goes: a message older than N days that the ledger says was
-//!   delivered here (fetched by Rave, whatever the user did with it here
-//!   since; the ledger row must be of the same size), or, when the ledger does
-//!   not have it, of which the mailbox here has a copy with the same
-//!   Message-ID, sender, Date and about the same size (`matching`; mail the
-//!   user sent must have its copy in Sent). A Message-ID alone is not enough:
-//!   anyone can send a message with a copied one.
-//! - What stays: everything else, listed in the preview as "kept: not on this
-//!   server" (e.g. mail sent from the other account's web mail), and mail the
-//!   ledger has but that was never delivered here (refused by the server here,
-//!   or too large), listed as "kept: not delivered" with the reason.
+//! - What goes: a message older than N days whose copy here is accounted for:
+//!   - the ledger says it was delivered here (the row of the same size) AND
+//!     either the mailbox here still has it (same Message-ID, sender, Date,
+//!     about the same size, in any folder: Rave delivered it itself), or the
+//!     user deleted it here on purpose (a deletion record, V071: deleted for
+//!     good in Rave, or gone from the Trash here); or
+//!   - the ledger does not have it, but the mailbox here has a copy with the
+//!     same Message-ID, sender, Date and about the same size (`matching`;
+//!     mail the user sent must have its copy in Sent). A Message-ID alone is
+//!     not enough: anyone can send a message with a copied one.
+//!
+//!   The ledger alone is not enough either: a copy that silently vanished
+//!   here (a bug, a restored backup, a wiped cache) must not cost the one at
+//!   the source.
+//! - What stays: everything else, listed in the preview with the reason:
+//!   "not on this server" (e.g. mail sent from the other account's web mail);
+//!   "not delivered" (in the ledger, but refused here or too large, with the
+//!   reason); "missing here" (delivered, but neither here any more nor
+//!   deleted on purpose; also mail without a Message-ID, which cannot be
+//!   looked up here); "deleted elsewhere" (delivered, then deleted outside the
+//!   Trash by another mail program: Rave cannot tell that from a mistake).
 //! - How: UID MOVE to the folder marked `\Trash`; only when the account has
 //!   no trash folder are the messages deleted and expunged.
 //! - At most `MAX_PER_RUN` messages per run; the rest go next time. A folder
@@ -49,8 +59,10 @@ pub struct KeptMessage {
     pub date: String,
     pub from: String,
     pub subject: String,
-    /// Why it stays: "not_here", "not_delivered" (with `detail`), or
-    /// "different" (the ledger's message of that ID is another size).
+    /// Why it stays: "not_here", "not_delivered" (with `detail`), "different"
+    /// (the ledger's message of that ID is another size), "missing_here"
+    /// (delivered, but gone here without being deleted on purpose) or
+    /// "deleted_elsewhere" (delivered, then deleted by another mail program).
     pub reason: &'static str,
     pub detail: Option<String>,
 }
@@ -62,14 +74,18 @@ pub struct Plan {
     pub trash: Option<String>,
     /// The folders looked at.
     pub folders: Vec<String>,
-    /// To move because Rave fetched them.
+    /// To move because Rave fetched them and they are still here.
     pub by_ledger: u32,
+    /// To move because Rave fetched them and the user deleted them here.
+    pub by_deleted: u32,
     /// To move because the mailbox here has them.
     pub by_local: u32,
     /// Older than N days but not known here: left alone.
     pub kept: u32,
     /// Of the kept: in the ledger but never delivered here (refused, too large).
     pub not_delivered: u32,
+    /// Of the kept: delivered here, but gone without being deleted on purpose.
+    pub missing_here: u32,
     /// Some of the kept ones.
     pub kept_examples: Vec<KeptMessage>,
     /// More than `MAX_PER_RUN` would go; the rest are left for the next run.
@@ -142,12 +158,29 @@ pub async fn plan(
                     .await
                     .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?
             };
-            // The ledger decides whenever it has the message; the mailbox here is
-            // only asked about the rest.
+            // Delivered mail the user deleted here on purpose needs no look-up;
+            // every other message with a Message-ID is looked for here.
+            let delivered: Vec<String> = metas
+                .iter()
+                .zip(&keys)
+                .filter(|(m, k)| m.message_id.is_some() && ledger.get(*k).is_some_and(|(r, _)| db::fetch_accounts::is_delivered(r)))
+                .map(|(_, k)| k.clone())
+                .collect();
+            let tombs = db::pool::with_user_db(&svc.db, user_hash, move |c| db::fetch_accounts::tombstones(c, &delivered))
+                .await
+                .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?;
+            let no_one = std::collections::HashSet::new();
+            // A deletion record of this very message (sender, date, size).
+            let deleted = |m: &super::remote::RemoteMeta, k: &String, deliberate: bool| {
+                tombs.get(k).is_some_and(|t| {
+                    t.iter().any(|(c, d)| *d == deliberate && same_message(m, std::slice::from_ref(c), &no_one, false))
+                })
+            };
             let ask: Vec<String> = metas
                 .iter()
                 .zip(&keys)
-                .filter(|(m, k)| m.message_id.is_some() && !ledger.contains_key(*k))
+                .filter(|(m, k)| m.message_id.is_some() && !deleted(m, k, true))
+                .filter(|(_, k)| ledger.get(*k).is_none_or(|(r, _)| db::fetch_accounts::is_delivered(r)))
                 .map(|(_, k)| k.clone())
                 .collect();
             let copies = local_copies(svc, user_hash, creds.as_ref(), &ask, &mut searches).await?;
@@ -158,9 +191,23 @@ pub async fn plan(
                         Some(("not_delivered", Some(result.clone())))
                     }
                     Some((_, size)) if *size != 0 && *size != m.size => Some(("different", None)),
-                    Some(_) => {
+                    // Rave delivered it itself: its copy may be in any folder
+                    // here, also when it is from the user's own address.
+                    Some(_) if copies.get(k).is_some_and(|c| same_message(m, c, &no_one, false)) => {
                         p.by_ledger += 1;
                         None
+                    }
+                    Some(_) if deleted(m, k, true) => {
+                        p.by_deleted += 1;
+                        None
+                    }
+                    Some(_) if deleted(m, k, false) => {
+                        p.missing_here += 1;
+                        Some(("deleted_elsewhere", None))
+                    }
+                    Some(_) => {
+                        p.missing_here += 1;
+                        Some(("missing_here", None))
                     }
                     None if copies.get(k).is_some_and(|c| same_message(m, c, &own, in_sent)) => {
                         p.by_local += 1;
@@ -228,7 +275,10 @@ pub async fn run(
     tracing::info!(
         account = account.id,
         moved = p.moved,
+        still_here = p.by_ledger + p.by_local,
+        deleted_here = p.by_deleted,
         kept = p.kept,
+        missing_here = p.missing_here,
         capped = p.capped,
         to_trash = p.trash.is_some(),
         "Other accounts: cleaned up at the source"
