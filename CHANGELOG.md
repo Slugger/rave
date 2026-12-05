@@ -121,7 +121,7 @@ version may change configuration or behaviour. Details of each change are in
   session, or all of them at once; it stops working at once, also when it was only
   kept on disk across a restart. Devices getting push notifications are listed too
   and can be removed. A password change now also signs out sessions kept on disk.
-- **Settings → Account → Status**: the live connection to the mail server, the last
+- **Settings → Security & status → Status**: the live connection to the mail server, the last
   sync, the background watch and push notifications (devices, last sent); mailbox
   usage, the size of your cache and search index on the server; *Rebuild search
   index* (from the cached mail, no download) and *Clear local cache* (this

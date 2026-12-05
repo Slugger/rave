@@ -200,7 +200,7 @@
       "headersOnly": "Bara rubriker",
       "fullText": "Fulltext",
       "indexStatus": "Indexstatus",
-      "indexStatusDescription": "Sökindexets storlek, och ombyggnad av det, finns under Konto › Status.",
+      "indexStatusDescription": "Sökindexets storlek, och ombyggnad av det, finns under Säkerhet och status › Status.",
       "openStatus": "Öppna Status"
     },
     "notifications": {

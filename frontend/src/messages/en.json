@@ -200,7 +200,7 @@
       "headersOnly": "Headers only",
       "fullText": "Full text",
       "indexStatus": "Index status",
-      "indexStatusDescription": "Size of the search index, and rebuilding it, are under Account › Status.",
+      "indexStatusDescription": "Size of the search index, and rebuilding it, are under Security & status › Status.",
       "openStatus": "Open Status"
     },
     "notifications": {
