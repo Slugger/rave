@@ -257,10 +257,9 @@ pub async fn fetch_folder(
         for (meta, key) in metas.iter().zip(&keys) {
             let mut permit: Option<tokio::sync::OwnedSemaphorePermit> = None;
             let too_old = not_before > 0 && meta.internal_date.is_some_and(|d| d.timestamp() < not_before) && !backfill_set.contains(&meta.uid);
-            let result = if known.contains(key) || too_old {
-                report.skipped += 1;
-                None
-            } else if !here(meta, key) && here_unrecorded(meta, key) {
+            // Skipped without a ledger row: fetched before, too old, or (see
+            // here_unrecorded) the user's own mail with its copy outside Sent.
+            let result = if known.contains(key) || too_old || (!here(meta, key) && here_unrecorded(meta, key)) {
                 report.skipped += 1;
                 None
             } else if here(meta, key) || arrived.get(key).is_some_and(|c| same_message(meta, c, &HashSet::new(), false)) {
