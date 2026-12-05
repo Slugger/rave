@@ -363,7 +363,7 @@ mod identity_transport_tests {
     /// An identity sending through a Mailgun-like relay.
     async fn relayed_identity(e: &Env) -> i64 {
         db::pool::with_user_db(&e.deps.db_pool_manager, USER, |c| {
-            c.execute("INSERT INTO identities (display_name, email) VALUES ('Henrik', 'anna@company.example')", []).unwrap();
+            c.execute("INSERT INTO identities (display_name, email) VALUES ('Anna', 'anna@company.example')", []).unwrap();
             let id = c.last_insert_rowid();
             let input = crate::smtp::identity::Input {
                 mode: "custom".into(),

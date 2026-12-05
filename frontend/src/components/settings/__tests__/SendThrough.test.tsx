@@ -12,7 +12,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const identity: Identity = {
   id: 4,
-  display_name: "Henrik",
+  display_name: "Anna",
   email: "anna@company.example",
   signature_html: "",
   is_default: false,

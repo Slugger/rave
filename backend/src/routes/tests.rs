@@ -5775,7 +5775,7 @@
         }
 
         async fn identity(s: &Setup, email: &str) -> i64 {
-            let (status, body) = call(s.app.clone(), "POST", "/api/identities", a(s), &format!(r#"{{"email":"{email}","display_name":"Henrik"}}"#)).await;
+            let (status, body) = call(s.app.clone(), "POST", "/api/identities", a(s), &format!(r#"{{"email":"{email}","display_name":"Anna"}}"#)).await;
             assert_eq!(status, StatusCode::CREATED);
             body["id"].as_i64().unwrap()
         }

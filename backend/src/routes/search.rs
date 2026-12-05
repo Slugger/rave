@@ -814,11 +814,11 @@ fn server_search_paused(user_hash: &str) -> bool {
 mod tests {
     #[test]
     fn has_invite_and_aliases() {
-        for q in ["has:invite", "has:meeting", "is:invite", "HAS:Invitation albin"] {
+        for q in ["has:invite", "has:meeting", "is:invite", "HAS:Invitation olle"] {
             assert_eq!(super::parse_search_query(q).has_invite, Some(true), "{q}");
         }
-        let p = super::parse_search_query("has:invite albin");
-        assert_eq!(p.text, "albin");
+        let p = super::parse_search_query("has:invite olle");
+        assert_eq!(p.text, "olle");
         assert_eq!(super::parse_search_query("has:attachment").has_invite, None);
         assert_eq!(super::parse_search_query("-has:invite").has_invite, Some(false));
     }
