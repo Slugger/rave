@@ -57,3 +57,46 @@ export function textToHtml(text: string): string {
     .map((p) => `<p>${escapeHtml(p).replace(/\r?\n/g, "<br>")}</p>`)
     .join("");
 }
+
+const PENDING_KEY = "rave-pending-mailto";
+const PENDING_MAX_AGE_MS = 30 * 60_000;
+
+/**
+ * Move a mailto: link from the address into this tab's session storage, so it
+ * survives a detour through the login page. Returns whether one was found.
+ */
+export function stashMailtoFromLocation(): boolean {
+  const href = mailtoFromSearch(window.location.search);
+  if (href === null) return false;
+  try {
+    sessionStorage.setItem(PENDING_KEY, JSON.stringify({ href, at: Date.now() }));
+  } catch {
+    // Not kept: it is opened right away if signed in, else lost as before.
+  }
+  window.history.replaceState(window.history.state, "", window.location.pathname + window.location.hash);
+  return true;
+}
+
+/** The stashed mailto: link (not removed; see clearPendingMailto), or null. */
+export function pendingMailto(): string | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_KEY);
+    if (!raw) return null;
+    const { href, at } = JSON.parse(raw) as { href: string; at: number };
+    if (typeof href !== "string" || Date.now() - at > PENDING_MAX_AGE_MS) {
+      sessionStorage.removeItem(PENDING_KEY);
+      return null;
+    }
+    return href;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingMailto(): void {
+  try {
+    sessionStorage.removeItem(PENDING_KEY);
+  } catch {
+    // nothing kept
+  }
+}

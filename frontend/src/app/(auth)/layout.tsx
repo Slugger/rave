@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { fetchAccounts } from "@/lib/api";
 import { loginUrlKeepingView } from "@/lib/urlState";
+import { stashMailtoFromLocation } from "@/lib/mailto";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { ComposeDialog } from "@/components/shared/LazyPanels";
 import { useTranslations } from "@/lib/i18n";
@@ -30,6 +31,12 @@ export default function AuthLayout({
   useEffect(() => {
     if (rememberedAccount) setAuthenticated(true); // eslint-disable-line react-hooks/set-state-in-effect -- localStorage is only readable after hydration
   }, [rememberedAccount]);
+
+  // A mailto: link this page was opened with is kept before any redirect to
+  // the login page (the mail page opens it once signed in).
+  useEffect(() => {
+    stashMailtoFromLocation();
+  }, []);
 
   useEffect(() => {
     if (verified) return;
