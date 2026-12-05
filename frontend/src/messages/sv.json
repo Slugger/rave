@@ -1366,7 +1366,11 @@
       "addressesHeading": "Adresser",
       "noAddressesHere": "Inga adresser för kontot än. En skapas när du slår på Skicka.",
       "cannotSendCount": "{count} kan inte skicka än",
-      "removeIdentityKeepNoDefault": "Behåll den som en adress i din brevlåda (den kan inte skicka förrän du väljer en väg)"
+      "removeIdentityKeepNoDefault": "Behåll den som en adress i din brevlåda (den kan inte skicka förrän du väljer en väg)",
+      "olderMail": "Tidigare e-post",
+      "olderMailHint": "Ny e-post hämtas när den kommer. Här kan du hämta det som redan fanns i kontot; det som redan finns här hoppas över.",
+      "olderMailDays": "De senaste dagarna",
+      "olderMailAll": "Hela kontot"
     },
     "admin": {
       "title": "Användare",

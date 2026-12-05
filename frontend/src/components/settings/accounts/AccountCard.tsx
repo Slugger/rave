@@ -139,6 +139,36 @@ function BackfillRow({ mail }: { mail: FetchAccount }) {
   );
 }
 
+/**
+ * Mail that was at the source before Rave fetched from it: the last N days
+ * (skipping what is here already) or, for Gmail, the whole account (the
+ * import). One choice and one button instead of three.
+ */
+function OlderMail({ mail, wholeAccount }: { mail: FetchAccount; wholeAccount: boolean }) {
+  const t = useTranslations("settings.accounts");
+  // An import chosen when the account was added, running or finished: show it.
+  const [mode, setMode] = useState<"days" | "all">(mail.import != null ? "all" : "days");
+  return (
+    <div className="space-y-2 rounded-md border border-border bg-background p-3" data-testid="older-mail">
+      <div className="text-sm font-medium">{t("olderMail")}</div>
+      <p className="text-xs text-muted-foreground">{t("olderMailHint")}</p>
+      {wholeAccount && (
+        <div role="radiogroup" aria-label={t("olderMail")} className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <label className="flex items-center gap-2">
+            <input type="radio" name={`older-${mail.id}`} checked={mode === "days"} onChange={() => setMode("days")} />
+            {t("olderMailDays")}
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" name={`older-${mail.id}`} checked={mode === "all"} onChange={() => setMode("all")} />
+            {t("olderMailAll")}
+          </label>
+        </div>
+      )}
+      {mode === "days" || !wholeAccount ? <BackfillRow mail={mail} /> : <ImportPanel mail={mail} embedded />}
+    </div>
+  );
+}
+
 /** Receiving: what is fetched, where it goes, cleanup at the source. */
 function ReceiveSettings({ mail, ctx, gmail }: { mail: FetchAccount; ctx: AccountsContext; gmail: boolean }) {
   const t = useTranslations("settings.accounts");
@@ -219,8 +249,7 @@ function ReceiveSettings({ mail, ctx, gmail }: { mail: FetchAccount; ctx: Accoun
           {to("fetchNow")}
         </Button>
       </div>
-      <BackfillRow mail={mail} />
-      {(gmail || mail.import) && <ImportPanel mail={mail} />}
+      <OlderMail mail={mail} wholeAccount={gmail || !!mail.import} />
       {mail.cleanup_days != null && <CleanupPanel account={mail} />}
       {mail.cleanup_days != null && mail.last_cleanup_at != null && (
         <p className="text-xs text-muted-foreground">

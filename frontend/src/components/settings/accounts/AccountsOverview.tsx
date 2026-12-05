@@ -62,7 +62,7 @@ export function AccountsOverview({ rows }: { rows: OverviewRow[] }) {
                       aria-label={t("editAddress", { email: i.email })}
                     >
                       {i.is_default && <Star className="size-3.5 shrink-0 fill-primary text-primary" aria-label={t("defaultAddress")} />}
-                      <span className="truncate">{i.email}</span>
+                      <span className="break-all">{i.email}</span>
                     </button>
                     {i.display_name && <div className="truncate text-xs text-muted-foreground">{i.display_name}</div>}
                     {/* Phones: the other columns as a second line. */}
@@ -72,20 +72,19 @@ export function AccountsOverview({ rows }: { rows: OverviewRow[] }) {
                         .join(" · ")}
                     </div>
                   </td>
-                  <td className="truncate px-3 py-2 text-muted-foreground max-md:hidden" title={receivesIn ? undefined : t("receivesNoneTitle")}>
+                  <td className="break-words px-3 py-2 text-muted-foreground max-md:hidden" title={receivesIn ? undefined : t("receivesNoneTitle")}>
                     {receives}
                   </td>
                   <td className="min-w-0 px-3 py-2">
                     <RouteChip
                       route={route(i)}
                       email={i.email}
-                      detail
                       expanded={identitySmtp ? open?.id === i.id && open.form === "send" : undefined}
                       onClick={identitySmtp ? () => toggle(i.id, "send") : undefined}
                     />
                   </td>
-                  <td className="truncate px-3 py-2 text-muted-foreground max-md:hidden">{signature ?? t("signatureNone")}</td>
-                  {showReplyTo && <td className="truncate px-3 py-2 text-muted-foreground max-md:hidden">{i.reply_to || ""}</td>}
+                  <td className="break-words px-3 py-2 text-muted-foreground max-md:hidden">{signature ?? t("signatureNone")}</td>
+                  {showReplyTo && <td className="break-all px-3 py-2 text-muted-foreground max-md:hidden">{i.reply_to || ""}</td>}
                 </tr>
                 {open?.id === i.id && (
                   <tr>

@@ -1366,7 +1366,11 @@
       "addressesHeading": "Addresses",
       "noAddressesHere": "No addresses of this account yet; turning Send on makes one.",
       "cannotSendCount": "{count} cannot send yet",
-      "removeIdentityKeepNoDefault": "Keep it as an address of your mailbox (it cannot send until you choose a route)"
+      "removeIdentityKeepNoDefault": "Keep it as an address of your mailbox (it cannot send until you choose a route)",
+      "olderMail": "Mail from before",
+      "olderMailHint": "New mail is fetched as it arrives. Here you can bring in what was already in the account; what is here already is skipped.",
+      "olderMailDays": "The last few days",
+      "olderMailAll": "The whole account"
     },
     "admin": {
       "title": "Users",

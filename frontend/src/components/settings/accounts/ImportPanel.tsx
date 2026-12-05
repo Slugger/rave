@@ -93,7 +93,7 @@ function Progress({ job }: { job: ImportJob }) {
  * Stop, and a summary. Stop keeps what was imported; Resume goes on where it
  * stood.
  */
-export function ImportPanel({ mail }: { mail: FetchAccount }) {
+export function ImportPanel({ mail, embedded = false }: { mail: FetchAccount; embedded?: boolean }) {
   const t = useTranslations("settings.accounts.import");
   const qc = useQueryClient();
   const stored = mail.import ?? null;
@@ -141,11 +141,13 @@ export function ImportPanel({ mail }: { mail: FetchAccount }) {
   const state = job?.state;
 
   return (
-    <div className="space-y-2 rounded-md border border-border bg-background p-3" data-testid="import-panel">
-      <div className="flex items-center gap-2 text-sm font-medium">
-        <Archive className="size-4 text-muted-foreground" />
-        {t("title")}
-      </div>
+    <div className={embedded ? "space-y-2" : "space-y-2 rounded-md border border-border bg-background p-3"} data-testid="import-panel">
+      {!embedded && (
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <Archive className="size-4 text-muted-foreground" />
+          {t("title")}
+        </div>
+      )}
 
       {!job && !open && (
         <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>

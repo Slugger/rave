@@ -170,6 +170,9 @@ describe("Import the whole account", () => {
     api.post.mockResolvedValue({ folder: "[Gmail]/All Mail", messages: 10, bytes: MB, storage_used: null, days: 1, daily_bytes: 2 * GB, local_free: null, disk_warning: false });
     renderIt();
     const g = await card("Gmail");
+    // Older mail offers the last few days first; the whole account is the other choice.
+    expect(within(g).queryByTestId("import-panel")).toBeNull();
+    fireEvent.click(within(g).getByRole("radio", { name: "The whole account" }));
     const panel = within(g).getByTestId("import-panel");
     expect(api.post).not.toHaveBeenCalled();
     fireEvent.click(within(panel).getByRole("button", { name: "Import the whole account…" }));

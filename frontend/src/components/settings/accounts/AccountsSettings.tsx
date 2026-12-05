@@ -17,7 +17,7 @@ import { AccountCard, accountProblem } from "./AccountCard";
 import { AccountsOverview, type OverviewRow } from "./AccountsOverview";
 import { AddAccountForm } from "./AddAccountForm";
 import { MailboxCard } from "./MailboxCard";
-import { connectedAccounts, MAILBOX_KEY, outgoingServers, ownerKey, type AccountsContext } from "./model";
+import { accountShortName, connectedAccounts, MAILBOX_KEY, outgoingServers, ownerKey, type AccountsContext } from "./model";
 import { OutgoingServerCard } from "./OutgoingServerCard";
 import { useCardsOpen } from "./useCardsOpen";
 
@@ -152,7 +152,7 @@ export function AccountsSettings() {
     const owner = accounts.find((a) => a.key === ownerKey(identity, accounts));
     return {
       identity,
-      receivesIn: !owner ? t("receivesMailbox") : owner.mail?.enabled ? owner.name : null,
+      receivesIn: !owner ? t("receivesMailbox") : owner.mail?.enabled ? accountShortName(owner.mail) : null,
       fixedEmail: owner != null && identity.email.toLowerCase() === owner.email.toLowerCase(),
     };
   });

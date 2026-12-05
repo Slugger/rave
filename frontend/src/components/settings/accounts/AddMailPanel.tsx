@@ -47,7 +47,8 @@ export function AddMailPanel({ account, ctx, onCancel }: { account: ConnectedAcc
   const signIn = () => {
     setError(null);
     oauthStart.mutate(
-      { provider: "google", options: { ...options, login_hint: account.email, calendar: true } },
+      // Sending through the account is on by default, as when adding an account.
+      { provider: "google", options: { ...options, login_hint: account.email, calendar: true, send: ctx.identitySmtp } },
       { onError: (e) => setError(errorMessage(e)) },
     );
   };

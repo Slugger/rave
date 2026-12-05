@@ -391,7 +391,10 @@ describe("Accounts", () => {
       expect(within(rows[0]).getByLabelText("Default address")).toBeDefined();
       expect(within(rowOf("anna@here.example")).getByTestId("route-chip").textContent).toBe("via this server");
       expect(within(rowOf("anna@gmail.com")).getByTestId("route-chip").textContent).toBe("via Gmail");
-      expect(within(rowOf("info@here.example")).getByTestId("route-chip").textContent).toBe("via smtp.mailgun.org (postmaster@mg.example)");
+      // Short in the table, the server and login on hover.
+      const mailgunChip = within(rowOf("info@here.example")).getByTestId("route-chip");
+      expect(mailgunChip.textContent).toBe("via Mailgun");
+      expect(mailgunChip.getAttribute("title")).toBe("via smtp.mailgun.org (postmaster@mg.example)");
       expect(rowOf("anna@gmail.com").textContent).toContain("Gmail");
       expect(rowOf("anna@here.example").textContent).toContain("Mailbox");
       expect(rowOf("anna@gmail.com").textContent).toContain("/Anna");

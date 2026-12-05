@@ -58,11 +58,13 @@ export function RouteChip({
   const label = useRouteLabel()(route, detail);
   const none = route.kind === "none";
   const className = cn(
-    "inline-flex max-w-full items-center truncate rounded-full px-2 py-0.5 text-xs font-medium",
+    "inline-flex max-w-full items-center break-words rounded-full px-2 py-0.5 text-left text-xs font-medium",
     none ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground",
     onClick && "hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
   );
-  const title = none ? t("cannotSendTitle") : undefined;
+  // The short label in the chip, the full route (server and login) on hover.
+  const full = useRouteLabel()(route, true);
+  const title = none ? t("cannotSendTitle") : full !== label ? full : undefined;
   if (!onClick) {
     return (
       <span className={className} title={title} data-testid="route-chip" data-route={route.kind}>

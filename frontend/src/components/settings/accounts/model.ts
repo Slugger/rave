@@ -162,6 +162,20 @@ export type Route =
   | { kind: "account"; accountId: number | null; name: string }
   | { kind: "custom"; host: string; username: string; name: string };
 
+/**
+ * A short name for a connected account in tables and chips: the name the user
+ * gave it, else "Gmail" / "Outlook" for those providers, else the address's
+ * domain (a Google Workspace account shows as "example.com").
+ */
+export function accountShortName(a: { name: string; username: string; auth?: string; host?: string }): string {
+  const name = a.name.trim();
+  if (name && name.toLowerCase() !== a.username.toLowerCase()) return name;
+  const domain = (a.username.split("@")[1] ?? "").toLowerCase();
+  if (/^(gmail|googlemail)\.com$/.test(domain)) return "Gmail";
+  if (/^(outlook|hotmail|live|msn)\.[a-z.]+$/.test(domain)) return "Outlook";
+  return domain || name || a.username;
+}
+
 export function routeOf(identity: Identity, mail: FetchAccount[], smtpDefault: boolean): Route {
   const s = identity.smtp;
   if (!s) return smtpDefault ? { kind: "default" } : { kind: "none" };
@@ -169,7 +183,7 @@ export function routeOf(identity: Identity, mail: FetchAccount[], smtpDefault: b
     const account = mail.find((a) => a.id === s.account_id);
     // Sending through an account that is gone fails: as good as no route.
     if (!account) return { kind: "none" };
-    return { kind: "account", accountId: account.id, name: account.name };
+    return { kind: "account", accountId: account.id, name: accountShortName(account) };
   }
   return { kind: "custom", host: s.host, username: s.username, name: smtpServerName(s.host) };
 }
