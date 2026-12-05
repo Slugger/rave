@@ -48,6 +48,21 @@ use crate::smtp::client::RealSmtpClient;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // `rav-email-server user-dir <login>` prints the user's data directory
+    // (DATA_DIR/<hash of the login>) and exits; used by deploy/stack/rave-stack
+    // to export or remove one user's data.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("user-dir") {
+        let Some(login) = args.get(2).filter(|l| !l.is_empty()) else {
+            eprintln!("usage: rav-email-server user-dir <login>");
+            std::process::exit(2);
+        };
+        let config = AppConfig::load()?;
+        let dir = std::path::Path::new(&config.data_dir).join(auth::user_data::hash_email(login));
+        println!("{}", dir.display());
+        return Ok(());
+    }
+
     // Initialize structured JSON logging with env filter.
     // Default to INFO level; override with RUST_LOG env var.
     tracing_subscriber::registry()
