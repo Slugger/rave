@@ -42,6 +42,7 @@ COPY backend/vendor/ vendor/
 
 # Copy migrations (needed at compile time by refinery embed_migrations! macro)
 COPY backend/migrations/ migrations/
+COPY backend/migrations_server/ migrations_server/
 
 # Create a dummy main.rs so cargo can resolve and compile all dependencies.
 # This layer is cached as long as Cargo.toml / Cargo.lock don't change.
@@ -53,6 +54,7 @@ RUN mkdir src && echo "fn main() {}" > src/main.rs \
 # change and recompiles only the project crate, reusing cached dependencies.
 COPY backend/src/ src/
 COPY backend/migrations/ migrations/
+COPY backend/migrations_server/ migrations_server/
 RUN touch src/main.rs && cargo build --release
 
 # ---------------------------------------------------------------------------
