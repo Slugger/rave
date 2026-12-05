@@ -366,6 +366,96 @@ pub trait ImapClient: Send + Sync {
         let body = self.fetch_body(creds, folder, uid).await?;
         Ok(keep_wanted(body.attachments, want))
     }
+
+    /// Append an imported message (`crate::fetch::import`): as `append_dated`,
+    /// and the UID the server gave it when it says so (APPENDUID, UIDPLUS).
+    async fn append_import(
+        &self,
+        creds: &ImapCredentials,
+        folder: &str,
+        message_bytes: &[u8],
+        flags: &[&str],
+        date: Option<&str>,
+    ) -> Result<Option<u32>, ImapError> {
+        self.append_dated(creds, folder, message_bytes, flags, date).await.map(|()| None)
+    }
+
+    /// A folder's PERMANENTFLAGS (`\*`: new keywords can be stored there).
+    async fn permanent_flags(&self, _creds: &ImapCredentials, _folder: &str) -> Result<Vec<String>, ImapError> {
+        Ok(vec!["\\*".into()])
+    }
+
+    /// UIDs of the messages in `folder` whose header `name` has `value`
+    /// (both plain atoms: letters, digits and `-`; used for X-GM-MSGID).
+    async fn find_uids_by_header(&self, _creds: &ImapCredentials, _folder: &str, _name: &str, _value: &str) -> Result<Vec<u32>, ImapError> {
+        Ok(Vec::new())
+    }
+}
+
+/// Whether a header name or value may go into a SEARCH unquoted.
+fn plain_atom(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 200 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// A folder name as an IMAP quoted string (`None` for line breaks or NUL).
+fn quoted_folder(name: &str) -> Option<String> {
+    (!name.is_empty() && !name.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0)))
+        .then(|| format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\"")))
+}
+
+/// APPEND that reads the tagged OK's APPENDUID (async-imap's `append` drops it).
+async fn append_with_uid<T>(
+    session: &mut async_imap::Session<T>,
+    folder: &str,
+    flags: &[&str],
+    date: Option<&str>,
+    content: &[u8],
+) -> Result<Option<u32>, async_imap::error::Error>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    use async_imap::error::Error;
+    use async_imap::imap_proto::types::{ResponseCode, Status, UidSetMember};
+    use async_imap::imap_proto::Response;
+    use tokio::io::AsyncWriteExt;
+    let mailbox = quoted_folder(folder).ok_or(Error::Append)?;
+    let flags = if flags.is_empty() { String::new() } else { format!(" ({})", flags.join(" ")) };
+    let date = date.map(|d| format!(" {d}")).unwrap_or_default();
+    let id = session.run_command(format!("APPEND {mailbox}{flags}{date} {{{}}}", content.len())).await?;
+    let done = |status: &Status, text: String| match status {
+        Status::No => Error::No(text),
+        _ => Error::Bad(text),
+    };
+    loop {
+        let Some(resp) = session.read_response().await? else { return Err(Error::ConnectionLost) };
+        match resp.parsed() {
+            Response::Continue { .. } => break,
+            Response::Done { tag, status, information, .. } if *tag == id => {
+                return Err(done(status, information.as_ref().map(|i| i.to_string()).unwrap_or_default()));
+            }
+            _ => {}
+        }
+    }
+    session.get_mut().write_all(content).await?;
+    session.get_mut().write_all(b"\r\n").await?;
+    session.get_mut().flush().await?;
+    loop {
+        let Some(resp) = session.read_response().await? else { return Err(Error::ConnectionLost) };
+        if let Response::Done { tag, status, code, information } = resp.parsed()
+            && *tag == id
+        {
+            if *status != Status::Ok {
+                return Err(done(status, information.as_ref().map(|i| i.to_string()).unwrap_or_default()));
+            }
+            return Ok(match code {
+                Some(ResponseCode::AppendUid(_, set)) => match set.as_slice() {
+                    [UidSetMember::Uid(uid)] => Some(*uid),
+                    _ => None,
+                },
+                _ => None,
+            });
+        }
+    }
 }
 
 /// Which attachment parts to fetch: `(content_type, filename, decoded size)`.
@@ -1365,6 +1455,40 @@ impl ImapClient for RealImapClient {
         Ok(())
     }
 
+    async fn append_import(
+        &self,
+        creds: &ImapCredentials,
+        folder: &str,
+        message_bytes: &[u8],
+        flags: &[&str],
+        date: Option<&str>,
+    ) -> Result<Option<u32>, ImapError> {
+        let mut session = self.cache.acquire(creds, &self.transport.imap_connect_host, &self.transport.imap_connector).await?;
+        let uid = append_with_uid(&mut session, folder, flags, date, message_bytes).await.map_err(map_imap_error)?;
+        self.cache.release(creds, session);
+        Ok(uid)
+    }
+
+    async fn permanent_flags(&self, creds: &ImapCredentials, folder: &str) -> Result<Vec<String>, ImapError> {
+        let mut session = self.cache.acquire(creds, &self.transport.imap_connect_host, &self.transport.imap_connector).await?;
+        let mb = session.select(folder).await.map_err(map_imap_error)?;
+        self.cache.release(creds, session);
+        Ok(mb.permanent_flags.iter().map(flag_to_string).collect())
+    }
+
+    async fn find_uids_by_header(&self, creds: &ImapCredentials, folder: &str, name: &str, value: &str) -> Result<Vec<u32>, ImapError> {
+        if !plain_atom(name) || !plain_atom(value) {
+            return Ok(Vec::new());
+        }
+        let mut session = self.cache.acquire(creds, &self.transport.imap_connect_host, &self.transport.imap_connector).await?;
+        session.examine(folder).await.map_err(map_imap_error)?;
+        let uids = session.uid_search(format!("HEADER {name} \"{value}\"")).await.map_err(map_imap_error)?;
+        self.cache.release(creds, session);
+        let mut uids: Vec<u32> = uids.into_iter().collect();
+        uids.sort_unstable();
+        Ok(uids)
+    }
+
     async fn create_folder(
         &self,
         creds: &ImapCredentials,
@@ -2043,6 +2167,53 @@ mod uid_transfer_tests {
         client.read_response().await.unwrap();
         let session = client.login("u", "p").await.map_err(|(e, _)| e).unwrap();
         (session, seen_rx)
+    }
+
+    /// APPEND with its literal, answered with `done` ({tag} replaced): the
+    /// UID from APPENDUID, and what the server got.
+    async fn append_against(done: &'static str) -> (Result<Option<u32>, async_imap::error::Error>, Vec<String>) {
+        let (client_end, server_end) = tokio::io::duplex(4096);
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server_end);
+            write.write_all(b"* OK ready\r\n").await.unwrap();
+            let mut lines = BufReader::new(read).lines();
+            let mut append_tag = String::new();
+            while let Ok(Some(line)) = lines.next_line().await {
+                seen2.lock().unwrap().push(line.clone());
+                let tag = line.split(' ').next().unwrap_or("").to_string();
+                if line.contains(" LOGIN ") {
+                    write.write_all(format!("{tag} OK logged in\r\n").as_bytes()).await.unwrap();
+                } else if line.contains(" APPEND ") {
+                    append_tag = tag;
+                    write.write_all(b"+ Ready for literal data\r\n").await.unwrap();
+                } else if !append_tag.is_empty() {
+                    write.write_all(done.replace("{tag}", &append_tag).as_bytes()).await.unwrap();
+                }
+            }
+        });
+        let mut client = async_imap::Client::new(client_end);
+        client.read_response().await.unwrap();
+        let mut session = client.login("u", "p").await.map_err(|(e, _)| e).unwrap();
+        let r = super::append_with_uid(&mut session, "Arkiv \"gammalt\"", &["\\Seen", "r&AOQ-kningar"], Some("\"01-Feb-2026 10:00:00 +0100\""), b"Subject: hi").await;
+        let lines = seen.lock().unwrap().clone();
+        (r, lines)
+    }
+
+    #[tokio::test]
+    async fn append_reads_appenduid() {
+        let (r, lines) = append_against("{tag} OK [APPENDUID 7 42] Append completed.\r\n").await;
+        assert_eq!(r.unwrap(), Some(42));
+        assert!(
+            lines.iter().any(|l| l.ends_with("APPEND \"Arkiv \\\"gammalt\\\"\" (\\Seen r&AOQ-kningar) \"01-Feb-2026 10:00:00 +0100\" {11}")),
+            "{lines:?}"
+        );
+        assert!(lines.iter().any(|l| l == "Subject: hi"));
+        let (r, _) = append_against("{tag} OK Append completed.\r\n").await;
+        assert_eq!(r.unwrap(), None, "no UIDPLUS");
+        let (r, _) = append_against("{tag} NO [OVERQUOTA] Quota exceeded\r\n").await;
+        assert!(matches!(r, Err(async_imap::error::Error::No(t)) if t.contains("Quota")));
     }
 
     #[tokio::test]

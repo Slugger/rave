@@ -25,7 +25,10 @@
 //!   background login, or the open session's).
 //! - Cleanup at the source (see `cleanup`) moves mail older than N days to
 //!   the other account's trash, but only mail that is known to have reached
-//!   this server.
+//!   this server (and never mail an import brought).
+//! - "Import the whole account" (see `import`, Gmail only) reads All Mail
+//!   once, in the background, and APPENDs every message with its labels as
+//!   tags, within a daily download budget.
 
 pub mod autoconfig;
 pub mod cleanup;
@@ -33,7 +36,11 @@ pub mod cycle;
 pub mod deliver;
 #[cfg(test)]
 pub mod fake;
+pub mod gmail;
 pub mod guard;
+pub mod import;
+#[cfg(test)]
+mod import_tests;
 pub mod lmtp;
 pub mod matching;
 pub mod oauth;
@@ -87,6 +94,12 @@ pub mod codes {
     pub const PASSWORD_REQUIRED: &str = "FETCH_PASSWORD_REQUIRED";
     /// A required field is empty or out of range; `detail` names it.
     pub const INVALID: &str = "FETCH_INVALID";
+    /// Importing the whole account is offered for Gmail only (X-GM-EXT-1).
+    pub const IMPORT_NOT_GMAIL: &str = "FETCH_IMPORT_NOT_GMAIL";
+    /// Gmail does not show All Mail over IMAP (Gmail's settings, Labels).
+    pub const IMPORT_NO_ALL_MAIL: &str = "FETCH_IMPORT_NO_ALL_MAIL";
+    /// Another account of the user is being imported (one at a time).
+    pub const IMPORT_BUSY: &str = "FETCH_IMPORT_BUSY";
 }
 
 /// A failure with a code for the frontend and an English message.
@@ -184,8 +197,11 @@ pub struct FetchService {
     pub oauth: Vec<oauth::Provider>,
     pub(crate) tokens: oauth::TokenCache,
     pub(crate) http: reqwest::Client,
-    /// One fetch or cleanup per account at a time.
+    /// One fetch or cleanup per account at a time (the import takes it per message).
     account_locks: Mutex<HashMap<(String, i64), AccountLock>>,
+    /// Bytes an import may download from one account in 24 hours
+    /// (FETCH_IMPORT_DAILY_MB; Gmail allows about 2.5 GB a day).
+    pub import_daily_bytes: u64,
     pub(crate) workers: worker::Workers,
 }
 
@@ -218,6 +234,7 @@ pub async fn init(
     svc.max_message_bytes = max_message_bytes;
     svc.downloads = Arc::new(tokio::sync::Semaphore::new(config.fetch_max_parallel_downloads.max(1) as usize));
     svc.max_accounts = config.fetch_max_accounts;
+    svc.import_daily_bytes = u64::from(config.fetch_import_daily_mb.max(1)) * 1024 * 1024;
     let svc = Arc::new(svc);
     if !svc.oauth.is_empty() {
         let ids: Vec<&str> = svc.oauth.iter().map(|p| p.id).collect();
@@ -266,6 +283,7 @@ impl FetchService {
             tokens: oauth::TokenCache::default(),
             http: oauth::http_client(),
             account_locks: Mutex::new(HashMap::new()),
+            import_daily_bytes: import::DEFAULT_DAILY_BYTES,
             workers: worker::Workers::default(),
         }
     }

@@ -390,10 +390,15 @@ pub fn ledger_pending(conn: &Connection, account_id: i64, keys: &[String]) -> Re
     Ok(out)
 }
 
-/// Which of `keys` the ledger has settled for the account (not `pending`).
+/// Which of `keys` the ledger has settled for the account (not `pending`),
+/// also by the Message-ID of a message the account's import brought or found
+/// here (so the ongoing fetch does not deliver it again).
 pub fn ledger_known(conn: &Connection, account_id: i64, keys: &[String]) -> Result<HashSet<String>, String> {
     let mut stmt = conn
-        .prepare_cached("SELECT 1 FROM fetch_ledger WHERE account_id = ?1 AND message_key = ?2 AND result != 'pending'")
+        .prepare_cached(
+            "SELECT 1 FROM fetch_ledger WHERE account_id = ?1 AND result != 'pending'
+                 AND (message_key = ?2 OR (message_id = ?2 AND result IN ('import', 'local')))",
+        )
         .map_err(err("ledger lookup"))?;
     let mut out = HashSet::new();
     for k in keys {
@@ -432,11 +437,13 @@ pub fn ledger_rows(conn: &Connection, account_id: i64, keys: &[String]) -> Resul
 }
 
 /// Messages of the account that were not delivered here (refused by the
-/// server here, or too large), and the most recent reason.
+/// server here, or too large), and the most recent reason. The import's own
+/// (see `fetch_import`) are in its summary instead.
 pub fn not_delivered(conn: &Connection, account_id: i64) -> (u32, Option<String>) {
     let count = conn
         .query_row(
-            "SELECT COUNT(*) FROM fetch_ledger WHERE account_id = ?1 AND result NOT IN ('lmtp', 'append', 'local', 'pending')",
+            "SELECT COUNT(*) FROM fetch_ledger WHERE account_id = ?1 AND result NOT IN ('lmtp', 'append', 'local', 'pending')
+                 AND gm_msgid IS NULL AND message_key NOT LIKE 'gmuid:%'",
             [account_id],
             |r| r.get(0),
         )
@@ -444,6 +451,7 @@ pub fn not_delivered(conn: &Connection, account_id: i64) -> (u32, Option<String>
     let last = conn
         .query_row(
             "SELECT result FROM fetch_ledger WHERE account_id = ?1 AND result NOT IN ('lmtp', 'append', 'local', 'pending')
+                 AND gm_msgid IS NULL AND message_key NOT LIKE 'gmuid:%'
              ORDER BY fetched_at DESC, id DESC LIMIT 1",
             [account_id],
             |r| r.get(0),
@@ -627,12 +635,13 @@ pub mod origin {
 }
 
 /// Record the deletion of these cached messages of `folder` (`None`: all of
-/// the folder's), for the ones the fetch ledger has. Call before the rows go.
+/// the folder's), for the ones the fetch ledger has (fetched, or imported).
+/// Call before the rows go.
 pub fn record_deleted(conn: &Connection, folder: &str, uids: Option<&[u32]>, origin: &str, now: i64) -> Result<usize, String> {
     let insert = "INSERT INTO fetch_tombstones (message_key, folder, from_address, date_epoch, size, origin, deleted_at)
          SELECT m.message_id, m.folder, lower(m.from_address), m.date_epoch, m.size, ?2, ?3 FROM messages m
          WHERE m.folder = ?1 AND m.message_id IS NOT NULL
-           AND EXISTS (SELECT 1 FROM fetch_ledger l WHERE l.message_key = m.message_id)";
+           AND EXISTS (SELECT 1 FROM fetch_ledger l WHERE l.message_key = m.message_id OR l.message_id = m.message_id)";
     match uids {
         None => conn.execute(insert, params![folder, origin, now]).map_err(err("record deletions")),
         Some(uids) => {

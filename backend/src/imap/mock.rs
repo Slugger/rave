@@ -53,6 +53,10 @@ pub struct MockImapClient {
     pub created_folders: Mutex<Vec<String>>,
     /// Every `fetch_body` call: (folder, uid).
     pub body_fetches: Mutex<Vec<(String, u32)>>,
+    /// `append_import` of a message containing one of these refuses it.
+    refused_appends: Mutex<Vec<String>>,
+    /// `append_import` gives no APPENDUID (a server without UIDPLUS).
+    no_appenduid: Mutex<bool>,
 }
 
 impl MockImapClient {
@@ -81,7 +85,20 @@ impl MockImapClient {
             missing_folders: Mutex::new(Vec::new()),
             created_folders: Mutex::new(Vec::new()),
             body_fetches: Mutex::new(Vec::new()),
+            refused_appends: Mutex::new(Vec::new()),
+            no_appenduid: Mutex::new(false),
         }
+    }
+
+    /// `append_import` refuses messages containing `marker` (NO, for good).
+    pub fn refuse_appends_containing(&self, marker: &str) {
+        self.refused_appends.lock().unwrap().push(marker.to_string());
+    }
+
+    /// `append_import` answers without APPENDUID.
+    pub fn without_appenduid(self) -> Self {
+        *self.no_appenduid.lock().unwrap() = true;
+        self
     }
 
     /// The `fetch_body` calls so far: (folder, uid).
@@ -554,6 +571,46 @@ impl ImapClient for MockImapClient {
             date.map(str::to_string),
         ));
         Ok(())
+    }
+
+    async fn append_import(
+        &self,
+        creds: &ImapCredentials,
+        folder: &str,
+        message_bytes: &[u8],
+        flags: &[&str],
+        date: Option<&str>,
+    ) -> Result<Option<u32>, ImapError> {
+        if self.refused_appends.lock().unwrap().iter().any(|m| message_bytes.windows(m.len()).any(|w| w == m.as_bytes())) {
+            return Err(ImapError::ProtocolError("NO Message refused".into()));
+        }
+        self.append_dated(creds, folder, message_bytes, flags, date).await?;
+        if *self.no_appenduid.lock().unwrap() {
+            return Ok(None);
+        }
+        let mut next = self.next_uid.lock().unwrap();
+        let uid = *next;
+        *next += 1;
+        Ok(Some(uid))
+    }
+
+    async fn permanent_flags(&self, _creds: &ImapCredentials, folder: &str) -> Result<Vec<String>, ImapError> {
+        if let Some(ref err) = *self.should_fail.lock().unwrap() {
+            return Err(clone_error(err));
+        }
+        let keywordless = self.keywordless_folders.lock().unwrap().iter().any(|f| f == folder);
+        Ok(if keywordless { vec!["\\Seen".into(), "\\Flagged".into()] } else { vec!["\\Seen".into(), "\\*".into()] })
+    }
+
+    async fn find_uids_by_header(&self, _creds: &ImapCredentials, folder: &str, name: &str, value: &str) -> Result<Vec<u32>, ImapError> {
+        let line = format!("{name}: {value}\r\n");
+        let found = self
+            .appended_dated
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(f, m, _, _)| f == folder && m.windows(line.len()).any(|w| w == line.as_bytes()));
+        Ok(if found { vec![1] } else { vec![] })
     }
 
     async fn create_folder(

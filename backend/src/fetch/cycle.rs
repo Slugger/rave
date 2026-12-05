@@ -273,6 +273,9 @@ pub async fn fetch_folder(
                 permit = Some(svc.downloads.clone().acquire_owned().await.map_err(|_| FetchError::new(codes::PROTOCOL, "shutting down"))?);
                 session.fetch_raw(meta.uid, svc.max_message_bytes).await?
             } {
+                // Counted against the account's daily download budget (`import`).
+                let (n, at) = (raw.len() as u64, now());
+                let _ = db::pool::with_user_db(dbm, user_hash, move |c| db::fetch_import::log_bytes(c, id, at, n)).await;
                 // Durably noted before delivering (see the module docs).
                 let entry = ledger_entry(id, remote_name, meta, selected.uid_validity, key, db::fetch_accounts::PENDING);
                 db::pool::with_user_db(dbm, user_hash, move |c| db::fetch_accounts::ledger_begin(c, &entry))

@@ -433,6 +433,8 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
         let mut new_messages = db::messages::get_messages_after_uid(conn, "INBOX", max_uid_before)?;
         // Mail back from snooze is not new: no filter rules, vacation reply or notification.
         new_messages.retain(|m| !crate::snooze::was_returned(&owner, m.message_id.as_deref()));
+        // Nor is mail brought by "Import the whole account" (crate::fetch::import).
+        new_messages.retain(|m| !db::fetch_import::is_quiet(conn, "INBOX", m.uid, m.message_id.as_deref()));
         if new_messages.is_empty() {
             return Ok(InitialData { new_messages, vacation: db::vacation::VacationResponder {
                 enabled: false,
@@ -808,6 +810,41 @@ fn vacation_in_date_range(vacation: &db::vacation::VacationResponder, today: &st
 mod tests {
     use super::*;
     use crate::db::vacation::VacationResponder;
+
+    /// Mail an import put in INBOX is no new mail: no NewMail (so no
+    /// notification or push), no rules.
+    #[tokio::test]
+    async fn imported_mail_is_not_new_mail() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_str().unwrap().to_string();
+        crate::auth::user_data::provision_user_data(&dir, "u1").unwrap();
+        let dbm = db::pool::DbPoolManager::new(dir, 2, std::time::Duration::from_secs(60), 10);
+        db::pool::with_user_db(&dbm, "u1", |c| {
+            db::folders::upsert_folder(c, db::folders::UpsertFolderParams { name: "INBOX", delimiter: None, parent: None, flags_csv: "", is_subscribed: true, total_count: 2, unread_count: 2, uid_validity: 1, highest_modseq: 0 })?;
+            for (uid, mid) in [(1, "<old@x.example>"), (2, "<new@x.example>")] {
+                db::messages::upsert_message(c, "INBOX", uid, db::messages::UpsertMessageParams { message_id: Some(mid), in_reply_to: None, references_header: None, subject: "s", from_address: "a@x.example", from_name: "", to_json: "[]", cc_json: "[]", date: "", date_epoch: 1, flags_csv: "", size: 1, has_attachments: false, snippet: "", reaction: None })?;
+            }
+            db::fetch_import::quiet_by_uid(c, "INBOX", 1, 1)
+        })
+        .await
+        .unwrap();
+        let config: AppConfig = figment::Figment::new().extract().unwrap();
+        let transport = MailTransport::from_config(&config);
+        let smtp: Arc<dyn SmtpClient> = Arc::new(crate::smtp::client::mock::MockSmtpClient::new());
+        let imap: Arc<dyn ImapClient> = Arc::new(crate::imap::client::mock::MockImapClient::new());
+        let bus = EventBus::new();
+        let creds = ImapCredentials { host: "h".into(), port: 993, tls: true, email: "anna@here.example".into(), password: "pw".into() };
+        let mut rx = bus.subscribe("u1").await;
+        let ctx = || MessageProcessingCtx { user_hash: "u1", config: &config, creds: &creds, smtp_client: &smtp, imap_client: &imap, transport: &transport, event_bus: &bus, db_pool_manager: &dbm };
+        process_new_messages(ctx(), 0).await;
+        match rx.try_recv() {
+            Ok(MailEvent::NewMail { count, latest_uid, .. }) => assert_eq!((count, latest_uid), (1, Some(2)), "only the real new mail"),
+            other => panic!("{other:?}"),
+        }
+        db::pool::with_user_db(&dbm, "u1", |c| db::fetch_import::quiet_by_id(c, "INBOX", "<new@x.example>", 1)).await.unwrap();
+        process_new_messages(ctx(), 0).await;
+        assert!(rx.try_recv().is_err(), "only imported mail: no NewMail");
+    }
 
     // --- IdleManager subscriptions ---
 
