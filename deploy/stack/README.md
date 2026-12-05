@@ -61,7 +61,8 @@ proxy, or with `docker compose --profile caddy up -d` if the host has none.
 
 ## Users
 
-Rave has no admin pages; users are managed with `./rave-stack` next to the compose file:
+Users are managed with `./rave-stack` next to the compose file, or by an administrator in
+the web ([Administrators](#administrators)):
 
 | Command | What it does |
 |---|---|
@@ -71,6 +72,7 @@ Rave has no admin pages; users are managed with `./rave-stack` next to the compo
 | `./rave-stack export anna@example.com [file]` | A `.tar.gz` with the user's home (Maildir, Sieve scripts) and Rave data. |
 | `./rave-stack deluser anna@example.com` | Offers an export, asks you to type the login, then removes the login, the home and the Rave data. |
 | `./rave-stack backup /backups` | A consistent copy of all volumes ([Backup and restore](#backup-and-restore)). |
+| `./rave-stack admin anna@example.com on` | Makes the user an administrator (`off` undoes it; no login lists them). `adduser --admin` does it when adding. |
 
 The **login is the user's full e-mail address in lower case**, e.g. `anna@example.com`. Users on
 different domains never collide. It does not have to be an address that receives mail here (no
@@ -97,6 +99,40 @@ echo '{"op":"disable","username":"anna@example.com"}' |
 ```
 
 (`enable` undoes it; `list` prints the logins with a `disabled` flag.)
+
+### Administrators
+
+The logins in `RAVE_ADMINS` (in `.env`, comma-separated) manage users in the web, under
+**Settings → Administration → Users**. Only the host changes who they are, so a taken-over
+admin session cannot make another administrator:
+
+```sh
+./rave-stack adduser --admin anna@example.com   # a new user who is an administrator
+./rave-stack admin bob@example.com on           # or an existing one (off to undo)
+docker compose up -d rave                       # Rave reads RAVE_ADMINS at start
+```
+
+The Users tab lists everyone in the passwd-file with when and by whom they were added, their
+last sign-in to Rave, the size of their Rave data and whether they use two-step verification.
+An administrator can:
+
+- **Add user**: Rave makes a one-time password (24 random characters) and shows it once, with a
+  copy button. Give it to the user; at their first sign-in they must choose their own before
+  anything else opens.
+- **Reset password**: a new one-time password, shown once; the user is signed out everywhere and
+  must choose a new one at the next sign-in.
+- **Disable / Enable**: the login is switched off (`nologin`, as above) and the user signed out
+  everywhere; mail is kept and still delivered. Rave also records it in its own database
+  (`server.sqlite` in the `rave-data` volume), so the user stays out after a restart even if the
+  passwd-file is edited by hand.
+
+Each of these asks for the administrator's own password again (and the two-step code, if they
+have one) at most every ten minutes, and goes into the administrators' log shown below the list.
+Additions and resets are limited to ten per administrator in ten minutes. Administrators cannot
+reset or disable themselves or another administrator in the web (use `./rave-stack`). Two-step
+verification is strongly recommended for administrators; the tab says so until it is on.
+Deleting users and exporting their mail stay on the command line (`deluser`, `export`);
+`deluser` also removes the user's record from `server.sqlite` (the log keeps its entries).
 
 ## Sending
 
@@ -558,7 +594,10 @@ It checks: Rave's health; two users made with `rave-stack`; sign-in; IMAP from R
 Dovecot; a filter saved over ManageSieve; mail fetched from the provider and delivered over
 LMTP with the Sieve rule applied (folder and flag); that each user sees only their own mail;
 that Tika is reachable from Rave; that sending without a *Send through* server is refused
-clearly; `passwd`, `export`, `list`, and that `deluser` removes exactly one user. A second phase
+clearly; `passwd`, `export`, `list`; administration in the web (`rave-stack admin`, the
+re-authentication, a user added with a one-time password she must change first, disabled across
+a restart, enabled again, a non-administrator refused, the log, `deluser` forgetting her in
+`server.sqlite`); and that `deluser` removes exactly one user. A second phase
 mounts a Maildir made by the test in the fs layout with a UTF-8 folder (`Köp`) and a bare login,
 and checks the folders in Rave and an LMTP delivery filed by Sieve into `Köp` on disk.
 

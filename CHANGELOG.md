@@ -69,6 +69,18 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Administration → Users** for the administrators named in `RAVE_ADMINS`, on a server with a
+  user directory helper (`USER_DIRECTORY_COMMAND`; the stack's built-in passwd-file helper):
+  the users with their Rave data, last sign-in and two-step status; add a user or reset a
+  password with a one-time password shown once, which the user must replace at the next sign-in
+  (every other API call answers `PASSWORD_CHANGE_REQUIRED` meanwhile, and the app shows only the
+  new-password screen); disable and enable (signed out everywhere, kept out across restarts by
+  Rave's server database, even if the mail server would accept them); the administrators' log.
+  Admin calls need the password (and two-step code) re-entered within ten minutes, additions and
+  resets are rate limited, and administrators cannot act on themselves or each other in the web.
+  In the stack: `rave-stack admin <login> on|off` and `adduser --admin`; `deluser` also forgets
+  the user in `server.sqlite` (`rav-email-server server-db forget <login>`). The user directory
+  helper's `add` of an existing login now exits 4.
 - **Password change in the stack**: Settings → Security → Password now works in
   `deploy/stack`. A built-in user directory helper (`rav-email-server user-directory passwd-file
   <path>`) edits Dovecot's passwd-file with the same lock as `rave-stack`, writes ARGON2ID hashes

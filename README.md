@@ -169,7 +169,9 @@ All configuration is via environment variables. The essentials:
 | `TRUSTED_PROXIES`            | none          | Comma-separated CIDRs whose forwarded-IP headers are trusted for rate limiting |
 | `PASSWORD_CHANGE_COMMAND`    | none          | Helper program that changes mailbox passwords; enables Settings → Security → Password |
 | `PASSWORD_MIN_LENGTH`        | `8`           | Minimum length of a new password                                              |
-| `PASSWORD_CHANGE_TIMEOUT_SECS` | `10`        | Seconds the password helper may run before it is killed                       |
+| `PASSWORD_CHANGE_TIMEOUT_SECS` | `10`        | Seconds the password helper (and the user directory helper) may run before it is killed |
+| `USER_DIRECTORY_COMMAND`     | none          | User directory helper (list, add, reset, disable, enable users); enables Settings → Administration → Users for `RAVE_ADMINS`. Also changes passwords when `PASSWORD_CHANGE_COMMAND` is unset |
+| `RAVE_ADMINS`                | none          | Administrators: logins, comma-separated (case does not matter). Only settable here, never from the web |
 | `RUST_LOG`                   | `info`        | Log level filter                                                               |
 
 | `SIEVE_SCRIPT` | none | Edit this server-side script as the filter rules (a name, or `active`). Needs `SIEVE_HOST`. Without it, rules stay in SQLite as upstream. |
@@ -233,6 +235,22 @@ user-directory passwd-file /etc/dovecot/passwd"` (ARGON2ID hashes in Dovecot's
 format, the same `<file>.lock` flock as [`deploy/stack/rave-stack`](deploy/stack/rave-stack);
 Rave must be allowed to write the file and its directory). The stack is set up
 this way ([deploy/stack/README.md](deploy/stack/README.md#users)).
+
+### Administrators
+
+With `USER_DIRECTORY_COMMAND` set (same contract as above, with an `op` in the
+request: `list` prints `{"users":[{"username","disabled"}]}` on stdout, `add`,
+`set_password`, `disable`, `enable`; exit `4` when `add` finds the login
+taken), the logins in `RAVE_ADMINS` get Settings → Administration → Users:
+the users with their Rave data size, last sign-in and two-step status; *Add
+user* and *Reset password* with a generated one-time password shown once (the
+user must choose their own at the next sign-in, and is signed out
+everywhere on a reset); *Disable* and *Enable*; and a log of every action.
+Every admin call checks `RAVE_ADMINS` again and wants the administrator's
+password (and two-step code) re-entered within the last ten minutes.
+Administrators cannot reset or disable themselves or each other in the web.
+A disabled user stays disabled across restarts (Rave's own record in
+`DATA_DIR/server.sqlite`), even if the mail server would let them in.
 
 ## Tech Stack
 
