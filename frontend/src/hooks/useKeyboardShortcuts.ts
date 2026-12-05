@@ -52,6 +52,7 @@ function focusSettingsSearch() {
 
 export function useKeyboardShortcuts() {
   const activeFolder = useUiStore((s) => s.activeFolder);
+  const activeYear = useUiStore((s) => s.activeYear);
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
   const selectMessage = useUiStore((s) => s.selectMessage);
   const setActiveFolder = useUiStore((s) => s.setActiveFolder);
@@ -65,7 +66,7 @@ export function useKeyboardShortcuts() {
   const updateFlags = useUpdateFlags();
   const moveMessage = useMoveMessage();
   const deleteMessage = useDeleteMessage();
-  const { data } = useMessages(activeFolder);
+  const { data } = useMessages(activeFolder, activeYear);
   const { data: messageData } = useMessage(activeFolder, selectedMessageUid ?? 0);
   const { data: identities } = useIdentities();
 

@@ -8,6 +8,7 @@ function currentView(s: UiState): UrlView {
   return {
     viewMode: s.viewMode,
     folder: s.activeFolder,
+    year: s.activeYear,
     tagId: s.activeTagId,
     uid: s.selectedMessageUid,
     query: s.searchActive && s.searchQuery ? s.searchQuery : null,
@@ -40,8 +41,9 @@ function applyView(v: UrlView) {
   // Changing folder/tag clears the selection, so only do it when it differs.
   if (v.tagId) {
     if (v.tagId !== s.activeTagId) s.setActiveTag(v.tagId);
-  } else if (v.folder !== s.activeFolder || s.activeTagId) {
-    s.setActiveFolder(v.folder);
+  } else if (v.folder !== s.activeFolder || v.year !== s.activeYear || s.activeTagId) {
+    if (v.year !== null) s.setActiveYear(v.folder, v.year);
+    else s.setActiveFolder(v.folder);
   }
   if (v.query) {
     if (v.query !== s.searchQuery || !s.searchActive) {
@@ -93,6 +95,7 @@ export function useUrlSync() {
       const onlySearch =
         before.viewMode === after.viewMode &&
         before.folder === after.folder &&
+        before.year === after.year &&
         before.tagId === after.tagId &&
         before.uid === after.uid &&
         before.settingsTab === after.settingsTab &&

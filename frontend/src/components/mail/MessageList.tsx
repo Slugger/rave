@@ -24,6 +24,7 @@ import { MessageListItem } from "./MessageListItem";
 import { SnoozeSheet } from "./SnoozeSheet";
 import { useRowSwipe } from "@/hooks/useSwipeActions";
 import { formatFolderName, isDraftsFolder } from "./FolderTree";
+import { withYear } from "@/lib/messageLists";
 import { BulkActionBar } from "./BulkActionBar";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -101,6 +102,7 @@ export function MessageList() {
   const t = useTranslations("mailList");
   const tc = useTranslations("common");
   const activeFolder = useUiStore((s) => s.activeFolder);
+  const activeYear = useUiStore((s) => s.activeYear);
   const snoozedFolder = useSnoozedFolder();
   const inSnoozed = activeFolder === snoozedFolder;
   const snoozeTimes = useSnoozeTimes();
@@ -129,7 +131,7 @@ export function MessageList() {
   const clearBulkSelection = useUiStore((s) => s.clearBulkSelection);
   const shouldAnimateRows = effectiveAnimationMode !== "off";
 
-  const folderQuery = useMessages(activeFolder);
+  const folderQuery = useMessages(activeFolder, activeYear);
   const tagQuery = useTagMessages(activeTagId);
   const { data: tagsData } = useTags();
 
@@ -167,14 +169,15 @@ export function MessageList() {
     // useIsMobile is false during the first render, so ask the browser directly.
     const phone = isMobile || window.matchMedia("(max-width: 767px)").matches;
     if (isTagView || phone || newestUid === undefined) return;
-    if (autoOpenedFor.current === activeFolder) return;
-    autoOpenedFor.current = activeFolder;
+    const visit = `${activeFolder}\n${activeYear ?? ""}`;
+    if (autoOpenedFor.current === visit) return;
+    autoOpenedFor.current = visit;
     // Not without a reading pane: the message would cover the list.
     const { selectedMessageUid: current, readingPane, bulkSelectMode: bulk } = useUiStore.getState();
     if (current !== null || readingPane === "off" || bulk) return;
     if (isDraftsFolder(activeFolder)) return;
     autoOpenMessage(newestUid);
-  }, [activeFolder, newestUid, isTagView, isMobile, autoOpenMessage]);
+  }, [activeFolder, activeYear, newestUid, isTagView, isMobile, autoOpenMessage]);
 
   // Swipe actions on the phone's rows (Settings → Mobile).
   const { swipe, snoozeTarget, closeSnooze, pickSnooze } = useRowSwipe(isMobile, effectiveAnimationMode === "off");
@@ -308,7 +311,7 @@ export function MessageList() {
   // the scroll position of the folder before.
   useLayoutEffect(() => {
     if (parentRef.current) parentRef.current.scrollTop = 0;
-  }, [activeFolder, activeTagId]);
+  }, [activeFolder, activeYear, activeTagId]);
 
   // Scroll the virtualizer to keep the keyboard-selected message visible
   // with a 3-row buffer so the user can preview upcoming messages.
@@ -466,7 +469,7 @@ export function MessageList() {
             </button>
           )}
           <h2 className="text-sm font-semibold">
-            {isTagView ? t("tagTitle", { name: activeTagName ?? "…" }) : formatFolderName(activeFolder)}
+            {isTagView ? t("tagTitle", { name: activeTagName ?? "…" }) : withYear(formatFolderName(activeFolder), activeYear)}
           </h2>
         </div>
         <div className="flex items-center gap-1.5">

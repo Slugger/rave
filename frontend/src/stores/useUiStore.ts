@@ -80,6 +80,8 @@ export interface AnimationModeState {
 
 export interface UiState {
   activeFolder: string;
+  /** The year of the archive shown (archive by year), or null for the whole folder. */
+  activeYear: number | null;
   selectedMessageUid: number | null;
   /** The selected message was opened automatically (newest on folder open), not by the user. */
   selectedAutoOpened: boolean;
@@ -126,6 +128,8 @@ export interface UiState {
 
   setActiveTag: (tagId: string | null) => void;
   setActiveFolder: (folder: string) => void;
+  /** Open one year of a folder (null: the whole folder). */
+  setActiveYear: (folder: string, year: number | null) => void;
   selectMessage: (uid: number | null) => void;
   /** Show a message without the user picking it; it is not marked read until they do. */
   autoOpenMessage: (uid: number) => void;
@@ -167,6 +171,7 @@ const initial = loadSettings();
 
 export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set) => ({
   activeFolder: "INBOX",
+  activeYear: null,
   selectedMessageUid: null,
   selectedAutoOpened: false,
   sidebarWidth: initial.sidebarWidth,
@@ -201,9 +206,11 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   readingShowHeaders: false,
 
   setActiveTag: (tagId) =>
-    set({ activeTagId: tagId, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
+    set({ activeTagId: tagId, activeYear: null, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
   setActiveFolder: (folder) =>
-    set({ activeFolder: folder, activeTagId: null, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
+    set({ activeFolder: folder, activeYear: null, activeTagId: null, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
+  setActiveYear: (folder, year) =>
+    set({ activeFolder: folder, activeYear: year, activeTagId: null, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
   selectMessage: (uid) => set({ selectedMessageUid: uid, selectedAutoOpened: false, mobilePanelView: uid !== null ? "reading" : "list", readingShowHeaders: false }),
   autoOpenMessage: (uid) => set({ selectedMessageUid: uid, selectedAutoOpened: true, readingShowHeaders: false }),
   setSidebarWidth: (width) => {

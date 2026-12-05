@@ -52,6 +52,30 @@ describe("useUrlSync", () => {
     expect(window.location.hash).toBe("#/settings/filters");
   });
 
+  it("restores and navigates years of the archive", () => {
+    window.history.replaceState(null, "", "/mail#/mail/Archive?year=2024");
+    renderHook(() => useUrlSync());
+    expect(useUiStore.getState().activeFolder).toBe("Archive");
+    expect(useUiStore.getState().activeYear).toBe(2024);
+    expect(window.location.hash).toBe("#/mail/Archive?year=2024");
+
+    act(() => useUiStore.getState().setActiveYear("Archive", 2023));
+    expect(window.location.hash).toBe("#/mail/Archive?year=2023");
+    act(() => useUiStore.getState().selectMessage(5));
+    expect(window.location.hash).toBe("#/mail/Archive/5?year=2023");
+    act(() => useUiStore.getState().setActiveFolder("Archive"));
+    expect(window.location.hash).toBe("#/mail/Archive");
+    expect(useUiStore.getState().activeYear).toBeNull();
+
+    // Back to the year.
+    act(() => {
+      window.history.replaceState(null, "", "/mail#/mail/Archive?year=2023");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(useUiStore.getState().activeYear).toBe(2023);
+    expect(useUiStore.getState().activeFolder).toBe("Archive");
+  });
+
   it("sends old settings links to where the settings moved", () => {
     window.history.replaceState(null, "", "/mail#/settings/display");
     renderHook(() => useUrlSync());

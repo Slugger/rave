@@ -19,24 +19,42 @@ import { noteOwnFlagChange } from "@/lib/ownFlagChanges";
 import type { FoldersResponse } from "@/types/folder";
 import type { MessagesResponse, MessageDetail, MessageHeader } from "@/types/message";
 import type { BulkMessageOpResponse } from "@/types/generated/BulkMessageOpResponse";
+import {
+  folderYearsKey,
+  messageListKey,
+  newYearTzOffset,
+  patchMessageLists,
+  restoreMessageLists,
+  shownListKey,
+  snapshotMessageLists,
+} from "@/lib/messageLists";
 
 const PER_PAGE = 50;
 
-export function useMessages(folder: string) {
+/** Whether a loaded list holds the message. */
+function listHolds(list: InfiniteData<MessagesResponse>, uid: number): boolean {
+  return list.pages.some((p) => p.messages.some((m) => m.uid === uid));
+}
+
+/**
+ * A folder's message list, or (with `year`) the list of one year of it: the
+ * archive by year, the same paged list limited to the messages of that year.
+ */
+export function useMessages(folder: string, year: number | null = null) {
   const queryClient = useQueryClient();
   const { status } = useWsStatus();
   // Folder ids come from the folder list; asking before it has loaded (right
   // after a reload) would fail and flash an error.
   const foldersLoaded = !!useFolders().data;
   return useInfiniteQuery({
-    queryKey: ["messages", folder],
+    queryKey: messageListKey(folder, year),
     // Conversation view off: one row per message. Read when fetching; a
     // change of the setting drops the cached lists (applyConversationView).
     queryFn: ({ pageParam = 0 }) =>
       apiGet<MessagesResponse>(
         `/folders/${encodeURIComponent(resolveFolderId(queryClient, folder))}/messages?page=${pageParam}&per_page=${PER_PAGE}${
           useUiStore.getState().conversationView ? "" : "&threads=false"
-        }`,
+        }${year === null ? "" : `&year=${year}&tz_offset=${newYearTzOffset()}`}`,
       ),
     initialPageParam: 0,
     getNextPageParam: (lastPage) => {
@@ -79,7 +97,7 @@ function fetchMessage(queryClient: QueryClient, folder: string, uid: number): Pr
  * on to it (j / arrow down, or after archiving or deleting) shows it at once.
  */
 export function prefetchNextMessage(queryClient: QueryClient, folder: string, uid: number): void {
-  const list = queryClient.getQueryData<InfiniteData<MessagesResponse>>(["messages", folder]);
+  const list = queryClient.getQueryData<InfiniteData<MessagesResponse>>(shownListKey(folder));
   if (!list) return;
   const messages = list.pages.flatMap((p) => p.messages);
   const idx = messages.findIndex((m) => m.uid === uid);
@@ -192,8 +210,8 @@ export function useUpdateFlags() {
         return { ...old, flags: apply(old.flags) };
       });
 
-      queryClient.setQueryData<InfiniteData<MessagesResponse>>(["messages", folder], (old) => {
-        if (!old) return old;
+      // Every loaded list of the folder: the whole one and the year shown.
+      patchMessageLists(queryClient, folder, (old) => {
         return {
           ...old,
           pages: old.pages.map((page) => ({
@@ -232,7 +250,9 @@ export function useUpdateFlags() {
       }
       return { foldersPatched: true, inList };
     },
-    onSuccess: (_data, { folder }, context) => {
+    onSuccess: (_data, { folder, flags }, context) => {
+      // The unread counts of the archive's years (if shown).
+      if (flags.includes("\\Seen")) void queryClient.invalidateQueries({ queryKey: folderYearsKey(folder) });
       // A message not in the caches could not be patched there.
       if (!context?.foldersPatched) void queryClient.invalidateQueries({ queryKey: ["folders"] });
       if (!context?.inList) void queryClient.invalidateQueries({ queryKey: ["messages", folder] });
@@ -269,7 +289,7 @@ export function useMoveMessage() {
       // Auto-advance: if the moved message is selected, select the next (or previous) message.
       const { selectedMessageUid, selectMessage } = useUiStore.getState();
       if (selectedMessageUid === uid) {
-        const prev = queryClient.getQueryData<InfiniteData<MessagesResponse>>(["messages", fromFolder]);
+        const prev = queryClient.getQueryData<InfiniteData<MessagesResponse>>(shownListKey(fromFolder));
         if (prev) {
           const allMessages = prev.pages.flatMap((p) => p.messages);
           const idx = allMessages.findIndex((m) => m.uid === uid);
@@ -286,36 +306,31 @@ export function useMoveMessage() {
         queryClient.cancelQueries({ queryKey: ["messages", toFolder] })
       ]);
 
-      const prevFrom = queryClient.getQueryData<InfiniteData<MessagesResponse>>(
-        ["messages", fromFolder],
-      );
+      // The source folder's lists (whole, and a year of it) and the destination's.
+      const prevFrom = snapshotMessageLists(queryClient, fromFolder);
       const prevTo = queryClient.getQueryData<InfiniteData<MessagesResponse>>(
         ["messages", toFolder],
       );
 
       // Find the message in the source folder cache.
       let movedMsg: MessageHeader | undefined;
-      if (prevFrom) {
-        for (const page of prevFrom.pages) {
+      for (const [, list] of prevFrom) {
+        for (const page of list?.pages ?? []) {
           movedMsg = page.messages.find((m) => m.uid === uid);
           if (movedMsg) break;
         }
+        if (movedMsg) break;
       }
 
       // Remove from source folder cache.
-      if (prevFrom) {
-        queryClient.setQueryData<InfiniteData<MessagesResponse>>(
-          ["messages", fromFolder],
-          {
-            ...prevFrom,
-            pages: prevFrom.pages.map((page) => ({
-              ...page,
-              messages: page.messages.filter((m) => m.uid !== uid),
-              total_count: Math.max(0, page.total_count - 1),
-            })),
-          },
-        );
-      }
+      patchMessageLists(queryClient, fromFolder, (old) => ({
+        ...old,
+        pages: old.pages.map((page) => ({
+          ...page,
+          messages: page.messages.filter((m) => m.uid !== uid),
+          total_count: Math.max(0, page.total_count - (listHolds(old, uid) ? 1 : 0)),
+        })),
+      }));
 
       // Insert into destination folder cache (first page) with a placeholder
       // UID. The background refetch will reconcile with the real UID.
@@ -344,11 +359,9 @@ export function useMoveMessage() {
 
       return { prevFrom, prevTo };
     },
-    onError: (_err, { fromFolder, toFolder }, context) => {
+    onError: (_err, { toFolder }, context) => {
       // Rollback on failure.
-      if (context?.prevFrom) {
-        queryClient.setQueryData(["messages", fromFolder], context.prevFrom);
-      }
+      restoreMessageLists(queryClient, context?.prevFrom);
       if (context?.prevTo) {
         queryClient.setQueryData(["messages", toFolder], context.prevTo);
       }
@@ -371,7 +384,7 @@ export function useDeleteMessage() {
       // Auto-advance: if the deleted message is selected, select the next (or previous) message.
       const { selectedMessageUid, selectMessage } = useUiStore.getState();
       if (selectedMessageUid === uid) {
-        const prev = queryClient.getQueryData<InfiniteData<MessagesResponse>>(["messages", folder]);
+        const prev = queryClient.getQueryData<InfiniteData<MessagesResponse>>(shownListKey(folder));
         if (prev) {
           const allMessages = prev.pages.flatMap((p) => p.messages);
           const idx = allMessages.findIndex((m) => m.uid === uid);
@@ -384,28 +397,19 @@ export function useDeleteMessage() {
 
       // Optimistic removal from cache.
       await queryClient.cancelQueries({ queryKey: ["messages", folder] });
-      const prev = queryClient.getQueryData<InfiniteData<MessagesResponse>>(
-        ["messages", folder],
-      );
-      if (prev) {
-        queryClient.setQueryData<InfiniteData<MessagesResponse>>(
-          ["messages", folder],
-          {
-            ...prev,
-            pages: prev.pages.map((page) => ({
-              ...page,
-              messages: page.messages.filter((m) => m.uid !== uid),
-              total_count: Math.max(0, page.total_count - 1),
-            })),
-          },
-        );
-      }
+      const prev = snapshotMessageLists(queryClient, folder);
+      patchMessageLists(queryClient, folder, (old) => ({
+        ...old,
+        pages: old.pages.map((page) => ({
+          ...page,
+          messages: page.messages.filter((m) => m.uid !== uid),
+          total_count: Math.max(0, page.total_count - (listHolds(old, uid) ? 1 : 0)),
+        })),
+      }));
       return { prev };
     },
-    onError: (_err, { folder }, context) => {
-      if (context?.prev) {
-        queryClient.setQueryData(["messages", folder], context.prev);
-      }
+    onError: (_err, _vars, context) => {
+      restoreMessageLists(queryClient, context?.prev);
     },
     onSettled: (_, _err, { folder }) => {
       queryClient.invalidateQueries({ queryKey: ["messages", folder] });

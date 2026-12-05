@@ -16,6 +16,7 @@ import {
   ChevronRight,
   Settings,
   AlarmClock,
+  CalendarDays,
 } from "lucide-react";
 import { useIsFetching } from "@tanstack/react-query";
 import { useFolders, useRenameFolder } from "@/hooks/useFolders";
@@ -29,7 +30,7 @@ import { CreateFolderDialog } from "@/components/mail/CreateFolderDialog";
 import { AccountSwitcher } from "@/components/accounts/AccountSwitcher";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { cn } from "@/lib/utils";
-import { formatFileSize } from "@/lib/i18n/format";
+import { formatFileSize, formatNumber } from "@/lib/i18n/format";
 import { decodeImapUtf7, encodeImapUtf7 } from "@/lib/imapUtf7";
 import { TagSection } from "@/components/mail/TagSection";
 import { SavedSearchSection } from "@/components/mail/SavedSearchSection";
@@ -38,6 +39,9 @@ import type { Folder as FolderType } from "@/types/folder";
 import { translate, useTranslations } from "@/lib/i18n";
 import { useSnoozedFolder } from "@/hooks/useSnooze";
 import { snoozedFolderName } from "@/lib/snoozedFolder";
+import { findSpecialFolder } from "@/lib/swipe";
+import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
+import { useFolderYears } from "@/hooks/useFolderYears";
 
 // ---------------------------------------------------------------------------
 // Public helpers (used by MessageList and other components)
@@ -341,11 +345,14 @@ function FolderItem({
   useSnoozedFolder();
   const openMenuRef = useRef<((pos: { x: number; y: number }) => void) | null>(null);
   const activeFolder = useUiStore((s) => s.activeFolder);
+  const activeYear = useUiStore((s) => s.activeYear);
   const setActiveFolder = useUiStore((s) => s.setActiveFolder);
   const clearSearch = useUiStore((s) => s.clearSearch);
   const shouldAnimate = useUiStore((s) => s.effectiveAnimationMode) !== "off";
-  const isActive = activeFolder === folder.name;
-  const isFetching = useIsFetching({ queryKey: ["messages", folder.name] });
+  // One of its years open (archive by year): that year's row is the active one.
+  const isActive = activeFolder === folder.name && activeYear === null;
+  // The folder's lists, not the archive's year counts.
+  const isFetching = useIsFetching({ queryKey: ["messages", folder.name], predicate: (q) => q.queryKey[2] !== "years" });
   const moveMessage = useMoveMessage();
   const [isDragOver, setIsDragOver] = useState(false);
   const dragCounter = useRef(0);
@@ -544,15 +551,25 @@ function FolderTreeNodeItem({
   setRenamingFolder,
   collapsed,
   onToggle,
+  yearsFolder,
+  yearsOpen,
+  onToggleYears,
 }: {
   node: TreeNode;
   renamingFolder: string | null;
   setRenamingFolder: (name: string | null) => void;
   collapsed: Set<string>;
   onToggle: (name: string) => void;
+  /** The folder shown by year (the archive), or null. */
+  yearsFolder: string | null;
+  yearsOpen: boolean;
+  onToggleYears: () => void;
 }) {
-  const isCollapsed = collapsed.has(node.folder.name);
-  const hasChildren = node.children.length > 0;
+  const withYears = node.folder.name === yearsFolder;
+  // The archive's years start collapsed; opening a year (a link, Back) shows them.
+  const yearShown = useUiStore((s) => withYears && s.activeFolder === node.folder.name && s.activeYear !== null);
+  const isCollapsed = withYears ? !(yearsOpen || yearShown) : collapsed.has(node.folder.name);
+  const hasChildren = node.children.length > 0 || withYears;
 
   return (
     <>
@@ -562,11 +579,12 @@ function FolderTreeNodeItem({
         depth={node.depth}
         hasChildren={hasChildren}
         isCollapsed={isCollapsed}
-        onToggleCollapse={() => onToggle(node.folder.name)}
+        onToggleCollapse={() => (withYears ? onToggleYears() : onToggle(node.folder.name))}
         isRenaming={renamingFolder === node.folder.name}
         onStartRename={() => setRenamingFolder(node.folder.name)}
         onEndRename={() => setRenamingFolder(null)}
       />
+      {!isCollapsed && withYears && <ArchiveYears folder={node.folder.name} depth={node.depth + 1} />}
       {!isCollapsed &&
         node.children.map((child) => (
           <FolderTreeNodeItem
@@ -576,10 +594,112 @@ function FolderTreeNodeItem({
             setRenamingFolder={setRenamingFolder}
             collapsed={collapsed}
             onToggle={onToggle}
+            yearsFolder={yearsFolder}
+            yearsOpen={yearsOpen}
+            onToggleYears={onToggleYears}
           />
         ))}
     </>
   );
+}
+
+// ---------------------------------------------------------------------------
+// Archive by year: virtual year entries under the archive folder
+// ---------------------------------------------------------------------------
+
+/**
+ * The years of the archive folder, newest first, each opening the folder's
+ * list limited to that year. Counted from Rave's cache: while that does not
+ * hold the whole folder yet, a line says how far it has got (the server
+ * fills it in the background and the counts follow).
+ */
+function ArchiveYears({ folder, depth }: { folder: string; depth: number }) {
+  const t = useTranslations("folderTree");
+  const activeFolder = useUiStore((s) => s.activeFolder);
+  const activeYear = useUiStore((s) => s.activeYear);
+  const setActiveYear = useUiStore((s) => s.setActiveYear);
+  const clearSearch = useUiStore((s) => s.clearSearch);
+  const { data, isPending } = useFolderYears(folder, true);
+  const indentPx = 8 + depth * 8;
+
+  if (isPending) {
+    return (
+      <div className="flex items-center py-1.5" style={{ paddingLeft: `${indentPx + 24}px` }}>
+        <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-hidden />
+      </div>
+    );
+  }
+  if (!data) return null;
+
+  return (
+    <div role="group" aria-label={t("archiveYears", { folder: formatFolderName(folder) })} className="flex flex-col gap-0.5">
+      {data.years.map(({ year, count, unread }) => {
+        const isActive = activeFolder === folder && activeYear === year;
+        const label = [String(year), t("yearMessages", { count }), unread > 0 ? t("yearUnread", { count: unread }) : null]
+          .filter(Boolean)
+          .join(", ");
+        return (
+          <button
+            key={year}
+            type="button"
+            data-year={year}
+            aria-label={label}
+            aria-current={isActive ? "page" : undefined}
+            onClick={() => {
+              clearSearch();
+              setActiveYear(folder, year);
+            }}
+            className={cn(
+              "flex items-center gap-2 rounded-md py-1.5 pr-3 text-sm transition-colors",
+              isActive
+                ? "bg-primary/10 font-semibold text-primary active:bg-primary/15"
+                : "text-sidebar-foreground/80 hover:bg-sidebar-foreground/10 active:bg-sidebar-foreground/15",
+            )}
+            style={{ paddingLeft: `${indentPx + 24}px` }}
+          >
+            <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="flex-1 truncate text-left tabular-nums">{year}</span>
+            {unread > 0 && (
+              <span className="text-[11px] font-semibold tabular-nums text-primary" aria-hidden>
+                {formatNumber(unread)}
+              </span>
+            )}
+            <span className="text-xs tabular-nums text-muted-foreground" aria-hidden>
+              {formatNumber(count)}
+            </span>
+          </button>
+        );
+      })}
+      {!data.complete && (
+        <div
+          className="flex items-center gap-1.5 py-1 pr-3 text-[11px] leading-tight text-muted-foreground"
+          style={{ paddingLeft: `${indentPx + 24}px` }}
+          role="status"
+        >
+          <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden />
+          <span>{t("yearsSyncing", { cached: formatNumber(data.cached_count), total: formatNumber(data.total_count) })}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const ARCHIVE_YEARS_OPEN_KEY = "rav-archive-years-open";
+
+function loadYearsOpen(): boolean {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(ARCHIVE_YEARS_OPEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveYearsOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(ARCHIVE_YEARS_OPEN_KEY, open ? "1" : "0");
+  } catch {
+    // Private mode or storage disabled: the years start collapsed next time.
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -675,6 +795,26 @@ export function FolderTree() {
   // Set of folder names that are currently collapsed.  Empty = all expanded.
   // Kept in localStorage so the tree looks the same after a reload.
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsedFolders);
+  // Archive by year: on unless switched off; the years start collapsed.
+  const { data: prefs } = useDisplayPreferences();
+  const [yearsOpen, setYearsOpen] = useState<boolean>(loadYearsOpen);
+  const toggleYearsOpen = useCallback(() => {
+    setYearsOpen((open) => {
+      saveYearsOpen(!open);
+      return !open;
+    });
+  }, []);
+  const yearsFolder = useMemo(
+    () => (data && prefs?.archive_by_year !== false ? findSpecialFolder(data.folders, "archive") : null),
+    [data, prefs?.archive_by_year],
+  );
+  // Switched off while a year is open: show the whole folder.
+  const archiveByYearOff = prefs?.archive_by_year === false;
+  useEffect(() => {
+    if (!archiveByYearOff) return;
+    const { activeYear, activeFolder, setActiveFolder } = useUiStore.getState();
+    if (activeYear !== null) setActiveFolder(activeFolder);
+  }, [archiveByYearOff]);
 
   const toggleCollapsed = useCallback((name: string) => {
     setCollapsed((prev) => {
@@ -731,6 +871,9 @@ export function FolderTree() {
                 setRenamingFolder={setRenamingFolder}
                 collapsed={collapsed}
                 onToggle={toggleCollapsed}
+                yearsFolder={yearsFolder}
+                yearsOpen={yearsOpen}
+                onToggleYears={toggleYearsOpen}
               />
             ))}
           </div>

@@ -72,6 +72,16 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Archive by year.** The archive folder (the one the archive swipe uses) lists its years in the
+  folder tree, newest first, each with its number of messages and, subtly, its unread ones;
+  collapsed until opened. A year opens the archive's usual list limited to that year (paged,
+  sorted by date, every action works), and the address says so (`#/mail/Archive?year=2025`) so
+  reload and Back/Forward keep it. Years are counted in the browser's time zone from Rave's cache;
+  while the cache does not hold the whole folder yet the tree says how many messages are counted
+  so far and the sync fills in the rest. The counts follow mail moved into or out of the archive.
+  On by default: Settings → Reading → *Show the archive by year*. `GET /api/folders/{id}/years`,
+  and `year` + `tz_offset` on the folder's message list; V074 (a small partial index of unread
+  messages, and the setting).
 - **Import the whole account (Gmail).** *Existing mail* is now *Only new mail*, *The last N days*
   or, for Gmail, *The whole account* (never preselected). The account card first shows the
   estimate (messages, size, days at the daily limit, room here), then imports Gmail's All Mail

@@ -143,6 +143,8 @@
       "paneOff": "Av",
       "conversationView": "Konversationsvy",
       "conversationViewDescription": "Samla meddelanden i samma konversation på en rad",
+      "archiveByYear": "Visa arkivet per år",
+      "archiveByYearDescription": "Visa arkivmappens år under den i mapplistan, vart och ett med antal meddelanden. Ett år öppnar arkivets meddelanden från det året.",
       "markRead": "Markera som läst",
       "markReadDescription": "När ett öppnat meddelande markeras som läst. Går du vidare innan dess förblir det oläst.",
       "markReadOnOpen": "När det öppnas",
@@ -935,6 +937,11 @@
         "label": "Konversationsvy",
         "description": "Gruppera meddelanden i en konversation",
         "keywords": "trådar, trådning, gruppera"
+      },
+      "archiveByYear": {
+        "label": "Visa arkivet per år",
+        "description": "Arkivets år i mapplistan",
+        "keywords": "arkiv, år, mappar, datum"
       },
       "markRead": {
         "label": "Markera som läst",
@@ -1743,6 +1750,10 @@
     "marking": "Markerar…",
     "newFolder": "Ny mapp",
     "renameError": "Fel",
+    "archiveYears": "År i {folder}",
+    "yearMessages": "{count, plural, one {# meddelande} other {# meddelanden}}",
+    "yearUnread": "{count} olästa",
+    "yearsSyncing": "Synkar fortfarande: {cached} av {total} meddelanden räknade",
     "spaceUsed": "{used} används",
     "spaceUsedOf": "{used} av {limit} används",
     "savedSearches": {

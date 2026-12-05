@@ -304,6 +304,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (71, include_str!("../../migrations/V071__fetch_tombstones.sql")),
     (72, include_str!("../../migrations/V072__gmail_import.sql")),
     (73, include_str!("../../migrations/V073__attachment_recheck.sql")),
+    (74, include_str!("../../migrations/V074__archive_years.sql")),
 ];
 
 #[cfg(test)]
@@ -433,6 +434,36 @@ mod tests {
         assert_eq!(state(3).0, 0, "a new row is not indexed yet");
         let rebuild: i64 = conn.query_row("SELECT COUNT(*) FROM search_rebuild", [], |r| r.get(0)).unwrap();
         assert_eq!(rebuild, 0);
+    }
+
+    /// V074: an existing preferences row gets archive by year switched on,
+    /// and the unread-per-year index covers only unread messages.
+    #[test]
+    fn archive_years_migration() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        for &(version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < 74) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {version};")).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO display_preferences (id, density) VALUES (1, 'compact');
+             INSERT INTO folders (name) VALUES ('Archive');
+             INSERT INTO messages (uid, folder, date, date_epoch, flags) VALUES
+                 (1, 'Archive', '', 1735689600, '\\Seen'),
+                 (2, 'Archive', '', 1735689600, '');",
+        )
+        .unwrap();
+        run_migrations(&conn).unwrap();
+        let prefs = crate::db::display_preferences::get_preferences(&conn).unwrap();
+        assert!(prefs.archive_by_year);
+        assert_eq!(prefs.density, "compact", "the row is kept");
+        let sql: String = conn
+            .query_row("SELECT sql FROM sqlite_master WHERE name = 'idx_messages_folder_unread_date'", [], |r| r.get(0))
+            .unwrap();
+        assert!(sql.contains("NOT LIKE '%\\Seen%'"), "{sql}");
+        let years = crate::db::messages::count_by_year(&conn, "Archive", 0).unwrap();
+        assert_eq!(years, [crate::db::messages::YearCount { year: 2025, count: 2, unread: 1 }]);
     }
 
     /// A database created now gives freed pages back incrementally.

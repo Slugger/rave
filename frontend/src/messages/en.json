@@ -143,6 +143,8 @@
       "paneOff": "Off",
       "conversationView": "Conversation view",
       "conversationViewDescription": "Group messages of the same conversation into one row",
+      "archiveByYear": "Show the archive by year",
+      "archiveByYearDescription": "List the years of the Archive folder under it in the folder list, each with its number of messages. A year opens the archive's messages from that year.",
       "markRead": "Mark as read",
       "markReadDescription": "When an opened message is marked as read. Moving on before then leaves it unread.",
       "markReadOnOpen": "On open",
@@ -935,6 +937,11 @@
         "label": "Conversation view",
         "description": "Group messages of a conversation",
         "keywords": "threads, threading, group"
+      },
+      "archiveByYear": {
+        "label": "Show the archive by year",
+        "description": "The archive's years in the folder list",
+        "keywords": "archive, year, years, folders, date"
       },
       "markRead": {
         "label": "Mark as read",
@@ -1743,6 +1750,10 @@
     "marking": "Marking...",
     "newFolder": "New folder",
     "renameError": "Error",
+    "archiveYears": "Years in {folder}",
+    "yearMessages": "{count, plural, one {# message} other {# messages}}",
+    "yearUnread": "{count} unread",
+    "yearsSyncing": "Still syncing: {cached} of {total} messages counted",
     "spaceUsed": "{used} used",
     "spaceUsedOf": "{used} of {limit} used",
     "savedSearches": {

@@ -409,6 +409,7 @@ pub fn create_router(svc: AppServices) -> Router {
             patch(folder_mgmt::subscribe_folder),
         )
         .route("/folders/{folder}/messages", get(messages::list_messages))
+        .route("/folders/{folder}/years", get(messages::list_folder_years))
         .route("/folders/{folder}/mark-all-read", post(messages::mark_all_read))
         .route("/messages/by-message-id", post(messages::get_message_by_message_id))
         .route("/messages/{folder}/{uid}/report-spam", post(spam::report_spam_handler))

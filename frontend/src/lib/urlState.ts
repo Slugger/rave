@@ -2,13 +2,15 @@
  * The navigable part of the UI state, mirrored in the URL hash so a reload keeps the
  * open folder, message, search or settings tab, and the browser's Back/Forward work.
  *
- *   #/mail/<folder>[/<uid>][?q=<search>]
+ *   #/mail/<folder>[/<uid>][?year=<year>][&q=<search>]
  *   #/tag/<tagId>[/<uid>][?q=<search>]
  *   #/settings/<tab>
  *   #/contacts
  *   #/calendar
  *
  * Folder names are the raw IMAP names, URI-encoded (a "/" in a path becomes %2F).
+ * `year` is one year of the archive (archive by year); it is a parameter, not a
+ * path segment, because the segment after the folder is a message's uid.
  */
 
 import { normalizeSettingsTab } from "@/lib/settingsRegistry";
@@ -18,6 +20,8 @@ export type ViewMode = "mail" | "contacts" | "settings" | "calendar";
 export interface UrlView {
   viewMode: ViewMode;
   folder: string;
+  /** One year of the folder (archive by year), or null for all of it. */
+  year: number | null;
   tagId: string | null;
   uid: number | null;
   query: string | null;
@@ -27,6 +31,7 @@ export interface UrlView {
 export const DEFAULT_VIEW: UrlView = {
   viewMode: "mail",
   folder: "INBOX",
+  year: null,
   tagId: null,
   uid: null,
   query: null,
@@ -44,7 +49,10 @@ export function viewToHash(v: UrlView): string {
     default: {
       let h = v.tagId ? `#/tag/${encodeURIComponent(v.tagId)}` : `#/mail/${encodeURIComponent(v.folder)}`;
       if (v.uid !== null) h += `/${v.uid}`;
-      if (v.query) h += `?q=${encodeURIComponent(v.query)}`;
+      const params: string[] = [];
+      if (v.year !== null && !v.tagId) params.push(`year=${v.year}`);
+      if (v.query) params.push(`q=${encodeURIComponent(v.query)}`);
+      if (params.length) h += `?${params.join("&")}`;
       return h;
     }
   }
@@ -62,7 +70,10 @@ export function hashToView(hash: string): UrlView | null {
   } catch {
     return null;
   }
-  const query = new URLSearchParams(search).get("q");
+  const searchParams = new URLSearchParams(search);
+  const query = searchParams.get("q");
+  const yearParam = searchParams.get("year");
+  const year = yearParam !== null && /^\d{4}$/.test(yearParam) ? Number(yearParam) : null;
 
   switch (decoded[0]) {
     case "settings":
@@ -79,6 +90,7 @@ export function hashToView(hash: string): UrlView | null {
       return {
         ...DEFAULT_VIEW,
         folder: decoded[0] === "mail" ? decoded[1] : DEFAULT_VIEW.folder,
+        year: decoded[0] === "mail" ? year : null,
         tagId: decoded[0] === "tag" ? decoded[1] : null,
         uid,
         query: query || null,

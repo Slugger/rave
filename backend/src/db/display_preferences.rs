@@ -46,6 +46,8 @@ pub struct DisplayPreferences {
     pub reading_pane: String,
     pub conversation_view: bool,
     pub mark_read_delay: i64,
+    /// The archive folder's years in the folder tree (V074).
+    pub archive_by_year: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -83,6 +85,8 @@ pub struct UpdateDisplayPreferences {
     pub conversation_view: Option<bool>,
     #[serde(default)]
     pub mark_read_delay: Option<i64>,
+    #[serde(default)]
+    pub archive_by_year: Option<bool>,
 }
 
 fn deserialize_animation_mode_field<'de, D>(
@@ -103,7 +107,8 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 mobile_nav_style, mobile_nav_tabs, mobile_compose, undo_send_delay, date_format,
                 palette, custom_accent, custom_tint,
                 reading_pane, conversation_view, mark_read_delay,
-                swipe_right, swipe_left, reader_swipe_right, reader_swipe_left
+                swipe_right, swipe_left, reader_swipe_right, reader_swipe_left,
+                archive_by_year
          FROM display_preferences WHERE id = 1",
         [],
         |row| {
@@ -135,6 +140,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 reading_pane: row.get::<_, Option<String>>(15)?.unwrap_or_else(|| "right".to_string()),
                 conversation_view: row.get::<_, Option<i64>>(16)?.unwrap_or(1) != 0,
                 mark_read_delay: row.get::<_, Option<i64>>(17)?.unwrap_or(0),
+                archive_by_year: row.get::<_, Option<i64>>("archive_by_year")?.unwrap_or(1) != 0,
             })
         },
     );
@@ -166,6 +172,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             reading_pane: "right".to_string(),
             conversation_view: true,
             mark_read_delay: 0,
+            archive_by_year: true,
         }),
         Err(e) => Err(format!("Failed to get display preferences: {e}")),
     }
@@ -319,6 +326,11 @@ pub fn update_preferences(
     }
     if let Some(v) = data.conversation_view {
         sets.push(format!("conversation_view = ?{idx}"));
+        values.push(Box::new(v as i32));
+        idx += 1;
+    }
+    if let Some(v) = data.archive_by_year {
+        sets.push(format!("archive_by_year = ?{idx}"));
         values.push(Box::new(v as i32));
         idx += 1;
     }
@@ -954,6 +966,21 @@ mod tests {
         assert!(!prefs.conversation_view);
         let prefs = update_preferences(&conn, &UpdateDisplayPreferences { conversation_view: Some(true), ..blank() }).unwrap();
         assert!(prefs.conversation_view);
+    }
+
+    #[test]
+    fn test_archive_by_year_default_and_round_trip() {
+        let conn = open_test_db();
+        assert!(get_preferences(&conn).unwrap().archive_by_year);
+        // The column default (V074) once the row exists.
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { density: Some("compact".to_string()), ..blank() }).unwrap();
+        assert!(prefs.archive_by_year);
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { archive_by_year: Some(false), ..blank() }).unwrap();
+        assert!(!prefs.archive_by_year);
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { theme: Some("dark".to_string()), ..blank() }).unwrap();
+        assert!(!prefs.archive_by_year, "other updates leave it alone");
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { archive_by_year: Some(true), ..blank() }).unwrap();
+        assert!(prefs.archive_by_year);
     }
 
     #[test]
