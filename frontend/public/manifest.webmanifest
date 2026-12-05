@@ -6,6 +6,7 @@
   "start_url": "mail",
   "scope": "./",
   "display": "standalone",
+  "launch_handler": { "client_mode": ["focus-existing", "auto"] },
   "protocol_handlers": [{ "protocol": "mailto", "url": "mail?mailto=%s" }],
   "background_color": "#141211",
   "theme_color": "#141211",

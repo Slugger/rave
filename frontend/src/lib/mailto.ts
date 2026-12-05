@@ -68,13 +68,18 @@ const PENDING_MAX_AGE_MS = 30 * 60_000;
 export function stashMailtoFromLocation(): boolean {
   const href = mailtoFromSearch(window.location.search);
   if (href === null) return false;
+  savePendingMailto(href);
+  window.history.replaceState(window.history.state, "", window.location.pathname + window.location.hash);
+  return true;
+}
+
+/** Keep a mailto: link until it can be opened (see pendingMailto). */
+export function savePendingMailto(href: string): void {
   try {
     sessionStorage.setItem(PENDING_KEY, JSON.stringify({ href, at: Date.now() }));
   } catch {
-    // Not kept: it is opened right away if signed in, else lost as before.
+    // Not kept: it is opened right away if signed in, else lost.
   }
-  window.history.replaceState(window.history.state, "", window.location.pathname + window.location.hash);
-  return true;
 }
 
 /** The stashed mailto: link (not removed; see clearPendingMailto), or null. */

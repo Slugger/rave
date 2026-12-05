@@ -38,3 +38,21 @@ describe("opening Rave from a mailto: link", () => {
     expect(useComposeStore.getState().isOpen).toBe(false);
   });
 });
+
+describe("a mailto: link while the app is open", () => {
+  it("comes through the launch queue into this window, once", async () => {
+    let consumer: ((p: { targetURL?: string }) => void) | null = null;
+    (window as unknown as { launchQueue: unknown }).launchQueue = { setConsumer: (c: typeof consumer) => (consumer = c) };
+    window.history.replaceState(null, "", "/mail");
+    fetchAccounts.mockResolvedValue({ accounts: [{ id: "a1" }] });
+    renderHook(() => useMailtoLaunch());
+    consumer!({ targetURL: "https://mail.example.com/mail?mailto=mailto%3Abob%40example.com" });
+    await waitFor(() => expect(useComposeStore.getState().to).toBe("bob@example.com"));
+    // The same launch reported again (it loaded this page): not a second message.
+    useComposeStore.getState().reset();
+    consumer!({ targetURL: "https://mail.example.com/mail?mailto=mailto%3Abob%40example.com" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useComposeStore.getState().isOpen).toBe(false);
+    delete (window as unknown as { launchQueue?: unknown }).launchQueue;
+  });
+});
