@@ -5837,8 +5837,8 @@
             let data = TempDir::new().unwrap();
             let dir = data.path().to_str().unwrap().to_string();
             let store = test_store();
-            let auth = setup_test_account(&store, "hek@ekblad.example");
-            provision_user_db(&dir, &crate::auth::user_data::hash_email("hek@ekblad.example"));
+            let auth = setup_test_account(&store, "bob@family.example");
+            provision_user_db(&dir, &crate::auth::user_data::hash_email("bob@family.example"));
             let pool = test_db_pool_manager(&dir);
             let mut config = (*test_config_with_smtp("/tmp", &dir)).clone();
             config.fetch_allow_private_hosts = true; // no DNS in tests
@@ -5885,12 +5885,12 @@
             assert!(!text.contains("mg-secret") && !text.contains("password_enc"), "{text}");
             assert_eq!(list["identities"][0]["smtp"]["host"], "smtp.eu.mailgun.org");
 
-            // Send test: a message to the user's own address through that server.
+            // Send test: a message to the address being tested, through that server.
             let body = format!(r#"{{"identity_id":{id},"send":true,"mode":"custom","host":"smtp.eu.mailgun.org","port":587,"security":"starttls","username":"postmaster@company.example"}}"#);
             let (status, res) = call(s.app.clone(), "POST", "/api/identities/smtp/test", a(&s), &body).await;
             assert_eq!(status, StatusCode::OK, "{res}");
-            assert_eq!(res["sent_to"], "hek@ekblad.example");
-            assert_eq!(s.smtp.last_sent().unwrap().to, vec!["hek@ekblad.example".to_string()]);
+            assert_eq!(res["sent_to"], "anna@company.example");
+            assert_eq!(s.smtp.last_sent().unwrap().to, vec!["anna@company.example".to_string()]);
 
             // Sending as the identity goes through it; without it, the default server.
             let (status, _) = call(s.app.clone(), "POST", "/api/messages/send", a(&s), &format!(r#"{{"to":["kund@example.com"],"subject":"Offert","text_body":"Hej","from_identity_id":{id}}}"#)).await;
@@ -5966,14 +5966,14 @@
         #[tokio::test]
         async fn a_connected_account_lends_its_login() {
             let s = setup(MockSmtpClient::new(), true);
-            let user = crate::auth::user_data::hash_email("hek@ekblad.example");
+            let user = crate::auth::user_data::hash_email("bob@family.example");
             let svc = service(Arc::clone(&s.pool), s.remote.clone(), None);
             let seal = svc.sealer(&user);
             let account = crate::db::pool::with_user_db(&s.pool, &user, move |c| {
                 crate::db::fetch_accounts::insert_account_sealed(c, &crate::db::fetch_accounts::AccountFields {
                     name: "Jobb".into(), host: "imap.gmail.com".into(), port: 993, security: "tls".into(),
                     username: "anna@work.example".into(), auth: "password".into(), fetch_spam: false, enabled: false,
-                    apply_filters: true, cleanup_days: None, backfill_days: None, local_login: "hek@ekblad.example".into(), deliver_folder: None,
+                    apply_filters: true, cleanup_days: None, backfill_days: None, local_login: "bob@family.example".into(), deliver_folder: None,
                 }, |id| seal(id, b"secret"), 1)
             }).await.unwrap();
             let id = identity(&s, "anna@work.example").await;
@@ -5987,7 +5987,7 @@
         }
 
         async fn account(s: &Setup, host: &str, auth: &str) -> i64 {
-            let user = crate::auth::user_data::hash_email("hek@ekblad.example");
+            let user = crate::auth::user_data::hash_email("bob@family.example");
             let svc = service(Arc::clone(&s.pool), s.remote.clone(), None);
             let seal = svc.sealer(&user);
             let (host, auth) = (host.to_string(), auth.to_string());
@@ -5995,7 +5995,7 @@
                 crate::db::fetch_accounts::insert_account_sealed(c, &crate::db::fetch_accounts::AccountFields {
                     name: "Konto".into(), host, port: 993, security: "tls".into(),
                     username: "henrik@example.org".into(), auth, fetch_spam: false, enabled: false,
-                    apply_filters: true, cleanup_days: None, backfill_days: None, local_login: "hek@ekblad.example".into(), deliver_folder: None,
+                    apply_filters: true, cleanup_days: None, backfill_days: None, local_login: "bob@family.example".into(), deliver_folder: None,
                 }, |id| seal(id, b"secret"), 1)
             }).await.unwrap()
         }
@@ -6025,7 +6025,7 @@
             let (status, _) = call(s.app.clone(), "PUT", &format!("/api/identities/{id}/smtp"), a(&s), &body).await;
             assert_eq!(status, StatusCode::OK);
             // A stored setting changed behind Rave's back is refused when sending.
-            let user = crate::auth::user_data::hash_email("hek@ekblad.example");
+            let user = crate::auth::user_data::hash_email("bob@family.example");
             let tampered = crate::smtp::identity::Settings {
                 identity_id: id,
                 mode: "account".into(),

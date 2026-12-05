@@ -427,7 +427,7 @@ mod identity_transport_tests {
     }
 
     fn creds() -> SendCredentials {
-        SendCredentials { user_hash: USER.into(), email: "hek@ekblad.example".into(), password: "own".into() }
+        SendCredentials { user_hash: USER.into(), email: "bob@family.example".into(), password: "own".into() }
     }
 
     #[tokio::test]
@@ -449,7 +449,7 @@ mod identity_transport_tests {
         relayed_identity(&e).await;
         let entry = scheduled(&e, None).await;
         process_entry(&entry, &creds(), &e.deps).await;
-        assert_eq!(e.smtp.used.lock().unwrap()[0], ("smtp.local".to_string(), 587, "hek@ekblad.example".to_string(), false));
+        assert_eq!(e.smtp.used.lock().unwrap()[0], ("smtp.local".to_string(), 587, "bob@family.example".to_string(), false));
     }
 
     #[tokio::test]
