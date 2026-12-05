@@ -106,3 +106,6 @@ frontend/public/stickers/manifest.json
 
 # Debugging files
 debugging/
+
+# Internal design documents (proposals, reviews); not published.
+docs/design/
