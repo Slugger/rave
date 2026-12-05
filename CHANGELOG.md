@@ -81,7 +81,8 @@ version may change configuration or behaviour. Details of each change are in
   `FETCH_MAX_ACCOUNTS`, `FETCH_MAX_PARALLEL_DOWNLOADS`, `LMTP_*`, `MICROSOFT_*`. A hostile server
   cannot make Rave reserve memory: async-imap is vendored with a per-command limit on how large
   one answer may make its buffer (4 MiB, the message limit only for a message body), each command
-  has a byte budget, metadata commands time out after 30 s, and at most 4 message bodies are
+  has a byte budget, metadata commands time out after 30 s, searches go by UID windows of 50 000
+  (so a folder with millions of messages stays under the limit), and at most 4 message bodies are
   downloaded at once server-wide.
 - **Send through** (Settings → Identities, V066): an identity can send through a connected account
   (its app password or OAuth token) or another SMTP server (host, port, SSL/TLS or STARTTLS, login;

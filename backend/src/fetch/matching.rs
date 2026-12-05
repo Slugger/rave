@@ -58,8 +58,8 @@ pub fn same_message(meta: &RemoteMeta, copies: &[LocalCopy], own: &HashSet<Strin
 /// addresses (aliases included) the user sends as from that account.
 pub async fn sent_senders(session: &mut dyn super::remote::RemoteSession, sent_folder: &str) -> Result<HashSet<String>, FetchError> {
     session.select(sent_folder).await?;
-    let mut uids = session.uids_after(0).await?;
-    let recent = uids.split_off(uids.len().saturating_sub(SENT_SAMPLE));
+    // From the top down: only the latest are searched for.
+    let recent = session.uids_latest(SENT_SAMPLE).await?;
     let mut out = HashSet::new();
     for chunk in recent.chunks(200) {
         for m in session.fetch_meta(chunk).await? {

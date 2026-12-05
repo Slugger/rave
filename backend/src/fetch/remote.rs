@@ -147,6 +147,11 @@ pub trait RemoteSession: Send {
     async fn uids_since(&mut self, day: chrono::NaiveDate) -> Result<Vec<u32>, FetchError>;
     /// UIDs of messages that arrived before this day (`SEARCH BEFORE`), ascending.
     async fn uids_before(&mut self, day: chrono::NaiveDate) -> Result<Vec<u32>, FetchError>;
+    /// The `n` highest UIDs in the selected folder, ascending.
+    async fn uids_latest(&mut self, n: usize) -> Result<Vec<u32>, FetchError> {
+        let mut uids = self.uids_after(0).await?;
+        Ok(uids.split_off(uids.len().saturating_sub(n)))
+    }
     async fn fetch_meta(&mut self, uids: &[u32]) -> Result<Vec<RemoteMeta>, FetchError>;
     /// UIDs in the selected folder with this Message-ID (with `<>`), ascending.
     async fn search_message_id(&mut self, message_id: &str) -> Result<Vec<u32>, FetchError>;
@@ -297,6 +302,10 @@ const META_TIMEOUT: Duration = Duration::from_secs(30);
 /// What a command other than a body FETCH may answer, in bytes (200 000 UIDs
 /// of SEARCH are about 1.4 MB, the header FETCH of 200 messages far less).
 const META_BUDGET: u64 = 16 << 20;
+/// UIDs one SEARCH covers. A server answers a SEARCH on one `* SEARCH` line;
+/// 50 000 UIDs of up to 10 digits stay well under `META_RESPONSE`, however many
+/// messages the folder has (Gmail's All Mail: millions of UIDs).
+const SEARCH_WINDOW: u32 = 50_000;
 /// The largest single response such a command may make async-imap buffer
 /// (a SEARCH line of 200 000 UIDs fits; a header literal is far smaller).
 const META_RESPONSE: usize = 4 << 20;
@@ -422,7 +431,7 @@ impl RemoteConnector for RealConnector {
             Ok(Err((e, _))) => return Err(protocol(e)),
             Ok(Ok(s)) => s,
         };
-        Ok(Box::new(RealSession { session: Some(session), idle_capable: None, budget, limit, max_literal: self.max_literal }))
+        Ok(Box::new(RealSession { session: Some(session), idle_capable: None, budget, limit, max_literal: self.max_literal, top_uid: None }))
     }
 }
 
@@ -445,6 +454,8 @@ struct RealSession {
     budget: Budget,
     limit: ResponseLimit,
     max_literal: u64,
+    /// The highest UID the selected folder can have (UIDNEXT - 1 from SELECT).
+    top_uid: Option<u32>,
 }
 
 impl RealSession {
@@ -470,7 +481,53 @@ impl RealSession {
         r
     }
 
-    /// `UID SEARCH`, keeping at most `MAX_SEARCH` UIDs (the rest of the answer
+    /// The highest UID in the selected folder: UIDNEXT - 1, else asked for (`UID *`).
+    async fn top(&mut self) -> Result<u32, FetchError> {
+        if let Some(top) = self.top_uid {
+            return Ok(top);
+        }
+        let top = self.search("UID *".into()).await?.into_iter().max().unwrap_or(0);
+        self.top_uid = Some(top);
+        Ok(top)
+    }
+
+    /// `criteria` searched window by window over UIDs `from..=top` (see
+    /// `SEARCH_WINDOW`), keeping at most `cap` UIDs: the lowest ones, or with
+    /// `latest` the highest (searching from the top down). Ascending.
+    async fn search_windows(&mut self, criteria: &str, from: u32, cap: usize, latest: bool) -> Result<Vec<u32>, FetchError> {
+        let top = self.top().await?;
+        let from = from.max(1);
+        let mut found: Vec<u32> = Vec::new();
+        if top < from {
+            return Ok(found);
+        }
+        let windows = (top - from) / SEARCH_WINDOW + 1;
+        for i in 0..windows {
+            let (start, end) = if latest {
+                let end = top - i * SEARCH_WINDOW;
+                (end.saturating_sub(SEARCH_WINDOW - 1).max(from), end)
+            } else {
+                let start = from + i * SEARCH_WINDOW;
+                (start, start.saturating_add(SEARCH_WINDOW - 1).min(top))
+            };
+            let mut uids = self.search(format!("UID {start}:{end} {criteria}").trim_end().to_string()).await?;
+            uids.retain(|u| (start..=end).contains(u));
+            found.extend(uids);
+            if found.len() >= cap {
+                break;
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
+        if latest {
+            found = found.split_off(found.len().saturating_sub(cap));
+        } else {
+            found.truncate(cap);
+        }
+        Ok(found)
+    }
+
+    /// One `UID SEARCH`, keeping at most `MAX_SEARCH` UIDs (the rest of the answer
     /// is read and dropped, within the command's byte budget).
     async fn search(&mut self, query: String) -> Result<Vec<u32>, FetchError> {
         use async_imap::imap_proto::{MailboxDatum, Response, Status};
@@ -532,6 +589,7 @@ impl RemoteSession for RealSession {
     }
 
     async fn select(&mut self, folder: &str) -> Result<Selected, FetchError> {
+        self.top_uid = None;
         let s = self.s(META_BUDGET)?;
         let r = timed(s.select(folder)).await;
         // A missing folder (NO) leaves the session usable.
@@ -539,6 +597,7 @@ impl RemoteSession for RealSession {
             Err(e) if e.code == super::codes::PROTOCOL && e.message.contains("NO") => return Err(e),
             other => self.check(other)?,
         };
+        self.top_uid = mb.uid_next.filter(|&n| n > 0).map(|n| n - 1);
         Ok(Selected {
             uid_validity: mb.uid_validity.unwrap_or(0),
             uid_next: mb.uid_next.unwrap_or(0),
@@ -547,17 +606,19 @@ impl RemoteSession for RealSession {
     }
 
     async fn uids_after(&mut self, last_uid: u32) -> Result<Vec<u32>, FetchError> {
-        // `n:*` also matches the highest UID when it is below n.
-        let uids = self.search(format!("UID {}:*", last_uid.saturating_add(1))).await?;
-        Ok(uids.into_iter().filter(|&u| u > last_uid).collect())
+        self.search_windows("", last_uid.saturating_add(1), MAX_SEARCH, false).await
     }
 
     async fn uids_since(&mut self, day: chrono::NaiveDate) -> Result<Vec<u32>, FetchError> {
-        self.search(format!("SINCE {}", imap_day(day))).await
+        self.search_windows(&format!("SINCE {}", imap_day(day)), 1, MAX_SEARCH, false).await
     }
 
     async fn uids_before(&mut self, day: chrono::NaiveDate) -> Result<Vec<u32>, FetchError> {
-        self.search(format!("BEFORE {}", imap_day(day))).await
+        self.search_windows(&format!("BEFORE {}", imap_day(day)), 1, MAX_SEARCH, false).await
+    }
+
+    async fn uids_latest(&mut self, n: usize) -> Result<Vec<u32>, FetchError> {
+        self.search_windows("", 1, n, true).await
     }
 
     async fn search_message_id(&mut self, message_id: &str) -> Result<Vec<u32>, FetchError> {
@@ -864,23 +925,58 @@ mod tests {
         assert!(s.select("INBOX").await.is_err(), "session dropped");
     }
 
-    /// SEARCH keeps reading the answer but stops collecting at the cap, and
-    /// the session stays in step for the next command.
+    /// The big folder of `big_account`: UIDs 1 000 000 ..= 1 700 000. Answered
+    /// on one `* SEARCH` line they would be over 5 MB, past the 4 MiB a
+    /// response may take.
+    const BIG_FIRST: u32 = 1_000_000;
+    const BIG_LAST: u32 = 1_700_000;
+    static BIG_SEARCHES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// A server answering `UID a:b ...` with every UID of the big folder in a..b,
+    /// and `UID *` with the highest.
+    fn big_account(line: &str, tag: &str) -> Vec<u8> {
+        if line.contains(" SELECT ") {
+            return format!("*!* 700001 EXISTS\r\n* OK [UIDVALIDITY 7] x\r\n* OK [UIDNEXT {}] x\r\n{tag} OK [READ-WRITE] done\r\n", BIG_LAST + 1)
+                .into_bytes();
+        }
+        if let Some(rest) = line.split("UID SEARCH UID ").nth(1) {
+            BIG_SEARCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let range = rest.split(' ').next().unwrap();
+            let (a, b) = match range.split_once(':') {
+                Some((a, b)) => (a.parse::<u32>().unwrap(), b.parse::<u32>().unwrap()),
+                None if range == "*" => (BIG_LAST, BIG_LAST),
+                None => (range.parse().unwrap(), range.parse().unwrap()),
+            };
+            let ids: Vec<String> = (a.max(BIG_FIRST)..=b.min(BIG_LAST)).map(|i| i.to_string()).collect();
+            return format!("* SEARCH {}\r\n{tag} OK done\r\n", ids.join(" ")).into_bytes();
+        }
+        if line.contains("UID SEARCH") {
+            // Without a range: every UID on one line, over the response limit.
+            let ids: Vec<String> = (BIG_FIRST..=BIG_LAST).map(|i| i.to_string()).collect();
+            return format!("* SEARCH {}\r\n{tag} OK done\r\n", ids.join(" ")).into_bytes();
+        }
+        format!("{tag} OK\r\n").into_bytes()
+    }
+
+    /// Searches on a folder with more matches than one answer may hold go
+    /// window by window, stop at the cap, and the session stays in step.
     #[tokio::test]
-    async fn search_answers_are_collected_up_to_the_cap() {
-        let port = hostile(|line, tag| {
-            if line.contains("UID SEARCH") {
-                let ids: Vec<String> = (1..=MAX_SEARCH as u32 + 500).map(|i| i.to_string()).collect();
-                format!("* SEARCH {}\r\n{tag} OK done\r\n", ids.join(" ")).into_bytes()
-            } else {
-                format!("{tag} OK\r\n").into_bytes()
-            }
-        })
-        .await;
-        let mut s = session_to(port).await;
-        s.select("INBOX").await.unwrap();
-        let uids = s.uids_after(0).await.unwrap();
-        assert_eq!(uids.len(), MAX_SEARCH);
+    async fn searches_on_a_big_folder_go_by_uid_windows() {
+        let port = hostile(big_account).await;
+        let mut s = session_with(port, BODY_LIMIT).await;
+        s.select("[Gmail]/All Mail").await.unwrap();
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let before = s.uids_before(day).await.unwrap();
+        assert_eq!(before.len(), MAX_SEARCH, "up to the cap, from the lowest");
+        assert_eq!((before[0], *before.last().unwrap()), (BIG_FIRST, BIG_FIRST + MAX_SEARCH as u32 - 1));
+        assert_eq!(s.uids_since(day).await.unwrap().len(), MAX_SEARCH);
+        assert_eq!(s.uids_after(BIG_LAST - 10).await.unwrap(), (BIG_LAST - 9..=BIG_LAST).collect::<Vec<_>>());
+
+        // The latest few from the top down: one window, not the whole folder.
+        let searches = BIG_SEARCHES.load(std::sync::atomic::Ordering::Relaxed);
+        let latest = s.uids_latest(2000).await.unwrap();
+        assert_eq!(latest, (BIG_LAST - 1999..=BIG_LAST).collect::<Vec<_>>());
+        assert!(BIG_SEARCHES.load(std::sync::atomic::Ordering::Relaxed) - searches <= 2);
         assert_eq!(s.select("INBOX").await.unwrap().uid_validity, 7, "still in step");
     }
 
