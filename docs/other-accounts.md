@@ -72,10 +72,11 @@ Options:
 - **Apply my filters**: with LMTP set up (below), fetched mail runs through your Sieve script like
   any incoming mail. Without LMTP, mail goes straight into Inbox (spam into Junk), and server-side
   filters do not run on it.
-- **Also fetch existing mail from the last N days**: by default only mail that arrives from now on
-  is fetched. With this option, mail of the last N days is fetched once, skipping what this
-  mailbox already has (matched by Message-ID). This is what you want when moving from another
-  fetching setup.
+- **Existing mail**: *Only new mail* (the default: only mail that arrives from now on is fetched),
+  *The last N days* (mail of the last N days is fetched once, skipping what this mailbox already
+  has, matched by Message-ID; what you want when moving from another fetching setup), or, for
+  Gmail, *The whole account* (see [Importing a whole Gmail account](#importing-a-whole-gmail-account);
+  it is never preselected, and starts only after its estimate on the account's card).
 - **Clean up at the source, keep N days**: see below. Off by default; 7 days is suggested.
 - **Deliver to folder**: fetched mail goes into this folder here (e.g. "Work") instead of the
   Inbox, by IMAP APPEND; the folder is made if it is missing. Spam from the source still goes to
@@ -248,6 +249,87 @@ once a day. The first run is a day after the setting is saved, which leaves time
   send through them from Rave (below). Rave saves its own copy in Sent here with the same
   Message-ID, so cleanup recognises those copies as present here.
 
+- **Imported mail is never cleaned up.** Mail that [Import the whole
+  account](#importing-a-whole-gmail-account) brought (or looked at and found here) is listed as
+  "kept: brought by an import": its ledger result `import` is not a delivered one, and the
+  copy-here rule leaves out every Message-ID an import has. Removing the archive at Gmail after an
+  import would be a separate, confirmed action (not in this version). Mail the ongoing fetch
+  delivered is cleaned up as before.
+
+### Importing a whole Gmail account
+
+*The whole account* (when adding a Gmail account, or *Import the whole account…* on a Gmail
+account's card) copies everything in the account here once, in the background, next to the
+ongoing fetch of new mail.
+
+**What happens**
+
+- Before it starts, the card shows what it would take: the number of messages in All Mail, their
+  size (estimated from the latest 500), the days it needs at the daily limit, what Gmail says the
+  account uses (that figure includes Drive and Photos), and the free room in your mailbox here
+  when it has a quota. Mail and its search index take about twice the mail's size here at first
+  (the body cache drops old bodies once they are indexed); the card warns when that is more than
+  the free room. Nothing starts until you press *Start import*.
+- Rave reads Gmail's **All Mail** (found by its `\All` mark, so the localised name, e.g.
+  `[Gmail]/Alla mail`, works), where every message is once whatever its labels. Spam and Trash are
+  not in All Mail and are not imported.
+- Where it goes: mail with the Inbox label to the **Inbox**, sent mail to **Sent** (mail that is
+  both, to the Inbox), everything else to **Archive** (made if missing). Mail Gmail filed under an
+  inbox category (Promotions, Social, Updates, Forums) goes to Archive with the category as a tag,
+  so the Inbox here does not get years of newsletters. **Drafts** are skipped and counted.
+- **Labels become tags** (stored as IMAP keywords, so other mail programs see them too; nested
+  labels keep their full name, `Work/Clients`). Tags are made as labels turn up. When the folders
+  here take no new keywords (no `\*` in PERMANENTFLAGS) the card says so. Read, starred and
+  answered carry over, and so does the original arrival time.
+- Every imported message gets three headers at the top: `X-Gmail-Labels:` (its labels, as in
+  Google Takeout), `X-GM-MSGID:` and `X-GM-THRID:` (Gmail's message and conversation ids). They
+  keep the labels with the message (Dovecot's Maildir keeps only 26 keywords per folder in file
+  names) and let tags, folders or threads be rebuilt later without downloading again.
+- Written with IMAP APPEND and your own login, not LMTP: your Sieve filters, vacation reply and
+  Rave's rules do not run on old mail. Nothing changes in Gmail: All Mail is opened read-only and
+  messages are read without marking them read.
+- **Quiet**: imported mail is not new mail. There are no notifications or push messages for it,
+  no rules, no vacation replies, and old invitations are not taken up as invitations; the mail
+  list refreshes at most every 30 seconds while it fills. While the search indexer has a large
+  backlog (over 5,000 messages) the import waits for it.
+- **Nothing twice**: a message is skipped when Rave already has it: imported before (by Gmail's
+  message id, which survives label changes), delivered by the ongoing fetch of any of your
+  accounts (Gmail often holds POP copies of a work account), imported from another account, or
+  with a matching copy here (same Message-ID, sender, Date and about the same size; your own mail
+  must have its copy in Sent). Mail you deleted here on purpose earlier is not imported again.
+- Newest first, then once more for mail filed in Gmail while it ran. **Stop** keeps what was
+  imported; **Resume** goes on where it stood, also after a restart of the server. *Import again*
+  after it is done looks through All Mail once more and imports only what is new.
+- A message that cannot be read or stored (one Gmail sends in a form Rave cannot parse, one the
+  server here refuses) is tried a few times, then listed as failed with the reason, and the import
+  goes on. A message whose labels cannot be read is imported with only Inbox, Sent, Draft and
+  Starred known.
+- One import at a time per user. It needs your login here, so the server keeps it while the
+  import runs (as for fetching without LMTP); signed out everywhere, it waits.
+
+**Time and limits**
+
+- Gmail allows about **2.5 GB of IMAP downloads a day per account**, for all mail programs
+  together; more locks the account's IMAP for up to a day (your phone too). Rave counts what it
+  downloads from the account (import and ongoing fetch) over the last 24 hours and pauses at
+  `FETCH_IMPORT_DAILY_MB` (default 2048 MB), going on when the oldest downloads leave the window.
+  A 10 GB account takes about five days. The card shows the progress, why it waits and until when,
+  and what was downloaded in the last 24 hours.
+- When Gmail limits the account anyway (`[ALERT]`, `[THROTTLED]`, `OVERQUOTA`), the import waits
+  an hour, then two, up to twelve. With *Sign in with Google* the session is renewed every 50
+  minutes (the access token lasts an hour); a sign-in Google no longer accepts shows *Sign in to
+  the account again* on the card.
+- Messages over `FETCH_MAX_MESSAGE_MB` are listed as too large and stay in Gmail.
+- A mailbox here that runs full stops the import with that reason; *Resume* after making room.
+
+**What is not imported**: chats, drafts, snoozes, the Important marker, label colours (not
+available over IMAP), Gmail's filters, inbox categories as such (they become tags on mail in
+Archive), and anything changed in Gmail after a message was imported. Other providers than Gmail
+are not offered the import; copy their old mail with `imapsync` (see the stack's README).
+
+**Summary**: when it is done the card lists what was imported, what was here already, drafts
+skipped, mail too large, and failures with the latest reasons.
+
 ### Spam, both ways
 
 When a message Rave fetched is moved into Junk here, Rave moves it into the spam folder at the
@@ -369,6 +451,7 @@ GreenMail test account fails; real servers (Gmail, Outlook, Dovecot, ...) send t
 | `FETCH_MAX_MESSAGE_MB` | `50` | Larger messages are not fetched (they stay at the source). |
 | `FETCH_MAX_ACCOUNTS` | `10` | Most other accounts per user. |
 | `FETCH_MAX_PARALLEL_DOWNLOADS` | `4` | Message bodies fetched at once, server-wide. |
+| `FETCH_IMPORT_DAILY_MB` | `2048` | *Import the whole account*: the most downloaded from one account in 24 hours (import and ongoing fetch together). Gmail allows about 2500 MB a day. |
 | `LMTP_HOST` | none | Deliver fetched mail over LMTP to this host (recommended; see above). |
 | `LMTP_PORT` | `24` | |
 | `LMTP_RECIPIENT` | `{login}` | The LMTP recipient: `{login}` (the user's login), `{local}` (before the @). |

@@ -72,6 +72,20 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Import the whole account (Gmail).** *Existing mail* is now *Only new mail*, *The last N days*
+  or, for Gmail, *The whole account* (never preselected). The account card first shows the
+  estimate (messages, size, days at the daily limit, room here), then imports Gmail's All Mail
+  once in the background: Inbox mail to the Inbox, sent mail to Sent, the rest and the inbox
+  categories to Archive, drafts skipped; labels become tags (IMAP keywords) and are kept in
+  `X-Gmail-Labels:` / `X-GM-MSGID:` / `X-GM-THRID:` headers; flags and arrival times carry over.
+  Written with IMAP APPEND, nothing changes at Gmail. Nothing twice (Gmail's message id, mail the
+  ongoing fetch of any account delivered, copies here, mail deleted here on purpose); per-message
+  failures are listed and skipped; Stop/Resume, also across restarts; a final pass for mail filed
+  meanwhile. A rolling 24-hour download budget per account (`FETCH_IMPORT_DAILY_MB`, default
+  2048) keeps under Gmail's limit, with hour-long backoff on Gmail's lockouts. Imported mail is
+  quiet (no notification, push, rules, vacation reply or invitation handling) and is never cleaned
+  up at the source. Progress and a summary on the card. One import per user. User database
+  migration V072.
 - **Share to Rave on Android.** The installed app appears in the share sheet (manifest
   `share_target`): a shared link or text opens a new message with the title as subject, and shared
   files (up to 10, 25 MB each) are attached. The service worker keeps the share on the phone until
