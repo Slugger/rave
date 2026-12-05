@@ -517,6 +517,7 @@
             link_proxy_secret: None,
             draft_locks: Arc::new(crate::routes::drafts::DraftLocks::new()),
             db_pool_manager,
+            server_db: Arc::new(crate::db::server::ServerDb::open_in_memory()),
             fetch: None,
         }
     }
@@ -1023,6 +1024,28 @@
             .to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["user"]["email"], "alice@example.com");
+    }
+
+    /// A user shut down by an administrator: a session that is still (or
+    /// again, restored from disk) in the store is refused and signed out.
+    #[tokio::test]
+    async fn session_of_a_shut_down_user_returns_401() {
+        let dir = setup_static_dir();
+        let config = test_config(dir.path().to_str().unwrap());
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "anna@example.com");
+        let svc = test_services("/tmp");
+        svc.db_pool_manager.gate().close(&crate::auth::user_data::hash_email("anna@example.com"));
+        let app = create_router(AppServices { config, store: store.clone(), ..svc });
+
+        let mut req = Request::builder().uri("/api/auth/session");
+        for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+            req = req.header(name, value);
+        }
+        let response = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(!store.account_signed_in(&account_id));
     }
 
     #[tokio::test]

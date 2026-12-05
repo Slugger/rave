@@ -90,6 +90,9 @@ pub struct SearchEngine {
     /// Users whose index was recreated with a new schema (see
     /// `take_rebuild_request`).
     rebuild_requests: Mutex<std::collections::HashSet<String>>,
+    /// Users shut down (see `crate::users::shutdown`): a deleted user's index
+    /// is not opened, so their directory is not made again.
+    gate: Arc<crate::users::gate::UserGate>,
 }
 
 /// Most user indexes kept open; beyond that the cache starts over.
@@ -206,7 +209,34 @@ fn build_schema() -> (Schema, SchemaFields) {
 impl SearchEngine {
     /// Create a new search engine with the given base directory.
     pub fn new(base_dir: PathBuf) -> Self {
-        Self { base_dir, open: Mutex::new(std::collections::HashMap::new()), rebuild_requests: Mutex::new(std::collections::HashSet::new()) }
+        Self {
+            base_dir,
+            open: Mutex::new(std::collections::HashMap::new()),
+            rebuild_requests: Mutex::new(std::collections::HashSet::new()),
+            gate: Arc::default(),
+        }
+    }
+
+    /// Share the user gate of the database pools (see `DbPoolManager::gate`).
+    pub fn with_gate(mut self, gate: Arc<crate::users::gate::UserGate>) -> Self {
+        self.gate = gate;
+        self
+    }
+
+    /// Drop the user's cached index (reader, schema) once a write still
+    /// running has finished. Handles held elsewhere close when dropped.
+    /// Blocks: call it off the async runtime.
+    pub fn close_user(&self, user_hash: &str) {
+        self.open.lock().unwrap_or_else(|e| e.into_inner()).remove(user_hash);
+        self.rebuild_requests.lock().unwrap_or_else(|e| e.into_inner()).remove(user_hash);
+        // Writers (and compaction) hold this lock: taking it waits them out.
+        drop(write_lock(user_hash).lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    /// Whether an index is cached for the user.
+    #[cfg(test)]
+    pub fn is_open(&self, user_hash: &str) -> bool {
+        self.open.lock().unwrap_or_else(|e| e.into_inner()).contains_key(user_hash)
     }
 
     /// True once for a user whose index was recreated for a new schema: it
@@ -232,6 +262,9 @@ impl SearchEngine {
     /// The Tantivy index for a specific user, opened (or created) on first use
     /// and then kept: all handles share one reader, reloaded by every write.
     pub fn open_user_index(&self, user_hash: &str) -> Result<UserIndex, String> {
+        if self.gate.is_deleted(user_hash) {
+            return Err("This user's data is being removed".to_string());
+        }
         if let Some(ix) = self.open.lock().unwrap_or_else(|e| e.into_inner()).get(user_hash) {
             return Ok(ix.clone());
         }

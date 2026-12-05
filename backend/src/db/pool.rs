@@ -8,6 +8,8 @@ use r2d2::{CustomizeConnection, Pool};
 use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::Connection;
 
+use crate::users::gate::UserGate;
+
 /// Runs once per newly-created physical SQLite connection (not per checkout):
 /// enables WAL journal mode and foreign key enforcement, plus:
 /// - synchronous=FULL: a commit is on disk (the WAL fsynced) before it
@@ -23,7 +25,7 @@ use rusqlite::Connection;
 ///   instead of copying every page into the connection's cache.
 /// - temp_store=MEMORY: sorts and temp B-trees stay off the disk.
 #[derive(Debug)]
-struct PragmaCustomizer;
+pub(crate) struct PragmaCustomizer;
 
 impl CustomizeConnection<Connection, rusqlite::Error> for PragmaCustomizer {
     fn on_acquire(&self, conn: &mut Connection) -> Result<(), rusqlite::Error> {
@@ -56,6 +58,8 @@ pub struct DbPoolManager {
     idle_timeout: Duration,
     max_users: usize,
     pools: Mutex<HashMap<String, PoolEntry>>,
+    /// Users shut down (see `crate::users::shutdown`).
+    gate: Arc<UserGate>,
 }
 
 impl DbPoolManager {
@@ -71,7 +75,27 @@ impl DbPoolManager {
             idle_timeout,
             max_users,
             pools: Mutex::new(HashMap::new()),
+            gate: Arc::new(UserGate::default()),
         }
+    }
+
+    /// Which users are shut down; shared with whatever else writes under
+    /// their directory.
+    pub fn gate(&self) -> &Arc<UserGate> {
+        &self.gate
+    }
+
+    /// Drop the user's pool (see `crate::users::shutdown`) and hand it back,
+    /// so the caller can wait for connections still in use before dropping it
+    /// (that closes the file).
+    pub(crate) fn take_pool(&self, user_hash: &str) -> Option<Pool<SqliteConnectionManager>> {
+        self.pools.lock().expect("db pool map poisoned").remove(user_hash).map(|e| e.pool)
+    }
+
+    /// Whether a pool is held for the user.
+    #[cfg(test)]
+    pub(crate) fn has_pool(&self, user_hash: &str) -> bool {
+        self.pools.lock().expect("db pool map poisoned").contains_key(user_hash)
     }
 
     /// Returns the pool for `user_hash`, creating it (and the user's data
@@ -79,7 +103,12 @@ impl DbPoolManager {
     /// `auth::user_data::provision_user_data` first to ensure the schema is
     /// ready.
     fn get_pool(&self, user_hash: &str) -> Result<Pool<SqliteConnectionManager>, String> {
+        // Checked under the map lock, so a deletion that takes the pool after
+        // closing the gate cannot miss one created meanwhile.
         let mut pools = self.pools.lock().expect("db pool map poisoned");
+        if self.gate.is_deleted(user_hash) {
+            return Err("This user's data is being removed".to_string());
+        }
 
         if let Some(entry) = pools.get_mut(user_hash) {
             entry.last_accessed = Instant::now();

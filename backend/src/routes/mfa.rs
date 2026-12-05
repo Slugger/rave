@@ -9,11 +9,10 @@ use base64::Engine;
 use serde::Deserialize;
 
 use crate::auth::imap_auth::{self, AuthResult};
-use crate::auth::session::{ServerEndpoint, SessionState, SessionStore};
+use crate::auth::session::{ServerEndpoint, SessionState};
 use crate::auth::user_data;
 use crate::config::AppConfig;
 use crate::db;
-use crate::mail_transport::MailTransport;
 use crate::mfa::crypto::MfaCrypto;
 use crate::mfa::passkey::{self, PasskeyService};
 use crate::mfa::totp;
@@ -556,14 +555,11 @@ pub struct PasskeyLoginCompleteRequest {
 
 /// `POST /api/mfa/passkey/login/complete`
 pub async fn passkey_login_complete(
-    Extension(store): Extension<Arc<SessionStore>>,
-    Extension(config): Extension<Arc<AppConfig>>,
-    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
-    Extension(transport): Extension<Arc<MailTransport>>,
-    Extension(pk_svc): Extension<Arc<PasskeyService>>,
+    services: super::AppServices,
     super::sessions::Client { info: client, .. }: super::sessions::Client,
     Json(body): Json<PasskeyLoginCompleteRequest>,
 ) -> Response {
+    let super::AppServices { store, config, db_pool_manager, transport, passkey_service: pk_svc, server_db, .. } = services;
     if pk_svc.webauthn.is_none() {
         return service_unavailable("Passkeys are not configured on this server");
     }
@@ -666,6 +662,9 @@ pub async fn passkey_login_complete(
     }
 
     // Provision user data and create session (mirrors create_login_session in auth.rs).
+    if !db_pool_manager.gate().reopen(&user_hash) {
+        return service_unavailable("This account is being removed");
+    }
     if let Err(e) = user_data::provision_user_data(&config.data_dir, &user_hash) {
         tracing::error!(error = %e, "passkey/login/complete: failed to provision user data");
         return internal_error();
@@ -702,6 +701,7 @@ pub async fn passkey_login_complete(
 
     let (token, account_id) = store.add_account_to_browser(&browser_id, email.clone(), imap_password, user_hash.clone(), ServerEndpoint { host: row.imap_host.clone(), port: row.imap_port, tls: row.imap_tls }, ServerEndpoint { host: row.smtp_host.clone(), port: row.smtp_port, tls: row.smtp_tls });
     super::sessions::record_sign_in(&store, &db_pool_manager, &user_hash, &token, &client).await;
+    crate::users::record_login(&server_db, &email, &user_hash).await;
 
     let max_age = session_hours * 3600;
     let secure = config.environment != "development";

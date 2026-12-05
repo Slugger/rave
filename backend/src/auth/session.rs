@@ -350,6 +350,29 @@ impl SessionStore {
         account.is_some_and(|a| self.remove_account(&a))
     }
 
+    /// The logins of the mailbox's sessions held in memory.
+    pub fn user_logins(&self, user_hash: &str) -> Vec<String> {
+        let mut logins: Vec<String> =
+            self.sessions.iter().filter(|s| s.user_hash == user_hash).map(|s| s.email.clone()).collect();
+        logins.sort();
+        logins.dedup();
+        logins
+    }
+
+    /// Sign out every session of the mailbox held in memory (and their
+    /// persisted copies). Returns how many. Persisted sessions not restored
+    /// yet are not known here: see `crate::users::shutdown`.
+    pub fn remove_user(&self, user_hash: &str) -> usize {
+        // Collect first: removing while iterating a DashMap would deadlock.
+        let accounts: Vec<AccountId> =
+            self.sessions.iter().filter(|s| s.user_hash == user_hash).map(|s| s.account_id.clone()).collect();
+        let removed = accounts.iter().filter(|a| self.remove_account(a)).count();
+        // Sessions without an account entry (`insert`) go too.
+        let before = self.sessions.len();
+        self.sessions.retain(|_, s| s.user_hash != user_hash);
+        removed + (before - self.sessions.len())
+    }
+
     /// Delete a persisted session that is not in memory, by its file name.
     pub fn delete_persisted(&self, file: &str) {
         if let Some(p) = &self.persist {

@@ -197,6 +197,8 @@ pub struct AppServices {
     pub link_proxy_secret: Option<Arc<LinkProxySecret>>,
     pub draft_locks: Arc<drafts::DraftLocks>,
     pub db_pool_manager: Arc<crate::db::pool::DbPoolManager>,
+    /// DATA_DIR/server.sqlite: users and the administrators' log.
+    pub server_db: Arc<crate::db::server::ServerDb>,
     /// Other accounts; `None` when FETCH_ACCOUNTS_ENABLED is off.
     pub fetch: Option<Arc<crate::fetch::FetchService>>,
 }
@@ -245,6 +247,7 @@ where
                 .map(|Extension(v)| v),
             draft_locks: ext!(Arc<drafts::DraftLocks>),
             db_pool_manager: ext!(Arc<crate::db::pool::DbPoolManager>),
+            server_db: ext!(Arc<crate::db::server::ServerDb>),
             fetch: ext!(Option<Arc<crate::fetch::FetchService>>),
         })
     }
@@ -268,6 +271,7 @@ pub fn create_router(svc: AppServices) -> Router {
         link_proxy_secret,
         draft_locks,
         db_pool_manager,
+        server_db,
         fetch,
     } = svc;
     let key_extractor = RealIpKeyExtractor {
@@ -669,6 +673,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .layer(Extension(passkey_service))
         .layer(Extension(draft_locks))
         .layer(Extension(db_pool_manager))
+        .layer(Extension(server_db))
         .layer(Extension(fetch))
         .layer(Extension(config.clone()))
         .layer(compression_layer())

@@ -18,6 +18,7 @@ pub mod outbox;
 pub mod pgp;
 pub mod pool;
 pub mod push;
+pub mod server;
 pub mod sessions;
 pub mod snooze;
 pub mod tags;

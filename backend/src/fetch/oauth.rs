@@ -185,6 +185,12 @@ impl TokenCache {
     fn renewal_lock(&self, key: &TokenKey) -> Arc<tokio::sync::Mutex<()>> {
         self.1.lock().unwrap().entry(key.clone()).or_default().clone()
     }
+
+    /// Drop a shut-down user's tokens.
+    pub fn forget_user(&self, user_hash: &str) {
+        self.0.lock().unwrap().retain(|(u, _), _| u != user_hash);
+        self.1.lock().unwrap().retain(|(u, _), _| u != user_hash);
+    }
 }
 
 /// A PKCE code verifier (43 characters of base64url) and its S256 challenge.

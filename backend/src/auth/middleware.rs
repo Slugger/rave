@@ -169,6 +169,15 @@ pub async fn auth_guard(mut req: Request, next: Next) -> Response {
         None => return account_expired(&account_id),
     };
 
+    // Shut down (see `crate::users::shutdown`): a session restored from disk
+    // or created just before is signed out too.
+    if let Some(db) = req.extensions().get::<Arc<crate::db::pool::DbPoolManager>>()
+        && db.gate().is_closed(&session.user_hash)
+    {
+        store.remove_account(&account_id);
+        return account_expired(&account_id);
+    }
+
     req.extensions_mut().insert(session);
 
     next.run(req).await

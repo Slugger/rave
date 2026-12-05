@@ -113,6 +113,8 @@ impl OutboxWorkerManager {
                 tracing::debug!(user_hash = %user_hash, "Outbox worker: reusing existing worker");
                 occupied.get().bell.clone()
             }
+            // Shut down (see `crate::users::shutdown`): a bell nobody listens to.
+            _ if self.db_pool_manager.gate().is_closed(&user_hash) => Arc::new(Notify::new()),
             entry => {
                 tracing::debug!(user_hash = %user_hash, "Outbox worker: spawning new worker");
                 let bell = Arc::new(Notify::new());
@@ -141,6 +143,20 @@ impl OutboxWorkerManager {
                 bell
             }
         }
+    }
+
+    /// Stop the user's worker (aborted at its next await). Returns the task,
+    /// to wait for it.
+    pub fn stop(&self, user_hash: &str) -> Option<JoinHandle<()>> {
+        let (_, worker) = self.workers.remove(user_hash)?;
+        worker.handle.abort();
+        Some(worker.handle)
+    }
+
+    /// Whether a worker is running for the user.
+    #[cfg(test)]
+    pub fn is_running(&self, user_hash: &str) -> bool {
+        self.workers.get(user_hash).is_some_and(|w| !w.handle.is_finished())
     }
 
     /// Hand a running worker the user's new password (after a password

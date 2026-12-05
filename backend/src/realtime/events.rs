@@ -103,6 +103,12 @@ impl EventBus {
         }
     }
 
+    /// Remove a user's channel even while sockets listen: they see it closed
+    /// and end (see `crate::users::shutdown`).
+    pub async fn drop_user(&self, user_hash: &str) {
+        self.channels.write().await.remove(user_hash);
+    }
+
     /// Remove a user's channel when no more connections exist.
     /// Called when the last WebSocket for a user disconnects.
     pub async fn cleanup(&self, user_hash: &str) {
