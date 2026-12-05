@@ -31,6 +31,7 @@ export function ReadingSettings() {
     layout.setConversationView(true);
     layout.setMarkReadDelay(0);
     if (prefs?.archive_by_year === false) updatePrefs.mutate({ archive_by_year: true });
+    if (prefs?.darken_light_emails === true) updatePrefs.mutate({ darken_light_emails: false });
   };
 
   if (isLoading) return <SettingsLoading label={t("loading")} />;
@@ -67,6 +68,13 @@ export function ReadingSettings() {
             aria-label={t("archiveByYear")}
             checked={prefs.archive_by_year !== false}
             onChange={(on) => updatePrefs.mutate({ archive_by_year: on })}
+          />
+        </SettingsRow>
+        <SettingsRow id="setting-darken-light-emails" label={t("darkenLightEmails")} description={t("darkenLightEmailsDescription")}>
+          <Switch
+            aria-label={t("darkenLightEmails")}
+            checked={prefs.darken_light_emails === true}
+            onChange={(on) => updatePrefs.mutate({ darken_light_emails: on })}
           />
         </SettingsRow>
         <SettingsRow id="setting-mark-read" label={t("markRead")} description={t("markReadDescription")}>

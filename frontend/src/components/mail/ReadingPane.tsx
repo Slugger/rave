@@ -1,5 +1,6 @@
 "use client";
 
+import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { InviteCard } from "./InviteCard";
 import { cn } from "@/lib/utils";
 import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
@@ -76,9 +77,10 @@ type PgpBodyViewProps = {
   message: MessageDetail;
   emailTheme: "light" | "dark" | "auto";
   blockRemoteResources: boolean;
+  darkenLightEmails: boolean;
 };
 
-function PgpBodyView({ message, emailTheme, blockRemoteResources }: PgpBodyViewProps) {
+function PgpBodyView({ message, emailTheme, blockRemoteResources, darkenLightEmails }: PgpBodyViewProps) {
   const t = useTranslations("reader.pgp");
   const [pgpDecrypted, setPgpDecrypted] = useState<{ text: string; html: string | null; verified: import("@/types/pgp").DecryptResult["verified"] } | null>(null);
   const [pgpDecryptPassphrase, setPgpDecryptPassphrase] = useState("");
@@ -260,6 +262,7 @@ function PgpBodyView({ message, emailTheme, blockRemoteResources }: PgpBodyViewP
           blockRemoteResources={true}
           theme={emailTheme}
           emailTheme={message.email_theme}
+          darkenLightEmails={darkenLightEmails}
         />
       ) : message.pgp_status?.kind === "encrypted" ? null : (
         <EmailRenderer
@@ -268,6 +271,7 @@ function PgpBodyView({ message, emailTheme, blockRemoteResources }: PgpBodyViewP
           blockRemoteResources={blockRemoteResources}
           theme={emailTheme}
           emailTheme={message.email_theme}
+          darkenLightEmails={darkenLightEmails}
         />
       )}
     </>
@@ -275,6 +279,7 @@ function PgpBodyView({ message, emailTheme, blockRemoteResources }: PgpBodyViewP
 }
 
 export function ReadingPane() {
+  const darkenLightEmails = useDisplayPreferences().data?.darken_light_emails === true;
   const t = useTranslations("reader");
   const tc = useTranslations("common");
   const activeFolder = useUiStore((s) => s.activeFolder);
@@ -708,8 +713,7 @@ export function ReadingPane() {
             key={`${data.folder_name}-${data.uid}`}
             message={data}
             emailTheme={emailTheme}
-            blockRemoteResources={!remoteAllowed}
-          />
+            blockRemoteResources={!remoteAllowed} darkenLightEmails={darkenLightEmails} />
         )}
       </div>
     </div>

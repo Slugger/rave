@@ -12,6 +12,8 @@ interface EmailRendererProps {
   blockRemoteResources?: boolean;
   theme?: "light" | "dark" | "auto";
   emailTheme?: EmailTheme | null;
+  /** The user's choice to invert mail designed for a light background in the dark theme. */
+  darkenLightEmails?: boolean;
 }
 
 // We want to
@@ -26,6 +28,25 @@ const MAX_SAFE_CHARACTERS = 150000;
  * names the origin explicitly.
  */
 const imageProxyOrigin = typeof window !== "undefined" ? window.location.origin : "";
+
+/**
+ * The theme a message is shown in. Automatic follows the app, except that a
+ * message with its own design (light or dark) is shown as designed unless the
+ * user asked to darken light mail: inverting a light newsletter in the dark
+ * theme made dark logos and images on transparent backgrounds vanish. Text-only
+ * and adaptive messages (their own dark CSS) follow the app as before. Light and
+ * Dark in the reader force that look.
+ */
+export function resolveEmailView<T extends string>(
+  view: "light" | "dark" | "auto",
+  emailTheme: EmailTheme | null | undefined,
+  darkenLightEmails: boolean,
+  appTheme: T,
+): T | "light" | "dark" {
+  if (view !== "auto") return view;
+  if (!darkenLightEmails && (emailTheme === "light" || emailTheme === "dark")) return emailTheme;
+  return appTheme;
+}
 
 /**
  * Strip remote resource URLs from HTML, keeping data: and cid: URIs intact.
@@ -141,6 +162,7 @@ export function EmailRenderer({
   blockRemoteResources = false,
   theme = "auto",
   emailTheme,
+  darkenLightEmails = false,
 }: EmailRendererProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const t = useTranslations("reader.renderer");
@@ -152,7 +174,7 @@ export function EmailRenderer({
 
   const appTheme = useUiStore((state) => state.theme);
   const effectiveAnimationMode = useUiStore((state) => state.effectiveAnimationMode);
-  const resolvedTheme = theme === "auto" ? appTheme : theme;
+  const resolvedTheme = resolveEmailView(theme, emailTheme, darkenLightEmails, appTheme);
   const [prevTrack, setPrevTrack] = useState<{
     surface: "html" | "text" | "empty" | null;
     textSignature: string | null;

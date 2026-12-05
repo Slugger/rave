@@ -48,6 +48,8 @@ pub struct DisplayPreferences {
     pub mark_read_delay: i64,
     /// The archive folder's years in the folder tree (V074).
     pub archive_by_year: bool,
+    /// Invert messages designed for a light background in the dark theme (automatic email theme).
+    pub darken_light_emails: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -87,6 +89,7 @@ pub struct UpdateDisplayPreferences {
     pub mark_read_delay: Option<i64>,
     #[serde(default)]
     pub archive_by_year: Option<bool>,
+    pub darken_light_emails: Option<bool>,
 }
 
 fn deserialize_animation_mode_field<'de, D>(
@@ -108,7 +111,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 palette, custom_accent, custom_tint,
                 reading_pane, conversation_view, mark_read_delay,
                 swipe_right, swipe_left, reader_swipe_right, reader_swipe_left,
-                archive_by_year
+                archive_by_year, darken_light_emails
          FROM display_preferences WHERE id = 1",
         [],
         |row| {
@@ -141,6 +144,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 conversation_view: row.get::<_, Option<i64>>(16)?.unwrap_or(1) != 0,
                 mark_read_delay: row.get::<_, Option<i64>>(17)?.unwrap_or(0),
                 archive_by_year: row.get::<_, Option<i64>>("archive_by_year")?.unwrap_or(1) != 0,
+                darken_light_emails: row.get::<_, Option<i64>>("darken_light_emails")?.unwrap_or(0) != 0,
             })
         },
     );
@@ -173,6 +177,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             conversation_view: true,
             mark_read_delay: 0,
             archive_by_year: true,
+            darken_light_emails: false,
         }),
         Err(e) => Err(format!("Failed to get display preferences: {e}")),
     }
@@ -331,6 +336,11 @@ pub fn update_preferences(
     }
     if let Some(v) = data.archive_by_year {
         sets.push(format!("archive_by_year = ?{idx}"));
+        values.push(Box::new(v as i32));
+        idx += 1;
+    }
+    if let Some(v) = data.darken_light_emails {
+        sets.push(format!("darken_light_emails = ?{idx}"));
         values.push(Box::new(v as i32));
         idx += 1;
     }
@@ -1061,6 +1071,17 @@ mod tests {
         // Turned off by the user: stays off.
         update_preferences(&conn, &UpdateDisplayPreferences { deep_index: Some(false), ..Default::default() }).unwrap();
         assert!(!get_preferences(&conn).unwrap().deep_index);
+    }
+
+
+    #[test]
+    fn darken_light_emails_is_off_by_default_and_round_trips() {
+        let conn = crate::db::pool::open_test_db();
+        assert!(!get_preferences(&conn).unwrap().darken_light_emails);
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { darken_light_emails: Some(true), ..Default::default() }).unwrap();
+        assert!(prefs.darken_light_emails);
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { theme: Some("dark".into()), ..Default::default() }).unwrap();
+        assert!(prefs.darken_light_emails, "other updates leave it alone");
     }
 
 }

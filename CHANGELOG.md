@@ -49,6 +49,10 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- **Automatic email theme shows light-designed mail light** in the dark theme (as Apple Mail and
+  Gmail do): inverting it made dark logos and images on transparent backgrounds vanish. Text-only and
+  adaptive mail still follow the theme. *Invert light-designed mail* (Settings → Reading) brings the
+  inversion back; Light and Dark in the reader still force a look (V075).
 - **Settings → My account → Accounts** replaces *Mailbox* and *Connected accounts*. On top, every
   address at a glance: where it arrives, how it sends (`via Gmail`, `via smtp.mailgun.org (user)`,
   `via this server`, a red `cannot send yet`), its signature's first words and Reply-To, each

@@ -97,6 +97,7 @@ vi.mock("../ThreadView", () => ({
   ThreadView: () => <div data-testid="thread-view" />,
 }));
 
+vi.mock("@/hooks/useDisplayPreferences", () => ({ useDisplayPreferences: () => ({ data: {} }) }));
 vi.mock("../ReadingPane/index", () => ({
   AddressChip: ({ address }: { address: string }) => <span>{address}</span>,
   AddressList: ({ addresses }: { addresses: Array<{ address: string }> }) => (
