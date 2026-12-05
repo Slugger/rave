@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithIntl } from "@/test/intl";
@@ -6,12 +6,16 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import type { FetchAccount } from "@/hooks/useFetchAccounts";
 import type { GoogleAccount } from "@/hooks/useGoogleCalendars";
 import type { Identity } from "@/types/identity";
-import { ConnectedAccountsSettings } from "../accounts/ConnectedAccountsSettings";
+import { useSettingsTarget } from "@/lib/settingsTarget";
+import { AccountsSettings } from "../accounts/AccountsSettings";
+import { CARDS_STORAGE_KEY } from "../accounts/useCardsOpen";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), del: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiGet: api.get, apiPost: api.post, apiPut: api.put, apiDelete: api.del }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
-vi.mock("sonner", () => ({ toast }));
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), toast) }));
+// The signature editor is not what is tested here.
+vi.mock("next/dynamic", () => ({ default: () => () => null }));
 
 const now = Math.floor(Date.now() / 1000);
 const gmail: FetchAccount = {
@@ -74,29 +78,48 @@ let accounts: FetchAccount[] = [];
 let identities: Identity[] = [];
 let calendars: GoogleAccount[] = [];
 let oauth: string[] = [];
+let capabilities: string[] = [];
+let exportedAt: number | null = null;
 
 function renderIt(locale: "en" | "sv" = "en") {
   return renderWithIntl(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <ConnectedAccountsSettings />
+      <AccountsSettings />
     </QueryClientProvider>,
     { locale },
   );
 }
 
-const card = (name: string) => screen.findByRole("article", { name });
+/** A card's disclosure button (the title, inside its heading). */
+const disclosure = (el: HTMLElement) => el.querySelector("h3 button") as HTMLButtonElement;
+const isOpen = (el: HTMLElement) => disclosure(el).getAttribute("aria-expanded") === "true";
 
-describe("Connected accounts", () => {
+/** An account card, opened when it is closed (more than two cards start closed). */
+async function card(name: string) {
+  const el = await screen.findByRole("article", { name });
+  if (!isOpen(el)) fireEvent.click(disclosure(el));
+  return el;
+}
+const closedCard = (name: string) => screen.findByRole("article", { name });
+
+describe("Accounts", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useAuthStore.setState({ activeAccountId: "acc-1" });
+    localStorage.clear();
+    useAuthStore.setState({
+      accounts: [{ id: "acc-1", email: "anna@here.example", imapHost: "mail.here.example", smtpHost: "" }],
+      activeAccountId: "acc-1",
+    });
     accounts = [gmail, work];
     identities = [gmailIdentity, ownIdentity];
     calendars = [gmailCalendar, workCalendar];
     oauth = [];
-    window.history.replaceState(null, "", "/mail#/settings/connected");
+    capabilities = ["fetch_accounts", "identity_smtp", "smtp_default"];
+    exportedAt = null;
+    window.history.replaceState(null, "", "/mail#/settings/accounts");
     api.get.mockImplementation(async (path: string) => {
-      if (path === "/health") return { status: "ok", capabilities: ["fetch_accounts", "identity_smtp"] };
+      if (path === "/health") return { status: "ok", capabilities };
+      if (path === "/account/export-notice") return { exportedAt };
       if (path === "/fetch-accounts") return { accounts, lmtp: true, allow_plain: false, oauth };
       if (path === "/identities") return { identities };
       if (path === "/calendar/google") return { configured: true, accounts: calendars };
@@ -124,11 +147,12 @@ describe("Connected accounts", () => {
   it("shows each account as a card with its services and status", async () => {
     renderIt();
     const g = await card("Gmail");
-    expect(within(g).getByText("Receive · Send · Calendar")).toBeDefined();
+    expect(within(g).getAllByTestId("service-chip").map((c) => c.textContent)).toEqual(["Receiving", "Sending", "Calendar"]);
     expect(within(g).getByTestId("account-status").textContent).toMatch(/3 messages today/);
     expect(g.querySelector('[data-provider="google"]')).not.toBeNull();
-    // Its identity, not the mailbox's own address.
+    // Its address, not the mailbox's own, with its signature's first words.
     expect(within(g).getByText("Anna <anna@gmail.com>")).toBeDefined();
+    expect(within(g).getByText(/Signature: \/Anna/)).toBeDefined();
     expect(within(g).queryByText(/anna@here.example/)).toBeNull();
     // Its Google calendar, linked to the same account.
     expect(within(g).getByRole("switch", { name: "Calendar" }).getAttribute("aria-checked")).toBe("true");
@@ -157,6 +181,11 @@ describe("Connected accounts", () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/fetch-accounts/2", expect.objectContaining({ enabled: false, deliver_folder: "Work" })));
     const g = await card("Gmail");
     fireEvent.click(within(g).getByRole("switch", { name: "Send" }));
+    // Turning off asks first, naming the addresses that lose their route.
+    const confirm = within(g).getByTestId("send-off-confirm");
+    expect(within(confirm).getByTestId("affected-addresses").textContent).toBe("anna@gmail.com");
+    expect(api.put).not.toHaveBeenCalledWith("/fetch-accounts/1/send", expect.anything());
+    fireEvent.click(within(confirm).getByRole("button", { name: "Turn off sending" }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/fetch-accounts/1/send", { enabled: false }));
   });
 
@@ -271,7 +300,10 @@ describe("Connected accounts", () => {
     fireEvent.click(within(g).getByRole("button", { name: "Remove Gmail" }));
     const panel = within(g).getByTestId("remove-panel");
     expect(panel.textContent).toMatch(/Mail already fetched stays in your mailbox/);
+    // Its address sends through it: it would lose its route, unless deleted too.
+    expect(within(panel).getByTestId("remove-routes").textContent).toMatch(/anna@gmail.com/);
     fireEvent.click(within(panel).getByLabelText("Delete it"));
+    expect(within(panel).queryByTestId("remove-routes")).toBeNull();
     fireEvent.click(within(panel).getByLabelText("Disconnect the calendar too"));
     fireEvent.click(within(panel).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith("/fetch-accounts/1?identity=delete&calendar=disconnect"));
@@ -316,11 +348,11 @@ describe("Connected accounts", () => {
   });
 
   it("says how a sign-in went when the provider sends the browser back", async () => {
-    window.history.replaceState(null, "", "/mail?fetch_oauth=imap#/settings/connected");
+    window.history.replaceState(null, "", "/mail?fetch_oauth=imap#/settings/accounts");
     renderIt();
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/refused IMAP access/)));
     expect(window.location.search).toBe("");
-    window.history.replaceState(null, "", "/mail?google=connected#/settings/connected");
+    window.history.replaceState(null, "", "/mail?google=connected#/settings/accounts");
     renderIt();
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/Google account connected/)));
   });
@@ -328,13 +360,258 @@ describe("Connected accounts", () => {
   it("speaks Swedish", async () => {
     renderIt("sv");
     const g = await card("Gmail");
-    expect(within(g).getByText("Ta emot · Skicka · Kalender")).toBeDefined();
+    expect(within(g).getAllByTestId("service-chip").map((c) => c.textContent)).toEqual(["Tar emot", "Skickar", "Kalender"]);
     expect(within(g).getByText(/3 meddelanden i dag/)).toBeDefined();
-    expect(within(g).getByText("Avsändaridentitet")).toBeDefined();
+    expect(within(g).getByText("Adresser")).toBeDefined();
     expect(within(g).getByText("Kommer senare")).toBeDefined();
     const d = await card("Work");
     expect(within(d).getByText(/Hämtad e-post läggs direkt i den här mappen/)).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: /Lägg till konto/ }));
     expect(screen.getByRole("button", { name: /Fortsätt/ })).toBeDefined();
+  });
+  describe("the overview and the addresses", () => {
+    const mailgun = { mode: "custom" as const, account_id: null, host: "smtp.mailgun.org", port: 587, security: "starttls" as const, username: "postmaster@mg.example", has_password: true };
+    const info: Identity = { ...ownIdentity, id: 12, email: "info@here.example", display_name: "", is_default: false, signature_html: "", reply_to: "support@here.example", smtp: mailgun };
+    // An alias of the Gmail account that goes out through Mailgun.
+    const news: Identity = { ...gmailIdentity, id: 13, email: "news@gmail.com", signature_html: "", smtp: mailgun };
+
+    beforeEach(() => {
+      identities = [gmailIdentity, ownIdentity, info, news];
+    });
+
+    const rowOf = (email: string) =>
+      screen.getAllByTestId("overview-row").find((r) => r.textContent?.includes(email))!;
+
+    it("lists every address with where it arrives, how it sends, its signature and Reply-To", async () => {
+      renderIt();
+      const table = await screen.findByTestId("accounts-overview");
+      const rows = within(table).getAllByTestId("overview-row");
+      // The default address first, with its star.
+      expect(rows[0].textContent).toContain("anna@here.example");
+      expect(within(rows[0]).getByLabelText("Default address")).toBeDefined();
+      expect(within(rowOf("anna@here.example")).getByTestId("route-chip").textContent).toBe("via this server");
+      expect(within(rowOf("anna@gmail.com")).getByTestId("route-chip").textContent).toBe("via Gmail");
+      expect(within(rowOf("info@here.example")).getByTestId("route-chip").textContent).toBe("via smtp.mailgun.org (postmaster@mg.example)");
+      expect(rowOf("anna@gmail.com").textContent).toContain("Gmail");
+      expect(rowOf("anna@here.example").textContent).toContain("Mailbox");
+      expect(rowOf("anna@gmail.com").textContent).toContain("/Anna");
+      expect(rowOf("info@here.example").textContent).toContain("none");
+      expect(rowOf("info@here.example").textContent).toContain("support@here.example");
+      // The address opens its form, the chip the Send-through form, in place.
+      fireEvent.click(within(rowOf("info@here.example")).getByRole("button", { name: "Edit info@here.example" }));
+      expect(within(table).getByTestId("identity-form")).toBeDefined();
+      fireEvent.click(within(rowOf("info@here.example")).getByTestId("route-chip"));
+      expect(within(table).getByTestId("send-through")).toBeDefined();
+      expect(within(table).queryByTestId("identity-form")).toBeNull();
+    });
+
+    it("groups addresses on one Mailgun login into one outgoing server, used by both", async () => {
+      renderIt();
+      const server = await closedCard("Mailgun");
+      expect(server.textContent).toContain("smtp.mailgun.org · login postmaster@mg.example");
+      expect(within(server).getByTestId("used-by").textContent).toBe("Used by:info@here.example,news@gmail.com");
+      expect(screen.getAllByRole("article", { name: "Mailgun" })).toHaveLength(1);
+      // Following a link opens the card the address lives in.
+      const g = await closedCard("Gmail");
+      expect(isOpen(g)).toBe(false);
+      fireEvent.click(within(server).getByRole("button", { name: "news@gmail.com" }));
+      await waitFor(() => expect(isOpen(g)).toBe(true));
+      expect(document.getElementById("address-13")).not.toBeNull();
+    });
+
+    it("keeps an alias under its own account, with a chip for the route it leaves by", async () => {
+      renderIt();
+      const g = await card("Gmail");
+      const row = within(g).getAllByTestId("identity-row").find((r) => r.textContent?.includes("news@gmail.com"))!;
+      expect(within(row).getByTestId("route-chip").textContent).toBe("via Mailgun");
+      expect(within(g).getByTestId("address-summary").textContent).toMatch(/2 addresses.*1 via Mailgun/);
+      // Not under the mailbox.
+      const m = await card("Mailbox");
+      expect(within(m).queryByText(/news@gmail.com/)).toBeNull();
+      expect(within(m).getAllByTestId("identity-row")).toHaveLength(2);
+      // The chip opens the Send-through form in place.
+      fireEvent.click(within(row).getByTestId("route-chip"));
+      expect(within(row).getByTestId("send-through")).toBeDefined();
+    });
+
+    it("says an address cannot send yet when this server has no outgoing server", async () => {
+      capabilities = ["fetch_accounts", "identity_smtp"];
+      renderIt();
+      await screen.findByTestId("accounts-overview");
+      await waitFor(() => expect(within(rowOf("anna@here.example")).getByTestId("route-chip").textContent).toBe("cannot send yet"));
+      expect(within(rowOf("anna@here.example")).getByTestId("route-chip").getAttribute("data-route")).toBe("none");
+      // The Send-through form does not offer this server then.
+      fireEvent.click(within(rowOf("anna@here.example")).getByTestId("route-chip"));
+      const form = screen.getByTestId("send-through");
+      expect(within(form).queryByRole("option", { name: /This server's mail server/ })).toBeNull();
+    });
+
+    it("lists every address routed through an account before turning sending off", async () => {
+      capabilities = ["fetch_accounts", "identity_smtp"];
+      const through = { ...gmailIdentity.smtp! };
+      identities = [gmailIdentity, { ...ownIdentity, smtp: through }, news];
+      renderIt();
+      const g = await card("Gmail");
+      fireEvent.click(within(g).getByRole("switch", { name: "Send" }));
+      const confirm = within(g).getByTestId("send-off-confirm");
+      expect(within(confirm).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["anna@gmail.com", "anna@here.example"]);
+      expect(confirm.textContent).toMatch(/cannot send until you choose another route/);
+      fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+      expect(within(g).queryByTestId("send-off-confirm")).toBeNull();
+      expect(api.put).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("cards that open and close", () => {
+    it("opens all cards when there are two or fewer", async () => {
+      accounts = [gmail];
+      calendars = [];
+      renderIt();
+      expect(isOpen(await closedCard("Mailbox"))).toBe(true);
+      expect(isOpen(await closedCard("Gmail"))).toBe(true);
+    });
+
+    it("closes them when there are more, and remembers the ones opened on this device", async () => {
+      const first = renderIt();
+      const g = await closedCard("Gmail");
+      expect(isOpen(g)).toBe(false);
+      expect(within(g).queryByTestId("card-body")?.childElementCount).toBe(0);
+      // The disclosure is the title, inside the heading; actions are beside it.
+      const button = disclosure(g);
+      expect(button.closest("h3")).not.toBeNull();
+      expect(document.getElementById(button.getAttribute("aria-controls")!)?.hidden).toBe(true);
+      expect(button.contains(within(g).getByRole("button", { name: "Remove Gmail" }))).toBe(false);
+      fireEvent.click(button);
+      expect(isOpen(g)).toBe(true);
+      first.unmount();
+      renderIt();
+      expect(isOpen(await closedCard("Gmail"))).toBe(true);
+      expect(isOpen(await closedCard("Work"))).toBe(false);
+    });
+
+    it("opens a card once for a new problem, not again for the same one", async () => {
+      accounts = [{ ...gmail, last_error: "Login failed", last_error_code: "FETCH_AUTH_FAILED", last_error_at: now }, work];
+      const first = renderIt();
+      const g = await closedCard("Gmail");
+      await waitFor(() => expect(isOpen(g)).toBe(true));
+      expect(within(g).getAllByTestId("service-chip")[0].textContent).toBe("Receiving failed");
+      expect(within(g).getByTestId("summary-error").textContent).toBe("Login failed");
+      fireEvent.click(disclosure(g));
+      first.unmount();
+      const second = renderIt();
+      expect(isOpen(await closedCard("Gmail"))).toBe(false);
+      second.unmount();
+      accounts = [{ ...gmail, last_error: "Server not found", last_error_code: "SERVER_UNREACHABLE", last_error_at: now }, work];
+      renderIt();
+      const again = await closedCard("Gmail");
+      await waitFor(() => expect(isOpen(again)).toBe(true));
+    });
+
+    it("opens a just-added account", async () => {
+      const first = renderIt();
+      await closedCard("Gmail");
+      await waitFor(() => expect(localStorage.getItem(CARDS_STORAGE_KEY)).toContain("mail-2"));
+      first.unmount();
+      accounts = [gmail, work, { ...work, id: 3, name: "Club", username: "anna@club.example" }];
+      renderIt();
+      const club = await closedCard("Club");
+      await waitFor(() => expect(isOpen(club)).toBe(true));
+      expect(isOpen(await closedCard("Work"))).toBe(false);
+    });
+
+    it("opens the account a provider's sign-in came back for", async () => {
+      window.history.replaceState(null, "", "/mail?fetch_oauth=connected#/settings/accounts");
+      renderIt();
+      const w = await closedCard("Work");
+      await waitFor(() => expect(isOpen(w)).toBe(true));
+      expect(isOpen(await closedCard("Gmail"))).toBe(false);
+    });
+
+    it("opens a closed card that a search result points into", async () => {
+      renderIt();
+      const m = await closedCard("Mailbox");
+      expect(isOpen(m)).toBe(false);
+      act(() => useSettingsTarget.getState().request("setting-mailbox"));
+      await waitFor(() => expect(isOpen(m)).toBe(true));
+      // An address row inside an account's card.
+      const g = await closedCard("Gmail");
+      act(() => useSettingsTarget.getState().request("address-10"));
+      await waitFor(() => expect(isOpen(g)).toBe(true));
+      expect(document.getElementById("address-10")).not.toBeNull();
+    });
+
+    it("works without storage", async () => {
+      const spy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+        throw new Error("blocked");
+      });
+      const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new Error("blocked");
+      });
+      try {
+        renderIt();
+        const g = await closedCard("Gmail");
+        fireEvent.click(disclosure(g));
+        expect(isOpen(g)).toBe(true);
+      } finally {
+        spy.mockRestore();
+        set.mockRestore();
+      }
+    });
+  });
+
+  describe("the mailbox", () => {
+    const mailboxIdentities: Identity[] = [
+      { ...ownIdentity, id: 1, display_name: "Anna", signature_html: "", is_default: true },
+      { ...ownIdentity, id: 2, email: "info@here.example", is_default: false, reply_to: "support@here.example", signature_html: "" },
+    ];
+
+    beforeEach(() => {
+      identities = [...mailboxIdentities, gmailIdentity];
+    });
+
+    it("shows the mailbox first, its own addresses and links to where the rest lives", async () => {
+      renderIt();
+      const articles = await screen.findAllByRole("article");
+      expect(articles[0].getAttribute("aria-label")).toBe("Mailbox");
+      const m = await card("Mailbox");
+      expect(within(m).getByText("Server: mail.here.example")).toBeDefined();
+      expect(within(m).getAllByTestId("identity-row")).toHaveLength(2);
+      expect(within(m).queryByText(/anna@gmail.com/)).toBeNull();
+      expect(within(m).getByText(/replies to support@here.example/)).toBeDefined();
+      expect(within(m).getByTestId("mailbox-links").textContent).toMatch(/Security.*Filters.*Vacation/);
+      expect(within(m).getByRole("button", { name: "Server → Status" })).toBeDefined();
+    });
+
+    it("saves a Reply-To", async () => {
+      api.put.mockResolvedValue({});
+      renderIt();
+      const m = await card("Mailbox");
+      fireEvent.click(within(m).getByRole("button", { name: "Edit info@here.example" }));
+      fireEvent.change(within(m).getByLabelText("Reply-To"), { target: { value: "help@here.example" } });
+      fireEvent.click(within(m).getByRole("button", { name: /Save/ }));
+      await waitFor(() => expect(api.put).toHaveBeenCalledWith("/identities/2", expect.objectContaining({ reply_to: "help@here.example" })));
+    });
+
+    it("tells the user an administrator exported the mailbox, at the top, until dismissed", async () => {
+      exportedAt = Date.UTC(2026, 11, 3, 12) / 1000;
+      api.post.mockResolvedValue({ status: "dismissed" });
+      renderIt();
+      const notice = await screen.findByText(/Your mailbox was exported by an administrator on/);
+      expect(notice.textContent).toMatch(/2026/);
+      // Above the overview and the cards.
+      expect(notice.compareDocumentPosition(screen.getByTestId("accounts-overview")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      await waitFor(() => expect(api.post).toHaveBeenCalledWith("/account/export-notice/dismiss", {}));
+    });
+
+    it("speaks Swedish", async () => {
+      exportedAt = Date.UTC(2026, 11, 3, 12) / 1000;
+      renderIt("sv");
+      expect(await screen.findByText(/Din brevlåda exporterades av en administratör den/)).toBeDefined();
+      const m = await card("Brevlåda");
+      expect(within(m).getByText(/svar till support@here.example/)).toBeDefined();
+      expect(within(m).getByRole("button", { name: /Lägg till adress/ })).toBeDefined();
+      expect(screen.getByText("Tas emot i")).toBeDefined();
+    });
   });
 });

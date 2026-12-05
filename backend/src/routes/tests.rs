@@ -5804,7 +5804,10 @@
             assert_eq!(res.status(), StatusCode::SEE_OTHER);
             assert!(res.headers()["location"].to_str().unwrap().contains("fetch_oauth=expired"), "another browser");
             let res = callback(Some(cookie.clone())).await.unwrap();
-            assert_eq!(res.headers()["location"].to_str().unwrap(), "/mail?fetch_oauth=connected#/settings/connected");
+            assert_eq!(res.headers()["location"].to_str().unwrap(), "/mail?fetch_oauth=connected#/settings/accounts");
+            // A calendar-only sign-in comes back to the same page (Settings → Accounts).
+            let cal = app.clone().oneshot(Request::builder().uri("/api/calendar/google/callback?error=access_denied&state=x").body(Body::empty()).unwrap()).await.unwrap();
+            assert!(cal.headers().get("location").and_then(|l| l.to_str().ok()).is_some_and(|l| l.ends_with("#/settings/accounts")), "{:?}", cal.headers());
             // The nonce and PKCE verifier are single-use: the cookie is cleared.
             let cleared = res.headers()["set-cookie"].to_str().unwrap();
             assert!(cleared.starts_with("rav_mail_oauth=;") && cleared.contains("Max-Age=0"), "{cleared}");

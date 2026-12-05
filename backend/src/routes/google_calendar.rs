@@ -98,7 +98,7 @@ pub async fn callback(
     let back = |status: &str| {
         (
             axum::http::StatusCode::SEE_OTHER,
-            [(header::LOCATION, format!("{base}/mail?google={status}#/settings/connected"))],
+            [(header::LOCATION, format!("{base}/mail?google={status}#/settings/accounts"))],
         )
             .into_response()
     };

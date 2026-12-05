@@ -61,7 +61,7 @@ Open `http://127.0.0.1:3001` on that machine and sign in. For other devices, put
 your own reverse proxy ([docs/reverse-proxy.md](docs/reverse-proxy.md)), or the bundled Caddy with
 `docker compose --profile caddy up -d` (ports 80 and 443 open, DNS pointing at the host).
 
-**Your first account:** Settings → My account → Connected accounts → Add account. A Gmail
+**Your first account:** Settings → My account → Accounts → Add account. A Gmail
 [app password](https://myaccount.google.com/apppasswords) works straight away. *Sign in with
 Google* and Outlook.com (*Sign in with Microsoft*) need an OAuth app you register once for your
 server ([docs/other-accounts.md](docs/other-accounts.md)). Under *Existing mail*, choose *The last

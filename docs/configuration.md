@@ -59,7 +59,7 @@ The essentials:
 | `GOOGLE_CLIENT_ID` | none | OAuth client for Google calendars (all three `GOOGLE_*` must be set). |
 | `GOOGLE_CLIENT_SECRET` | none | Its secret. |
 | `GOOGLE_REDIRECT_URI` | none | `https://<your host>/api/calendar/google/callback` (see [docs/google-calendar.md](google-calendar.md)). Also used for *Sign in with Google* on connected accounts (one sign-in for mail and calendar). |
-| `FETCH_ACCOUNTS_ENABLED` | `true` | Settings → My account → Connected accounts: fetch mail from other IMAP accounts (see [docs/other-accounts.md](other-accounts.md)). `false` turns it off. |
+| `FETCH_ACCOUNTS_ENABLED` | `true` | Settings → My account → Accounts: fetch mail from other IMAP accounts (see [docs/other-accounts.md](other-accounts.md)). `false` turns it off. |
 | `FETCH_ALLOWED_PORTS` | `993,143` | IMAP ports other accounts may use. |
 | `FETCH_ALLOW_PRIVATE_HOSTS` | `false` | Allow other accounts and identity SMTP servers on private/loopback addresses. |
 | `FETCH_ALLOW_PLAIN_IMAP` | `false` | Testing only: allow unencrypted IMAP for other accounts. |

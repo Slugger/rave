@@ -43,6 +43,7 @@ export const SERVER_ERROR_KEYS = {
   NAME_REQUIRED: "nameRequired",
   NAME_TOO_LONG: "nameTooLong",
   EMAIL_REQUIRED: "emailRequired",
+  IDENTITY_EMAIL_EXISTS: "identityEmailExists",
   SUBJECT_TOO_LONG: "subjectTooLong",
   TEMPLATE_TOO_LARGE: "templateTooLarge",
   INVALID_SETTING: "invalidSetting",

@@ -50,7 +50,7 @@ export function CalendarSettings() {
               <button
                 type="button"
                 className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
-                onClick={() => useUiStore.getState().setSettingsTab("connected")}
+                onClick={() => useUiStore.getState().setSettingsTab("accounts")}
               >
                 <CalendarDays className="size-3.5" />
                 {chunks}

@@ -2,17 +2,18 @@
 
 import { useState } from "react";
 import dynamic from "next/dynamic";
-import { Check, Loader2, Pencil, Send, Star, Trash2 } from "lucide-react";
+import { Check, Loader2, Pencil, Star, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useCreateIdentity, useDeleteIdentity, useUpdateIdentity } from "@/hooks/useIdentities";
-import { useServerCapability } from "@/hooks/usePgp";
-import { useFetchAccounts } from "@/hooks/useFetchAccounts";
+import { errorMessage } from "@/lib/apiErrors";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { useTranslations } from "@/lib/i18n";
 import type { Identity } from "@/types/identity";
 import { CheckRow, fieldLabelClass, inputClass } from "./SettingsUi";
-import { SendThroughForm, sendThroughSummary } from "./SendThrough";
+import { SendThroughForm } from "./SendThrough";
+import { signaturePreview } from "./accounts/model";
+import { RouteChip, useRouting } from "./accounts/RouteChip";
 
 const RichTextEditor = dynamic(() => import("@/components/mail/RichTextEditor").then((mod) => mod.RichTextEditor), {
   ssr: false,
@@ -170,7 +171,7 @@ export function useSaveIdentity() {
             toast.success(t("created"));
             done();
           },
-          onError: (e) => toast.error(t("createFailed", { error: e.message })),
+          onError: (e) => toast.error(t("createFailed", { error: errorMessage(e) })),
         },
       );
     } else {
@@ -181,7 +182,7 @@ export function useSaveIdentity() {
             toast.success(t("updated"));
             done();
           },
-          onError: (e) => toast.error(t("updateFailed", { error: e.message })),
+          onError: (e) => toast.error(t("updateFailed", { error: errorMessage(e) })),
         },
       );
     }
@@ -189,36 +190,32 @@ export function useSaveIdentity() {
   return { save, saving: create.isPending || update.isPending };
 }
 
-/** One line under an identity: default, signature, Reply-To, how it sends. */
-export function identitySummary(
-  identity: Identity,
-  t: ReturnType<typeof useTranslations<"settings.identities">>,
-  sending: string | null,
-): string {
+/** One line under an identity: default, the signature's first words, Reply-To. */
+export function identitySummary(identity: Identity, t: ReturnType<typeof useTranslations<"settings.identities">>, ta: ReturnType<typeof useTranslations<"settings.accounts">>): string {
+  const signature = signaturePreview(identity.signature_html);
   return [
     identity.is_default ? t("default") : null,
-    identity.signature_html ? t("hasSignature") : t("noSignature"),
+    signature ? ta("signaturePreview", { text: signature }) : t("noSignature"),
     identity.reply_to ? t("replyToShort", { address: identity.reply_to }) : null,
-    sending,
   ]
     .filter(Boolean)
     .join(" · ");
 }
 
 /**
- * An identity as a row: name and address, a summary, and buttons to edit it,
- * choose how it sends (`sendThrough`) and delete it.
+ * An address as a row: name and address, a summary (signature's first words,
+ * Reply-To), its route as a chip that opens the Send-through form in place,
+ * and buttons to edit and delete it. Its id (`address-<id>`) is what links to
+ * it point at.
  */
-export function IdentityRow({ identity, sendThrough = true, fixedEmail = false }: { identity: Identity; sendThrough?: boolean; fixedEmail?: boolean }) {
+export function IdentityRow({ identity, fixedEmail = false }: { identity: Identity; fixedEmail?: boolean }) {
   const t = useTranslations("settings.identities");
+  const ta = useTranslations("settings.accounts");
   const tc = useTranslations("common");
   const [open, setOpen] = useState<"edit" | "send" | null>(null);
-  const identitySmtp = useServerCapability("identity_smtp", false);
-  const fetchEnabled = useServerCapability("fetch_accounts", false);
-  const { data: fetchData } = useFetchAccounts();
+  const { identitySmtp, route } = useRouting();
   const remove = useDeleteIdentity();
   const { save, saving } = useSaveIdentity();
-  const accountName = fetchEnabled ? fetchData?.accounts.find((a) => a.id === identity.smtp?.account_id)?.name : undefined;
 
   const del = () => {
     if (identity.is_default) {
@@ -234,7 +231,7 @@ export function IdentityRow({ identity, sendThrough = true, fixedEmail = false }
 
   if (open === "edit") {
     return (
-      <div className="p-3">
+      <div className="p-3" id={`address-${identity.id}`}>
         <IdentityForm
           initial={identityFormData(identity)}
           fixedEmail={fixedEmail}
@@ -247,7 +244,7 @@ export function IdentityRow({ identity, sendThrough = true, fixedEmail = false }
   }
 
   return (
-    <div data-testid="identity-row">
+    <div data-testid="identity-row" id={`address-${identity.id}`} className="scroll-mt-6">
       <div className="flex flex-wrap items-center justify-between gap-3 p-4">
         <div className="flex min-w-0 flex-1 basis-48 items-center gap-3">
           {identity.is_default && <Star className="size-4 shrink-0 fill-primary text-primary" aria-label={t("default")} />}
@@ -255,24 +252,16 @@ export function IdentityRow({ identity, sendThrough = true, fixedEmail = false }
             <div className="truncate text-sm font-medium">
               {identity.display_name ? `${identity.display_name} <${identity.email}>` : identity.email}
             </div>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {identitySummary(identity, t, identitySmtp && sendThrough ? sendThroughSummary(identity, t, accountName) : null)}
-            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">{identitySummary(identity, t, ta)}</p>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {identitySmtp && sendThrough && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setOpen(open === "send" ? null : "send")}
-              aria-label={t("sendThroughFor", { name: identity.email })}
-            >
-              <Send className="size-4" />
-              <span className="max-sm:sr-only">{t("sendThrough")}</span>
-            </Button>
-          )}
+          <RouteChip
+            route={route(identity)}
+            email={identity.email}
+            expanded={identitySmtp ? open === "send" : undefined}
+            onClick={identitySmtp ? () => setOpen(open === "send" ? null : "send") : undefined}
+          />
           <Button type="button" variant="ghost" size="icon" onClick={() => setOpen("edit")} title={tc("edit")} aria-label={t("editItem", { name: identity.email })}>
             <Pencil className="size-4" />
           </Button>

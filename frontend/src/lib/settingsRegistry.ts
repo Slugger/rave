@@ -20,8 +20,7 @@ export type SettingsTabId =
   | "mobile"
   | "search"
   | "notifications"
-  | "mailbox"
-  | "connected"
+  | "accounts"
   | "templates"
   | "filters"
   | "vacation"
@@ -56,10 +55,11 @@ type TabDef = Omit<SettingsTab, "label">;
 
 const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
   {
-    // Everything about you: the mailbox you sign in to and its addresses, your
-    // other accounts (one card each with its services), how you sign in.
+    // Everything about you: your accounts (the mailbox you sign in to, your
+    // other accounts and the servers mail goes out through, with every
+    // address), how you sign in.
     id: "myAccount",
-    tabs: [{ id: "mailbox" }, { id: "connected" }, { id: "signin" }, { id: "security" }, { id: "pgp", requires: "pgp" }],
+    tabs: [{ id: "accounts" }, { id: "signin" }, { id: "security" }, { id: "pgp", requires: "pgp" }],
   },
   {
     id: "general",
@@ -105,10 +105,13 @@ export const DEFAULT_SETTINGS_TAB: SettingsTabId = "appearance";
 /** Tabs that were renamed or split: old #/settings/<tab> links land here. */
 export const LEGACY_SETTINGS_TABS: Record<string, SettingsTabId> = {
   display: "appearance",
-  // Identities, Other accounts and the Google accounts moved under Accounts;
-  // the Account tab (Rave sign-ins) became Sign-in.
-  identities: "mailbox",
-  otherAccounts: "connected",
+  // Identities, Other accounts, the Google accounts, then Mailbox and
+  // Connected accounts all became Accounts (straight there, no chains); the
+  // Account tab (Rave sign-ins) became Sign-in.
+  identities: "accounts",
+  otherAccounts: "accounts",
+  mailbox: "accounts",
+  connected: "accounts",
   account: "signin",
 };
 
@@ -184,17 +187,19 @@ export const SETTINGS_INDEX: IndexDef[] = [
   // Reading (keyboard)
   { tab: "reading", id: "setting-shortcuts", key: "shortcuts" },
   // Accounts
-  { tab: "mailbox", id: "setting-mailbox", key: "mailbox" },
-  { tab: "mailbox", id: "setting-mailbox-addresses", key: "identities" },
-  { tab: "mailbox", id: "setting-mailbox-addresses", key: "signatures" },
-  { tab: "mailbox", id: "setting-mailbox-addresses", key: "replyTo" },
-  { tab: "mailbox", id: "setting-mailbox-addresses", key: "sendThrough", requires: "identity_smtp" },
-  { tab: "connected", id: "setting-connected-accounts", key: "connectedAccounts" },
-  { tab: "connected", id: "setting-connected-accounts", key: "addAccount" },
-  { tab: "connected", id: "setting-connected-accounts", key: "otherAccounts", requires: "fetch_accounts" },
-  { tab: "connected", id: "setting-connected-accounts", key: "accountSmtp", requires: "identity_smtp" },
-  { tab: "connected", id: "setting-connected-accounts", key: "deliverFolder", requires: "fetch_accounts" },
-  { tab: "connected", id: "setting-connected-accounts", key: "googleCalendars" },
+  { tab: "accounts", id: "setting-accounts-overview", key: "accountsOverview" },
+  { tab: "accounts", id: "setting-accounts-overview", key: "identities" },
+  { tab: "accounts", id: "setting-accounts-overview", key: "signatures" },
+  { tab: "accounts", id: "setting-accounts-overview", key: "replyTo" },
+  { tab: "accounts", id: "setting-accounts-overview", key: "sendThrough", requires: "identity_smtp" },
+  { tab: "accounts", id: "setting-mailbox", key: "mailbox" },
+  { tab: "accounts", id: "setting-connected-accounts", key: "connectedAccounts" },
+  { tab: "accounts", id: "setting-connected-accounts", key: "addAccount" },
+  { tab: "accounts", id: "setting-connected-accounts", key: "otherAccounts", requires: "fetch_accounts" },
+  { tab: "accounts", id: "setting-connected-accounts", key: "accountSmtp", requires: "identity_smtp" },
+  { tab: "accounts", id: "setting-connected-accounts", key: "deliverFolder", requires: "fetch_accounts" },
+  { tab: "accounts", id: "setting-connected-accounts", key: "googleCalendars" },
+  { tab: "accounts", id: "setting-outgoing-servers", key: "outgoingServers", requires: "identity_smtp" },
   // Mail
   { tab: "templates", id: "setting-templates", key: "templates" },
   { tab: "filters", id: "setting-filters", key: "filters" },

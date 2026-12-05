@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithIntl } from "@/test/intl";
 import { useAuthStore } from "@/stores/useAuthStore";
 import type { FetchAccount, ImportJob } from "@/hooks/useFetchAccounts";
-import { ConnectedAccountsSettings } from "../accounts/ConnectedAccountsSettings";
+import { AccountsSettings } from "../accounts/AccountsSettings";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), del: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiGet: api.get, apiPost: api.post, apiPut: api.put, apiDelete: api.del }));
@@ -67,7 +67,7 @@ let status: ImportJob | null = null;
 function renderIt() {
   return renderWithIntl(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <ConnectedAccountsSettings />
+      <AccountsSettings />
     </QueryClientProvider>,
   );
 }
@@ -80,13 +80,15 @@ describe("Import the whole account", () => {
     useAuthStore.setState({ activeAccountId: "acc-1" });
     accounts = [gmail];
     status = null;
-    window.history.replaceState(null, "", "/mail#/settings/connected");
+    window.history.replaceState(null, "", "/mail#/settings/accounts");
+    localStorage.clear();
     api.get.mockImplementation(async (path: string) => {
       if (path === "/health") return { status: "ok", capabilities: ["fetch_accounts", "identity_smtp"] };
       if (path === "/fetch-accounts") return { accounts, lmtp: false, allow_plain: false, oauth: [] };
       if (path === "/identities") return { identities: [] };
       if (path === "/calendar/google") return { configured: false, accounts: [] };
       if (path === "/fetch-accounts/1/import") return status;
+      if (path === "/account/export-notice") return { exportedAt: null };
       if (path.startsWith("/fetch-accounts/autoconfig")) {
         const email = decodeURIComponent(path.split("email=")[1]);
         const google = email.endsWith("@gmail.example");

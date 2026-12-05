@@ -14,6 +14,7 @@ import {
   type FetchAccount,
   type FetchAccountInput,
   type RemoveOptions,
+  type SendResult,
 } from "@/hooks/useFetchAccounts";
 import { useConnectGoogle, useDisconnectGoogle, useSelectGoogleCalendar, useSyncGoogle } from "@/hooks/useGoogleCalendars";
 import { errorMessage } from "@/lib/apiErrors";
@@ -21,7 +22,9 @@ import { useTranslations } from "@/lib/i18n";
 import { formatNumber } from "@/lib/i18n/format";
 import { cn } from "@/lib/utils";
 import { getEventColorClasses } from "@/components/calendar/calendarUtils";
+import type { Identity } from "@/types/identity";
 import { IdentityRow } from "../Identities";
+import { SendThroughForm } from "../SendThrough";
 import { CheckRow, StatusBadge } from "../SettingsUi";
 import { formatAgo } from "../format";
 import { CleanupPanel, SUGGESTED_DAYS } from "./CleanupPanel";
@@ -30,7 +33,9 @@ import { SignInForm } from "./SignInForm";
 import { AddMailPanel } from "./AddMailPanel";
 import { ImportPanel, importPercent } from "./ImportPanel";
 import { ProviderIcon } from "./ProviderIcon";
-import { accountInput, sendsThrough, type AccountsContext, type ConnectedAccount } from "./model";
+import { AddressSummary } from "./AddressSummary";
+import { CardShell, ServiceChip } from "./CardShell";
+import { accountInput, routedThrough, routesThrough, sendsThrough, smtpServerName, type AccountsContext, type ConnectedAccount } from "./model";
 
 /** One service of an account: icon, name, what it does, its switch; settings below when on. */
 function ServiceRow({
@@ -68,12 +73,10 @@ function ComingLater() {
   return <StatusBadge tone="muted">{t("comingLater")}</StatusBadge>;
 }
 
-/** The status line under the account's name: last fetch, today's count, errors. */
+/** The fetch status at the top of an open card: last fetch, today's count, mail left at the source (errors are in the summary). */
 function MailStatus({ mail }: { mail: FetchAccount }) {
   const t = useTranslations("settings.otherAccounts");
   const ti = useTranslations("settings.accounts.import");
-  const failing = mail.last_error && (!mail.last_ok_at || (mail.last_error_at ?? 0) >= mail.last_ok_at);
-  if (!mail.enabled) return null;
   return (
     <>
       <p className="text-xs text-muted-foreground" data-testid="account-status">
@@ -83,7 +86,6 @@ function MailStatus({ mail }: { mail: FetchAccount }) {
         {mail.backfill_pending && ` · ${t("backfillPending")}`}
         {mail.import?.state === "running" && ` · ${ti("cardImporting", { percent: importPercent(mail.import) })}`}
       </p>
-      {failing && <p className="text-xs text-destructive">{mail.last_error}</p>}
       {mail.not_delivered > 0 && (
         <p className="text-xs text-amber-700 dark:text-amber-400">
           {t("notDelivered", { count: mail.not_delivered, reason: mail.last_not_delivered ?? "" })}
@@ -246,14 +248,35 @@ function AddMailRow({ account, ctx }: { account: ConnectedAccount; ctx: Accounts
   );
 }
 
-/** Mail: receive and send, and the sender identity of the account's address. */
+/** The addresses that lose their route, and what that means here. */
+function UnroutedList({ identities, smtpDefault, intro }: { identities: Identity[]; smtpDefault: boolean; intro: string }) {
+  const t = useTranslations("settings.accounts");
+  return (
+    <div className="space-y-1">
+      <p className="text-sm">{intro}</p>
+      <ul className="list-inside list-disc text-sm" data-testid="affected-addresses">
+        {identities.map((i) => (
+          <li key={i.id}>{i.email}</li>
+        ))}
+      </ul>
+      <p className={smtpDefault ? "text-xs text-muted-foreground" : "text-xs text-destructive"}>
+        {smtpDefault ? t("sendOffDefault") : t("sendOffNoDefault")}
+      </p>
+    </div>
+  );
+}
+
+/** Mail: receive and send, and the account's addresses. */
 function MailService({ account, ctx }: { account: ConnectedAccount; ctx: AccountsContext }) {
   const t = useTranslations("settings.accounts");
+  const tc = useTranslations("common");
   const mail = account.mail;
   const save = useSaveFetchAccount();
   const setSend = useSetSend();
   const autoconfig = useAutoconfig();
-  const sending = sendsThrough(account);
+  const [confirmOff, setConfirmOff] = useState(false);
+  const routed = routedThrough(account, ctx.identities);
+  const sending = routed.length > 0;
 
   if (!ctx.fetchEnabled) {
     return <ServiceRow icon={Mail} title={t("mail")} description={t("mailUnavailable")} />;
@@ -274,18 +297,30 @@ function MailService({ account, ctx }: { account: ConnectedAccount; ctx: Account
       },
     );
 
+  const sendResult = (on: boolean) => (r: SendResult) => {
+    if (on) {
+      const updated = r.updated ?? [account.email];
+      if (updated.length > 0) toast.success(t("sendOn", { email: updated.join(", ") }));
+      else toast.success(t("sendNothingChanged"));
+      for (const s of r.skipped ?? []) toast(t("sendSkipped", { email: s.email, via: smtpServerName(s.via) }));
+    } else {
+      toast.success(t("sendOff"));
+      const unrouted = r.unrouted ?? [];
+      if (!ctx.smtpDefault && unrouted.length > 0) toast.error(t("unroutedWarning", { emails: unrouted.join(", ") }));
+    }
+  };
+
   const toggleSend = (on: boolean) => {
+    if (!on) {
+      // Turning off removes every route through the account: say which first.
+      setConfirmOff(true);
+      return;
+    }
     const go = (server?: { host: string; port: number; security: string }) =>
-      setSend.mutate(
-        { id: mail.id, enabled: on, ...server },
-        {
-          onSuccess: () => toast.success(on ? t("sendOn", { email: account.email }) : t("sendOff")),
-          onError: (e) => toast.error(errorMessage(e)),
-        },
-      );
+      setSend.mutate({ id: mail.id, enabled: true, ...server }, { onSuccess: sendResult(true), onError: (e) => toast.error(errorMessage(e)) });
     // The outgoing server from the lookup is only a suggestion; the server
     // keeps the login to the account's own.
-    if (on && mail.auth === "password" && mail.username.includes("@")) {
+    if (mail.auth === "password" && mail.username.includes("@")) {
       autoconfig.mutate(mail.username, {
         onSuccess: (r) => go(r.smtp ? { host: r.smtp.host, port: r.smtp.port, security: r.smtp.security } : undefined),
         onError: () => go(),
@@ -294,6 +329,18 @@ function MailService({ account, ctx }: { account: ConnectedAccount; ctx: Account
       go();
     }
   };
+
+  const turnOff = () =>
+    setSend.mutate(
+      { id: mail.id, enabled: false },
+      {
+        onSuccess: (r) => {
+          setConfirmOff(false);
+          sendResult(false)(r);
+        },
+        onError: (e) => toast.error(errorMessage(e)),
+      },
+    );
 
   return (
     <>
@@ -315,16 +362,32 @@ function MailService({ account, ctx }: { account: ConnectedAccount; ctx: Account
           <Switch
             aria-label={t("send")}
             checked={sending}
-            disabled={!ctx.identitySmtp || setSend.isPending || autoconfig.isPending}
+            disabled={!ctx.identitySmtp || setSend.isPending || autoconfig.isPending || confirmOff}
             onChange={toggleSend}
           />
         }
-      />
-      <ServiceRow icon={UserRound} title={t("identity")} description={account.identities.length === 0 ? t("noIdentity") : undefined}>
+      >
+        {confirmOff && (
+          <div className="space-y-3 rounded-md border border-border bg-background p-3" role="group" aria-label={t("sendOffTitle", { name: account.name })} data-testid="send-off-confirm">
+            <p className="text-sm font-medium">{t("sendOffTitle", { name: account.name })}</p>
+            <UnroutedList identities={routed} smtpDefault={ctx.smtpDefault} intro={t("sendOffList")} />
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" variant="destructive" onClick={turnOff} disabled={setSend.isPending}>
+                {setSend.isPending && <Loader2 className="size-4 animate-spin" />}
+                {t("sendOffConfirm")}
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setConfirmOff(false)}>
+                {tc("cancel")}
+              </Button>
+            </div>
+          </div>
+        )}
+      </ServiceRow>
+      <ServiceRow icon={UserRound} title={t("addressesHeading")} description={account.identities.length === 0 ? t("noAddressesHere") : undefined}>
         {account.identities.length > 0 && (
           <div className="divide-y divide-border rounded-md border border-border bg-background">
             {account.identities.map((i) => (
-              <IdentityRow key={i.id} identity={i} sendThrough={false} fixedEmail={i.email.toLowerCase() === account.email.toLowerCase()} />
+              <IdentityRow key={i.id} identity={i} fixedEmail={i.email.toLowerCase() === account.email.toLowerCase()} />
             ))}
           </div>
         )}
@@ -403,19 +466,31 @@ function CalendarService({ account, ctx }: { account: ConnectedAccount; ctx: Acc
   );
 }
 
-/** Removing an account: what happens to its identity and calendar; local mail stays. */
-function RemovePanel({ account, onCancel }: { account: ConnectedAccount; onCancel: () => void }) {
+/** Removing an account: what happens to its identity and calendar and to addresses sending through it; local mail stays. */
+function RemovePanel({ account, ctx, onCancel }: { account: ConnectedAccount; ctx: AccountsContext; onCancel: () => void }) {
   const t = useTranslations("settings.accounts");
   const tc = useTranslations("common");
   const remove = useDeleteFetchAccount();
   const disconnect = useDisconnectGoogle();
   const [opts, setOpts] = useState<RemoveOptions>({ identity: "keep", calendar: "keep" });
+  const [routing, setRouting] = useState<number | null>(null);
   const mail = account.mail;
+  // Addresses that send through the account and stay: they lose their route.
+  const affected = routedThrough(account, ctx.identities).filter(
+    (i) => !(opts.identity === "delete" && i.account_id === mail?.id && !i.is_default),
+  );
 
   const go = () => {
-    const done = { onSuccess: () => toast.success(t("removed", { name: account.name })), onError: (e: Error) => toast.error(errorMessage(e)) };
+    const done = {
+      onSuccess: (r?: { unrouted?: string[] }) => {
+        toast.success(t("removed", { name: account.name }));
+        const unrouted = r?.unrouted ?? [];
+        if (!ctx.smtpDefault && unrouted.length > 0) toast.error(t("unroutedWarning", { emails: unrouted.join(", ") }));
+      },
+      onError: (e: Error) => toast.error(errorMessage(e)),
+    };
     if (mail) remove.mutate({ id: mail.id, ...opts }, done);
-    else if (account.calendar) disconnect.mutate(account.calendar.id, done);
+    else if (account.calendar) disconnect.mutate(account.calendar.id, { onSuccess: () => done.onSuccess(), onError: done.onError });
   };
 
   const choice = (name: keyof RemoveOptions, value: string, label: string) => (
@@ -431,9 +506,30 @@ function RemovePanel({ account, onCancel }: { account: ConnectedAccount; onCance
       {mail && account.identities.length > 0 && (
         <fieldset className="space-y-1">
           <legend className="mb-1 text-xs font-medium text-muted-foreground">{t("removeIdentity")}</legend>
-          {choice("identity", "keep", t("removeIdentityKeep"))}
+          {choice("identity", "keep", ctx.smtpDefault ? t("removeIdentityKeep") : t("removeIdentityKeepNoDefault"))}
           {choice("identity", "delete", t("removeIdentityDelete"))}
         </fieldset>
+      )}
+      {affected.length > 0 && (
+        <div className="space-y-2" data-testid="remove-routes">
+          <p className="text-sm">{t("removeRoutes", { name: account.name })}</p>
+          <ul className="divide-y divide-border rounded-md border border-border bg-background">
+            {affected.map((i) => (
+              <li key={i.id} className="space-y-2 p-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="truncate text-sm">{i.email}</span>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setRouting(routing === i.id ? null : i.id)} aria-expanded={routing === i.id}>
+                    {t("chooseRoute")}
+                  </Button>
+                </div>
+                {routing === i.id && <SendThroughForm identity={i} onDone={() => setRouting(null)} excludeAccount={mail?.id} />}
+              </li>
+            ))}
+          </ul>
+          <p className={ctx.smtpDefault ? "text-xs text-muted-foreground" : "text-xs text-destructive"}>
+            {ctx.smtpDefault ? t("removeRoutesDefault") : t("removeRoutesNoDefault")}
+          </p>
+        </div>
       )}
       {mail && account.calendar && (
         <fieldset className="space-y-1">
@@ -456,30 +552,72 @@ function RemovePanel({ account, onCancel }: { account: ConnectedAccount; onCance
   );
 }
 
-/** One connected account as a card: who it is, how it is doing, its services. */
-export function AccountCard({ account, ctx }: { account: ConnectedAccount; ctx: AccountsContext }) {
+/** An account's problem in words, or null: a failing fetch, mail left at the source. */
+export function accountProblem(account: ConnectedAccount): string | null {
+  const mail = account.mail;
+  if (!mail?.enabled) return null;
+  const failing = mail.last_error && (!mail.last_ok_at || (mail.last_error_at ?? 0) >= mail.last_ok_at);
+  return failing ? (mail.last_error_code ?? mail.last_error) : null;
+}
+
+/**
+ * One connected account as a collapsible card. Its summary line says what it
+ * does without opening it: provider, name and address, its services with
+ * their state (a failing fetch in red words), the last fetch, its addresses
+ * (★ for the default) and those that leave by another route.
+ */
+export function AccountCard({
+  account,
+  ctx,
+  open,
+  onToggle,
+}: {
+  account: ConnectedAccount;
+  ctx: AccountsContext;
+  open: boolean;
+  onToggle: () => void;
+}) {
   const t = useTranslations("settings.accounts");
   const to = useTranslations("settings.otherAccounts");
   const [panel, setPanel] = useState<"remove" | "signin" | null>(null);
   const mail = account.mail;
-  const failing = mail?.enabled && mail.last_error && (!mail.last_ok_at || (mail.last_error_at ?? 0) >= mail.last_ok_at);
-  const services = [mail?.enabled && t("receive"), sendsThrough(account) && t("send"), account.calendar && t("calendar")].filter(Boolean);
+  const failing = accountProblem(account) != null;
+  const sending = sendsThrough(account, ctx.identities);
+  const off = !mail?.enabled && !sending && !account.calendar;
+
+  const summary = (
+    <>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {mail?.enabled && <ServiceChip tone={failing ? "error" : "ok"}>{failing ? t("chipReceiveFailed") : t("chipReceiving")}</ServiceChip>}
+        {sending && <ServiceChip tone="ok">{t("chipSending")}</ServiceChip>}
+        {account.calendar && <ServiceChip tone="ok">{t("chipCalendar")}</ServiceChip>}
+        {off && <ServiceChip tone="muted">{t("chipOff")}</ServiceChip>}
+      </div>
+      {failing && <p className="line-clamp-2 text-xs text-destructive" data-testid="summary-error">{mail!.last_error}</p>}
+      <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+        {mail?.enabled && (
+          <span data-testid="summary-fetch">
+            {mail.last_ok_at ? to("lastFetch", { ago: formatAgo(mail.last_ok_at).toLocaleLowerCase() }) : to("neverFetched")}
+          </span>
+        )}
+        {mail?.enabled && account.identities.length > 0 && <span aria-hidden>·</span>}
+        <AddressSummary identities={account.identities} ownRoute={(r) => mail != null && routesThrough(r, mail.id)} />
+      </p>
+    </>
+  );
 
   return (
-    <article className="overflow-hidden rounded-xl border border-border bg-card/40 shadow-sm" data-testid="account-card" aria-label={account.name}>
-      <header className="flex flex-wrap items-start gap-3 p-4">
-        <ProviderIcon provider={account.provider} />
-        <div className="min-w-0 flex-1 basis-40 space-y-0.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="truncate text-sm font-semibold">{account.name}</h3>
-            <StatusBadge tone={failing ? "error" : services.length ? "ok" : "muted"}>
-              {failing ? to("statusError") : services.length ? services.join(" · ") : to("statusOff")}
-            </StatusBadge>
-          </div>
-          {account.name !== account.email && <p className="truncate text-xs text-muted-foreground">{account.email}</p>}
-          {mail && <MailStatus mail={mail} />}
-        </div>
-        <div className="flex items-center gap-1">
+    <CardShell
+      cardKey={account.key}
+      label={account.name}
+      open={open}
+      onToggle={onToggle}
+      icon={<ProviderIcon provider={account.provider} />}
+      title={account.name}
+      subtitle={account.name !== account.email ? account.email : undefined}
+      summary={summary}
+      actions={
+        <>
           {mail && (
             <Button type="button" size="icon" variant="ghost" aria-label={t("signInSettings", { name: account.name })} title={t("signInSettingsShort")} onClick={() => setPanel(panel === "signin" ? null : "signin")}>
               <KeyRound className="size-4" />
@@ -488,19 +626,29 @@ export function AccountCard({ account, ctx }: { account: ConnectedAccount; ctx: 
           <Button type="button" size="icon" variant="ghost" aria-label={t("removeTitle", { name: account.name })} title={t("remove")} onClick={() => setPanel(panel === "remove" ? null : "remove")}>
             <Trash2 className="size-4" />
           </Button>
-        </div>
-      </header>
-      {panel === "signin" && mail && (
-        <div className="border-t border-border p-4">
-          <SignInForm account={mail} ctx={ctx} onDone={() => setPanel(null)} />
-        </div>
-      )}
+        </>
+      }
+      panel={
+        <>
+          {panel === "signin" && mail && (
+            <div className="border-t border-border p-4">
+              <SignInForm account={mail} ctx={ctx} onDone={() => setPanel(null)} />
+            </div>
+          )}
+          {panel === "remove" && <RemovePanel account={account} ctx={ctx} onCancel={() => setPanel(null)} />}
+        </>
+      }
+    >
       <div className="divide-y divide-border border-t border-border">
+        {mail?.enabled && (
+          <div className="space-y-1 px-4 py-3">
+            <MailStatus mail={mail} />
+          </div>
+        )}
         <MailService account={account} ctx={ctx} />
         <CalendarService account={account} ctx={ctx} />
         <ServiceRow icon={Contact} title={t("contacts")} description={t("contactsLater")} control={<ComingLater />} />
       </div>
-      {panel === "remove" && <RemovePanel account={account} onCancel={() => setPanel(null)} />}
-    </article>
+    </CardShell>
   );
 }

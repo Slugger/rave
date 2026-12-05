@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setTestLocale } from "@/test/intl";
 import {
   availableGroups,
+  LEGACY_SETTINGS_TABS,
   normalizeSettingsTab,
   searchSettings,
   settingsEntry,
@@ -38,10 +39,12 @@ describe("settings registry", () => {
     expect(top("2fa")).toBe("Security › Authenticator app");
     expect(top("totp")).toBe("Security › Authenticator app");
     expect(top("out of office")).toBe("Vacation › Vacation responder");
-    expect(top("signature")).toBe("Mailbox › Signatures");
-    expect(top("gmail")).toBe("Connected accounts › Connected accounts");
-    expect(top("smtp")).toBe("Mailbox › Send through another server");
-    expect(top("deliver folder")).toBe("Connected accounts › Deliver to folder");
+    expect(top("signature")).toBe("Accounts › Signatures");
+    expect(top("gmail")).toBe("Accounts › Connected accounts");
+    expect(top("smtp")).toBe("Accounts › Send through another server");
+    expect(top("mailgun")).toBe("Accounts › Outgoing servers");
+    expect(top("relay")).toBe("Accounts › Outgoing servers");
+    expect(top("deliver folder")).toBe("Accounts › Deliver to folder");
     expect(top("shortcuts")).toBe("Reading › Keyboard shortcuts");
     expect(top("Reindex")).toBe("Status › Rebuild search index");
   });
@@ -76,11 +79,12 @@ describe("settings registry", () => {
   it("maps old tab names to the new tabs", () => {
     expect(normalizeSettingsTab("display")).toBe("appearance");
     expect(normalizeSettingsTab("filters")).toBe("filters");
-    // Tabs that moved into My account keep their ids: old links still open them.
-    for (const id of ["mailbox", "connected", "signin", "security", "status"]) expect(normalizeSettingsTab(id)).toBe(id);
-    // Identities, Other accounts and Account moved with the accounts.
-    expect(normalizeSettingsTab("identities")).toBe("mailbox");
-    expect(normalizeSettingsTab("otherAccounts")).toBe("connected");
+    for (const id of ["accounts", "signin", "security", "status"]) expect(normalizeSettingsTab(id)).toBe(id);
+    // Mailbox, Connected accounts and the tabs before them (Identities,
+    // Other accounts) all lead straight to Accounts, no chains.
+    for (const id of ["mailbox", "connected", "identities", "otherAccounts"]) expect(normalizeSettingsTab(id)).toBe("accounts");
+    expect(Object.values(LEGACY_SETTINGS_TABS).every((to) => !(to in LEGACY_SETTINGS_TABS))).toBe(true);
+    expect(settingsTab("mailbox")).toBeUndefined();
     expect(normalizeSettingsTab("account")).toBe("signin");
     expect(normalizeSettingsTab(undefined)).toBeNull();
     expect(normalizeSettingsTab("")).toBeNull();
@@ -92,8 +96,7 @@ describe("settings registry", () => {
     it("labels groups, tabs and settings in Swedish", () => {
       setTestLocale("sv");
       expect(settingsGroups().map((g) => g.label)).toEqual(["Mitt konto", "Allmänt", "E-post", "Kalender", "Server", "Administration"]);
-      expect(settingsTab("mailbox")?.label).toBe("Brevlåda");
-      expect(settingsTab("connected")?.label).toBe("Anslutna konton");
+      expect(settingsTab("accounts")?.label).toBe("Konton");
       expect(settingsTab("signin")?.label).toBe("Inloggning");
       expect(settingsTab("vacation")?.label).toBe("Frånvaro");
     });
@@ -109,16 +112,17 @@ describe("settings registry", () => {
       expect(top("dark")).toBe("Utseende › Tema");
       expect(top("out of office")).toBe("Frånvaro › Frånvaromeddelande");
       // The accounts, by the words people use.
-      expect(top("konto")).toBe("Anslutna konton › Anslutna konton");
-      expect(top("gmail")).toBe("Anslutna konton › Anslutna konton");
-      expect(top("outlook")).toBe("Anslutna konton › Anslutna konton");
-      expect(top("hämta")).toBe("Anslutna konton › Hämta e-post från ett konto");
+      expect(top("konto")).toBe("Konton › Anslutna konton");
+      expect(top("gmail")).toBe("Konton › Anslutna konton");
+      expect(top("outlook")).toBe("Konton › Anslutna konton");
+      expect(top("hämta")).toBe("Konton › Hämta e-post från ett konto");
       expect(top("skicka")?.endsWith("Skicka via en annan server")).toBe(true);
-      expect(top("skicka konto")).toBe("Anslutna konton › Skicka via ett konto");
-      expect(top("smtp")).toBe("Brevlåda › Skicka via en annan server");
-      expect(top("alias")).toBe("Brevlåda › Avsändaridentiteter");
-      expect(top("avsändare")).toBe("Brevlåda › Avsändaridentiteter");
-      expect(top("signatur")).toBe("Brevlåda › Signaturer");
+      expect(top("skicka konto")).toBe("Konton › Skicka via ett konto");
+      expect(top("smtp")).toBe("Konton › Skicka via en annan server");
+      expect(top("mailgun")).toBe("Konton › Utgående servrar");
+      expect(top("alias")).toBe("Konton › Adresser");
+      expect(top("avsändare")).toBe("Konton › Avsändaridentiteter");
+      expect(top("signatur")).toBe("Konton › Signaturer");
     });
   });
 });

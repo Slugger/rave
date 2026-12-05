@@ -839,7 +839,7 @@ pub async fn autoconfig(
     Ok(Json(found).into_response())
 }
 
-const OAUTH_BACK: &str = "#/settings/connected";
+const OAUTH_BACK: &str = "#/settings/accounts";
 
 /// `POST /api/fetch-accounts/oauth/{provider}/start`: the sign-in page to open,
 /// with the form's options carried in the state.
