@@ -4,10 +4,10 @@ One Rave mailbox can stand in for several accounts, like Gmail's *Check mail fro
 and *Send mail as*. Settings → **Accounts** shows them the way Apple's Internet Accounts or
 Thunderbird do: one account, several services.
 
-- **Your mailbox** (Settings → Accounts → Your mailbox): the mailbox you sign in to Rave with, and
+- **Your mailbox** (Settings → My account → Mailbox): the mailbox you sign in to Rave with, and
   its addresses and aliases. Each address has a sender name, a signature, a Reply-To and *Send
   through* (this server's SMTP, a connected account, or another SMTP server).
-- **Connected accounts** (Settings → Accounts → Connected accounts): a card per other account
+- **Connected accounts** (Settings → My account → Connected accounts): a card per other account
   (Gmail, a Google Workspace account, Outlook.com, a work account, ...) with its services:
   - **Mail, receive**: Rave fetches new mail from the account into this mailbox, also while no Rave
     window is open, optionally into a folder of its own (*Deliver to folder*). It can clean up old
@@ -123,7 +123,7 @@ entered for: change the server, port, security or username and it must be typed 
   not delivered.
 - Each message gets one added header at the top, `X-Rave-Fetched-From: <account name>`, which
   filters can use. A header added above the others does not break DKIM.
-- Settings → Security & status → Status shows each account's last check, its last error and today's count.
+- Settings → Server → Status shows each account's last check, its last error and today's count.
   *Fetch now* runs a fetch at once.
 - Without LMTP, fetched mail is stored with your own IMAP login. The server keeps it while you have
   other accounts (with `BACKGROUND_WATCH`, the default), so fetching goes on when no window is
@@ -319,7 +319,7 @@ server comes from the provider (OAuth and known providers) or the address lookup
 server (`account_smtp`: the provider's own, or in the same domain as the account's IMAP server),
 and the login is tried before it is saved.
 
-For the addresses of your mailbox, *Send through* (Settings → Accounts → Your mailbox) picks how
+For the addresses of your mailbox, *Send through* (Settings → My account → Mailbox) picks how
 mail goes out:
 
 - **This server's mail server (default)**: `SMTP_HOST` with your own login, as before.

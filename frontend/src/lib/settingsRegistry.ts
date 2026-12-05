@@ -34,7 +34,7 @@ export type SettingsTabId =
 /** Server features a tab or setting needs (see /api/health capabilities). */
 export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts" | "identity_smtp";
 
-export type SettingsGroupId = "general" | "accounts" | "mail" | "calendar" | "account";
+export type SettingsGroupId = "myAccount" | "general" | "mail" | "calendar" | "server";
 
 export interface SettingsTab {
   id: SettingsTabId;
@@ -52,6 +52,12 @@ type TabDef = Omit<SettingsTab, "label">;
 
 const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
   {
+    // Everything about you: the mailbox you sign in to and its addresses, your
+    // other accounts (one card each with its services), how you sign in.
+    id: "myAccount",
+    tabs: [{ id: "mailbox" }, { id: "connected" }, { id: "signin" }, { id: "security" }, { id: "pgp", requires: "pgp" }],
+  },
+  {
     id: "general",
     tabs: [
       { id: "appearance" },
@@ -63,12 +69,6 @@ const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
     ],
   },
   {
-    // One account per card with its services (mail in and out, identity,
-    // calendar), like Apple's Internet Accounts.
-    id: "accounts",
-    tabs: [{ id: "mailbox" }, { id: "connected" }],
-  },
-  {
     id: "mail",
     tabs: [{ id: "templates" }, { id: "filters" }, { id: "vacation" }],
   },
@@ -77,8 +77,9 @@ const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
     tabs: [{ id: "calendars" }],
   },
   {
-    id: "account",
-    tabs: [{ id: "signin" }, { id: "security" }, { id: "pgp", requires: "pgp" }, { id: "status" }],
+    // About the install, not about you.
+    id: "server",
+    tabs: [{ id: "status" }],
   },
 ];
 

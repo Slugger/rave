@@ -49,7 +49,7 @@ docker compose up -d
 
 Rave now answers on `http://127.0.0.1:3001` on this machine. Open it there to try it (browsers
 treat `localhost` as secure), sign in with the address and password you just made, and go to
-**Settings → Accounts → Connected accounts → Add account**.
+**Settings → My account → Connected accounts → Add account**.
 
 For use from other devices, put it behind HTTPS ([HTTPS](#https)): with your own reverse
 proxy, or with `docker compose --profile caddy up -d` if the host has none.
@@ -92,7 +92,7 @@ address sends through its own server, set under *Send through*:
 - **Your sign-in address**: if your login is the address of one of your accounts (as suggested
   above), adding that account takes the identity over, so your default sender also sends
   through that account.
-- **Another SMTP server** (Settings → Accounts → Your mailbox → an address → *Send through*):
+- **Another SMTP server** (Settings → My account → Mailbox → an address → *Send through*):
   e.g. a relay such as Mailgun, or your ISP's server, for an address without a connected account.
 
 Sending as an address that has none of these is refused at once, with "No server to send
@@ -107,7 +107,7 @@ also applies to it.
 
 ## Connecting accounts
 
-Each user adds their accounts under **Settings → Accounts → Connected accounts → Add account**:
+Each user adds their accounts under **Settings → My account → Connected accounts → Add account**:
 type the address, and Rave finds the servers itself (Thunderbird's provider database, the
 domain's autoconfig, DNS SRV). Pick *Receive* and *Send*, sign in once. The full description
 of fetching, cleanup at the source and spam reporting is in
@@ -236,7 +236,7 @@ opens.
   of `rave-data`, and keep that backup as private as the mail.
 
 **Usage and quotas.** `./rave-stack list` shows each user's mail and Rave data; Rave shows the
-user their own storage under Settings → Security & status → Status. There are no limits by
+user their own storage under Settings → Server → Status. There are no limits by
 default. For one, set e.g. `MAIL_QUOTA=20G` in `.env` and `docker compose up -d`: Dovecot's
 quota plugin (count driver) then limits each user, IMAP apps see it, and mail over the limit
 is refused for now and fetching waits, so it stays at the source.

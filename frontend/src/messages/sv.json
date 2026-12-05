@@ -153,7 +153,7 @@
     },
     "composing": {
       "title": "Skriva",
-      "description": "Skriva och skicka meddelanden. Signaturer anges för varje avsändaridentitet (Konton › Din brevlåda, och på varje anslutet konto).",
+      "description": "Skriva och skicka meddelanden. Signaturer anges för varje avsändaridentitet (Mitt konto › Brevlåda, och på varje anslutet konto).",
       "loading": "Läser in inställningar…",
       "writing": "Skriva",
       "composeFormat": "Skrivformat",
@@ -200,7 +200,7 @@
       "headersOnly": "Bara rubriker",
       "fullText": "Fulltext",
       "indexStatus": "Indexstatus",
-      "indexStatusDescription": "Sökindexets storlek, och ombyggnad av det, finns under Säkerhet och status › Status.",
+      "indexStatusDescription": "Sökindexets storlek, och ombyggnad av det, finns under Server › Status.",
       "openStatus": "Öppna Status"
     },
     "notifications": {
@@ -435,7 +435,7 @@
       "outcomeFailed": "Google godtog inte inloggningen; försök igen",
       "outcomeUnavailable": "Google-kalendrar är inte konfigurerade på den här servern",
       "accountsMoved": "Google-kalendrar",
-      "accountsMovedHint": "Google-konton och deras kalendrar finns under <link>Konton › Anslutna konton</link>, tillsammans med resten av kontot."
+      "accountsMovedHint": "Google-konton och deras kalendrar finns under <link>Mitt konto › Anslutna konton</link>, tillsammans med resten av kontot."
     },
     "account": {
       "title": "Inloggning",
@@ -795,11 +795,11 @@
       }
     },
     "groups": {
+      "myAccount": "Mitt konto",
       "general": "Allmänt",
-      "accounts": "Konton",
       "mail": "E-post",
       "calendar": "Kalender",
-      "account": "Säkerhet och status"
+      "server": "Server"
     },
     "tabs": {
       "appearance": "Utseende",
@@ -808,7 +808,7 @@
       "mobile": "Mobil",
       "search": "Sök",
       "notifications": "Aviseringar",
-      "mailbox": "Din brevlåda",
+      "mailbox": "Brevlåda",
       "connected": "Anslutna konton",
       "templates": "Mallar",
       "filters": "Filter",
@@ -1113,7 +1113,7 @@
         "keywords": "om, versionsinformation, ändringslogg, nyheter"
       },
       "mailbox": {
-        "label": "Din brevlåda",
+        "label": "Brevlåda",
         "description": "Brevlådan du loggar in med",
         "keywords": "konto, brevlåda, inloggning, egen adress"
       },
@@ -1144,7 +1144,7 @@
       }
     },
     "mailbox": {
-      "title": "Din brevlåda",
+      "title": "Brevlåda",
       "description": "Brevlådan du loggar in i Rave med, och adresserna du skickar från den.",
       "mailbox": "Brevlåda",
       "thisMailbox": "Den här brevlådan",

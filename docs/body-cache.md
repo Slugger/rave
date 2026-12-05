@@ -31,7 +31,7 @@ only the preview.
 The index has its own cursor (`indexed`, V070): a message is done once its body (and, with Tika,
 its attachments) is in the index, whether or not the body is still cached.
 
-*Rebuild search index* (Settings → Account → Status) no longer needs the bodies in the cache. It
+*Rebuild search index* (Settings → Server → Status) no longer needs the bodies in the cache. It
 indexes every message's headers, attachment names and the bodies still cached at once (a minute
 or two), then the deep indexer fetches the other bodies from the mail server again, newest first,
 a batch per sync, with their attachment text. Both parts resume after a restart. While the first
@@ -54,7 +54,7 @@ SQLite does not shrink its file when data is deleted; the pages stay as free spa
 
   The log says when it starts and how much it gave back (`Body cache: VACUUM started`,
   `Body cache: disk space reclaimed`), and why it waits (`one-time VACUUM put off`).
-- **Settings → Account → Status → Reclaim space** does it now, after showing how much it gives
+- **Settings → Server → Status → Reclaim space** does it now, after showing how much it gives
   back and how much free disk space it needs. It refuses when the disk has no room.
 
 After the switch, every later round gives its space back by itself.

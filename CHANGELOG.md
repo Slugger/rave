@@ -34,6 +34,13 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- **Settings: My account.** The mailbox and its addresses, connected accounts, sign-in, security
+  and PGP keys are one group, *My account*. Status moved to its own group, *Server*. Tab links are
+  unchanged.
+- The new-version notice compares build ids. It said a new version was out on every start, since
+  chunks loaded after start were never in the page.
+- Recipients pasted as `mailto:` links are plain addresses, and an address that is not one is
+  refused when sending (the message stays open) instead of being retried from the Outbox.
 - **Message bodies are no longer kept in the database for ever** ([docs/body-cache.md](docs/body-cache.md)):
   bodies of the last 30 days' mail and of mail opened in the last 14 days stay
   (`BODY_CACHE_DAYS`, `BODY_CACHE_RECENT_OPEN_DAYS`; `BODY_CACHE_DAYS=all` keeps everything); the rest
@@ -62,7 +69,14 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
-- **Reclaim space** (Settings → Account → Status): shows what the cached bodies take, the policy,
+- **mailto: links open Rave.** The installed app registers as the mail handler (manifest
+  `protocol_handlers`) and starts a message with the link's addresses, subject and body. A link
+  clicked while signed out waits through the login, and one clicked while the app is open goes
+  into that window (`launch_handler`).
+- **Edit in the Outbox**: a queued or failed message opens in the editor, with its attachments.
+- **Fetch existing mail** of the last N days on a connected account, and the same choices (spam,
+  existing mail, Google sign-in or an app password) when mail is added to a calendar-only account.
+- **Reclaim space** (Settings → Server → Status): shows what the cached bodies take, the policy,
   and the free space dropped bodies left in the database, and gives it back to the disk. New
   databases use incremental auto_vacuum; an older one is switched by a one-time `VACUUM`, done by
   itself at night (`BODY_CACHE_VACUUM_HOURS`, default 02–05) when the disk has room for it, or

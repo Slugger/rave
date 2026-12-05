@@ -153,7 +153,7 @@
     },
     "composing": {
       "title": "Composing",
-      "description": "Writing and sending messages. Signatures are set per sender identity (Accounts › Your mailbox, and on each connected account).",
+      "description": "Writing and sending messages. Signatures are set per sender identity (My account › Mailbox, and on each connected account).",
       "loading": "Loading settings...",
       "writing": "Writing",
       "composeFormat": "Compose format",
@@ -200,7 +200,7 @@
       "headersOnly": "Headers only",
       "fullText": "Full text",
       "indexStatus": "Index status",
-      "indexStatusDescription": "Size of the search index, and rebuilding it, are under Security & status › Status.",
+      "indexStatusDescription": "Size of the search index, and rebuilding it, are under Server › Status.",
       "openStatus": "Open Status"
     },
     "notifications": {
@@ -435,7 +435,7 @@
       "outcomeFailed": "Google did not accept the login; try again",
       "outcomeUnavailable": "Google calendars are not set up on this server",
       "accountsMoved": "Google calendars",
-      "accountsMovedHint": "Google accounts and their calendars are under <link>Accounts › Connected accounts</link>, with the rest of each account."
+      "accountsMovedHint": "Google accounts and their calendars are under <link>My account › Connected accounts</link>, with the rest of each account."
     },
     "account": {
       "title": "Sign-in",
@@ -795,11 +795,11 @@
       }
     },
     "groups": {
+      "myAccount": "My account",
       "general": "General",
-      "accounts": "Accounts",
       "mail": "Mail",
       "calendar": "Calendar",
-      "account": "Security & status"
+      "server": "Server"
     },
     "tabs": {
       "appearance": "Appearance",
@@ -808,7 +808,7 @@
       "mobile": "Mobile",
       "search": "Search",
       "notifications": "Notifications",
-      "mailbox": "Your mailbox",
+      "mailbox": "Mailbox",
       "connected": "Connected accounts",
       "templates": "Templates",
       "filters": "Filters",
@@ -1113,7 +1113,7 @@
         "keywords": "about, release notes, changelog, build"
       },
       "mailbox": {
-        "label": "Your mailbox",
+        "label": "Mailbox",
         "description": "The mailbox you sign in with",
         "keywords": "account, mailbox, login, own address"
       },
@@ -1144,7 +1144,7 @@
       }
     },
     "mailbox": {
-      "title": "Your mailbox",
+      "title": "Mailbox",
       "description": "The mailbox you sign in to Rave with, and the addresses you send from it.",
       "mailbox": "Mailbox",
       "thisMailbox": "This mailbox",
