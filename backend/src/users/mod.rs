@@ -1,6 +1,7 @@
 //! Users as a whole: shutting one down (all their in-memory state, workers
 //! and open files) and recording sign-ins in the server database.
 
+pub mod directory;
 pub mod gate;
 pub mod shutdown;
 

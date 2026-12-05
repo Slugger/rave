@@ -164,7 +164,6 @@ cmd_passwd() {
   hash=$(hash_password)
   [[ $hash == '{ARGON2ID}'* ]] || die "hashing the password failed"
   edit_passwd 'BEGIN { OFS = ":" } $1 == u { $2 = h } { print }' "$login" "$hash"
-  dovecot_exec dovecot doveadm auth cache flush "$login" >/dev/null 2>&1 || true
   echo "Password changed for $login. Their Rave sessions ask for the new password when they next need the mailbox."
 }
 
@@ -252,7 +251,6 @@ cmd_deluser() {
   fi
 
   edit_passwd '$1 != u { print }' "$login"
-  dovecot_exec dovecot doveadm auth cache flush "$login" >/dev/null 2>&1 || true
   user_exists "$login" && die "$login is still in the user list"
   if removable_home "$home"; then
     dovecot_exec -e HOME_DIR="$home" dovecot sh -c 'rm -rf -- "$HOME_DIR"'

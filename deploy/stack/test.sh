@@ -15,7 +15,9 @@
 #   provider (a second Dovecot, playing Gmail) and delivered over LMTP with the
 #   user's Sieve rule applied; each user sees only their own mail; Tika
 #   reachable from Rave; sending without a Send through server is refused
-#   clearly; `passwd`; `export`; `deluser` removes exactly one user.
+#   clearly; `passwd`; a password change in the web (Rave's built-in user
+#   directory helper) for Rave and IMAP, `disable`/`enable` through the helper
+#   and `passwd` after it; `export`; `deluser` removes exactly one user.
 # Phase 2, an existing Maildir from the host in the fs layout with UTF-8
 #   folder names ("Köp") and a bare login: folders seen through Rave, and LMTP
 #   delivery filed by Sieve into the UTF-8 folder on disk.
@@ -108,13 +110,25 @@ check() {
 # --- Rave API helpers -----------------------------------------------------------
 # login <name> <login> <password>: a cookie jar and account id per name.
 declare -A ACCOUNT=()
-login() {
-  local name=$1 user=$2 password=$3 body
+# Sign-ins are rate limited (a burst of 5, then one per 12 s): wait out a 429.
+login_status() {
+  local name=$1 user=$2 password=$3 body status try
   body=$(jq -nc --arg e "$user" --arg p "$password" '{email: $e, password: $p}')
-  ACCOUNT[$name]=$(curl -s -c "$TMP/jar-$name" -H 'X-Requested-With: XMLHttpRequest' \
-    -H 'Content-Type: application/json' -d "$body" "$API/auth/login" | jq -r '.account.id // empty')
-  [[ -n ${ACCOUNT[$name]} ]]
+  for try in 1 2 3 4; do
+    status=$(curl -s -o "$TMP/login-$name.json" -w '%{http_code}' -c "$TMP/jar-$name" -H 'X-Requested-With: XMLHttpRequest' \
+      -H 'Content-Type: application/json' -d "$body" "$API/auth/login")
+    [[ $status == 429 ]] || break
+    sleep 13
+  done
+  ACCOUNT[$name]=$(jq -r '.account.id // empty' "$TMP/login-$name.json" 2>/dev/null)
+  echo "$status"
 }
+login() {
+  login_status "$@" >/dev/null
+  [[ -n ${ACCOUNT[$1]} ]]
+}
+# Refused for the credentials (401), not for the rate limit.
+login_refused() { [[ $(login_status "$@") == 401 ]]; }
 api() {
   local name=$1
   shift
@@ -156,6 +170,21 @@ dove() { dc exec -T dovecot "$@" </dev/null; }
 mailbox_has() { [[ $(dove doveadm mailbox status -u "$1" messages "$2" 2>/dev/null) == *"messages=$3"* ]]; }
 rave_dir() { dc run --rm --no-deps -T --entrypoint /app/rav-email-server rave user-dir "$1" </dev/null | tr -d '\r'; }
 rave_dir_exists() { dc exec -T rave test -d "$1" </dev/null; }
+# IMAP LOGIN straight at Dovecot (as a native mail app would).
+# LOGOUT is sent once the LOGIN has its answer (up to 20 s): the ARGON2ID
+# check can queue behind Rave's own reconnects after a change.
+imap_login() {
+  dc exec -T -e IMAP_USER="$1" -e IMAP_PASS="$2" dovecot sh -c '
+    out=$(mktemp)
+    { printf "a LOGIN \"%s\" \"%s\"\r\n" "$IMAP_USER" "$IMAP_PASS"
+      i=0
+      while [ $i -lt 40 ] && ! grep -q "^a " "$out"; do sleep 0.5; i=$((i + 1)); done
+      printf "b LOGOUT\r\n"; } | nc -q 2 127.0.0.1 143 >"$out"
+    cat "$out"; rm -f "$out"' </dev/null | grep -q '^a OK'
+}
+refused() { ! "$@"; }
+# The built-in user directory helper in the rave container, request on stdin.
+user_directory() { dc exec -T rave /app/rav-email-server user-directory passwd-file /etc/dovecot/auth/passwd; }
 
 PW_ANNA="anna-test-password-1"
 PW_BOB="bob-test-password-1"
@@ -221,6 +250,37 @@ echo "anna-new-password-2" | ./rave-stack passwd anna@example.test --password-st
 check "passwd: the new password works" login anna2 anna@example.test anna-new-password-2
 check "passwd: the old password no longer works" bash -c "! curl -s -H 'X-Requested-With: XMLHttpRequest' -H 'Content-Type: application/json' -d '{\"email\":\"anna@example.test\",\"password\":\"$PW_ANNA\"}' '$API/auth/login' | jq -e '.account.id' >/dev/null"
 
+# Password change in the web (Settings → Security → Password)
+PW_WEB="anna-web-password-3"
+api anna2 -X POST -d "$(jq -nc --arg c anna-new-password-2 --arg n "$PW_WEB" '{current_password: $c, new_password: $n}')" \
+  "$API/auth/password" >"$TMP/password.json"
+check "web password change: done and verified over IMAP" jq -e '.status == "changed" and .verified == true' "$TMP/password.json"
+check "web password change: the new password signs in to Rave" login anna4 anna@example.test "$PW_WEB"
+check "web password change: the old password no longer signs in to Rave" login_refused anna5 anna@example.test anna-new-password-2
+check "web password change: the new password works for IMAP" imap_login anna@example.test "$PW_WEB"
+check "web password change: the old password fails for IMAP at once" refused imap_login anna@example.test anna-new-password-2
+check "web password change: the user list is still root-only" bash -c "[[ \$(docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot stat -c '%a %u' /etc/dovecot/auth/passwd | tr -d '\r') == '600 0' ]]"
+check "web password change: bob's line is untouched" bash -c "docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot grep -c '^bob@example.test:{ARGON2ID}[^:]*::::::\$' /etc/dovecot/auth/passwd | grep -qx 1"
+
+# disable / enable through the helper
+echo '{"op":"disable","username":"anna@example.test"}' | user_directory
+check "disable: IMAP sign-in refused" refused imap_login anna@example.test "$PW_WEB"
+check "disable: Rave sign-in refused" login_refused anna6 anna@example.test "$PW_WEB"
+check "disable: list shows anna disabled, bob not" bash -c "echo '{\"op\":\"list\"}' | docker compose --progress quiet --project-directory '$STACK_DIR' exec -T rave /app/rav-email-server user-directory passwd-file /etc/dovecot/auth/passwd | jq -e '[.users[] | select(.disabled) | .username] == [\"anna@example.test\"]' >/dev/null"
+printf 'LHLO test\r\nMAIL FROM:<sender@example.org>\r\nRCPT TO:<anna@example.test>\r\nDATA\r\nFrom: sender@example.org\r\nSubject: While disabled\r\nMessage-ID: <disabled1@example.org>\r\n\r\nx\r\n.\r\nQUIT\r\n' |
+  dc exec -T dovecot nc -q 5 127.0.0.1 24 >"$TMP/lmtp-disabled.log" 2>&1 || true
+check "disable: mail is still delivered" grep -q '^250 2.0.0 <anna@example.test>' "$TMP/lmtp-disabled.log"
+echo '{"op":"enable","username":"anna@example.test"}' | user_directory
+check "enable: IMAP sign-in works again" imap_login anna@example.test "$PW_WEB"
+check "enable: Rave sign-in works again" login anna7 anna@example.test "$PW_WEB"
+check "the helper refuses an unknown user (exit 2)" bash -c "echo '{\"op\":\"disable\",\"username\":\"nobody@example.test\"}' | docker compose --progress quiet --project-directory '$STACK_DIR' exec -T rave /app/rav-email-server user-directory passwd-file /etc/dovecot/auth/passwd 2>/dev/null; [[ \$? == 2 ]]"
+
+# rave-stack passwd still works on the list the helper wrote (and sets the
+# password the rest of the test uses).
+echo "anna-new-password-2" | ./rave-stack passwd anna@example.test --password-stdin >/dev/null
+check "passwd after the helper: the new password works" login anna8 anna@example.test anna-new-password-2
+check "passwd after the helper: the web password no longer works for IMAP" refused imap_login anna@example.test "$PW_WEB"
+
 # user-dir and export
 ANNA_DIR=$(rave_dir anna@example.test)
 BOB_DIR=$(rave_dir bob@example.test)
@@ -239,7 +299,7 @@ check "deluser: bob's Rave data is gone" bash -c "! docker compose --progress qu
 check "deluser: anna is still in the passwd-file" bash -c "docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot grep -q '^anna@example.test:' /etc/dovecot/auth/passwd"
 check "deluser: anna's mail is untouched" mailbox_has anna@example.test Bills 1
 check "deluser: anna's Rave data is untouched" rave_dir_exists "$ANNA_DIR"
-check "deluser: anna still signs in and sees her mail" bash -c "$(declare -f login api folder_id subjects); $(declare -p ACCOUNT TMP API); login anna3 anna@example.test anna-new-password-2 && subjects anna3 INBOX | grep -qx 'Hello anna'"
+check "deluser: anna still signs in and sees her mail" bash -c "$(declare -f login login_status api folder_id subjects); $(declare -p ACCOUNT TMP API); login anna3 anna@example.test anna-new-password-2 && subjects anna3 INBOX | grep -qx 'Hello anna'"
 check "deluser: bob cannot sign in" bash -c "! curl -s -H 'X-Requested-With: XMLHttpRequest' -H 'Content-Type: application/json' -d '{\"email\":\"bob@example.test\",\"password\":\"$PW_BOB\"}' '$API/auth/login' | jq -e '.account.id' >/dev/null"
 check "deluser: an unknown user is refused" bash -c "! ./rave-stack deluser carl@example.test --yes 2>/dev/null"
 

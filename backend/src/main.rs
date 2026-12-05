@@ -54,6 +54,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // (DATA_DIR/<hash of the login>) and exits; used by deploy/stack/rave-stack
     // to export or remove one user's data.
     let args: Vec<String> = std::env::args().collect();
+    // `rav-email-server user-directory passwd-file <path>` is the built-in
+    // user directory helper (users/directory.rs): one JSON request on stdin.
+    if args.get(1).map(String::as_str) == Some("user-directory") {
+        std::process::exit(users::directory::run_cli(&args[2..]));
+    }
     if args.get(1).map(String::as_str) == Some("user-dir") {
         let Some(login) = args.get(2).filter(|l| !l.is_empty()) else {
             eprintln!("usage: rav-email-server user-dir <login>");

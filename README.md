@@ -212,8 +212,9 @@ All configuration is via environment variables. The essentials:
 
 IMAP has no command to change a password, so Rave delegates it to a helper
 program that knows where your mail server keeps its credentials. Set
-`PASSWORD_CHANGE_COMMAND` to its path to let users change their password
-under Settings → Security. Rave first checks the current password over IMAP,
+`PASSWORD_CHANGE_COMMAND` to its path (arguments may follow, separated by
+spaces; there is no shell) to let users change their password under
+Settings → Security. Rave first checks the current password over IMAP,
 then runs the helper with `{"username": "...", "new_password": "..."}` as
 JSON on stdin (never in argv or the environment). Exit status `0` means
 changed, `1` new password rejected, `2` unknown user, anything else failure.
@@ -226,7 +227,12 @@ which wrap the old password, are removed. Accounts on custom mail servers
 cannot change their password.
 
 [`contrib/password-helpers/dovecot-sql`](contrib/password-helpers/dovecot-sql)
-is an example helper for Dovecot with a MySQL/MariaDB passdb.
+is an example helper for Dovecot with a MySQL/MariaDB passdb. For a Dovecot
+passwd-file, Rave has one built in: `PASSWORD_CHANGE_COMMAND="/path/to/rav-email-server
+user-directory passwd-file /etc/dovecot/passwd"` (ARGON2ID hashes in Dovecot's
+format, the same `<file>.lock` flock as [`deploy/stack/rave-stack`](deploy/stack/rave-stack);
+Rave must be allowed to write the file and its directory). The stack is set up
+this way ([deploy/stack/README.md](deploy/stack/README.md#users)).
 
 ## Tech Stack
 
