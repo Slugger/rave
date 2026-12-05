@@ -20,8 +20,10 @@
 #   and `passwd` after it; `export`; administration in the web (`rave-stack
 #   admin`, re-authentication, adding carol with a one-time password she must
 #   change, disable across a restart, enable, the log, a non-admin refused,
-#   `deluser` forgetting her in server.sqlite); `deluser` removes exactly one
-#   user.
+#   `deluser` forgetting her in server.sqlite; with RAVE_ADMIN_REQUIRE_2FA
+#   on, an administrator without two-step verification is refused); a
+#   mixed-case login (LOGIN_CASE=lower) gets the same Rave data as the
+#   lower-case one; `deluser` removes exactly one user.
 # Phase 2, an existing Maildir from the host in the fs layout with UTF-8
 #   folder names ("Köp") and a bare login: folders seen through Rave, and LMTP
 #   delivery filed by Sieve into the UTF-8 folder on disk.
@@ -73,6 +75,9 @@ RAVE_ENVIRONMENT=development
 FETCH_ALLOW_PLAIN_IMAP=true
 FETCH_ALLOW_PRIVATE_HOSTS=true
 FETCH_ALLOWED_PORTS=31143
+# The admin flow below runs without two-step verification; one check turns
+# the requirement on (the default) and expects ADMIN_2FA_REQUIRED.
+RAVE_ADMIN_REQUIRE_2FA=false
 EOF
   if [[ $# -gt 0 ]]; then printf '%s\n' "$@" >>"$ENV_FILE"; fi
 }
@@ -285,6 +290,16 @@ echo "anna-new-password-2" | ./rave-stack passwd anna@example.test --password-st
 check "passwd after the helper: the new password works" login anna8 anna@example.test anna-new-password-2
 check "passwd after the helper: the web password no longer works for IMAP" refused imap_login anna@example.test "$PW_WEB"
 
+# LOGIN_CASE=lower: "Anna@" is the same person as "anna@" (Dovecot lower-cases
+# logins too): no second data directory, and Rave's own settings (here the
+# connected account, kept in Rave's database) are hers.
+rave_dirs() { dc exec -T rave sh -c 'ls /data | grep -cE "^[0-9a-f]{64}$"' </dev/null | tr -d '\r'; }
+DIRS_BEFORE=$(rave_dirs)
+check "mixed case: Anna@example.test signs in" login annamixed Anna@example.test anna-new-password-2
+check "mixed case: no second data directory" [ "$(rave_dirs)" = "$DIRS_BEFORE" ]
+check "mixed case: user-dir gives the same directory" [ "$(rave_dir Anna@example.test)" = "$(rave_dir anna@example.test)" ]
+check "mixed case: sees anna's connected account (Rave's database)" bash -c "$(declare -f api); $(declare -p ACCOUNT TMP API); api annamixed '$API/fetch-accounts' | jq -e '[.accounts[].username] == [\"anna-ext@provider.test\"]' >/dev/null"
+
 # user-dir and export
 ANNA_DIR=$(rave_dir anna@example.test)
 BOB_DIR=$(rave_dir bob@example.test)
@@ -294,15 +309,6 @@ check "Rave data dirs exist for both" bash -c "docker compose --progress quiet -
 check "export: mail and Rave data in the tarball" bash -c "tar -xzOf '$TMP/anna.tar.gz' mail.tar | tar -t | grep -q 'Maildir/' && tar -xzOf '$TMP/anna.tar.gz' rave-data.tar | tar -t | grep -q 'db.sqlite'"
 check "list shows both users" bash -c "[[ \$(./rave-stack list | grep -c '@example.test') == 2 ]]"
 
-# Administration: anna becomes an administrator and manages carol in the web.
-PW_ANNA_NOW="anna-new-password-2"
-PW_CAROL="carol-own-password-1"
-./rave-stack admin anna@example.test on >/dev/null
-check "admin on: RAVE_ADMINS in the settings file" grep -qx 'RAVE_ADMINS=anna@example.test' "$ENV_FILE"
-dc up -d --wait --wait-timeout 120 rave
-check "admin: the server offers administration" bash -c "curl -sf '$API/health' | jq -e '.capabilities | index(\"admin\")' >/dev/null"
-check "admin: anna signs in as an administrator" login admin anna@example.test "$PW_ANNA_NOW"
-check "admin: the account list says so" bash -c "$(declare -f api); $(declare -p ACCOUNT TMP API); api admin '$API/auth/accounts' | jq -e '.accounts[] | select(.email == \"anna@example.test\") | .isAdmin == true' >/dev/null"
 # admin_call <name> <method> <path> [body]: the HTTP status, the body in $TMP/admin.json.
 admin_call() {
   local name=$1 method=$2 path=$3 body=${4:-'{}'}
@@ -312,6 +318,24 @@ admin_call() {
     -H 'X-Requested-With: XMLHttpRequest' -H 'Content-Type: application/json' -X "$method" "${data[@]}" "$API$path"
 }
 admin_code() { jq -r '.error.code // empty' "$TMP/admin.json"; }
+
+# Administration: anna becomes an administrator and manages carol in the web.
+PW_ANNA_NOW="anna-new-password-2"
+PW_CAROL="carol-own-password-1"
+./rave-stack admin anna@example.test on >/dev/null
+check "admin on: RAVE_ADMINS in the settings file" grep -qx 'RAVE_ADMINS=anna@example.test' "$ENV_FILE"
+# RAVE_ADMIN_REQUIRE_2FA=true (the default): anna has no two-step
+# verification, so every admin route refuses her, re-authentication included.
+sed -i 's/^RAVE_ADMIN_REQUIRE_2FA=.*/RAVE_ADMIN_REQUIRE_2FA=true/' "$ENV_FILE"
+dc up -d --wait --wait-timeout 120 rave
+check "admin 2FA required: anna signs in" login admin2fa anna@example.test "$PW_ANNA_NOW"
+check "admin 2FA required: the users are refused with ADMIN_2FA_REQUIRED" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin2fa GET /admin/users) == 403 ]] && jq -e '.error.code == \"ADMIN_2FA_REQUIRED\"' '$TMP/admin.json' >/dev/null"
+check "admin 2FA required: so is re-authentication" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin2fa POST /admin/reauth '{\"password\":\"$PW_ANNA_NOW\"}') == 403 ]] && jq -e '.error.code == \"ADMIN_2FA_REQUIRED\"' '$TMP/admin.json' >/dev/null"
+sed -i 's/^RAVE_ADMIN_REQUIRE_2FA=.*/RAVE_ADMIN_REQUIRE_2FA=false/' "$ENV_FILE"
+dc up -d --wait --wait-timeout 120 rave
+check "admin: the server offers administration" bash -c "curl -sf '$API/health' | jq -e '.capabilities | index(\"admin\")' >/dev/null"
+check "admin: anna signs in as an administrator" login admin anna@example.test "$PW_ANNA_NOW"
+check "admin: the account list says so" bash -c "$(declare -f api); $(declare -p ACCOUNT TMP API); api admin '$API/auth/accounts' | jq -e '.accounts[] | select(.email == \"anna@example.test\") | .isAdmin == true' >/dev/null"
 check "admin: the users need a recent re-authentication" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin GET /admin/users) == 401 ]] && jq -e '.error.code == \"REAUTH_REQUIRED\"' '$TMP/admin.json' >/dev/null"
 check "admin: a wrong password does not re-authenticate" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin POST /admin/reauth '{\"password\":\"wrong-password\"}') == 403 ]]"
 check "admin: re-authentication with the password (checked over IMAP)" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin POST /admin/reauth '{\"password\":\"$PW_ANNA_NOW\"}') == 200 ]]"

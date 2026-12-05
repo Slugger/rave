@@ -245,7 +245,10 @@ pub async fn login(
             .into_response();
     }
 
-    let user_hash = user_data::hash_email(&body.email);
+    // The data directory to read before the password is checked: with
+    // LOGIN_CASE=lower one still named by the login as typed, until
+    // `create_login_session` moves it (users::login_case).
+    let user_hash = crate::users::login_case::read_hash(&config, &body.email);
 
     // Only check MFA state for accounts whose data directory already exists.
     // For a first-time user the directory is not present yet, so there can be
@@ -368,7 +371,7 @@ pub async fn login(
             match verify_result {
                 Ok(true) => {
                     // Both factors passed - fall through to session creation below.
-                    return create_login_session(body, server, user_hash, &services, &client).await;
+                    return create_login_session(body, server, &services, &client).await;
                 }
                 Ok(false) => {
                     log_failed_login(client_ip, &body.email, "invalid_totp");
@@ -401,7 +404,7 @@ pub async fn login(
 
     match result {
         AuthResult::Success => {
-            return create_login_session(body, server, user_hash, &services, &client).await;
+            return create_login_session(body, server, &services, &client).await;
         }
         AuthResult::InvalidCredentials => {
             log_failed_login(client_ip, &body.email, "invalid_credentials");
@@ -503,7 +506,6 @@ fn server_config_error(status: StatusCode, msg: String) -> Response {
 async fn create_login_session(
     body: LoginRequest,
     server: EffectiveServerConfig,
-    user_hash: String,
     services: &AppServices,
     client: &super::sessions::ClientInfo,
 ) -> Response {
@@ -515,6 +517,16 @@ async fn create_login_session(
         tracing::warn!(email = %body.email, "Login refused: account disabled");
         return json_error(StatusCode::FORBIDDEN, crate::error::codes::ACCOUNT_DISABLED, "This account is disabled");
     }
+    // The person's data directory (LOGIN_CASE), an older one named by the
+    // login as typed moved into place first.
+    let ctx = crate::users::shutdown::UserServices::from_app(services);
+    let user_hash = match crate::users::login_case::settle(&ctx, config, &body.email).await {
+        Ok(h) => h,
+        Err(e) => {
+            tracing::error!(error = %e, "Could not move the user's data directory to the lower-case login");
+            return internal_error_response();
+        }
+    };
     // Shut down by an administrator: signing in opens the user again, but not
     // while their data is being deleted.
     if !db_pool_manager.gate().reopen(&user_hash) {
@@ -529,7 +541,7 @@ async fn create_login_session(
         let existing_accounts = store.get_browser_accounts(browser_id);
         let duplicate = existing_accounts
             .iter()
-            .find(|a| a.email == body.email && a.imap_host == server.imap_host);
+            .find(|a| (a.email == body.email || a.user_hash == user_hash) && a.imap_host == server.imap_host);
 
         if let Some(dup) = duplicate {
             tracing::debug!(
@@ -599,7 +611,7 @@ async fn create_login_session(
 
     let (token, account_id) = store.add_account_to_browser(&browser_id, body.email.clone(), body.password, user_hash.clone(), ServerEndpoint { host: server.imap_host.clone(), port: server.imap_port, tls: server.imap_tls }, ServerEndpoint { host: server.smtp_host.clone(), port: server.smtp_port, tls: server.smtp_tls });
     super::sessions::record_sign_in(store, db_pool_manager, &user_hash, &token, client).await;
-    crate::users::record_login(server_db, &body.email, &user_hash).await;
+    crate::users::record_login(server_db, &config.login_key(&body.email), &user_hash).await;
 
     let max_age = session_hours * 3600;
     let secure = config.environment != "development";

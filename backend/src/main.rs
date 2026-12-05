@@ -63,7 +63,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // the user's rows from DATA_DIR/server.sqlite (run with Rave stopped).
     if args.get(1).map(String::as_str) == Some("server-db") {
         let config = AppConfig::load()?;
-        std::process::exit(users::server_db_cli(&config.data_dir, &args[2..]).await);
+        config.check_login_case()?;
+        std::process::exit(users::server_db_cli(&config, &args[2..]).await);
     }
     if args.get(1).map(String::as_str) == Some("user-dir") {
         let Some(login) = args.get(2).filter(|l| !l.is_empty()) else {
@@ -71,7 +72,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(2);
         };
         let config = AppConfig::load()?;
-        let dir = std::path::Path::new(&config.data_dir).join(auth::user_data::hash_email(login));
+        config.check_login_case()?;
+        // As sign-in finds it (LOGIN_CASE): the lower-case login's, or one
+        // still named by the login as typed that was not moved yet.
+        let dir = users::login_case::user_dir(&config, login);
         println!("{}", dir.display());
         return Ok(());
     }
@@ -85,6 +89,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Load configuration via figment (serde defaults + env vars).
     let config = Arc::new(AppConfig::load()?);
+    config.check_login_case()?;
 
     // In locked mode IMAP_HOST must be set - there is no fallback at login time.
     if !config.allow_custom_mail_servers && config.imap_host.is_none() {

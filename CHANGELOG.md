@@ -69,6 +69,23 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Two-step verification required for administrators** (`RAVE_ADMIN_REQUIRE_2FA`, default
+  `true`): every `/api/admin/*` call, re-authentication included, answers 403
+  `ADMIN_2FA_REQUIRED` until the administrator has an authenticator app or a passkey, and
+  Administration → Users shows that with a link to My account → Security instead of the list.
+  `false` keeps the recommendation banner only (for a Rave reachable on a private network alone).
+  Upgrading: an administrator without TOTP or a passkey must set one up first, or the operator
+  sets the variable to `false`.
+- **`LOGIN_CASE`** (`exact`, the default and unchanged behaviour, or `lower`): with `lower`,
+  `Anna@example.com` and `anna@example.com` are one person to Rave (one data directory, one row
+  in `server.sqlite`, one set of settings and connected accounts), as they already were to a
+  mail server that lower-cases logins. The login sent to the mail server stays as typed. A data
+  directory made earlier under a mixed-case login is moved to the lower-case one at that
+  person's next sign-in (if both exist, the lower-case one is used and the other left alone);
+  sessions saved under the old directory are not restored after the switch. `rav-email-server
+  user-dir` follows the setting. The stack sets `LOGIN_CASE=lower` (its Dovecot lower-cases
+  logins). Do not use `lower` where the mail server's logins are case-sensitive. An unknown value
+  stops Rave at start.
 - **Administration → Users** for the administrators named in `RAVE_ADMINS`, on a server with a
   user directory helper (`USER_DIRECTORY_COMMAND`; the stack's built-in passwd-file helper):
   the users with their Rave data, last sign-in and two-step status; add a user or reset a

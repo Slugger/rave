@@ -185,7 +185,7 @@ async fn forget_persisted_sessions(ctx: &UserServices, user_hash: &str) -> usize
 }
 
 /// Drop the search engine's handles once a write in progress is done.
-async fn close_search_index(ctx: &UserServices, user_hash: &str) -> bool {
+pub(super) async fn close_search_index(ctx: &UserServices, user_hash: &str) -> bool {
     let (engine, user) = (ctx.search_engine.clone(), user_hash.to_string());
     tokio::time::timeout(WAIT, tokio::task::spawn_blocking(move || engine.close_user(&user))).await.is_ok()
 }
@@ -193,7 +193,7 @@ async fn close_search_index(ctx: &UserServices, user_hash: &str) -> bool {
 /// Take the user's pool out of the manager and drop it once no connection is
 /// checked out (dropping it closes the database file). False if one still
 /// was after the wait; it is dropped anyway and closes when returned.
-async fn close_pool(db_pool_manager: &DbPoolManager, user_hash: &str) -> bool {
+pub(super) async fn close_pool(db_pool_manager: &DbPoolManager, user_hash: &str) -> bool {
     let Some(pool) = db_pool_manager.take_pool(user_hash) else {
         return true;
     };
@@ -266,8 +266,29 @@ fn remove_user_dir(data_dir: &Path, user_hash: &str) -> Result<(), String> {
     std::fs::remove_dir_all(&doomed).map_err(|e| format!("Cannot delete the user's data: {e}"))
 }
 
+/// Move `data_dir/<from>` to `data_dir/<to>` (LOGIN_CASE=lower: an older
+/// directory named by the login as typed becomes the lower-case one). Both
+/// must be user hashes; `from` a plain directory (a symlink is refused, never
+/// followed) and `to` absent. One rename, so nothing is half moved.
+pub(crate) fn rename_user_dir(data_dir: &Path, from: &str, to: &str) -> Result<(), String> {
+    if !db::pool::valid_user_hash(from) || !db::pool::valid_user_hash(to) || from == to {
+        return Err("Not a user".to_string());
+    }
+    let (src, dst) = (data_dir.join(from), data_dir.join(to));
+    match std::fs::symlink_metadata(&src) {
+        Ok(m) if m.file_type().is_dir() => {}
+        Ok(_) => return Err("The user's data is not a plain directory; left as it is".to_string()),
+        Err(e) => return Err(format!("Cannot read the user's directory: {e}")),
+    }
+    // rename(2) would replace an empty directory in the way: refuse anything there.
+    if std::fs::symlink_metadata(&dst).is_ok() {
+        return Err("The new directory exists already".to_string());
+    }
+    std::fs::rename(&src, &dst).map_err(|e| format!("Cannot move the user's directory: {e}"))
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::auth::session::ServerEndpoint;
     use crate::auth::session_persist::SessionPersist;
@@ -278,14 +299,14 @@ mod tests {
     const ANNA: &str = "anna@example.com";
     const BOB: &str = "bob@example.com";
 
-    struct Env {
-        _tmp: tempfile::TempDir,
-        ctx: UserServices,
-        anna: String,
-        bob: String,
+    pub(crate) struct Env {
+        pub(crate) _tmp: tempfile::TempDir,
+        pub(crate) ctx: UserServices,
+        pub(crate) anna: String,
+        pub(crate) bob: String,
     }
 
-    fn env() -> Env {
+    pub(crate) fn env() -> Env {
         let tmp = tempfile::tempdir().unwrap();
         let data_dir = tmp.path().to_str().unwrap().to_string();
         let config: crate::config::AppConfig =

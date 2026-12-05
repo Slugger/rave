@@ -87,6 +87,10 @@ services:
       # RAVE_ADMINS in .env (`./rave-stack admin <login> on`): the same helper
       # lists, adds, resets, disables and enables users.
       USER_DIRECTORY_COMMAND: /app/rav-email-server user-directory passwd-file /etc/dovecot/auth/passwd
+      # (RAVE_ADMIN_REQUIRE_2FA, default true, comes from .env: see .env.example.)
+      # Dovecot lower-cases logins (auth_username_format), so "Anna@" and
+      # "anna@" are one mailbox; Rave keeps one data directory for them too.
+      LOGIN_CASE: lower
       DATA_DIR: /data
       RUST_LOG: ${RUST_LOG:-info,tantivy=warn,async_imap=warn}
     volumes:

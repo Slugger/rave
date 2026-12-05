@@ -89,9 +89,15 @@ pub async fn restore_sessions(req: Request, next: Next) -> Response {
         && let Some(browser_id) = extract_cookie_value(&req, BROWSER_COOKIE)
     {
         // Never bring back a session of a user disabled since (the server
-        // database says so, also across a restart).
+        // database says so, also across a restart), nor one saved with
+        // another data directory than LOGIN_CASE gives the login now (made
+        // before LOGIN_CASE=lower): signing in again moves the directory.
         let db = req.extensions().get::<Arc<crate::db::pool::DbPoolManager>>().cloned();
-        let refused = |login: &str| db.as_ref().is_some_and(|db| db.flags().is_disabled(login));
+        let config = req.extensions().get::<Arc<crate::config::AppConfig>>().cloned();
+        let refused = |login: &str, user_hash: &str| {
+            db.as_ref().is_some_and(|db| db.flags().is_disabled(login))
+                || config.as_ref().is_some_and(|c| c.lower_logins() && c.user_hash(login) != user_hash)
+        };
         for (account_id, token) in extract_all_session_cookies(&req) {
             store.restore_unless(&browser_id, &account_id, &token, refused);
         }

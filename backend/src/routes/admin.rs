@@ -2,9 +2,14 @@
 //! mail server's users through the user directory helper
 //! (`USER_DIRECTORY_COMMAND`, see `users/directory.rs`).
 //!
-//! Every route checks RAVE_ADMINS again (never kept in the session), and all
-//! but `reauth` need the administrator's password (and two-step code, when
-//! enrolled) entered within the last ten minutes. Each change is written to
+//! Every route checks RAVE_ADMINS again (never kept in the session), and,
+//! with RAVE_ADMIN_REQUIRE_2FA (the default), that the administrator has
+//! two-step verification: TOTP or a passkey. That includes `reauth`: it is
+//! only a step towards the other routes, which would refuse anyway, and
+//! answering it would let a taken-over session test the administrator's
+//! password for nothing in return. All but `reauth` need the administrator's
+//! password (and two-step code, when enrolled) entered within the last ten
+//! minutes. Each change is written to
 //! the administrators' log; one-time passwords appear only in the response.
 
 use std::collections::HashMap;
@@ -22,7 +27,6 @@ use serde::{Deserialize, Serialize};
 use crate::auth::imap_auth::AuthResult;
 use crate::auth::password_change::{self, ChangeError};
 use crate::auth::session::SessionState;
-use crate::auth::user_data;
 use crate::config::AppConfig;
 use crate::db;
 use crate::db::server;
@@ -95,7 +99,29 @@ pub async fn admin_guard(req: Request, next: Next) -> Response {
     if !config.is_admin(&session.email) {
         return json_error(StatusCode::FORBIDDEN, codes::NOT_ADMIN, "Only administrators can do this");
     }
+    if config.rave_admin_require_2fa {
+        let Some(db_pool_manager) = req.extensions().get::<Arc<db::pool::DbPoolManager>>().cloned() else {
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "An internal error occurred");
+        };
+        if !has_second_factor(&db_pool_manager, &session.user_hash).await {
+            return json_error(
+                StatusCode::FORBIDDEN,
+                codes::ADMIN_2FA_REQUIRED,
+                "Administrators must turn on two-step verification (an authenticator app or a passkey) first",
+            );
+        }
+    }
     next.run(req).await
+}
+
+/// TOTP enrolled or a passkey registered (RAVE_ADMIN_REQUIRE_2FA). Read now,
+/// on every admin request, so turning it off takes effect at once.
+async fn has_second_factor(db_pool_manager: &Arc<db::pool::DbPoolManager>, user_hash: &str) -> bool {
+    db::pool::with_user_db(db_pool_manager, user_hash, |conn| {
+        Ok(db::mfa::is_totp_enrolled(conn).unwrap_or(false) || db::mfa::has_passkeys(conn).unwrap_or(false))
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// After `admin_guard`: the password was entered again within [`REAUTH_TTL`].
@@ -289,7 +315,16 @@ pub async fn list_users(services: AppServices) -> Response {
         Ok(rows) => rows,
         Err(e) => return directory_error(ChangeError::Failed(e)),
     };
-    let rows: HashMap<String, server::ServerUser> = rows.into_iter().map(|r| (r.login.to_lowercase(), r)).collect();
+    // One row per login whatever its case; the lower-case spelling wins
+    // (the one LOGIN_CASE=lower records).
+    let mut by_login: HashMap<String, server::ServerUser> = HashMap::new();
+    for r in rows {
+        let key = r.login.to_lowercase();
+        if r.login == key || !by_login.contains_key(&key) {
+            by_login.insert(key, r);
+        }
+    }
+    let rows = by_login;
 
     let gate = services.db_pool_manager.gate().clone();
     let data_dir = config.data_dir.clone();
@@ -300,7 +335,7 @@ pub async fn list_users(services: AppServices) -> Response {
             .map(|u| {
                 let login = u.username.to_lowercase();
                 let row = rows.get(&login);
-                let hash = row.map(|r| r.user_hash.clone()).unwrap_or_else(|| user_data::hash_email(&login));
+                let hash = row.map(|r| r.user_hash.clone()).unwrap_or_else(|| config.user_hash(&login));
                 // A directory being deleted is not opened.
                 let (data_bytes, totp) = if gate.is_deleted(&hash) { (None, None) } else { user_stats(&data_dir, &hash) };
                 AdminUser {
@@ -376,7 +411,7 @@ async fn sign_out_user(services: &AppServices, login: &str) {
     let mut hashes = server::with_server_db(&services.server_db, move |c| server::hashes_for_login(c, &l))
         .await
         .unwrap_or_default();
-    hashes.push(user_data::hash_email(login));
+    hashes.push(services.config.user_hash(login));
     hashes.sort();
     hashes.dedup();
     let ctx = UserServices::from_app(services);
@@ -418,7 +453,7 @@ pub async fn add_user(
         return directory_error(e);
     }
     let (l, hash, by, now) =
-        (login.clone(), user_data::hash_email(&login), session.email.clone(), chrono::Utc::now().timestamp());
+        (login.clone(), services.config.user_hash(&login), session.email.clone(), chrono::Utc::now().timestamp());
     if let Err(e) = server::with_server_db(&services.server_db, move |c| server::add_user(c, &l, &hash, &by, now)).await {
         tracing::error!(error = %e, "Could not record the new user in the server database");
     }
@@ -453,7 +488,7 @@ pub async fn reset_password(
     if let Err(e) = directory(&services.config, input).await {
         return directory_error(e);
     }
-    let (l, hash) = (login.clone(), user_data::hash_email(&login));
+    let (l, hash) = (login.clone(), services.config.user_hash(&login));
     if let Err(e) = server::with_server_db(&services.server_db, move |c| server::set_must_change(c, &l, &hash, true)).await {
         tracing::error!(error = %e, "Could not set must_change_password");
     }
@@ -481,7 +516,7 @@ pub async fn disable_user(
     if let Err(e) = directory(&services.config, serde_json::json!({ "op": "disable", "username": login })).await {
         return directory_error(e);
     }
-    let (l, hash, now) = (login.clone(), user_data::hash_email(&login), chrono::Utc::now().timestamp());
+    let (l, hash, now) = (login.clone(), services.config.user_hash(&login), chrono::Utc::now().timestamp());
     if let Err(e) = server::with_server_db(&services.server_db, move |c| server::set_disabled(c, &l, &hash, Some(now))).await {
         tracing::error!(error = %e, "Could not record the disabled user in the server database");
     }
@@ -505,7 +540,7 @@ pub async fn enable_user(
     if let Err(e) = directory(&services.config, serde_json::json!({ "op": "enable", "username": login })).await {
         return directory_error(e);
     }
-    let (l, hash) = (login.clone(), user_data::hash_email(&login));
+    let (l, hash) = (login.clone(), services.config.user_hash(&login));
     if let Err(e) = server::with_server_db(&services.server_db, move |c| server::set_disabled(c, &l, &hash, None)).await {
         tracing::error!(error = %e, "Could not record the enabled user in the server database");
     }

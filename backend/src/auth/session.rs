@@ -159,12 +159,13 @@ impl SessionStore {
     /// the account is (now) in memory.
     #[cfg(test)]
     pub fn restore(&self, browser_id: &str, account_id: &str, token: &str) -> bool {
-        self.restore_unless(browser_id, account_id, token, |_| false)
+        self.restore_unless(browser_id, account_id, token, |_, _| false)
     }
 
-    /// As `restore`, but a session whose login `refused` names is deleted
-    /// instead (a user disabled since it was saved).
-    pub fn restore_unless(&self, browser_id: &str, account_id: &str, token: &str, refused: impl Fn(&str) -> bool) -> bool {
+    /// As `restore`, but a session `refused` (given its login and data
+    /// directory hash) is deleted instead: a user disabled since it was
+    /// saved, or one saved under another directory than LOGIN_CASE names now.
+    pub fn restore_unless(&self, browser_id: &str, account_id: &str, token: &str, refused: impl Fn(&str, &str) -> bool) -> bool {
         if self.account_to_session.contains_key(account_id) {
             return true;
         }
@@ -173,9 +174,9 @@ impl SessionStore {
         if saved.browser_id != browser_id || saved.account_id != account_id {
             return false;
         }
-        if refused(&saved.email) {
+        if refused(&saved.email, &saved.user_hash) {
             p.delete(token);
-            tracing::info!("Persisted session of a disabled user not restored");
+            tracing::info!("Persisted session not restored (user disabled, or data directory renamed by LOGIN_CASE)");
             return false;
         }
 

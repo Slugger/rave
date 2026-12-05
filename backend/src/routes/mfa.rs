@@ -460,7 +460,8 @@ pub async fn passkey_login_begin(
         return service_unavailable("Passkeys are not configured on this server");
     }
 
-    let user_hash = user_data::hash_email(&body.email);
+    // Before any check: the directory sign-in would read (users::login_case).
+    let user_hash = crate::users::login_case::read_hash(&config, &body.email);
     let rp_id = config.webauthn_rp_id.as_deref().unwrap_or("localhost");
 
     // If the user directory does not exist the account has never been provisioned.
@@ -559,6 +560,7 @@ pub async fn passkey_login_complete(
     super::sessions::Client { info: client, .. }: super::sessions::Client,
     Json(body): Json<PasskeyLoginCompleteRequest>,
 ) -> Response {
+    let ctx = crate::users::shutdown::UserServices::from_app(&services);
     let super::AppServices { store, config, db_pool_manager, transport, passkey_service: pk_svc, server_db, .. } = services;
     if pk_svc.webauthn.is_none() {
         return service_unavailable("Passkeys are not configured on this server");
@@ -580,10 +582,12 @@ pub async fn passkey_login_complete(
             }
         };
 
-    let user_hash = user_data::hash_email(&email);
+    // The passkey is read where it was enrolled (perhaps a directory still
+    // named by the login as typed); the session gets the person's directory.
+    let read_hash = crate::users::login_case::read_hash(&config, &email);
     let cred_id = URL_SAFE_NO_PAD.encode(auth_result.cred_id().as_ref());
 
-    let row_result = db::pool::with_user_db(&db_pool_manager, &user_hash, {
+    let row_result = db::pool::with_user_db(&db_pool_manager, &read_hash, {
         let cred_id = cred_id.clone();
         move |conn| db::mfa::get_passkey(conn, &cred_id)
     })
@@ -653,7 +657,7 @@ pub async fn passkey_login_complete(
     if let Ok(mut stored_pk) = passkey::deserialize_passkey(&row.passkey_json) {
         stored_pk.update_credential(&auth_result);
         if let Ok(updated_json) = passkey::serialize_passkey(&stored_pk) {
-            let _ = db::pool::with_user_db(&db_pool_manager, &user_hash, {
+            let _ = db::pool::with_user_db(&db_pool_manager, &read_hash, {
                 let cred_id = cred_id.clone();
                 move |conn| db::mfa::update_passkey_json(conn, &cred_id, &updated_json)
             })
@@ -662,6 +666,17 @@ pub async fn passkey_login_complete(
     }
 
     // Provision user data and create session (mirrors create_login_session in auth.rs).
+    if db_pool_manager.flags().is_disabled(&email) {
+        tracing::warn!(email = %email, "Passkey login refused: account disabled");
+        return super::auth::json_error(StatusCode::FORBIDDEN, crate::error::codes::ACCOUNT_DISABLED, "This account is disabled");
+    }
+    let user_hash = match crate::users::login_case::settle(&ctx, &config, &email).await {
+        Ok(h) => h,
+        Err(e) => {
+            tracing::error!(error = %e, "passkey/login/complete: could not move the data directory to the lower-case login");
+            return internal_error();
+        }
+    };
     if !db_pool_manager.gate().reopen(&user_hash) {
         return service_unavailable("This account is being removed");
     }
@@ -701,7 +716,7 @@ pub async fn passkey_login_complete(
 
     let (token, account_id) = store.add_account_to_browser(&browser_id, email.clone(), imap_password, user_hash.clone(), ServerEndpoint { host: row.imap_host.clone(), port: row.imap_port, tls: row.imap_tls }, ServerEndpoint { host: row.smtp_host.clone(), port: row.smtp_port, tls: row.smtp_tls });
     super::sessions::record_sign_in(&store, &db_pool_manager, &user_hash, &token, &client).await;
-    crate::users::record_login(&server_db, &email, &user_hash).await;
+    crate::users::record_login(&server_db, &config.login_key(&email), &user_hash).await;
 
     let max_age = session_hours * 3600;
     let secure = config.environment != "development";

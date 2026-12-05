@@ -1291,6 +1291,9 @@
       "twoStepTitle": "Slå på tvåstegsverifiering",
       "twoStepDescription": "Administratörer kan ändra andras konton. Med en kod från en autentiseringsapp räcker det inte med ett stulet lösenord.",
       "twoStepSetUp": "Kom igång",
+      "twoStepRequiredTitle": "Tvåstegsverifiering krävs",
+      "twoStepRequiredDescription": "På den här servern kan administratörer hantera användare först när de har tvåstegsverifiering: en kod från en autentiseringsapp eller en nyckel. Slå på någon av dem under Mitt konto → Säkerhet och kom sedan tillbaka hit.",
+      "twoStepRequiredOpen": "Öppna Säkerhet",
       "reauth": {
         "title": "Bekräfta att det är du",
         "description": "Ange ditt lösenord igen för att hantera användare. Du blir inte tillfrågad igen på tio minuter.",
@@ -1750,6 +1753,7 @@
       "notAdmin": "Bara administratörer kan göra det här",
       "adminDisabled": "Administration är inte påslagen på den här servern",
       "reauthRequired": "Ange ditt lösenord igen för att fortsätta",
+      "admin2faRequired": "Administratörer måste slå på tvåstegsverifiering först",
       "totpRequired": "Ange koden från autentiseringsappen",
       "adminProtected": "Administratörer kan inte göra det här med sig själva eller andra administratörer här",
       "userExists": "Det finns redan en användare med den inloggningen",

@@ -128,6 +128,17 @@ An administrator can:
 
 Each of these asks for the administrator's own password again (and the two-step code, if they
 have one) at most every ten minutes, and goes into the administrators' log shown below the list.
+
+Administrators must have **two-step verification** (an authenticator app or a passkey, under
+Settings → My account → Security) before the Users tab opens: until then every admin call is
+refused with `ADMIN_2FA_REQUIRED`. `RAVE_ADMIN_REQUIRE_2FA=false` in `.env` (default `true`)
+turns that into a recommendation only; set it only if Rave is reachable on a private network
+alone. `docker compose up -d rave` after changing it.
+
+Logins are not case-sensitive here: Dovecot lower-cases them, and the stack sets
+`LOGIN_CASE=lower` so Rave keeps one set of data per person too (`Anna@example.com` and
+`anna@example.com` are the same user). Rave data made by an older version under a mixed-case
+login is moved to the lower-case one at that person's next sign-in.
 Additions and resets are limited to ten per administrator in ten minutes. Administrators cannot
 reset or disable themselves or another administrator in the web (use `./rave-stack`). Two-step
 verification is strongly recommended for administrators; the tab says so until it is on.
