@@ -19,6 +19,14 @@ pub async fn health_check(
     Extension(config): Extension<Arc<AppConfig>>,
     Extension(fetch): Extension<Option<Arc<crate::fetch::FetchService>>>,
 ) -> Json<HealthResponse> {
+    Json(HealthResponse {
+        status: "ok".to_string(),
+        capabilities: capabilities(&config, fetch.is_some()),
+    })
+}
+
+/// The optional features this server has on.
+pub fn capabilities(config: &AppConfig, fetch: bool) -> Vec<&'static str> {
     let mut capabilities: Vec<&'static str> = Vec::new();
     if crate::image_proxy::global().is_some() {
         capabilities.push("image_proxy");
@@ -37,15 +45,17 @@ pub async fn health_check(
     if config.identity_smtp_enabled {
         capabilities.push("identity_smtp");
     }
+    // A default outgoing server (SMTP_HOST): addresses without a route of
+    // their own send through it. Without one they cannot send until one is chosen.
+    if config.smtp_host.as_deref().is_some_and(|h| !h.trim().is_empty()) {
+        capabilities.push("smtp_default");
+    }
     // Only whether the feature is there: how this server delivers and what it
     // allows is told to signed-in users (GET /api/fetch-accounts), not to anyone.
-    if fetch.is_some() {
+    if fetch {
         capabilities.push("fetch_accounts");
     }
-    Json(HealthResponse {
-        status: "ok".to_string(),
-        capabilities,
-    })
+    capabilities
 }
 
 #[cfg(test)]
@@ -184,7 +194,7 @@ mod tests {
             db_pool_manager.clone(),
         ));
         let app = create_router(AppServices {
-            config,
+            config: config.clone(),
             transport,
             store,
             imap_client,
@@ -231,5 +241,12 @@ mod tests {
             serde_json::from_slice(&body).expect("body should be valid JSON");
         assert_eq!(json["status"], "ok");
         assert_eq!(json["capabilities"], serde_json::json!(["pgp", "identity_smtp"]));
+
+        // With SMTP_HOST, addresses without a route of their own can send.
+        let mut with_smtp = (*config).clone();
+        with_smtp.smtp_host = Some("smtp.example.com".into());
+        assert!(super::capabilities(&with_smtp, false).contains(&"smtp_default"));
+        with_smtp.smtp_host = Some(" ".into());
+        assert!(!super::capabilities(&with_smtp, false).contains(&"smtp_default"));
     }
 }

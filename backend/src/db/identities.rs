@@ -239,13 +239,66 @@ pub fn ensure_account_identity(conn: &Connection, account_id: i64, email: &str, 
     Ok(create_identity_with(conn, &data, Some(account_id), "")?.id)
 }
 
-/// The identities that belong to a connected account.
-pub fn account_identities(conn: &Connection, account_id: i64) -> Result<Vec<i64>, String> {
+/// How an identity sends, for the account Send switch: `None` when it has no
+/// route of its own (the default server), else (mode, account it goes
+/// through, host).
+pub type Route = Option<(String, Option<i64>, String)>;
+
+/// The identities that belong to a connected account, with their address and route.
+pub fn account_identity_routes(conn: &Connection, account_id: i64) -> Result<Vec<(i64, String, Route)>, String> {
+    let fail = |e: rusqlite::Error| format!("Failed to list account identities: {e}");
     let mut stmt = conn
-        .prepare("SELECT id FROM identities WHERE account_id = ?1 ORDER BY id")
-        .map_err(|e| format!("Failed to list account identities: {e}"))?;
-    let rows = stmt.query_map([account_id], |r| r.get(0)).map_err(|e| format!("Failed to list account identities: {e}"))?;
-    rows.collect::<Result<Vec<i64>, _>>().map_err(|e| format!("Failed to list account identities: {e}"))
+        .prepare(
+            "SELECT i.id, i.email, s.mode, s.account_id, s.host FROM identities i
+             LEFT JOIN identity_smtp s ON s.identity_id = i.id
+             WHERE i.account_id = ?1 ORDER BY i.id",
+        )
+        .map_err(fail)?;
+    let rows = stmt
+        .query_map([account_id], |r| {
+            let mode: Option<String> = r.get(2)?;
+            let via: Option<i64> = r.get(3)?;
+            let host: Option<String> = r.get(4)?;
+            Ok((r.get(0)?, r.get(1)?, mode.map(|m| (m, via, host.unwrap_or_default()))))
+        })
+        .map_err(fail)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(fail)
+}
+
+/// An identity that sends through a connected account.
+#[derive(Debug, Clone)]
+pub struct Routed {
+    pub email: String,
+    /// The connected account the address belongs to (None: the mailbox).
+    pub owner: Option<i64>,
+    pub is_default: bool,
+}
+
+/// The identities that send through a connected account (its own and any
+/// other address routed through it).
+pub fn routed_through(conn: &Connection, account_id: i64) -> Result<Vec<Routed>, String> {
+    let fail = |e: rusqlite::Error| format!("Failed to list routed identities: {e}");
+    let mut stmt = conn
+        .prepare(
+            "SELECT i.id, i.email, i.account_id, i.is_default FROM identities i
+             JOIN identity_smtp s ON s.identity_id = i.id
+             WHERE s.mode = 'account' AND s.account_id = ?1 ORDER BY i.id",
+        )
+        .map_err(fail)?;
+    let rows = stmt
+        .query_map([account_id], |r| Ok(Routed { email: r.get(1)?, owner: r.get(2)?, is_default: r.get(3)? }))
+        .map_err(fail)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(fail)
+}
+
+/// Another identity with this address (case-insensitive), other than `except`.
+pub fn email_taken(conn: &Connection, email: &str, except: Option<i64>) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM identities WHERE lower(email) = lower(?1) AND id != ?2)",
+        params![email.trim(), except.unwrap_or(-1)],
+        |r| r.get(0),
+    )
+    .map_err(|e| format!("Failed to check identity: {e}"))
 }
 
 /// Check if any identities exist.
