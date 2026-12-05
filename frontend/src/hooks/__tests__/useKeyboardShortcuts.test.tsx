@@ -46,6 +46,10 @@ vi.mock("@/hooks/useIdentities", () => ({
   useIdentities: () => ({ data: [] }),
 }));
 
+vi.mock("@/hooks/useReplyIdentity", () => ({
+  useReplyIdentity: () => () => null,
+}));
+
 import { useKeyboardShortcuts } from "../useKeyboardShortcuts";
 
 describe("useKeyboardShortcuts", () => {

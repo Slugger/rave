@@ -8,6 +8,21 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **The account Send switch no longer overwrites other routes.** Turning it on changed the route of
+  every address of the account, also one that went out through Mailgun; turning it off removed
+  every route through the account without saying so. Now on only routes the account's addresses
+  that had none (the others are named), and off lists the addresses that lose their route and asks
+  first. Removing an account lists the addresses that send through it, with *Choose another route*
+  for each.
+- **Duplicate addresses**: a second identity with an address that exists (in any case) is refused
+  (`IDENTITY_EMAIL_EXISTS`). Existing duplicates stay; a send uses the one with a route of its own.
+- **Replies pick the same identity everywhere** (toolbar, R key, phone): the address the mail was
+  sent to, then that address without `+tag`, then the identity of the account that fetched it
+  (`X-Rave-Fetched-From`), then the default. The phone's reply and the R key did not look past
+  the exact address.
+- The phone's Archive button moved the message to a folder literally named "Archive"; it now
+  archives like the toolbar and the swipe: the whole conversation, into the server's archive
+  folder, with Undo.
 - **Cleanup at the source no longer trusts the ledger alone.** A fetched message was moved to the
   other account's trash after N days even when its copy here had silently vanished (a bug, a
   restored backup, a wiped cache). Now it goes only while the copy here is still present, or after
@@ -34,6 +49,19 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- **Settings → My account → Accounts** replaces *Mailbox* and *Connected accounts*. On top, every
+  address at a glance: where it arrives, how it sends (`via Gmail`, `via smtp.mailgun.org (user)`,
+  `via this server`, a red `cannot send yet`), its signature's first words and Reply-To, each
+  opening its form in place. Then one card per account: the mailbox first (with links to Sign-in,
+  Security, Filters, Vacation and Status), connected accounts, and *Outgoing servers* (Mailgun,
+  SendGrid, Amazon SES or any host, one per host and login, made from the addresses' Send
+  through). Addresses stay under the account their mail arrives in, with their route as a chip.
+  Cards fold to a summary line (services with their state, errors in words, last fetch,
+  addresses); with more than two they start closed, remembered per device, and open by themselves
+  for a new problem, a new account, a provider's sign-in coming back and a search result. Old links
+  (`#/settings/mailbox`, `connected`, `identities`, `otherAccounts`) lead to Accounts.
+- `/api/health` lists `smtp_default` when `SMTP_HOST` is set. Without it, *Send through* does not
+  offer "this server" and addresses without a route show *cannot send yet*.
 - **Full-text indexing is on for new users** (Settings → Search → Search indexing: Full text):
   search over message bodies and attachment text works without changing a setting. Users who
   already saved preferences keep their choice.

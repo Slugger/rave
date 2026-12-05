@@ -5804,7 +5804,10 @@
             assert_eq!(res.status(), StatusCode::SEE_OTHER);
             assert!(res.headers()["location"].to_str().unwrap().contains("fetch_oauth=expired"), "another browser");
             let res = callback(Some(cookie.clone())).await.unwrap();
-            assert_eq!(res.headers()["location"].to_str().unwrap(), "/mail?fetch_oauth=connected#/settings/connected");
+            assert_eq!(res.headers()["location"].to_str().unwrap(), "/mail?fetch_oauth=connected#/settings/accounts");
+            // A calendar-only sign-in comes back to the same page (Settings → Accounts).
+            let cal = app.clone().oneshot(Request::builder().uri("/api/calendar/google/callback?error=access_denied&state=x").body(Body::empty()).unwrap()).await.unwrap();
+            assert!(cal.headers().get("location").and_then(|l| l.to_str().ok()).is_some_and(|l| l.ends_with("#/settings/accounts")), "{:?}", cal.headers());
             // The nonce and PKCE verifier are single-use: the cookie is cleared.
             let cleared = res.headers()["set-cookie"].to_str().unwrap();
             assert!(cleared.starts_with("rav_mail_oauth=;") && cleared.contains("Max-Age=0"), "{cleared}");
@@ -6156,6 +6159,70 @@
             let svc = service(Arc::clone(&s.pool), s.remote.clone(), None);
             let err = crate::smtp::identity::credentials_from(&tampered, &user, Some(&svc)).await.unwrap_err();
             assert_eq!(err.error_code(), "IDENTITY_SMTP_HOST_MISMATCH");
+        }
+
+        /// The account Send switch only touches routes through the account:
+        /// an address with a route of its own is never overwritten, turning
+        /// off reports every address that loses its route, and so does
+        /// removing the account.
+        #[tokio::test]
+        async fn the_send_switch_leaves_other_routes_alone() {
+            let s = setup(MockSmtpClient::new(), true);
+            let body = r#"{"name":"Gmail","host":"imap.gmail.com","port":993,"security":"tls","username":"anna@gmail.com","password":"secret","send":false}"#;
+            let (status, created) = call(s.app.clone(), "POST", "/api/fetch-accounts", a(&s), body).await;
+            assert_eq!(status, StatusCode::CREATED, "{created}");
+            let gmail = created["id"].as_i64().unwrap();
+            // An alias of the Gmail account that goes out through Mailgun.
+            let (status, alias) = call(s.app.clone(), "POST", "/api/identities", a(&s), &format!(r#"{{"email":"news@gmail.com","account_id":{gmail}}}"#)).await;
+            assert_eq!(status, StatusCode::CREATED, "{alias}");
+            let alias = alias["id"].as_i64().unwrap();
+            let (status, _) = call(s.app.clone(), "PUT", &format!("/api/identities/{alias}/smtp"), a(&s), MAILGUN).await;
+            assert_eq!(status, StatusCode::OK);
+            // A mailbox address routed through Gmail.
+            let info = identity(&s, "info@company.example").await;
+            let through_gmail = format!(r#"{{"mode":"account","account_id":{gmail},"host":"smtp.gmail.com","port":465,"security":"tls"}}"#);
+            let (status, _) = call(s.app.clone(), "PUT", &format!("/api/identities/{info}/smtp"), a(&s), &through_gmail).await;
+            assert_eq!(status, StatusCode::OK);
+
+            let (status, on) = call(s.app.clone(), "PUT", &format!("/api/fetch-accounts/{gmail}/send"), a(&s), r#"{"enabled":true}"#).await;
+            assert_eq!(status, StatusCode::OK, "{on}");
+            assert_eq!(on["updated"], serde_json::json!(["anna@gmail.com"]));
+            assert_eq!(on["skipped"], serde_json::json!([{ "email": "news@gmail.com", "via": "smtp.eu.mailgun.org" }]));
+            let route = |list: &serde_json::Value, email: &str| {
+                list["identities"].as_array().unwrap().iter().find(|i| i["email"] == email).unwrap()["smtp"]["host"].as_str().map(str::to_string)
+            };
+            let (_, list) = call(s.app.clone(), "GET", "/api/identities", a(&s), "").await;
+            assert_eq!(route(&list, "news@gmail.com").as_deref(), Some("smtp.eu.mailgun.org"));
+            assert_eq!(route(&list, "anna@gmail.com").as_deref(), Some("smtp.gmail.com"));
+
+            let (_, off) = call(s.app.clone(), "PUT", &format!("/api/fetch-accounts/{gmail}/send"), a(&s), r#"{"enabled":false}"#).await;
+            assert_eq!(off["unrouted"], serde_json::json!(["anna@gmail.com", "info@company.example"]));
+            let (_, list) = call(s.app.clone(), "GET", "/api/identities", a(&s), "").await;
+            assert_eq!(route(&list, "news@gmail.com").as_deref(), Some("smtp.eu.mailgun.org"), "another route is kept");
+            assert_eq!((route(&list, "anna@gmail.com"), route(&list, "info@company.example")), (None, None));
+
+            // Removing the account (its own addresses deleted) reports the
+            // addresses that stay without a route.
+            let (status, _) = call(s.app.clone(), "PUT", &format!("/api/identities/{info}/smtp"), a(&s), &through_gmail).await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, removed) = call(s.app.clone(), "DELETE", &format!("/api/fetch-accounts/{gmail}?identity=delete"), a(&s), "").await;
+            assert_eq!(status, StatusCode::OK, "{removed}");
+            assert_eq!(removed["unrouted"], serde_json::json!(["info@company.example"]));
+        }
+
+        /// One identity per address: a second one (in any case) is refused.
+        #[tokio::test]
+        async fn a_duplicate_identity_is_refused() {
+            let s = setup(MockSmtpClient::new(), true);
+            let first = identity(&s, "anna@company.example").await;
+            let (status, err) = call(s.app.clone(), "POST", "/api/identities", a(&s), r#"{"email":"Anna@Company.example"}"#).await;
+            assert_eq!((status, err["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("IDENTITY_EMAIL_EXISTS")));
+            let other = identity(&s, "info@company.example").await;
+            let (status, err) = call(s.app.clone(), "PUT", &format!("/api/identities/{other}"), a(&s), r#"{"email":"ANNA@company.example"}"#).await;
+            assert_eq!((status, err["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("IDENTITY_EMAIL_EXISTS")));
+            // Its own address (in another case) is fine.
+            let (status, _) = call(s.app.clone(), "PUT", &format!("/api/identities/{first}"), a(&s), r#"{"email":"ANNA@company.example"}"#).await;
+            assert_eq!(status, StatusCode::OK);
         }
 
         #[tokio::test]

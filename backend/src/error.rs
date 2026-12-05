@@ -183,6 +183,8 @@ pub mod codes {
     pub const NAME_REQUIRED: &str = "NAME_REQUIRED";
     pub const NAME_TOO_LONG: &str = "NAME_TOO_LONG";
     pub const EMAIL_REQUIRED: &str = "EMAIL_REQUIRED";
+    /// Another identity already has this address (case-insensitive).
+    pub const IDENTITY_EMAIL_EXISTS: &str = "IDENTITY_EMAIL_EXISTS";
     pub const SUBJECT_TOO_LONG: &str = "SUBJECT_TOO_LONG";
     pub const TEMPLATE_TOO_LARGE: &str = "TEMPLATE_TOO_LARGE";
     /// A settings value the server does not accept; `detail` has the field.

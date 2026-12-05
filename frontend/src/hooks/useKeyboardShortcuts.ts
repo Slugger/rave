@@ -16,7 +16,7 @@ import {
 } from "@/lib/search-parser";
 import type { SearchResultItem } from "@/types/message";
 import { useComposeStore } from "@/stores/useComposeStore";
-import { useIdentities } from "@/hooks/useIdentities";
+import { useReplyIdentity } from "@/hooks/useReplyIdentity";
 import {
   extractHeader,
   buildReplySubject,
@@ -68,7 +68,7 @@ export function useKeyboardShortcuts() {
   const deleteMessage = useDeleteMessage();
   const { data } = useMessages(activeFolder, activeYear);
   const { data: messageData } = useMessage(activeFolder, selectedMessageUid ?? 0);
-  const { data: identities } = useIdentities();
+  const replyIdentity = useReplyIdentity();
 
   const normalizedQuery = normalizeSearchQuery(searchQuery);
   const hasActiveSearch = searchActive && isValidCommittedSearch(normalizedQuery);
@@ -242,11 +242,7 @@ export function useKeyboardShortcuts() {
             const messageId = extractHeader(messageData.raw_headers, "Message-ID");
             const refs = extractHeader(messageData.raw_headers, "References");
             const hasHtml = !!(messageData.html && messageData.html.trim());
-            const matchedIdentity = (() => {
-              if (!identities) return null;
-              const emails = [...messageData.to_addresses, ...messageData.cc_addresses].map((a) => a.address.toLowerCase());
-              return identities.find((i) => emails.includes(i.email.toLowerCase()))?.id ?? null;
-            })();
+            const matchedIdentity = replyIdentity(messageData);
             useComposeStore.getState().openReply({
               to: messageData.from_address,
               cc: "",
@@ -406,6 +402,6 @@ export function useKeyboardShortcuts() {
     selectSearchResult,
     getSearchNavigationTarget,
     messageData,
-    identities,
+    replyIdentity,
   ]);
 }

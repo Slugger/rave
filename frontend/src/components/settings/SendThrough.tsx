@@ -15,23 +15,19 @@ import { fieldLabelClass, inputClass, selectClass } from "./SettingsUi";
 type Security = "tls" | "starttls";
 const PORT: Record<Security, number> = { tls: 465, starttls: 587 };
 
-/** One line saying how the identity sends. */
-export function sendThroughSummary(identity: Identity, t: ReturnType<typeof useTranslations<"settings.identities">>, accountName?: string) {
-  const s = identity.smtp;
-  if (!s) return t("sendDefault");
-  if (s.mode === "account") return t("sendViaAccount", { account: accountName ?? s.host });
-  return t("sendViaServer", { host: s.host });
-}
-
 /** Settings → Identities → Send through: the server mail from this identity goes out through. */
-export function SendThroughForm({ identity, onDone }: { identity: Identity; onDone: () => void }) {
+export function SendThroughForm({ identity, onDone, excludeAccount }: { identity: Identity; onDone: () => void; excludeAccount?: number }) {
   const t = useTranslations("settings.identities");
   const tc = useTranslations("common");
   const fetchEnabled = useServerCapability("fetch_accounts", false);
-  const { data: fetchData } = useFetchAccounts();
-  const accounts = fetchEnabled ? (fetchData?.accounts ?? []) : [];
-  const s = identity.smtp;
-  const [mode, setMode] = useState<IdentitySmtpMode>(s?.mode ?? "default");
+  // Without a default outgoing server here, "this server" is no choice.
+  const smtpDefault = useServerCapability("smtp_default", true);
+  const { data: fetchData } = useFetchAccounts({ enabled: fetchEnabled });
+  // Not the account being removed (choosing another route before removing it).
+  const accounts = (fetchEnabled ? (fetchData?.accounts ?? []) : []).filter((a) => a.id !== excludeAccount);
+  // The route it has now; not the one through the account being removed.
+  const s = identity.smtp && !(identity.smtp.mode === "account" && identity.smtp.account_id === excludeAccount) ? identity.smtp : null;
+  const [mode, setMode] = useState<IdentitySmtpMode>(s?.mode ?? (smtpDefault ? "default" : accounts.length > 0 ? "account" : "custom"));
   const [accountId, setAccountId] = useState<number | null>(s?.account_id ?? null);
   const [host, setHost] = useState(s?.host ?? "");
   const [port, setPort] = useState(String(s?.port ?? 587));
@@ -114,7 +110,7 @@ export function SendThroughForm({ identity, onDone }: { identity: Identity; onDo
           }}
           className={`${selectClass} w-full py-2`}
         >
-          <option value="default">{t("modeDefault")}</option>
+          {(smtpDefault || mode === "default") && <option value="default">{t("modeDefault")}</option>}
           {accounts.length > 0 && <option value="account">{t("modeAccount")}</option>}
           <option value="custom">{t("modeCustom")}</option>
         </select>

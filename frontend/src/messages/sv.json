@@ -814,8 +814,7 @@
       "mobile": "Mobil",
       "search": "Sök",
       "notifications": "Aviseringar",
-      "mailbox": "Brevlåda",
-      "connected": "Anslutna konton",
+      "accounts": "Konton",
       "templates": "Mallar",
       "filters": "Filter",
       "vacation": "Frånvaro",
@@ -1024,7 +1023,7 @@
       "sendThrough": {
         "label": "Skicka via en annan server",
         "description": "Skicka e-post från en identitet via ett annat konto eller en SMTP-server",
-        "keywords": "smtp, relä, mailgun, utgående server, skicka som, skicka via, avsändare"
+        "keywords": "smtp, utgående server, skicka som, skicka via, avsändare"
       },
       "templates": {
         "label": "Mallar",
@@ -1173,6 +1172,16 @@
         "label": "Apptoken",
         "description": "Antal olästa för egna program",
         "keywords": "token, api, märke, linux, skript, rave-badge, olästa, ikon"
+      },
+      "outgoingServers": {
+        "label": "Utgående servrar",
+        "description": "SMTP-servrar som dina adresser skickar via (Mailgun, SendGrid ...)",
+        "keywords": "mailgun, smtp, relä, sendgrid, ses, utgående server, skicka via"
+      },
+      "accountsOverview": {
+        "label": "Adresser",
+        "description": "Varje adress med var den tas emot och hur den skickas",
+        "keywords": "adress, alias, skickas via, väg ut, översikt"
       }
     },
     "mailbox": {
@@ -1191,11 +1200,11 @@
       "exportNoticeDismiss": "Stäng"
     },
     "accounts": {
-      "title": "Anslutna konton",
-      "description": "Dina andra konton (Gmail, jobbkontot, Outlook ...), vart och ett med sina tjänster: e-post som hämtas hit och skickas via kontot, avsändaridentiteten och kalendern.",
+      "title": "Konton",
+      "description": "Din brevlåda, dina andra konton och servrarna din e-post går ut via, med varje adress och hur den skickas.",
       "loading": "Läser in konton…",
       "loadFailed": "Kunde inte läsa in dina anslutna konton.",
-      "connected": "Konton",
+      "connected": "Anslutna konton",
       "none": "Inga anslutna konton än. Lägg till ett med dess e-postadress.",
       "addAccount": "Lägg till konto",
       "continue": "Fortsätt",
@@ -1304,7 +1313,60 @@
         "deletedHere": "{count, plural, one {# meddelande som du raderat här importerades} other {# meddelanden som du raderat här importerades}} inte igen.",
         "failures": "Senaste felen:",
         "cardImporting": "importerar {percent} %"
-      }
+      },
+      "overview": "Adresser",
+      "overviewDescription": "Varje adress du skickar från: var dess e-post kommer in, hur den går ut, dess signatur. Klicka på en adress för att ändra den, eller på vägen ut för att ändra hur den skickas.",
+      "colAddress": "Adress",
+      "colReceives": "Tas emot i",
+      "colSendsVia": "Skickas via",
+      "colSignature": "Signatur",
+      "colReplyTo": "Svarsadress",
+      "receivesMailbox": "Brevlådan",
+      "receivesNone": "—",
+      "receivesNoneTitle": "E-post till den här adressen hämtas inte hit",
+      "viaAccount": "via {name}",
+      "viaServer": "via {host} ({user})",
+      "viaThisServer": "via den här servern",
+      "cannotSend": "kan inte skicka än",
+      "cannotSendTitle": "Den här servern har ingen egen utgående server: välj hur adressen ska skicka",
+      "signatureNone": "ingen",
+      "signaturePreview": "Signatur: {text}",
+      "defaultAddress": "Standardadress",
+      "editAddress": "Redigera {email}",
+      "changeRoute": "Hur {email} skickar: {route}",
+      "mailboxCard": "Brevlåda",
+      "mailboxLinks": "Också för den här brevlådan:",
+      "storageLink": "Lagring och användning finns under <link>Server → Status</link>.",
+      "outgoing": "Utgående servrar",
+      "outgoingDescription": "SMTP-servrar (Mailgun, SendGrid, leverantörens relä) som adresser skickar via, utifrån adressernas Skicka via-inställning.",
+      "outgoingServer": "Utgående server",
+      "outgoingSummary": "{host} · inloggning {user}",
+      "usedBy": "Används av:",
+      "outgoingHint": "Lägg till eller ändra en med Skicka via på en adress.",
+      "chipReceiving": "Tar emot",
+      "chipReceiveFailed": "Hämtningen misslyckas",
+      "chipSending": "Skickar",
+      "chipCalendar": "Kalender",
+      "chipOff": "Av",
+      "addressCount": "{count, plural, one {# adress} other {# adresser}}",
+      "viaNote": "{count} via {name}",
+      "thisServer": "den här servern",
+      "sendOffTitle": "Sluta skicka via {name}?",
+      "sendOffList": "De här adresserna skickar via kontot nu och förlorar sin väg ut:",
+      "sendOffDefault": "De skickas via den här servern i stället.",
+      "sendOffNoDefault": "Den här servern har ingen egen utgående server: de kan inte skicka förrän du väljer en annan väg.",
+      "sendOffConfirm": "Stäng av skickandet",
+      "sendSkipped": "{email} skickar fortfarande via {via}",
+      "sendNothingChanged": "Ingen adress ändrades: alla skickar redan på annat sätt.",
+      "removeRoutes": "De här adresserna skickar via {name} och förlorar sin väg ut:",
+      "removeRoutesDefault": "Om du inte väljer en annan väg skickas de via den här servern.",
+      "removeRoutesNoDefault": "Om du inte väljer en annan väg kan de inte skicka: den här servern har ingen egen utgående server.",
+      "chooseRoute": "Välj en annan väg",
+      "unroutedWarning": "{emails} kan inte skicka än: välj en väg under Konton.",
+      "addressesHeading": "Adresser",
+      "noAddressesHere": "Inga adresser för kontot än. En skapas när du slår på Skicka.",
+      "cannotSendCount": "{count} kan inte skicka än",
+      "removeIdentityKeepNoDefault": "Behåll den som en adress i din brevlåda (den kan inte skicka förrän du väljer en väg)"
     },
     "admin": {
       "title": "Användare",
@@ -1877,7 +1939,8 @@
       "tokenLimit": "Du har så många apptoken som tillåts. Återkalla en först",
       "fetchImportNotGmail": "Att importera hela kontot fungerar bara med Gmail; för andra servrar, se imapsync",
       "fetchImportNoAllMail": "Gmail visar inte Alla mail via IMAP: slå på ”Visa i IMAP” för Alla mail i Gmails inställningar (Etiketter)",
-      "fetchImportBusy": "Ett annat konto importeras redan; ett i taget"
+      "fetchImportBusy": "Ett annat konto importeras redan; ett i taget",
+      "identityEmailExists": "Den adressen finns redan: varje adress kan bara läggas till en gång."
     }
   },
   "compose": {

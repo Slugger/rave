@@ -481,8 +481,34 @@ pub async fn account_send_settings(
     })
 }
 
-/// Turn sending through the account on (tried first) or off, for the
-/// identities that belong to it (the one of its address is made when missing).
+/// What turning an account's Send switch changed.
+#[derive(Debug, Default, Serialize)]
+pub struct SendOutcome {
+    /// Addresses that now send through the account.
+    pub updated: Vec<String>,
+    /// The account's own addresses left alone because they already send
+    /// another way (a custom server, another account): never overwritten.
+    pub skipped: Vec<SkippedAddress>,
+    /// Turning off: the addresses that sent through the account and now have
+    /// no route of their own (the default server, if there is one).
+    pub unrouted: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SkippedAddress {
+    pub email: String,
+    /// The server it keeps sending through.
+    pub via: String,
+}
+
+/// The account's Send switch: "this account's login may be used for
+/// sending". On (tried first): the account's own addresses that have no
+/// route yet (the default server), or already go through it, send through
+/// it; an address with a route of its own (a custom server, another account)
+/// is never overwritten, only reported. The identity of its address is made
+/// when it has none. Off: every route through the account is removed (its own
+/// addresses and any other routed through it); they are reported, so the UI
+/// can ask first and flag them.
 async fn set_send(
     svc: &Arc<FetchService>,
     session: &SessionState,
@@ -491,14 +517,15 @@ async fn set_send(
     account: &FetchAccount,
     on: bool,
     asked: Option<(String, u16, String)>,
-) -> Result<(), AppError> {
+) -> Result<SendOutcome, AppError> {
     let user = session.user_hash.clone();
     let id = account.id;
     if !on {
         return db::pool::with_user_db(&svc.db, &user, move |c| {
+            let routed = db::identities::routed_through(c, id)?;
             c.execute("DELETE FROM identity_smtp WHERE mode = 'account' AND account_id = ?1", [id])
-                .map(|_| ())
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+            Ok(SendOutcome { unrouted: routed.into_iter().map(|r| r.email).collect(), ..Default::default() })
         })
         .await
         .map_err(AppError::InternalError);
@@ -507,15 +534,33 @@ async fn set_send(
         return Err(AppError::NotFound("Sending through other servers is turned off".into())
             .with_code(crate::smtp::identity::codes::DISABLED));
     }
-    let mut identities = db::pool::with_user_db(&svc.db, &user, move |c| db::identities::account_identities(c, id))
+    let mut own = db::pool::with_user_db(&svc.db, &user, move |c| db::identities::account_identity_routes(c, id))
         .await
         .map_err(AppError::InternalError)?;
-    if identities.is_empty() {
-        let linked = link_new_account(&svc.db, &user, account, "").await.map_err(AppError::InternalError)?;
-        identities.extend(linked);
+    if own.is_empty() {
+        link_new_account(&svc.db, &user, account, "").await.map_err(AppError::InternalError)?;
+        own = db::pool::with_user_db(&svc.db, &user, move |c| db::identities::account_identity_routes(c, id))
+            .await
+            .map_err(AppError::InternalError)?;
+        if own.is_empty() {
+            return Err(invalid("username"));
+        }
+    }
+    let mut outcome = SendOutcome::default();
+    let mut identities = Vec::new();
+    for (identity_id, email, route) in own {
+        match route {
+            Some((mode, via, host)) if !(mode == "account" && via == Some(id)) => {
+                outcome.skipped.push(SkippedAddress { email, via: host });
+            }
+            _ => {
+                identities.push(identity_id);
+                outcome.updated.push(email);
+            }
+        }
     }
     let Some(&first) = identities.first() else {
-        return Err(invalid("username"));
+        return Ok(outcome);
     };
     let settings = account_send_settings(account, first, asked).await?;
     // Log in once before it is saved.
@@ -531,7 +576,8 @@ async fn set_send(
         Ok(())
     })
     .await
-    .map_err(AppError::InternalError)
+    .map_err(AppError::InternalError)?;
+    Ok(outcome)
 }
 
 #[derive(Debug, Deserialize)]
@@ -563,8 +609,14 @@ pub async fn send(
         let port = input.port.unwrap_or(if security == "starttls" { 587 } else { 465 });
         (h, port, security)
     });
-    set_send(&svc, &session, &config, &smtp, &account, input.enabled, asked).await?;
-    Ok(Json(serde_json::json!({ "send": input.enabled })).into_response())
+    let outcome = set_send(&svc, &session, &config, &smtp, &account, input.enabled, asked).await?;
+    Ok(Json(serde_json::json!({
+        "send": input.enabled,
+        "updated": outcome.updated,
+        "skipped": outcome.skipped,
+        "unrouted": outcome.unrouted,
+    }))
+    .into_response())
 }
 
 /// `PUT /api/fetch-accounts/{id}`: a new password or server is tried first.
@@ -713,14 +765,23 @@ pub async fn remove(
             }
         }
     }
-    let deleted = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| db::fetch_accounts::delete_account_with(c, id, identities))
-        .await
-        .map_err(AppError::InternalError)?;
+    let (deleted, unrouted) = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| {
+        // Addresses that send through the account and stay: they lose their
+        // route (the default server, if this server has one).
+        let unrouted: Vec<String> = db::identities::routed_through(c, id)?
+            .into_iter()
+            .filter(|r| !(identities == db::fetch_accounts::IdentityChoice::Delete && r.owner == Some(id) && !r.is_default))
+            .map(|r| r.email)
+            .collect();
+        Ok((db::fetch_accounts::delete_account_with(c, id, identities)?, unrouted))
+    })
+    .await
+    .map_err(AppError::InternalError)?;
     if !deleted {
         return Err(AppError::NotFound("No such account".into()));
     }
     svc.accounts_changed(&session.user_hash).await;
-    Ok(Json(serde_json::json!({ "deleted": true })).into_response())
+    Ok(Json(serde_json::json!({ "deleted": true, "unrouted": unrouted })).into_response())
 }
 
 /// `POST /api/fetch-accounts/{id}/fetch`
@@ -778,7 +839,7 @@ pub async fn autoconfig(
     Ok(Json(found).into_response())
 }
 
-const OAUTH_BACK: &str = "#/settings/connected";
+const OAUTH_BACK: &str = "#/settings/accounts";
 
 /// `POST /api/fetch-accounts/oauth/{provider}/start`: the sign-in page to open,
 /// with the form's options carried in the state.

@@ -754,7 +754,7 @@ mod tests {
         .unwrap()
         .id;
         assert_eq!(crate::db::identities::ensure_account_identity(&conn, other, "TWO@example.com", "").unwrap(), alias);
-        assert_eq!(crate::db::identities::account_identities(&conn, id).unwrap(), vec![own]);
+        assert_eq!(crate::db::identities::account_identity_routes(&conn, id).unwrap().iter().map(|r| r.0).collect::<Vec<_>>(), vec![own]);
         conn.execute(
             "INSERT INTO identity_smtp (identity_id, mode, account_id, host, port, security, updated_at) VALUES (?1, 'account', ?2, 'smtp.gmail.com', 465, 'tls', 0)",
             params![own, id],

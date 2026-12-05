@@ -5,6 +5,7 @@ export type ServerCapability =
   | 'image_proxy'
   | 'fetch_accounts'
   | 'identity_smtp'
+  | 'smtp_default'
   | 'admin';
 
 /** Response shape of `GET /api/health`. */

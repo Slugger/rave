@@ -44,10 +44,9 @@ import {
   buildReferences,
 } from "@/lib/email-utils";
 import type { EmailAddress, MessageDetail } from "@/types/message";
-import { useIdentities } from "@/hooks/useIdentities";
+import { useReplyIdentity } from "@/hooks/useReplyIdentity";
 import { useReplyDraft } from "@/hooks/useCompose";
 import { apiGet } from "@/lib/api";
-import type { Identity } from "@/types/identity";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { openPrintWindow } from "@/lib/print-email";
@@ -57,21 +56,6 @@ import { SnoozeMenu, useSnoozeWithUndo, useUnsnoozeNow } from "./SnoozeMenu";
 import { useTranslations } from "@/lib/i18n";
 
 /** Find the identity whose email matches one of the To/CC addresses. */
-function findMatchingIdentity(
-  identities: Identity[] | undefined,
-  toAddresses: EmailAddress[],
-  ccAddresses: EmailAddress[],
-): number | null {
-  if (!identities || identities.length === 0) return null;
-  const allRecipientEmails = [...toAddresses, ...ccAddresses].map((a) =>
-    a.address.toLowerCase(),
-  );
-  const match = identities.find((i) =>
-    allRecipientEmails.includes(i.email.toLowerCase()),
-  );
-  return match?.id ?? null;
-}
-
 function formatAddressList(addresses: EmailAddress[]): string {
   return addresses
     .map((a) => (a.name ? `${a.name} <${a.address}>` : a.address))
@@ -94,7 +78,7 @@ export function MessageActionBar() {
   const reportHam = useReportHam();
 
   const { data } = useMessage(activeFolder, selectedMessageUid ?? 0);
-  const { data: identities } = useIdentities();
+  const replyIdentity = useReplyIdentity();
   const messageId = data ? extractHeader(data.raw_headers, "Message-ID") : null;
   const { data: replyDraft } = useReplyDraft(messageId);
 
@@ -176,7 +160,7 @@ export function MessageActionBar() {
 
     if (await openExistingReplyDraft(refs, data)) return;
 
-    const matchedId = findMatchingIdentity(identities, data.to_addresses, data.cc_addresses);
+    const matchedId = replyIdentity(data);
     const hasHtml = !!(data.html && data.html.trim());
     useComposeStore.getState().openReply({
       to: data.from_address,
@@ -209,7 +193,7 @@ export function MessageActionBar() {
         a.address.toLowerCase() !== data.from_address.toLowerCase(),
     );
     const ccList = allRecipients.map((a) => a.address).join(", ");
-    const matchedId = findMatchingIdentity(identities, data.to_addresses, data.cc_addresses);
+    const matchedId = replyIdentity(data);
     const hasHtml = !!(data.html && data.html.trim());
     useComposeStore.getState().openReply({
       to: replyTo,

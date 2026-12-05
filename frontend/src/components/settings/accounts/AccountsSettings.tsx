@@ -1,0 +1,231 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Download, Plus } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { useExportNotice } from "@/hooks/useAdmin";
+import { useFetchAccounts } from "@/hooks/useFetchAccounts";
+import { useGoogleCalendars } from "@/hooks/useGoogleCalendars";
+import { useIdentities } from "@/hooks/useIdentities";
+import { useServerCapability } from "@/hooks/usePgp";
+import { translate, useTranslations } from "@/lib/i18n";
+import { useSettingsTarget } from "@/lib/settingsTarget";
+import { formatDate } from "../format";
+import { SettingsLoading, SettingsPage, SettingsSection } from "../SettingsUi";
+import { AccountCard, accountProblem } from "./AccountCard";
+import { AccountsOverview, type OverviewRow } from "./AccountsOverview";
+import { AddAccountForm } from "./AddAccountForm";
+import { MailboxCard } from "./MailboxCard";
+import { connectedAccounts, MAILBOX_KEY, outgoingServers, ownerKey, type AccountsContext } from "./model";
+import { OutgoingServerCard } from "./OutgoingServerCard";
+import { useCardsOpen } from "./useCardsOpen";
+
+/** Back from a provider's sign-in: `?fetch_oauth=<outcome>` (mail) or `?google=<outcome>` (calendar). */
+const MAIL_OUTCOMES = {
+  connected: ["oauthConnected", "success"],
+  cancelled: ["oauthCancelled", "error"],
+  expired: ["oauthExpired", "error"],
+  imap: ["oauthImap", "error"],
+  limit: ["oauthLimit", "error"],
+  unavailable: ["oauthFailed", "error"],
+  failed: ["oauthFailed", "error"],
+} as const;
+
+const CALENDAR_OUTCOMES = {
+  connected: ["outcomeConnected", "success"],
+  cancelled: ["outcomeCancelled", "error"],
+  expired: ["outcomeExpired", "error"],
+  failed: ["outcomeFailed", "error"],
+  unavailable: ["outcomeUnavailable", "error"],
+} as const;
+
+/** Say how a sign-in went, then drop the note from the URL. Returns which sign-in it was. */
+function announceOutcome(): "mail" | "calendar" | null {
+  const mail = window.location.search.match(/[?&]fetch_oauth=(\w+)/);
+  const calendar = window.location.search.match(/[?&]google=(\w+)/);
+  if (!mail && !calendar) return null;
+  const [key, kind] = mail
+    ? (MAIL_OUTCOMES[mail[1] as keyof typeof MAIL_OUTCOMES] ?? MAIL_OUTCOMES.failed)
+    : (CALENDAR_OUTCOMES[calendar![1] as keyof typeof CALENDAR_OUTCOMES] ?? CALENDAR_OUTCOMES.failed);
+  const text = translate(mail ? "settings.otherAccounts" : "settings.calendars")(key);
+  if (kind === "success") toast.success(text);
+  else toast.error(text);
+  history.replaceState(null, "", window.location.pathname + window.location.hash);
+  return mail ? "mail" : "calendar";
+}
+
+/**
+ * Settings → My account → Accounts: every address at a glance on top, then
+ * one collapsible card per account: the mailbox you sign in with, your
+ * connected accounts (Gmail, a work account...) and the outgoing servers your
+ * addresses send through (Mailgun...). Each address lives under the account
+ * its mail arrives in; how it sends is a chip on its row.
+ */
+export function AccountsSettings() {
+  const t = useTranslations("settings.accounts");
+  const tm = useTranslations("settings.mailbox");
+  const fetchEnabled = useServerCapability("fetch_accounts", false);
+  const identitySmtp = useServerCapability("identity_smtp", false);
+  const smtpDefault = useServerCapability("smtp_default", true);
+  const fetch = useFetchAccounts({ enabled: fetchEnabled });
+  const identities = useIdentities();
+  const google = useGoogleCalendars();
+  // An administrator exported this mailbox: told here until dismissed.
+  const exportNotice = useExportNotice();
+  const [adding, setAdding] = useState(false);
+  // Back from a provider's sign-in: which one, until its card is opened.
+  const oauthReturn = useRef<"mail" | "calendar" | null>(null);
+  const refetchCalendars = google.refetch;
+
+  useEffect(() => {
+    const outcome = announceOutcome();
+    if (!outcome) return;
+    oauthReturn.current = outcome;
+    // A first calendar sync runs in the background; show its calendars when they arrive.
+    const t1 = setTimeout(() => void refetchCalendars(), 3000);
+    const t2 = setTimeout(() => void refetchCalendars(), 10000);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [refetchCalendars]);
+
+  const loading = (fetchEnabled && fetch.isLoading) || identities.isLoading || google.isLoading;
+  const allIdentities = identities.data ?? [];
+  const accounts = connectedAccounts(fetchEnabled ? (fetch.data?.accounts ?? []) : [], allIdentities, google.data?.accounts ?? []);
+  const servers = identitySmtp ? outgoingServers(allIdentities) : [];
+  const mailboxIdentities = allIdentities.filter((i) => ownerKey(i, accounts) === MAILBOX_KEY);
+  const showOverview = allIdentities.length >= 2 || accounts.length > 0;
+
+  const cards = [
+    { key: MAILBOX_KEY, error: null },
+    ...accounts.map((a) => ({ key: a.key, error: accountProblem(a) })),
+    ...servers.map((s) => ({ key: s.key, error: null })),
+  ];
+  const cardsOpen = useCardsOpen(cards, !loading);
+  const { openCard } = cardsOpen;
+
+  // Back from a provider's sign-in: open the account it was for (the newest).
+  useEffect(() => {
+    if (loading || !oauthReturn.current) return;
+    const latest =
+      oauthReturn.current === "mail"
+        ? [...accounts].filter((a) => a.mail).sort((a, b) => b.mail!.id - a.mail!.id)[0]
+        : [...accounts].filter((a) => a.calendar).sort((a, b) => b.calendar!.id - a.calendar!.id)[0];
+    if (latest) openCard(latest.key);
+    oauthReturn.current = null;
+  }, [loading, accounts, openCard]);
+
+  // A search result or link pointing into a card: open that card first.
+  const target = useSettingsTarget((s) => s.id);
+  const targetSeq = useSettingsTarget((s) => s.seq);
+  const claims: Record<string, string[]> = {
+    [MAILBOX_KEY]: ["setting-mailbox", ...(showOverview ? [] : ["setting-accounts-overview"]), ...mailboxIdentities.map((i) => `address-${i.id}`)],
+    ...Object.fromEntries(accounts.map((a) => [a.key, [`account-card-${a.key}`, ...a.identities.map((i) => `address-${i.id}`)]])),
+    ...Object.fromEntries(servers.map((s) => [s.key, ["setting-outgoing-servers", `account-card-${s.key}`]])),
+  };
+  const claimed = target ? Object.keys(claims).filter((k) => claims[k].includes(target)) : [];
+  const claimedKey = claimed.join(",");
+  useEffect(() => {
+    if (loading || !claimedKey) return;
+    for (const k of claimedKey.split(",")) openCard(k);
+    // Done: a later visit to this tab does not open it again (asked again, seq, does).
+    useSettingsTarget.getState().clear();
+  }, [loading, claimedKey, targetSeq, openCard]);
+
+  if (loading) return <SettingsLoading label={t("loading")} />;
+
+  const ctx: AccountsContext = {
+    fetchEnabled: fetchEnabled && !fetch.isError,
+    identitySmtp,
+    lmtp: fetch.data?.lmtp ?? false,
+    allowPlain: fetch.data?.allow_plain ?? false,
+    oauth: fetch.data?.oauth ?? [],
+    googleConfigured: google.data?.configured ?? false,
+    smtpDefault,
+    identities: allIdentities,
+  };
+  const canAdd = ctx.fetchEnabled || ctx.googleConfigured;
+
+  const rows: OverviewRow[] = allIdentities.map((identity) => {
+    const owner = accounts.find((a) => a.key === ownerKey(identity, accounts));
+    return {
+      identity,
+      receivesIn: !owner ? t("receivesMailbox") : owner.mail?.enabled ? owner.name : null,
+      fixedEmail: owner != null && identity.email.toLowerCase() === owner.email.toLowerCase(),
+    };
+  });
+  // The default address first, then as listed.
+  rows.sort((a, b) => Number(b.identity.is_default) - Number(a.identity.is_default));
+
+  return (
+    <SettingsPage
+      title={t("title")}
+      description={t("description")}
+      actions={
+        canAdd &&
+        !adding && (
+          <Button type="button" onClick={() => setAdding(true)}>
+            <Plus className="size-4" />
+            {t("addAccount")}
+          </Button>
+        )
+      }
+    >
+      {exportNotice.exportedAt != null && (
+        <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
+          <Download className="size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+          <p className="min-w-48 flex-1 text-sm">{tm("exportNotice", { date: formatDate(exportNotice.exportedAt) })}</p>
+          <Button variant="outline" size="sm" disabled={exportNotice.dismissing} onClick={exportNotice.dismiss}>
+            {tm("exportNoticeDismiss")}
+          </Button>
+        </div>
+      )}
+      {fetch.isError && fetchEnabled && <p className="text-sm text-destructive">{t("loadFailed")}</p>}
+      {adding && <AddAccountForm ctx={ctx} onDone={() => setAdding(false)} />}
+
+      {showOverview && (
+        <SettingsSection id="setting-accounts-overview" title={t("overview")} description={t("overviewDescription")} card={false}>
+          <AccountsOverview rows={rows} />
+        </SettingsSection>
+      )}
+
+      <div className="space-y-4">
+        <MailboxCard
+          identities={mailboxIdentities}
+          open={cardsOpen.isOpen(MAILBOX_KEY)}
+          onToggle={() => cardsOpen.toggle(MAILBOX_KEY)}
+          smtpDefault={smtpDefault}
+          overviewId={showOverview ? undefined : "setting-accounts-overview"}
+        />
+      </div>
+
+      <SettingsSection id="setting-connected-accounts" title={t("connected")} card={false}>
+        {accounts.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{t("none")}</div>
+        ) : (
+          <div className="space-y-4">
+            {accounts.map((a) => (
+              <AccountCard key={a.key} account={a} ctx={ctx} open={cardsOpen.isOpen(a.key)} onToggle={() => cardsOpen.toggle(a.key)} />
+            ))}
+          </div>
+        )}
+      </SettingsSection>
+
+      {identitySmtp && (
+        <SettingsSection id="setting-outgoing-servers" title={t("outgoing")} description={t("outgoingDescription")} card={false}>
+          {servers.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{t("outgoingHint")}</div>
+          ) : (
+            <div className="space-y-4">
+              {servers.map((s) => (
+                <OutgoingServerCard key={s.key} server={s} open={cardsOpen.isOpen(s.key)} onToggle={() => cardsOpen.toggle(s.key)} />
+              ))}
+            </div>
+          )}
+        </SettingsSection>
+      )}
+    </SettingsPage>
+  );
+}

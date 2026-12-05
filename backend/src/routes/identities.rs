@@ -71,12 +71,26 @@ pub async fn create_identity_handler(
         {
             return Err("No such account".to_string());
         }
-        db::identities::create_identity_with(conn, &data, account_id, &reply_to)
+        // One identity per address: a second one would make it a guess which
+        // one's route and signature a send uses.
+        if db::identities::email_taken(conn, &data.email, None)? {
+            return Ok(None);
+        }
+        db::identities::create_identity_with(conn, &data, account_id, &reply_to).map(Some)
     })
     .await
     .map_err(AppError::InternalError)?;
 
-    Ok((axum::http::StatusCode::CREATED, Json(identity)).into_response())
+    match identity {
+        Some(identity) => Ok((axum::http::StatusCode::CREATED, Json(identity)).into_response()),
+        None => Err(email_exists()),
+    }
+}
+
+/// An identity with this address already exists (case-insensitive).
+fn email_exists() -> AppError {
+    AppError::BadRequest("An identity with this address already exists".to_string())
+        .with_code(crate::error::codes::IDENTITY_EMAIL_EXISTS)
 }
 
 /// `PUT /api/identities/:id` — update an identity.
@@ -87,14 +101,20 @@ pub async fn update_identity_handler(
     Json(data): Json<UpdateIdentity>,
 ) -> Result<Response, AppError> {
     let identity = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-        db::identities::update_identity(conn, id, &data)
+        if let Some(email) = data.email.as_deref()
+            && db::identities::email_taken(conn, email, Some(id))?
+        {
+            return Ok(Err(()));
+        }
+        db::identities::update_identity(conn, id, &data).map(Ok)
     })
     .await
     .map_err(AppError::InternalError)?;
 
     match identity {
-        Some(identity) => Ok(Json(identity).into_response()),
-        None => Err(AppError::NotFound("Identity not found".to_string())),
+        Err(()) => Err(email_exists()),
+        Ok(Some(identity)) => Ok(Json(identity).into_response()),
+        Ok(None) => Err(AppError::NotFound("Identity not found".to_string())),
     }
 }
 

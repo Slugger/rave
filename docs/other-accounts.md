@@ -4,25 +4,48 @@ One Rave mailbox can stand in for several accounts, like Gmail's *Check mail fro
 and *Send mail as*. Settings → **Accounts** shows them the way Apple's Internet Accounts or
 Thunderbird do: one account, several services.
 
-- **Your mailbox** (Settings → My account → Mailbox): the mailbox you sign in to Rave with, and
-  its addresses and aliases. Each address has a sender name, a signature, a Reply-To and *Send
-  through* (this server's SMTP, a connected account, or another SMTP server).
-- **Connected accounts** (Settings → My account → Connected accounts): a card per other account
-  (Gmail, a Google Workspace account, Outlook.com, a work account, ...) with its services:
+Settings → My account → **Accounts** is one page:
+
+- **Addresses** (on top, from two addresses or one connected account): every address you send
+  from, with ★ for the default and its sender name, where its mail arrives (*Receives in*: the
+  mailbox, a connected account, or — when that account's receiving is off), how it goes out
+  (*Sends via*: `via Gmail`, `via smtp.mailgun.org (user)`, `via this server`, or a red
+  `cannot send yet`), the first words of its signature and its Reply-To. The address opens its
+  form and the route its *Send through* form, in place. On phones each row takes two lines.
+- **Mailbox** (the first card): the mailbox you sign in to Rave with, and its addresses and
+  aliases (those that belong to no connected account), with links to Sign-in, Security, Filters,
+  Vacation and Server → Status (storage).
+- **Connected accounts**: a card per other account (Gmail, a Google Workspace account,
+  Outlook.com, a work account, ...) with its services:
   - **Mail, receive**: Rave fetches new mail from the account into this mailbox, also while no Rave
     window is open, optionally into a folder of its own (*Deliver to folder*). It can clean up old
     mail at the source and teaches the source's spam filter what you mark as spam here.
-  - **Mail, send**: mail from the account's address goes out through the account's own SMTP
-    server with the same sign-in.
-  - **Sender identity**: the name, signature and Reply-To for the account's address, made from the
-    address when the account is added.
+  - **Mail, send**: the account's login may be used for sending; its own addresses go out
+    through the account's SMTP server with the same sign-in.
+  - **Addresses**: the account's addresses (made from its address when the account is added),
+    each with its name, signature, Reply-To and route.
   - **Calendar**: for Google accounts, the account's calendars (see
     [google-calendar.md](google-calendar.md)), with the same Google sign-in. Calendars of other
     providers (CalDAV) and contacts are marked *coming later*.
+- **Outgoing servers**: the SMTP servers addresses send through (Mailgun, SendGrid, Amazon SES or
+  any other host), one card per host and login, made from the addresses' *Send through* settings
+  (nothing is stored for them: each address keeps its own login). A card lists the addresses that
+  use it, as links to them.
 
-Old links (`#/settings/identities`, `#/settings/otherAccounts`, `#/settings/account`) lead to Your
-mailbox, Connected accounts and Sign-in. Each user manages their own accounts. Rave does no account
-administration on the mail server.
+An address always lives under the account where its mail arrives (`identities.account_id`; the
+mailbox when none), whatever it sends through: a Gmail alias that goes out through Mailgun stays on
+the Gmail card, with a `via Mailgun` chip, and the card's summary says "1 via Mailgun".
+
+Each card can be folded: its summary line (provider, name and address, *Receiving* / *Sending* /
+*Calendar* with their state, a failing fetch in red words, the last fetch, the addresses with ★ and
+those leaving by another route) stays. With two cards or fewer all are open; with more they start
+closed and each device remembers which were opened. A card opens by itself once for a new problem
+(not again for the same one), for a just-added account, when a provider's sign-in comes back, and
+for a search result that points into it.
+
+Old links (`#/settings/mailbox`, `#/settings/connected`, `#/settings/identities`,
+`#/settings/otherAccounts`) lead to Accounts, `#/settings/account` to Sign-in. Each user manages
+their own accounts. Rave does no account administration on the mail server.
 
 ### How it is stored
 
@@ -88,11 +111,13 @@ and password (or signs in to Google / Microsoft again).
 
 ### Removing an account
 
-The bin on the card asks what to do with the account's sender identity (keep it as an address of
-your mailbox, sending through this server, or delete it; the default identity is always kept) and
-with its Google calendar (keep showing it, or disconnect it). Identities that sent through the
-account go back to this server. Mail already fetched stays in the mailbox; only the account, its
-fetch state and its ledger are removed.
+The bin on the card asks what to do with the account's addresses (keep them as addresses of your
+mailbox, or delete them; the default identity is always kept) and with its Google calendar (keep
+showing it, or disconnect it). It lists the addresses that send through the account and stay, with
+*Choose another route* for each: unless one is chosen they lose their route, which means this
+server's SMTP, or *cannot send yet* on a server without one (no `SMTP_HOST`). The answer of
+`DELETE /api/fetch-accounts/{id}` names them (`unrouted`). Mail already fetched stays in the
+mailbox; only the account, its fetch state and its ledger are removed.
 
 The password, or the OAuth refresh token, is stored AES-256-GCM encrypted with a key derived (HKDF)
 from `DATA_DIR/fetch_account.key` for this purpose alone, bound to the user and the account, and is
@@ -396,15 +421,22 @@ sign-in works but IMAP refuses, Rave says so.
 
 ## Send through (per identity)
 
-On a connected account, *Send* turns sending through the account on for its identities: the SMTP
-server comes from the provider (OAuth and known providers) or the address lookup, is checked on the
-server (`account_smtp`: the provider's own, or in the same domain as the account's IMAP server),
-and the login is tried before it is saved.
+On a connected account, *Send* means "this account's login may be used for sending". Turned on,
+the account's own addresses that have no route yet (or already go through it) send through the
+account; an address with a route of its own (another SMTP server, another account) is never
+overwritten, only named (`skipped` in the answer). The SMTP server comes from the provider (OAuth
+and known providers) or the address lookup, is checked on the server (`account_smtp`: the
+provider's own, or in the same domain as the account's IMAP server), and the login is tried before
+it is saved. Turned off, every route through the account goes (its own addresses and any other
+address routed through it); the card lists those addresses and asks first, and the answer names
+them (`unrouted`).
 
-For the addresses of your mailbox, *Send through* (Settings → My account → Mailbox) picks how
-mail goes out:
+For any address, the route chip on its row (or in the Addresses overview) opens *Send through*,
+which picks how mail goes out:
 
-- **This server's mail server (default)**: `SMTP_HOST` with your own login, as before.
+- **This server's mail server (default)**: `SMTP_HOST` with your own login, as before. Only offered
+  when the server has one (`smtp_default` in `/api/health`); without it an address with no route
+  shows *cannot send yet*.
 - **A connected account**: the account's login (app password or OAuth token) on its SMTP server.
   For OAuth accounts and known providers the server decides it (`smtp.gmail.com:465`,
   `smtp.office365.com:587`, ...); for others it is filled in from the same lookup as above and
@@ -461,5 +493,18 @@ GreenMail test account fails; real servers (Gmail, Outlook, Dovecot, ...) send t
 
 ## Reply-To
 
-Every identity can have a Reply-To (Your mailbox, or the identity on an account's card). It is
+Every identity can have a Reply-To (on its row under its account, or from the Addresses overview). It is
 added to mail sent as that identity on every send path, and to the copy saved in Sent.
+
+## One identity per address, and replies
+
+An address can be added once (case-insensitive): a second identity with the same address is
+refused (`IDENTITY_EMAIL_EXISTS`), also when an address is changed to one that exists. Duplicates
+made before that are left alone; a send without a chosen identity uses the one with a route of its
+own (then the oldest).
+
+A reply is sent from the same identity everywhere (toolbar Reply and Reply all, the R key, the
+phone's reply button; `lib/replyIdentity.ts`): the address the mail was sent to (To or Cc), else
+that address without a sub-address (`anna+news@` → `anna@`), else the identity of the connected
+account that fetched it (the `X-Rave-Fetched-From` header, matched to the account's name: the
+identity with the account's own address, else its first), else the default identity.

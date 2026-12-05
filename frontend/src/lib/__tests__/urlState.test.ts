@@ -39,8 +39,10 @@ describe("urlState", () => {
     expect(hashToView("#/settings/display")?.settingsTab).toBe("appearance");
     expect(hashToView("#/settings/security")?.settingsTab).toBe("security");
     // Old links to the tabs that moved under Accounts.
-    expect(hashToView("#/settings/identities")?.settingsTab).toBe("mailbox");
-    expect(hashToView("#/settings/otherAccounts")?.settingsTab).toBe("connected");
+    expect(hashToView("#/settings/identities")?.settingsTab).toBe("accounts");
+    expect(hashToView("#/settings/otherAccounts")?.settingsTab).toBe("accounts");
+    expect(hashToView("#/settings/mailbox")?.settingsTab).toBe("accounts");
+    expect(hashToView("#/settings/connected")?.settingsTab).toBe("accounts");
     expect(hashToView("#/settings/calendars")?.settingsTab).toBe("calendars");
     expect(hashToView("#/settings/account")?.settingsTab).toBe("signin");
     expect(hashToView("#/settings")?.settingsTab).toBeNull();

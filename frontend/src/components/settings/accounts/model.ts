@@ -57,9 +57,16 @@ export function connectedAccounts(
   return out;
 }
 
-/** Whether an account's identities send through it. */
-export function sendsThrough(account: ConnectedAccount): boolean {
-  return account.mail != null && account.identities.some((i) => i.smtp?.mode === "account" && i.smtp.account_id === account.mail!.id);
+/** The addresses (its own or any other) that send through an account. */
+export function routedThrough(account: ConnectedAccount, identities: Identity[]): Identity[] {
+  const id = account.mail?.id;
+  if (id == null) return [];
+  return identities.filter((i) => i.smtp?.mode === "account" && i.smtp.account_id === id);
+}
+
+/** Whether any address sends through the account (its Send switch). */
+export function sendsThrough(account: ConnectedAccount, identities: Identity[]): boolean {
+  return routedThrough(account, identities).length > 0;
 }
 
 /** What the server offers, for every card. */
@@ -75,6 +82,10 @@ export interface AccountsContext {
   oauth: string[];
   /** Google calendars are set up here. */
   googleConfigured: boolean;
+  /** This server has a default outgoing server (SMTP_HOST, capability smtp_default). */
+  smtpDefault: boolean;
+  /** Every address, for what routes through an account. */
+  identities: Identity[];
 }
 
 /** The form's view of an account, for a save that changes only `patch`. */
@@ -93,4 +104,95 @@ export function accountInput(a: FetchAccount, patch: Partial<FetchAccountInput> 
     deliver_folder: a.deliver_folder ?? null,
     ...patch,
   };
+}
+
+/** Names of well-known outgoing (SMTP) services, by host. */
+const SMTP_PROVIDERS: [RegExp, string][] = [
+  [/(^|\.)mailgun\.org$/i, "Mailgun"],
+  [/(^|\.)sendgrid\.net$/i, "SendGrid"],
+  [/^email-smtp\.[a-z0-9-]+\.amazonaws\.com$/i, "Amazon SES"],
+];
+
+/** An outgoing server's name: the service's for the known ones, else the host. */
+export function smtpServerName(host: string): string {
+  const h = host.trim().toLowerCase();
+  return SMTP_PROVIDERS.find(([re]) => re.test(h))?.[1] ?? h;
+}
+
+/**
+ * An outgoing server as the Accounts page shows it: made from the addresses
+ * that send through a custom SMTP server, one per (host, login). It has no
+ * storage of its own (each address keeps its own login and password).
+ */
+export interface OutgoingServer {
+  key: string;
+  name: string;
+  host: string;
+  username: string;
+  identities: Identity[];
+}
+
+export function outgoingServers(identities: Identity[]): OutgoingServer[] {
+  const out = new Map<string, OutgoingServer>();
+  for (const i of identities) {
+    if (i.smtp?.mode !== "custom") continue;
+    const host = i.smtp.host.trim().toLowerCase();
+    const username = i.smtp.username.trim();
+    const key = `smtp-${host}-${username.toLowerCase()}`;
+    const server = out.get(key) ?? { key, name: smtpServerName(host), host, username, identities: [] };
+    server.identities.push(i);
+    out.set(key, server);
+  }
+  return [...out.values()];
+}
+
+/** The card an address lives under: its connected account, else the mailbox. */
+export const MAILBOX_KEY = "mailbox";
+
+export function ownerKey(identity: Identity, accounts: ConnectedAccount[]): string {
+  const owner = identity.account_id != null ? accounts.find((a) => a.mail?.id === identity.account_id) : undefined;
+  return owner?.key ?? MAILBOX_KEY;
+}
+
+/** How an address sends. */
+export type Route =
+  | { kind: "default" }
+  /** No route and no default server here. */
+  | { kind: "none" }
+  | { kind: "account"; accountId: number | null; name: string }
+  | { kind: "custom"; host: string; username: string; name: string };
+
+export function routeOf(identity: Identity, mail: FetchAccount[], smtpDefault: boolean): Route {
+  const s = identity.smtp;
+  if (!s) return smtpDefault ? { kind: "default" } : { kind: "none" };
+  if (s.mode === "account") {
+    const account = mail.find((a) => a.id === s.account_id);
+    // Sending through an account that is gone fails: as good as no route.
+    if (!account) return { kind: "none" };
+    return { kind: "account", accountId: account.id, name: account.name };
+  }
+  return { kind: "custom", host: s.host, username: s.username, name: smtpServerName(s.host) };
+}
+
+/** Whether a route goes out through this connected account. */
+export function routesThrough(route: Route, accountId: number): boolean {
+  return route.kind === "account" && route.accountId === accountId;
+}
+
+/** The first words of a signature (plain text), or null when there is none. */
+export function signaturePreview(html: string | null | undefined, words = 6): string | null {
+  if (!html) return null;
+  const text = html
+    .replace(/<(br|\/p|\/div|\/li)[^>]*>/gi, " ")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .split(/\s+/)
+    .filter(Boolean);
+  if (text.length === 0) return null;
+  return text.length > words ? `${text.slice(0, words).join(" ")}…` : text.join(" ");
 }

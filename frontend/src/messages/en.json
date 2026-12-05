@@ -814,8 +814,7 @@
       "mobile": "Mobile",
       "search": "Search",
       "notifications": "Notifications",
-      "mailbox": "Mailbox",
-      "connected": "Connected accounts",
+      "accounts": "Accounts",
       "templates": "Templates",
       "filters": "Filters",
       "vacation": "Vacation",
@@ -1024,7 +1023,7 @@
       "sendThrough": {
         "label": "Send through another server",
         "description": "Send mail from an identity through another account or SMTP server",
-        "keywords": "smtp, relay, mailgun, outgoing server, send as, send via, sender"
+        "keywords": "smtp, outgoing server, send as, send via, sender"
       },
       "templates": {
         "label": "Templates",
@@ -1173,6 +1172,16 @@
         "label": "App tokens",
         "description": "Unread count for your own programs",
         "keywords": "token, api, badge, linux, script, rave-badge, unread, icon"
+      },
+      "outgoingServers": {
+        "label": "Outgoing servers",
+        "description": "SMTP servers your addresses send through (Mailgun, SendGrid...)",
+        "keywords": "mailgun, smtp, relay, sendgrid, ses, outgoing server, send via"
+      },
+      "accountsOverview": {
+        "label": "Addresses",
+        "description": "Every address with where it arrives and how it sends",
+        "keywords": "address, alias, sends via, route, overview"
       }
     },
     "mailbox": {
@@ -1191,11 +1200,11 @@
       "exportNoticeDismiss": "Dismiss"
     },
     "accounts": {
-      "title": "Connected accounts",
-      "description": "Your other accounts (Gmail, a work account, Outlook...), each with its services: mail fetched here and sent through it, its sender identity and its calendar.",
+      "title": "Accounts",
+      "description": "Your mailbox, your other accounts and the servers your mail goes out through, with every address and how it sends.",
       "loading": "Loading accounts…",
       "loadFailed": "Could not load your connected accounts.",
-      "connected": "Accounts",
+      "connected": "Connected accounts",
       "none": "No connected accounts yet. Add one with its email address.",
       "addAccount": "Add account",
       "continue": "Continue",
@@ -1304,7 +1313,60 @@
         "deletedHere": "{count, plural, one {# message you deleted here was} other {# messages you deleted here were}} not imported again.",
         "failures": "Latest failures:",
         "cardImporting": "importing {percent}%"
-      }
+      },
+      "overview": "Addresses",
+      "overviewDescription": "Every address you send from: where its mail arrives, how it goes out, its signature. Click an address to edit it, or its route to change how it sends.",
+      "colAddress": "Address",
+      "colReceives": "Receives in",
+      "colSendsVia": "Sends via",
+      "colSignature": "Signature",
+      "colReplyTo": "Reply-To",
+      "receivesMailbox": "Mailbox",
+      "receivesNone": "—",
+      "receivesNoneTitle": "Mail to this address is not fetched here",
+      "viaAccount": "via {name}",
+      "viaServer": "via {host} ({user})",
+      "viaThisServer": "via this server",
+      "cannotSend": "cannot send yet",
+      "cannotSendTitle": "This server has no outgoing server of its own: choose how this address sends",
+      "signatureNone": "none",
+      "signaturePreview": "Signature: {text}",
+      "defaultAddress": "Default address",
+      "editAddress": "Edit {email}",
+      "changeRoute": "How {email} sends: {route}",
+      "mailboxCard": "Mailbox",
+      "mailboxLinks": "Also for this mailbox:",
+      "storageLink": "Storage and usage are under <link>Server → Status</link>.",
+      "outgoing": "Outgoing servers",
+      "outgoingDescription": "SMTP servers (Mailgun, SendGrid, your provider's relay) that addresses send through, made from the addresses' Send through settings.",
+      "outgoingServer": "Outgoing server",
+      "outgoingSummary": "{host} · login {user}",
+      "usedBy": "Used by:",
+      "outgoingHint": "To add or change one, choose Send through on an address.",
+      "chipReceiving": "Receiving",
+      "chipReceiveFailed": "Receiving failed",
+      "chipSending": "Sending",
+      "chipCalendar": "Calendar",
+      "chipOff": "Off",
+      "addressCount": "{count, plural, one {# address} other {# addresses}}",
+      "viaNote": "{count} via {name}",
+      "thisServer": "this server",
+      "sendOffTitle": "Stop sending through {name}?",
+      "sendOffList": "These addresses send through it now and lose their route:",
+      "sendOffDefault": "They will send through this server.",
+      "sendOffNoDefault": "This server has no outgoing server of its own: they cannot send until you choose another route.",
+      "sendOffConfirm": "Turn off sending",
+      "sendSkipped": "{email} keeps sending via {via}",
+      "sendNothingChanged": "No address was changed: each already sends another way.",
+      "removeRoutes": "These addresses send through {name} and lose their route:",
+      "removeRoutesDefault": "Unless you choose another route they will send through this server.",
+      "removeRoutesNoDefault": "Unless you choose another route they cannot send: this server has no outgoing server of its own.",
+      "chooseRoute": "Choose another route",
+      "unroutedWarning": "{emails} cannot send yet: choose a route under Accounts.",
+      "addressesHeading": "Addresses",
+      "noAddressesHere": "No addresses of this account yet; turning Send on makes one.",
+      "cannotSendCount": "{count} cannot send yet",
+      "removeIdentityKeepNoDefault": "Keep it as an address of your mailbox (it cannot send until you choose a route)"
     },
     "admin": {
       "title": "Users",
@@ -1877,7 +1939,8 @@
       "tokenLimit": "You have as many app tokens as allowed. Revoke one first",
       "fetchImportNotGmail": "Importing the whole account works with Gmail only; for other servers see imapsync",
       "fetchImportNoAllMail": "Gmail does not show All Mail over IMAP: turn on \"Show in IMAP\" for All Mail in Gmail's settings (Labels)",
-      "fetchImportBusy": "Another account is being imported; one at a time"
+      "fetchImportBusy": "Another account is being imported; one at a time",
+      "identityEmailExists": "An address you already have: each address can be added once."
     }
   },
   "compose": {

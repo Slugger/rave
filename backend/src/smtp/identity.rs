@@ -178,7 +178,14 @@ pub fn identity_for(conn: &Connection, identity_id: Option<i64>, from: &str) -> 
     if identity_id.is_some() {
         return Ok(identity_id);
     }
-    conn.query_row("SELECT id FROM identities WHERE lower(email) = lower(?1) LIMIT 1", [from], |r| r.get(0))
+    // Several identities with the same address (made before duplicates were
+    // refused): the one with a route of its own wins, then the oldest.
+    conn.query_row(
+        "SELECT i.id FROM identities i LEFT JOIN identity_smtp s ON s.identity_id = i.id
+         WHERE lower(i.email) = lower(?1) ORDER BY (s.identity_id IS NOT NULL) DESC, i.id LIMIT 1",
+        [from],
+        |r| r.get(0),
+    )
         .optional()
         .map_err(|e| format!("identity lookup: {e}"))
 }
@@ -538,6 +545,31 @@ pub fn provider_smtp(imap_host: &str) -> Option<(&'static str, u16, &'static str
 mod tests {
     use super::*;
     use crate::db::pool::open_test_db;
+
+    /// Duplicates made before they were refused: the one with a route of its own sends.
+    #[test]
+    fn identity_for_prefers_the_duplicate_with_a_route() {
+        let conn = open_test_db();
+        for _ in 0..2 {
+            conn.execute("INSERT INTO identities (display_name, email, signature_html, is_default) VALUES ('', 'anna@example.com', '', 0)", [])
+                .unwrap();
+        }
+        let ids: Vec<i64> = conn.prepare("SELECT id FROM identities ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(identity_for(&conn, None, "ANNA@example.com").unwrap(), Some(ids[0]));
+        let s = Settings {
+            identity_id: ids[1],
+            mode: "custom".into(),
+            account_id: None,
+            host: "smtp.eu.mailgun.org".into(),
+            port: 587,
+            security: "starttls".into(),
+            username: "postmaster@example.com".into(),
+            password_enc: Some(vec![1]),
+        };
+        set(&conn, ids[1], Some(&s)).unwrap();
+        assert_eq!(identity_for(&conn, None, "anna@example.com").unwrap(), Some(ids[1]));
+        assert_eq!(identity_for(&conn, Some(ids[0]), "anna@example.com").unwrap(), Some(ids[0]), "a chosen identity stays chosen");
+    }
 
     fn custom(password: Option<&str>) -> Input {
         Input {

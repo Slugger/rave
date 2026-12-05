@@ -4,7 +4,7 @@ import { useCallback } from "react";
 import { useUiStore } from "@/stores/useUiStore";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { useMessage } from "@/hooks/useMessages";
-import { useIdentities } from "@/hooks/useIdentities";
+import { useReplyIdentity } from "@/hooks/useReplyIdentity";
 import {
   buildReferences,
   buildReplyQuoteHtml,
@@ -22,15 +22,14 @@ export function useReplyToOpenMessage(): (() => void) | null {
   const activeFolder = useUiStore((s) => s.activeFolder);
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
   const { data } = useMessage(activeFolder, selectedMessageUid ?? 0);
-  const { data: identities } = useIdentities();
+  const replyIdentity = useReplyIdentity();
 
   const reply = useCallback(() => {
     if (!data) return;
     const messageId = extractHeader(data.raw_headers, "Message-ID");
     const refs = extractHeader(data.raw_headers, "References");
     const hasHtml = !!data.html?.trim();
-    const recipients = [...data.to_addresses, ...data.cc_addresses].map((a) => a.address.toLowerCase());
-    const identity = identities?.find((i) => recipients.includes(i.email.toLowerCase()))?.id ?? null;
+    const identity = replyIdentity(data);
     useComposeStore.getState().openReply({
       to: data.from_address,
       cc: "",
@@ -43,7 +42,7 @@ export function useReplyToOpenMessage(): (() => void) | null {
       fromIdentityId: identity,
       isHtml: hasHtml,
     });
-  }, [data, identities]);
+  }, [data, replyIdentity]);
 
   return data ? reply : null;
 }

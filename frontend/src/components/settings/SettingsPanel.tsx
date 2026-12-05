@@ -16,6 +16,7 @@ import {
   type SettingsTabId,
 } from "@/lib/settingsRegistry";
 import { useTranslations } from "@/lib/i18n";
+import { useSettingsTarget } from "@/lib/settingsTarget";
 import { SettingsNav } from "./SettingsNav";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { ReadingSettings } from "./ReadingSettings";
@@ -28,8 +29,7 @@ import { FiltersSettings } from "./FiltersSettings";
 import { VacationSettings } from "./VacationSettings";
 import { CalendarSettings } from "./CalendarSettings";
 import { SignInSettings } from "./SignInSettings";
-import { MailboxSettings } from "./accounts/MailboxSettings";
-import { ConnectedAccountsSettings } from "./accounts/ConnectedAccountsSettings";
+import { AccountsSettings } from "./accounts/AccountsSettings";
 import { SecuritySettings } from "./SecuritySettings";
 import { PgpSettings } from "./PgpSettings";
 import { StatusSettings } from "./StatusSettings";
@@ -43,8 +43,7 @@ const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
   mobile: () => <MobileSettings />,
   search: () => <SearchSettings />,
   notifications: () => <NotificationSettings />,
-  mailbox: () => <MailboxSettings />,
-  connected: () => <ConnectedAccountsSettings />,
+  accounts: () => <AccountsSettings />,
   templates: () => <TemplateSettings />,
   filters: () => <FiltersSettings />,
   vacation: () => <VacationSettings />,
@@ -96,6 +95,8 @@ export function SettingsPanel() {
   const [jump, setJump] = useState(0);
   const choose = (entry: SettingsEntry) => {
     target.current = entry.id;
+    // A row in a collapsed card (Accounts): the card opens first.
+    useSettingsTarget.getState().request(entry.id);
     setSettingsTab(entry.tab);
     setJump((n) => n + 1);
   };
