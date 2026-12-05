@@ -220,6 +220,24 @@ export async function apiPut<T>(
   return res.json();
 }
 
+/**
+ * Download a GET resource by following a link, so the browser saves it to
+ * disk as it arrives (no copy in memory, unlike `apiDownload`). A link sends
+ * no headers: the account goes in the query, and the route must not need
+ * the CSRF header (the admin export takes a one-time ticket instead).
+ */
+export function downloadViaLink(path: string, filename: string): void {
+  const activeId = useAuthStore.getState().activeAccountId;
+  const sep = path.includes("?") ? "&" : "?";
+  const a = document.createElement("a");
+  a.href = `${API_BASE}${path}${activeId ? `${sep}account_id=${encodeURIComponent(activeId)}` : ""}`;
+  a.download = filename;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
 /** Fetch a binary resource with auth headers and trigger a browser download. */
 export async function apiDownload(path: string, filename: string): Promise<void> {
   const res = await fetch(`${API_BASE}${path}`, {

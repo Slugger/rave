@@ -1,4 +1,4 @@
-import { formatDateTime as fmtDateTime, formatFileSize, formatRelative } from "@/lib/i18n/format";
+import { formatDate as fmtDate, formatDateTime as fmtDateTime, formatFileSize, formatRelative } from "@/lib/i18n/format";
 
 /** Bytes as "512 kB", "3.4 MB", "1.2 GB" (in the language shown). */
 export function formatSize(n: number): string {
@@ -8,6 +8,11 @@ export function formatSize(n: number): string {
 /** A date and time (Unix seconds), in the chosen date format. */
 export function formatDateTime(unix: number): string {
   return fmtDateTime(unix * 1000);
+}
+
+/** A date (Unix seconds), in the chosen date format. */
+export function formatDate(unix: number): string {
+  return fmtDate(unix * 1000);
 }
 
 /** "Just now", "5 min ago", "3 hr ago", or the date and time. */

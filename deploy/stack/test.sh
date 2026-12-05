@@ -21,7 +21,11 @@
 #   admin`, re-authentication, adding carol with a one-time password she must
 #   change, disable across a restart, enable, the log, a non-admin refused,
 #   `deluser` forgetting her in server.sqlite; with RAVE_ADMIN_REQUIRE_2FA
-#   on, an administrator without two-step verification is refused); a
+#   on, an administrator without two-step verification is refused); export
+#   and deferred deletion in the web (doveadm API: the export's Maildirs incl.
+#   a UTF-8 folder, 8-bit mail intact, counts, Rave data, the user's notice;
+#   delete, restore in the web and with `rave-stack restore`, Delete now,
+#   `rave-stack purge` after the grace period, the daily job; the log); a
 #   mixed-case login (LOGIN_CASE=lower) gets the same Rave data as the
 #   lower-case one; `deluser` removes exactly one user.
 # Phase 2, an existing Maildir from the host in the fs layout with UTF-8
@@ -374,6 +378,114 @@ check "the log holds no password" bash -c "! grep -qF '$PW_CAROL_ONCE' '$TMP/adm
 ./rave-stack deluser carol@example.test --yes >/dev/null
 dc up -d --wait --wait-timeout 120 rave
 check "deluser: carol's row is gone from the server database" bash -c "docker compose --progress quiet --project-directory '$STACK_DIR' run --rm --no-deps -T --entrypoint /app/rav-email-server rave server-db forget carol@example.test </dev/null | grep -q 'forgot 0 row'"
+
+# --- Export and deferred deletion in the web ----------------------------------
+# Rave reaches the mail through Dovecot's doveadm API (key on the dovecot-auth
+# volume) and reads Maildir files for export through a read-only mount.
+row_gone() { dc run --rm --no-deps -T --entrypoint /app/rav-email-server rave server-db forget "$1" </dev/null | grep -q 'forgot 0 row'; }
+in_passwd() { dove grep -q "^$1:" /etc/dovecot/auth/passwd; }
+# Message files below a home, wherever they are (cur/ and new/ of any folder).
+mail_files() { dove sh -c 'find "$0" -type f \( -path "*/cur/*" -o -path "*/new/*" \) 2>/dev/null | wc -l' "$1" | tr -d '\r '; }
+message_total() { dove doveadm mailbox status -u "$1" messages '*' | sed -n 's/.*messages=\([0-9]*\).*/\1/p' | awk '{ n += $1 } END { print n + 0 }'; }
+save_mail() { printf "$3" | dc exec -T dovecot doveadm save -u "$1" -m "$2"; }
+PW_CAROL2="carol-second-password-1"
+CAROL_HOME=/srv/vmail/example.test/carol
+check "doveadm API key: on the shared volume, root-only" bash -c "[[ \$(docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot stat -c '%a %u %s' /etc/dovecot/auth/doveadm-api.key | tr -d '\r') == '600 0 64' ]]"
+check "doveadm API: not published on the host" bash -c "! docker port \$(docker compose --progress quiet --project-directory '$STACK_DIR' ps -q dovecot) | grep -q '^8080/'"
+check "Rave cannot write the mail volume" bash -c "! docker compose --progress quiet --project-directory '$STACK_DIR' exec -T rave touch /srv/vmail/rave-was-here 2>/dev/null"
+
+echo "$PW_CAROL2" | ./rave-stack adduser carol@example.test --password-stdin >/dev/null
+dove doveadm mailbox create -u carol@example.test "Köp" >/dev/null
+save_mail carol@example.test INBOX 'From: a@example.org\r\nSubject: Hello carol\r\nMessage-ID: <c1@example.org>\r\n\r\nx\r\n'
+# 8-bit Latin-1, as old mail often is: must come out byte for byte.
+save_mail carol@example.test INBOX 'From: a@example.org\r\nSubject: latin\r\nMessage-ID: <c2@example.org>\r\n\r\nR\xe4ksm\xf6rg\xe5s\r\n'
+save_mail carol@example.test "Köp" 'From: shop@example.org\r\nSubject: Kvitto 3\r\nMessage-ID: <c3@example.org>\r\n\r\ny\r\n'
+check "carol signs in (Rave data made)" login carol5 carol@example.test "$PW_CAROL2"
+CAROL_DIR=$(rave_dir carol@example.test)
+check "carol's Rave data exists" rave_dir_exists "$CAROL_DIR"
+# The restart of deluser above asked for a new re-authentication.
+admin_call admin POST /admin/reauth "{\"password\":\"$PW_ANNA_NOW\"}" >/dev/null
+for action in export delete; do
+  check "$action: bob (no administrator) is refused" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call bob POST /admin/users/carol@example.test/$action '{\"confirm\":\"carol@example.test\"}') == 403 ]]"
+done
+
+# Export
+admin_call admin POST /admin/users/carol@example.test/export >/dev/null
+TOKEN=$(jq -r '.token // empty' "$TMP/admin.json")
+EXPORT_STATUS=$(curl -s -o "$TMP/carol.tar.gz" -w '%{http_code}' -b "$TMP/jar-admin" "$API/admin/exports/$TOKEN?account_id=${ACCOUNT[admin]}")
+check "export: the download is a .tar.gz" bash -c "[[ '$EXPORT_STATUS' == 200 ]] && gzip -t '$TMP/carol.tar.gz'"
+mkdir -p "$TMP/carol-export"
+tar -xzf "$TMP/carol.tar.gz" -C "$TMP/carol-export" 2>/dev/null || true
+EXPORT_ROOT=$(find "$TMP/carol-export" -mindepth 1 -maxdepth 1 -type d -name 'rave-export-carol_at_example.test-*' | head -n 1)
+check "export: INBOX and the UTF-8 folder as Maildirs" bash -c "[[ -n '$EXPORT_ROOT' && \$(ls '$EXPORT_ROOT/mail/INBOX/cur' '$EXPORT_ROOT/mail/INBOX/new' | grep -c '^[0-9]') == 2 && \$(ls '$EXPORT_ROOT/mail/Köp/cur' '$EXPORT_ROOT/mail/Köp/new' | grep -c '^[0-9]') == 1 ]]"
+check "export: Rave's data (a consistent database) in it" bash -c "[[ -s '$EXPORT_ROOT/rave-data/db.sqlite' ]] && ! ls '$EXPORT_ROOT/rave-data' | grep -q -- '-wal\$'"
+check "export: the message count matches Dovecot's" bash -c "n=$(message_total carol@example.test); [[ \$n == 3 && \$(jq -r .messages '$EXPORT_ROOT/manifest.json') == \$n && \$(find '$EXPORT_ROOT/mail' -type f \\( -path '*/cur/*' -o -path '*/new/*' \\) | wc -l) == \$n ]]"
+jq_quiet() { jq -e "$@" >/dev/null; }
+check "export: manifest names the login and folders" jq_quiet '.login == "carol@example.test" and ([.folders[].name] | index("Köp") != null)' "$EXPORT_ROOT/manifest.json"
+check "export: 8-bit mail byte for byte" bash -c "LC_ALL=C grep -rlq \$'R\\xe4ksm\\xf6rg\\xe5s' '$EXPORT_ROOT/mail/INBOX'"
+check "export: the link works once" bash -c "[[ \$(curl -s -o /dev/null -w '%{http_code}' -b '$TMP/jar-admin' '$API/admin/exports/$TOKEN?account_id=${ACCOUNT[admin]}') == 404 ]]"
+check "export: carol is told" bash -c "$(declare -f api); $(declare -p ACCOUNT TMP API); api carol5 '$API/account/export-notice' | jq -e '.exportedAt > 0' >/dev/null"
+
+# Delete: sign-in off, Rave data gone, mail kept
+check "delete: the login must be typed" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin POST /admin/users/carol@example.test/delete '{\"confirm\":\"carol\"}') == 400 ]]"
+check "delete: not another administrator" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin POST /admin/users/anna@example.test/delete '{\"confirm\":\"anna@example.test\"}') == 403 ]]"
+web_delete() { [[ $(admin_call admin POST "/admin/users/$1/delete" "{\"confirm\":\"$1\"}") == 200 ]]; }
+check "delete carol in the web" web_delete carol@example.test
+check "deleted: Rave refuses carol" login_refused carol6 carol@example.test "$PW_CAROL2"
+check "deleted: IMAP refuses carol" refused imap_login carol@example.test "$PW_CAROL2"
+check "deleted: carol's Rave data is gone" refused rave_dir_exists "$CAROL_DIR"
+check "deleted: the mail is still there" [ "$(message_total carol@example.test)" = 3 ]
+check "deleted: listed as pending (rave-stack list)" bash -c "./rave-stack list | sed -n '/Deleted in the web/,\$p' | grep -q '^  carol@example.test '"
+check "deleted: the users list says until when" bash -c "$(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin GET /admin/users >/dev/null; jq -e '.mailAccess and (.users[] | select(.login == \"carol@example.test\") | .purgeAt - .deletionPendingAt == 30 * 86400)' '$TMP/admin.json' >/dev/null"
+
+# Restore in the web: sign-in again, mail intact
+check "restore carol in the web" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin POST /admin/users/carol@example.test/restore) == 200 ]]"
+check "restored: carol signs in" login carol7 carol@example.test "$PW_CAROL2"
+check "restored: Rave shows her mail" wait_for 30 bash -c "$(declare -f api folder_id subjects); $(declare -p ACCOUNT TMP API); subjects carol7 INBOX | grep -qx 'Hello carol'"
+check "restored: all three messages" [ "$(message_total carol@example.test)" = 3 ]
+
+# Delete again, restore on the command line
+web_delete carol@example.test
+check "rave-stack restore: done" bash -c "./rave-stack restore carol@example.test >'$TMP/restore.log' 2>&1"
+wait_for 120 curl -sf "$API/health" >/dev/null
+check "rave-stack restore: carol signs in" login carol8 carol@example.test "$PW_CAROL2"
+admin_call admin POST /admin/reauth "{\"password\":\"$PW_ANNA_NOW\"}" >/dev/null
+
+# Delete again, then Delete now in the web
+web_delete carol@example.test
+check "delete now: done" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin POST /admin/users/carol@example.test/purge '{\"confirm\":\"carol@example.test\"}') == 200 ]]"
+check "delete now: no mail left in carol's home" [ "$(mail_files $CAROL_HOME)" = 0 ]
+check "delete now: the passwd line is gone" refused in_passwd carol@example.test
+check "delete now: the server database row is gone" row_gone carol@example.test
+check "delete now: carol cannot sign in" login_refused carol9 carol@example.test "$PW_CAROL2"
+
+# Grace period over: rave-stack purge (no login) removes the due ones, home and all
+echo "$PW_CAROL2" | ./rave-stack adduser carol@example.test --password-stdin >/dev/null
+save_mail carol@example.test INBOX 'From: a@example.org\r\nSubject: again\r\nMessage-ID: <c4@example.org>\r\n\r\nx\r\n'
+admin_call admin POST /admin/reauth "{\"password\":\"$PW_ANNA_NOW\"}" >/dev/null
+web_delete carol@example.test
+check "rave-stack purge: nobody is due within the grace period" bash -c "./rave-stack purge --yes | grep -q 'Nobody'"
+sed -i 's/^USER_DELETE_GRACE_DAYS=.*//' "$ENV_FILE"
+echo "USER_DELETE_GRACE_DAYS=0" >>"$ENV_FILE"
+./rave-stack purge --yes >/dev/null
+check "rave-stack purge: carol's home is gone" bash -c "! docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot test -e $CAROL_HOME"
+check "rave-stack purge: the passwd line is gone" refused in_passwd carol@example.test
+check "rave-stack purge: the server database row is gone" row_gone carol@example.test
+
+# The daily job (first run a minute after the start), grace period 0
+echo "$PW_CAROL2" | ./rave-stack adduser carol@example.test --password-stdin >/dev/null
+save_mail carol@example.test INBOX 'From: a@example.org\r\nSubject: once more\r\nMessage-ID: <c5@example.org>\r\n\r\nx\r\n'
+admin_call admin POST /admin/reauth "{\"password\":\"$PW_ANNA_NOW\"}" >/dev/null
+web_delete carol@example.test
+dc up -d --wait --wait-timeout 120 rave
+check "scheduled purge: the login goes within two minutes" wait_for 150 refused in_passwd carol@example.test
+check "scheduled purge: no mail left" [ "$(mail_files $CAROL_HOME)" = 0 ]
+check "scheduled purge: the server database row is gone" row_gone carol@example.test
+sed -i 's/^USER_DELETE_GRACE_DAYS=.*//' "$ENV_FILE"
+dc up -d --wait --wait-timeout 120 rave
+login admin anna@example.test "$PW_ANNA_NOW" >/dev/null
+admin_call admin POST /admin/reauth "{\"password\":\"$PW_ANNA_NOW\"}" >/dev/null
+check "the log lists export, deletion, restore and the purges" bash -c "$(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin GET '/admin/log?limit=30' >/dev/null; jq -e '[.entries[] | select(.target == \"carol@example.test\") | [.admin, .action] | join(\" \")] as \$a | (\$a | index(\"(scheduled) purge_user\")) != null and (\$a | index(\"(command line) purge_user\")) != null and (\$a | index(\"(command line) restore_user\")) != null and (\$a | index(\"anna@example.test purge_user\")) != null and (\$a | index(\"anna@example.test restore_user\")) != null and (\$a | index(\"anna@example.test delete_user\")) != null and (\$a | index(\"anna@example.test export_user\")) != null' '$TMP/admin.json' >/dev/null"
 ./rave-stack admin anna@example.test off >/dev/null
 check "admin off: RAVE_ADMINS emptied" grep -qx 'RAVE_ADMINS=' "$ENV_FILE"
 

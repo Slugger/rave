@@ -115,8 +115,20 @@ pub mod codes {
     pub const INVALID_LOGIN: &str = "INVALID_LOGIN";
     /// The user directory helper failed.
     pub const USER_DIRECTORY_FAILED: &str = "USER_DIRECTORY_FAILED";
-    /// Too many user additions or password resets in a short time.
+    /// Too many user additions, password resets, deletions or exports in a short time.
     pub const RATE_LIMITED: &str = "RATE_LIMITED";
+    /// No doveadm API configured: no export or deletion of mail.
+    pub const MAIL_ACCESS_UNAVAILABLE: &str = "MAIL_ACCESS_UNAVAILABLE";
+    /// The doveadm API failed or could not be reached.
+    pub const MAIL_ACCESS_FAILED: &str = "MAIL_ACCESS_FAILED";
+    /// The one-time link to a prepared export was used or is too old.
+    pub const EXPORT_EXPIRED: &str = "EXPORT_EXPIRED";
+    /// A deletion's confirmation was not the user's login.
+    pub const CONFIRMATION_MISMATCH: &str = "CONFIRMATION_MISMATCH";
+    /// The user is already deleted (waiting for the purge).
+    pub const DELETION_PENDING: &str = "DELETION_PENDING";
+    /// Restore or purge of a user who is not deleted.
+    pub const NOT_PENDING: &str = "NOT_PENDING";
 
     // Connecting to the mail server (see `ConnectError::code`)
     pub const SERVER_UNREACHABLE: &str = "SERVER_UNREACHABLE";

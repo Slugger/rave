@@ -12,6 +12,24 @@ export interface AdminUser {
   dataBytes: number | null;
   /** Two-step verification enrolled; null when it could not be read. */
   totp: boolean | null;
+  /** Deleted at this time: sign-in off, mail kept until `purgeAt`. */
+  deletionPendingAt?: number | null;
+  purgeAt?: number | null;
+}
+
+/** GET /api/admin/users. */
+export interface AdminUsers {
+  users: AdminUser[];
+  /** The server reaches the mailboxes (doveadm API): export and delete are offered. */
+  mailAccess?: boolean;
+  /** Days a deleted user's mail is kept (USER_DELETE_GRACE_DAYS). */
+  deleteGraceDays?: number;
+}
+
+/** POST /api/admin/users/{login}/export: a one-time link to the download. */
+export interface ExportTicket {
+  token: string;
+  fileName: string;
 }
 
 /** One entry of GET /api/admin/log. */

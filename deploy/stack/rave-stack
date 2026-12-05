@@ -9,7 +9,11 @@
 #   ./rave-stack adduser --admin <login>  ... and make them an administrator
 #   ./rave-stack passwd <login>           set a new password
 #   ./rave-stack deluser <login>          remove a user, their mail and Rave data
-#   ./rave-stack list                     users with mail and Rave data sizes
+#   ./rave-stack restore <login>          undo a deletion made in the web (grace period)
+#   ./rave-stack purge [<login>]          remove a user deleted in the web now
+#                                         (no login: all whose grace period is over)
+#   ./rave-stack list                     users with mail and Rave data sizes,
+#                                         and those deleted in the web
 #   ./rave-stack admin [<login> on|off]   show or change the administrators
 #   ./rave-stack export <login> [file]    the user's Maildir + Rave data as .tar.gz
 #   ./rave-stack backup <dir>             a consistent copy of all volumes
@@ -35,7 +39,7 @@ die() {
 }
 
 usage() {
-  sed -n '5,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '5,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -53,6 +57,17 @@ dovecot_exec() {
 # (works while the rave service is stopped or paused).
 rave_run() {
   dc run --rm --no-deps -T --entrypoint "$1" rave "${@:2}" </dev/null
+}
+
+# The same with standard input passed on (a request for the user directory helper).
+rave_run_stdin() {
+  dc run --rm --no-deps -T --entrypoint "$1" rave "${@:2}"
+}
+
+# Users deleted in the web and waiting for the purge: "login<TAB>deleted<TAB>purged after"
+# per line; with --due only those whose grace period is over.
+pending_users() {
+  rave_run /app/rav-email-server server-db pending "$@" | tr -d '\r'
 }
 
 require_running() {
@@ -254,6 +269,16 @@ cmd_list() {
     msize=$(dovecot_exec -e HOME_DIR="$home" dovecot sh -c '[ -d "$HOME_DIR" ] && du -sh "$HOME_DIR" | cut -f1 || echo -' | tr -d '\r')
     printf '%-40s %8s %8s  %s\n' "$login" "${msize:--}" "${rsizes[$login]:--}" "$home"
   done <<<"$logins"
+  local pending
+  pending=$(pending_users)
+  if [[ -n $pending ]]; then
+    echo
+    echo "Deleted in the web (sign-in off, mail kept; ./rave-stack restore|purge <login>):"
+    printf '  %-38s %-10s  %s\n' LOGIN DELETED "PURGED AFTER"
+    while IFS=$'\t' read -r login deleted after; do
+      printf '  %-38s %-10s  %s\n' "$login" "$deleted" "$after"
+    done <<<"$pending"
+  fi
 }
 
 cmd_export() {
@@ -310,9 +335,17 @@ cmd_deluser() {
     [[ $answer == "$login" ]] || die "not removed"
   fi
 
+  remove_user "$login" "$home" "$rdir" forget
+  echo "Removed $login."
+}
+
+# remove_user <login> <home> <rave dir> forget|purged: the login, the home and
+# the Rave data, then Rave's record (server-db forget or purged, which logs it).
+remove_user() {
+  local login=$1 home=$2 rdir=$3 record=$4
   edit_passwd '$1 != u { print }' "$login"
   user_exists "$login" && die "$login is still in the user list"
-  if removable_home "$home"; then
+  if [[ -n $home ]] && removable_home "$home"; then
     dovecot_exec -e HOME_DIR="$home" dovecot sh -c 'rm -rf -- "$HOME_DIR"'
   fi
   # Rave holds the user's database and fetch tasks in memory: stop it while
@@ -321,12 +354,80 @@ cmd_deluser() {
   rave_run sh -c 'case "$0" in /data/????????????????????????????????????????????????????????????????) rm -rf -- "$0" ;; *) echo "refusing to remove $0" >&2; exit 1 ;; esac' "$rdir"
   # And Rave's record of them (created by, disabled, ...); the administrators'
   # log keeps its entries and notes the removal.
-  rave_run /app/rav-email-server server-db forget "$login" >/dev/null
+  rave_run /app/rav-email-server server-db "$record" "$login" >/dev/null
   dc start rave >/dev/null
   if current_admins | grep -qxF "$login"; then
     echo "$login is still in RAVE_ADMINS: ./rave-stack admin $login off"
   fi
-  echo "Removed $login."
+}
+
+# Whether the login waits for the purge after a deletion in the web.
+is_pending() {
+  pending_users | cut -f1 | grep -qxF "$1"
+}
+
+cmd_restore() {
+  local login=${1:-}
+  check_login "$login"
+  require_running
+  is_pending "$login" || die "$login is not deleted (./rave-stack list)"
+  user_exists "$login" || die "$login is no longer in the user list: it was purged"
+  # Sign-in on again through Rave's own helper (same lock as this script).
+  printf '{"op":"enable","username":"%s"}' "$login" |
+    rave_run_stdin /app/rav-email-server user-directory passwd-file "$PASSWD" ||
+    die "the user list could not be changed"
+  rave_run /app/rav-email-server server-db restore "$login" >/dev/null
+  # Rave keeps who is disabled in memory: it reads it again at start.
+  dc restart rave >/dev/null
+  echo "Restored $login: they can sign in again, with their mail as it was (Rave's settings start afresh)."
+}
+
+# purge_one <login>: what the daily job in Rave does after the grace period,
+# and the home directory too (the web leaves an empty one behind).
+purge_one() {
+  local login=$1 home="" rdir
+  if user_exists "$login"; then
+    home=$(user_home "$login")
+  else
+    # Rave's purge got as far as the login (its mail went first): Dovecot
+    # cannot say where the home is any more; it holds no mail.
+    echo "$login is no longer in the user list; removing what is left."
+  fi
+  rdir=$(rave_dir "$login")
+  remove_user "$login" "$home" "$rdir" purged
+  echo "Purged $login."
+}
+
+cmd_purge() {
+  local login=${1:-} answer
+  require_running
+  if [[ -n $login ]]; then
+    check_login "$login"
+    is_pending "$login" || die "$login is not deleted in the web (./rave-stack deluser $login removes a user now)"
+    if ((!YES)); then
+      [[ -t 0 ]] || die "no terminal to confirm; use --yes"
+      read -r -p "Type the login to remove $login and all their mail for good: " answer
+      [[ $answer == "$login" ]] || die "not removed"
+    fi
+    purge_one "$login"
+    return
+  fi
+  local due
+  due=$(pending_users --due | cut -f1)
+  [[ -n $due ]] || {
+    echo "Nobody's grace period is over (./rave-stack list shows who is deleted)."
+    return
+  }
+  echo "Grace period over for:"
+  sed 's/^/  /' <<<"$due"
+  if ((!YES)); then
+    [[ -t 0 ]] || die "no terminal to confirm; use --yes"
+    read -r -p "Remove them and all their mail for good? [y/N] " answer
+    [[ ${answer,,} == y* ]] || die "nothing removed"
+  fi
+  while read -r login; do
+    purge_one "$login"
+  done <<<"$due"
 }
 
 cmd_backup() {
@@ -355,6 +456,8 @@ case $cmd in
   adduser) cmd_adduser "$@" ;;
   passwd) cmd_passwd "$@" ;;
   deluser) cmd_deluser "$@" ;;
+  restore) cmd_restore "$@" ;;
+  purge) cmd_purge "$@" ;;
   list | users) cmd_list ;;
   admin) cmd_admin "$@" ;;
   export) cmd_export "$@" ;;

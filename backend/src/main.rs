@@ -59,8 +59,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.get(1).map(String::as_str) == Some("user-directory") {
         std::process::exit(users::directory::run_cli(&args[2..]));
     }
-    // `rav-email-server server-db forget <login>`: rave-stack deluser drops
-    // the user's rows from DATA_DIR/server.sqlite (run with Rave stopped).
+    // `rav-email-server server-db forget|pending|restore|purged ...`: what
+    // rave-stack deluser, list, restore and purge need from DATA_DIR/server.sqlite.
     if args.get(1).map(String::as_str) == Some("server-db") {
         let config = AppConfig::load()?;
         config.check_login_case()?;
@@ -161,6 +161,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Disabled users stay disabled across a restart: before anything starts work for them.
     let (disabled, must_change) = users::load_flags(&server_db, &db_pool_manager).await?;
     tracing::info!(disabled, must_change, "User flags loaded from the server database");
+    // Deleted users' mail is purged once their grace period is over (daily).
+    if let Some(ctx) = users::deletion::PurgeCtx::new(config.clone(), server_db.clone(), db_pool_manager.clone()) {
+        users::deletion::spawn(ctx);
+        tracing::info!(grace_days = config.user_delete_grace_days, "Deleted users are purged after the grace period");
+    }
 
     // Create the Tantivy search engine for full-text indexing. It shares the
     // pools' gate: a deleted user's index is not made again.

@@ -88,6 +88,11 @@ services:
       # lists, adds, resets, disables and enables users.
       USER_DIRECTORY_COMMAND: /app/rav-email-server user-directory passwd-file /etc/dovecot/auth/passwd
       # (RAVE_ADMIN_REQUIRE_2FA, default true, comes from .env: see .env.example.)
+      # Export and deletion of a user's mail (Administration → Users): Dovecot's
+      # doveadm API on the internal network, with the key Dovecot generates on
+      # the dovecot-auth volume. (USER_DELETE_GRACE_DAYS, default 30, from .env.)
+      DOVEADM_API_URL: http://dovecot:8080/doveadm/v1
+      DOVEADM_API_KEY_FILE: /etc/dovecot/auth/doveadm-api.key
       # Dovecot lower-cases logins (auth_username_format), so "Anna@" and
       # "anna@" are one mailbox; Rave keeps one data directory for them too.
       LOGIN_CASE: lower
@@ -99,8 +104,13 @@ services:
       - rave-data:/data
       # Dovecot's user list, for password changes in the web. Rave runs as
       # root in its container, as Dovecot's auth process does, so the 0600
-      # file it writes stays readable to Dovecot.
+      # file it writes stays readable to Dovecot. Also the doveadm API key.
       - dovecot-auth:/etc/dovecot/auth
+      # The mailboxes, read-only and only for Administration → Users →
+      # Export: the doveadm API cannot hand messages over byte for byte
+      # (8-bit text comes back changed), so Rave reads the Maildir files at
+      # the paths the API gives. Deleting mail goes through the API.
+      - ${MAIL_DATA:-mail}:/srv/vmail:ro
     ports:
       # Only this host by default; your reverse proxy forwards to it.
       - "${RAVE_BIND:-127.0.0.1}:${RAVE_PORT:-3001}:3001"

@@ -119,8 +119,8 @@ lists what your mail server adds (IMAP NOTIFY, ManageSieve, LMTP).
   in the provided configurations).
 - In-browser PGP, passkeys and TOTP. Passwords and tokens of connected accounts are stored
   encrypted (AES-256-GCM) under keys in the data volume and never sent to the browser.
-- Several users: an administrator page to add users, reset passwords and disable accounts;
-  export and deletion with `rave-stack`.
+- Several users: an administrator page to add users, reset passwords, disable, export a
+  mailbox (Maildir) and delete with a 30-day grace period (in the stack).
 
 <p align="center">
   <img src="docs/screenshots/phone-list.png" alt="Message list on a phone" width="24%">

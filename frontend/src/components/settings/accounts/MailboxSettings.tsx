@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { Inbox, Plus } from "lucide-react";
+import { Download, Inbox, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useExportNotice } from "@/hooks/useAdmin";
 import { useIdentities } from "@/hooks/useIdentities";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { useTranslations } from "@/lib/i18n";
+import { formatDate } from "../format";
 import { emptyIdentity, IdentityForm, IdentityRow, useSaveIdentity } from "../Identities";
 import { SettingsLoading, SettingsPage, SettingsSection, StatusBadge } from "../SettingsUi";
 
@@ -24,12 +26,23 @@ export function MailboxSettings() {
   const me = accounts.find((a) => a.id === activeId) ?? accounts[0];
   const [adding, setAdding] = useState(false);
   const { save, saving } = useSaveIdentity();
+  // An administrator exported this mailbox: told here until dismissed.
+  const exportNotice = useExportNotice();
 
   if (isLoading) return <SettingsLoading label={ti("loading")} />;
   const own = (identities ?? []).filter((i) => i.account_id == null);
 
   return (
     <SettingsPage title={t("title")} description={t("description")}>
+      {exportNotice.exportedAt != null && (
+        <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
+          <Download className="size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+          <p className="min-w-48 flex-1 text-sm">{t("exportNotice", { date: formatDate(exportNotice.exportedAt) })}</p>
+          <Button variant="outline" size="sm" disabled={exportNotice.dismissing} onClick={exportNotice.dismiss}>
+            {t("exportNoticeDismiss")}
+          </Button>
+        </div>
+      )}
       <SettingsSection id="setting-mailbox" title={t("mailbox")}>
         <div className="flex flex-wrap items-center gap-3 p-4">
           <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">

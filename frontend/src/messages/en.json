@@ -1171,7 +1171,9 @@
       "addresses": "Addresses",
       "addressesDescription": "The addresses and aliases of this mailbox, each with its sender name, signature and Reply-To, and the server it sends through. Addresses of connected accounts are on their cards.",
       "addAddress": "Add address",
-      "noAddresses": "No addresses yet."
+      "noAddresses": "No addresses yet.",
+      "exportNotice": "Your mailbox was exported by an administrator on {date}.",
+      "exportNoticeDismiss": "Dismiss"
     },
     "accounts": {
       "title": "Connected accounts",
@@ -1281,12 +1283,34 @@
       "logDescription": "Every change made here, newest first",
       "logEmpty": "Nothing yet",
       "by": "by {admin}",
+      "export": "Export",
+      "exportTitle": "Export",
+      "exportStarted": "The export of {login} is downloading",
+      "delete": "Delete",
+      "deleteTitle": "Delete {login}",
+      "deleteDescription": "They are signed out and cannot sign in, and their settings in Rave are removed now. Their mail is kept for {days, plural, one {# day} other {# days}}: until then you can restore them. After that it is removed for good.",
+      "deleteNowTitle": "Delete {login} now",
+      "deleteNowDescription": "All their mail and their login are removed now, for good. This cannot be undone.",
+      "confirmLogin": "Type {login} to confirm",
+      "deleteConfirm": "Delete",
+      "deletedToast": "{login} is deleted. Their mail is kept until {date}",
+      "pending": "Pending deletion",
+      "pendingDescription": "Deleted users. Sign-in is off; their mail is kept until the date shown, then removed.",
+      "keptUntil": "Mail kept until {date}",
+      "restore": "Restore",
+      "confirmRestore": "Restore {login}? They can sign in again with their mail as it was. Their settings in Rave start afresh.",
+      "restoredToast": "{login} is restored",
+      "deleteNow": "Delete now",
+      "purgedToast": "{login} and their mail are removed",
       "actions": {
         "addUser": "User added",
         "resetPassword": "Password reset",
         "disableUser": "User disabled",
         "enableUser": "User enabled",
-        "deleteUser": "User deleted"
+        "deleteUser": "User deleted",
+        "exportUser": "Mailbox exported",
+        "restoreUser": "User restored",
+        "purgeUser": "User and mail removed"
       },
       "twoStepTitle": "Turn on two-step verification",
       "twoStepDescription": "Administrators can change other users' accounts. A code from an authenticator app keeps a stolen password from being enough.",
@@ -1760,7 +1784,13 @@
       "userNotFound": "There is no such user",
       "invalidLogin": "Not a valid login. Use an address such as anna@example.com",
       "userDirectoryFailed": "The user list could not be read or changed. Try again later",
-      "rateLimited": "Too many users added or reset in a short time. Wait a few minutes"
+      "rateLimited": "Too many users added, reset, deleted or exported in a short time. Wait a few minutes",
+      "mailAccessUnavailable": "This server cannot reach the mailboxes, so export and deletion are not available",
+      "mailAccessFailed": "The mail server did not answer as expected. Try again later",
+      "exportExpired": "The export link has expired. Start the export again",
+      "confirmationMismatch": "Type the user's login to confirm",
+      "deletionPending": "This user is already deleted",
+      "notPending": "This user is not waiting for deletion"
     }
   },
   "compose": {

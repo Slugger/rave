@@ -63,9 +63,11 @@ the web ([Administrators](#administrators)):
 |---|---|
 | `./rave-stack adduser anna@example.com` | Asks for a password (10 characters or more), stores an ARGON2ID hash and creates the user's home and Maildir. |
 | `./rave-stack passwd anna@example.com` | Sets a new password. |
-| `./rave-stack list` | Users, with the size of their mail and of their Rave data. |
+| `./rave-stack list` | Users, with the size of their mail and of their Rave data, and those deleted in the web with the date their mail goes. |
 | `./rave-stack export anna@example.com [file]` | A `.tar.gz` with the user's home (Maildir, Sieve scripts) and Rave data. |
 | `./rave-stack deluser anna@example.com` | Offers an export, asks you to type the login, then removes the login, the home and the Rave data. |
+| `./rave-stack restore anna@example.com` | Undoes a deletion made in the web, within the grace period ([Deleting users](#deleting-users)). |
+| `./rave-stack purge [anna@example.com]` | Removes a user deleted in the web now, home and all; without a login, everyone whose grace period is over. |
 | `./rave-stack backup /backups` | A consistent copy of all volumes ([Backup and restore](#backup-and-restore)). |
 | `./rave-stack admin anna@example.com on` | Makes the user an administrator (`off` undoes it; no login lists them). `adduser --admin` does it when adding. |
 
@@ -134,11 +136,71 @@ Logins are not case-sensitive here: Dovecot lower-cases them, and the stack sets
 `LOGIN_CASE=lower` so Rave keeps one set of data per person too (`Anna@example.com` and
 `anna@example.com` are the same user). Rave data made by an older version under a mixed-case
 login is moved to the lower-case one at that person's next sign-in.
-Additions and resets are limited to ten per administrator in ten minutes. Administrators cannot
-reset or disable themselves or another administrator in the web (use `./rave-stack`). Two-step
-verification is strongly recommended for administrators; the tab says so until it is on.
-Deleting users and exporting their mail stay on the command line (`deluser`, `export`);
-`deluser` also removes the user's record from `server.sqlite` (the log keeps its entries).
+Additions, resets and deletions are limited to ten per administrator in ten minutes, exports
+to five. Administrators cannot reset, disable or delete themselves or another administrator in
+the web (use `./rave-stack`). `deluser` also removes the user's record from `server.sqlite` (the
+log keeps its entries).
+
+### Exporting a mailbox
+
+**Export** on a user's row downloads `rave-export-<login>-<time>.tar.gz`, made while it
+downloads (nothing is copied to disk first):
+
+```
+rave-export-anna_at_example.com-20261205-120000/
+  mail/INBOX/{cur,new,tmp}/      the messages, one file each, as Dovecot stores them
+  mail/Köp/...                   every folder, its name in UTF-8; subfolders nested
+  sieve/<script>.sieve           the user's filters
+  rave-data/                     Rave's data (a consistent copy of the database, the index)
+  manifest.json                  login, time, messages per folder, totals
+```
+
+The mail is a **Maildir** per folder (Dovecot's `fs` layout with UTF-8 names): mutt, KMail,
+Evolution and Claws open it directly; another Dovecot takes it with `doveadm import` or as an
+existing Maildir (`MAIL_LAYOUT=fs MAIL_UTF8=yes MAIL_INBOX_DIR=INBOX`, see [Using an existing
+Maildir](#using-an-existing-maildir)); imapsync copies it into any IMAP account. Files keep their
+names (the flags after `:2,`) and times (when the message arrived), and 8-bit mail comes out
+byte for byte. Maildir rather than mbox because each message's size is known before it is
+written, so the archive can be streamed; mbox would need a temporary copy of every folder.
+
+The user sees "Your mailbox was exported by an administrator on <date>" under My account →
+Mailbox until they dismiss it, and the export is in the administrators' log. `./rave-stack
+export` still makes the command-line kind (a copy of the whole home).
+
+### Deleting users
+
+**Delete** asks the administrator to type the login, then at once switches sign-in off (as
+Disable), signs the user out everywhere and removes their Rave data (settings, connected
+accounts, search index). Their **mail is kept** for `USER_DELETE_GRACE_DAYS` (default 30, in
+`.env`); meanwhile they are listed under **Pending deletion** with:
+
+- **Restore**: sign-in on again, the mail as it was; Rave's settings start afresh.
+- **Delete now**: the mail and the login go at once.
+
+When the grace period is over, Rave's daily job (first run a minute after it starts) removes
+all their messages, folders and Sieve scripts, then the login from the passwd-file and their
+record from `server.sqlite`; the log shows it as "(scheduled)". A run that fails (Dovecot
+down) is repeated the next day: the date is in the database. What the web leaves of the home is
+an empty INBOX's index files and the folder list's log (folder names, no mail); `./rave-stack
+purge` removes the home completely, and `./rave-stack restore` undoes a deletion from the host.
+`./rave-stack list` shows who is waiting.
+
+### How Rave reaches the mailboxes
+
+Export and deletion use **Dovecot's doveadm HTTP API** on port 8080 of the stack's internal
+network (never published). Its key is made by Dovecot's start script on the first start:
+`/etc/dovecot/auth/doveadm-api.key` in the `dovecot-auth` volume, 64 hex characters, mode 0600,
+root only; Rave reads it from the same volume (`DOVEADM_API_URL`, `DOVEADM_API_KEY_FILE`). To
+change it, delete the file and `docker compose restart dovecot`.
+
+The API lists a user's folders and where they are on disk, reads their Sieve scripts, and
+removes mail, folders and scripts. It cannot hand the messages themselves over intact: every
+field comes as JSON text, and bytes that are not UTF-8 (8-bit Latin-1 mail, binary parts)
+arrive replaced. So the mail volume is also mounted into Rave **read-only**, and the export reads
+the Maildir files at the paths the API gives. Rave never writes there; deletion goes through the
+API. Note that the key, like the read-only mount, lets Rave read every user's mail: an
+administrator still cannot read mail in Rave, only export it, which is logged and shown to the
+user.
 
 ## Sending
 

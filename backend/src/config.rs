@@ -227,6 +227,26 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub rave_admin_require_2fa: bool,
 
+    /// Dovecot's doveadm HTTP API (`http://dovecot:8080/doveadm/v1` in the
+    /// stack), for exporting and deleting a user's mail from Administration.
+    /// Without it (and a key) those two actions are not offered.
+    #[serde(default)]
+    pub doveadm_api_url: Option<String>,
+
+    /// File holding the doveadm API key (read on every use, so a new key
+    /// needs no restart). The stack generates it on the volume both
+    /// containers mount; `DOVEADM_API_KEY` gives it directly instead.
+    #[serde(default)]
+    pub doveadm_api_key_file: Option<String>,
+
+    #[serde(default)]
+    pub doveadm_api_key: Option<String>,
+
+    /// Days a deleted user's mail is kept (restorable) before the daily job
+    /// removes it for good. 0: at the next run of the job.
+    #[serde(default = "default_user_delete_grace_days")]
+    pub user_delete_grace_days: u32,
+
     /// How a login names the person, for everything Rave keeps about them
     /// (data directory, server database, sessions): `exact` (default) as
     /// typed, so `Anna@` and `anna@` are two users; `lower` in lower case,
@@ -565,6 +585,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_user_delete_grace_days() -> u32 {
+    30
+}
+
 fn default_login_case() -> String {
     "exact".to_string()
 }
@@ -613,6 +637,8 @@ mod tests {
         assert_eq!((config.body_cache_days.as_str(), config.body_cache_recent_open_days), ("30", 14));
         assert_eq!(config.body_cache_vacuum_hours, "2-5");
         assert!(config.rave_admin_require_2fa);
+        assert_eq!(config.user_delete_grace_days, 30);
+        assert!(config.doveadm_api_url.is_none());
         assert!(!config.lower_logins() && config.check_login_case().is_ok());
     }
 

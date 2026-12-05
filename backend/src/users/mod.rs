@@ -1,7 +1,10 @@
 //! Users as a whole: shutting one down (all their in-memory state, workers
 //! and open files) and recording sign-ins in the server database.
 
+pub mod deletion;
 pub mod directory;
+pub mod doveadm;
+pub mod export;
 pub mod flags;
 pub mod gate;
 pub mod login_case;
@@ -41,41 +44,97 @@ pub async fn load_flags(server_db: &ServerDb, db_pool_manager: &DbPoolManager) -
     Ok((disabled, must_change))
 }
 
-/// `rav-email-server server-db forget <login>`: drop the login's rows from
-/// the server database after `rave-stack deluser` removed the user, and note
-/// it in the administrators' log. Returns the exit code.
+/// `rav-email-server server-db <command>`, for `rave-stack`. Returns the
+/// exit code.
+///
+/// - `forget <login>`: drop the login's rows after `deluser` removed the
+///   user (logged as `delete_user` by "(command line)");
+/// - `purged <login>`: the same after `purge` (logged as `purge_user`);
+/// - `pending [--due]`: users deleted in the web and waiting for the purge,
+///   one per line: login, deleted, purged after (ISO dates, tab-separated);
+///   `--due` only those whose grace period is over;
+/// - `restore <login>`: no longer pending (logged as `restore_user`).
 pub async fn server_db_cli(config: &crate::config::AppConfig, args: &[String]) -> i32 {
     let data_dir = config.data_dir.as_str();
-    let (Some("forget"), Some(login), None) = (args.first().map(String::as_str), args.get(1), args.get(2)) else {
-        eprintln!("usage: rav-email-server server-db forget <login>");
-        return 2;
+    let usage = || {
+        eprintln!("usage: rav-email-server server-db forget|purged|restore <login> | pending [--due]");
+        2
     };
-    let db = match ServerDb::open(data_dir) {
-        Ok(db) => db,
+    let (cmd, arg, extra) = (args.first().map(String::as_str), args.get(1), args.get(2));
+    if extra.is_some() {
+        return usage();
+    }
+    let db = || match ServerDb::open(data_dir) {
+        Ok(db) => Ok(db),
         Err(e) => {
             eprintln!("server-db: {e}");
-            return 3;
+            Err(3)
         }
     };
-    // Every spelling of the login, in either LOGIN_CASE (flags and the user
-    // directory compare logins without case too).
-    let login = login.trim().to_lowercase();
     let now = chrono::Utc::now().timestamp();
-    let result = server::with_server_db(&db, move |c| {
-        let n = server::forget_user(c, &login)?;
-        server::log_admin_action(c, now, "(command line)", "delete_user", Some(&login), None)?;
-        Ok(n)
-    })
-    .await;
-    match result {
-        Ok(n) => {
-            println!("server-db: forgot {n} row(s)");
-            0
+    match (cmd, arg.map(String::as_str)) {
+        (Some("pending"), due @ (None | Some("--due"))) => {
+            let db = match db() {
+                Ok(db) => db,
+                Err(code) => return code,
+            };
+            let before = due.map(|_| now - i64::from(config.user_delete_grace_days) * 86_400);
+            match server::with_server_db(&db, move |c| server::pending_deletions(c, before)).await {
+                Ok(users) => {
+                    let date = |t: i64| chrono::DateTime::from_timestamp(t, 0).unwrap_or_default().format("%Y-%m-%d").to_string();
+                    for u in users {
+                        let at = u.deletion_pending_at.unwrap_or_default();
+                        println!("{}\t{}\t{}", u.login.to_lowercase(), date(at), date(deletion::purge_at(config, at)));
+                    }
+                    0
+                }
+                Err(e) => {
+                    eprintln!("server-db: {e}");
+                    3
+                }
+            }
         }
-        Err(e) => {
-            eprintln!("server-db: {e}");
-            3
+        (Some(cmd @ ("forget" | "purged" | "restore")), Some(login)) if !login.starts_with('-') => {
+            let db = match db() {
+                Ok(db) => db,
+                Err(code) => return code,
+            };
+            // Every spelling of the login, in either LOGIN_CASE (flags and the
+            // user directory compare logins without case too).
+            let login = login.trim().to_lowercase();
+            let cmd = cmd.to_string();
+            let result = server::with_server_db(&db, move |c| {
+                let (n, action) = match cmd.as_str() {
+                    "restore" => (server::clear_deletion(c, &login)?, "restore_user"),
+                    "purged" => (server::forget_user(c, &login)?, "purge_user"),
+                    _ => (server::forget_user(c, &login)?, "delete_user"),
+                };
+                if n > 0 || action == "delete_user" {
+                    server::log_admin_action(c, now, "(command line)", action, Some(&login), None)?;
+                }
+                Ok((n, cmd))
+            })
+            .await;
+            match result {
+                Ok((0, cmd)) if cmd == "restore" => {
+                    eprintln!("server-db: not waiting for deletion");
+                    1
+                }
+                Ok((n, cmd)) if cmd == "restore" => {
+                    println!("server-db: restored {n} row(s)");
+                    0
+                }
+                Ok((n, _)) => {
+                    println!("server-db: forgot {n} row(s)");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("server-db: {e}");
+                    3
+                }
+            }
         }
+        _ => usage(),
     }
 }
 
@@ -106,5 +165,27 @@ mod tests {
         assert_eq!(forget_in("exact").await, ["bob@example.com"], "unchanged");
         let config: crate::config::AppConfig = figment::Figment::new().extract().unwrap();
         assert_eq!(server_db_cli(&config, &["forget".into()]).await, 2);
+    }
+
+    #[tokio::test]
+    async fn server_db_pending_restore_and_purged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().to_str().unwrap();
+        let config: crate::config::AppConfig =
+            figment::Figment::new().merge(("data_dir", data)).merge(("user_delete_grace_days", 0)).extract().unwrap();
+        let db = ServerDb::open(data).unwrap();
+        server::with_server_db(&db, |c| server::mark_deletion(c, "carol@example.com", "cc", 1)).await.unwrap();
+        server::with_server_db(&db, |c| server::mark_deletion(c, "dave@example.com", "dd", 2)).await.unwrap();
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(server_db_cli(&config, &args(&["pending", "--due"])).await, 0);
+        assert_eq!(server_db_cli(&config, &args(&["pending", "--soon"])).await, 2);
+        assert_eq!(server_db_cli(&config, &args(&["restore", "Carol@example.com"])).await, 0);
+        assert_eq!(server_db_cli(&config, &args(&["restore", "carol@example.com"])).await, 1, "nothing to restore");
+        assert_eq!(server_db_cli(&config, &args(&["purged", "dave@example.com"])).await, 0);
+        let pending = server::with_server_db(&db, |c| server::pending_deletions(c, None)).await.unwrap();
+        assert!(pending.is_empty());
+        let log = server::with_server_db(&db, |c| server::list_admin_log(c, 10)).await.unwrap();
+        let actions: Vec<(&str, &str)> = log.iter().map(|e| (e.action.as_str(), e.admin.as_str())).collect();
+        assert_eq!(actions, [("purge_user", "(command line)"), ("restore_user", "(command line)")]);
     }
 }
