@@ -283,9 +283,10 @@ does not revoke the token at Google while the mail still uses it (a revoke ends 
 1. In Google Cloud Console, enable the **Gmail API** for the project too (IMAP access is granted
    by the `https://mail.google.com/` scope).
 2. Add the scope `https://mail.google.com/` to the OAuth consent screen. It is a *restricted*
-   scope: for your own server, keep the app in *Testing* and add your users as test users, or
-   publish it and accept the "unverified app" warning (Google may ask for verification above 100
-   users).
+   scope. Publish the app (*In production*) and accept the "unverified app" warning at sign-in
+   (Google may ask for verification above 100 users). Do not leave it in *Testing*: Google lets
+   the tokens of a Testing app expire after 7 days, so fetching would stop every week until the
+   user signs in again.
 3. `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI` as for calendars.
 
 **Microsoft** (Outlook.com, Hotmail, Microsoft 365):
