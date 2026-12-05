@@ -219,14 +219,16 @@ enum MfaGate {
 }
 
 pub async fn login(
-    Extension(store): Extension<Arc<SessionStore>>,
-    Extension(config): Extension<Arc<AppConfig>>,
-    Extension(transport): Extension<Arc<crate::mail_transport::MailTransport>>,
-    Extension(mfa_crypto): Extension<Arc<MfaCrypto>>,
-    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    services: AppServices,
     super::sessions::Client { addr: client_ip, info: client }: super::sessions::Client,
     Json(body): Json<LoginRequest>,
 ) -> Response {
+    let (config, transport, mfa_crypto, db_pool_manager) = (
+        services.config.clone(),
+        services.transport.clone(),
+        services.mfa_crypto.clone(),
+        services.db_pool_manager.clone(),
+    );
     if body.email.trim().is_empty() || body.password.trim().is_empty() {
         return (
             StatusCode::BAD_REQUEST,
@@ -366,16 +368,7 @@ pub async fn login(
             match verify_result {
                 Ok(true) => {
                     // Both factors passed - fall through to session creation below.
-                    return create_login_session(
-                        body,
-                        server,
-                        user_hash,
-                        &store,
-                        &config,
-                        &db_pool_manager,
-                        &client,
-                    )
-                    .await;
+                    return create_login_session(body, server, user_hash, &services, &client).await;
                 }
                 Ok(false) => {
                     log_failed_login(client_ip, &body.email, "invalid_totp");
@@ -408,7 +401,7 @@ pub async fn login(
 
     match result {
         AuthResult::Success => {
-            return create_login_session(body, server, user_hash, &store, &config, &db_pool_manager, &client).await;
+            return create_login_session(body, server, user_hash, &services, &client).await;
         }
         AuthResult::InvalidCredentials => {
             log_failed_login(client_ip, &body.email, "invalid_credentials");
@@ -511,11 +504,15 @@ async fn create_login_session(
     body: LoginRequest,
     server: EffectiveServerConfig,
     user_hash: String,
-    store: &Arc<SessionStore>,
-    config: &Arc<AppConfig>,
-    db_pool_manager: &Arc<db::pool::DbPoolManager>,
+    services: &AppServices,
     client: &super::sessions::ClientInfo,
 ) -> Response {
+    let AppServices { store, config, db_pool_manager, server_db, .. } = services;
+    // Shut down by an administrator: signing in opens the user again, but not
+    // while their data is being deleted.
+    if !db_pool_manager.gate().reopen(&user_hash) {
+        return server_config_error(StatusCode::SERVICE_UNAVAILABLE, "This account is being removed".to_string());
+    }
     if let Err(e) = user_data::provision_user_data(&config.data_dir, &user_hash) {
         tracing::error!(error = %e, "failed to provision user data directory");
         return internal_error_response();
@@ -595,6 +592,7 @@ async fn create_login_session(
 
     let (token, account_id) = store.add_account_to_browser(&browser_id, body.email.clone(), body.password, user_hash.clone(), ServerEndpoint { host: server.imap_host.clone(), port: server.imap_port, tls: server.imap_tls }, ServerEndpoint { host: server.smtp_host.clone(), port: server.smtp_port, tls: server.smtp_tls });
     super::sessions::record_sign_in(store, db_pool_manager, &user_hash, &token, client).await;
+    crate::users::record_login(server_db, &body.email, &user_hash).await;
 
     let max_age = session_hours * 3600;
     let secure = config.environment != "development";

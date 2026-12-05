@@ -281,7 +281,9 @@ impl BackgroundWatch {
     /// A Rav client connected for this user: keep (or refresh) their login so
     /// mail can be watched after the client goes away.
     pub async fn remember(self: &Arc<Self>, user_hash: &str, creds: ImapCredentials) {
-        if !valid_user_hash(user_hash) {
+        // A shut-down user (see `crate::users::shutdown`) is not watched again
+        // by a client that was still connecting.
+        if !valid_user_hash(user_hash) || self.db_pool_manager.gate().is_closed(user_hash) {
             return;
         }
         let seen = now();

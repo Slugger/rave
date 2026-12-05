@@ -76,6 +76,13 @@ impl SessionCache {
         connect(creds, connect_host, tls_connector).await
     }
 
+    /// Drop the sessions kept for `email` on any host (closing them).
+    pub fn forget(&self, email: &str) {
+        let prefix = format!("{email}@");
+        self.slots.lock().unwrap().retain(|k, _| !k.starts_with(&prefix));
+        self.connect_limits.lock().unwrap().retain(|k, _| !k.starts_with(&prefix));
+    }
+
     /// Return a healthy session to the cache after a successful operation.
     pub fn release(&self, creds: &ImapCredentials, session: ImapSession) {
         let key = Self::key(creds);

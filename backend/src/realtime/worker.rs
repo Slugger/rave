@@ -83,11 +83,18 @@ impl SyncWorkerManager {
     /// idle timeout or a panic), and return its wake-up bell. Ringing the
     /// bell (`Notify::notify_one`) schedules a sync cycle.
     pub fn ensure_worker(&self, user_hash: String, creds: ImapCredentials) -> Arc<Notify> {
-        if let Some(task) = self.tasks.get(&user_hash)
-            && !task.is_finished()
+        // The shard lock is held from the check to the insert, so `stop`
+        // cannot slip in between and leave a worker behind.
+        let entry = self.tasks.entry(user_hash.clone());
+        if let dashmap::mapref::entry::Entry::Occupied(task) = &entry
+            && !task.get().is_finished()
             && let Some(bell) = self.bells.get(&user_hash)
         {
             return bell.clone();
+        }
+        // Shut down: a bell nobody listens to.
+        if self.user_closed(&user_hash) {
+            return Arc::new(Notify::new());
         }
 
         let bell = Arc::new(Notify::new());
@@ -109,9 +116,30 @@ impl SyncWorkerManager {
         let handle = tokio::spawn(async move {
             worker_loop(worker_user_hash, creds, deps, worker_bell).await;
         });
-        self.tasks.insert(user_hash, handle);
+        entry.insert(handle);
 
         bell
+    }
+
+    /// Whether the user is shut down (see `crate::users::shutdown`): no
+    /// worker, and no IDLE that would ring one.
+    pub fn user_closed(&self, user_hash: &str) -> bool {
+        self.db_pool_manager.gate().is_closed(user_hash)
+    }
+
+    /// Stop the user's worker (aborted at its next await) and forget its
+    /// state. Returns the task, to wait for it.
+    pub fn stop(&self, user_hash: &str) -> Option<JoinHandle<()>> {
+        let handle = self.tasks.remove(user_hash).map(|(_, h)| h);
+        if let Some(h) = &handle {
+            h.abort();
+        }
+        self.bells.remove(user_hash);
+        self.creds.remove(user_hash);
+        SYNC_STATE.remove(user_hash);
+        BELLS.remove(user_hash);
+        URGENT.remove(user_hash);
+        handle
     }
 
     /// Hand a running worker the user's new password (after a password

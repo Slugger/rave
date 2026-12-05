@@ -46,6 +46,9 @@ pub struct ImageProxy {
     /// Only messages newer than this many days are prefetched on sync.
     pub prefetch_days: u32,
     prefetch_slots: Arc<Semaphore>,
+    /// The images are cached under the user's directory: a deleted user's is
+    /// not made again (see `crate::users::shutdown`).
+    gate: Arc<crate::users::gate::UserGate>,
 }
 
 static GLOBAL: OnceLock<Arc<ImageProxy>> = OnceLock::new();
@@ -101,7 +104,14 @@ impl ImageProxy {
             client,
             prefetch_days,
             prefetch_slots: Arc::new(Semaphore::new(4)),
+            gate: Arc::default(),
         })
+    }
+
+    /// Share the user gate of the database pools (see `DbPoolManager::gate`).
+    pub fn with_gate(mut self, gate: Arc<crate::users::gate::UserGate>) -> Self {
+        self.gate = gate;
+        self
     }
 
     pub fn secret(&self) -> &[u8] {
@@ -140,7 +150,7 @@ impl ImageProxy {
 
     /// The image for `url`, from the cache or fetched (and cached) now.
     pub async fn get(&self, user_hash: &str, url: &str) -> Result<(Vec<u8>, String), FetchError> {
-        if !is_safe_user_hash(user_hash) {
+        if !is_safe_user_hash(user_hash) || self.gate.is_deleted(user_hash) {
             return Err(FetchError::NotAllowed("bad user".into()));
         }
         let (data_path, ct_path, err_path) = self.cache_paths(user_hash, url);

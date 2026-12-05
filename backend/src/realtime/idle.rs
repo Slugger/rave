@@ -45,7 +45,11 @@ impl IdleManager {
         sync_worker_manager: Arc<crate::realtime::worker::SyncWorkerManager>,
     ) {
         let key = (user_hash.clone(), folder.clone());
-        self.subscribe(key, move || {
+        let closed = {
+            let (sync, user) = (sync_worker_manager.clone(), user_hash.clone());
+            move || sync.user_closed(&user)
+        };
+        self.subscribe(key, closed, move || {
             tokio::spawn(async move {
                 idle_loop(
                     &user_hash, &folder, &creds,
@@ -55,10 +59,15 @@ impl IdleManager {
         });
     }
 
-    fn subscribe(&self, key: (String, String), spawn: impl FnOnce() -> JoinHandle<()>) {
+    pub(crate) fn subscribe(&self, key: (String, String), closed: impl FnOnce() -> bool, spawn: impl FnOnce() -> JoinHandle<()>) {
         use dashmap::mapref::entry::Entry;
 
-        match self.tasks.entry(key) {
+        let entry = self.tasks.entry(key);
+        // Checked under the entry's lock, so `stop_user` sees what is added.
+        if closed() {
+            return;
+        }
+        match entry {
             Entry::Occupied(mut entry) => {
                 let task = entry.get_mut();
                 // idle_loop only returns if the session ended on its own;
@@ -111,6 +120,25 @@ impl IdleManager {
             entry.handle.abort();
             entry.handle = spawn(&folder);
         }
+    }
+
+    /// Stop all of a user's IDLE tasks whoever subscribed (see
+    /// `crate::users::shutdown`). Returns them, to wait for them.
+    pub fn stop_user(&self, user_hash: &str) -> Vec<JoinHandle<()>> {
+        let keys: Vec<(String, String)> = self.tasks.iter().filter(|e| e.key().0 == user_hash).map(|e| e.key().clone()).collect();
+        keys.into_iter()
+            .filter_map(|k| self.tasks.remove(&k))
+            .map(|(_, task)| {
+                task.handle.abort();
+                task.handle
+            })
+            .collect()
+    }
+
+    /// Whether an IDLE task is held for the user.
+    #[cfg(test)]
+    pub fn has_user(&self, user_hash: &str) -> bool {
+        self.tasks.iter().any(|e| e.key().0 == user_hash)
     }
 
     /// Release one subscription for a specific user + folder. The IDLE task
@@ -795,8 +823,8 @@ mod tests {
     async fn overlapping_sockets_share_one_task_until_last_disconnect() {
         let manager = IdleManager::new();
         let mut spawned = 0;
-        manager.subscribe(key(), || { spawned += 1; idle_forever() });
-        manager.subscribe(key(), || { spawned += 1; idle_forever() });
+        manager.subscribe(key(), || false, || { spawned += 1; idle_forever() });
+        manager.subscribe(key(), || false, || { spawned += 1; idle_forever() });
         assert_eq!(spawned, 1, "second socket must reuse the running task");
 
         manager.stop_idle("user", "INBOX").await;
@@ -811,7 +839,7 @@ mod tests {
     #[tokio::test]
     async fn last_disconnect_aborts_the_task() {
         let manager = IdleManager::new();
-        manager.subscribe(key(), idle_forever);
+        manager.subscribe(key(), || false, idle_forever);
         let probe = manager.tasks.get(&key()).unwrap().handle.abort_handle();
 
         manager.stop_idle("user", "INBOX").await;
@@ -822,13 +850,13 @@ mod tests {
     #[tokio::test]
     async fn finished_task_is_restarted_on_subscribe() {
         let manager = IdleManager::new();
-        manager.subscribe(key(), || tokio::spawn(async {}));
+        manager.subscribe(key(), || false, || tokio::spawn(async {}));
         while !manager.tasks.get(&key()).unwrap().handle.is_finished() {
             tokio::task::yield_now().await;
         }
 
         let mut respawned = false;
-        manager.subscribe(key(), || { respawned = true; idle_forever() });
+        manager.subscribe(key(), || false, || { respawned = true; idle_forever() });
         assert!(respawned);
         assert_eq!(manager.tasks.get(&key()).unwrap().subscribers, 2);
     }
@@ -836,8 +864,8 @@ mod tests {
     #[tokio::test]
     async fn users_are_independent() {
         let manager = IdleManager::new();
-        manager.subscribe(key(), idle_forever);
-        manager.subscribe(("other".into(), "INBOX".into()), idle_forever);
+        manager.subscribe(key(), || false, idle_forever);
+        manager.subscribe(("other".into(), "INBOX".into()), || false, idle_forever);
 
         manager.stop_idle("other", "INBOX").await;
         assert!(manager.tasks.get(&key()).is_some());

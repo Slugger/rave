@@ -28,6 +28,7 @@ mod search;
 mod secret_box;
 mod snippet;
 mod unsubscribe;
+mod users;
 mod snooze;
 mod web_push;
 #[cfg(test)]
@@ -129,11 +130,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Attachment text for the search index, when TIKA_URL is set.
     search::tika::init(&config);
 
-    // Create the Tantivy search engine for full-text indexing.
-    let search_engine = Arc::new(search::engine::SearchEngine::new(
-        std::path::PathBuf::from(&config.data_dir),
-    ));
-
     // Build the per-user SQLite connection pool manager and spawn its idle
     // eviction sweep.
     let db_pool_manager = Arc::new(db::pool::DbPoolManager::new(
@@ -143,6 +139,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.db_pool_max_users,
     ));
     Arc::clone(&db_pool_manager).spawn_eviction_sweep();
+
+    // The server database (users, administrators' log), migrated now.
+    let server_db = Arc::new(db::server::ServerDb::open(&config.data_dir)?);
+
+    // Create the Tantivy search engine for full-text indexing. It shares the
+    // pools' gate: a deleted user's index is not made again.
+    let search_engine = Arc::new(
+        search::engine::SearchEngine::new(std::path::PathBuf::from(&config.data_dir))
+            .with_gate(db_pool_manager.gate().clone()),
+    );
 
     // Message bodies outside the cache policy are dropped (they are in the
     // search index and on the IMAP server), and the disk space given back.
@@ -237,7 +243,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Privacy image proxy (remote images in mail), with a daily prune of images
     // nobody has looked at for 60 days.
     if config.image_proxy_enabled {
-        let proxy = Arc::new(image_proxy::ImageProxy::new(&config.data_dir, config.image_prefetch_days)?);
+        let proxy = Arc::new(
+            image_proxy::ImageProxy::new(&config.data_dir, config.image_prefetch_days)?
+                .with_gate(db_pool_manager.gate().clone()),
+        );
         image_proxy::install(Arc::clone(&proxy));
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(24 * 3600));
@@ -282,6 +291,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         link_proxy_secret,
         draft_locks: Arc::new(routes::drafts::DraftLocks::new()),
         db_pool_manager,
+        server_db,
         fetch: fetch_service,
     });
 

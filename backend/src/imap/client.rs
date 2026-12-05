@@ -50,6 +50,9 @@ pub const SEARCH_TEXT_BUDGET: std::time::Duration = std::time::Duration::from_se
 #[allow(dead_code)]
 #[async_trait]
 pub trait ImapClient: Send + Sync {
+    /// Close the connections kept for this login (see `crate::users::shutdown`).
+    fn forget_account(&self, _email: &str) {}
+
     /// List all folders (mailboxes) on the server.
     async fn list_folders(&self, creds: &ImapCredentials) -> Result<Vec<ImapFolder>, ImapError>;
 
@@ -628,6 +631,10 @@ impl RealImapClient {
 
 #[async_trait]
 impl ImapClient for RealImapClient {
+    fn forget_account(&self, email: &str) {
+        self.cache.forget(email);
+    }
+
     async fn folder_status(
         &self,
         creds: &ImapCredentials,

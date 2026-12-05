@@ -77,7 +77,37 @@ impl FetchService {
         }
     }
 
+    /// Stop fetching for a user (see `crate::users::shutdown`): their tasks
+    /// are aborted and returned, to wait for them. The supervisor leaves the
+    /// user alone until they save an account again.
+    pub fn stop_user(&self, user_hash: &str) -> Vec<JoinHandle<()>> {
+        self.workers.users.lock().unwrap().remove(user_hash);
+        let mut handles = Vec::new();
+        self.workers.tasks.lock().unwrap().retain(|(u, _), t| {
+            if u != user_hash {
+                return true;
+            }
+            t.handles.iter().for_each(JoinHandle::abort);
+            handles.append(&mut t.handles);
+            false
+        });
+        self.forget_session(user_hash);
+        self.account_locks.lock().unwrap().retain(|(u, _), _| u != user_hash);
+        self.tokens.forget_user(user_hash);
+        handles
+    }
+
+    /// Whether a fetch task runs for the user.
+    #[cfg(test)]
+    pub fn has_tasks(&self, user_hash: &str) -> bool {
+        self.workers.tasks.lock().unwrap().keys().any(|(u, _)| u == user_hash)
+    }
+
     async fn supervise_user(self: &Arc<Self>, user_hash: &str) {
+        if self.db.gate().is_closed(user_hash) {
+            self.stop_user(user_hash);
+            return;
+        }
         let accounts = match db::pool::with_user_db(&self.db, user_hash, db::fetch_accounts::list_accounts).await {
             Ok(a) => a,
             Err(e) => {
@@ -167,6 +197,10 @@ impl FetchService {
     async fn folder_task(self: Arc<Self>, user: String, id: i64, role: Role, wake: Arc<Notify>) {
         let mut backoff = Duration::from_secs(5);
         loop {
+            // Started just as the user was shut down: let it go.
+            if self.db.gate().is_closed(&user) {
+                return;
+            }
             let wait = match self.watch_folder(&user, id, role, &wake).await {
                 Ok(()) => return,
                 Err(e) if e.is_auth() => AUTH_RETRY,
@@ -210,6 +244,10 @@ impl FetchService {
             return Ok(());
         };
         loop {
+            if self.db.gate().is_closed(user) {
+                session.logout().await;
+                return Ok(());
+            }
             let result = {
                 let lock = self.account_lock(user, id);
                 let _one = lock.lock().await;

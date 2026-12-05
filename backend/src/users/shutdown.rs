@@ -1,0 +1,527 @@
+//! Shut one user down without stopping the server: before their data is
+//! deleted, and when an administrator disables them or resets their password.
+//!
+//! Rave keeps per-user state in many places; this is the one list of them.
+//! `shutdown_user` closes the user's gate first (`super::gate`), so nothing
+//! that starts work on its own (sync, outbox, IDLE, background watch,
+//! fetching, a session restored from disk) revives them meanwhile, then:
+//!
+//! - signs out their sessions: in memory, and the persisted files of
+//!   sessions not restored since a restart (found through the user's
+//!   `sessions` table; one from before that table cannot be found, but the
+//!   auth guard refuses it while the gate is closed);
+//! - forgets the background watch's stored login and the push subscriptions
+//!   (as signing out of the last session does);
+//! - stops the sync, outbox, IDLE and fetch tasks and waits for them;
+//! - closes the event bus channel (open WebSockets end), the IMAP
+//!   connections kept for their login, the search index;
+//! - drops their database pool once its connections are back, closing the file.
+//!
+//! The gate stays closed until the user signs in again. In-memory caches of
+//! a few bytes per user (folder flags, snooze and sieve locks, sync and push
+//! timestamps) are left: they hold no files and are rebuilt when needed.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use tokio::task::JoinHandle;
+
+use crate::auth::session::SessionStore;
+use crate::db;
+use crate::db::pool::DbPoolManager;
+use crate::db::server::ServerDb;
+use crate::fetch::FetchService;
+use crate::imap::client::ImapClient;
+use crate::realtime::events::EventBus;
+use crate::realtime::idle::IdleManager;
+use crate::realtime::outbox_worker::OutboxWorkerManager;
+use crate::realtime::worker::SyncWorkerManager;
+use crate::search::engine::SearchEngine;
+
+/// How long each step waits for work still running (a sync cycle's database
+/// call, an index commit) before going on without it.
+const WAIT: Duration = Duration::from_secs(10);
+
+/// The services that hold per-user state. The background watch, Web Push and
+/// the image proxy are process-wide singletons, reached through their `global()`.
+#[derive(Clone)]
+pub struct UserServices {
+    pub data_dir: String,
+    pub store: Arc<SessionStore>,
+    pub db_pool_manager: Arc<DbPoolManager>,
+    pub search_engine: Arc<SearchEngine>,
+    pub sync_worker_manager: Arc<SyncWorkerManager>,
+    pub outbox_worker_manager: Arc<OutboxWorkerManager>,
+    pub idle_manager: Arc<IdleManager>,
+    pub event_bus: Arc<EventBus>,
+    pub imap_client: Arc<dyn ImapClient>,
+    pub server_db: Arc<ServerDb>,
+    pub fetch: Option<Arc<FetchService>>,
+}
+
+impl UserServices {
+    #[allow(dead_code)] // for the administration routes
+    pub fn from_app(svc: &crate::routes::AppServices) -> Self {
+        Self {
+            data_dir: svc.config.data_dir.clone(),
+            store: svc.store.clone(),
+            db_pool_manager: svc.db_pool_manager.clone(),
+            search_engine: svc.search_engine.clone(),
+            sync_worker_manager: svc.sync_worker_manager.clone(),
+            outbox_worker_manager: svc.outbox_worker_manager.clone(),
+            idle_manager: svc.idle_manager.clone(),
+            event_bus: svc.event_bus.clone(),
+            imap_client: svc.imap_client.clone(),
+            server_db: svc.server_db.clone(),
+            fetch: svc.fetch.clone(),
+        }
+    }
+}
+
+/// What `shutdown_user` did.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+pub struct ShutdownReport {
+    /// Sessions signed out in memory.
+    pub sessions: usize,
+    /// Sessions known from the user's `sessions` table (their persisted
+    /// files deleted, whether or not they were in memory).
+    pub session_records: usize,
+    /// Background tasks stopped (sync, outbox, IDLE, fetch).
+    pub tasks: usize,
+    /// Steps that did not finish within the wait; what they waited for ends
+    /// on its own (and finds the user closed).
+    pub timed_out: Vec<&'static str>,
+}
+
+/// Shut the user down (see the module docs). Safe to call for a user who is
+/// not signed in, or twice.
+#[allow(dead_code)] // for the administration routes
+pub async fn shutdown_user(ctx: &UserServices, user_hash: &str) -> ShutdownReport {
+    let mut report = ShutdownReport::default();
+    ctx.db_pool_manager.gate().close(user_hash);
+
+    // Logins first: the IMAP connections are kept per login, and the
+    // sessions that know it are about to go.
+    let mut logins = ctx.store.user_logins(user_hash);
+    if let Some(watch) = crate::realtime::background::global()
+        && let Some(creds) = watch.creds(user_hash)
+    {
+        logins.push(creds.email);
+    }
+    let hash = user_hash.to_string();
+    match db::server::with_server_db(&ctx.server_db, move |c| db::server::logins_for_hash(c, &hash)).await {
+        Ok(known) => logins.extend(known),
+        Err(e) => tracing::warn!(error = %e, "Shutdown: could not read the server database"),
+    }
+    logins.sort();
+    logins.dedup();
+
+    report.sessions = ctx.store.remove_user(user_hash);
+    // Only a user with a database has session records; asking would create one.
+    if Path::new(&ctx.data_dir).join(user_hash).join("db.sqlite").exists() {
+        report.session_records = forget_persisted_sessions(ctx, user_hash).await;
+    }
+
+    // The steps that need the database come before its pool is closed.
+    if let Some(watch) = crate::realtime::background::global() {
+        watch.forget(user_hash).await;
+    }
+    if let Some(push) = crate::web_push::global() {
+        push.unsubscribe_all(user_hash).await;
+    }
+
+    let mut tasks: Vec<JoinHandle<()>> = Vec::new();
+    tasks.extend(ctx.sync_worker_manager.stop(user_hash));
+    tasks.extend(ctx.outbox_worker_manager.stop(user_hash));
+    tasks.extend(ctx.idle_manager.stop_user(user_hash));
+    if let Some(fetch) = &ctx.fetch {
+        tasks.extend(fetch.stop_user(user_hash));
+    }
+    report.tasks = tasks.len();
+    if tokio::time::timeout(WAIT, futures::future::join_all(tasks)).await.is_err() {
+        report.timed_out.push("tasks");
+    }
+
+    ctx.event_bus.drop_user(user_hash).await;
+    for login in &logins {
+        ctx.imap_client.forget_account(login);
+    }
+    if !close_search_index(ctx, user_hash).await {
+        report.timed_out.push("search index");
+    }
+    if !close_pool(&ctx.db_pool_manager, user_hash).await {
+        report.timed_out.push("database");
+    }
+
+    tracing::info!(
+        sessions = report.sessions,
+        tasks = report.tasks,
+        timed_out = ?report.timed_out,
+        "User shut down"
+    );
+    report
+}
+
+/// Delete the persisted files of every session the user's `sessions` table
+/// knows (also those not restored since a restart) and the rows. Returns
+/// how many rows there were.
+async fn forget_persisted_sessions(ctx: &UserServices, user_hash: &str) -> usize {
+    let rows = match db::pool::with_user_db(&ctx.db_pool_manager, user_hash, db::sessions::list).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::warn!(error = %e, "Shutdown: could not read the sessions");
+            return 0;
+        }
+    };
+    for file in rows.iter().filter_map(|r| r.file.as_deref()) {
+        ctx.store.delete_persisted(file);
+    }
+    let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+    let count = ids.len();
+    if let Err(e) = db::pool::with_user_db(&ctx.db_pool_manager, user_hash, move |c| db::sessions::delete(c, &ids)).await {
+        tracing::warn!(error = %e, "Shutdown: could not delete the session records");
+    }
+    count
+}
+
+/// Drop the search engine's handles once a write in progress is done.
+async fn close_search_index(ctx: &UserServices, user_hash: &str) -> bool {
+    let (engine, user) = (ctx.search_engine.clone(), user_hash.to_string());
+    tokio::time::timeout(WAIT, tokio::task::spawn_blocking(move || engine.close_user(&user))).await.is_ok()
+}
+
+/// Take the user's pool out of the manager and drop it once no connection is
+/// checked out (dropping it closes the database file). False if one still
+/// was after the wait; it is dropped anyway and closes when returned.
+async fn close_pool(db_pool_manager: &DbPoolManager, user_hash: &str) -> bool {
+    let Some(pool) = db_pool_manager.take_pool(user_hash) else {
+        return true;
+    };
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let state = pool.state();
+        if state.idle_connections == state.connections {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Shut the user down and delete `DATA_DIR/<user_hash>`: their database,
+/// search index, cached images and attachments. Their mail on the mail
+/// server and their row in the server database are not touched. The user's
+/// files stay off limits until they sign in again (a new, empty Rave).
+#[allow(dead_code)] // for the administration routes
+pub async fn delete_user_data(ctx: &UserServices, user_hash: &str) -> Result<ShutdownReport, String> {
+    if !db::pool::valid_user_hash(user_hash) {
+        return Err("Not a user".to_string());
+    }
+    // The shutdown still needs the database (stored logins, session records).
+    let report = shutdown_user(ctx, user_hash).await;
+
+    let gate = ctx.db_pool_manager.gate();
+    if !gate.begin_delete(user_hash) {
+        return Err("This user's data is already being deleted".to_string());
+    }
+    // Opened again between the shutdown and the gate (a timer, a request
+    // that was under way): close it once more, now for good.
+    close_search_index(ctx, user_hash).await;
+    close_pool(&ctx.db_pool_manager, user_hash).await;
+
+    let (data_dir, user) = (ctx.data_dir.clone(), user_hash.to_string());
+    let removed = tokio::task::spawn_blocking(move || remove_user_dir(Path::new(&data_dir), &user))
+        .await
+        .map_err(|e| format!("Removing the data failed: {e}"))
+        .and_then(|r| r);
+    gate.end_delete(user_hash);
+    removed?;
+    tracing::info!("User data deleted");
+    Ok(report)
+}
+
+/// Remove `data_dir/<user_hash>`: renamed out of the way first (one step,
+/// so no half-deleted directory is left under the user's name), then
+/// deleted. A symlink is refused, never followed.
+fn remove_user_dir(data_dir: &Path, user_hash: &str) -> Result<(), String> {
+    if !db::pool::valid_user_hash(user_hash) {
+        return Err("Not a user".to_string());
+    }
+    let dir = data_dir.join(user_hash);
+    let meta = match std::fs::symlink_metadata(&dir) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("Cannot read the user's directory: {e}")),
+    };
+    if !meta.file_type().is_dir() {
+        return Err("The user's data is not a plain directory; left as it is".to_string());
+    }
+    // `.`-prefixed: not a user directory to anything that scans DATA_DIR.
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let doomed = data_dir.join(format!(".deleting-{user_hash}-{nonce}"));
+    std::fs::rename(&dir, &doomed).map_err(|e| format!("Cannot move the user's directory aside: {e}"))?;
+    // remove_dir_all removes symlinks inside without following them.
+    std::fs::remove_dir_all(&doomed).map_err(|e| format!("Cannot delete the user's data: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::session::ServerEndpoint;
+    use crate::auth::session_persist::SessionPersist;
+    use crate::auth::user_data::{hash_email, provision_user_data};
+    use crate::imap::client::ImapCredentials;
+    use crate::imap::client::mock::MockImapClient;
+
+    const ANNA: &str = "anna@example.com";
+    const BOB: &str = "bob@example.com";
+
+    struct Env {
+        _tmp: tempfile::TempDir,
+        ctx: UserServices,
+        anna: String,
+        bob: String,
+    }
+
+    fn env() -> Env {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap().to_string();
+        let config: crate::config::AppConfig =
+            figment::Figment::new().merge(("data_dir", data_dir.clone())).extract().unwrap();
+        let config = Arc::new(config);
+        let (anna, bob) = (hash_email(ANNA), hash_email(BOB));
+        provision_user_data(&data_dir, &anna).unwrap();
+        provision_user_data(&data_dir, &bob).unwrap();
+
+        let db_pool_manager = Arc::new(DbPoolManager::new(data_dir.clone(), 4, Duration::from_secs(600), 50));
+        let search_engine = Arc::new(
+            SearchEngine::new(tmp.path().to_path_buf()).with_gate(db_pool_manager.gate().clone()),
+        );
+        let imap_client: Arc<dyn ImapClient> = Arc::new(MockImapClient::new());
+        let smtp_client: Arc<dyn crate::smtp::client::SmtpClient> = Arc::new(crate::smtp::client::mock::MockSmtpClient::new());
+        let transport = Arc::new(crate::mail_transport::MailTransport::from_config(&config));
+        let event_bus = Arc::new(EventBus::new());
+        let store = SessionStore::new(Duration::from_secs(3600))
+            .with_persistence(SessionPersist::new(tmp.path().join("sessions")).unwrap());
+        let fetch = crate::fetch::fake::service(db_pool_manager.clone(), Default::default(), None);
+        let ctx = UserServices {
+            data_dir,
+            store: Arc::new(store),
+            search_engine: search_engine.clone(),
+            sync_worker_manager: Arc::new(SyncWorkerManager::new(
+                config.clone(),
+                imap_client.clone(),
+                event_bus.clone(),
+                search_engine,
+                smtp_client.clone(),
+                transport.clone(),
+                db_pool_manager.clone(),
+            )),
+            outbox_worker_manager: Arc::new(OutboxWorkerManager::new(
+                config,
+                imap_client.clone(),
+                smtp_client,
+                transport,
+                event_bus.clone(),
+                db_pool_manager.clone(),
+            )),
+            idle_manager: Arc::new(IdleManager::new()),
+            event_bus,
+            imap_client,
+            server_db: Arc::new(ServerDb::open_in_memory()),
+            fetch: Some(Arc::new(fetch)),
+            db_pool_manager,
+        };
+        Env { _tmp: tmp, ctx, anna, bob }
+    }
+
+    fn creds(login: &str) -> ImapCredentials {
+        ImapCredentials {
+            host: "imap.example.com".into(),
+            port: 993,
+            tls: true,
+            email: login.into(),
+            password: crate::test_support::FAKE_PASSWORD.into(),
+        }
+    }
+
+    /// Sign in as `login` in a new browser and record the session row, as login does.
+    async fn sign_in(ctx: &UserServices, store: &SessionStore, login: &str) -> String {
+        let user_hash = hash_email(login);
+        let browser = store.create_browser();
+        let endpoint = || ServerEndpoint { host: "imap.example.com".into(), port: 993, tls: true };
+        let (token, _) = store.add_account_to_browser(
+            &browser,
+            login.into(),
+            crate::test_support::FAKE_PASSWORD.into(),
+            user_hash.clone(),
+            endpoint(),
+            endpoint(),
+        );
+        let client = crate::routes::sessions::ClientInfo { user_agent: "test".into(), ip: "192.0.2.1".into() };
+        crate::routes::sessions::record_sign_in(store, &ctx.db_pool_manager, &user_hash, &token, &client).await;
+        super::super::record_login(&ctx.server_db, login, &user_hash).await;
+        token
+    }
+
+    /// Everything that runs for a signed-in user: sync, outbox, IDLE, a
+    /// fetch account, an open search index and database.
+    async fn start_everything(ctx: &UserServices, login: &str) {
+        let user_hash = hash_email(login);
+        ctx.sync_worker_manager.ensure_worker(user_hash.clone(), creds(login));
+        ctx.outbox_worker_manager.ensure_worker(user_hash.clone(), login.into(), crate::test_support::FAKE_PASSWORD.into());
+        ctx.idle_manager.subscribe((user_hash.clone(), "INBOX".into()), || false, || {
+            tokio::spawn(std::future::pending())
+        });
+        let fetch = ctx.fetch.as_ref().unwrap();
+        let seal = fetch.sealer(&user_hash);
+        let fields = crate::db::fetch_accounts::AccountFields {
+            name: "Other".into(),
+            host: "imap.example.org".into(),
+            port: 993,
+            security: "tls".into(),
+            username: login.into(),
+            auth: "password".into(),
+            fetch_spam: false,
+            enabled: true,
+            apply_filters: false,
+            cleanup_days: None,
+            backfill_days: None,
+            local_login: login.into(),
+            deliver_folder: None,
+        };
+        db::pool::with_user_db(&ctx.db_pool_manager, &user_hash, move |c| {
+            crate::db::fetch_accounts::insert_account_sealed(c, &fields, |id| seal(id, b"secret"), 0)
+        })
+        .await
+        .unwrap();
+        fetch.accounts_changed(&user_hash).await;
+        ctx.search_engine.open_user_index(&user_hash).unwrap();
+        db::pool::with_user_db(&ctx.db_pool_manager, &user_hash, |_| Ok(())).await.unwrap();
+    }
+
+    fn running(ctx: &UserServices, user_hash: &str) -> [bool; 6] {
+        [
+            ctx.sync_worker_manager.is_running(user_hash),
+            ctx.outbox_worker_manager.is_running(user_hash),
+            ctx.idle_manager.has_user(user_hash),
+            ctx.fetch.as_ref().unwrap().has_tasks(user_hash),
+            ctx.search_engine.is_open(user_hash),
+            ctx.db_pool_manager.has_pool(user_hash),
+        ]
+    }
+
+    #[tokio::test]
+    async fn shutdown_stops_one_user_and_leaves_the_other() {
+        let Env { _tmp, ctx, anna, bob } = env();
+        let store = ctx.store.clone();
+        sign_in(&ctx, &store, ANNA).await;
+        sign_in(&ctx, &store, ANNA).await;
+        sign_in(&ctx, &store, BOB).await;
+        // A session persisted before a restart and not restored since: only
+        // its file and its row are left.
+        let before_restart = SessionStore::new(Duration::from_secs(3600))
+            .with_persistence(SessionPersist::new(Path::new(&ctx.data_dir).join("sessions")).unwrap());
+        let old_token = sign_in(&ctx, &before_restart, ANNA).await;
+        let old_file = store.persisted_file(&old_token).unwrap();
+        assert!(store.persisted_last_active(&old_file).is_some());
+
+        start_everything(&ctx, ANNA).await;
+        start_everything(&ctx, BOB).await;
+        assert_eq!(running(&ctx, &anna), [true; 6]);
+        assert_eq!(running(&ctx, &bob), [true; 6]);
+
+        let report = shutdown_user(&ctx, &anna).await;
+        assert_eq!(report.sessions, 2);
+        assert_eq!(report.session_records, 3);
+        assert_eq!(report.tasks, 4, "sync, outbox, IDLE and one fetch task");
+        assert!(report.timed_out.is_empty(), "{:?}", report.timed_out);
+
+        assert!(!store.has_user_sessions(&anna));
+        assert!(store.persisted_last_active(&old_file).is_none(), "the persisted session is gone too");
+        assert_eq!(running(&ctx, &anna), [false; 6]);
+
+        // Nothing starts again for her until she signs in.
+        ctx.sync_worker_manager.ensure_worker(anna.clone(), creds(ANNA));
+        ctx.outbox_worker_manager.ensure_worker(anna.clone(), ANNA.into(), "pw".into());
+        ctx.fetch.as_ref().unwrap().accounts_changed(&anna).await;
+        assert!(!ctx.sync_worker_manager.is_running(&anna));
+        assert!(!ctx.outbox_worker_manager.is_running(&anna));
+        assert!(!ctx.fetch.as_ref().unwrap().has_tasks(&anna));
+        assert!(!ctx.db_pool_manager.has_pool(&anna));
+
+        // No file is held: the database can go, and is made anew on use.
+        let db_file = Path::new(&ctx.data_dir).join(&anna).join("db.sqlite");
+        std::fs::remove_file(&db_file).unwrap();
+        db::pool::with_user_db(&ctx.db_pool_manager, &anna, |c| {
+            c.execute_batch("CREATE TABLE t (x INTEGER)").map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap();
+        assert!(db_file.exists());
+
+        // Bob is untouched.
+        assert!(store.has_user_sessions(&bob));
+        assert_eq!(running(&ctx, &bob), [true; 6]);
+        let bob_sessions = db::pool::with_user_db(&ctx.db_pool_manager, &bob, db::sessions::list).await.unwrap();
+        assert_eq!(bob_sessions.len(), 1);
+
+        // Signing in opens her again.
+        assert!(ctx.db_pool_manager.gate().reopen(&anna));
+        ctx.sync_worker_manager.ensure_worker(anna.clone(), creds(ANNA));
+        assert!(ctx.sync_worker_manager.is_running(&anna));
+    }
+
+    #[tokio::test]
+    async fn delete_removes_the_directory_only() {
+        let Env { _tmp, ctx, anna, bob } = env();
+        let store = ctx.store.clone();
+        sign_in(&ctx, &store, ANNA).await;
+        sign_in(&ctx, &store, BOB).await;
+        start_everything(&ctx, ANNA).await;
+
+        let report = delete_user_data(&ctx, &anna).await.unwrap();
+        assert_eq!(report.sessions, 1);
+        let dir = Path::new(&ctx.data_dir).join(&anna);
+        assert!(!dir.exists());
+        assert!(Path::new(&ctx.data_dir).join(&bob).join("db.sqlite").exists());
+        assert!(std::fs::read_dir(&ctx.data_dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with(".deleting")));
+
+        // Nothing makes the directory again before she signs in.
+        assert!(db::pool::with_user_db(&ctx.db_pool_manager, &anna, |_| Ok(())).await.is_err());
+        assert!(ctx.search_engine.open_user_index(&anna).is_err());
+        assert!(!dir.exists());
+        // The server database keeps her row (the administrator's view).
+        let a = anna.clone();
+        let logins = db::server::with_server_db(&ctx.server_db, move |c| db::server::logins_for_hash(c, &a)).await.unwrap();
+        assert_eq!(logins, [ANNA]);
+
+        // Signing in again starts afresh.
+        assert!(ctx.db_pool_manager.gate().reopen(&anna));
+        provision_user_data(&ctx.data_dir, &anna).unwrap();
+        db::pool::with_user_db(&ctx.db_pool_manager, &anna, |_| Ok(())).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn delete_refuses_what_is_not_a_user_directory() {
+        let Env { _tmp, ctx, .. } = env();
+        for bad in ["", "..", "../etc", "sessions", "ab/cd"] {
+            assert!(delete_user_data(&ctx, bad).await.is_err(), "{bad}");
+        }
+        assert!(Path::new(&ctx.data_dir).join("sessions").is_dir());
+
+        // A symlink in the user's place is not followed.
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("keep"), b"x").unwrap();
+        let link = hash_email("carl@example.com");
+        std::os::unix::fs::symlink(outside.path(), Path::new(&ctx.data_dir).join(&link)).unwrap();
+        assert!(delete_user_data(&ctx, &link).await.is_err());
+        assert!(outside.path().join("keep").exists());
+        // A user who never signed in has nothing to delete.
+        assert!(delete_user_data(&ctx, &hash_email("dora@example.com")).await.is_ok());
+    }
+}
