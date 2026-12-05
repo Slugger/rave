@@ -72,7 +72,9 @@ export function CleanupPanel({ account }: { account: FetchAccount }) {
                         ? t("keptMissingHere")
                         : m.reason === "deleted_elsewhere"
                           ? t("keptDeletedElsewhere")
-                          : t("keptNotHere")}
+                          : m.reason === "imported"
+                            ? t("keptImported")
+                            : t("keptNotHere")}
                 </li>
               ))}
             </ul>

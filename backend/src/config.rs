@@ -287,6 +287,13 @@ pub struct AppConfig {
     #[serde(default = "default_fetch_max_accounts")]
     pub fetch_max_accounts: u32,
 
+    /// "Import the whole account" (Gmail): the most it downloads from one
+    /// account in 24 hours, in MB (counting the ongoing fetch too). Gmail
+    /// allows about 2500 MB a day per account across all mail programs and
+    /// locks IMAP for up to a day when it is exceeded.
+    #[serde(default = "default_fetch_import_daily_mb")]
+    pub fetch_import_daily_mb: u32,
+
     /// FOR TESTING ONLY: allow other accounts over unencrypted IMAP (e.g. a
     /// GreenMail test server). Never set this in production: the password and
     /// all mail would cross the network in clear text.
@@ -442,6 +449,10 @@ fn default_fetch_max_parallel_downloads() -> u32 {
 
 fn default_fetch_max_accounts() -> u32 {
     10
+}
+
+fn default_fetch_import_daily_mb() -> u32 {
+    2048
 }
 
 fn default_lmtp_port() -> u16 {
@@ -625,6 +636,7 @@ mod tests {
         assert!(config.fetch_accounts_enabled);
         assert_eq!((config.fetch_max_message_mb, config.fetch_max_accounts, config.fetch_max_parallel_downloads), (50, 10, 4));
         assert_eq!(config.fetch_allowed_ports, "993,143");
+        assert_eq!(config.fetch_import_daily_mb, 2048);
         assert!(!config.fetch_allow_private_hosts);
         assert!(!config.fetch_allow_plain_imap);
         assert!(config.lmtp_host.is_none());

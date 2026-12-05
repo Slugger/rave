@@ -7,7 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::sync::Notify;
 
-use super::remote::{RemoteConnector, RemoteFolder, RemoteLogin, RemoteMeta, RemoteSession, Selected};
+use super::remote::{GmailMeta, RemoteConnector, RemoteFolder, RemoteLogin, RemoteMeta, RemoteSession, Selected};
 use super::{codes, FetchError, FetchService, LmtpTarget};
 use crate::db;
 
@@ -18,6 +18,12 @@ pub struct FakeMessage {
     pub reported_size: Option<u32>,
     pub flags: Vec<String>,
     pub internal_date: chrono::DateTime<chrono::FixedOffset>,
+    /// Gmail: X-GM-LABELS as sent (`\Inbox`, modified UTF-7), X-GM-MSGID,
+    /// X-GM-THRID, and the inbox categories it is in (`promotions`, ...).
+    pub labels: Vec<String>,
+    pub gm_msgid: u64,
+    pub gm_thrid: u64,
+    pub categories: Vec<String>,
 }
 
 #[derive(Default, Debug)]
@@ -41,6 +47,23 @@ pub struct FakeState {
     /// (folder, n): the n-th SELECT of the folder finds it renumbered.
     pub renumber_on_select: Option<(String, usize)>,
     pub selects: std::collections::HashMap<String, usize>,
+    /// CAPABILITY (Gmail: X-GM-EXT-1).
+    pub capabilities: Vec<String>,
+    /// Gmail ids handed out so far.
+    pub last_msgid: u64,
+    /// A FETCH with X-GM-LABELS of these fails to parse (a label sent as a
+    /// literal) and leaves the session broken, as the real one does.
+    pub bad_labels: std::collections::HashSet<u32>,
+    /// Any meta FETCH of these fails.
+    pub bad_meta: std::collections::HashSet<u32>,
+    /// Downloading these fails.
+    pub bad_body: std::collections::HashSet<u32>,
+    /// Logins fail with this (e.g. Gmail's lockout ALERT).
+    pub connect_error: Option<FetchError>,
+    /// GETQUOTAROOT usage.
+    pub storage_used: Option<u64>,
+    /// UIDs whose body was downloaded, in order.
+    pub downloads: Vec<u32>,
 }
 
 /// A fake server; clones share it.
@@ -93,9 +116,53 @@ impl FakeRemote {
         f.next_uid += 1;
         f.messages.insert(
             uid,
-            FakeMessage { raw: raw.into_bytes(), reported_size: None, flags: flags.iter().map(|f| f.to_string()).collect(), internal_date: date.fixed_offset() },
+            FakeMessage {
+                raw: raw.into_bytes(),
+                reported_size: None,
+                flags: flags.iter().map(|f| f.to_string()).collect(),
+                internal_date: date.fixed_offset(),
+                labels: Vec::new(),
+                gm_msgid: 0,
+                gm_thrid: 0,
+                categories: Vec::new(),
+            },
         );
         uid
+    }
+
+    /// A Gmail server with All Mail under a localised name (`\All`), Sent,
+    /// Drafts, Spam and Trash, offering X-GM-EXT-1.
+    pub fn gmail_localised() -> Self {
+        let r = FakeRemote::new();
+        r.folder("[Gmail]", &["\\Noselect"]);
+        r.folder("[Gmail]/Alla mail", &["\\All"]);
+        r.folder("[Gmail]/Skickat", &["\\Sent"]);
+        r.folder("[Gmail]/Utkast", &["\\Drafts"]);
+        r.folder("[Gmail]/Skr&AOQ-ppost", &["\\Junk"]);
+        r.folder("[Gmail]/Papperskorgen", &["\\Trash"]);
+        r.state.lock().unwrap().capabilities = vec!["IMAP4REV1".into(), "X-GM-EXT-1".into(), "UIDPLUS".into()];
+        r
+    }
+
+    /// Add a Gmail message to `folder` (All Mail) with labels; `cat:x`
+    /// among them puts it in inbox category x. Returns its UID; its
+    /// X-GM-MSGID is 1000 + a counter.
+    pub fn add_gmail(&self, folder: &str, message_id: Option<&str>, subject: &str, days_ago: i64, flags: &[&str], labels: &[&str]) -> u32 {
+        let uid = self.add(folder, message_id, subject, days_ago, flags);
+        let mut s = self.state.lock().unwrap();
+        s.last_msgid += 1;
+        let id = 1000 + s.last_msgid;
+        let m = s.folders.get_mut(folder).unwrap().messages.get_mut(&uid).unwrap();
+        m.labels = labels.iter().filter(|l| !l.starts_with("cat:")).map(|l| l.to_string()).collect();
+        m.categories = labels.iter().filter_map(|l| l.strip_prefix("cat:")).map(str::to_string).collect();
+        m.gm_msgid = id;
+        m.gm_thrid = id;
+        uid
+    }
+
+    /// The Gmail id of a message.
+    pub fn msgid(&self, folder: &str, uid: u32) -> u64 {
+        self.state.lock().unwrap().folders[folder].messages[&uid].gm_msgid
     }
 
     /// Renumber a folder (as after a server rebuild): new UIDVALIDITY, new UIDs.
@@ -145,18 +212,31 @@ impl RemoteConnector for FakeRemote {
         if login.password != s.password {
             return Err(FetchError::new(codes::AUTH_FAILED, "rejected"));
         }
+        if let Some(e) = s.connect_error.clone() {
+            return Err(e);
+        }
         s.logins += 1;
-        Ok(Box::new(FakeSession { server: self.clone(), selected: None }))
+        Ok(Box::new(FakeSession { server: self.clone(), selected: None, broken: false }))
     }
 }
 
 pub struct FakeSession {
     server: FakeRemote,
     selected: Option<String>,
+    /// A command failed: like the real session, nothing works until a reconnect.
+    broken: bool,
 }
 
 impl FakeSession {
+    fn alive(&self) -> Result<(), FetchError> {
+        if self.broken {
+            return Err(FetchError::new(codes::PROTOCOL, "connection lost"));
+        }
+        Ok(())
+    }
+
     fn with<T>(&self, f: impl FnOnce(&mut FakeFolder) -> T) -> Result<T, FetchError> {
+        self.alive()?;
         let mut s = self.server.state.lock().unwrap();
         let name = self.selected.as_ref().ok_or_else(|| FetchError::new(codes::PROTOCOL, "nothing selected"))?;
         Ok(f(s.folders.get_mut(name).unwrap()))
@@ -166,11 +246,13 @@ impl FakeSession {
 #[async_trait]
 impl RemoteSession for FakeSession {
     async fn list_folders(&mut self) -> Result<Vec<RemoteFolder>, FetchError> {
+        self.alive()?;
         let s = self.server.state.lock().unwrap();
         Ok(s.folders.iter().map(|(n, f)| RemoteFolder { name: n.clone(), attributes: f.attributes.clone() }).collect())
     }
 
     async fn select(&mut self, folder: &str) -> Result<Selected, FetchError> {
+        self.alive()?;
         let renumber = {
             let mut s = self.server.state.lock().unwrap();
             let n = s.selects.entry(folder.to_string()).or_default();
@@ -237,10 +319,97 @@ impl RemoteSession for FakeSession {
     }
 
     async fn fetch_raw(&mut self, uid: u32, max: u32) -> Result<Option<Vec<u8>>, FetchError> {
+        self.alive()?;
+        if self.server.state.lock().unwrap().bad_body.contains(&uid) {
+            self.broken = true;
+            return Err(FetchError::new(codes::PROTOCOL, "connection reset"));
+        }
         let raw = self
             .with(|f| f.messages.get(&uid).map(|m| m.raw.clone()))?
-            .ok_or_else(|| FetchError::new(codes::PROTOCOL, "gone"))?;
+            .ok_or_else(|| FetchError::new(codes::PROTOCOL, &format!("Message {uid} is gone")))?;
+        self.server.state.lock().unwrap().downloads.push(uid);
         Ok((raw.len() <= max as usize).then_some(raw))
+    }
+
+    async fn capabilities(&mut self) -> Result<Vec<String>, FetchError> {
+        self.alive()?;
+        Ok(self.server.state.lock().unwrap().capabilities.clone())
+    }
+
+    async fn fetch_gmail_meta(&mut self, uids: &[u32], labels: bool) -> Result<Vec<GmailMeta>, FetchError> {
+        self.alive()?;
+        {
+            let s = self.server.state.lock().unwrap();
+            if !s.capabilities.iter().any(|c| c == "X-GM-EXT-1") {
+                return Err(FetchError::new(codes::PROTOCOL, "BAD unknown fetch item"));
+            }
+            let bad = uids.iter().any(|u| s.bad_meta.contains(u) || (labels && s.bad_labels.contains(u)));
+            drop(s);
+            if bad {
+                self.broken = true;
+                return Err(FetchError::new(codes::PROTOCOL, "Parse error in FETCH response"));
+            }
+        }
+        let metas = self.fetch_meta(uids).await?;
+        self.with(|f| {
+            metas
+                .into_iter()
+                .map(|meta| {
+                    let m = &f.messages[&meta.uid];
+                    GmailMeta { msgid: Some(m.gm_msgid), thrid: Some(m.gm_thrid), labels: labels.then(|| m.labels.clone()), meta }
+                })
+                .collect()
+        })
+    }
+
+    /// `UID a:b`, `UID a:*` and `UID <set> X-GM-RAW "category:x"` /
+    /// `X-GM-LABELS \X`, as the import asks them.
+    async fn search_uids(&mut self, criteria: &str) -> Result<Vec<u32>, FetchError> {
+        self.alive()?;
+        let rest = criteria.strip_prefix("UID ").ok_or_else(|| FetchError::new(codes::PROTOCOL, "BAD search"))?;
+        let (set, filter) = rest.split_once(' ').map(|(a, b)| (a, Some(b))).unwrap_or((rest, None));
+        let in_set = |uid: u32| {
+            set.split(',').any(|part| match part.split_once(':') {
+                Some((lo, hi)) => {
+                    let lo: u32 = lo.parse().unwrap_or(u32::MAX);
+                    let hi: u32 = if hi == "*" { u32::MAX } else { hi.parse().unwrap_or(0) };
+                    (lo.min(hi)..=lo.max(hi)).contains(&uid)
+                }
+                None => part.parse::<u32>().ok() == Some(uid),
+            })
+        };
+        self.with(|f| {
+            let mut out: Vec<u32> = f
+                .messages
+                .iter()
+                .filter(|(u, _)| in_set(**u))
+                .filter(|(_, m)| match filter {
+                    None => true,
+                    Some(fl) => {
+                        if let Some(cat) = fl.strip_prefix("X-GM-RAW \"category:").and_then(|c| c.strip_suffix('"')) {
+                            m.categories.iter().any(|c| c == cat)
+                        } else if let Some(label) = fl.strip_prefix("X-GM-LABELS ") {
+                            m.labels.iter().any(|l| l.eq_ignore_ascii_case(label))
+                        } else {
+                            false
+                        }
+                    }
+                })
+                .map(|(u, _)| *u)
+                .collect();
+            // `n:*` with nothing at or above n still answers the last message.
+            if out.is_empty() && filter.is_none() && set.ends_with(":*")
+                && let Some((&last, _)) = f.messages.iter().next_back()
+            {
+                out.push(last);
+            }
+            out
+        })
+    }
+
+    async fn storage_used(&mut self) -> Result<Option<u64>, FetchError> {
+        self.alive()?;
+        Ok(self.server.state.lock().unwrap().storage_used)
     }
 
     async fn move_to(&mut self, uids: &[u32], folder: &str) -> Result<(), FetchError> {

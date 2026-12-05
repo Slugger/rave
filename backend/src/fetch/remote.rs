@@ -129,6 +129,19 @@ pub struct RemoteMeta {
     pub subject: String,
 }
 
+/// What the Gmail import needs to know about a message (X-GM-EXT-1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GmailMeta {
+    pub meta: RemoteMeta,
+    /// X-GM-MSGID: stable across labels, folders and renames.
+    pub msgid: Option<u64>,
+    /// X-GM-THRID: the conversation.
+    pub thrid: Option<u64>,
+    /// X-GM-LABELS as sent (system labels as `\Inbox`, user labels in
+    /// modified UTF-7); `None` when they were not asked for.
+    pub labels: Option<Vec<String>>,
+}
+
 /// Opens connections to other accounts.
 #[async_trait]
 pub trait RemoteConnector: Send + Sync {
@@ -167,6 +180,29 @@ pub trait RemoteSession: Send {
     /// just wait.
     async fn idle(&mut self, timeout: Duration, wake: &Notify) -> Result<bool, FetchError>;
     async fn logout(&mut self);
+    /// CAPABILITY (upper case).
+    async fn capabilities(&mut self) -> Result<Vec<String>, FetchError> {
+        Ok(Vec::new())
+    }
+    /// Open a folder read-only.
+    async fn examine(&mut self, folder: &str) -> Result<Selected, FetchError> {
+        self.select(folder).await
+    }
+    /// Meta, X-GM-MSGID, X-GM-THRID and (with `labels`) X-GM-LABELS of
+    /// these UIDs, ascending. Gmail only.
+    async fn fetch_gmail_meta(&mut self, _uids: &[u32], _labels: bool) -> Result<Vec<GmailMeta>, FetchError> {
+        Err(FetchError::new(super::codes::PROTOCOL, "Not a Gmail server"))
+    }
+    /// `UID SEARCH <criteria>` in the selected folder, ascending. `criteria`
+    /// is built by Rave only (UID sets, X-GM-RAW / X-GM-LABELS constants).
+    async fn search_uids(&mut self, _criteria: &str) -> Result<Vec<u32>, FetchError> {
+        Err(FetchError::new(super::codes::PROTOCOL, "Not supported"))
+    }
+    /// Storage the account uses (GETQUOTAROOT INBOX), in bytes; Gmail counts
+    /// Drive and Photos in it too.
+    async fn storage_used(&mut self) -> Result<Option<u64>, FetchError> {
+        Ok(None)
+    }
 }
 
 /// The message key used for deduplication: the Message-ID, or for mail
@@ -425,6 +461,11 @@ impl RemoteConnector for RealConnector {
         };
         let session = match tokio::time::timeout(META_TIMEOUT, attempt).await {
             Err(_) => return Err(connect_failed(ConnectError::Timeout)),
+            // Gmail answers a locked account's login with NO [ALERT] ...
+            // bandwidth limits: not a wrong password.
+            Ok(Err((async_imap::error::Error::No(text), _))) if super::import::is_lockout(&FetchError::new(super::codes::PROTOCOL, &text)) => {
+                return Err(FetchError::new(super::codes::PROTOCOL, "The other server limits this account for now").with_detail(text));
+            }
             Ok(Err((async_imap::error::Error::No(_), _))) => {
                 return Err(FetchError::new(super::codes::AUTH_FAILED, "The other server rejected the login"));
             }
@@ -779,6 +820,100 @@ impl RemoteSession for RealSession {
         new_data
     }
 
+    async fn capabilities(&mut self) -> Result<Vec<String>, FetchError> {
+        let s = self.s(META_BUDGET)?;
+        let r = timed(s.capabilities()).await;
+        let caps = self.check(r)?;
+        Ok(caps.iter().map(|c| match c {
+            async_imap::types::Capability::Imap4rev1 => "IMAP4REV1".to_string(),
+            async_imap::types::Capability::Auth(a) => format!("AUTH={}", a.to_ascii_uppercase()),
+            async_imap::types::Capability::Atom(a) => a.to_ascii_uppercase(),
+        }).collect())
+    }
+
+    async fn examine(&mut self, folder: &str) -> Result<Selected, FetchError> {
+        self.top_uid = None;
+        let s = self.s(META_BUDGET)?;
+        let r = timed(s.examine(folder)).await;
+        let mb = match r {
+            Err(e) if e.code == super::codes::PROTOCOL && e.message.contains("NO") => return Err(e),
+            other => self.check(other)?,
+        };
+        self.top_uid = mb.uid_next.filter(|&n| n > 0).map(|n| n - 1);
+        Ok(Selected { uid_validity: mb.uid_validity.unwrap_or(0), uid_next: mb.uid_next.unwrap_or(0), exists: mb.exists })
+    }
+
+    async fn fetch_gmail_meta(&mut self, uids: &[u32], labels: bool) -> Result<Vec<GmailMeta>, FetchError> {
+        if uids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let set = uid_set(uids);
+        let limit = uids.len() + 16;
+        let items = if labels {
+            "(UID RFC822.SIZE INTERNALDATE FLAGS X-GM-MSGID X-GM-THRID X-GM-LABELS BODY.PEEK[HEADER.FIELDS (MESSAGE-ID DATE FROM SUBJECT)])"
+        } else {
+            "(UID RFC822.SIZE INTERNALDATE FLAGS X-GM-MSGID X-GM-THRID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID DATE FROM SUBJECT)])"
+        };
+        let s = self.s(META_BUDGET)?;
+        let r = timed(async {
+            let stream = s.uid_fetch(&set, items).await?;
+            Ok(stream.take(limit + 1).collect::<Vec<_>>().await)
+        })
+        .await;
+        let fetches = self.check(r)?;
+        if fetches.len() > limit {
+            return self.check(Err(too_many()));
+        }
+        // A response imap-proto cannot parse (e.g. a label sent as a literal)
+        // fails the whole FETCH; the caller splits the batch to find it.
+        let fetches = self.check(fetches.into_iter().collect::<Result<Vec<_>, _>>().map_err(protocol))?;
+        let mut out = Vec::new();
+        for f in fetches {
+            if let Some(meta) = meta_from_fetch(&f) {
+                out.push(GmailMeta {
+                    meta,
+                    msgid: f.gmail_msg_id().copied(),
+                    thrid: f.gmail_thr_id().copied(),
+                    labels: labels.then(|| f.gmail_labels().map(|l| l.iter().map(|c| c.to_string()).collect()).unwrap_or_default()),
+                });
+            }
+        }
+        out.sort_by_key(|m| m.meta.uid);
+        Ok(out)
+    }
+
+    async fn search_uids(&mut self, criteria: &str) -> Result<Vec<u32>, FetchError> {
+        self.search(criteria.to_string()).await
+    }
+
+    async fn storage_used(&mut self) -> Result<Option<u64>, FetchError> {
+        use async_imap::imap_proto::types::QuotaResourceName;
+        use async_imap::imap_proto::Response;
+        let s = self.s(META_BUDGET)?;
+        let r = timed(async {
+            let id = s.run_command("GETQUOTAROOT INBOX").await?;
+            let mut used = None;
+            loop {
+                let Some(resp) = s.read_response().await? else {
+                    return Err(async_imap::error::Error::ConnectionLost);
+                };
+                match resp.parsed() {
+                    Response::Quota(q) => {
+                        for r in &q.resources {
+                            if matches!(r.name, QuotaResourceName::Storage) {
+                                used = Some(r.usage * 1024);
+                            }
+                        }
+                    }
+                    Response::Done { tag, .. } if *tag == id => return Ok(used),
+                    _ => {}
+                }
+            }
+        })
+        .await;
+        self.check(r)
+    }
+
     async fn logout(&mut self) {
         self.budget.reset(1 << 16);
         self.limit.set(1 << 16);
@@ -978,6 +1113,72 @@ mod tests {
         assert_eq!(latest, (BIG_LAST - 1999..=BIG_LAST).collect::<Vec<_>>());
         assert!(BIG_SEARCHES.load(std::sync::atomic::Ordering::Relaxed) - searches <= 2);
         assert_eq!(s.select("INBOX").await.unwrap().uid_validity, 7, "still in step");
+    }
+
+    /// Gmail's FETCH with X-GM-* items: labels (quoted, atoms, modified
+    /// UTF-7), ids, capabilities; a label sent as a literal fails the FETCH
+    /// and drops the session, and the same message reads without labels.
+    #[tokio::test]
+    async fn gmail_meta_and_a_label_literal() {
+        let port = hostile(|line, tag| {
+            if line.contains("CAPABILITY") {
+                return format!("* CAPABILITY IMAP4rev1 X-GM-EXT-1 UIDPLUS\r\n{tag} OK\r\n").into_bytes();
+            }
+            if line.contains("UID FETCH 5 ") && line.contains("X-GM-LABELS") {
+                return format!("* 2 FETCH (UID 5 X-GM-MSGID 7 X-GM-LABELS (\\Inbox {{5}}\r\nab\"cd))\r\n{tag} OK\r\n").into_bytes();
+            }
+            if line.contains("UID FETCH") {
+                let uid = if line.contains("UID FETCH 5 ") { 5 } else { 4 };
+                let labels = if line.contains("X-GM-LABELS") { " X-GM-LABELS (\\Inbox \"Work stuff\" R&AOQ-kningar \\Important)" } else { "" };
+                let head = "Message-ID: <a@x.example>\r\nFrom: B <b@x.example>\r\nSubject: Hi\r\n\r\n";
+                return format!(
+                    "* 1 FETCH (UID {uid} RFC822.SIZE 120 INTERNALDATE \"01-Feb-2026 10:00:00 +0100\" FLAGS (\\Seen) X-GM-MSGID 1278455344230334865 X-GM-THRID 1266894439832287888{labels} BODY[HEADER.FIELDS (MESSAGE-ID DATE FROM SUBJECT)] {{{}}}\r\n{head})\r\n{tag} OK\r\n",
+                    head.len()
+                )
+                .into_bytes();
+            }
+            format!("{tag} OK\r\n").into_bytes()
+        })
+        .await;
+        let mut s = session_to(port).await;
+        assert!(s.capabilities().await.unwrap().contains(&"X-GM-EXT-1".to_string()));
+        s.examine("[Gmail]/All Mail").await.unwrap();
+        let m = s.fetch_gmail_meta(&[4], true).await.unwrap();
+        assert_eq!(m.len(), 1);
+        assert_eq!((m[0].msgid, m[0].thrid), (Some(1278455344230334865), Some(1266894439832287888)));
+        assert_eq!(m[0].labels.as_deref(), Some(&["\\Inbox".to_string(), "Work stuff".into(), "R&AOQ-kningar".into(), "\\Important".into()][..]));
+        assert_eq!((m[0].meta.uid, m[0].meta.size, m[0].meta.message_id.as_deref()), (4, 120, Some("<a@x.example>")));
+        assert_eq!(m[0].meta.flags, vec!["\\Seen".to_string()]);
+
+        assert!(s.fetch_gmail_meta(&[5], true).await.is_err());
+        assert!(s.examine("[Gmail]/All Mail").await.is_err(), "the session is dropped");
+        let mut s = session_to(port).await;
+        s.examine("[Gmail]/All Mail").await.unwrap();
+        let m = s.fetch_gmail_meta(&[5], false).await.unwrap();
+        assert_eq!((m[0].meta.uid, m[0].labels.clone()), (5, None));
+    }
+
+    /// Gmail's lockout at login is not a wrong password.
+    #[tokio::test]
+    async fn a_locked_gmail_login_is_not_a_wrong_password() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let (r, mut w) = tokio::io::split(sock);
+            let mut lines = BufReader::new(r).lines();
+            w.write_all(b"* OK ready\r\n").await.unwrap();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let tag = line.split(' ').next().unwrap_or("").to_string();
+                let _ = w.write_all(format!("{tag} NO [ALERT] Account exceeded command or bandwidth limits. (Failure)\r\n").as_bytes()).await;
+            }
+        });
+        let c = RealConnector { policy: NetPolicy { allowed_ports: vec![port], allow_private: true, allow_plain: true }, max_literal: 1 << 20 };
+        let login = RemoteLogin { host: "127.0.0.1".into(), port, security: Security::Plain, username: "u".into(), password: "p".into(), xoauth2: false };
+        let e = c.connect(&login).await.err().unwrap();
+        assert_eq!(e.code, super::super::codes::PROTOCOL);
+        assert!(super::super::import::is_lockout(&e));
     }
 
     /// The production limit for a body: FETCH_MAX_MESSAGE_MB (50) + 1 MiB.

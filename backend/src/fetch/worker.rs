@@ -12,6 +12,7 @@
 //! startup (one look at each database) and added when they save an account.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,6 +21,7 @@ use tokio::task::JoinHandle;
 
 use super::cycle;
 use super::deliver::Role;
+use super::import;
 use super::{codes, FetchError, FetchService};
 use crate::db;
 
@@ -43,6 +45,14 @@ pub struct Workers {
     tasks: Mutex<HashMap<(String, i64), AccountTasks>>,
     cleaning: Mutex<HashSet<(String, i64)>>,
     backfilling: Mutex<HashSet<(String, i64)>>,
+    imports: Mutex<HashMap<(String, i64), ImportTask>>,
+}
+
+/// A running import (see `import`): stopped through `stop` + `wake`.
+struct ImportTask {
+    stop: Arc<AtomicBool>,
+    wake: Arc<Notify>,
+    handle: JoinHandle<()>,
 }
 
 /// Find the users with accounts and start the supervisor.
@@ -91,6 +101,13 @@ impl FetchService {
             handles.append(&mut t.handles);
             false
         });
+        self.workers.imports.lock().unwrap().retain(|(u, _), t| {
+            if u != user_hash {
+                return true;
+            }
+            t.handle.abort();
+            false
+        });
         self.forget_session(user_hash);
         self.account_locks.lock().unwrap().retain(|(u, _), _| u != user_hash);
         self.tokens.forget_user(user_hash);
@@ -115,6 +132,14 @@ impl FetchService {
                 return;
             }
         };
+        // Imports run whether or not the account fetches new mail.
+        let jobs = db::pool::with_user_db(&self.db, user_hash, db::fetch_import::list_jobs).await.unwrap_or_default();
+        for job in jobs.iter().filter(|j| j.state == db::fetch_import::state::RUNNING) {
+            if accounts.iter().any(|a| a.id == job.account_id) {
+                self.ensure_import(user_hash, job.account_id);
+            }
+        }
+        let importing = jobs.iter().any(|j| j.state == db::fetch_import::state::RUNNING);
         let enabled: Vec<_> = accounts.into_iter().filter(|a| a.enabled).collect();
         let wanted: HashMap<i64, i64> = enabled.iter().map(|a| (a.id, a.updated_at)).collect();
         {
@@ -128,7 +153,9 @@ impl FetchService {
             });
         }
         if enabled.is_empty() {
-            self.workers.users.lock().unwrap().remove(user_hash);
+            if !importing {
+                self.workers.users.lock().unwrap().remove(user_hash);
+            }
             return;
         }
         for account in &enabled {
@@ -191,6 +218,89 @@ impl FetchService {
             }
             svc.workers.cleaning.lock().unwrap().remove(&key);
         });
+    }
+
+    /// Start an account's import (or resume it): a stopped or finished one
+    /// runs from where it stood. One per user.
+    pub async fn import_start(self: &Arc<Self>, user_hash: &str, id: i64) -> Result<(), FetchError> {
+        self.load(user_hash, id).await?;
+        let now = super::now();
+        let started = db::pool::with_user_db(&self.db, user_hash, move |c| {
+            if db::fetch_import::running(c)?.is_some_and(|other| other != id) {
+                return Ok(false);
+            }
+            db::fetch_import::start(c, id, now)?;
+            Ok(true)
+        })
+        .await
+        .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?;
+        if !started {
+            return Err(FetchError::new(codes::IMPORT_BUSY, "Another account is being imported; one at a time"));
+        }
+        self.workers.users.lock().unwrap().insert(user_hash.to_string());
+        // A task still winding down from a Stop is replaced.
+        if let Some(old) = self.workers.imports.lock().unwrap().remove(&(user_hash.to_string(), id)) {
+            old.handle.abort();
+        }
+        self.ensure_import(user_hash, id);
+        Ok(())
+    }
+
+    /// Stop an account's import; what was imported stays.
+    pub async fn import_stop(&self, user_hash: &str, id: i64) -> Result<(), FetchError> {
+        let now = super::now();
+        db::pool::with_user_db(&self.db, user_hash, move |c| match db::fetch_import::get_job(c, id)? {
+            Some(j) if j.state == db::fetch_import::state::RUNNING => db::fetch_import::set_state(c, id, db::fetch_import::state::STOPPED, now),
+            _ => Ok(()),
+        })
+        .await
+        .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?;
+        if let Some(t) = self.workers.imports.lock().unwrap().get(&(user_hash.to_string(), id)) {
+            t.stop.store(true, Ordering::Relaxed);
+            t.wake.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Whether an import task runs for the account.
+    #[cfg(test)]
+    pub fn importing(&self, user_hash: &str, id: i64) -> bool {
+        self.workers.imports.lock().unwrap().get(&(user_hash.to_string(), id)).is_some_and(|t| !t.handle.is_finished())
+    }
+
+    fn ensure_import(self: &Arc<Self>, user_hash: &str, id: i64) {
+        let key = (user_hash.to_string(), id);
+        let mut imports = self.workers.imports.lock().unwrap();
+        if imports.get(&key).is_some_and(|t| !t.handle.is_finished()) {
+            return;
+        }
+        let (stop, wake) = (Arc::new(AtomicBool::new(false)), Arc::new(Notify::new()));
+        let svc = Arc::clone(self);
+        let (user, s, w) = (user_hash.to_string(), Arc::clone(&stop), Arc::clone(&wake));
+        let handle = tokio::spawn(async move { svc.import_task(user, id, s, w).await });
+        imports.insert(key, ImportTask { stop, wake, handle });
+    }
+
+    /// Run an import until it is done, stopped or fails, waiting where it says.
+    async fn import_task(self: Arc<Self>, user: String, id: i64, stop: Arc<AtomicBool>, wake: Arc<Notify>) {
+        let mut rs = import::RunState::default();
+        loop {
+            if self.db.gate().is_closed(&user) || stop.load(Ordering::Relaxed) {
+                return;
+            }
+            match import::run_once(&self, &user, id, &import::SystemClock, &mut rs, &stop).await {
+                import::Outcome::Wait { until, reason } => {
+                    let now = super::now();
+                    let _ = db::pool::with_user_db(&self.db, &user, move |c| db::fetch_import::set_wait(c, id, Some(until), Some(reason), now)).await;
+                    let secs = (until - now).clamp(1, 24 * 3600) as u64;
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(secs)) => {}
+                        _ = wake.notified() => {}
+                    }
+                }
+                _ => return,
+            }
+        }
     }
 
     /// Keep one remote folder of an account fetched.

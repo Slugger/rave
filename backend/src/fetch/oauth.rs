@@ -126,6 +126,10 @@ pub struct Options {
     /// The address to sign in as (adding mail to a calendar-only account).
     #[serde(default)]
     pub login_hint: Option<String>,
+    /// "Import the whole account" was chosen: the card offers it (with the
+    /// estimate) once the account is added.
+    #[serde(default)]
+    pub import_whole: bool,
 }
 
 fn yes() -> bool {

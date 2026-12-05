@@ -9,6 +9,8 @@ This is [async-imap](https://github.com/chatmail/async-imap) 0.11.2 as published
   `InvalidData`. Upstream sizes the buffer from the length a literal announces (`{N}`) and
   zero-fills it before any of those bytes arrive, up to 512 MiB, so a hostile server could make a
   client hold that much memory per connection by announcing a literal and going silent.
+- `src/types/fetch.rs`: `Fetch::gmail_thr_id`, the `X-GM-THRID` of a FETCH response (upstream
+  has accessors for `X-GM-LABELS` and `X-GM-MSGID` only), for the Gmail import.
 - `src/client.rs`: `Connection::set_response_limit` to install the limit (Rave changes the value
   before each command: small for headers, the message size limit for a message body), and
   `Connection::buffer_capacity` for tests.

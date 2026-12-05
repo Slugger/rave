@@ -8,6 +8,7 @@ import { useOAuthStart, useSaveFetchAccount } from "@/hooks/useFetchAccounts";
 import { errorMessage } from "@/lib/apiErrors";
 import { useTranslations } from "@/lib/i18n";
 import { CheckRow } from "../SettingsUi";
+import { ExistingMailChoice, type ExistingMail } from "./ExistingMailChoice";
 import type { AccountsContext, ConnectedAccount } from "./model";
 import { DEFAULT_PORT, ServerFields, type ServerState } from "./SignInForm";
 import { ProviderIcon } from "./ProviderIcon";
@@ -21,11 +22,12 @@ export function AddMailPanel({ account, ctx, onCancel }: { account: ConnectedAcc
   const t = useTranslations("settings.accounts");
   const to = useTranslations("settings.otherAccounts");
   const tc = useTranslations("common");
+  const ti = useTranslations("settings.accounts.import");
   const oauthStart = useOAuthStart();
   const save = useSaveFetchAccount();
   const canOauth = ctx.oauth.includes("google");
   const [fetchSpam, setFetchSpam] = useState(true);
-  const [backfill, setBackfill] = useState(true);
+  const [existing, setExisting] = useState<ExistingMail>("days");
   const [backfillDays, setBackfillDays] = useState("2");
   const [usePassword, setUsePassword] = useState(!canOauth);
   const [server, setServer] = useState<ServerState>({ host: "imap.gmail.com", port: "993", security: "tls", username: account.email, password: "" });
@@ -38,7 +40,8 @@ export function AddMailPanel({ account, ctx, onCancel }: { account: ConnectedAcc
     fetch_spam: fetchSpam,
     apply_filters: true,
     cleanup_days: null,
-    backfill_days: backfill ? days : null,
+    backfill_days: existing === "days" ? days : null,
+    import_whole: existing === "all",
   };
 
   const signIn = () => {
@@ -67,7 +70,7 @@ export function AddMailPanel({ account, ctx, onCancel }: { account: ConnectedAcc
       },
       {
         onSuccess: (created) => {
-          toast.success(to("added"));
+          toast.success(existing === "all" ? ti("addedOffered") : to("added"));
           if (created.send_error) toast.error(t("sendNotOn", { reason: created.send_error.message }));
           onCancel();
         },
@@ -82,22 +85,14 @@ export function AddMailPanel({ account, ctx, onCancel }: { account: ConnectedAcc
         <CheckRow checked={fetchSpam} onChange={() => setFetchSpam(!fetchSpam)}>
           {to("fetchSpam")}
         </CheckRow>
-        <div className="flex flex-wrap items-center gap-2 py-1">
-          <div className="min-w-0 flex-1">
-            <CheckRow checked={backfill} onChange={() => setBackfill(!backfill)}>
-              {to("backfill")}
-            </CheckRow>
-          </div>
-          {backfill && (
-            <input
-              aria-label={to("backfillDays")}
-              inputMode="numeric"
-              value={backfillDays}
-              onChange={(e) => setBackfillDays(e.target.value.replace(/\D/g, ""))}
-              className="w-16 rounded-md border border-border bg-background px-2 py-1 text-sm"
-            />
-          )}
-        </div>
+        <ExistingMailChoice
+          idPrefix={`add-mail-${account.email}`}
+          value={existing}
+          onChange={setExisting}
+          days={backfillDays}
+          onDays={setBackfillDays}
+          wholeOffered
+        />
       </div>
 
       {usePassword ? (

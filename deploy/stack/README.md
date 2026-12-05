@@ -640,14 +640,27 @@ Moving over:
 
 1. Start the stack and make your login your main address (e.g. your Gmail address).
 2. Add your Gmail account and each account Gmail used to fetch from, with *Receive* and *Send*.
-   Use *Also fetch existing mail from the last N days* to pull in recent mail; mail already in
-   the mailbox is skipped by Message-ID.
+   Under *Existing mail*, *The last N days* pulls in recent mail (mail already in the mailbox is
+   skipped by Message-ID); for Gmail, *The whole account* brings the whole archive (below).
 3. Turn Gmail's own "Check mail from other accounts" off, so the other accounts are not read
    twice.
-4. When it works, consider *Clean up at the source* per account.
+4. When it works, consider *Clean up at the source* per account. It never touches mail the
+   whole-account import brought.
 
-Older mail can be copied in once with any IMAP copy tool (e.g. `imapsync`) into the user's
-mailbox, through the optional IMAPS port.
+**The whole Gmail archive**: choose *The whole account* when adding the Gmail account (or
+*Import the whole account…* on its card). The card first shows what it takes: the number of
+messages, their size and the days needed, since Gmail allows about 2.5 GB of downloads a day
+(`FETCH_IMPORT_DAILY_MB`, default 2048), and warns when the mailbox volume may run short: mail
+and its search index take about twice the mail's size at first. Then *Start import*. Rave reads
+All Mail once, in the background: Inbox mail to the Inbox, sent mail to Sent, the rest
+(including Promotions, Social, Updates and Forums) to Archive, labels as tags, read and starred
+as they were, with no notifications for the old mail. It can be stopped and resumed, survives
+restarts, and does not import anything twice. Chats, drafts, label colours and Gmail's filters
+are not imported. Details:
+[docs/other-accounts.md](../../docs/other-accounts.md#importing-a-whole-gmail-account).
+
+Other providers' old mail can be copied in once with any IMAP copy tool (e.g. `imapsync`) into
+the user's mailbox, through the optional IMAPS port.
 
 ## Testing
 

@@ -487,7 +487,10 @@ async fn index_one_body(
             let uid = *uid;
             let policy = crate::body_cache::policy();
             db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
-                if let Some(ref ical) = invite_uid {
+                // Imported mail is old mail: not taken for an invitation.
+                if let Some(ref ical) = invite_uid
+                    && !db::fetch_import::is_quiet(conn, &folder, uid, None)
+                {
                     let _ = crate::calendar::invite::record_invite_message(conn, &folder, uid, ical);
                 }
                 let (date_epoch, opened_at): (i64, i64) = conn
@@ -742,6 +745,50 @@ async fn index_headers(search_engine: &SearchEngine, user_hash: &str, folder_nam
     let _ = tokio::task::spawn_blocking(move || user_index.index_messages_batch(&indexable)).await;
 }
 
+/// New messages a sync stored: how many, how many of them are new mail (not
+/// imported, see `crate::fetch::import`), and the latest of those.
+#[derive(Debug, Default)]
+struct NewMessages {
+    count: u32,
+    loud: u32,
+    latest_sender: Option<String>,
+    latest_subject: Option<String>,
+    latest_uid: Option<u32>,
+}
+
+/// Last event about a folder that only got imported mail, per (user, folder).
+static QUIET_EVENTS: std::sync::LazyLock<dashmap::DashMap<(String, String), std::time::Instant>> =
+    std::sync::LazyLock::new(dashmap::DashMap::new);
+
+/// Events about imported mail at most this often per folder (the list refreshes).
+const QUIET_EVENT_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+impl NewMessages {
+    /// The event for this: new mail as before; only imported mail gives a
+    /// countless one (no notification) at most every 30 s; `always` keeps
+    /// the countless event for nothing new.
+    fn event(self, user_hash: &str, folder: &str, always: bool) -> Option<MailEvent> {
+        let quiet_only = self.count > 0 && self.loud == 0;
+        if quiet_only {
+            let key = (user_hash.to_string(), folder.to_string());
+            let due = QUIET_EVENTS.get(&key).is_none_or(|at| at.elapsed() >= QUIET_EVENT_EVERY);
+            if !due {
+                return None;
+            }
+            QUIET_EVENTS.insert(key, std::time::Instant::now());
+        } else if self.count == 0 && !always {
+            return None;
+        }
+        Some(MailEvent::FolderStateChanged {
+            folder: folder.to_string(),
+            count: self.loud,
+            latest_sender: self.latest_sender,
+            latest_subject: self.latest_subject,
+            latest_uid: self.latest_uid,
+        })
+    }
+}
+
 async fn fetch_and_store_new(
     user_hash: &str,
     creds: &ImapCredentials,
@@ -750,13 +797,13 @@ async fn fetch_and_store_new(
     from_uid: u32,
     search_engine: &SearchEngine,
     db_pool_manager: &db::pool::DbPoolManager,
-) -> (u32, Option<String>, Option<String>, Option<u32>) {
+) -> NewMessages {
     let uid_range = format!("{from_uid}:*");
     let headers = match imap_client.fetch_headers(creds, folder_name, &uid_range).await {
         Ok(h) => h,
         Err(e) => {
             tracing::warn!(folder = %folder_name, error = %e, "Failed to fetch new message headers");
-            return (0, None, None, None);
+            return NewMessages::default();
         }
     };
 
@@ -764,7 +811,7 @@ async fn fetch_and_store_new(
     // from_uid (per RFC 3501 when the range's upper bound doesn't exist).
     let headers: Vec<_> = headers.into_iter().filter(|h| h.uid >= from_uid).collect();
     if headers.is_empty() {
-        return (0, None, None, None);
+        return NewMessages::default();
     }
 
     let upsert_result = db::pool::with_user_db(db_pool_manager, user_hash, {
@@ -772,26 +819,33 @@ async fn fetch_and_store_new(
         let headers = headers.clone();
         move |conn| {
             upsert_headers(conn, &folder_name, &headers);
-            Ok(())
+            // Imported mail is stored like any, but is no new mail.
+            Ok(headers
+                .iter()
+                .filter(|h| db::fetch_import::is_quiet(conn, &folder_name, h.uid, h.message_id.as_deref()))
+                .map(|h| h.uid)
+                .collect::<HashSet<u32>>())
         }
     })
     .await;
 
-    if let Err(e) = upsert_result {
-        tracing::warn!(error = %e, "Failed to open DB for new message upsert");
-        return (0, None, None, None);
-    }
+    let quiet = match upsert_result {
+        Ok(q) => q,
+        Err(e) => {
+            tracing::warn!(error = %e, "Failed to open DB for new message upsert");
+            return NewMessages::default();
+        }
+    };
 
     index_headers(search_engine, user_hash, folder_name, &headers).await;
 
-    let latest = headers.iter().max_by_key(|h| h.uid).expect("headers non-empty");
-    let latest_sender = latest
-        .from
-        .first()
-        .map(|a| a.name.clone().unwrap_or_else(|| a.address.clone()));
-    let latest_subject = latest.subject.clone();
-
-    (headers.len() as u32, latest_sender, latest_subject, Some(latest.uid))
+    let mut new = NewMessages { count: headers.len() as u32, loud: (headers.len() - quiet.len()) as u32, ..Default::default() };
+    if let Some(latest) = headers.iter().filter(|h| !quiet.contains(&h.uid)).max_by_key(|h| h.uid) {
+        new.latest_sender = latest.from.first().map(|a| a.name.clone().unwrap_or_else(|| a.address.clone()));
+        new.latest_subject = latest.subject.clone();
+        new.latest_uid = Some(latest.uid);
+    }
+    new
 }
 
 /// UIDs requested per FETCH while backfilling.
@@ -1068,7 +1122,7 @@ async fn sync_condstore(
     .map_err(|e| format!("DB error: {e}"))?;
 
     if status.uid_next > max_cached_uid + 1 {
-        let (new_count, latest_sender, latest_subject, latest_uid) = fetch_and_store_new(
+        let new = fetch_and_store_new(
             user_hash, creds, imap_client, folder_name, max_cached_uid + 1, search_engine, db_pool_manager,
         ).await;
 
@@ -1078,18 +1132,9 @@ async fn sync_condstore(
         })
         .await;
         folder_changed = true;
-        event_bus
-            .publish(
-                user_hash,
-                MailEvent::FolderStateChanged {
-                    folder: folder_name.to_string(),
-                    count: new_count,
-                    latest_sender,
-                    latest_subject,
-                    latest_uid,
-                },
-            )
-            .await;
+        if let Some(event) = new.event(user_hash, folder_name, true) {
+            event_bus.publish(user_hash, event).await;
+        }
     }
 
     // Update stored modseq.
@@ -1225,29 +1270,20 @@ async fn sync_full(
     // Detect new messages (present on server, absent from cache).
     let has_new = imap_map.keys().any(|uid| *uid > max_cached_uid);
     if has_new {
-        let (new_count, latest_sender, latest_subject, latest_uid) = fetch_and_store_new(
+        let new = fetch_and_store_new(
             user_hash, creds, imap_client, folder_name, max_cached_uid + 1, search_engine, db_pool_manager,
         ).await;
 
-        if new_count > 0 {
+        if new.count > 0 {
             let _ = db::pool::with_user_db(db_pool_manager, user_hash, {
                 let folder_name = folder_name.to_string();
                 move |conn| db::folders::refresh_unread_count(conn, &folder_name)
             })
             .await;
             folder_changed = true;
-            event_bus
-                .publish(
-                    user_hash,
-                    MailEvent::FolderStateChanged {
-                        folder: folder_name.to_string(),
-                        count: new_count,
-                        latest_sender,
-                        latest_subject,
-                        latest_uid,
-                    },
-                )
-                .await;
+            if let Some(event) = new.event(user_hash, folder_name, false) {
+                event_bus.publish(user_hash, event).await;
+            }
         }
     }
 
@@ -1529,6 +1565,48 @@ mod tests {
             }
         }
         assert!(saw_real_new_messages, "expected a FolderStateChanged event for the new message");
+    }
+
+    /// Mail an import put here (marked quiet, `crate::fetch::import`) is
+    /// stored and indexed, but announced without a count (no notification,
+    /// no push), and such events come at most every 30 s per folder.
+    #[tokio::test]
+    async fn imported_mail_is_announced_without_a_count() {
+        let data_dir = TempDir::new().unwrap();
+        let user_hash = seed_user_with_one_message(data_dir.path(), 0).await;
+        let db_pool_manager = test_db_pool_manager(data_dir.path());
+        let creds = test_creds();
+        let event_bus = Arc::new(EventBus::new());
+        let search_engine = Arc::new(crate::search::engine::SearchEngine::new(data_dir.path().to_path_buf()));
+        db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| {
+            db::fetch_import::quiet_by_uid(conn, "INBOX", 2, 1)?;
+            db::fetch_import::quiet_by_id(conn, "INBOX", "<imported@x.example>", 1)
+        })
+        .await
+        .unwrap();
+        let mut rx = event_bus.subscribe(&user_hash).await;
+        let mut by_id = new_header(3, "Imported too", "Erin");
+        by_id.message_id = Some("<imported@x.example>".into());
+        let mock = MockImapClient::new().with_headers(vec![new_header(1, "Existing", "Carol"), new_header(2, "Imported", "Dave"), by_id.clone()]);
+        let imap_client: Arc<dyn ImapClient> = Arc::new(mock);
+        run_sync(SyncCtx { user_hash: &user_hash, creds: &creds, imap_client: imap_client.as_ref(), event_bus: &event_bus, search_engine: &search_engine, db_pool_manager: &db_pool_manager })
+            .await
+            .expect("sync should succeed");
+        let cached = db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| db::messages::get_single_message(conn, "INBOX", 3)).await.unwrap();
+        assert!(cached.is_some(), "stored like any message");
+        let mut events = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if let MailEvent::FolderStateChanged { count, latest_uid, .. } = event {
+                events.push((count, latest_uid));
+            }
+        }
+        assert_eq!(events, vec![(0, None)], "one countless event, no new mail");
+
+        // More imported mail right after: no event (throttled); real new mail: announced.
+        let n = NewMessages { count: 2, loud: 0, ..Default::default() };
+        assert!(n.event(&user_hash, "INBOX", false).is_none());
+        let n = NewMessages { count: 2, loud: 1, latest_uid: Some(9), ..Default::default() };
+        assert!(matches!(n.event(&user_hash, "INBOX", false), Some(MailEvent::FolderStateChanged { count: 1, latest_uid: Some(9), .. })));
     }
 
     /// CONDSTORE tier: uid_next advancing past the cached max must trigger a

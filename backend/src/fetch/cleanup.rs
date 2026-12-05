@@ -23,7 +23,11 @@
 //!   reason); "missing here" (delivered, but neither here any more nor
 //!   deleted on purpose; also mail without a Message-ID, which cannot be
 //!   looked up here); "deleted elsewhere" (delivered, then deleted outside the
-//!   Trash by another mail program: Rave cannot tell that from a mistake).
+//!   Trash by another mail program: Rave cannot tell that from a mistake);
+//!   "imported" (mail "Import the whole account" looked at is never eligible:
+//!   its ledger result `import` is not a delivered one, and the copy-here
+//!   branch leaves its Message-IDs out; removing an imported archive at the
+//!   source would be a separate, confirmed action).
 //! - How: UID MOVE to the folder marked `\Trash`; only when the account has
 //!   no trash folder are the messages deleted and expunged.
 //! - At most `MAX_PER_RUN` messages per run; the rest go next time. A folder
@@ -62,7 +66,8 @@ pub struct KeptMessage {
     /// Why it stays: "not_here", "not_delivered" (with `detail`), "different"
     /// (the ledger's message of that ID is another size), "missing_here"
     /// (delivered, but gone here without being deleted on purpose) or
-    /// "deleted_elsewhere" (delivered, then deleted by another mail program).
+    /// "deleted_elsewhere" (delivered, then deleted by another mail program)
+    /// or "imported" (an import brought it or found it here: never cleaned up).
     pub reason: &'static str,
     pub detail: Option<String>,
 }
@@ -86,6 +91,8 @@ pub struct Plan {
     pub not_delivered: u32,
     /// Of the kept: delivered here, but gone without being deleted on purpose.
     pub missing_here: u32,
+    /// Of the kept: brought by "Import the whole account" (never cleaned up).
+    pub imported: u32,
     /// Some of the kept ones.
     pub kept_examples: Vec<KeptMessage>,
     /// More than `MAX_PER_RUN` would go; the rest are left for the next run.
@@ -169,6 +176,13 @@ pub async fn plan(
             let tombs = db::pool::with_user_db(&svc.db, user_hash, move |c| db::fetch_accounts::tombstones(c, &delivered))
                 .await
                 .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?;
+            // Mail an import brought (or found here) is never trashed by a copy here.
+            let imported = {
+                let ids: Vec<String> = metas.iter().zip(&keys).filter(|(m, _)| m.message_id.is_some()).map(|(_, k)| k.clone()).collect();
+                db::pool::with_user_db(&svc.db, user_hash, move |c| db::fetch_import::imported_ids(c, &ids))
+                    .await
+                    .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?
+            };
             let no_one = std::collections::HashSet::new();
             // A deletion record of this very message (sender, date, size).
             let deleted = |m: &super::remote::RemoteMeta, k: &String, deliberate: bool| {
@@ -181,6 +195,7 @@ pub async fn plan(
                 .zip(&keys)
                 .filter(|(m, k)| m.message_id.is_some() && !deleted(m, k, true))
                 .filter(|(_, k)| ledger.get(*k).is_none_or(|(r, _)| db::fetch_accounts::is_delivered(r)))
+                .filter(|(_, k)| ledger.contains_key(*k) || !imported.contains(*k))
                 .map(|(_, k)| k.clone())
                 .collect();
             let copies = local_copies(svc, user_hash, creds.as_ref(), &ask, &mut searches).await?;
@@ -208,6 +223,10 @@ pub async fn plan(
                     Some(_) => {
                         p.missing_here += 1;
                         Some(("missing_here", None))
+                    }
+                    None if imported.contains(k) => {
+                        p.imported += 1;
+                        Some(("imported", None))
                     }
                     None if copies.get(k).is_some_and(|c| same_message(m, c, &own, in_sent)) => {
                         p.by_local += 1;

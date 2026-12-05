@@ -249,6 +249,21 @@ impl Fetch {
         }
     }
 
+    /// Rave patch: extract the `X-GM-THRID` (Gmail's thread id) of a `FETCH` response.
+    pub fn gmail_thr_id(&self) -> Option<&u64> {
+        if let Response::Fetch(_, attrs) = self.response.parsed() {
+            attrs
+                .iter()
+                .filter_map(|av| match av {
+                    AttributeValue::GmailThrId(id) => Some(id),
+                    _ => None,
+                })
+                .next()
+        } else {
+            unreachable!()
+        }
+    }
+
     /// Extract the `X-GM-MSGID` of a `FETCH` response
     ///
     /// See [Access to the Gmail unique message ID: X-GM-MSGID](https://developers.google.com/workspace/gmail/imap/imap-extensions#access_to_the_unique_message_id_x-gm-msgid)

@@ -64,8 +64,8 @@ your own reverse proxy ([docs/reverse-proxy.md](docs/reverse-proxy.md)), or the 
 **Your first account:** Settings → My account → Connected accounts → Add account. A Gmail
 [app password](https://myaccount.google.com/apppasswords) works straight away. *Sign in with
 Google* and Outlook.com (*Sign in with Microsoft*) need an OAuth app you register once for your
-server ([docs/other-accounts.md](docs/other-accounts.md)). Choose *Also fetch existing mail from the
-last N days* to bring recent mail in.
+server ([docs/other-accounts.md](docs/other-accounts.md)). Under *Existing mail*, choose *The last
+N days* to bring recent mail in, or for Gmail *The whole account*.
 
 **Rave alone, in front of your IMAP server:**
 
@@ -91,6 +91,8 @@ lists what your mail server adds (IMAP NOTIFY, ManageSieve, LMTP).
 - Fetched mail goes through your Sieve filters (in the stack, or with `LMTP_HOST`), or into a
   folder per account.
 - Each address sends through its own account's SMTP server, or one you choose.
+- Import a whole Gmail account once: All Mail with labels as tags, in the background within
+  Gmail's daily limit, with an estimate first, progress on the card, Stop and Resume.
 - Optional cleanup at the source after N days, off by default and with a preview first.
 - Google calendars from the same account next to Rave's own, editable both ways, with
   Accept / Maybe / Decline on invitations.

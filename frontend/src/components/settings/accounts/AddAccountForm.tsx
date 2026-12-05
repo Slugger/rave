@@ -10,6 +10,7 @@ import { errorMessage } from "@/lib/apiErrors";
 import { useTranslations } from "@/lib/i18n";
 import { CheckRow, fieldLabelClass, inputClass } from "../SettingsUi";
 import { DeliverFolderPicker } from "./DeliverFolder";
+import { ExistingMailChoice, type ExistingMail } from "./ExistingMailChoice";
 import { ProviderIcon } from "./ProviderIcon";
 import { DEFAULT_PORT, PROVIDER_NAME, ServerFields, type ServerState } from "./SignInForm";
 import type { AccountsContext, Provider } from "./model";
@@ -46,6 +47,7 @@ export function AddAccountForm({ ctx, onDone }: { ctx: AccountsContext; onDone: 
   const t = useTranslations("settings.accounts");
   const to = useTranslations("settings.otherAccounts");
   const tc = useTranslations("common");
+  const ti = useTranslations("settings.accounts.import");
   const [step, setStep] = useState<"email" | "details">("email");
   const [email, setEmail] = useState("");
   const [found, setFound] = useState<AutoconfigResult | null>(null);
@@ -57,7 +59,7 @@ export function AddAccountForm({ ctx, onDone }: { ctx: AccountsContext; onDone: 
   const [deliverFolder, setDeliverFolder] = useState<string | null>(null);
   const [fetchSpam, setFetchSpam] = useState(false);
   const [applyFilters, setApplyFilters] = useState(true);
-  const [backfill, setBackfill] = useState(false);
+  const [existing, setExisting] = useState<ExistingMail>("new");
   const [backfillDays, setBackfillDays] = useState("7");
   const [usePassword, setUsePassword] = useState(false);
   const [server, setServer] = useState<ServerState>({ host: "", port: "993", security: "tls", username: "", password: "" });
@@ -113,7 +115,8 @@ export function AddAccountForm({ ctx, onDone }: { ctx: AccountsContext; onDone: 
     fetch_spam: fetchSpam,
     apply_filters: applyFilters,
     cleanup_days: null,
-    backfill_days: receive && backfill ? days : null,
+    backfill_days: receive && existing === "days" ? days : null,
+    import_whole: receive && provider === "google" && existing === "all",
     receive,
     deliver_folder: deliverFolder,
     send: send && ctx.identitySmtp,
@@ -136,7 +139,7 @@ export function AddAccountForm({ ctx, onDone }: { ctx: AccountsContext; onDone: 
       },
       {
         onSuccess: (created) => {
-          toast.success(receive ? to("added") : t("addedNoFetch"));
+          toast.success(!receive ? t("addedNoFetch") : existing === "all" ? ti("addedOffered") : to("added"));
           if (created.send_error) toast.error(t("sendNotOn", { reason: created.send_error.message }));
           // The calendar needs Google's own sign-in: that comes next.
           if (wantsCalendar) connectGoogle.mutate(email.trim(), { onError: (e) => toast.error(errorMessage(e)) });
@@ -234,14 +237,14 @@ export function AddAccountForm({ ctx, onDone }: { ctx: AccountsContext; onDone: 
               <p className="text-xs text-muted-foreground">{ctx.lmtp && applyFilters ? t("deliverySieve") : deliverFolder ? t("deliveryFolder") : ctx.lmtp ? to("deliveryLmtp") : to("deliveryAppend")}</p>
               <CheckRow checked={fetchSpam} onChange={() => setFetchSpam(!fetchSpam)}>{to("fetchSpam")}</CheckRow>
               <CheckRow checked={ctx.lmtp && applyFilters} disabled={!ctx.lmtp} onChange={() => setApplyFilters(!applyFilters)}>{to("applyFilters")}</CheckRow>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="min-w-0 flex-1">
-                  <CheckRow checked={backfill} onChange={() => setBackfill(!backfill)}>{to("backfill")}</CheckRow>
-                </div>
-                {backfill && (
-                  <input aria-label={to("backfillDays")} inputMode="numeric" value={backfillDays} onChange={(e) => setBackfillDays(e.target.value.replace(/\D/g, ""))} className={`${inputClass} w-20`} />
-                )}
-              </div>
+              <ExistingMailChoice
+                idPrefix="add-account"
+                value={existing}
+                onChange={setExisting}
+                days={backfillDays}
+                onDays={setBackfillDays}
+                wholeOffered={provider === "google"}
+              />
             </div>
           )}
           <CheckRow checked={send} disabled={!ctx.identitySmtp || !ctx.fetchEnabled} onChange={() => setSend(!send)} hint={!ctx.identitySmtp ? t("notOffered") : undefined}>

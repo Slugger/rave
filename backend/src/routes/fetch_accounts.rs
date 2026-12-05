@@ -11,6 +11,9 @@
 //!   its own SMTP server (the server is derived here, see `smtp::identity::account_smtp`)
 //! - `POST /api/fetch-accounts/{id}/fetch`: fetch now
 //! - `POST /api/fetch-accounts/{id}/cleanup`: preview (`execute: false`) or run a cleanup
+//! - `POST /api/fetch-accounts/{id}/import/estimate`: what importing the
+//!   whole account would take (Gmail only); `GET /api/fetch-accounts/{id}/import`:
+//!   its progress; `POST .../import/start`, `POST .../import/stop`
 //!
 //! - `POST /api/fetch-accounts/oauth/{provider}/start`: the provider's sign-in page
 //! - `GET /api/fetch-accounts/oauth/microsoft/callback` (and Google's through
@@ -82,6 +85,8 @@ pub struct AccountView {
     /// (refused by the server here, or too large), and the latest reason.
     pub not_delivered: u32,
     pub last_not_delivered: Option<String>,
+    /// "Import the whole account": its progress (`None`: never asked for).
+    pub import: Option<crate::fetch::import::ImportView>,
 }
 
 /// Start of today, server time (Unix seconds).
@@ -115,19 +120,27 @@ pub fn view(a: FetchAccount, fetched_today: u32, not_delivered: (u32, Option<Str
         deliver_folder: a.deliver_folder,
         not_delivered: not_delivered.0,
         last_not_delivered: not_delivered.1,
+        import: None,
     }
+}
+
+/// The daily download budget of imports (FETCH_IMPORT_DAILY_MB), when the feature is on.
+fn daily_bytes() -> u64 {
+    crate::fetch::global().map(|s| s.import_daily_bytes).unwrap_or(crate::fetch::import::DEFAULT_DAILY_BYTES)
 }
 
 /// The user's accounts with today's counts.
 pub async fn list_views(dbm: &db::pool::DbPoolManager, user_hash: &str) -> Result<Vec<AccountView>, String> {
     let since = start_of_today();
+    let (daily, now) = (daily_bytes(), crate::fetch::now());
     db::pool::with_user_db(dbm, user_hash, move |c| {
         Ok(db::fetch_accounts::list_accounts(c)?
             .into_iter()
             .map(|a| {
                 let n = db::fetch_accounts::fetched_since(c, a.id, since);
                 let nd = db::fetch_accounts::not_delivered(c, a.id);
-                view(a, n, nd)
+                let import = crate::fetch::import::view(c, a.id, daily, now).unwrap_or(None);
+                AccountView { import, ..view(a, n, nd) }
             })
             .collect())
     })
@@ -187,6 +200,10 @@ pub struct AccountInput {
     /// New accounts: the sender name of the account's identity.
     #[serde(default)]
     pub sender_name: String,
+    /// New accounts: "Import the whole account" was chosen; the card offers
+    /// it with the estimate (it is not started before that).
+    #[serde(default)]
+    pub import_whole: bool,
 }
 
 fn default_security() -> String {
@@ -376,6 +393,11 @@ pub async fn create(
         .map_err(AppError::InternalError)?;
     let account = svc.load(&session.user_hash, id).await?;
     link_new_account(&svc.db, &session.user_hash, &account, &input.sender_name).await.map_err(AppError::InternalError)?;
+    if input.import_whole {
+        db::pool::with_user_db(&svc.db, &session.user_hash, move |c| db::fetch_import::offer(c, id, now))
+            .await
+            .map_err(AppError::InternalError)?;
+    }
     // Sending is tried before it is turned on; a refusal leaves the account
     // added with sending off, and says why.
     let mut send_error = None;
@@ -389,7 +411,10 @@ pub async fn create(
         send_error = Some(serde_json::json!({ "code": e.error_code(), "message": e.message(), "detail": detail }));
     }
     svc.accounts_changed(&session.user_hash).await;
-    let mut body = serde_json::to_value(view(account, 0, (0, None))).unwrap_or_default();
+    let import = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| crate::fetch::import::view(c, id, daily_bytes(), now))
+        .await
+        .unwrap_or(None);
+    let mut body = serde_json::to_value(AccountView { import, ..view(account, 0, (0, None)) }).unwrap_or_default();
     body["send_error"] = send_error.unwrap_or(serde_json::Value::Null);
     Ok((axum::http::StatusCode::CREATED, Json(body)).into_response())
 }
@@ -576,12 +601,68 @@ pub async fn update(
     svc.accounts_changed(&session.user_hash).await;
     let account = svc.load(&session.user_hash, id).await?;
     let since = start_of_today();
-    let (today, nd) = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| {
-        Ok((db::fetch_accounts::fetched_since(c, id, since), db::fetch_accounts::not_delivered(c, id)))
+    let daily = daily_bytes();
+    let (today, nd, import) = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| {
+        Ok((
+            db::fetch_accounts::fetched_since(c, id, since),
+            db::fetch_accounts::not_delivered(c, id),
+            crate::fetch::import::view(c, id, daily, now).unwrap_or(None),
+        ))
     })
     .await
-    .unwrap_or((0, (0, None)));
-    Ok(Json(view(account, today, nd)).into_response())
+    .unwrap_or((0, (0, None), None));
+    Ok(Json(AccountView { import, ..view(account, today, nd) }).into_response())
+}
+
+/// `POST /api/fetch-accounts/{id}/import/estimate`: messages, size and days
+/// (Gmail only; `FETCH_IMPORT_NOT_GMAIL`, `FETCH_IMPORT_NO_ALL_MAIL`).
+pub async fn import_estimate(
+    Extension(session): Extension<SessionState>,
+    Extension(fetch): Fetch,
+    Path(id): Path<i64>,
+) -> Result<Response, AppError> {
+    let svc = service(fetch)?;
+    note(&svc, &session);
+    Ok(Json(crate::fetch::import::estimate(&svc, &session.user_hash, id).await?).into_response())
+}
+
+/// `GET /api/fetch-accounts/{id}/import`: the import's progress (`null`: none).
+pub async fn import_status(
+    Extension(session): Extension<SessionState>,
+    Extension(fetch): Fetch,
+    Path(id): Path<i64>,
+) -> Result<Response, AppError> {
+    let svc = service(fetch)?;
+    svc.load(&session.user_hash, id).await?;
+    let (daily, now) = (svc.import_daily_bytes, crate::fetch::now());
+    let v = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| crate::fetch::import::view(c, id, daily, now))
+        .await
+        .map_err(AppError::InternalError)?;
+    Ok(Json(v).into_response())
+}
+
+/// `POST /api/fetch-accounts/{id}/import/start`: start, or resume after Stop.
+pub async fn import_start(
+    Extension(session): Extension<SessionState>,
+    Extension(fetch): Fetch,
+    Path(id): Path<i64>,
+) -> Result<Response, AppError> {
+    let svc = service(fetch)?;
+    note(&svc, &session);
+    svc.import_start(&session.user_hash, id).await?;
+    import_status(Extension(session), Extension(Some(svc)), Path(id)).await
+}
+
+/// `POST /api/fetch-accounts/{id}/import/stop`: what was imported stays.
+pub async fn import_stop(
+    Extension(session): Extension<SessionState>,
+    Extension(fetch): Fetch,
+    Path(id): Path<i64>,
+) -> Result<Response, AppError> {
+    let svc = service(fetch)?;
+    svc.load(&session.user_hash, id).await?;
+    svc.import_stop(&session.user_hash, id).await?;
+    import_status(Extension(session), Extension(Some(svc)), Path(id)).await
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -848,6 +929,11 @@ async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State,
     .map_err(|()| FetchError::new(codes::TOO_MANY, "You have as many other accounts as this server allows").with_detail(max_accounts.to_string()))?;
     svc.cache_token(&user, id, &access, expires_in);
     tracing::info!(provider = p.id, "Other accounts: account signed in with OAuth");
+    if o.import_whole {
+        db::pool::with_user_db(&svc.db, &user, move |c| db::fetch_import::offer(c, id, now))
+            .await
+            .map_err(|e| FetchError::new(codes::PROTOCOL, &e))?;
+    }
     // The services chosen before signing in: the identity, sending, the calendar.
     let account = svc.load(&user, id).await?;
     let identity = link_new_account(&svc.db, &user, &account, &o.sender_name)

@@ -28,6 +28,7 @@ import { CleanupPanel, SUGGESTED_DAYS } from "./CleanupPanel";
 import { DeliverFolderPicker } from "./DeliverFolder";
 import { SignInForm } from "./SignInForm";
 import { AddMailPanel } from "./AddMailPanel";
+import { ImportPanel, importPercent } from "./ImportPanel";
 import { ProviderIcon } from "./ProviderIcon";
 import { accountInput, sendsThrough, type AccountsContext, type ConnectedAccount } from "./model";
 
@@ -70,6 +71,7 @@ function ComingLater() {
 /** The status line under the account's name: last fetch, today's count, errors. */
 function MailStatus({ mail }: { mail: FetchAccount }) {
   const t = useTranslations("settings.otherAccounts");
+  const ti = useTranslations("settings.accounts.import");
   const failing = mail.last_error && (!mail.last_ok_at || (mail.last_error_at ?? 0) >= mail.last_ok_at);
   if (!mail.enabled) return null;
   return (
@@ -79,6 +81,7 @@ function MailStatus({ mail }: { mail: FetchAccount }) {
         {" · "}
         {t("fetchedToday", { count: mail.fetched_today })}
         {mail.backfill_pending && ` · ${t("backfillPending")}`}
+        {mail.import?.state === "running" && ` · ${ti("cardImporting", { percent: importPercent(mail.import) })}`}
       </p>
       {failing && <p className="text-xs text-destructive">{mail.last_error}</p>}
       {mail.not_delivered > 0 && (
@@ -135,7 +138,7 @@ function BackfillRow({ mail }: { mail: FetchAccount }) {
 }
 
 /** Receiving: what is fetched, where it goes, cleanup at the source. */
-function ReceiveSettings({ mail, ctx }: { mail: FetchAccount; ctx: AccountsContext }) {
+function ReceiveSettings({ mail, ctx, gmail }: { mail: FetchAccount; ctx: AccountsContext; gmail: boolean }) {
   const t = useTranslations("settings.accounts");
   const to = useTranslations("settings.otherAccounts");
   const save = useSaveFetchAccount();
@@ -215,6 +218,7 @@ function ReceiveSettings({ mail, ctx }: { mail: FetchAccount; ctx: AccountsConte
         </Button>
       </div>
       <BackfillRow mail={mail} />
+      {(gmail || mail.import) && <ImportPanel mail={mail} />}
       {mail.cleanup_days != null && <CleanupPanel account={mail} />}
       {mail.cleanup_days != null && mail.last_cleanup_at != null && (
         <p className="text-xs text-muted-foreground">
@@ -300,7 +304,7 @@ function MailService({ account, ctx }: { account: ConnectedAccount; ctx: Account
         testId="service-receive"
         control={<Switch aria-label={t("receive")} checked={mail.enabled} disabled={save.isPending} onChange={toggleReceive} />}
       >
-        {mail.enabled && <ReceiveSettings mail={mail} ctx={ctx} />}
+        {mail.enabled && <ReceiveSettings mail={mail} ctx={ctx} gmail={account.provider === "google"} />}
       </ServiceRow>
       <ServiceRow
         icon={Send}
