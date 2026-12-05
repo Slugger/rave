@@ -378,7 +378,7 @@ mod tests {
     fn providers_and_hints() {
         assert_eq!(provider_of("hotmail.com", None), Some("microsoft"));
         assert_eq!(provider_of("work.se", Some("outlook.office365.com")), Some("microsoft"));
-        assert_eq!(provider_of("work.se", Some("imap.gmail.com")), Some("google"));
+        assert_eq!(provider_of("work.example", Some("imap.gmail.com")), Some("google"));
         assert_eq!(hint_for(provider_of("icloud.com", None)), Some("app_password"));
         assert_eq!(provider_of("loopia.se", None), None);
     }

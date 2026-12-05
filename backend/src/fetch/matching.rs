@@ -194,10 +194,10 @@ mod tests {
     /// must not count, only the copy in Sent does.
     #[test]
     fn mail_from_the_user_must_be_in_sent() {
-        let own: HashSet<String> = ["henrik@gmail.com".to_string()].into();
-        let m = meta("Henrik <henrik@gmail.com>", DATE, 5000);
-        assert!(!same_message(&m, &[copy("henrik@gmail.com", 5000, false)], &own, false));
-        assert!(same_message(&m, &[copy("henrik@gmail.com", 5800, true)], &own, false), "Gmail's Sent copy has a DKIM signature more");
+        let own: HashSet<String> = ["anna@gmail.com".to_string()].into();
+        let m = meta("Anna <anna@gmail.com>", DATE, 5000);
+        assert!(!same_message(&m, &[copy("anna@gmail.com", 5000, false)], &own, false));
+        assert!(same_message(&m, &[copy("anna@gmail.com", 5800, true)], &own, false), "Gmail's Sent copy has a DKIM signature more");
     }
 
     /// In the source's Sent folder the message was sent, whatever its From
@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn mail_in_the_source_sent_folder_must_be_in_sent() {
         let own = HashSet::new();
-        let m = meta("Henrik <alias@unknown.example>", DATE, 5000);
+        let m = meta("Anna <alias@unknown.example>", DATE, 5000);
         assert!(!same_message(&m, &[copy("alias@unknown.example", 5000, false)], &own, true));
         assert!(same_message(&m, &[copy("alias@unknown.example", 5000, true)], &own, true));
     }

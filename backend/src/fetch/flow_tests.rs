@@ -738,8 +738,8 @@ async fn an_alias_seen_in_the_source_sent_folder_needs_a_sent_copy() {
     let remote = FakeRemote::gmail();
     let svc = service(Arc::clone(&e.db), remote.clone(), None);
     let account = add_account(&svc, fields(false, None)).await;
-    remote.add_from("[Gmail]/Sent Mail", "Henrik <henrik@alias.example>", "<recent@x>", "Recent", 1);
-    let sent = remote.add_from("[Gmail]/All Mail", "Henrik <henrik@alias.example>", "<old@x>", "Old offer", 20);
+    remote.add_from("[Gmail]/Sent Mail", "Anna <henrik@alias.example>", "<recent@x>", "Recent", 1);
+    let sent = remote.add_from("[Gmail]/All Mail", "Anna <henrik@alias.example>", "<old@x>", "Old offer", 20);
     cache_copy(&svc, &remote, "[Gmail]/All Mail", sent, "INBOX", 1, "<old@x>").await;
     let p = svc.cleanup_now(USER, account.id, 7, false).await.unwrap();
     assert_eq!((p.by_local, p.kept), (0, 1), "{p:?}");
