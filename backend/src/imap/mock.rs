@@ -46,6 +46,11 @@ pub struct MockImapClient {
     /// What `search_text` finds, and how often it was asked.
     search_hits: Mutex<Vec<(String, u32)>>,
     pub text_searches: Mutex<u32>,
+    /// Folders that do not exist yet: `append_dated` into them fails until
+    /// `create_folder` makes them.
+    missing_folders: Mutex<Vec<String>>,
+    /// Every folder `create_folder` made.
+    pub created_folders: Mutex<Vec<String>>,
 }
 
 impl MockImapClient {
@@ -71,7 +76,15 @@ impl MockImapClient {
             message_id_searches: Mutex::new(0),
             search_hits: Mutex::new(Vec::new()),
             text_searches: Mutex::new(0),
+            missing_folders: Mutex::new(Vec::new()),
+            created_folders: Mutex::new(Vec::new()),
         }
+    }
+
+    /// A folder that does not exist until it is created.
+    pub fn with_missing_folder(self, folder: &str) -> Self {
+        self.missing_folders.lock().unwrap().push(folder.to_string());
+        self
     }
 
     /// Messages in `folder` that carry `keyword` on the server (whether or
@@ -517,6 +530,9 @@ impl ImapClient for MockImapClient {
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
+        if self.missing_folders.lock().unwrap().iter().any(|f| f == folder) {
+            return Err(ImapError::ProtocolError("NO [TRYCREATE] Mailbox does not exist".into()));
+        }
         self.appended_dated.lock().unwrap().push((
             folder.to_string(),
             message_bytes.to_vec(),
@@ -529,11 +545,13 @@ impl ImapClient for MockImapClient {
     async fn create_folder(
         &self,
         _creds: &ImapCredentials,
-        _folder_name: &str,
+        folder_name: &str,
     ) -> Result<(), ImapError> {
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
+        self.missing_folders.lock().unwrap().retain(|f| f != folder_name);
+        self.created_folders.lock().unwrap().push(folder_name.to_string());
         Ok(())
     }
 

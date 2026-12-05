@@ -1,6 +1,8 @@
 "use client";
 
-import { PanelBottom, PanelRight, Square } from "lucide-react";
+import { Keyboard, PanelBottom, PanelRight, Square } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useUiStore } from "@/stores/useUiStore";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { useLayoutPrefs } from "@/hooks/useLayoutPrefs";
 import { useTranslations } from "@/lib/i18n";
@@ -64,6 +66,14 @@ export function ReadingSettings() {
             options={markReadOptions}
             onChange={(v) => layout.setMarkReadDelay(Number(v))}
           />
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection title={t("keyboard")}>
+        <SettingsRow id="setting-shortcuts" label={t("shortcuts")} description={t("shortcutsDescription")}>
+          <Button variant="outline" size="sm" onClick={() => useUiStore.getState().setShortcutsOpen(true)}>
+            <Keyboard className="size-4" /> {tc("show")}
+          </Button>
         </SettingsRow>
       </SettingsSection>
 

@@ -33,7 +33,7 @@ describe("SettingsPanel", () => {
 
   it("groups the tabs and opens the first one on a wide screen", () => {
     renderPanel();
-    for (const group of ["General", "Mail", "Calendar", "Account"]) {
+    for (const group of ["General", "Accounts", "Mail", "Calendar", "Security & status"]) {
       expect(screen.getAllByText(group).length).toBeGreaterThan(0);
     }
     expect(screen.getAllByRole("button", { name: "PGP keys" }).length).toBeGreaterThan(0);

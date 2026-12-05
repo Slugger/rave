@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 /// A sender identity record, mirroring the `identities` table.
@@ -11,6 +11,11 @@ pub struct Identity {
     pub is_default: bool,
     pub created_at: String,
     pub updated_at: String,
+    /// The connected account (fetch_accounts) this identity belongs to;
+    /// `None`: an address of the user's own mailbox.
+    pub account_id: Option<i64>,
+    /// Reply-To for mail sent as this identity ('' = none).
+    pub reply_to: String,
 }
 
 /// Fields for creating a new identity.
@@ -32,6 +37,7 @@ pub struct UpdateIdentity {
     pub email: Option<String>,
     pub signature_html: Option<String>,
     pub is_default: Option<bool>,
+    pub reply_to: Option<String>,
 }
 
 /// Map a rusqlite row to an Identity struct.
@@ -45,11 +51,13 @@ fn row_to_identity(row: &rusqlite::Row<'_>) -> rusqlite::Result<Identity> {
         is_default: is_default_int != 0,
         created_at: row.get(5)?,
         updated_at: row.get(6)?,
+        account_id: row.get(7)?,
+        reply_to: row.get(8)?,
     })
 }
 
 const IDENTITY_SELECT_COLS: &str =
-    "id, display_name, email, signature_html, is_default, created_at, updated_at";
+    "id, display_name, email, signature_html, is_default, created_at, updated_at, account_id, reply_to";
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -105,18 +113,30 @@ pub fn create_identity(
     conn: &Connection,
     data: &CreateIdentity,
 ) -> Result<Identity, String> {
+    create_identity_with(conn, data, None, "")
+}
+
+/// Create an identity that may belong to a connected account, with a Reply-To.
+pub fn create_identity_with(
+    conn: &Connection,
+    data: &CreateIdentity,
+    account_id: Option<i64>,
+    reply_to: &str,
+) -> Result<Identity, String> {
     if data.is_default {
         clear_default(conn)?;
     }
 
     conn.execute(
-        "INSERT INTO identities (display_name, email, signature_html, is_default)
-         VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO identities (display_name, email, signature_html, is_default, account_id, reply_to)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             data.display_name,
             data.email,
             data.signature_html,
             data.is_default as i32,
+            account_id,
+            reply_to.trim(),
         ],
     )
     .map_err(|e| format!("Failed to create identity: {e}"))?;
@@ -161,6 +181,11 @@ pub fn update_identity(
         values.push(Box::new(signature_html.clone()));
         idx += 1;
     }
+    if let Some(ref reply_to) = data.reply_to {
+        sets.push(format!("reply_to = ?{idx}"));
+        values.push(Box::new(reply_to.trim().to_string()));
+        idx += 1;
+    }
     if let Some(is_default) = data.is_default {
         sets.push(format!("is_default = ?{idx}"));
         values.push(Box::new(is_default as i32));
@@ -190,6 +215,37 @@ pub fn delete_identity(conn: &Connection, id: i64) -> Result<bool, String> {
         .execute("DELETE FROM identities WHERE id = ?1", params![id])
         .map_err(|e| format!("Failed to delete identity: {e}"))?;
     Ok(deleted > 0)
+}
+
+/// The identity of a connected account's address: an identity with that
+/// address that belongs to no other account is linked to it, else one is
+/// created (named `name`). Returns its id.
+pub fn ensure_account_identity(conn: &Connection, account_id: i64, email: &str, name: &str) -> Result<i64, String> {
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM identities WHERE lower(email) = lower(?1) AND (account_id IS NULL OR account_id = ?2)
+             ORDER BY (account_id = ?2) DESC, id LIMIT 1",
+            params![email, account_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("Failed to find identity: {e}"))?;
+    if let Some(id) = existing {
+        conn.execute("UPDATE identities SET account_id = ?2 WHERE id = ?1", params![id, account_id])
+            .map_err(|e| format!("Failed to link identity: {e}"))?;
+        return Ok(id);
+    }
+    let data = CreateIdentity { display_name: name.trim().to_string(), email: email.to_string(), signature_html: String::new(), is_default: false };
+    Ok(create_identity_with(conn, &data, Some(account_id), "")?.id)
+}
+
+/// The identities that belong to a connected account.
+pub fn account_identities(conn: &Connection, account_id: i64) -> Result<Vec<i64>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id FROM identities WHERE account_id = ?1 ORDER BY id")
+        .map_err(|e| format!("Failed to list account identities: {e}"))?;
+    let rows = stmt.query_map([account_id], |r| r.get(0)).map_err(|e| format!("Failed to list account identities: {e}"))?;
+    rows.collect::<Result<Vec<i64>, _>>().map_err(|e| format!("Failed to list account identities: {e}"))
 }
 
 /// Check if any identities exist.
@@ -294,6 +350,7 @@ mod tests {
                 email: None,
                 signature_html: None,
                 is_default: None,
+                reply_to: None,
             },
         )
         .unwrap()

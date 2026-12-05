@@ -5433,7 +5433,7 @@
             assert_eq!(res.status(), StatusCode::SEE_OTHER);
             assert!(res.headers()["location"].to_str().unwrap().contains("fetch_oauth=expired"), "another browser");
             let res = callback(Some(cookie.clone())).await.unwrap();
-            assert_eq!(res.headers()["location"].to_str().unwrap(), "/mail?fetch_oauth=connected#/settings/otherAccounts");
+            assert_eq!(res.headers()["location"].to_str().unwrap(), "/mail?fetch_oauth=connected#/settings/connected");
             // The nonce and PKCE verifier are single-use: the cookie is cleared.
             let cleared = res.headers()["set-cookie"].to_str().unwrap();
             assert!(cleared.starts_with("rav_mail_oauth=;") && cleared.contains("Max-Age=0"), "{cleared}");
@@ -5652,6 +5652,50 @@
             assert_eq!((status, saved["smtp"].is_null()), (StatusCode::OK, true));
         }
 
+        /// Settings → Accounts: adding an account makes its identity, sends
+        /// through it when asked (the server derived here), keeps a Reply-To,
+        /// and removing it asks what happens to the identity.
+        #[tokio::test]
+        async fn an_added_account_brings_its_identity_and_sending() {
+            let s = setup(MockSmtpClient::new(), true);
+            let body = r#"{"name":"Gmail","host":"imap.gmail.com","port":993,"security":"tls","username":"anna@gmail.com","password":"secret","deliver_folder":" Gmail ","send":true,"sender_name":"Anna A"}"#;
+            let (status, created) = call(s.app.clone(), "POST", "/api/fetch-accounts", a(&s), body).await;
+            assert_eq!(status, StatusCode::CREATED, "{created}");
+            assert_eq!((created["deliver_folder"].as_str(), created["send_error"].is_null()), (Some("Gmail"), true));
+            let id = created["id"].as_i64().unwrap();
+            let (_, list) = call(s.app.clone(), "GET", "/api/identities", a(&s), "").await;
+            let mine = list["identities"].as_array().unwrap().iter().find(|i| i["email"] == "anna@gmail.com").unwrap().clone();
+            assert_eq!((mine["account_id"].as_i64(), mine["display_name"].as_str()), (Some(id), Some("Anna A")));
+            assert_eq!((mine["smtp"]["mode"].as_str(), mine["smtp"]["host"].as_str()), (Some("account"), Some("smtp.gmail.com")));
+            assert_eq!(s.smtp.used.lock().unwrap().len(), 1, "tried before it was turned on");
+
+            // Sending off and on again.
+            let (status, _) = call(s.app.clone(), "PUT", &format!("/api/fetch-accounts/{id}/send"), a(&s), r#"{"enabled":false}"#).await;
+            assert_eq!(status, StatusCode::OK);
+            let (_, list) = call(s.app.clone(), "GET", "/api/identities", a(&s), "").await;
+            assert!(list["identities"].as_array().unwrap().iter().all(|i| i["smtp"].is_null()));
+            // A Reply-To goes out with mail sent as the identity (here through the default server).
+            let identity = mine["id"].as_i64().unwrap();
+            let (status, _) = call(s.app.clone(), "PUT", &format!("/api/identities/{identity}"), a(&s), r#"{"reply_to":"svar@example.com"}"#).await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, sent) = call(s.app.clone(), "POST", "/api/messages/send", a(&s), &format!(r#"{{"to":["kund@example.com"],"subject":"Hej","text_body":"Hej","from_identity_id":{identity}}}"#)).await;
+            assert_eq!(status, StatusCode::OK, "{sent}");
+            assert_eq!(s.smtp.last_sent().unwrap().reply_to.as_deref(), Some("svar@example.com"));
+
+            // A server outside the account's own is never used for its login.
+            let (status, _) = call(s.app.clone(), "PUT", &format!("/api/fetch-accounts/{id}/send"), a(&s), r#"{"enabled":true,"host":"smtp.attacker.example"}"#).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(s.smtp.used.lock().unwrap().last().unwrap().0, "smtp.gmail.com");
+
+            // Removed with its identity; the default identity is never removed.
+            let (status, _) = call(s.app.clone(), "DELETE", &format!("/api/fetch-accounts/{id}?identity=delete&calendar=keep"), a(&s), "").await;
+            assert_eq!(status, StatusCode::OK);
+            let (_, list) = call(s.app.clone(), "GET", "/api/identities", a(&s), "").await;
+            assert!(!list["identities"].as_array().unwrap().iter().any(|i| i["email"] == "anna@gmail.com"));
+            let (status, _) = call(s.app.clone(), "DELETE", &format!("/api/fetch-accounts/{id}?identity=maybe"), a(&s), "").await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+
         #[tokio::test]
         async fn a_rejected_login_is_not_saved() {
             let s = setup(MockSmtpClient::new().with_error(crate::smtp::error::SmtpError::AuthenticationFailed), true);
@@ -5675,7 +5719,7 @@
                 crate::db::fetch_accounts::insert_account_sealed(c, &crate::db::fetch_accounts::AccountFields {
                     name: "Jobb".into(), host: "imap.gmail.com".into(), port: 993, security: "tls".into(),
                     username: "anna@work.example".into(), auth: "password".into(), fetch_spam: false, enabled: false,
-                    apply_filters: true, cleanup_days: None, backfill_days: None, local_login: "hek@ekblad.example".into(),
+                    apply_filters: true, cleanup_days: None, backfill_days: None, local_login: "hek@ekblad.example".into(), deliver_folder: None,
                 }, |id| seal(id, b"secret"), 1)
             }).await.unwrap();
             let id = identity(&s, "anna@work.example").await;
@@ -5697,7 +5741,7 @@
                 crate::db::fetch_accounts::insert_account_sealed(c, &crate::db::fetch_accounts::AccountFields {
                     name: "Konto".into(), host, port: 993, security: "tls".into(),
                     username: "henrik@example.org".into(), auth, fetch_spam: false, enabled: false,
-                    apply_filters: true, cleanup_days: None, backfill_days: None, local_login: "hek@ekblad.example".into(),
+                    apply_filters: true, cleanup_days: None, backfill_days: None, local_login: "hek@ekblad.example".into(), deliver_folder: None,
                 }, |id| seal(id, b"secret"), 1)
             }).await.unwrap()
         }

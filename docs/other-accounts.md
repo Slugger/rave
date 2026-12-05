@@ -1,24 +1,45 @@
-# Other accounts and sending through other servers
+# Accounts: other accounts and sending through other servers
 
-Two related features let one Rave mailbox stand in for several accounts, like Gmail's *Check mail
-from other accounts* and *Send mail as*:
+One Rave mailbox can stand in for several accounts, like Gmail's *Check mail from other accounts*
+and *Send mail as*. Settings → **Accounts** shows them the way Apple's Internet Accounts or
+Thunderbird do: one account, several services.
 
-- **Other accounts** (Settings → Mail → Other accounts): Rave fetches new mail from your other
-  IMAP accounts (Gmail, Outlook.com, iCloud, a work account, ...) into this mailbox, also while no
-  Rave window is open. It can clean up old mail at the source and teaches the source's spam filter
-  what you mark as spam here.
-- **Send through** (Settings → Identities): mail from an identity can go out through one of those
-  accounts or through any SMTP server (e.g. a Mailgun relay) instead of the server Rave is set up
-  with.
+- **Your mailbox** (Settings → Accounts → Your mailbox): the mailbox you sign in to Rave with, and
+  its addresses and aliases. Each address has a sender name, a signature, a Reply-To and *Send
+  through* (this server's SMTP, a connected account, or another SMTP server).
+- **Connected accounts** (Settings → Accounts → Connected accounts): a card per other account
+  (Gmail, a Google Workspace account, Outlook.com, a work account, ...) with its services:
+  - **Mail, receive**: Rave fetches new mail from the account into this mailbox, also while no Rave
+    window is open, optionally into a folder of its own (*Deliver to folder*). It can clean up old
+    mail at the source and teaches the source's spam filter what you mark as spam here.
+  - **Mail, send**: mail from the account's address goes out through the account's own SMTP
+    server with the same sign-in.
+  - **Sender identity**: the name, signature and Reply-To for the account's address, made from the
+    address when the account is added.
+  - **Calendar**: for Google accounts, the account's calendars (see
+    [google-calendar.md](google-calendar.md)), with the same Google sign-in. Calendars of other
+    providers (CalDAV) and contacts are marked *coming later*.
 
-Each user manages their own accounts. Rave does no account administration on the mail server.
+Old links (`#/settings/identities`, `#/settings/otherAccounts`, `#/settings/account`) lead to Your
+mailbox, Connected accounts and Sign-in. Each user manages their own accounts. Rave does no account
+administration on the mail server.
+
+### How it is stored
+
+A connected account is a row in `fetch_accounts` (server, login, fetching options; *Receive* is
+its `enabled`). Its identities point to it (`identities.account_id`) and so does its Google calendar
+connection (`google_accounts.fetch_account_id`); *Send* is the identities' `identity_smtp` row in
+`account` mode. V069 linked what existed before: identities that sent through an account or have
+its address, and Google calendar connections with an account's address. A Google calendar
+connection without a mail account is a card of its own; turning *Receive* on there signs in to
+Google for the mail too.
 
 ## Other accounts
 
 ### Adding an account
 
-Type the address and press *Find settings*. Rave looks the server up in this order, each with a
-5-second limit:
+*Add account*, type the address and press *Continue*. Rave looks the server up in this order, each
+with a 5-second limit:
 
 1. Thunderbird's database of providers (`https://autoconfig.thunderbird.net/v1.1/<domain>`). It
    covers the big providers and many smaller ones (One.com, Binero, ...).
@@ -29,8 +50,12 @@ Type the address and press *Find settings*. Rave looks the server up in this ord
 If nothing turns up (e.g. Loopia), enter the IMAP server by hand. The domain lookups run on the
 server, so they are guarded: https only, no redirects, only public addresses, at most 256 KB.
 
-Then enter the **password or app password** and press *Test connection*. Most big providers no
-longer accept the normal password for IMAP:
+Then pick the services (receive, send, and for Google the calendar), the account's name and your
+sender name, and sign in once: *Sign in with Google / Microsoft* where the server offers it, else
+the **password or app password** (tried before the account is saved; a sending login that fails
+leaves the account added with *Send* off, and says why). The identity for the address is made (or
+an existing one with that address is taken over). Most big providers no longer accept the normal
+password for IMAP:
 
 | Provider | Login |
 |---|---|
@@ -52,6 +77,21 @@ Options:
   mailbox already has (matched by Message-ID). This is what you want when moving from another
   fetching setup.
 - **Clean up at the source, keep N days**: see below. Off by default; 7 days is suggested.
+- **Deliver to folder**: fetched mail goes into this folder here (e.g. "Work") instead of the
+  Inbox, by IMAP APPEND; the folder is made if it is missing. Spam from the source still goes to
+  Junk. With LMTP and *Apply my filters* on, your Sieve script decides where mail goes, like for
+  any incoming mail, and the folder is not used; the card says which applies.
+
+These can be changed later on the account's card; the key button there changes the name, server
+and password (or signs in to Google / Microsoft again).
+
+### Removing an account
+
+The bin on the card asks what to do with the account's sender identity (keep it as an address of
+your mailbox, sending through this server, or delete it; the default identity is always kept) and
+with its Google calendar (keep showing it, or disconnect it). Identities that sent through the
+account go back to this server. Mail already fetched stays in the mailbox; only the account, its
+fetch state and its ledger are removed.
 
 The password, or the OAuth refresh token, is stored AES-256-GCM encrypted with a key derived (HKDF)
 from `DATA_DIR/fetch_account.key` for this purpose alone, bound to the user and the account, and is
@@ -80,7 +120,7 @@ entered for: change the server, port, security or username and it must be typed 
   not delivered.
 - Each message gets one added header at the top, `X-Rave-Fetched-From: <account name>`, which
   filters can use. A header added above the others does not break DKIM.
-- Settings → Account → Status shows each account's last check, its last error and today's count.
+- Settings → Security & status → Status shows each account's last check, its last error and today's count.
   *Fetch now* runs a fetch at once.
 - Without LMTP, fetched mail is stored with your own IMAP login. The server keeps it while you have
   other accounts (with `BACKGROUND_WATCH`, the default), so fetching goes on when no window is
@@ -219,7 +259,12 @@ then logs in with SASL XOAUTH2. Rave stores the refresh token encrypted and rene
 when they expire. Outlook.com and Hotmail accept nothing else.
 
 **Google** reuses the calendar's OAuth client (see [google-calendar.md](google-calendar.md)) and
-its redirect URI, `https://<your host>/api/calendar/google/callback`:
+its redirect URI, `https://<your host>/api/calendar/google/callback`. When an account is added with
+both mail and calendar, one sign-in asks for both scopes (`https://mail.google.com/` and
+`https://www.googleapis.com/auth/calendar`) and the same refresh token serves both (kept once
+under each feature's key). Turning the calendar on later for a mail account (or mail for a
+calendar account) signs in again with that address filled in. Disconnecting only the calendar
+does not revoke the token at Google while the mail still uses it (a revoke ends the whole grant).
 
 1. In Google Cloud Console, enable the **Gmail API** for the project too (IMAP access is granted
    by the `https://mail.google.com/` scope).
@@ -254,7 +299,13 @@ sign-in works but IMAP refuses, Rave says so.
 
 ## Send through (per identity)
 
-In Settings → Identities, *Send through* on an identity picks how its mail goes out:
+On a connected account, *Send* turns sending through the account on for its identities: the SMTP
+server comes from the provider (OAuth and known providers) or the address lookup, is checked on the
+server (`account_smtp`: the provider's own, or in the same domain as the account's IMAP server),
+and the login is tried before it is saved.
+
+For the addresses of your mailbox, *Send through* (Settings → Accounts → Your mailbox) picks how
+mail goes out:
 
 - **This server's mail server (default)**: `SMTP_HOST` with your own login, as before.
 - **A connected account**: the account's login (app password or OAuth token) on its SMTP server.
@@ -290,7 +341,7 @@ connects to the very address it checked (TLS is still verified for the host name
 
 | Variable | Default | |
 |---|---|---|
-| `FETCH_ACCOUNTS_ENABLED` | `true` | Offer Other accounts. `false` hides the tab and stops all fetching. |
+| `FETCH_ACCOUNTS_ENABLED` | `true` | Offer fetching from connected accounts. `false` turns the Mail service off on the cards and stops all fetching (Google calendars still work). |
 | `FETCH_ALLOWED_PORTS` | `993,143` | IMAP ports other accounts may use. |
 | `FETCH_ALLOW_PRIVATE_HOSTS` | `false` | Allow other accounts and SMTP servers on private / loopback addresses (a server on the LAN). Off, so the feature cannot be used to probe the server's network. |
 | `FETCH_ALLOW_PLAIN_IMAP` | `false` | **Testing only**: allow unencrypted IMAP (e.g. a GreenMail test server). Never in production. |
@@ -300,6 +351,11 @@ connects to the very address it checked (TLS is still verified for the host name
 | `LMTP_HOST` | none | Deliver fetched mail over LMTP to this host (recommended; see above). |
 | `LMTP_PORT` | `24` | |
 | `LMTP_RECIPIENT` | `{login}` | The LMTP recipient: `{login}` (the user's login), `{local}` (before the @). |
-| `IDENTITY_SMTP_ENABLED` | `true` | Offer *Send through* on identities. |
+| `IDENTITY_SMTP_ENABLED` | `true` | Offer *Send* on connected accounts and *Send through* on addresses. |
 | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_REDIRECT_URI`, `MICROSOFT_TENANT` | none, `common` | *Sign in with Microsoft*. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | none | *Sign in with Google* (shared with calendars). |
+
+## Reply-To
+
+Every identity can have a Reply-To (Your mailbox, or the identity on an account's card). It is
+added to mail sent as that identity on every send path, and to the copy saved in Sent.

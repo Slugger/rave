@@ -33,6 +33,9 @@ pub struct FetchAccount {
     pub last_error_at: Option<i64>,
     pub last_cleanup_at: Option<i64>,
     pub last_cleanup_moved: Option<u32>,
+    /// Local folder fetched mail goes into instead of INBOX (APPEND; with
+    /// LMTP and filters the Sieve script decides).
+    pub deliver_folder: Option<String>,
 }
 
 /// The settings of an account, as saved from Settings.
@@ -50,11 +53,12 @@ pub struct AccountFields {
     pub cleanup_days: Option<u32>,
     pub backfill_days: Option<u32>,
     pub local_login: String,
+    pub deliver_folder: Option<String>,
 }
 
 const COLUMNS: &str = "id, name, host, port, security, username, auth, password_enc, fetch_spam, enabled, apply_filters,
      cleanup_days, backfill_days, local_login, created_at, updated_at, last_ok_at, last_error, last_error_code,
-     last_error_at, last_cleanup_at, last_cleanup_moved";
+     last_error_at, last_cleanup_at, last_cleanup_moved, deliver_folder";
 
 fn row_to_account(row: &rusqlite::Row<'_>) -> rusqlite::Result<FetchAccount> {
     Ok(FetchAccount {
@@ -80,6 +84,7 @@ fn row_to_account(row: &rusqlite::Row<'_>) -> rusqlite::Result<FetchAccount> {
         last_error_at: row.get(19)?,
         last_cleanup_at: row.get(20)?,
         last_cleanup_moved: row.get(21)?,
+        deliver_folder: row.get(22)?,
     })
 }
 
@@ -104,11 +109,11 @@ pub fn get_account(conn: &Connection, id: i64) -> Result<Option<FetchAccount>, S
 pub fn insert_account(conn: &Connection, f: &AccountFields, password_enc: &[u8], now: i64) -> Result<i64, String> {
     conn.execute(
         "INSERT INTO fetch_accounts (name, host, port, security, username, password_enc, fetch_spam, enabled,
-             apply_filters, cleanup_days, backfill_days, local_login, created_at, updated_at, auth)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)",
+             apply_filters, cleanup_days, backfill_days, local_login, created_at, updated_at, auth, deliver_folder)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15)",
         params![
             f.name, f.host, f.port, f.security, f.username, password_enc, f.fetch_spam, f.enabled,
-            f.apply_filters, f.cleanup_days, f.backfill_days, f.local_login, now, f.auth
+            f.apply_filters, f.cleanup_days, f.backfill_days, f.local_login, now, f.auth, f.deliver_folder
         ],
     )
     .map_err(err("insert fetch account"))?;
@@ -131,11 +136,11 @@ pub fn update_account(
         "UPDATE fetch_accounts SET name = ?2, host = ?3, port = ?4, security = ?5, username = ?6,
              fetch_spam = ?7, enabled = ?8, apply_filters = ?9, cleanup_days = ?10,
              backfill_days = COALESCE(?11, backfill_days), local_login = ?12, updated_at = ?13,
-             password_enc = COALESCE(?14, password_enc), auth = ?15
+             password_enc = COALESCE(?14, password_enc), auth = ?15, deliver_folder = ?16
          WHERE id = ?1",
         params![
             id, f.name, f.host, f.port, f.security, f.username, f.fetch_spam, f.enabled, f.apply_filters,
-            f.cleanup_days, f.backfill_days, f.local_login, now, password_enc, f.auth
+            f.cleanup_days, f.backfill_days, f.local_login, now, password_enc, f.auth, f.deliver_folder
         ],
     )
     .map_err(err("update fetch account"))?;
@@ -175,6 +180,53 @@ pub fn delete_account(conn: &Connection, id: i64) -> Result<bool, String> {
     // The ledger and folder state go with it (ON DELETE CASCADE).
     let n = conn.execute("DELETE FROM fetch_accounts WHERE id = ?1", [id]).map_err(err("delete fetch account"))?;
     Ok(n > 0)
+}
+
+/// What happens to the rest of a connected account when it is removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IdentityChoice {
+    /// It stays as an address of the user's own mailbox (default server).
+    #[default]
+    Keep,
+    /// It is removed too (the default identity is always kept).
+    Delete,
+}
+
+/// Remove a connected account with its fetch state and ledger. Its
+/// identities are kept (unlinked) or removed, and identities that sent
+/// through it go back to the default server. A linked Google calendar
+/// connection is unlinked here (the caller disconnects it first when asked).
+/// Local mail is never touched.
+pub fn delete_account_with(conn: &Connection, id: i64, identities: IdentityChoice) -> Result<bool, String> {
+    let tx = conn.unchecked_transaction().map_err(err("delete fetch account"))?;
+    tx.execute("DELETE FROM identity_smtp WHERE mode = 'account' AND account_id = ?1", [id])
+        .map_err(err("delete fetch account"))?;
+    if identities == IdentityChoice::Delete {
+        tx.execute("DELETE FROM identities WHERE account_id = ?1 AND is_default = 0", [id])
+            .map_err(err("delete fetch account"))?;
+    }
+    tx.execute("UPDATE identities SET account_id = NULL WHERE account_id = ?1", [id])
+        .map_err(err("delete fetch account"))?;
+    tx.execute("UPDATE google_accounts SET fetch_account_id = NULL WHERE fetch_account_id = ?1", [id])
+        .map_err(err("delete fetch account"))?;
+    let deleted = delete_account(&tx, id)?;
+    tx.commit().map_err(err("delete fetch account"))?;
+    Ok(deleted)
+}
+
+/// Link Google calendar connections to the connected account with the same
+/// address (a Google sign-in preferred), where not linked yet.
+pub fn link_calendars(conn: &Connection) -> Result<(), String> {
+    conn.execute(
+        "UPDATE google_accounts SET fetch_account_id = (
+             SELECT f.id FROM fetch_accounts f WHERE lower(f.username) = lower(google_accounts.email)
+             ORDER BY (f.auth = 'google') DESC, f.id LIMIT 1)
+         WHERE fetch_account_id IS NULL
+           AND EXISTS (SELECT 1 FROM fetch_accounts f WHERE lower(f.username) = lower(google_accounts.email))",
+        [],
+    )
+    .map(|_| ())
+    .map_err(err("link calendars"))
 }
 
 /// Whether the user has an account to fetch from.
@@ -532,6 +584,7 @@ mod tests {
             cleanup_days: Some(7),
             backfill_days: None,
             local_login: "me@example.com".into(),
+            deliver_folder: None,
         }
     }
 
@@ -546,6 +599,59 @@ mod tests {
             fetched_at: 1000,
             result: "append".into(),
         }
+    }
+
+    #[test]
+    fn removing_an_account_keeps_or_removes_its_identity_and_unlinks_the_calendar() {
+        let conn = open_test_db();
+        let id = insert_account(&conn, &fields(), b"sealed", 10).unwrap();
+        let other = insert_account(&conn, &AccountFields { username: "two@example.com".into(), ..fields() }, b"s", 10).unwrap();
+        let own = crate::db::identities::ensure_account_identity(&conn, id, "me@gmail.com", "Me").unwrap();
+        // An unlinked identity with the address is taken over, not doubled.
+        let alias = crate::db::identities::create_identity(
+            &conn,
+            &crate::db::identities::CreateIdentity { display_name: String::new(), email: "two@example.com".into(), signature_html: String::new(), is_default: false },
+        )
+        .unwrap()
+        .id;
+        assert_eq!(crate::db::identities::ensure_account_identity(&conn, other, "TWO@example.com", "").unwrap(), alias);
+        assert_eq!(crate::db::identities::account_identities(&conn, id).unwrap(), vec![own]);
+        conn.execute(
+            "INSERT INTO identity_smtp (identity_id, mode, account_id, host, port, security, updated_at) VALUES (?1, 'account', ?2, 'smtp.gmail.com', 465, 'tls', 0)",
+            params![own, id],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO google_accounts (email, refresh_token_enc) VALUES ('me@gmail.com', x'00')", []).unwrap();
+        link_calendars(&conn).unwrap();
+        let linked: Option<i64> = conn.query_row("SELECT fetch_account_id FROM google_accounts", [], |r| r.get(0)).unwrap();
+        assert_eq!(linked, Some(id));
+        // Mail already fetched stays here.
+        conn.execute(
+            "INSERT INTO messages (folder, uid, subject, from_address, from_name, to_addresses, date, flags, size, has_attachments, snippet, message_id)
+             VALUES ('INBOX', 1, 'Fetched', 'x@y', '', '[]', '', '', 1, 0, '', '<m@x>')",
+            [],
+        )
+        .ok();
+        let before: i64 = conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0)).unwrap();
+
+        assert!(delete_account_with(&conn, id, IdentityChoice::Keep).unwrap());
+        let (account, smtp): (Option<i64>, i64) = conn
+            .query_row(
+                "SELECT account_id, (SELECT COUNT(*) FROM identity_smtp WHERE identity_id = ?1) FROM identities WHERE id = ?1",
+                [own],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((account, smtp), (None, 0), "kept as a mailbox address, back on the default server");
+        let linked: Option<i64> = conn.query_row("SELECT fetch_account_id FROM google_accounts", [], |r| r.get(0)).unwrap();
+        assert_eq!(linked, None, "the calendar stays on its own");
+
+        assert!(delete_account_with(&conn, other, IdentityChoice::Delete).unwrap());
+        assert!(crate::db::identities::get_identity(&conn, alias).unwrap().is_none());
+        assert!(crate::db::identities::get_identity(&conn, own).unwrap().is_some());
+        let after: i64 = conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0)).unwrap();
+        assert_eq!(before, after);
+        assert!(!delete_account_with(&conn, other, IdentityChoice::Keep).unwrap());
     }
 
     #[test]

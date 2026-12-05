@@ -198,6 +198,7 @@ pub async fn fetch_folder(
         apply_filters: account.apply_filters,
         local_login: &account.local_login,
         local_creds: local_creds.as_ref(),
+        deliver_folder: account.deliver_folder.as_deref().filter(|f| !f.is_empty()),
     };
     let mut report = Report::default();
     let mut local_searches = 0usize;

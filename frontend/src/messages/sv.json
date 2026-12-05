@@ -146,11 +146,14 @@
       "markRead": "Markera som läst",
       "markReadDescription": "När ett öppnat meddelande markeras som läst. Går du vidare innan dess förblir det oläst.",
       "markReadOnOpen": "När det öppnas",
-      "seconds": "{count} s"
+      "seconds": "{count} s",
+      "keyboard": "Tangentbord",
+      "shortcuts": "Kortkommandon",
+      "shortcutsDescription": "Visas också med tangenten ?."
     },
     "composing": {
       "title": "Skriva",
-      "description": "Skriva och skicka meddelanden. Signaturer anges för varje avsändaridentitet (E-post › Identiteter).",
+      "description": "Skriva och skicka meddelanden. Signaturer anges för varje avsändaridentitet (Konton › Din brevlåda, och på varje anslutet konto).",
       "loading": "Läser in inställningar…",
       "writing": "Skriva",
       "composeFormat": "Skrivformat",
@@ -197,7 +200,7 @@
       "headersOnly": "Bara rubriker",
       "fullText": "Fulltext",
       "indexStatus": "Indexstatus",
-      "indexStatusDescription": "Sökindexets storlek, och ombyggnad av det, finns under Konto › Status.",
+      "indexStatusDescription": "Sökindexets storlek, och ombyggnad av det, finns under Säkerhet och status › Status.",
       "openStatus": "Öppna Status"
     },
     "notifications": {
@@ -234,11 +237,7 @@
       "testFailed": "Kunde inte skicka en testavisering"
     },
     "identities": {
-      "title": "Identiteter",
-      "description": "Adresserna och namnen du skickar från, var och en med sin egen signatur.",
       "loading": "Läser in identiteter…",
-      "add": "Lägg till identitet",
-      "section": "Avsändaridentiteter",
       "email": "E-postadress",
       "emailPlaceholder": "du@example.com",
       "displayName": "Visningsnamn",
@@ -285,7 +284,11 @@
       "sendTest": "Skicka testmeddelande",
       "testLoggedIn": "Inloggad på SMTP-servern.",
       "testSent": "Testmeddelandet skickades till {to}.",
-      "sendThroughSaved": "Inställningarna för att skicka är sparade"
+      "sendThroughSaved": "Inställningarna för att skicka är sparade",
+      "replyTo": "Svarsadress (Reply-To)",
+      "replyToPlaceholder": "Lämna tomt så går svaren till adressen ovan",
+      "replyToShort": "svar till {address}",
+      "confirmDelete": "Ta bort {email}? E-post som redan skickats från den påverkas inte."
     },
     "templates": {
       "title": "Mallar",
@@ -332,18 +335,10 @@
       "saveChanges": "Spara ändringar"
     },
     "otherAccounts": {
-      "title": "Andra konton",
-      "description": "Hämta e-post från dina andra konton (Gmail, Outlook.com, jobbkontot, ...) till den här brevlådan, även när Rave är stängt.",
-      "loading": "Laddar andra konton...",
-      "loadFailed": "Kunde inte läsa in dina andra konton.",
-      "accounts": "Konton",
-      "none": "Inga andra konton än. Lägg till ett för att hämta dess e-post hit.",
-      "add": "Lägg till konto",
       "added": "Kontot är tillagt. Ny e-post hämtas från och med nu.",
       "saved": "Kontot är sparat",
       "email": "E-postadress",
       "emailPlaceholder": "du@exempel.se",
-      "findServer": "Hitta inställningar",
       "foundViaIspdb": "Serverinställningarna hittades i Thunderbirds databas över leverantörer.",
       "foundViaAutoconfig": "Serverinställningarna hittades hos leverantören.",
       "foundViaSrv": "Servern hittades i DNS. Kontrollera inställningarna.",
@@ -381,7 +376,6 @@
       "test": "Testa anslutningen",
       "testOk": "Ansluten: {folders, plural, one {# mapp} other {# mappar}} hittades.",
       "testSpam": "Skräppostmapp: {folder}.",
-      "statusOk": "Hämtar",
       "statusError": "Fel",
       "statusOff": "Av",
       "lastFetch": "Kontrollerades {ago}",
@@ -391,7 +385,6 @@
       "fetchNow": "Hämta nu",
       "fetchedNow": "{count, plural, =0 {Ingen ny e-post} one {# nytt meddelande hämtades} other {# nya meddelanden hämtades}}",
       "confirmRemove": "Ta bort {name}? E-post som redan har hämtats ligger kvar här, men inget mer hämtas därifrån.",
-      "cleanupOn": "Rensning: behåller {days} dagar hos källan",
       "lastCleanup": "senast {ago}, {count} flyttade",
       "preview": "Förhandsgranska",
       "cleanupNow": "Rensa nu",
@@ -406,7 +399,6 @@
       "noSubject": "(inget ämne)",
       "signInWith": "Logga in med {provider}",
       "signInHint": "Inget lösenord behövs. Rave får bara tillgång till den här brevlådan.",
-      "signedInWith": "Inloggad med {provider} som {user}. Lägg till kontot igen med samma inloggning för att förnya åtkomsten.",
       "oauthConnected": "Kontot är anslutet. Ny e-post hämtas från och med nu.",
       "oauthCancelled": "Inloggningen avbröts",
       "oauthExpired": "Inloggningen tog för lång tid eller startades i en annan webbläsare. Försök igen.",
@@ -421,43 +413,37 @@
     },
     "calendars": {
       "title": "Kalendrar",
-      "description": "Hur kalendern visas och vilka Google-kalendrar den visar.",
+      "description": "Hur kalendern visas.",
       "view": "Kalendervy",
       "weekStart": "Veckan börjar på",
       "weekStartAuto": "Automatiskt ({day})",
       "monday": "Måndag",
       "sunday": "Söndag",
       "weekNumbers": "Veckonummer",
-      "google": "Google-konton",
-      "googleDescription": "Anslut varje konto för sig, t.ex. ett privat konto och ett jobbkonto; ett möte som syns i båda visas en gång.",
-      "notConfigured": "Google-kalendrar är inte konfigurerade på den här servern. En administratör behöver skapa en OAuth-klient i Google Cloud och ange <code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code> och <code>GOOGLE_REDIRECT_URI</code> (se README).",
-      "disconnect": "Koppla från",
       "confirmDisconnect": "Koppla från {email}? Kontots kalendrar försvinner från Rave.",
       "fetching": "Hämtar kalendrar…",
       "primary": "primär",
       "readOnly": "skrivskyddad",
-      "connect": "Anslut Google-konto",
       "updateNow": "Uppdatera nu",
-      "updated": "Kalendrarna har uppdaterats",
       "outcomeConnected": "Google-kontot är anslutet; kalendrarna hämtas",
       "outcomeCancelled": "Anslutningen avbröts",
       "outcomeExpired": "Inloggningen tog för lång tid; försök igen",
       "outcomeFailed": "Google godtog inte inloggningen; försök igen",
-      "outcomeUnavailable": "Google-kalendrar är inte konfigurerade på den här servern"
+      "outcomeUnavailable": "Google-kalendrar är inte konfigurerade på den här servern",
+      "accountsMoved": "Google-kalendrar",
+      "accountsMovedHint": "Google-konton och deras kalendrar finns under <link>Konton › Anslutna konton</link>, tillsammans med resten av kontot."
     },
     "account": {
-      "title": "Konto",
-      "description": "E-postkontona som är inloggade här, och utloggning.",
-      "accounts": "E-postkonton",
+      "title": "Inloggning",
+      "description": "Brevlådorna som är inloggade i Rave i den här webbläsaren, inloggning på en till och utloggning. Andra konton vars e-post kommer hit finns under Konton.",
+      "accounts": "Inloggade här",
       "active": "Aktivt",
-      "addAccount": "Lägg till konto",
+      "addAccount": "Logga in på en annan brevlåda",
       "session": "Session",
       "signOut": "Logga ut",
       "signOutAllDescription": "Loggar ut alla konton i den här webbläsaren. Andra enheter finns under Säkerhet › Sessioner.",
       "signOutDescription": "Loggar ut i den här webbläsaren. Andra enheter finns under Säkerhet › Sessioner.",
-      "signOutAll": "Logga ut alla konton",
-      "shortcuts": "Kortkommandon",
-      "shortcutsDescription": "Visas också med tangenten ?."
+      "signOutAll": "Logga ut alla konton"
     },
     "password": {
       "title": "Lösenord",
@@ -537,7 +523,7 @@
       "releaseNotes": "Versionsnyheter",
       "releaseNotesDescription": "Vad som ändrats i varje version",
       "openGithub": "Öppna på GitHub",
-      "otherAccounts": "Andra konton",
+      "otherAccounts": "Anslutna konton",
       "otherAccountsFetched": "{count, plural, =0 {Inget hämtat i dag} one {# meddelande hämtat i dag} other {# meddelanden hämtade i dag}}",
       "otherAccountsLast": "Kontrollerades {ago}",
       "otherAccountsNever": "Inte kontrollerat än",
@@ -793,9 +779,10 @@
     },
     "groups": {
       "general": "Allmänt",
+      "accounts": "Konton",
       "mail": "E-post",
       "calendar": "Kalender",
-      "account": "Konto"
+      "account": "Säkerhet och status"
     },
     "tabs": {
       "appearance": "Utseende",
@@ -804,13 +791,13 @@
       "mobile": "Mobil",
       "search": "Sök",
       "notifications": "Aviseringar",
-      "identities": "Identiteter",
+      "mailbox": "Din brevlåda",
+      "connected": "Anslutna konton",
       "templates": "Mallar",
       "filters": "Filter",
       "vacation": "Frånvaro",
-      "otherAccounts": "Andra konton",
       "calendars": "Kalendrar",
-      "account": "Konto",
+      "signin": "Inloggning",
       "security": "Säkerhet",
       "pgp": "PGP-nycklar",
       "status": "Status"
@@ -997,13 +984,13 @@
       },
       "identities": {
         "label": "Avsändaridentiteter",
-        "description": "Adresser och namn du skickar från",
-        "keywords": "från, alias, adress, visningsnamn, avsändare, signatur"
+        "description": "Brevlådans adresser och alias som du skickar från",
+        "keywords": "från, alias, adress, visningsnamn, avsändare, signatur, identitet"
       },
       "signatures": {
         "label": "Signaturer",
-        "description": "Signaturen för varje avsändaridentitet",
-        "keywords": "signatur, hälsning"
+        "description": "Signaturen för varje adress",
+        "keywords": "signatur, hälsning, avsändare"
       },
       "sendThrough": {
         "label": "Skicka via en annan server",
@@ -1026,9 +1013,9 @@
         "keywords": "frånvaro, autosvar, automatiskt svar, semester, ledig, borta, out of office"
       },
       "otherAccounts": {
-        "label": "Andra konton",
+        "label": "Hämta e-post från ett konto",
         "description": "Hämta e-post från Gmail, Outlook.com och andra IMAP-konton",
-        "keywords": "hämta e-post, hämta, externa konton, importera, gmail, outlook, hotmail, rensa hos källan, imap, pop"
+        "keywords": "hämta e-post, hämta, ta emot, externa konton, importera, gmail, outlook, hotmail, rensa hos källan, imap, pop, konto"
       },
       "weekStart": {
         "label": "Veckan börjar på",
@@ -1040,13 +1027,13 @@
       },
       "googleCalendars": {
         "label": "Google-konton",
-        "description": "Kalendrar från dina Google-konton",
+        "description": "Kalendrar från dina Google-konton, på deras kontokort",
         "keywords": "google kalender, anslut, synkronisera"
       },
       "accounts": {
-        "label": "E-postkonton",
-        "description": "Inloggade konton",
-        "keywords": "lägg till konto, byt konto, flera konton"
+        "label": "Inloggade här",
+        "description": "Brevlådor som är inloggade i Rave i den här webbläsaren",
+        "keywords": "lägg till konto, byt konto, flera konton, logga in"
       },
       "signOut": {
         "label": "Logga ut",
@@ -1107,7 +1094,121 @@
       "version": {
         "label": "Version",
         "keywords": "om, versionsinformation, ändringslogg, nyheter"
+      },
+      "mailbox": {
+        "label": "Din brevlåda",
+        "description": "Brevlådan du loggar in med",
+        "keywords": "konto, brevlåda, inloggning, egen adress"
+      },
+      "replyTo": {
+        "label": "Svarsadress",
+        "description": "Vart svar till en adress går",
+        "keywords": "reply-to, svara till, svar"
+      },
+      "connectedAccounts": {
+        "label": "Anslutna konton",
+        "description": "Gmail, Outlook och andra konton med deras e-post, utskick och kalender",
+        "keywords": "konto, konton, gmail, outlook, hotmail, google, microsoft, jobbkonto, tjänster, hämta, skicka"
+      },
+      "addAccount": {
+        "label": "Lägg till konto",
+        "description": "Anslut ett annat konto med dess e-postadress",
+        "keywords": "nytt konto, anslut, konto, logga in med google, logga in med microsoft, app-lösenord"
+      },
+      "accountSmtp": {
+        "label": "Skicka via ett konto",
+        "description": "Skicka som kontots adress via kontots egen server",
+        "keywords": "smtp, skicka, skicka som, utgående, avsändare"
+      },
+      "deliverFolder": {
+        "label": "Leverera till mapp",
+        "description": "Lägg ett kontos hämtade e-post i en egen mapp",
+        "keywords": "mapp, inkorg, sortera, hämta, separat"
       }
+    },
+    "mailbox": {
+      "title": "Din brevlåda",
+      "description": "Brevlådan du loggar in i Rave med, och adresserna du skickar från den.",
+      "mailbox": "Brevlåda",
+      "thisMailbox": "Den här brevlådan",
+      "server": "Server: {host}",
+      "signedIn": "Inloggad",
+      "signInHint": "In- och utloggning finns under <link>Inloggning</link>.",
+      "addresses": "Adresser",
+      "addressesDescription": "Brevlådans adresser och alias, var och en med avsändarnamn, signatur och svarsadress, och servern den skickar via. Adresser för anslutna konton finns på deras kort.",
+      "addAddress": "Lägg till adress",
+      "noAddresses": "Inga adresser än."
+    },
+    "accounts": {
+      "title": "Anslutna konton",
+      "description": "Dina andra konton (Gmail, jobbkontot, Outlook ...), vart och ett med sina tjänster: e-post som hämtas hit och skickas via kontot, avsändaridentiteten och kalendern.",
+      "loading": "Läser in konton…",
+      "loadFailed": "Kunde inte läsa in dina anslutna konton.",
+      "connected": "Konton",
+      "none": "Inga anslutna konton än. Lägg till ett med dess e-postadress.",
+      "addAccount": "Lägg till konto",
+      "continue": "Fortsätt",
+      "addHint": "Rave letar upp servrarna för adressen. Sedan väljer du vad kontot ska användas till och loggar in en gång.",
+      "change": "Ändra",
+      "accountName": "Kontots namn",
+      "senderName": "Ditt namn som avsändare",
+      "senderNamePlaceholder": "Som mottagarna ser det",
+      "services": "Använd kontot för",
+      "serviceReceive": "Ta emot e-post: hämta den till den här brevlådan",
+      "serviceSend": "Skicka e-post som {email} via kontot",
+      "serviceCalendar": "Kalender",
+      "serviceContacts": "Kontakter",
+      "notOffered": "finns inte på den här servern",
+      "comingLater": "Kommer senare",
+      "identityMade": "En avsändaridentitet för {email} skapas åt dig. Namn, signatur och svarsadress ändrar du på kortet.",
+      "signIn": "Logga in",
+      "usePassword": "Använd ett app-lösenord i stället",
+      "oneSignIn": "En inloggning ger Rave tillgång till både e-posten och kalendern för det här kontot.",
+      "addedNoFetch": "Kontot är tillagt.",
+      "sendNotOn": "Kontot är tillagt, men det gick inte att slå på att skicka via det: {reason}",
+      "mail": "E-post",
+      "mailUnavailable": "Att hämta e-post från andra konton är avstängt på den här servern.",
+      "mailAddHint": "Logga in med Google en gång till för att också hämta och skicka kontots e-post.",
+      "receive": "Ta emot",
+      "receiveDescription": "Hämta ny e-post till den här brevlådan, även när Rave är stängt.",
+      "receiveOn": "E-post hämtas från kontot",
+      "receiveOff": "E-post hämtas inte längre från kontot",
+      "send": "Skicka",
+      "sendDescription": "E-post från {email} går ut via kontots egen server, med dess inloggning.",
+      "sendUnavailable": "Att skicka via andra servrar är avstängt på den här servern.",
+      "sendOn": "E-post från {email} går nu ut via kontot",
+      "sendOff": "E-post från kontots adress går ut via den här servern igen",
+      "identity": "Avsändaridentitet",
+      "noIdentity": "Ingen identitet för kontots adress än. Den skapas när du slår på Skicka.",
+      "deliverTo": "Leverera till mapp",
+      "inbox": "Inkorgen",
+      "newFolder": "Ny mapp…",
+      "folderName": "Mappens namn",
+      "folderNamePlaceholder": "t.ex. Jobb",
+      "deliverySieve": "Dina filter (Sieve) avgör var hämtad e-post hamnar, som för all inkommande e-post. Mappen ovan används bara när filtren är avstängda. Skräppost hamnar i Skräp.",
+      "deliveryFolder": "Hämtad e-post läggs direkt i den här mappen (som skapas om den saknas), förbi dina serverfilter. Skräppost hamnar i Skräp.",
+      "calendar": "Kalender",
+      "calendarOn": "Kontots kalendrar visas i Rave.",
+      "calendarOff": "Visa Google-kontots kalendrar i Rave.",
+      "calendarLater": "Kalendrar från andra leverantörer (CalDAV) kommer senare.",
+      "calendarNotConfigured": "Google-kalendrar är inte inställda på den här servern.",
+      "contacts": "Kontakter",
+      "contactsLater": "Synkning av kontakter kommer senare.",
+      "signInSettings": "Inloggningsinställningar för {name}",
+      "signInSettingsShort": "Inloggningsinställningar",
+      "signedInWith": "Inloggad med {provider} som {user}.",
+      "signInAgain": "Logga in igen",
+      "remove": "Ta bort",
+      "removeTitle": "Ta bort {name}",
+      "removeIdentity": "Avsändaridentiteten",
+      "removeIdentityKeep": "Behåll den som en adress i din brevlåda (skickas via den här servern)",
+      "removeIdentityDelete": "Ta bort den",
+      "removeCalendar": "Kalendern",
+      "removeCalendarKeep": "Fortsätt visa kalendern",
+      "removeCalendarDisconnect": "Koppla bort kalendern också",
+      "removeMailStays": "E-post som redan hämtats finns kvar i din brevlåda. Inget mer hämtas från kontot.",
+      "removeCalendarOnly": "Kontots kalendrar försvinner från Rave.",
+      "removed": "{name} är borttaget"
     }
   },
   "mailList": {

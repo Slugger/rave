@@ -3,22 +3,22 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { Keyboard, LogOut, Plus } from "lucide-react";
+import { LogOut, Plus } from "lucide-react";
 import { apiPost } from "@/lib/api";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { AddAccountModal } from "@/components/accounts/AddAccountModal";
 import { Button } from "@/components/ui/button";
 import { pushEndpointHeader, unsubscribeThisBrowser } from "@/lib/pushSignOut";
-import { useUiStore } from "@/stores/useUiStore";
 import { useTranslations } from "@/lib/i18n";
 import { SettingsPage, SettingsRow, SettingsSection, StatusBadge } from "./SettingsUi";
 
 /**
- * Accounts and sign-out: things used rarely, kept here
- * instead of permanently in the side rail. With several accounts the folder
- * sidebar also shows the account switcher.
+ * Settings → Sign-in: the mailboxes signed in to Rave in this browser, signing
+ * in to another and signing out (used rarely, so kept here rather than in the
+ * side rail; with several, the folder sidebar also shows a switcher). Other
+ * accounts whose mail comes here are under Accounts.
  */
-export function AccountSettings() {
+export function SignInSettings() {
   const accounts = useAuthStore((s) => s.accounts);
   const activeAccountId = useAuthStore((s) => s.activeAccountId);
   const setAccounts = useAuthStore((s) => s.setAccounts);
@@ -27,7 +27,6 @@ export function AccountSettings() {
   const [showAdd, setShowAdd] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const t = useTranslations("settings.account");
-  const tc = useTranslations("common");
 
   const signOut = async () => {
     setSigningOut(true);
@@ -76,11 +75,6 @@ export function AccountSettings() {
         >
           <Button variant="outline" size="sm" onClick={signOut} disabled={signingOut}>
             <LogOut className="size-4" /> {accounts.length > 1 ? t("signOutAll") : t("signOut")}
-          </Button>
-        </SettingsRow>
-        <SettingsRow id="setting-shortcuts" label={t("shortcuts")} description={t("shortcutsDescription")}>
-          <Button variant="outline" size="sm" onClick={() => useUiStore.getState().setShortcutsOpen(true)}>
-            <Keyboard className="size-4" /> {tc("show")}
           </Button>
         </SettingsRow>
       </SettingsSection>

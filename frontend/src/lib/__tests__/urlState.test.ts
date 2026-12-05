@@ -21,6 +21,11 @@ describe("urlState", () => {
     // Display was split up; its links open Appearance. Unmoved tabs stay.
     expect(hashToView("#/settings/display")?.settingsTab).toBe("appearance");
     expect(hashToView("#/settings/security")?.settingsTab).toBe("security");
+    // Old links to the tabs that moved under Accounts.
+    expect(hashToView("#/settings/identities")?.settingsTab).toBe("mailbox");
+    expect(hashToView("#/settings/otherAccounts")?.settingsTab).toBe("connected");
+    expect(hashToView("#/settings/calendars")?.settingsTab).toBe("calendars");
+    expect(hashToView("#/settings/account")?.settingsTab).toBe("signin");
     expect(hashToView("#/settings")?.settingsTab).toBeNull();
     expect(hashToView("#/calendar")?.viewMode).toBe("calendar");
   });

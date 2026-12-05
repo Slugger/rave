@@ -23,13 +23,13 @@ import { ComposingSettings } from "./ComposingSettings";
 import { MobileSettings } from "./MobileSettings";
 import { SearchSettings } from "./SearchSettings";
 import { NotificationSettings } from "./NotificationSettings";
-import { IdentitySettings } from "./IdentitySettings";
 import { TemplateSettings } from "./TemplateSettings";
 import { FiltersSettings } from "./FiltersSettings";
 import { VacationSettings } from "./VacationSettings";
-import { OtherAccountsSettings } from "./OtherAccountsSettings";
 import { CalendarSettings } from "./CalendarSettings";
-import { AccountSettings } from "./AccountSettings";
+import { SignInSettings } from "./SignInSettings";
+import { MailboxSettings } from "./accounts/MailboxSettings";
+import { ConnectedAccountsSettings } from "./accounts/ConnectedAccountsSettings";
 import { SecuritySettings } from "./SecuritySettings";
 import { PgpSettings } from "./PgpSettings";
 import { StatusSettings } from "./StatusSettings";
@@ -41,13 +41,13 @@ const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
   mobile: () => <MobileSettings />,
   search: () => <SearchSettings />,
   notifications: () => <NotificationSettings />,
-  identities: () => <IdentitySettings />,
+  mailbox: () => <MailboxSettings />,
+  connected: () => <ConnectedAccountsSettings />,
   templates: () => <TemplateSettings />,
   filters: () => <FiltersSettings />,
   vacation: () => <VacationSettings />,
-  otherAccounts: () => <OtherAccountsSettings />,
   calendars: () => <CalendarSettings />,
-  account: () => <AccountSettings />,
+  signin: () => <SignInSettings />,
   security: () => <SecuritySettings />,
   pgp: () => <PgpSettings />,
   status: () => <StatusSettings />,

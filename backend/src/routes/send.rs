@@ -117,6 +117,7 @@ pub(crate) async fn perform_send(
     };
 
     // Resolve the From address: use identity if specified, else session email.
+    let mut reply_to = None;
     let from_address = if let Some(identity_id) = job.from_identity_id {
         let identity = db::pool::with_user_db(db_pool_manager, &creds.user_hash, move |conn| {
             db::identities::get_identity(conn, identity_id)
@@ -124,6 +125,7 @@ pub(crate) async fn perform_send(
         .await
         .map_err(AppError::InternalError)?
         .ok_or_else(|| AppError::NotFound("Identity not found".to_string()))?;
+        reply_to = Some(identity.reply_to.trim().to_string()).filter(|r| !r.is_empty());
         if identity.display_name.is_empty() {
             identity.email
         } else {
@@ -171,6 +173,7 @@ pub(crate) async fn perform_send(
         text_body: job.text_body,
         html_body,
         in_reply_to: job.in_reply_to,
+        reply_to,
         references: job.references,
         attachments,
         auto_submitted: false,
@@ -555,6 +558,9 @@ fn build_rfc822_bytes(message: &SendableMessage, message_id: &str) -> Result<Vec
     for addr in &message.cc {
         let mailbox: Mailbox = addr.parse().map_err(|e: lettre::address::AddressError| e.to_string())?;
         builder = builder.cc(mailbox);
+    }
+    if let Some(mailbox) = message.reply_to.as_deref().and_then(|r| r.parse::<Mailbox>().ok()) {
+        builder = builder.reply_to(mailbox);
     }
     if let Some(ref irt) = message.in_reply_to {
         builder = builder.in_reply_to(irt.clone());

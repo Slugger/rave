@@ -108,6 +108,24 @@ pub struct Options {
     pub cleanup_days: Option<u32>,
     #[serde(default)]
     pub backfill_days: Option<u32>,
+    /// Receive: fetch mail from the account (off: only send through it).
+    #[serde(default = "yes")]
+    pub receive: bool,
+    /// Local folder fetched mail goes into (None: INBOX).
+    #[serde(default)]
+    pub deliver_folder: Option<String>,
+    /// Send through the account as its address.
+    #[serde(default)]
+    pub send: bool,
+    /// Sender name of the account's identity.
+    #[serde(default)]
+    pub sender_name: String,
+    /// Google: also the calendar, with the same sign-in.
+    #[serde(default)]
+    pub calendar: bool,
+    /// The address to sign in as (adding mail to a calendar-only account).
+    #[serde(default)]
+    pub login_hint: Option<String>,
 }
 
 fn yes() -> bool {
@@ -199,15 +217,24 @@ impl FetchService {
         let state = State { user: user.into(), provider: p.id.into(), exp: now() + STATE_TTL_SECS, nonce: nonce.clone(), login: login.into(), options };
         let sealed = self.states.seal("oauth-state", &serde_json::to_vec(&state).expect("state json"));
         let sealed = format!("{STATE_PREFIX}{}", B64.encode(sealed));
+        // One Google sign-in for mail and calendar when both are asked for.
+        let scope = if p.id == "google" && state.options.calendar {
+            format!("{} {}", p.scope, crate::calendar::google::CALENDAR_SCOPE)
+        } else {
+            p.scope.to_string()
+        };
         let mut q = vec![
             ("client_id", p.client_id.as_str()),
             ("redirect_uri", p.redirect_uri.as_str()),
             ("response_type", "code"),
-            ("scope", p.scope),
+            ("scope", scope.as_str()),
             ("state", sealed.as_str()),
             ("code_challenge", challenge.as_str()),
             ("code_challenge_method", "S256"),
         ];
+        if let Some(hint) = state.options.login_hint.as_deref().filter(|h| h.contains('@')) {
+            q.push(("login_hint", hint));
+        }
         if p.id == "google" {
             // A refresh token every time, also when the account was connected before.
             q.extend([("access_type", "offline"), ("prompt", "consent select_account"), ("include_granted_scopes", "true")]);
@@ -366,6 +393,17 @@ mod tests {
         assert!(svc.oauth_verify_state(&state, Some(cookie.split('.').next().unwrap())).is_none(), "no verifier");
         assert!(svc.oauth_verify_state(&state, None).is_none());
         assert!(svc.oauth_start("microsoft", "ab12", "a", Options::default()).is_err(), "not set up");
+    }
+
+    #[test]
+    fn one_google_sign_in_for_mail_and_calendar() {
+        let svc = svc_with_providers();
+        let (url, _) = svc.oauth_start("google", "ab12", "anna@here", Options::default()).unwrap();
+        assert!(!url.contains("auth%2Fcalendar"), "mail only: no calendar scope");
+        let opts = Options { calendar: true, login_hint: Some("anna@gmail.com".into()), ..Options::default() };
+        let (url, _) = svc.oauth_start("google", "ab12", "anna@here", opts).unwrap();
+        assert!(url.contains("scope=openid%20email%20https%3A%2F%2Fmail.google.com%2F%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar&"));
+        assert!(url.contains("login_hint=anna%40gmail.com"));
     }
 
     #[test]

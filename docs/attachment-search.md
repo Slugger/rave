@@ -72,10 +72,10 @@ reads attachments when it fetches message bodies for the index.
   against the messages, and the backfill picks them up when Tika is back.
 - **Upgrading.** The index gets new fields, which Tantivy cannot add to an existing index: on
   the first start, each user's index is recreated and refilled from the cache in the background
-  (Settings → Account → Status shows *Rebuilding*), then the attachment backfill reads every
+  (Settings → Security & status → Status shows *Rebuilding*), then the attachment backfill reads every
   attachment again. Until the rebuild is done search may miss mail; until the backfill is done,
   attachment text is partly missing and `SERVER_SEARCH=auto` keeps asking the mail server.
-- **Rebuild search index** (Settings → Account → Status) clears the index, refills it from the
+- **Rebuild search index** (Settings → Security & status → Status) clears the index, refills it from the
   cache (attachment names included) and starts the attachment backfill over.
 
 ## Searching
@@ -90,7 +90,7 @@ reads attachments when it fetches message bodies for the index.
 
 ## Status
 
-Settings → Account → Status, under Storage:
+Settings → Security & status → Status, under Storage:
 
 - **Attachment contents**: *Tika connected* / *Tika unreachable* / *Off*, how many messages with
   attachments have been read, how many attachments are in the index, and how many failed or wait
@@ -108,7 +108,7 @@ Before turning it off:
 
 1. Set `TIKA_URL` and restart Rave. Every user whose search should keep working has *Search
    indexing: Full text* on.
-2. Wait for Settings → Account → Status to show **Mail server search: Not needed** for each user
+2. Wait for Settings → Security & status → Status to show **Mail server search: Not needed** for each user
    (all bodies indexed, every message with attachments read; a few may be listed as *could not
    be read*). In the logs, `Attachment backfill cycle` lines stop.
 3. Search for a word that only occurs inside a PDF and check that the result says *Match in

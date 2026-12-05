@@ -39,11 +39,23 @@ version may change configuration or behaviour. Details of each change are in
   that fetches only the attachment parts and resumes after restarts. Failures are retried with
   backoff; an unreachable Tika pauses attachment reading without holding up body indexing.
   Results say where they matched: *Match in attachment: offert.pdf* with the text around it, and
-  `filename:` searches attachment names. Settings → Account → Status shows Tika, the backfill's
+  `filename:` searches attachment names. Settings → Security & status → Status shows Tika, the backfill's
   progress and whether the mail server is still searched. `SERVER_SEARCH` (`auto`, `always`,
   `off`): with `auto` Rave stops asking the IMAP server (Dovecot FTS) once its own index covers
   the mailbox, so Dovecot can run without FTS ([docs/attachment-search.md](docs/attachment-search.md)).
   The index gains fields, so each user's index is rebuilt from the cache on the first start.
+- **Accounts** (Settings → Accounts, V069): settings built around accounts. *Your mailbox* has the
+  sign-in mailbox and its addresses (sender name, signature, new **Reply-To**, *Send through*);
+  *Connected accounts* has a card per account (provider icon, last fetch, errors) with service
+  switches: receive, send through the account's own server, its sender identity and, for Google,
+  its calendar (one sign-in asks for both scopes). Add account: the address, autoconfig, the
+  services, one sign-in; the identity is made from the address. Removing an account asks whether to
+  keep its identity and calendar; mail already fetched stays. Existing identities and Google
+  calendars are linked to their accounts. Old links to Identities, Other accounts and Account still
+  work; the Account tab is now *Sign-in*, the Calendar tab keeps only view settings, and keyboard
+  shortcuts moved to Reading.
+- **Deliver to folder** per connected account: fetched mail goes into a chosen folder (made when
+  missing) instead of the Inbox; spam still goes to Junk; with LMTP and filters, Sieve decides.
 - **Other accounts** (Settings → Mail → Other accounts, V065): fetch new mail from other IMAP
   accounts (Gmail, Outlook.com, iCloud, a work account, ...) into this mailbox, also while Rave is
   closed: IMAP IDLE plus a 5-minute check, a ledger of Message-IDs so nothing comes twice (also when
@@ -63,7 +75,7 @@ version may change configuration or behaviour. Details of each change are in
   and login it was entered for. *Sign in with Google / Microsoft* (OAuth with PKCE, SASL XOAUTH2)
   when the admin sets up the apps; Outlook.com and Hotmail need it. At most `FETCH_MAX_ACCOUNTS`
   (10) accounts per user. Status per
-  account in the tab and under Settings → Account → Status. See
+  account in the tab and under Settings → Security & status → Status. See
   [docs/other-accounts.md](docs/other-accounts.md); `FETCH_ACCOUNTS_ENABLED`, `FETCH_ALLOWED_PORTS`,
   `FETCH_ALLOW_PRIVATE_HOSTS`, `FETCH_ALLOW_PLAIN_IMAP` (tests only), `FETCH_MAX_MESSAGE_MB`,
   `FETCH_MAX_ACCOUNTS`, `FETCH_MAX_PARALLEL_DOWNLOADS`, `LMTP_*`, `MICROSOFT_*`. A hostile server
@@ -109,7 +121,7 @@ version may change configuration or behaviour. Details of each change are in
   session, or all of them at once; it stops working at once, also when it was only
   kept on disk across a restart. Devices getting push notifications are listed too
   and can be removed. A password change now also signs out sessions kept on disk.
-- **Settings → Account → Status**: the live connection to the mail server, the last
+- **Settings → Security & status → Status**: the live connection to the mail server, the last
   sync, the background watch and push notifications (devices, last sent); mailbox
   usage, the size of your cache and search index on the server; *Rebuild search
   index* (from the cached mail, no download) and *Clear local cache* (this

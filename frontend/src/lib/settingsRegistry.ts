@@ -20,13 +20,13 @@ export type SettingsTabId =
   | "mobile"
   | "search"
   | "notifications"
-  | "identities"
+  | "mailbox"
+  | "connected"
   | "templates"
   | "filters"
   | "vacation"
-  | "otherAccounts"
   | "calendars"
-  | "account"
+  | "signin"
   | "security"
   | "pgp"
   | "status";
@@ -34,7 +34,7 @@ export type SettingsTabId =
 /** Server features a tab or setting needs (see /api/health capabilities). */
 export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts" | "identity_smtp";
 
-export type SettingsGroupId = "general" | "mail" | "calendar" | "account";
+export type SettingsGroupId = "general" | "accounts" | "mail" | "calendar" | "account";
 
 export interface SettingsTab {
   id: SettingsTabId;
@@ -63,14 +63,14 @@ const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
     ],
   },
   {
+    // One account per card with its services (mail in and out, identity,
+    // calendar), like Apple's Internet Accounts.
+    id: "accounts",
+    tabs: [{ id: "mailbox" }, { id: "connected" }],
+  },
+  {
     id: "mail",
-    tabs: [
-      { id: "identities" },
-      { id: "templates" },
-      { id: "filters" },
-      { id: "vacation" },
-      { id: "otherAccounts", requires: "fetch_accounts" },
-    ],
+    tabs: [{ id: "templates" }, { id: "filters" }, { id: "vacation" }],
   },
   {
     id: "calendar",
@@ -78,7 +78,7 @@ const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
   },
   {
     id: "account",
-    tabs: [{ id: "account" }, { id: "security" }, { id: "pgp", requires: "pgp" }, { id: "status" }],
+    tabs: [{ id: "signin" }, { id: "security" }, { id: "pgp", requires: "pgp" }, { id: "status" }],
   },
 ];
 
@@ -95,6 +95,11 @@ export const DEFAULT_SETTINGS_TAB: SettingsTabId = "appearance";
 /** Tabs that were renamed or split: old #/settings/<tab> links land here. */
 export const LEGACY_SETTINGS_TABS: Record<string, SettingsTabId> = {
   display: "appearance",
+  // Identities, Other accounts and the Google accounts moved under Accounts;
+  // the Account tab (Rave sign-ins) became Sign-in.
+  identities: "mailbox",
+  otherAccounts: "connected",
+  account: "signin",
 };
 
 const ALL_TABS: TabDef[] = GROUPS.flatMap((g) => g.tabs);
@@ -165,22 +170,30 @@ export const SETTINGS_INDEX: IndexDef[] = [
   { tab: "notifications", id: "setting-notify-folders", key: "notifyFolders" },
   { tab: "notifications", id: "setting-quiet-hours", key: "quietHours" },
   { tab: "notifications", id: "setting-test-notification", key: "testNotification" },
+  // Reading (keyboard)
+  { tab: "reading", id: "setting-shortcuts", key: "shortcuts" },
+  // Accounts
+  { tab: "mailbox", id: "setting-mailbox", key: "mailbox" },
+  { tab: "mailbox", id: "setting-mailbox-addresses", key: "identities" },
+  { tab: "mailbox", id: "setting-mailbox-addresses", key: "signatures" },
+  { tab: "mailbox", id: "setting-mailbox-addresses", key: "replyTo" },
+  { tab: "mailbox", id: "setting-mailbox-addresses", key: "sendThrough", requires: "identity_smtp" },
+  { tab: "connected", id: "setting-connected-accounts", key: "connectedAccounts" },
+  { tab: "connected", id: "setting-connected-accounts", key: "addAccount" },
+  { tab: "connected", id: "setting-connected-accounts", key: "otherAccounts", requires: "fetch_accounts" },
+  { tab: "connected", id: "setting-connected-accounts", key: "accountSmtp", requires: "identity_smtp" },
+  { tab: "connected", id: "setting-connected-accounts", key: "deliverFolder", requires: "fetch_accounts" },
+  { tab: "connected", id: "setting-connected-accounts", key: "googleCalendars" },
   // Mail
-  { tab: "identities", id: "setting-identities", key: "identities" },
-  { tab: "identities", id: "setting-identities", key: "signatures" },
-  { tab: "identities", id: "setting-identities", key: "sendThrough", requires: "identity_smtp" },
   { tab: "templates", id: "setting-templates", key: "templates" },
   { tab: "filters", id: "setting-filters", key: "filters" },
   { tab: "vacation", id: "setting-vacation", key: "vacation" },
-  { tab: "otherAccounts", id: "setting-other-accounts", key: "otherAccounts", requires: "fetch_accounts" },
   // Calendar
   { tab: "calendars", id: "setting-week-start", key: "weekStart" },
   { tab: "calendars", id: "setting-week-numbers", key: "weekNumbers" },
-  { tab: "calendars", id: "setting-google-calendars", key: "googleCalendars" },
-  // Account
-  { tab: "account", id: "setting-accounts", key: "accounts" },
-  { tab: "account", id: "setting-sign-out", key: "signOut" },
-  { tab: "account", id: "setting-shortcuts", key: "shortcuts" },
+  // Security and status
+  { tab: "signin", id: "setting-accounts", key: "accounts" },
+  { tab: "signin", id: "setting-sign-out", key: "signOut" },
   { tab: "security", id: "setting-password", key: "password", requires: "password_change" },
   { tab: "security", id: "setting-authenticator", key: "authenticator" },
   { tab: "security", id: "setting-passkeys", key: "passkeys" },

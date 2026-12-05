@@ -80,6 +80,8 @@ pub struct SendableMessage {
     pub html_body: Option<String>,
     /// In-Reply-To header value for threading.
     pub in_reply_to: Option<String>,
+    /// Reply-To address (the sending identity's, Settings → Accounts).
+    pub reply_to: Option<String>,
     /// References header value for threading.
     pub references: Option<String>,
     /// File attachments.

@@ -256,6 +256,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (65, include_str!("../../migrations/V065__fetch_accounts.sql")),
     (66, include_str!("../../migrations/V066__identity_smtp.sql")),
     (68, include_str!("../../migrations/V068__attachment_index.sql")),
+    (69, include_str!("../../migrations/V069__accounts.sql")),
 ];
 
 #[cfg(test)]
@@ -306,6 +307,55 @@ mod tests {
     }
 
     use super::*;
+
+    /// V069 links what belongs to one account in databases from before it:
+    /// identities sending through an account, the identity with an account's
+    /// address, and a Google calendar connection with the same address.
+    #[test]
+    fn accounts_migration_links_existing_data() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        for &(version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < 69) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {version};")).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO fetch_accounts (id, name, host, username, auth, password_enc, created_at, updated_at)
+                 VALUES (1, 'Gmail', 'imap.gmail.com', 'Anna@gmail.com', 'google', x'00', 0, 0),
+                        (2, 'Work', 'imap.work.example', 'anna@work.example', 'password', x'00', 0, 0),
+                        (3, 'Old', 'imap.old.example', 'anna-old', 'password', x'00', 0, 0);
+             INSERT INTO identities (id, display_name, email, is_default) VALUES
+                 (1, 'Anna', 'anna@here.example', 1),
+                 (2, 'Anna', 'alias@work.example', 0),
+                 (3, 'Anna', 'anna@gmail.com', 0),
+                 (4, 'Anna', 'other@here.example', 0);
+             INSERT INTO identity_smtp (identity_id, mode, account_id, host, port, security, updated_at)
+                 VALUES (2, 'account', 2, 'smtp.work.example', 465, 'tls', 0),
+                        (4, 'custom', NULL, 'smtp.relay.example', 587, 'starttls', 0);
+             INSERT INTO google_accounts (id, email, refresh_token_enc) VALUES
+                 (1, 'anna@gmail.com', x'00'), (2, 'work@corp.example', x'00');",
+        )
+        .unwrap();
+        run_migrations(&conn).unwrap();
+        let account_of = |id: i64| -> Option<i64> {
+            conn.query_row("SELECT account_id FROM identities WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(account_of(1), None, "the mailbox's own address");
+        assert_eq!(account_of(2), Some(2), "sends through Work");
+        assert_eq!(account_of(3), Some(1), "the Gmail account's address");
+        assert_eq!(account_of(4), None, "a custom server is no account");
+        let calendar_of = |id: i64| -> Option<i64> {
+            conn.query_row("SELECT fetch_account_id FROM google_accounts WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(calendar_of(1), Some(1));
+        assert_eq!(calendar_of(2), None, "no account with that address");
+        let (folder, reply_to): (Option<String>, String) = conn
+            .query_row("SELECT f.deliver_folder, i.reply_to FROM fetch_accounts f, identities i WHERE f.id = 1 AND i.id = 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((folder, reply_to.as_str()), (None, ""));
+    }
 
     #[test]
     fn test_open_test_db_has_tables() {

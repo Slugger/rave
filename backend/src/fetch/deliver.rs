@@ -2,8 +2,9 @@
 //!
 //! - LMTP (when `LMTP_HOST` is set and the account applies filters): Dovecot
 //!   delivers it like any incoming mail, running the user's active Sieve
-//!   script, quota and duplicate checks.
-//! - IMAP APPEND otherwise, with the user's own login: into INBOX, or Junk for
+//!   script, quota and duplicate checks (which also decides the folder).
+//! - IMAP APPEND otherwise, with the user's own login: into INBOX (or the
+//!   account's "deliver to folder", created when missing), or Junk for
 //!   remote spam, keeping the remote arrival time (INTERNALDATE) and the
 //!   `\Seen`, `\Flagged` and `\Answered` flags. No server-side filters run then
 //!   (Rave's own rules do, when they are kept in Rave rather than in Sieve).
@@ -65,6 +66,9 @@ pub struct Target<'a> {
     pub local_login: &'a str,
     /// The user's IMAP login for APPEND, when the server has one.
     pub local_creds: Option<&'a ImapCredentials>,
+    /// Deliver to this local folder instead of INBOX (by APPEND, created when
+    /// missing; with LMTP and filters the Sieve script decides instead).
+    pub deliver_folder: Option<&'a str>,
 }
 
 /// The header line added at the top: printable ASCII only, no line breaks.
@@ -150,7 +154,7 @@ impl FetchService {
             ));
         };
         let folder = match role {
-            Role::Inbox => "INBOX".to_string(),
+            Role::Inbox => t.deliver_folder.unwrap_or("INBOX").to_string(),
             Role::Spam => {
                 crate::db::pool::with_user_db(&self.db, t.user_hash, |c| Ok(crate::db::fetch_accounts::local_junk_folder(c)))
                     .await
@@ -158,7 +162,15 @@ impl FetchService {
             }
         };
         let date = meta.internal_date.as_ref().map(imap_internal_date);
-        match self.local_imap.append_dated(creds, &folder, &message, &kept_flags(meta), date.as_deref()).await {
+        let mut appended = self.local_imap.append_dated(creds, &folder, &message, &kept_flags(meta), date.as_deref()).await;
+        if appended.is_err() && role == Role::Inbox && t.deliver_folder.is_some() {
+            // The chosen folder may be missing (new, or removed): create it and try again.
+            if self.local_imap.create_folder(creds, &folder).await.is_ok() {
+                tracing::info!(folder = %folder, "Other accounts: created the folder fetched mail goes into");
+            }
+            appended = self.local_imap.append_dated(creds, &folder, &message, &kept_flags(meta), date.as_deref()).await;
+        }
+        match appended {
             Ok(()) => Ok(Delivered::Append),
             Err(crate::imap::error::ImapError::AuthenticationFailed) => {
                 self.session_rejected(t.user_hash, &creds.password);
