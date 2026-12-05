@@ -63,6 +63,10 @@
             user_directory_command: None,
             rave_admins: String::new(),
             rave_admin_require_2fa: true,
+            doveadm_api_url: None,
+            doveadm_api_key_file: None,
+            doveadm_api_key: None,
+            user_delete_grace_days: 30,
             login_case: "exact".to_string(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
@@ -136,6 +140,10 @@
             user_directory_command: None,
             rave_admins: String::new(),
             rave_admin_require_2fa: true,
+            doveadm_api_url: None,
+            doveadm_api_key_file: None,
+            doveadm_api_key: None,
+            user_delete_grace_days: 30,
             login_case: "exact".to_string(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
@@ -209,6 +217,10 @@
             user_directory_command: None,
             rave_admins: String::new(),
             rave_admin_require_2fa: true,
+            doveadm_api_url: None,
+            doveadm_api_key_file: None,
+            doveadm_api_key: None,
+            user_delete_grace_days: 30,
             login_case: "exact".to_string(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
@@ -396,6 +408,10 @@
             user_directory_command: None,
             rave_admins: String::new(),
             rave_admin_require_2fa: true,
+            doveadm_api_url: None,
+            doveadm_api_key_file: None,
+            doveadm_api_key: None,
+            user_delete_grace_days: 30,
             login_case: "exact".to_string(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
@@ -469,6 +485,10 @@
             user_directory_command: None,
             rave_admins: String::new(),
             rave_admin_require_2fa: true,
+            doveadm_api_url: None,
+            doveadm_api_key_file: None,
+            doveadm_api_key: None,
+            user_delete_grace_days: 30,
             login_case: "exact".to_string(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
@@ -6635,6 +6655,234 @@ exit 0
             assert_eq!(status, StatusCode::OK);
             let (status, body) = env.login("carol@example.com", crate::test_support::FAKE_PASSWORD).await;
             assert_eq!(status, StatusCode::CREATED, "{body}");
+        }
+
+        /// An environment whose doveadm API is the mock, with carol's mail
+        /// in INBOX and "Köp", and her Rave data.
+        async fn env_with_mail() -> (Env, crate::users::doveadm::mock::Shared, TempDir) {
+            use crate::users::doveadm::mock::*;
+            let mail = TempDir::new().unwrap();
+            let mut carol = MockUser::default();
+            carol.folders.insert("INBOX".into(), maildir(mail.path(), "carol/Maildir", &[("1.a:2,S", b"Subject: hi\n\nx\n")]));
+            carol.folders.insert("Köp".into(), maildir(mail.path(), "carol/Maildir/.K&APY-p", &[("2.b:2,", b"Subject: kvitto\n\ny\n")]));
+            let mut state = MockState::default();
+            state.users.insert("carol@example.com".into(), carol);
+            let (url, shared) = serve(state).await;
+            let env = Env::build_with(true, |c| {
+                c.doveadm_api_url = Some(url);
+                c.doveadm_api_key = Some(KEY.to_string());
+            })
+            .await;
+            provision_user_db(&env.data, &crate::auth::user_data::hash_email("carol@example.com"));
+            (env, shared, mail)
+        }
+
+        /// GET with the session's cookies only (as a download link): status,
+        /// headers and the raw body.
+        async fn download(env: &Env, uri: &str, auth: &Auth) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+            let mut req = Request::builder().method("GET").uri(format!("{uri}?account_id={}", auth.1));
+            for (name, value) in auth_headers(&auth.0, &auth.1, &auth.2) {
+                if name == "cookie" {
+                    req = req.header(name, value);
+                }
+            }
+            let response = env.app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+            let (status, headers) = (response.status(), response.headers().clone());
+            let bytes = response.into_body().collect().await.unwrap().to_bytes().to_vec();
+            (status, headers, bytes)
+        }
+
+        #[tokio::test]
+        async fn export_streams_the_mailbox_logs_it_and_tells_the_user() {
+            let (env, _api, _mail) = env_with_mail().await;
+            let anna = env.admin_session("anna@example.com");
+            let (status, body) = env.call("POST", "/api/admin/users/Carol@example.com/export", &anna, None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let token = body["token"].as_str().unwrap().to_string();
+            let file_name = body["fileName"].as_str().unwrap().to_string();
+            assert!(file_name.starts_with("rave-export-carol_at_example.com-") && file_name.ends_with(".tar.gz"));
+            // Nothing logged until the download starts.
+            assert!(env.log().await.is_empty());
+
+            // Only the session that prepared it, and only once.
+            let other = env.admin_session("anna@example.com");
+            assert_eq!(download(&env, &format!("/api/admin/exports/{token}"), &other).await.0, StatusCode::NOT_FOUND);
+            let (status, headers, gz) = download(&env, &format!("/api/admin/exports/{token}"), &anna).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(headers["content-type"], "application/gzip");
+            assert!(headers["content-disposition"].to_str().unwrap().contains(&file_name));
+            assert_eq!(headers["cache-control"], "no-store");
+            let (status, _, body) = download(&env, &format!("/api/admin/exports/{token}"), &anna).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert!(String::from_utf8_lossy(&body).contains("EXPORT_EXPIRED"));
+
+            let mut paths = Vec::new();
+            let mut manifest = serde_json::Value::Null;
+            let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&gz[..]));
+            for e in archive.entries().unwrap() {
+                let mut e = e.unwrap();
+                let path = String::from_utf8(e.path_bytes().to_vec()).unwrap();
+                if path.ends_with("/manifest.json") {
+                    manifest = serde_json::from_reader(&mut e).unwrap();
+                }
+                paths.push(path.split_once('/').unwrap().1.to_string());
+            }
+            for p in ["mail/INBOX/cur/1.a:2,S", "mail/Köp/cur/2.b:2,", "rave-data/db.sqlite", "manifest.json"] {
+                assert!(paths.iter().any(|x| x == p), "{p} not in {paths:?}");
+            }
+            assert_eq!((manifest["login"].as_str(), manifest["messages"].as_u64()), (Some("carol@example.com"), Some(2)));
+
+            let log = env.log().await;
+            assert_eq!((log[0].action.as_str(), log[0].admin.as_str()), ("export_user", "anna@example.com"));
+            assert_eq!(log[0].target.as_deref(), Some("carol@example.com"));
+
+            // Carol sees it until she dismisses it.
+            let carol = env.sign_in("carol@example.com", crate::test_support::FAKE_PASSWORD);
+            let (status, body) = env.call("GET", "/api/account/export-notice", &carol, None).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(body["exportedAt"].as_i64().unwrap() > 0);
+            let (status, _) = env.call("POST", "/api/account/export-notice/dismiss", &carol, None).await;
+            assert_eq!(status, StatusCode::OK);
+            let (_, body) = env.call("GET", "/api/account/export-notice", &carol, None).await;
+            assert!(body["exportedAt"].is_null());
+            // Nobody else was told.
+            let bob = env.sign_in("bob@example.com", crate::test_support::FAKE_PASSWORD);
+            let (_, body) = env.call("GET", "/api/account/export-notice", &bob, None).await;
+            assert!(body["exportedAt"].is_null());
+        }
+
+        #[tokio::test]
+        async fn export_and_delete_are_admin_only_reauthenticated_and_rate_limited() {
+            let (env, _api, _mail) = env_with_mail().await;
+            let confirm = Some(serde_json::json!({ "confirm": "carol@example.com" }));
+            let bob = env.admin_session("bob@example.com");
+            let stale = env.sign_in("anna@example.com", crate::test_support::FAKE_PASSWORD);
+            for action in ["export", "delete", "restore", "purge"] {
+                let uri = format!("/api/admin/users/carol@example.com/{action}");
+                let (status, body) = env.call("POST", &uri, &bob, confirm.clone()).await;
+                assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "NOT_ADMIN"), "{action}");
+                let (status, body) = env.call("POST", &uri, &stale, confirm.clone()).await;
+                assert_eq!((status, code(&body)), (StatusCode::UNAUTHORIZED, "REAUTH_REQUIRED"), "{action}");
+            }
+            let anna = env.admin_session("anna@example.com");
+            for _ in 0..crate::routes::admin::EXPORT_LIMIT {
+                let (status, body) = env.call("POST", "/api/admin/users/carol@example.com/export", &anna, None).await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+            }
+            let (status, body) = env.call("POST", "/api/admin/users/carol@example.com/export", &anna, None).await;
+            assert_eq!((status, code(&body)), (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED"));
+            // Deletions count with additions and resets.
+            for i in 0..RATE_LIMIT {
+                let login = format!("user{i}@example.com");
+                env.call("POST", "/api/admin/users", &anna, Some(serde_json::json!({ "login": login }))).await;
+            }
+            let (status, body) = env.call("POST", "/api/admin/users/carol@example.com/delete", &anna, confirm.clone()).await;
+            assert_eq!((status, code(&body)), (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED"));
+            assert!(env.user("carol@example.com").await.is_none_or(|u| u.deletion_pending_at.is_none()));
+
+            // An unknown user, and a server without the doveadm API.
+            let dave = env.admin_session("dave@example.com");
+            let (status, body) = env.call("POST", "/api/admin/users/ghost@example.com/export", &dave, None).await;
+            assert_eq!((status, code(&body)), (StatusCode::NOT_FOUND, "USER_NOT_FOUND"));
+            let plain = Env::new().await;
+            let anna = plain.admin_session("anna@example.com");
+            for action in ["export", "delete"] {
+                let (status, body) =
+                    plain.call("POST", &format!("/api/admin/users/carol@example.com/{action}"), &anna, confirm.clone()).await;
+                assert_eq!((status, code(&body)), (StatusCode::NOT_IMPLEMENTED, "MAIL_ACCESS_UNAVAILABLE"), "{action}");
+            }
+            let (_, body) = plain.call("GET", "/api/admin/users", &anna, None).await;
+            assert_eq!(body["mailAccess"], false);
+
+            // RAVE_ADMIN_REQUIRE_2FA covers the new routes too.
+            let strict = Env::build_with(true, |c| c.rave_admin_require_2fa = true).await;
+            let anna = strict.admin_session("anna@example.com");
+            for action in ["export", "delete"] {
+                let (status, body) =
+                    strict.call("POST", &format!("/api/admin/users/carol@example.com/{action}"), &anna, confirm.clone()).await;
+                assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "ADMIN_2FA_REQUIRED"), "{action}");
+            }
+        }
+
+        #[tokio::test]
+        async fn delete_keeps_the_mail_until_restored_or_purged() {
+            let (mut env, api, _mail) = env_with_mail().await;
+            let carol_dir = std::path::Path::new(&env.data).join(crate::auth::user_data::hash_email("carol@example.com"));
+            let carol = env.sign_in("carol@example.com", crate::test_support::FAKE_PASSWORD);
+            let anna = env.admin_session("anna@example.com");
+            let delete = |who: &'static str| (format!("/api/admin/users/{who}/delete"), Some(serde_json::json!({ "confirm": who })));
+
+            // Typing the login is required; not on oneself or another administrator.
+            let (status, body) = env
+                .call("POST", "/api/admin/users/carol@example.com/delete", &anna, Some(serde_json::json!({ "confirm": "carol" })))
+                .await;
+            assert_eq!((status, code(&body)), (StatusCode::BAD_REQUEST, "CONFIRMATION_MISMATCH"));
+            for who in ["anna@example.com", "dave@example.com"] {
+                let (uri, body) = delete(who);
+                let (status, body) = env.call("POST", &uri, &anna, body).await;
+                assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "ADMIN_PROTECTED"), "{who}");
+            }
+            assert_eq!(env.requests(), "", "the helper was never run");
+
+            let (uri, body) = delete("carol@example.com");
+            let (status, body) = env.call("POST", &uri, &anna, body).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["status"], "pending");
+            assert_eq!(body["purgeAt"].as_i64().unwrap() - body["deletionPendingAt"].as_i64().unwrap(), 30 * 86_400);
+            assert!(env.requests().contains(r#""op":"disable""#));
+            // Signed out, Rave's data gone, sign-in refused; the mail is still there.
+            let (status, _) = env.call("GET", "/api/auth/session", &carol, None).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+            assert!(!carol_dir.exists());
+            assert_eq!(code(&env.login("carol@example.com", crate::test_support::FAKE_PASSWORD).await.1), "ACCOUNT_DISABLED");
+            assert_eq!(api.lock().unwrap().users["carol@example.com"].folders.len(), 2);
+            let (_, users) = env.call("GET", "/api/admin/users", &anna, None).await;
+            let row = users["users"].as_array().unwrap().iter().find(|u| u["login"] == "carol@example.com").unwrap().clone();
+            assert!(row["deletionPendingAt"].as_i64().is_some() && row["purgeAt"].as_i64().is_some() && row["disabled"] == true);
+            assert_eq!((users["mailAccess"].as_bool(), users["deleteGraceDays"].as_u64()), (Some(true), Some(30)));
+            let (status, body) = env.call("POST", &uri, &anna, Some(serde_json::json!({ "confirm": "carol@example.com" }))).await;
+            assert_eq!((status, code(&body)), (StatusCode::CONFLICT, "DELETION_PENDING"));
+
+            // Still deleted after a restart.
+            env.restart().await;
+            let anna = env.admin_session("anna@example.com");
+            assert_eq!(code(&env.login("carol@example.com", crate::test_support::FAKE_PASSWORD).await.1), "ACCOUNT_DISABLED");
+
+            // Restore: sign-in again, the mail as it was, Rave's data anew.
+            let (status, body) = env.call("POST", "/api/admin/users/carol@example.com/restore", &anna, None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(env.requests().contains(r#""op":"enable""#));
+            assert!(env.user("carol@example.com").await.unwrap().deletion_pending_at.is_none());
+            let (status, body) = env.login("carol@example.com", crate::test_support::FAKE_PASSWORD).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            assert_eq!(api.lock().unwrap().users["carol@example.com"].folders.len(), 2);
+            for action in ["restore", "purge"] {
+                let (status, body) = env
+                    .call("POST", &format!("/api/admin/users/carol@example.com/{action}"), &anna, Some(serde_json::json!({ "confirm": "carol@example.com" })))
+                    .await;
+                assert_eq!((status, code(&body)), (StatusCode::CONFLICT, "NOT_PENDING"), "{action}");
+            }
+
+            // Delete again, then now: mail, login and row gone.
+            let (status, _) = env.call("POST", &uri, &anna, Some(serde_json::json!({ "confirm": "carol@example.com" }))).await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, body) = env
+                .call("POST", "/api/admin/users/carol@example.com/purge", &anna, Some(serde_json::json!({ "confirm": "x" })))
+                .await;
+            assert_eq!((status, code(&body)), (StatusCode::BAD_REQUEST, "CONFIRMATION_MISMATCH"));
+            let (status, body) = env
+                .call("POST", "/api/admin/users/carol@example.com/purge", &anna, Some(serde_json::json!({ "confirm": "carol@example.com" })))
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            {
+                let st = api.lock().unwrap();
+                assert_eq!(st.users["carol@example.com"].folders.keys().collect::<Vec<_>>(), ["INBOX"]);
+                assert!(st.commands.contains(&"expunge".to_string()));
+            }
+            assert!(env.requests().contains(r#""op":"delete""#));
+            assert!(env.user("carol@example.com").await.is_none());
+            let actions: Vec<String> = env.log().await.into_iter().map(|e| e.action).collect();
+            assert_eq!(actions, ["purge_user", "delete_user", "restore_user", "delete_user"]);
         }
 
         #[tokio::test]

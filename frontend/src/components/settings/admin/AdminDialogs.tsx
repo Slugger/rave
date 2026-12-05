@@ -247,3 +247,76 @@ export function OneTimePasswordDialog({ otp, onClose }: { otp: OneTimePassword; 
     </Modal>
   );
 }
+
+/**
+ * Delete, or Delete now: the administrator types the login before the
+ * button works (the server checks it too).
+ */
+export function DeleteUserDialog({
+  login,
+  title,
+  description,
+  onDelete,
+  onClose,
+}: {
+  login: string;
+  title: string;
+  description: string;
+  onDelete: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const t = useTranslations("settings.admin");
+  const tc = useTranslations("common");
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const matches = typed.trim().toLowerCase() === login;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!matches || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onDelete();
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={title} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <p className="text-sm text-muted-foreground">{description}</p>
+        <div className="space-y-1.5">
+          <Label htmlFor="admin-delete-confirm">{t("confirmLogin", { login })}</Label>
+          <Input
+            id="admin-delete-confirm"
+            type="text"
+            autoComplete="off"
+            autoFocus
+            spellCheck={false}
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            disabled={busy}
+          />
+        </div>
+        {error && (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={busy}>
+            {tc("cancel")}
+          </Button>
+          <Button type="submit" variant="destructive" size="sm" disabled={!matches || busy}>
+            {busy && <Loader2 className="size-3.5 animate-spin" />}
+            {t("deleteConfirm")}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

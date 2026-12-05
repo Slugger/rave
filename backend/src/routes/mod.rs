@@ -13,6 +13,7 @@ pub mod saved_searches;
 pub mod templates;
 mod draft_paths;
 pub mod drafts;
+pub mod export_notice;
 pub mod fetch_accounts;
 pub mod filters;
 pub mod folder_mgmt;
@@ -376,6 +377,13 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/users/{login}/reset-password", post(admin::reset_password))
         .route("/users/{login}/disable", post(admin::disable_user))
         .route("/users/{login}/enable", post(admin::enable_user))
+        .route("/users/{login}/export", post(admin::start_export))
+        .route("/users/{login}/delete", post(admin::delete_user))
+        .route("/users/{login}/restore", post(admin::restore_user))
+        .route("/users/{login}/purge", post(admin::purge_user))
+        // A plain link (the download goes straight to disk), so no CSRF
+        // header: the one-time ticket from `start_export` stands in for it.
+        .route("/exports/{token}", get(admin::download_export))
         .route("/log", get(admin::admin_log))
         .layer(middleware::from_fn(admin::require_recent_auth))
         .layer(middleware::from_fn(admin::admin_guard))
@@ -621,6 +629,8 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/fetch-accounts/{id}/fetch", post(fetch_accounts::fetch_now))
         .route("/fetch-accounts/{id}/cleanup", post(fetch_accounts::cleanup))
         .route("/quota", get(quota::get_quota))
+        .route("/account/export-notice", get(export_notice::get_notice))
+        .route("/account/export-notice/dismiss", post(export_notice::dismiss_notice))
         .route("/pgp/keys", get(pgp::list_keys).post(pgp::store_key))
         .route("/pgp/keys/{id}", get(pgp::get_key).delete(pgp::delete_key))
         .route("/pgp/keys/{id}/identity", put(pgp::assign_identity))

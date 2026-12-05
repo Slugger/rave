@@ -74,6 +74,18 @@ case $MAIL_INBOX_DIR in */* | .*) fail "MAIL_INBOX_DIR is one directory name bel
 umask 077
 mkdir -p /etc/dovecot/auth
 : >> /etc/dovecot/auth/passwd
+# The doveadm API key Rave uses (dovecot.conf, "doveadm HTTP API"): 32 random
+# bytes as hex, made once and kept on the volume, root-only like the list.
+KEY_FILE=/etc/dovecot/auth/doveadm-api.key
+if [ ! -s "$KEY_FILE" ]; then
+  od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "$KEY_FILE.new"
+  mv "$KEY_FILE.new" "$KEY_FILE"
+fi
+chmod 0600 "$KEY_FILE"
+KEY=$(cat "$KEY_FILE")
+case $KEY in '' | *[!0-9a-f]*) fail "$KEY_FILE must hold the key as hex (delete it to make a new one)" ;; esac
+echo "doveadm_api_key = $KEY" >> /etc/dovecot/stack.conf
+chmod 0600 /etc/dovecot/stack.conf
 umask 022
 
 # A new, empty mail volume belongs to root: hand its top directory to the mail

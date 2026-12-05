@@ -135,4 +135,127 @@ describe("UsersSettings", () => {
     fireEvent.click(within(alert).getByRole("button", { name: "Open Security" }));
     expect(setSettingsTab).toHaveBeenCalledWith("security");
   });
+
+  describe("export and deletion", () => {
+    const PENDING = {
+      ...USERS[1],
+      login: "bob@example.com",
+      disabled: true,
+      deletionPendingAt: 1700000000,
+      purgeAt: 1700000000 + 30 * 86400,
+    };
+
+    /** A server with the doveadm API; `reauthFirst` paths answer REAUTH_REQUIRED once. */
+    function stubMailServer(reauthFirst: string[] = []) {
+      const asked = new Set<string>();
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input).replace(/^.*\/api/, "");
+        const method = init?.method ?? "GET";
+        if (path === "/auth/accounts") return json(200, { accounts: [ANNA] });
+        if (path === "/mfa/status") return json(200, { totp_enabled: true, passkey_count: 0, passkey_only: false });
+        if (path === "/admin/reauth" && method === "POST") return json(200, { status: "ok" });
+        if (reauthFirst.includes(path) && !asked.has(path)) {
+          asked.add(path);
+          return reauthRequired();
+        }
+        if (path === "/admin/users" && method === "GET") {
+          return json(200, { users: [...USERS, PENDING], mailAccess: true, deleteGraceDays: 30 });
+        }
+        if (path.startsWith("/admin/log")) return json(200, { entries: [] });
+        if (path.endsWith("/export")) return json(200, { token: "t0ken", fileName: "rave-export-carol_at_example.com-20261205-120000.tar.gz" });
+        if (path.endsWith("/delete")) return json(200, { status: "pending", deletionPendingAt: 1700000000, purgeAt: 1702592000 });
+        if (path.endsWith("/restore")) return json(200, { status: "restored" });
+        if (path.endsWith("/purge")) return json(200, { status: "purged" });
+        return json(404, { error: { code: "NOT_FOUND", message: path, status: 404 } });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      return fetchMock;
+    }
+
+    const posted = (fetchMock: ReturnType<typeof vi.fn>, path: string) =>
+      fetchMock.mock.calls.filter(([i, init]) => String(i).endsWith(`/api${path}`) && init?.method === "POST");
+
+    it("Export asks for the password when needed, then downloads through a one-time link", async () => {
+      const fetchMock = stubMailServer(["/admin/users/carol%40example.com/export"]);
+      const clicked: string[] = [];
+      const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+        clicked.push(`${this.getAttribute("href")} ${this.download}`);
+      });
+      renderUsers();
+      await screen.findByText("carol@example.com", { selector: "div" });
+      const carolRow = screen.getAllByRole("row").find((r) => within(r).queryByText("carol@example.com", { selector: "div" }))!;
+      fireEvent.click(within(carolRow).getByRole("button", { name: "Export" }));
+
+      const dialog = await screen.findByRole("dialog", { name: "Confirm it is you" });
+      fireEvent.change(within(dialog).getByLabelText("Your password"), { target: { value: "anna-secret" } });
+      fireEvent.change(within(dialog).getByLabelText("Code from your authenticator app"), { target: { value: "123456" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+
+      await waitFor(() => expect(clicked).toHaveLength(1));
+      expect(clicked[0]).toBe("/api/admin/exports/t0ken?account_id=acc-1 rave-export-carol_at_example.com-20261205-120000.tar.gz");
+      expect(posted(fetchMock, "/admin/users/carol%40example.com/export")).toHaveLength(2);
+      click.mockRestore();
+    });
+
+    it("Delete needs the login typed before it goes ahead", async () => {
+      const fetchMock = stubMailServer();
+      renderUsers();
+      await screen.findByText("carol@example.com", { selector: "div" });
+      // Not on oneself.
+      expect(within(screen.getAllByRole("row")[1]).queryByRole("button", { name: "Delete" })).toBeNull();
+      const carolRow = screen.getAllByRole("row").find((r) => within(r).queryByText("carol@example.com", { selector: "div" }))!;
+      fireEvent.click(within(carolRow).getByRole("button", { name: "Delete" }));
+
+      const dialog = screen.getByRole("dialog", { name: "Delete carol@example.com" });
+      expect(within(dialog).getByText(/kept for 30 days/)).toBeDefined();
+      const go = within(dialog).getByRole("button", { name: "Delete" }) as HTMLButtonElement;
+      expect(go.disabled).toBe(true);
+      const input = within(dialog).getByLabelText("Type carol@example.com to confirm");
+      fireEvent.change(input, { target: { value: "carol" } });
+      expect(go.disabled).toBe(true);
+      fireEvent.click(go);
+      expect(posted(fetchMock, "/admin/users/carol%40example.com/delete")).toHaveLength(0);
+
+      fireEvent.change(input, { target: { value: "Carol@example.com " } });
+      expect(go.disabled).toBe(false);
+      fireEvent.click(go);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      const calls = posted(fetchMock, "/admin/users/carol%40example.com/delete");
+      expect(calls).toHaveLength(1);
+      expect(JSON.parse(String(calls[0][1]?.body))).toEqual({ confirm: "carol@example.com" });
+    });
+
+    it("lists pending deletions with Restore and Delete now", async () => {
+      const fetchMock = stubMailServer();
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      renderUsers();
+      const row = await screen.findByTestId("pending-user");
+      expect(screen.getByText("Pending deletion")).toBeDefined();
+      expect(within(row).getByText("bob@example.com")).toBeDefined();
+      expect(within(row).getByText(/Mail kept until/)).toBeDefined();
+      // Not among the active users.
+      expect(screen.getAllByRole("row").some((r) => within(r).queryByText("bob@example.com"))).toBe(false);
+
+      fireEvent.click(within(row).getByRole("button", { name: "Restore" }));
+      await waitFor(() => expect(posted(fetchMock, "/admin/users/bob%40example.com/restore")).toHaveLength(1));
+      expect(confirm).toHaveBeenCalled();
+
+      fireEvent.click(within(row).getByRole("button", { name: "Delete now" }));
+      const dialog = screen.getByRole("dialog", { name: "Delete bob@example.com now" });
+      expect(within(dialog).getByText(/cannot be undone/)).toBeDefined();
+      fireEvent.change(within(dialog).getByLabelText("Type bob@example.com to confirm"), { target: { value: "bob@example.com" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+      await waitFor(() => expect(posted(fetchMock, "/admin/users/bob%40example.com/purge")).toHaveLength(1));
+      expect(JSON.parse(String(posted(fetchMock, "/admin/users/bob%40example.com/purge")[0][1]?.body))).toEqual({ confirm: "bob@example.com" });
+      confirm.mockRestore();
+    });
+
+    it("offers no export or deletion when the server cannot reach the mailboxes", async () => {
+      stubServer({ reauthed: true });
+      renderUsers();
+      await screen.findByText("carol@example.com", { selector: "div" });
+      expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    });
+  });
 });

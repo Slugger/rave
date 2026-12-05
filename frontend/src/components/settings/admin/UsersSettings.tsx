@@ -1,19 +1,29 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, ShieldAlert, ShieldX, UserPlus } from "lucide-react";
+import { Download, Loader2, ShieldAlert, ShieldX, Trash2, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { ApiRequestError, errorMessage } from "@/lib/apiErrors";
-import { useAddUser, useAdminLog, useAdminUsers, useResetPassword, useSetUserDisabled } from "@/hooks/useAdmin";
+import {
+  useAddUser,
+  useAdminLog,
+  useAdminUsers,
+  useDeleteUser,
+  useExportUser,
+  usePurgeUser,
+  useResetPassword,
+  useRestoreUser,
+  useSetUserDisabled,
+} from "@/hooks/useAdmin";
 import { useMfaStatus } from "@/hooks/useMfa";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { Button } from "@/components/ui/button";
 import { useTranslations } from "@/lib/i18n";
 import type { AdminUser, OneTimePassword } from "@/types/admin";
-import { formatAgo, formatDateTime, formatSize } from "../format";
+import { formatAgo, formatDate, formatDateTime, formatSize } from "../format";
 import { SettingsCard, SettingsLoading, SettingsPage, SettingsSection, StatusBadge } from "../SettingsUi";
-import { AddUserDialog, OneTimePasswordDialog, ReauthDialog } from "./AdminDialogs";
+import { AddUserDialog, DeleteUserDialog, OneTimePasswordDialog, ReauthDialog } from "./AdminDialogs";
 
 /** Log actions (as the server writes them) with a text of their own; others are shown as they come. */
 const ACTIONS = {
@@ -22,13 +32,18 @@ const ACTIONS = {
   disable_user: "disableUser",
   enable_user: "enableUser",
   delete_user: "deleteUser",
+  export_user: "exportUser",
+  restore_user: "restoreUser",
+  purge_user: "purgeUser",
 } as const;
 
 /**
  * Administration → Users: the mail server's users (through the server's user
  * directory), adding them with a one-time password, resetting a password,
- * disabling and enabling, and the administrators' log. Administrators cannot
- * act on themselves or each other here (the command line can).
+ * disabling and enabling, exporting a mailbox, deleting (the mail kept for a
+ * grace period, with Restore and Delete now under "Pending deletion"), and
+ * the administrators' log. Administrators cannot act on themselves or each
+ * other here (the command line can), except to export.
  */
 export function UsersSettings() {
   const t = useTranslations("settings.admin");
@@ -41,6 +56,11 @@ export function UsersSettings() {
   const add = useAddUser();
   const reset = useResetPassword();
   const setDisabled = useSetUserDisabled();
+  const exportUser = useExportUser();
+  const deleteUser = useDeleteUser();
+  const restoreUser = useRestoreUser();
+  const purgeUser = usePurgeUser();
+  const [deleting, setDeleting] = useState<{ login: string; now: boolean } | null>(null);
   const [adding, setAdding] = useState(false);
   const [oneTime, setOneTime] = useState<OneTimePassword | null>(null);
   const [busyLogin, setBusyLogin] = useState<string | null>(null);
@@ -76,6 +96,51 @@ export function UsersSettings() {
       setBusyLogin(null);
     }
   }
+
+  async function exportMailbox(u: AdminUser) {
+    setBusyLogin(u.login);
+    try {
+      await exportUser.mutateAsync(u.login);
+      toast.success(t("exportStarted", { login: u.login }));
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusyLogin(null);
+    }
+  }
+
+  async function restore(u: AdminUser) {
+    if (!window.confirm(t("confirmRestore", { login: u.login }))) return;
+    setBusyLogin(u.login);
+    try {
+      await restoreUser.mutateAsync(u.login);
+      toast.success(t("restoredToast", { login: u.login }));
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusyLogin(null);
+    }
+  }
+
+  /** Errors stay in the dialog (it shows them); success closes it. */
+  async function confirmDelete() {
+    if (!deleting) return;
+    const { login, now } = deleting;
+    if (now) {
+      await purgeUser.mutateAsync(login);
+      toast.success(t("purgedToast", { login }));
+    } else {
+      const r = await deleteUser.mutateAsync(login);
+      toast.success(t("deletedToast", { login, date: formatDate(r.purgeAt) }));
+    }
+    setDeleting(null);
+  }
+
+  const mailAccess = users.data?.mailAccess ?? false;
+  const graceDays = users.data?.deleteGraceDays ?? 30;
+  const all = users.data?.users ?? [];
+  const active = all.filter((u) => u.deletionPendingAt == null);
+  const pending = all.filter((u) => u.deletionPendingAt != null);
 
   const actionLabel = (action: string) =>
     action in ACTIONS ? t(`actions.${ACTIONS[action as keyof typeof ACTIONS]}`) : action;
@@ -153,7 +218,7 @@ export function UsersSettings() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {(users.data ?? []).map((u) => {
+                {active.map((u) => {
                   const protectedUser = u.isAdmin || u.login === me;
                   const busy = busyLogin === u.login;
                   return (
@@ -176,24 +241,42 @@ export function UsersSettings() {
                         {u.totp == null ? "—" : u.totp ? <StatusBadge tone="ok">{tc("on")}</StatusBadge> : <StatusBadge tone="muted">{tc("off")}</StatusBadge>}
                       </td>
                       <td className="p-3">
-                        {protectedUser ? (
-                          <span className="text-xs text-muted-foreground">{u.login === me ? t("you") : ""}</span>
-                        ) : (
-                          <div className="flex flex-wrap justify-end gap-1.5">
-                            {busy && <Loader2 className="size-4 animate-spin self-center text-muted-foreground" />}
-                            <Button variant="outline" size="sm" disabled={busy} onClick={() => resetPassword(u)}>
-                              {t("resetPassword")}
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          {busy && <Loader2 className="size-4 animate-spin self-center text-muted-foreground" />}
+                          {protectedUser && <span className="text-xs text-muted-foreground">{u.login === me ? t("you") : ""}</span>}
+                          {mailAccess && (
+                            <Button variant="outline" size="sm" disabled={busy} onClick={() => exportMailbox(u)}>
+                              <Download className="size-3.5" />
+                              {t("export")}
                             </Button>
-                            <Button
-                              variant={u.disabled ? "outline" : "destructive"}
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => toggleDisabled(u)}
-                            >
-                              {u.disabled ? t("enable") : t("disable")}
-                            </Button>
-                          </div>
-                        )}
+                          )}
+                          {!protectedUser && (
+                            <>
+                              <Button variant="outline" size="sm" disabled={busy} onClick={() => resetPassword(u)}>
+                                {t("resetPassword")}
+                              </Button>
+                              <Button
+                                variant={u.disabled ? "outline" : "destructive"}
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => toggleDisabled(u)}
+                              >
+                                {u.disabled ? t("enable") : t("disable")}
+                              </Button>
+                              {mailAccess && (
+                                <Button
+                                  variant="destructive"
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() => setDeleting({ login: u.login, now: false })}
+                                >
+                                  <Trash2 className="size-3.5" />
+                                  {t("delete")}
+                                </Button>
+                              )}
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -203,6 +286,29 @@ export function UsersSettings() {
           </SettingsCard>
         )}
       </SettingsSection>
+
+      {pending.length > 0 && (
+        <SettingsSection id="setting-admin-pending" title={t("pending")} description={t("pendingDescription")}>
+          {pending.map((u) => {
+            const busy = busyLogin === u.login;
+            return (
+              <div key={u.login} data-testid="pending-user" className="flex flex-wrap items-center gap-3 px-4 py-3">
+                <div className="min-w-0 flex-1 basis-48">
+                  <div className="text-sm font-medium break-all">{u.login}</div>
+                  {u.purgeAt != null && <div className="text-xs text-muted-foreground">{t("keptUntil", { date: formatDate(u.purgeAt) })}</div>}
+                </div>
+                {busy && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
+                <Button variant="outline" size="sm" disabled={busy} onClick={() => restore(u)}>
+                  {t("restore")}
+                </Button>
+                <Button variant="destructive" size="sm" disabled={busy} onClick={() => setDeleting({ login: u.login, now: true })}>
+                  {t("deleteNow")}
+                </Button>
+              </div>
+            );
+          })}
+        </SettingsSection>
+      )}
 
       <SettingsSection id="setting-admin-log" title={t("log")} description={t("logDescription")}>
         {log.isLoading ? (
@@ -225,6 +331,15 @@ export function UsersSettings() {
 
       {adding && <AddUserDialog onAdd={addUser} onClose={() => setAdding(false)} />}
       {oneTime && <OneTimePasswordDialog otp={oneTime} onClose={() => setOneTime(null)} />}
+      {deleting && (
+        <DeleteUserDialog
+          login={deleting.login}
+          title={t(deleting.now ? "deleteNowTitle" : "deleteTitle", { login: deleting.login })}
+          description={deleting.now ? t("deleteNowDescription") : t("deleteDescription", { days: graceDays })}
+          onDelete={confirmDelete}
+          onClose={() => setDeleting(null)}
+        />
+      )}
       <ReauthDialog />
     </SettingsPage>
   );

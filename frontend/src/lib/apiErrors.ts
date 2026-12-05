@@ -89,6 +89,12 @@ export const SERVER_ERROR_KEYS = {
   INVALID_LOGIN: "invalidLogin",
   USER_DIRECTORY_FAILED: "userDirectoryFailed",
   RATE_LIMITED: "rateLimited",
+  MAIL_ACCESS_UNAVAILABLE: "mailAccessUnavailable",
+  MAIL_ACCESS_FAILED: "mailAccessFailed",
+  EXPORT_EXPIRED: "exportExpired",
+  CONFIRMATION_MISMATCH: "confirmationMismatch",
+  DELETION_PENDING: "deletionPending",
+  NOT_PENDING: "notPending",
 } as const;
 
 type ServerErrorCode = keyof typeof SERVER_ERROR_KEYS;

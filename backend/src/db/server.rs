@@ -12,7 +12,7 @@ use serde::Serialize;
 mod embedded {
     use refinery::embed_migrations;
     // Read at compile time; this file is edited when one is added so the
-    // build picks it up (latest: V001).
+    // build picks it up (latest: V002).
     embed_migrations!("migrations_server");
 }
 
@@ -26,6 +26,9 @@ pub struct ServerUser {
     pub must_change_password: bool,
     pub disabled_at: Option<i64>,
     pub last_login_at: Option<i64>,
+    /// Deleted by an administrator at this time; the mail is purged after
+    /// the grace period (`users::deletion`).
+    pub deletion_pending_at: Option<i64>,
 }
 
 /// One entry of the administrators' log.
@@ -110,7 +113,7 @@ pub fn record_login(conn: &Connection, login: &str, user_hash: &str, now: i64) -
 }
 
 const USER_COLUMNS: &str =
-    "login, user_hash, created_at, created_by, must_change_password, disabled_at, last_login_at";
+    "login, user_hash, created_at, created_by, must_change_password, disabled_at, last_login_at, deletion_pending_at";
 
 fn user_row(r: &rusqlite::Row) -> rusqlite::Result<ServerUser> {
     Ok(ServerUser {
@@ -121,6 +124,7 @@ fn user_row(r: &rusqlite::Row) -> rusqlite::Result<ServerUser> {
         must_change_password: r.get::<_, i64>(4)? != 0,
         disabled_at: r.get(5)?,
         last_login_at: r.get(6)?,
+        deletion_pending_at: r.get(7)?,
     })
 }
 
@@ -208,6 +212,68 @@ pub fn move_user_hash(conn: &Connection, from: &str, to: &str) -> Result<usize, 
 /// keeps its entries. Returns how many rows went.
 pub fn forget_user(conn: &Connection, login: &str) -> Result<usize, String> {
     conn.execute("DELETE FROM users WHERE lower(login) = lower(?1)", [login]).map_err(sql)
+}
+
+/// The user was deleted by an administrator: sign-in off and the mail kept
+/// until the purge (`at` starts the grace period).
+pub fn mark_deletion(conn: &Connection, login: &str, user_hash: &str, at: i64) -> Result<(), String> {
+    ensure_row(conn, login, user_hash)?;
+    conn.execute(
+        "UPDATE users SET deletion_pending_at = ?2, disabled_at = ?2 WHERE lower(login) = lower(?1)",
+        params![login, at],
+    )
+    .map(|_| ())
+    .map_err(sql)
+}
+
+/// Restored within the grace period: neither pending nor disabled. Returns
+/// how many rows were pending (0: there was nothing to restore).
+pub fn clear_deletion(conn: &Connection, login: &str) -> Result<usize, String> {
+    conn.execute(
+        "UPDATE users SET deletion_pending_at = NULL, disabled_at = NULL
+         WHERE lower(login) = lower(?1) AND deletion_pending_at IS NOT NULL",
+        [login],
+    )
+    .map_err(sql)
+}
+
+/// When the login (any spelling) was deleted, if it waits for the purge.
+pub fn deletion_pending(conn: &Connection, login: &str) -> Result<Option<i64>, String> {
+    conn.query_row("SELECT max(deletion_pending_at) FROM users WHERE lower(login) = lower(?1)", [login], |r| r.get(0))
+        .map_err(sql)
+}
+
+/// Users waiting to be purged, oldest first; with `before`, only those
+/// deleted before it (their grace period is over).
+pub fn pending_deletions(conn: &Connection, before: Option<i64>) -> Result<Vec<ServerUser>, String> {
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT {USER_COLUMNS} FROM users WHERE deletion_pending_at IS NOT NULL
+             AND (?1 IS NULL OR deletion_pending_at <= ?1) ORDER BY deletion_pending_at, login"
+        ))
+        .map_err(sql)?;
+    let rows = stmt.query_map([before], user_row).map_err(sql)?;
+    rows.collect::<Result<_, _>>().map_err(sql)
+}
+
+/// An administrator exported the user's mailbox: show them a notice.
+pub fn set_export_notice(conn: &Connection, login: &str, user_hash: &str, at: i64) -> Result<(), String> {
+    ensure_row(conn, login, user_hash)?;
+    conn.execute("UPDATE users SET export_notice_at = ?2 WHERE lower(login) = lower(?1)", params![login, at])
+        .map(|_| ())
+        .map_err(sql)
+}
+
+/// When the user's mailbox was last exported, while they have not dismissed it.
+pub fn export_notice(conn: &Connection, login: &str) -> Result<Option<i64>, String> {
+    conn.query_row("SELECT max(export_notice_at) FROM users WHERE lower(login) = lower(?1)", [login], |r| r.get(0))
+        .map_err(sql)
+}
+
+pub fn dismiss_export_notice(conn: &Connection, login: &str) -> Result<(), String> {
+    conn.execute("UPDATE users SET export_notice_at = NULL WHERE lower(login) = lower(?1)", [login])
+        .map(|_| ())
+        .map_err(sql)
 }
 
 /// Append to the administrators' log. Returns the entry's id.
@@ -315,6 +381,47 @@ mod tests {
 
             assert_eq!(forget_user(c, "carol@example.com")?, 2);
             assert!(get_user(c, "carol@example.com")?.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn deletion_mark_restore_and_due() {
+        let db = ServerDb::open_in_memory();
+        with_server_db(&db, |c| {
+            record_login(c, "carol@example.com", "cc33", 1)?;
+            mark_deletion(c, "carol@example.com", "cc33", 100)?;
+            mark_deletion(c, "dave@example.com", "dd44", 200)?;
+            let carol = get_user(c, "carol@example.com")?.unwrap();
+            assert_eq!((carol.deletion_pending_at, carol.disabled_at), (Some(100), Some(100)));
+            let all: Vec<String> = pending_deletions(c, None)?.into_iter().map(|u| u.login).collect();
+            assert_eq!(all, ["carol@example.com", "dave@example.com"]);
+            let due: Vec<String> = pending_deletions(c, Some(150))?.into_iter().map(|u| u.login).collect();
+            assert_eq!(due, ["carol@example.com"]);
+
+            assert_eq!(deletion_pending(c, "CAROL@example.com")?, Some(100));
+            assert_eq!(clear_deletion(c, "CAROL@example.com")?, 1);
+            assert_eq!(deletion_pending(c, "carol@example.com")?, None);
+            assert_eq!(clear_deletion(c, "carol@example.com")?, 0, "nothing left to restore");
+            let carol = get_user(c, "carol@example.com")?.unwrap();
+            assert!(carol.deletion_pending_at.is_none() && carol.disabled_at.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn export_notice_until_dismissed() {
+        let db = ServerDb::open_in_memory();
+        with_server_db(&db, |c| {
+            assert_eq!(export_notice(c, "bob@example.com")?, None);
+            set_export_notice(c, "bob@example.com", "bb22", 500)?;
+            assert_eq!(export_notice(c, "Bob@example.com")?, Some(500));
+            dismiss_export_notice(c, "bob@example.com")?;
+            assert_eq!(export_notice(c, "bob@example.com")?, None);
             Ok(())
         })
         .await

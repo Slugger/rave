@@ -2,9 +2,9 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
-import { apiGet, apiPost } from "@/lib/api";
+import { apiGet, apiPost, downloadViaLink } from "@/lib/api";
 import { ApiRequestError } from "@/lib/apiErrors";
-import type { AdminLogEntry, AdminUser, OneTimePassword } from "@/types/admin";
+import type { AdminLogEntry, AdminUsers, ExportTicket, OneTimePassword } from "@/types/admin";
 
 /**
  * The admin routes want the password entered again every ten minutes
@@ -59,7 +59,7 @@ const LOG = ["admin", "log"];
 export function useAdminUsers() {
   return useQuery({
     queryKey: USERS,
-    queryFn: () => adminCall(() => apiGet<{ users: AdminUser[] }>("/admin/users")).then((r) => r.users),
+    queryFn: () => adminCall(() => apiGet<AdminUsers>("/admin/users")),
     retry: false,
   });
 }
@@ -92,3 +92,40 @@ export const useSetUserDisabled = () =>
   useAdminMutation(({ login, disabled }: { login: string; disabled: boolean }) =>
     apiPost<{ status: string }>(userPath(login, disabled ? "disable" : "enable"), {}),
   );
+
+/**
+ * Export: the server prepares it (re-authentication asked for here, as for
+ * any admin call) and returns a one-time ticket; the download itself is a
+ * plain link, so the archive goes to disk as it is made.
+ */
+export const useExportUser = () =>
+  useAdminMutation(async (login: string) => {
+    const ticket = await apiPost<ExportTicket>(userPath(login, "export"), {});
+    downloadViaLink(`/admin/exports/${encodeURIComponent(ticket.token)}`, ticket.fileName);
+    return ticket;
+  });
+/** Delete (mail kept for the grace period); `confirm` is the login typed again. */
+export const useDeleteUser = () =>
+  useAdminMutation((login: string) =>
+    apiPost<{ status: string; deletionPendingAt: number; purgeAt: number }>(userPath(login, "delete"), { confirm: login }),
+  );
+export const useRestoreUser = () => useAdminMutation((login: string) => apiPost<{ status: string }>(userPath(login, "restore"), {}));
+/** Delete now: a deleted user's mail and login removed at once. */
+export const usePurgeUser = () =>
+  useAdminMutation((login: string) => apiPost<{ status: string }>(userPath(login, "purge"), { confirm: login }));
+
+/** My account → Mailbox: whether an administrator exported this mailbox (until dismissed). */
+export function useExportNotice() {
+  const queryClient = useQueryClient();
+  const query = useQuery({
+    queryKey: ["account", "export-notice"],
+    queryFn: () => apiGet<{ exportedAt: number | null }>("/account/export-notice"),
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
+  const dismiss = useMutation({
+    mutationFn: () => apiPost<{ status: string }>("/account/export-notice/dismiss", {}),
+    onSuccess: () => queryClient.setQueryData(["account", "export-notice"], { exportedAt: null }),
+  });
+  return { exportedAt: query.data?.exportedAt ?? null, dismiss: () => dismiss.mutate(), dismissing: dismiss.isPending };
+}
