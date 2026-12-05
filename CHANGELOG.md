@@ -86,6 +86,16 @@ version may change configuration or behaviour. Details of each change are in
   quiet (no notification, push, rules, vacation reply or invitation handling) and is never cleaned
   up at the source. Progress and a summary on the card. One import per user. User database
   migration V072.
+- **OCR for scanned attachments.** With `TIKA_OCR=true` Rave lets Tika run OCR on PDF pages
+  without a text layer and also sends JPEG, PNG and TIFF attachments, from `TIKA_MIN_IMAGE_BYTES`
+  (30 KB) up so logos and signatures stay out; `TIKA_TIMEOUT_SECS` then defaults to 60. The stack
+  has it as an option, `compose.ocr.yml`: a Tika image built with the Tesseract languages in
+  `TIKA_OCR_LANGS` (default `swe+eng`, which the official image lacks), its config, and 2.5 GB for
+  the container. When the way attachments are read changes (OCR on, other types or limits, or
+  `TIKA_GENERATION` raised), messages whose attachments gave no text or were not sent are found
+  and read again in the background (V073), without sending again what already gave text;
+  Settings → Server → Status shows it.
+
 - **Share to Rave on Android.** The installed app appears in the share sheet (manifest
   `share_target`): a shared link or text opens a new message with the title as subject, and shared
   files (up to 10, 25 MB each) are attached. The service worker keeps the share on the phone until

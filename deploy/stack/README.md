@@ -596,7 +596,7 @@ deliberately, and back up before a new Dovecot version.
 |---|---|---|
 | Rave | 150–500 MB | Grows with the number of users and open mailboxes; fetching holds up to `FETCH_MAX_PARALLEL_DOWNLOADS` × `FETCH_MAX_MESSAGE_MB` at once. |
 | Dovecot | 50–200 MB | ARGON2ID costs 64 MB for a moment per password check (each IMAP login; not cached). |
-| Tika | up to `TIKA_MEMORY` (1.5 GB) | Java; the parser's heap is 1 GB (`tika/tika-config.xml`). Busiest while old mail is read for the first time. |
+| Tika | up to `TIKA_MEMORY` (1.5 GB; 2.5 GB with OCR) | Java; the parser's heap is 1 GB (`tika/tika-config.xml`). Busiest while old mail is read for the first time. With OCR, Tesseract runs beside it. |
 
 So about 2 GB of RAM in all, and 1–2 CPU cores. Disk: the mail itself, plus Rave's cache and
 index, which for a mailbox whose bodies are all cached is roughly as large again.
@@ -604,6 +604,62 @@ index, which for a mailbox whose bodies are all cached is roughly as large again
 On a small machine you can leave Tika out with `docker compose up -d --scale tika=0`: Rave then
 reports Tika as unreachable, indexes attachment names but not their text, and catches up when
 Tika is back.
+
+## OCR for scanned attachments
+
+Tika reads the text layer of PDFs and Office files. A scanned letter, a receipt photographed with
+a phone, or a PDF made by a scanner has no text layer, so out of the box it gives no text (in one
+real archive about one PDF in ten). With OCR on, Tika runs Tesseract on those pages and on
+attached images, and they become searchable like any other attachment.
+
+**What it does.**
+
+- PDFs: pages with a text layer are read as before; pages without one go through Tesseract
+  (`ocrStrategy=auto`). Ordinary PDFs take no longer.
+- Images (JPEG, PNG, TIFF) are sent to Tika too, from `TIKA_MIN_IMAGE_BYTES` (30 KB) up; smaller
+  ones are logos, icons and signatures. GIF, BMP and WebP are not sent (Tika has no OCR for WebP).
+- Measured on a real archive: 95 % of the PDFs without a text layer gave text (84 % readable),
+  and about one image in five of 30 KB or more held readable text.
+
+**Languages.** Tesseract needs language data for each language it reads. The Tika image has
+`deu`, `eng`, `fra`, `ita`, `jpn` and `spa`; others (Swedish: `swe`) are installed when the
+image is built. `TIKA_OCR_LANGS` lists Tesseract codes joined with `+`, e.g. `swe+eng` (the
+default) or `swe+eng+deu`. Each code becomes the Ubuntu package `tesseract-ocr-<code>` (`_` as
+`-`: `chi_sim` → `tesseract-ocr-chi-sim`); codes the image already has are skipped, and an
+unknown code stops the build with a message. Fewer languages read faster and better: list the
+ones your mail is written in.
+
+**Memory and time.** Tesseract runs outside Java's heap, so the Tika container needs about
+2.5 GB: with the override `TIKA_MEMORY` defaults to `2560m` (at 1.5 GB the kernel killed the
+parser on large scans, and those files were lost for that run). A scanned page takes about 2 s;
+Rave waits up to 60 s per attachment (`TIKA_TIMEOUT_SECS`, set by the override) and Tika gives a
+file at most 120 s. The first pass over an old archive takes correspondingly longer.
+
+**Enabling.** In `.env`:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:compose.ocr.yml   # with other overrides: join them with ':'
+TIKA_OCR_LANGS=swe+eng
+#TIKA_MEMORY=2560m
+#TIKA_MIN_IMAGE_BYTES=30720
+```
+
+then `docker compose build tika && docker compose up -d`. The override builds `tika/Dockerfile`
+(from `apache/tika:3.4.0.0-full`, about 1 GB, with the language packages added) as
+`rave-tika-ocr:local`, starts it with `tika/tika-config-ocr.xml` (the languages filled in at
+build time), and sets `TIKA_OCR=true` and `TIKA_TIMEOUT_SECS=60` for Rave. Settings → Server →
+Status then says *Scanned pages and images are read too (OCR)*. After changing
+`TIKA_OCR_LANGS`, run `docker compose build tika` again. To turn OCR off, take the override out
+of `COMPOSE_FILE` and `docker compose up -d`.
+
+**Mail read before.** Rave notes how its attachments were read (`TIKA_OCR`, the types, the size
+limits). When that changes, it goes through each user's messages once (in the background,
+resumable) and queues again those with an attachment that gave no text or was not sent at all,
+such as a scanned PDF or a photo; attachments that gave text are not sent again. Status shows
+the look-through (*looking for attachments to read again*) and then the usual *x of y messages
+with attachments read*. New language data is invisible to Rave: after adding languages, bump
+`TIKA_GENERATION` in `.env` (1, 2, ...) to have the attachments that gave no text read again.
+*Rebuild search index* still reads everything again.
 
 ## Coming from Gmail's "Check mail from other accounts"
 
@@ -679,7 +735,11 @@ re-authentication, a user added with a one-time password she must change first, 
 a restart, enabled again, a non-administrator refused, the log, `deluser` forgetting her in
 `server.sqlite`); and that `deluser` removes exactly one user. A second phase
 mounts a Maildir made by the test in the fs layout with a UTF-8 folder (`Köp`) and a bare login,
-and checks the folders in Rave and an LMTP delivery filed by Sieve into `Köp` on disk.
+and checks the folders in Rave and an LMTP delivery filed by Sieve into `Köp` on disk. A third
+phase (skip it with `SKIP_OCR=1`, or run it alone with `OCR_ONLY=1`) indexes a mail with a text PDF, a scanned PDF and a photo of a
+document (`test/ocr/`) without OCR, then switches `compose.ocr.yml` on with `swe+eng` (building
+the Tika image): the scan and the photo of that mail are read again and found through Rave's
+search, the text PDF still is, and a new mail's scanned PDF and PNG are found directly.
 
 ## Files
 
@@ -689,9 +749,11 @@ and checks the folders in Rave and an LMTP delivery filed by Sieve into `Köp` o
 | `.env.example` | Everything you may set; copy to `.env`. |
 | `compose.build.yml` | Build Rave from this checkout. |
 | `compose.imaps.yml` | Publish IMAPS for native apps. |
+| `compose.ocr.yml` | OCR for scanned PDFs and images (builds `tika/Dockerfile`). |
 | `dovecot/dovecot.conf` | Dovecot 2.4: passwd-file users, IMAP/LMTP/ManageSieve, Sieve, no FTS. |
 | `dovecot/start.sh` | Writes the storage settings from `.env`, then starts Dovecot. |
 | `tika/tika-config.xml` | Tika's memory and time limits. |
+| `tika/Dockerfile`, `tika/install-ocr-langs.sh`, `tika/tika-config-ocr.xml` | The Tika image and settings with OCR (`compose.ocr.yml`). |
 | `Caddyfile` | The optional HTTPS proxy. |
 | `rave-stack` | User management, export and backup. |
 | `test.sh`, `test/` | The end-to-end test. |

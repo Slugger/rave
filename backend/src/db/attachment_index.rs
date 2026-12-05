@@ -2,7 +2,7 @@
 //! attachments have had their attachment text indexed, which failed and when
 //! to try them again. The text itself lives only in the search index.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 pub const FAILED: i64 = 2;
@@ -64,12 +64,142 @@ pub fn mark_failed(conn: &Connection, folder: &str, uid: u32, count: u32, now: i
 
 /// Start over (the search index was cleared): every message is to do again.
 pub fn reset_all(conn: &Connection) -> Result<usize, String> {
+    // Everything is read again with today's setup: no re-check needed.
+    conn.execute("UPDATE attachment_recheck SET finished = 1", [])
+        .map_err(|e| format!("Failed to reset attachment indexing: {e}"))?;
     conn.execute(
         "UPDATE messages SET attachment_state = 0, attachment_attempts = 0, attachment_retry_at = 0, attachments_indexed = 0
          WHERE attachment_state != 0 OR attachment_attempts != 0 OR attachments_indexed != 0",
         [],
     )
     .map_err(|e| format!("Failed to reset attachment indexing: {e}"))
+}
+
+// ---------------------------------------------------------------------------
+// Reading attachments again after the extractor changed (V073)
+// ---------------------------------------------------------------------------
+
+/// Messages checked per step of the re-check (cheap: no IMAP, no Tika).
+pub const RECHECK_BATCH: u32 = 2000;
+
+/// A message read before, as the re-check sees it.
+#[derive(Debug, Clone)]
+pub struct RecheckRow {
+    pub rowid: i64,
+    /// `attachment_state`: only 1 (indexed) and 3 (given up) are queued again.
+    pub state: i64,
+    /// Attachments whose text is in the index.
+    pub with_text: u32,
+    /// The cached attachment list (`filename`, `content_type`, `size`).
+    pub attachments_json: Option<String>,
+}
+
+/// Note the extractor setup (`Tika::extractor_key`) and start a re-check
+/// when it changed. A database that never recorded one counts as read with
+/// `legacy_key` (Rave before OCR support). True while a re-check is to do.
+pub fn start_recheck(conn: &Connection, key: &str, legacy_key: &str) -> Result<bool, String> {
+    let row: Option<(String, bool)> = conn
+        .query_row("SELECT extractor, finished FROM attachment_recheck WHERE id = 1", [], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)))
+        .optional()
+        .map_err(|e| format!("Failed to read the attachment re-check: {e}"))?;
+    let err = |e: rusqlite::Error| format!("Failed to record the attachment re-check: {e}");
+    match row {
+        Some((known, finished)) if known == key => Ok(!finished),
+        Some(_) => {
+            conn.execute(
+                "UPDATE attachment_recheck SET extractor = ?1, after_rowid = 0, checked = 0, requeued = 0, finished = 0 WHERE id = 1",
+                [key],
+            )
+            .map_err(err)?;
+            Ok(true)
+        }
+        None => {
+            let needed = key != legacy_key;
+            conn.execute(
+                "INSERT INTO attachment_recheck (id, extractor, finished) VALUES (1, ?1, ?2)",
+                params![key, i64::from(!needed)],
+            )
+            .map_err(err)?;
+            Ok(needed)
+        }
+    }
+}
+
+/// The next `limit` messages with attachments the re-check has not seen
+/// (in searched folders), and where it is.
+pub fn recheck_batch(conn: &Connection, limit: u32) -> Result<Vec<RecheckRow>, String> {
+    let after: i64 = conn
+        .query_row("SELECT after_rowid FROM attachment_recheck WHERE id = 1 AND finished = 0", [], |r| r.get(0))
+        .optional()
+        .map_err(|e| format!("Failed to read the attachment re-check: {e}"))?
+        .unwrap_or(i64::MAX);
+    let sql = format!(
+        "SELECT rowid, attachment_state, attachments_indexed, attachments_json FROM messages
+         WHERE rowid > ?1 AND has_attachments = 1 AND {} ORDER BY rowid LIMIT ?2",
+        crate::folder_kind::sql_not_excluded(conn, "folder")
+    );
+    let mut stmt = conn.prepare(&sql).map_err(|e| format!("Failed to prepare the attachment re-check: {e}"))?;
+    stmt.query_map(params![after, limit], |r| {
+        Ok(RecheckRow { rowid: r.get(0)?, state: r.get(1)?, with_text: r.get::<_, i64>(2)?.max(0) as u32, attachments_json: r.get(3)? })
+    })
+    .and_then(|rows| rows.collect())
+    .map_err(|e| format!("Failed to read the attachment re-check: {e}"))
+}
+
+/// Record a step: `checked` (from `recheck_batch`) were looked at and
+/// `requeue` (rowids among them) go back to the backfill. A batch shorter
+/// than `limit` was the last. In one transaction, so a restart repeats the
+/// step or nothing (queuing again is idempotent).
+pub fn recheck_record(conn: &Connection, checked: &[RecheckRow], requeue: &[i64], limit: u32) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(|e| format!("Failed to begin: {e}"))?;
+    let mut queued = 0usize;
+    for rowid in requeue {
+        // Only what is still done: the backfill may have got to it meanwhile.
+        queued += tx
+            .execute(
+                "UPDATE messages SET attachment_state = 0, attachment_attempts = 0, attachment_retry_at = 0
+                 WHERE rowid = ?1 AND attachment_state IN (1, 3)",
+                [rowid],
+            )
+            .map_err(|e| format!("Failed to queue attachments again: {e}"))?;
+    }
+    let last = checked.last().map(|r| r.rowid);
+    tx.execute(
+        "UPDATE attachment_recheck SET after_rowid = COALESCE(?1, after_rowid), checked = checked + ?2,
+                requeued = requeued + ?3, finished = ?4 WHERE id = 1",
+        params![last, checked.len() as i64, queued as i64, i64::from(checked.len() < limit as usize)],
+    )
+    .map_err(|e| format!("Failed to record the attachment re-check: {e}"))?;
+    tx.commit().map_err(|e| format!("Failed to commit: {e}"))
+}
+
+/// One re-check step with the decision `again` (true: read it again). True
+/// when the re-check is through. (The sync does the same in two database
+/// calls, deciding in between with the Tika settings.)
+#[cfg(test)]
+pub fn recheck_step(conn: &Connection, limit: u32, again: impl Fn(&RecheckRow) -> bool) -> Result<bool, String> {
+    let rows = recheck_batch(conn, limit)?;
+    let requeue: Vec<i64> = rows.iter().filter(|r| matches!(r.state, 1 | GAVE_UP) && again(r)).map(|r| r.rowid).collect();
+    recheck_record(conn, &rows, &requeue, limit)?;
+    Ok(rows.len() < limit as usize)
+}
+
+/// A re-check under way, for Settings → Status.
+#[derive(Debug, Default, Clone, Serialize, PartialEq, Eq)]
+pub struct RecheckProgress {
+    /// Messages with attachments looked at so far.
+    pub checked: u64,
+    /// Of those, queued to be read again.
+    pub requeued: u64,
+}
+
+/// The re-check, while one runs.
+pub fn recheck_progress(conn: &Connection) -> Result<Option<RecheckProgress>, String> {
+    conn.query_row("SELECT checked, requeued FROM attachment_recheck WHERE id = 1 AND finished = 0", [], |r| {
+        Ok(RecheckProgress { checked: r.get::<_, i64>(0)? as u64, requeued: r.get::<_, i64>(1)? as u64 })
+    })
+    .optional()
+    .map_err(|e| format!("Failed to read the attachment re-check: {e}"))
 }
 
 /// How far attachment indexing has come, for Settings → Status.
@@ -168,6 +298,78 @@ mod tests {
 
         assert_eq!(reset_all(&conn).unwrap(), 2);
         assert_eq!(pending(&conn, 10, 0).unwrap().len(), 2);
+    }
+
+    fn state(conn: &Connection, uid: u32) -> i64 {
+        conn.query_row("SELECT attachment_state FROM messages WHERE uid = ?1", [uid], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn recheck_queues_what_gave_no_text_and_resumes() {
+        let conn = open_test_db();
+        for uid in 1..=6 {
+            insert(&conn, "INBOX", uid, true, true);
+        }
+        insert(&conn, "INBOX", 7, false, true);
+        mark_done(&conn, "INBOX", 1, 0).unwrap(); // read, nothing came back
+        mark_done(&conn, "INBOX", 2, 2).unwrap(); // read, text
+        for _ in 0..MAX_ATTEMPTS {
+            mark_failed(&conn, "INBOX", 3, 0, 0).unwrap(); // given up
+        }
+        mark_done(&conn, "INBOX", 4, 1).unwrap();
+        // 5 is still to do (state 0); 6 is waiting for a retry.
+        mark_failed(&conn, "INBOX", 6, 0, 0).unwrap();
+        // "Read again" here: whatever gave no text.
+        let again = |r: &RecheckRow| r.with_text == 0;
+
+        // First run with the setup of old: nothing to do.
+        assert!(!start_recheck(&conn, "plain", "plain").unwrap());
+        assert!(recheck_progress(&conn).unwrap().is_none());
+        assert!(!start_recheck(&conn, "plain", "plain").unwrap(), "unchanged");
+        assert!(recheck_step(&conn, 100, again).unwrap(), "a finished re-check does nothing");
+        assert_eq!(state(&conn, 1), 1);
+
+        // OCR on: a re-check, two messages at a time (resumable).
+        assert!(start_recheck(&conn, "ocr", "plain").unwrap());
+        assert!(!recheck_step(&conn, 2, again).unwrap());
+        assert_eq!(recheck_progress(&conn).unwrap(), Some(RecheckProgress { checked: 2, requeued: 1 }));
+        // A restart: the same key carries on where it was.
+        assert!(start_recheck(&conn, "ocr", "plain").unwrap());
+        assert!(!recheck_step(&conn, 2, again).unwrap());
+        assert!(!recheck_step(&conn, 2, again).unwrap(), "a full batch may not be the last");
+        assert!(recheck_step(&conn, 2, again).unwrap());
+        assert!(recheck_progress(&conn).unwrap().is_none());
+        assert_eq!(conn.query_row("SELECT checked, requeued FROM attachment_recheck", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap(), (6, 2));
+        // The empty one and the given-up one are back in the queue, with a fresh
+        // count of tries; the one with text and the one still to do stay.
+        assert_eq!([1, 2, 3, 4, 5, 6].map(|u| state(&conn, u)), [0, 1, 0, 1, 0, FAILED]);
+        assert_eq!(conn.query_row("SELECT attachment_attempts FROM messages WHERE uid = 3", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        let mut queued: Vec<u32> = pending(&conn, 10, i64::MAX).unwrap().into_iter().map(|(_, u)| u).collect();
+        queued.sort();
+        assert_eq!(queued, [1, 3, 5, 6]);
+
+        // Idempotent: the same key again queues nothing more.
+        mark_done(&conn, "INBOX", 1, 0).unwrap();
+        assert!(!start_recheck(&conn, "ocr", "plain").unwrap());
+        assert!(recheck_step(&conn, 100, again).unwrap());
+        assert_eq!(state(&conn, 1), 1);
+
+        // A rebuild reads everything again anyway: the re-check stops.
+        assert!(start_recheck(&conn, "ocr+gen1", "plain").unwrap());
+        reset_all(&conn).unwrap();
+        assert!(recheck_progress(&conn).unwrap().is_none());
+        assert!(!start_recheck(&conn, "ocr+gen1", "plain").unwrap());
+    }
+
+    #[test]
+    fn recheck_of_a_database_from_before_starts_when_ocr_is_on() {
+        let conn = open_test_db();
+        insert(&conn, "INBOX", 1, true, true);
+        mark_done(&conn, "INBOX", 1, 0).unwrap();
+        // Upgraded and OCR switched on at once: no key recorded yet.
+        assert!(start_recheck(&conn, "ocr", "plain").unwrap());
+        assert!(recheck_step(&conn, 10, |_| true).unwrap());
+        assert_eq!(state(&conn, 1), 0);
     }
 
     #[test]

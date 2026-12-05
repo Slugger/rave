@@ -61,6 +61,10 @@ export interface ServerStatus {
       retrying: number;
       attachments: number;
     } | null;
+    /** Tika reads scanned pages and images (TIKA_OCR). */
+    ocr?: boolean;
+    /** After the Tika setup changed: the look for attachments to read again, while it runs. */
+    recheck?: { checked: number; requeued: number } | null;
     server_search: "auto" | "always" | "off";
     index_complete: boolean;
   };

@@ -303,6 +303,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (70, include_str!("../../migrations/V070__body_cache.sql")),
     (71, include_str!("../../migrations/V071__fetch_tombstones.sql")),
     (72, include_str!("../../migrations/V072__gmail_import.sql")),
+    (73, include_str!("../../migrations/V073__attachment_recheck.sql")),
 ];
 
 #[cfg(test)]

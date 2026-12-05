@@ -40,6 +40,54 @@ pub fn wanted(tika: &Tika, content_type: &str, filename: Option<&str>, size: u64
     tika.allows(&effective_type(content_type, filename), size)
 }
 
+/// Whether a message whose attachments were read before (or given up on)
+/// is worth reading again with today's Tika setup: it was given up on (the
+/// timeout may be longer now), or it has more attachments Tika would read
+/// than gave text (one gave none, or was not sent then: an image before
+/// OCR). Without the attachment list, it is read again to find out.
+pub fn worth_reading_again(tika: &Tika, given_up: bool, with_text: u32, attachments_json: Option<&str>) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Meta {
+        filename: Option<String>,
+        #[serde(default)]
+        content_type: String,
+        #[serde(default)]
+        size: u64,
+    }
+    if given_up {
+        return true;
+    }
+    let Some(list) = attachments_json.and_then(|j| serde_json::from_str::<Vec<Meta>>(j).ok()) else {
+        return true;
+    };
+    let readable = list.iter().filter(|m| tika.allows(&effective_type(&m.content_type, m.filename.as_deref()), m.size)).count();
+    readable > with_text as usize
+}
+
+/// The names of the attachments that already have text in the index: read
+/// again, those are not sent to Tika a second time.
+pub fn names_with_text(texts: &[AttachmentText]) -> std::collections::HashSet<String> {
+    texts.iter().filter(|t| !t.text.is_empty() && !t.name.is_empty()).map(|t| t.name.clone()).collect()
+}
+
+/// The texts kept from the index followed by the new ones (attachments read
+/// again), within `MAX_TEXT_PER_MESSAGE`.
+pub fn merge_texts(kept: Vec<AttachmentText>, new: Vec<AttachmentText>) -> Vec<AttachmentText> {
+    let mut used: usize = kept.iter().map(|t| t.text.len() + 1).sum();
+    let mut out = kept;
+    for t in new {
+        if out.iter().any(|k| k.name == t.name && k.text == t.text) {
+            continue;
+        }
+        if used + t.text.len() + 1 > MAX_TEXT_PER_MESSAGE {
+            break;
+        }
+        used += t.text.len() + 1;
+        out.push(t);
+    }
+    out
+}
+
 /// Read the attachments Tika should see. `deadline`: no new attachment is
 /// started after it, and one still running then is abandoned (`Deferred`).
 pub async fn extract(tika: &Tika, attachments: &[ImapAttachment], deadline: Instant) -> (AttachmentFields, Outcome) {
@@ -96,6 +144,64 @@ mod tests {
 
     pub(crate) fn att(name: &str, ct: &str, data: &[u8]) -> ImapAttachment {
         ImapAttachment { filename: Some(name.to_string()), content_type: ct.to_string(), size: data.len(), data: data.to_vec(), content_id: None }
+    }
+
+    #[tokio::test]
+    async fn with_ocr_large_images_are_read_and_small_ones_skipped() {
+        let (url, hits) = fake_tika(FakeTika::Echo).await;
+        let t = crate::search::tika::Tika::new(&url, 1_000_000, Duration::from_secs(2), None).unwrap().with_ocr(true, 1000, 0);
+        let attachments = vec![
+            att("scan.jpg", "image/jpeg", &[b'k'; 1500]),
+            att("logo.png", "image/png", &[b'l'; 999]),
+            att("Skanning.TIF", "application/octet-stream", &[b't'; 1000]),
+            att("anim.gif", "image/gif", &[b'g'; 5000]),
+        ];
+        let (fields, outcome) = extract(&t, &attachments, later()).await;
+        assert_eq!(outcome, Outcome::Done { count: 2 });
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "the small logo and the GIF stay here");
+        let names: Vec<_> = fields.texts.unwrap().into_iter().map(|t| t.name).collect();
+        assert_eq!(names, ["scan.jpg", "Skanning.TIF"]);
+        // Without OCR no image goes, however large.
+        let plain = crate::search::tika::Tika::new(&url, 1_000_000, Duration::from_secs(2), None).unwrap();
+        assert!(!wanted(&plain, "image/jpeg", Some("scan.jpg"), 1_000_000));
+        assert!(wanted(&t, "image/jpeg", Some("scan.jpg"), 1000));
+    }
+
+    #[test]
+    fn which_messages_are_worth_reading_again() {
+        let t = crate::search::tika::Tika::new("http://tika:9998", 1_000_000, Duration::from_secs(2), None).unwrap();
+        let ocr = crate::search::tika::Tika::new("http://tika:9998", 1_000_000, Duration::from_secs(2), None).unwrap().with_ocr(true, 1000, 0);
+        let json = |items: &[(&str, &str, u64)]| {
+            serde_json::to_string(&items.iter().map(|(n, ct, size)| serde_json::json!({"id": "0", "filename": n, "content_type": ct, "size": size, "content_id": null})).collect::<Vec<_>>()).unwrap()
+        };
+        let pdf_and_photo = json(&[("a.pdf", "application/pdf", 500), ("photo.jpg", "image/jpeg", 50_000)]);
+        // Without OCR the photo does not count: the PDF gave text, nothing to gain.
+        assert!(!worth_reading_again(&t, false, 1, Some(&pdf_and_photo)));
+        // With OCR the photo was never read.
+        assert!(worth_reading_again(&ocr, false, 1, Some(&pdf_and_photo)));
+        assert!(!worth_reading_again(&ocr, false, 2, Some(&pdf_and_photo)), "both gave text");
+        // A PDF that gave nothing (scanned).
+        let scan = json(&[("scan.pdf", "application/pdf", 500)]);
+        assert!(worth_reading_again(&t, false, 0, Some(&scan)));
+        assert!(!worth_reading_again(&t, false, 1, Some(&scan)));
+        // A logo below the floor and a zip do not count.
+        let small = json(&[("logo.png", "image/png", 999), ("a.zip", "application/zip", 5000)]);
+        assert!(!worth_reading_again(&ocr, false, 0, Some(&small)));
+        // Given up on, or no list: read again.
+        assert!(worth_reading_again(&t, true, 1, Some(&scan)));
+        assert!(worth_reading_again(&t, false, 1, None));
+        assert!(worth_reading_again(&t, false, 1, Some("not json")));
+    }
+
+    #[test]
+    fn merged_texts_keep_the_old_and_add_the_new() {
+        let text = |n: &str, t: &str| AttachmentText { name: n.into(), text: t.into() };
+        let kept = vec![text("a.pdf", "invoice")];
+        assert_eq!(names_with_text(&kept).into_iter().collect::<Vec<_>>(), ["a.pdf"]);
+        let merged = merge_texts(kept.clone(), vec![text("scan.jpg", "receipt"), text("a.pdf", "invoice")]);
+        assert_eq!(merged, [text("a.pdf", "invoice"), text("scan.jpg", "receipt")]);
+        let huge = "x".repeat(MAX_TEXT_PER_MESSAGE);
+        assert_eq!(merge_texts(kept, vec![text("big.pdf", &huge)]).len(), 1, "within the cap");
     }
 
     fn later() -> Instant {

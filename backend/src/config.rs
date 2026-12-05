@@ -345,15 +345,32 @@ pub struct AppConfig {
     #[serde(default = "default_tika_max_bytes")]
     pub tika_max_bytes: u64,
 
-    /// Seconds Tika may take for one attachment.
-    #[serde(default = "default_tika_timeout_secs")]
-    pub tika_timeout_secs: u64,
+    /// Seconds Tika may take for one attachment. Unset: 30, or 60 with
+    /// `TIKA_OCR` (a scanned page takes Tesseract about 2 s).
+    #[serde(default)]
+    pub tika_timeout_secs: Option<u64>,
 
     /// Content types sent to Tika, comma-separated; `type/prefix*` matches a
     /// prefix. Unset: PDF, MS Office and OOXML, OpenDocument, RTF, plain text,
     /// CSV, HTML and attached messages (see `search::tika::DEFAULT_TYPES`).
     #[serde(default)]
     pub tika_content_types: Option<String>,
+
+    /// The Tika server runs OCR (Tesseract): scanned PDF pages are read, and
+    /// images (JPEG, PNG, TIFF) of at least `TIKA_MIN_IMAGE_BYTES` are
+    /// sent too. Off: Rave asks Tika to skip OCR and never sends images.
+    #[serde(default)]
+    pub tika_ocr: bool,
+
+    /// Images smaller than this (decoded bytes) are not sent to Tika: logos,
+    /// icons and signature images, which rarely hold text worth searching.
+    #[serde(default = "default_tika_min_image_bytes")]
+    pub tika_min_image_bytes: u64,
+
+    /// Bump to have every attachment that gave no text read again (after a
+    /// change on the Tika server Rave cannot see, such as new OCR languages).
+    #[serde(default)]
+    pub tika_generation: u32,
 
     /// When search also asks the IMAP server (Dovecot FTS) for body matches:
     /// `auto` (default) until Rave's own index covers the mailbox (bodies and,
@@ -393,8 +410,15 @@ fn default_tika_max_bytes() -> u64 {
     20 * 1024 * 1024
 }
 
-fn default_tika_timeout_secs() -> u64 {
-    30
+fn default_tika_min_image_bytes() -> u64 {
+    30 * 1024
+}
+
+impl AppConfig {
+    /// `TIKA_TIMEOUT_SECS`, or its default: 30 s, 60 s with `TIKA_OCR`.
+    pub fn tika_timeout(&self) -> u64 {
+        self.tika_timeout_secs.unwrap_or(if self.tika_ocr { 60 } else { 30 }).max(1)
+    }
 }
 
 fn default_server_search() -> String {
@@ -644,7 +668,9 @@ mod tests {
         assert_eq!(config.lmtp_recipient, "{login}");
         assert!(config.tika_url.is_none());
         assert_eq!(config.tika_max_bytes, 20 * 1024 * 1024);
-        assert_eq!(config.tika_timeout_secs, 30);
+        assert_eq!(config.tika_timeout(), 30);
+        assert!(!config.tika_ocr);
+        assert_eq!((config.tika_min_image_bytes, config.tika_generation), (30 * 1024, 0));
         assert_eq!(config.server_search_mode(), ServerSearchMode::Auto);
         assert_eq!((config.body_cache_days.as_str(), config.body_cache_recent_open_days), ("30", 14));
         assert_eq!(config.body_cache_vacuum_hours, "2-5");
@@ -652,6 +678,18 @@ mod tests {
         assert_eq!(config.user_delete_grace_days, 30);
         assert!(config.doveadm_api_url.is_none());
         assert!(!config.lower_logins() && config.check_login_case().is_ok());
+    }
+
+    #[test]
+    fn tika_timeout_defaults_to_60_with_ocr() {
+        let plain: AppConfig = Figment::new().extract().unwrap();
+        assert_eq!(plain.tika_timeout(), 30);
+        let ocr: AppConfig = Figment::new().merge(("tika_ocr", true)).extract().unwrap();
+        assert_eq!(ocr.tika_timeout(), 60);
+        let set: AppConfig = Figment::new().merge(("tika_ocr", true)).merge(("tika_timeout_secs", 90)).extract().unwrap();
+        assert_eq!(set.tika_timeout(), 90);
+        let zero: AppConfig = Figment::new().merge(("tika_timeout_secs", 0)).extract().unwrap();
+        assert_eq!(zero.tika_timeout(), 1);
     }
 
     #[test]

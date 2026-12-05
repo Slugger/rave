@@ -77,8 +77,11 @@ The essentials:
 | `MICROSOFT_TENANT` | `common` | `common`, `consumers`, `organizations` or a tenant id. |
 | `TIKA_URL` | none | Apache Tika server (e.g. `http://tika:9998`) for searching inside attachments (see [docs/attachment-search.md](attachment-search.md)). Unset: only attachment names are indexed. |
 | `TIKA_MAX_BYTES` | `20971520` | Largest attachment (decoded bytes, 20 MB) sent to Tika. |
-| `TIKA_TIMEOUT_SECS` | `30` | Seconds Tika may take for one attachment. |
+| `TIKA_TIMEOUT_SECS` | `30` (`60` with `TIKA_OCR`) | Seconds Tika may take for one attachment. |
 | `TIKA_CONTENT_TYPES` | PDF, Office, OpenDocument, RTF, text, CSV, HTML, e-mail | Comma-separated content types sent to Tika (`type/prefix*` for a prefix). |
+| `TIKA_OCR` | `false` | The Tika server has OCR (Tesseract): Rave stops asking it to skip OCR, so scanned PDF pages are read, and sends JPEG, PNG and TIFF images too. Turning it on reads again the attachments that gave no text (see [docs/attachment-search.md](attachment-search.md#ocr)). |
+| `TIKA_MIN_IMAGE_BYTES` | `30720` | Images smaller than this (decoded bytes, 30 KB) are not sent to Tika: logos, icons, signatures. |
+| `TIKA_GENERATION` | `0` | Raise it to have every attachment that gave no text read again, after a change on the Tika server Rave cannot see (new OCR languages). |
 | `SERVER_SEARCH` | `auto` | Ask the IMAP server's search (Dovecot FTS) too: `auto` until Rave's index covers the mailbox (bodies, and attachments with `TIKA_URL`), `always`, or `off`. |
 | `BODY_CACHE_DAYS` | `30` | Keep message bodies of mail at most this many days old in the database; older ones are dropped once indexed and fetched from IMAP when opened (see [docs/body-cache.md](body-cache.md)). `all` keeps every body. |
 | `BODY_CACHE_RECENT_OPEN_DAYS` | `14` | Also keep the bodies of mail opened in the last this many days. |

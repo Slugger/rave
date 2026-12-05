@@ -673,6 +673,14 @@ impl UserIndex {
         let _ = writer.delete_query(Box::new(delete_query));
     }
 
+    /// The attachment texts a message has in the index now (empty when it
+    /// has none or is not indexed).
+    pub fn attachment_texts(&self, uid: u32, folder: &str) -> Vec<AttachmentText> {
+        self.stored_attachments(&self.reader.searcher(), uid, folder)
+            .and_then(|f| f.texts)
+            .unwrap_or_default()
+    }
+
     /// The attachment fields a message has in the index now.
     fn stored_attachments(&self, searcher: &tantivy::Searcher, uid: u32, folder: &str) -> Option<AttachmentFields> {
         let query = BooleanQuery::new(vec![

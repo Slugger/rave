@@ -6,6 +6,7 @@
 #   ./test.sh                          build Rave from this checkout, test, clean up
 #   RAVE_TEST_IMAGE=img:tag ./test.sh  test an existing image instead of building
 #   KEEP=1 ./test.sh                   leave the stack running for a look afterwards
+#   SKIP_OCR=1 / OCR_ONLY=1 ./test.sh  without phase 3 / phase 3 alone
 #
 # Needs docker (with compose), curl and jq.
 #
@@ -31,6 +32,12 @@
 # Phase 2, an existing Maildir from the host in the fs layout with UTF-8
 #   folder names ("Köp") and a bare login: folders seen through Rave, and LMTP
 #   delivery filed by Sieve into the UTF-8 folder on disk.
+# Phase 3, OCR (skip with SKIP_OCR=1): mail with a text PDF, a scanned PDF and
+#   a photo of a document (test/ocr/) is indexed without OCR (only the text
+#   PDF is searchable), then compose.ocr.yml is switched on (Tika built with
+#   TIKA_OCR_LANGS=swe+eng): the scan and the photo of that mail are read
+#   again and become searchable through Rave's search API, the text PDF still
+#   is, and new mail with a scanned PDF and a PNG is read directly.
 set -euo pipefail
 
 STACK_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -47,6 +54,7 @@ PROJECT="ravestacktest$$"
 TMP=$(mktemp -d)
 ENV_FILE="$TMP/test.env"
 BUILT_IMAGE=""
+TIKA_OCR_TEST_IMAGE="$PROJECT-tika-ocr:test"
 PASS=0
 FAIL=0
 
@@ -100,6 +108,7 @@ cleanup() {
   echo "--- Tearing down $PROJECT"
   dc down -v --remove-orphans >/dev/null 2>&1 || true
   if [[ -n $BUILT_IMAGE ]]; then docker image rm -f "$BUILT_IMAGE" >/dev/null 2>&1 || true; fi
+  docker image rm -f "$TIKA_OCR_TEST_IMAGE" >/dev/null 2>&1 || true
   rm -rf "$TMP"
   exit "$rc"
 }
@@ -203,12 +212,14 @@ PW_ANNA="anna-test-password-1"
 PW_BOB="bob-test-password-1"
 
 # ================================================================================
-echo "=== Phase 1: fresh multi-user stack ($PROJECT, http://127.0.0.1:$PORT)"
 write_env
 if [[ -n $BUILT_IMAGE ]]; then
   echo "--- Building Rave from this checkout (cached layers make reruns quick)"
   dc build rave
 fi
+# OCR_ONLY=1: phase 3 alone.
+if [[ -z ${OCR_ONLY:-} ]]; then
+echo "=== Phase 1: fresh multi-user stack ($PROJECT, http://127.0.0.1:$PORT)"
 echo "--- Starting"
 dc up -d --wait --wait-timeout 300
 
@@ -535,6 +546,84 @@ check "fs layout: Sieve filed it into the UTF-8 folder on disk" bash -c "ls '$MA
 check "fs layout: no UTF-7 or Maildir++ duplicates were made" bash -c "[[ -z \$(find '$MAILDIR/mail' -maxdepth 1 \\( -name '.*' -o -name '*&*' \\) -print) ]]"
 check "fs layout: new files belong to MAIL_UID" bash -c "[[ -z \$(find '$MAILDIR' ! -uid $OWNER_UID -print) ]]"
 check "fs layout: deluser keeps a shared home" bash -c "./rave-stack deluser owner --yes >/dev/null && [[ -d '$MAILDIR/mail/Köp/cur' ]]"
+
+fi # OCR_ONLY
+
+# ================================================================================
+if [[ -z ${SKIP_OCR:-} ]]; then
+  echo "=== Phase 3: OCR for scanned attachments (compose.ocr.yml, swe+eng)"
+  dc down -v --remove-orphans >/dev/null
+  write_env
+  dc up -d --wait --wait-timeout 300
+  PW_OCR="ocr-test-password-1"
+  echo "$PW_OCR" | ./rave-stack adduser ocr@example.test --password-stdin >/dev/null
+  check "ocr: login" login ocr ocr@example.test "$PW_OCR"
+  # Attachment text is read by the deep indexer (Settings → Search).
+  api ocr -X PUT -d '{"deep_index": true}' "$API/settings/display" >/dev/null
+
+  # A message with the given files attached (base64), saved into INBOX.
+  ocr_mail() {
+    local subject=$1 f ct
+    shift
+    {
+      printf 'From: shop@example.org\r\nTo: ocr@example.test\r\nSubject: %s\r\nMessage-ID: <%s@example.org>\r\nDate: %s\r\n' "$subject" "${subject// /-}" "$(date -R)"
+      printf 'MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="b0"\r\n\r\n'
+      printf -- '--b0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSee the attachments.\r\n'
+      for f in "$@"; do
+        case $f in
+          *.pdf) ct=application/pdf ;;
+          *.jpg) ct=image/jpeg ;;
+          *.png) ct=image/png ;;
+        esac
+        printf -- '--b0\r\nContent-Type: %s; name="%s"\r\nContent-Disposition: attachment; filename="%s"\r\nContent-Transfer-Encoding: base64\r\n\r\n' "$ct" "$(basename "$f")" "$(basename "$f")"
+        base64 -w 76 "test/ocr/$f" | sed 's/$/\r/'
+      done
+      printf -- '--b0--\r\n'
+    } | dc exec -T dovecot doveadm save -u ocr@example.test -m INBOX
+  }
+  # Rave has the message (listed with refresh: it was saved with doveadm,
+  # nothing tells Rave).
+  ocr_listed() {
+    local id
+    id=$(folder_id ocr INBOX)
+    [[ -n $id ]] && api ocr "$API/folders/$id/messages?refresh=true" | jq -e --arg s "$1" '.messages[]? | select(.subject == $s)' >/dev/null
+  }
+  # Search hits for a word: the attachment that matched, one per line. Listing
+  # INBOX first rings the sync worker (once the listing is 30 s old), which
+  # runs the indexing.
+  found_in() {
+    subjects ocr INBOX >/dev/null
+    api ocr -X POST -d "$(jq -nc --arg q "$1" '{q: $q}')" "$API/search" | jq -r '.results[]? | .attachment_match.name // "-"'
+  }
+  finds() { [[ $(found_in "$1") == *"$2"* ]]; }
+
+  ocr_mail "Receipts one" text.pdf scan-1.pdf photo-1.jpg
+  check "ocr off: Rave lists the mail" wait_for 60 ocr_listed "Receipts one"
+  check "ocr off: the text PDF is searchable" wait_for 120 finds xylofon text.pdf
+  nothing_found() { [[ -z $(found_in "$1") ]]; }
+  check "ocr off: the scanned PDF gives no text" nothing_found räksmörgås
+  check "ocr off: the photo is not read" nothing_found blåbärssylt
+  check "ocr off: status says no OCR" bash -c "[[ \$(curl -s -b '$TMP/jar-ocr' -H 'X-Active-Account: ${ACCOUNT[ocr]}' '$API/status' | jq -r .search.ocr) == false ]]"
+
+  echo "--- Switching OCR on (building Tika with swe+eng)"
+  COMPOSE_FILES="$COMPOSE_FILES:compose.ocr.yml"
+  write_env "TIKA_OCR_LANGS=swe+eng" "TIKA_OCR_IMAGE=$TIKA_OCR_TEST_IMAGE"
+  dc build tika
+  dc up -d --wait --wait-timeout 300
+  check "ocr: the Tika image has Swedish" bash -c "docker compose --progress quiet --project-directory '$STACK_DIR' exec -T tika tesseract --list-langs 2>/dev/null | grep -qx swe"
+  check "ocr: Tika's memory limit is 2560m" bash -c "[[ \$(docker inspect -f '{{.HostConfig.Memory}}' \$(docker compose --progress quiet --project-directory '$STACK_DIR' ps -q tika)) == 2684354560 ]]"
+  check "ocr: Rave waits 60 s for Tika" bash -c "docker compose --progress quiet --project-directory '$STACK_DIR' exec -T rave printenv TIKA_TIMEOUT_SECS | grep -qx 60"
+  check "ocr: login after the restart" login ocr ocr@example.test "$PW_OCR"
+  check "ocr: status says OCR" bash -c "[[ \$(curl -s -b '$TMP/jar-ocr' -H 'X-Active-Account: ${ACCOUNT[ocr]}' '$API/status' | jq -r .search.ocr) == true ]]"
+  check "ocr: the scanned PDF read before is read again and found" wait_for 180 finds räksmörgås scan-1.pdf
+  check "ocr: the photo never sent before is read and found" wait_for 60 finds blåbärssylt photo-1.jpg
+  check "ocr: the text PDF is still found" finds xylofon text.pdf
+  ocr_mail "Receipts two" scan-2.pdf photo-2.png
+  check "ocr: Rave lists the new mail" wait_for 60 ocr_listed "Receipts two"
+  check "ocr: a new scanned PDF is found" wait_for 180 finds lingonsylt scan-2.pdf
+  check "ocr: a new PNG is found" wait_for 60 finds hjortronsylt photo-2.png
+  check "ocr: every message with attachments is read" wait_for 60 bash -c "$(declare -f api); $(declare -p ACCOUNT TMP API); [[ \$(api ocr '$API/status' | jq -r '.search.attachments | .done == .messages and .attachments == 5') == true ]]"
+fi
 
 echo "=== $PASS passed, $FAIL failed"
 ((FAIL == 0))
