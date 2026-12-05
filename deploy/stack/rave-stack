@@ -6,11 +6,17 @@
 # works on the stack in its own directory (and its .env).
 #
 #   ./rave-stack adduser <login>          add a user (asks for the password)
+#   ./rave-stack adduser --admin <login>  ... and make them an administrator
 #   ./rave-stack passwd <login>           set a new password
 #   ./rave-stack deluser <login>          remove a user, their mail and Rave data
 #   ./rave-stack list                     users with mail and Rave data sizes
+#   ./rave-stack admin [<login> on|off]   show or change the administrators
 #   ./rave-stack export <login> [file]    the user's Maildir + Rave data as .tar.gz
 #   ./rave-stack backup <dir>             a consistent copy of all volumes
+#
+# Administrators (RAVE_ADMINS in .env) manage users in the web, under
+# Settings → Administration → Users. Only this script (or editing .env)
+# changes who they are; apply it with: docker compose up -d rave
 #
 # A login is the user's e-mail address in lower case (anna@example.com). It is
 # what they sign in to Rave with. Bare names (anna) are accepted for an
@@ -29,7 +35,7 @@ die() {
 }
 
 usage() {
-  sed -n '5,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '5,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -57,11 +63,13 @@ require_running() {
 
 YES=0
 PASSWORD_STDIN=0
+ADMIN=0
 ARGS=()
 for a in "$@"; do
   case $a in
     --yes | -y) YES=1 ;;
     --password-stdin) PASSWORD_STDIN=1 ;;
+    --admin) ADMIN=1 ;;
     -h | --help) usage ;;
     -*) die "unknown option $a" ;;
     *) ARGS+=("$a") ;;
@@ -152,6 +160,58 @@ cmd_adduser() {
   # Create the home and Maildir now (Dovecot would on first use).
   dovecot_exec dovecot doveadm mailbox status -u "$login" messages INBOX >/dev/null
   echo "Added $login (mail in $(user_home "$login")). They sign in to Rave with this address."
+  if ((ADMIN)); then
+    set_admin "$login" on
+  fi
+}
+
+# The settings file the rave service reads (test.sh points RAVE_ENV_FILE at its own).
+env_file() {
+  local f=${RAVE_ENV_FILE:-.env}
+  [[ $f == /* ]] || f="$STACK_DIR/$f"
+  echo "$f"
+}
+
+# RAVE_ADMINS from the settings file, one login per line.
+current_admins() {
+  local f
+  f=$(env_file)
+  [[ -f $f ]] || return 0
+  sed -n 's/^[[:space:]]*RAVE_ADMINS[[:space:]]*=[[:space:]]*//p' "$f" | tail -n 1 | tr -d "\"'\r" |
+    tr ',' '\n' | tr -d ' \t' | tr '[:upper:]' '[:lower:]' | sed '/^$/d'
+}
+
+# set_admin <login> on|off: rewrite RAVE_ADMINS in the settings file.
+set_admin() {
+  local login=$1 state=$2 f list
+  f=$(env_file)
+  [[ -f $f ]] || die "no settings file $f (cp .env.example .env)"
+  case $state in
+    on) list=$( (current_admins; echo "$login") | awk '!seen[$0]++' | paste -sd, -) ;;
+    off) list=$(current_admins | awk -v u="$login" '$0 != u' | paste -sd, -) ;;
+    *) die "admin <login> on|off" ;;
+  esac
+  # Replace the (last) RAVE_ADMINS line, or add one; keep the file's mode.
+  local tmp="$f.rave-stack.$$"
+  cp -p "$f" "$tmp"
+  awk -v line="RAVE_ADMINS=$list" '
+    /^[[:space:]]*RAVE_ADMINS[[:space:]]*=/ { if (!done) { print line; done = 1 }; next }
+    { print }
+    END { if (!done) print line }' "$f" >"$tmp"
+  mv "$tmp" "$f"
+  echo "Administrators: ${list:-(none)}. Apply with: docker compose up -d rave"
+}
+
+cmd_admin() {
+  local login=${1:-} state=${2:-}
+  if [[ -z $login ]]; then
+    local admins
+    admins=$(current_admins)
+    echo "${admins:-No administrators (./rave-stack admin <login> on)}"
+    return
+  fi
+  check_login "$login"
+  set_admin "$login" "$state"
 }
 
 cmd_passwd() {
@@ -259,7 +319,13 @@ cmd_deluser() {
   # the directory goes.
   dc stop rave >/dev/null
   rave_run sh -c 'case "$0" in /data/????????????????????????????????????????????????????????????????) rm -rf -- "$0" ;; *) echo "refusing to remove $0" >&2; exit 1 ;; esac' "$rdir"
+  # And Rave's record of them (created by, disabled, ...); the administrators'
+  # log keeps its entries and notes the removal.
+  rave_run /app/rav-email-server server-db forget "$login" >/dev/null
   dc start rave >/dev/null
+  if current_admins | grep -qxF "$login"; then
+    echo "$login is still in RAVE_ADMINS: ./rave-stack admin $login off"
+  fi
   echo "Removed $login."
 }
 
@@ -290,6 +356,7 @@ case $cmd in
   passwd) cmd_passwd "$@" ;;
   deluser) cmd_deluser "$@" ;;
   list | users) cmd_list ;;
+  admin) cmd_admin "$@" ;;
   export) cmd_export "$@" ;;
   backup) cmd_backup "$@" ;;
   "" | help) usage ;;

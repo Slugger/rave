@@ -83,6 +83,10 @@ services:
       # Settings → Security → Password: Rave's built-in helper edits the user
       # list (the dovecot-auth volume below) with the same lock as rave-stack.
       PASSWORD_CHANGE_COMMAND: /app/rav-email-server user-directory passwd-file /etc/dovecot/auth/passwd
+      # Settings → Administration → Users, for the administrators named in
+      # RAVE_ADMINS in .env (`./rave-stack admin <login> on`): the same helper
+      # lists, adds, resets, disables and enables users.
+      USER_DIRECTORY_COMMAND: /app/rav-email-server user-directory passwd-file /etc/dovecot/auth/passwd
       DATA_DIR: /data
       RUST_LOG: ${RUST_LOG:-info,tantivy=warn,async_imap=warn}
     volumes:
