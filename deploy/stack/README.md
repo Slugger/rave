@@ -54,11 +54,6 @@ treat `localhost` as secure), sign in with the address and password you just mad
 For use from other devices, put it behind HTTPS ([HTTPS](#https)): with your own reverse
 proxy, or with `docker compose --profile caddy up -d` if the host has none.
 
-> The stack needs a Rave image with connected accounts, LMTP delivery and Tika (released after
-> 0.3.0). Until the published `latest` image has them, build from this checkout: set
-> `COMPOSE_FILE=docker-compose.yml:compose.build.yml` in `.env`, then
-> `docker compose build rave && docker compose up -d`.
-
 ## Users
 
 Users are managed with `./rave-stack` next to the compose file, or by an administrator in
@@ -185,8 +180,8 @@ of fetching, cleanup at the source and spam reporting is in
 - **Sign in with Google** (OAuth): needs an OAuth client of your own in Google Cloud Console,
   shared by all users of this server. Create a *Web application* client with the redirect URI
   `https://<RAVE_DOMAIN>/api/calendar/google/callback`, enable the Gmail API (and the Calendar
-  API for calendars), add the scope `https://mail.google.com/` to the consent screen, and keep
-  the app in *Testing* with your users added as test users. Then in `.env`:
+  API for calendars), add the scope `https://mail.google.com/` to the consent screen, and publish the app
+  (*In production*; a Testing app's tokens expire after 7 days). Then in `.env`:
 
   ```
   GOOGLE_CLIENT_ID=...apps.googleusercontent.com
@@ -291,8 +286,7 @@ opens.
 - **Tika** and Rave's server-wide limits (`FETCH_MAX_PARALLEL_DOWNLOADS`, ...).
 - **The OAuth apps.** `GOOGLE_CLIENT_ID` and `MICROSOFT_CLIENT_ID` are one app per server: every
   user's *Sign in with Google / Microsoft* goes through it, and its consent screen shows your
-  app's name. With a Google app in *Testing*, each user's Google address must be listed as a
-  test user. Each user's tokens are still their own.
+  app's name. An unverified published app shows a warning at sign-in and is limited to 100 users. Each user's tokens are still their own.
 - **The server keys** in `/data` (`fetch_account.key`, `identity_smtp.key`, `google_token.key`,
   `background.key`, `.mfa_key`, `vapid.key`, `link_proxy.key`, `image_proxy.key`). They encrypt
   every user's stored logins and authenticator secrets; lose them and users must sign in to

@@ -1,0 +1,127 @@
+# Configuration
+
+All configuration is via environment variables. Docker users set them in `.env` next to the
+compose file; the [stack](../deploy/stack/README.md) sets most of them for you.
+
+The essentials:
+
+| Variable        | Default    | Description                           |
+|------------------|-----------|----------------------------------------|
+| `IMAP_HOST`      | none      | IMAP server hostname (**required**)    |
+| `SMTP_HOST`      | none      | SMTP server hostname (required unless every address sends through a connected account or its own server) |
+| `DATA_DIR`       | `/data`   | Persistent data storage directory      |
+| `BASE_PATH`      | none      | Base path prefix for a reverse proxy (e.g. `/webmail`) |
+| `PGP_ENABLED`    | `true`    | In-browser PGP sign/encrypt/verify/decrypt |
+| `WEBAUTHN_RP_ID` | none      | WebAuthn relying party ID; required for passkey login |
+
+<details>
+<summary>Advanced configuration</summary>
+
+| Variable                    | Default       | Description                                                                   |
+|------------------------------|---------------|--------------------------------------------------------------------------------|
+| `HOST`                       | `0.0.0.0`     | HTTP server bind address                                                       |
+| `PORT`                       | `3001`        | HTTP server port                                                               |
+| `IMAP_PORT`                  | `993`         | IMAP server port                                                               |
+| `IMAP_CONNECT_HOST`          | `IMAP_HOST`   | TCP address for IMAP connections; set to `127.0.0.1` on hosts with hairpin NAT |
+| `SMTP_PORT`                  | `587`         | SMTP server port                                                               |
+| `SMTP_CONNECT_HOST`          | `SMTP_HOST`   | TCP address for SMTP connections, same rationale as `IMAP_CONNECT_HOST`        |
+| `TLS_ENABLED`                | `true`        | Enable TLS for mail connections                                                |
+| `TLS_CA_CERT_PATH`           | none          | PEM certificate to trust in-process, for self-signed mail server certs         |
+| `ALLOW_CUSTOM_MAIL_SERVERS`  | `true`        | If `false`, users cannot override `IMAP_HOST`/`SMTP_HOST` from the UI          |
+| `SESSION_TIMEOUT_HOURS`      | `24`          | Session expiry in hours                                                        |
+| `STATIC_DIR`                 | `./static`    | Frontend static files directory                                                |
+| `ENVIRONMENT`                | `development` | `production` marks session cookies `Secure` and refuses cross-origin requests: use it behind HTTPS. Over plain HTTP the browser drops those cookies, so `development` is what makes a quick test work |
+| `WEBAUTHN_RP_ORIGIN`         | none          | WebAuthn relying party origin (e.g. `https://box.example.com`); must match exactly |
+| `SIEVE_HOST`                 | none          | ManageSieve server hostname; when set, filters are also pushed as Sieve scripts |
+| `SIEVE_PORT`                 | `4190`        | ManageSieve server port                                                        |
+| `RSPAMD_URL`                 | none          | Base URL for rspamd's HTTP API; enables spam/ham training when set             |
+| `LINK_PROXY_ENABLED`         | `false`       | Rewrite links in rendered emails through an HMAC-signed proxy                  |
+| `TRUSTED_PROXIES`            | none          | Comma-separated CIDRs whose forwarded-IP headers are trusted for rate limiting |
+| `PASSWORD_CHANGE_COMMAND`    | none          | Helper program that changes mailbox passwords; enables Settings → Security → Password |
+| `PASSWORD_MIN_LENGTH`        | `8`           | Minimum length of a new password                                              |
+| `PASSWORD_CHANGE_TIMEOUT_SECS` | `10`        | Seconds the password helper (and the user directory helper) may run before it is killed |
+| `USER_DIRECTORY_COMMAND`     | none          | User directory helper (list, add, reset, disable, enable users); enables Settings → Administration → Users for `RAVE_ADMINS`. Also changes passwords when `PASSWORD_CHANGE_COMMAND` is unset |
+| `RAVE_ADMINS`                | none          | Administrators: logins, comma-separated (case does not matter). Only settable here, never from the web |
+| `RAVE_ADMIN_REQUIRE_2FA`     | `true`        | Administrators need two-step verification (an authenticator app or a passkey) before any admin route answers them (403 `ADMIN_2FA_REQUIRED`, also for re-authentication). Operators who reach Rave only on a private network may set it to `false`: then it is only recommended |
+| `LOGIN_CASE`                 | `exact`       | How a login names the person for Rave's own data (data directory, server database, sessions). `exact`: as typed, so `Anna@` and `anna@` get two separate data directories. `lower`: in lower case, so they are one person; an older directory made under the login as typed is moved at that person's next sign-in. The login sent to the mail server is always the one typed. Use `lower` only when the mail server compares logins without case (e.g. Dovecot with `auth_username_format = %{user \| lower}`); where logins are case-sensitive, two different people would share one data directory. Any other value stops Rave at start |
+| `RUST_LOG`                   | `info`        | Log level filter                                                               |
+| `SIEVE_SCRIPT` | none | Edit this server-side script as the filter rules (a name, or `active`). Needs `SIEVE_HOST`. Without it, rules stay in SQLite as upstream. |
+| `IMAGE_PROXY_ENABLED` | `false` | Load remote images through the privacy proxy and drop tracking pixels. |
+| `CSP_ENABLED` | `true` | Send a Content-Security-Policy with the app's pages: scripts only from this server plus the inline scripts hashed into `csp-hashes.json` by the frontend build (`bun run build`); without that file no policy is sent. `false` turns it off. |
+| `IMAGE_PREFETCH_DAYS` | `14` | Prefetch images of messages newer than this when they are synced. |
+| `SESSION_PERSIST` | `false` | Keep sessions across restarts (encrypted under `DATA_DIR/sessions`). |
+| `BACKGROUND_WATCH` | `true` | Watch mail for push and the vacation responder while no Rave window is open. Keeps the IMAP login encrypted under `DATA_DIR`; `false` never stores it. |
+| `PUSH_SUBJECT` | project URL | Contact sent to push services with each push (a `mailto:` or `https:` URL). |
+| `GOOGLE_CLIENT_ID` | none | OAuth client for Google calendars (all three `GOOGLE_*` must be set). |
+| `GOOGLE_CLIENT_SECRET` | none | Its secret. |
+| `GOOGLE_REDIRECT_URI` | none | `https://<your host>/api/calendar/google/callback` (see [docs/google-calendar.md](google-calendar.md)). Also used for *Sign in with Google* on connected accounts (one sign-in for mail and calendar). |
+| `FETCH_ACCOUNTS_ENABLED` | `true` | Settings → My account → Connected accounts: fetch mail from other IMAP accounts (see [docs/other-accounts.md](other-accounts.md)). `false` turns it off. |
+| `FETCH_ALLOWED_PORTS` | `993,143` | IMAP ports other accounts may use. |
+| `FETCH_ALLOW_PRIVATE_HOSTS` | `false` | Allow other accounts and identity SMTP servers on private/loopback addresses. |
+| `FETCH_ALLOW_PLAIN_IMAP` | `false` | Testing only: allow unencrypted IMAP for other accounts. |
+| `FETCH_MAX_MESSAGE_MB` | `50` | Larger messages are not fetched; they stay at the source and are listed as not delivered. |
+| `FETCH_MAX_ACCOUNTS` | `10` | Most other accounts per user. |
+| `FETCH_MAX_PARALLEL_DOWNLOADS` | `4` | Message bodies fetched at once, server-wide (each may take up to `FETCH_MAX_MESSAGE_MB` of memory). |
+| `LMTP_HOST` | none | Deliver fetched mail over LMTP (Dovecot runs Sieve, quota, dedup); without it, IMAP APPEND. |
+| `LMTP_PORT` | `24` | LMTP port. |
+| `LMTP_RECIPIENT` | `{login}` | LMTP recipient template: `{login}` or `{local}` (before the @), e.g. `{local}@example.com`. |
+| `IDENTITY_SMTP_ENABLED` | `true` | Settings → My account: *Send* on a connected account, *Send through* on an address: send an identity's mail through a connected account or another SMTP server. |
+| `MICROSOFT_CLIENT_ID` | none | Azure app for *Sign in with Microsoft* (Outlook.com/Hotmail need it); all three must be set. |
+| `MICROSOFT_CLIENT_SECRET` | none | Its secret. |
+| `MICROSOFT_REDIRECT_URI` | none | `https://<your host>/api/fetch-accounts/oauth/microsoft/callback`. |
+| `MICROSOFT_TENANT` | `common` | `common`, `consumers`, `organizations` or a tenant id. |
+| `TIKA_URL` | none | Apache Tika server (e.g. `http://tika:9998`) for searching inside attachments (see [docs/attachment-search.md](attachment-search.md)). Unset: only attachment names are indexed. |
+| `TIKA_MAX_BYTES` | `20971520` | Largest attachment (decoded bytes, 20 MB) sent to Tika. |
+| `TIKA_TIMEOUT_SECS` | `30` | Seconds Tika may take for one attachment. |
+| `TIKA_CONTENT_TYPES` | PDF, Office, OpenDocument, RTF, text, CSV, HTML, e-mail | Comma-separated content types sent to Tika (`type/prefix*` for a prefix). |
+| `SERVER_SEARCH` | `auto` | Ask the IMAP server's search (Dovecot FTS) too: `auto` until Rave's index covers the mailbox (bodies, and attachments with `TIKA_URL`), `always`, or `off`. |
+| `BODY_CACHE_DAYS` | `30` | Keep message bodies of mail at most this many days old in the database; older ones are dropped once indexed and fetched from IMAP when opened (see [docs/body-cache.md](body-cache.md)). `all` keeps every body. |
+| `BODY_CACHE_RECENT_OPEN_DAYS` | `14` | Also keep the bodies of mail opened in the last this many days. |
+| `BODY_CACHE_VACUUM_HOURS` | `2-5` | Hours (server local time) in which the one-time `VACUUM` that gives the space of dropped bodies back to the disk may run. |
+
+</details>
+
+## Password changes
+
+IMAP has no command to change a password, so Rave delegates it to a helper
+program that knows where your mail server keeps its credentials. Set
+`PASSWORD_CHANGE_COMMAND` to its path (arguments may follow, separated by
+spaces; there is no shell) to let users change their password under
+Settings → Security. Rave first checks the current password over IMAP,
+then runs the helper with `{"username": "...", "new_password": "..."}` as
+JSON on stdin (never in argv or the environment). Exit status `0` means
+changed, `1` new password rejected, `2` unknown user, anything else failure.
+The helper runs with an empty environment apart from `PATH` and systemd's
+`CREDENTIALS_DIRECTORY`, so database secrets can be supplied with
+`LoadCredential=`.
+
+After a change, the user's other sessions are signed out and their passkeys,
+which wrap the old password, are removed. Accounts on custom mail servers
+cannot change their password.
+
+[`contrib/password-helpers/dovecot-sql`](../contrib/password-helpers/dovecot-sql)
+is an example helper for Dovecot with a MySQL/MariaDB passdb. For a Dovecot
+passwd-file, Rave has one built in: `PASSWORD_CHANGE_COMMAND="/path/to/rav-email-server
+user-directory passwd-file /etc/dovecot/passwd"` (ARGON2ID hashes in Dovecot's
+format, the same `<file>.lock` flock as [`deploy/stack/rave-stack`](../deploy/stack/rave-stack);
+Rave must be allowed to write the file and its directory). The stack is set up
+this way ([deploy/stack/README.md](../deploy/stack/README.md#users)).
+
+## Administrators
+
+With `USER_DIRECTORY_COMMAND` set (same contract as above, with an `op` in the
+request: `list` prints `{"users":[{"username","disabled"}]}` on stdout, `add`,
+`set_password`, `disable`, `enable`; exit `4` when `add` finds the login
+taken), the logins in `RAVE_ADMINS` get Settings → Administration → Users:
+the users with their Rave data size, last sign-in and two-step status; *Add
+user* and *Reset password* with a generated one-time password shown once (the
+user must choose their own at the next sign-in, and is signed out
+everywhere on a reset); *Disable* and *Enable*; and a log of every action.
+Every admin call checks `RAVE_ADMINS` again and wants the administrator's
+password (and two-step code) re-entered within the last ten minutes. With
+`RAVE_ADMIN_REQUIRE_2FA` (the default) an administrator without two-step
+verification (TOTP or a passkey) is refused every admin call, re-authentication
+included, and the Users tab points them to Settings → My account → Security.
+Administrators cannot reset or disable themselves or each other in the web.
+A disabled user stays disabled across restarts (Rave's own record in
+`DATA_DIR/server.sqlite`), even if the mail server would let them in.
