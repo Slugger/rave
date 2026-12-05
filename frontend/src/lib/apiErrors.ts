@@ -95,6 +95,7 @@ export const SERVER_ERROR_KEYS = {
   CONFIRMATION_MISMATCH: "confirmationMismatch",
   DELETION_PENDING: "deletionPending",
   NOT_PENDING: "notPending",
+  TOKEN_LIMIT: "tokenLimit",
 } as const;
 
 type ServerErrorCode = keyof typeof SERVER_ERROR_KEYS;

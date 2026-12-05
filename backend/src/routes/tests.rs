@@ -3925,6 +3925,25 @@
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
+    /// The badge API is wired outside the session guard (bearer token, no
+    /// CSRF header); the token routes inside it. Behaviour: routes/badge.rs.
+    #[tokio::test]
+    async fn badge_and_token_routes_are_wired() {
+        let app = create_router(test_services("/tmp"));
+        for uri in ["/api/badge", "/api/badge/stream"] {
+            let req = Request::builder().uri(uri).header("authorization", "Bearer rave_00_x").body(Body::empty()).unwrap();
+            let response = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{uri}");
+            assert_eq!(response.headers()["www-authenticate"], "Bearer", "answered by the badge route: {uri}");
+        }
+        let req = Request::builder().uri("/api/tokens").body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(response.headers().get("www-authenticate").is_none(), "the session guard answers");
+        let req = Request::builder().method("POST").uri("/api/tokens").body(Body::from("{}")).unwrap();
+        assert_eq!(app.oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN, "CSRF header required");
+    }
+
     #[tokio::test]
     async fn passkey_login_begin_without_csrf_returns_403() {
         let app = create_router(test_services("/tmp"));

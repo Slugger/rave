@@ -1,0 +1,38 @@
+{
+  "_comment": "The unread badge rule, shared: frontend/src/lib/unreadBadge.ts (tab, favicon, app icon) and backend/src/unread_badge.rs (GET /api/badge) are both tested against these cases, so they cannot drift apart.",
+  "cases": [
+    {
+      "why": "subscribed folders count, except spam and trash by name or special-use attribute, at any depth",
+      "folders": [
+        { "name": "INBOX", "delimiter": "/", "attributes": [], "is_subscribed": true, "unread_count": 3 },
+        { "name": "Work", "delimiter": "/", "attributes": [], "is_subscribed": true, "unread_count": 2 },
+        { "name": "Work/Projects", "delimiter": "/", "attributes": ["\\HasNoChildren"], "is_subscribed": true, "unread_count": 1 },
+        { "name": "Spam", "delimiter": "/", "attributes": [], "is_subscribed": true, "unread_count": 120 },
+        { "name": "Junk mail", "delimiter": "/", "attributes": ["\\Junk"], "is_subscribed": true, "unread_count": 5 },
+        { "name": "Trash", "delimiter": "/", "attributes": [], "is_subscribed": true, "unread_count": 4 },
+        { "name": "Old/Trash", "delimiter": "/", "attributes": [], "is_subscribed": true, "unread_count": 7 },
+        { "name": "Unsubscribed", "delimiter": "/", "attributes": [], "is_subscribed": false, "unread_count": 9 }
+      ],
+      "unread": 6
+    },
+    {
+      "why": "attributes in any case; another delimiter; no delimiter means /",
+      "folders": [
+        { "name": "INBOX", "delimiter": ".", "attributes": [], "is_subscribed": true, "unread_count": 1 },
+        { "name": "INBOX.junk", "delimiter": ".", "attributes": [], "is_subscribed": true, "unread_count": 10 },
+        { "name": "Deleted Items", "delimiter": ".", "attributes": ["\\TRASH"], "is_subscribed": true, "unread_count": 10 },
+        { "name": "Papperskorg", "delimiter": null, "attributes": ["\\trash"], "is_subscribed": true, "unread_count": 10 },
+        { "name": "Lists/spam", "delimiter": null, "attributes": [], "is_subscribed": true, "unread_count": 10 },
+        { "name": "Archive", "delimiter": null, "attributes": ["\\Archive"], "is_subscribed": true, "unread_count": 2 }
+      ],
+      "unread": 3
+    },
+    {
+      "why": "nothing subscribed, nothing counted",
+      "folders": [
+        { "name": "INBOX", "delimiter": "/", "attributes": [], "is_subscribed": false, "unread_count": 4 }
+      ],
+      "unread": 0
+    }
+  ]
+}

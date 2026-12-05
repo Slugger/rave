@@ -83,6 +83,17 @@ version may change configuration or behaviour. Details of each change are in
   only, a read-only mount of the mail volume: the API returns 8-bit mail altered. `rave-stack`
   gets `restore <login>` and `purge [<login>]`, and `list` shows pending deletions. Server
   database migration V002.
+- **App tokens and a badge API** (My account → Security → App tokens): a user can make tokens
+  (`rave_<id>_<secret>`, at most 10) that only read the unread count, for programs of their own.
+  `GET /api/badge` answers `{"unread": N}` and `GET /api/badge/stream` sends it as Server-Sent
+  Events on connect and on every change, with `Authorization: Bearer <token>` (no session or
+  cookies). The count is the web app's own (subscribed folders except junk and trash; both sides
+  are tested against the same cases). The token is shown once; the server keeps its SHA-256
+  (server database, V010). Tokens are revoked by the user, and when an administrator disables the
+  user, resets their password or deletes their data; failed bearer attempts are limited per
+  address. While a badge client asks, the background watch keeps the mailbox synced, so the count
+  is fresh without an open window. `contrib/linux-badge/rave-badge --rave https://…` uses it, so
+  no mail password is stored on the desktop any more (the IMAP mode stays).
 - **Two-step verification required for administrators** (`RAVE_ADMIN_REQUIRE_2FA`, default
   `true`): every `/api/admin/*` call, re-authentication included, answers 403
   `ADMIN_2FA_REQUIRED` until the administrator has an authenticator app or a passkey, and

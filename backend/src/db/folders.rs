@@ -228,6 +228,20 @@ pub fn refresh_unread_count(conn: &Connection, folder_name: &str) -> Result<(), 
     Ok(())
 }
 
+/// Recompute the unread counts of every folder from the cached messages, as
+/// the folder list and the app badge show them: except folders whose messages
+/// cache was invalidated (`messages_updated_at IS NULL`), whose count was
+/// adjusted by hand (`adjust_unread_count`) and is kept until the folder's
+/// messages are synced from IMAP again.
+pub fn refresh_unread_counts(conn: &Connection) -> Result<(), String> {
+    for f in get_all_folders(conn)? {
+        if !is_folder_messages_invalidated(conn, &f.name)? {
+            refresh_unread_count(conn, &f.name)?;
+        }
+    }
+    Ok(())
+}
+
 /// Overwrite a folder's total_count directly.
 /// Used for Drafts where total_count should reflect thread count, not raw IMAP EXISTS.
 pub fn set_folder_total_count(conn: &Connection, folder_name: &str, count: u32) -> Result<(), String> {

@@ -25,6 +25,10 @@
 //!   accounts, see `crate::fetch`), and when the server rejects the stored
 //!   password (changed elsewhere). Mail scheduled by a forgotten user waits
 //!   for their next sign-in.
+//! - A badge client (an app token on `/api/badge`, see `routes::badge`) counts
+//!   as a connected client: it keeps the login from being dropped, and the
+//!   mail is watched while it asked within `BADGE_HOLD_SECS`, so the unread
+//!   count stays fresh without a browser. It never stores a login itself.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -47,6 +51,9 @@ const LEGACY_FILE: &str = "background.bin";
 const TICK: Duration = Duration::from_secs(60);
 /// While a client stays connected, `last_seen` is written to the database this often.
 const SAVE_SEEN_EVERY: u64 = 3600;
+/// How long after a badge client's last request mail stays watched for it
+/// (an open stream asks every 30 s, a polling client every minute or so).
+const BADGE_HOLD_SECS: u64 = 600;
 
 static GLOBAL: OnceLock<Arc<BackgroundWatch>> = OnceLock::new();
 
@@ -194,6 +201,12 @@ struct Watch {
     saved_seen: u64,
     /// Set while the watch holds an IDLE subscription and rings the worker.
     keepalive: Option<JoinHandle<()>>,
+    /// Last request of a badge client (Unix seconds, 0 for none).
+    badge_seen: u64,
+}
+
+fn badge_recent(badge_seen: u64, now: u64) -> bool {
+    badge_seen > 0 && now.saturating_sub(badge_seen) <= BADGE_HOLD_SECS
 }
 
 /// The background watch of one user, for Settings → Account → Status.
@@ -273,7 +286,7 @@ impl BackgroundWatch {
         let logins = self.store.load_all().await;
         let mut users = self.users.lock().unwrap();
         for (user_hash, creds, last_seen) in logins {
-            users.insert(user_hash, Watch { creds, last_seen, saved_seen: last_seen, keepalive: None });
+            users.insert(user_hash, Watch { creds, last_seen, saved_seen: last_seen, keepalive: None, badge_seen: 0 });
         }
         tracing::info!(users = users.len(), "Background watch: logins loaded");
     }
@@ -306,6 +319,7 @@ impl BackgroundWatch {
                             last_seen: seen,
                             saved_seen: seen,
                             keepalive: None,
+                            badge_seen: 0,
                         },
                     );
                     false
@@ -334,6 +348,23 @@ impl BackgroundWatch {
         };
         if save {
             self.store.save_last_seen(user_hash, seen).await;
+        }
+    }
+
+    /// A badge client asked for the user's unread count: like a connected
+    /// client, it keeps the login, and the mail is watched while it keeps
+    /// asking (see `wanted`). Nothing happens for a user whose login is not
+    /// kept (never had Rave open, or signed out of every session).
+    pub async fn badge_client(self: &Arc<Self>, user_hash: &str) {
+        let watching = {
+            let mut users = self.users.lock().unwrap();
+            let Some(w) = users.get_mut(user_hash) else { return };
+            w.badge_seen = now();
+            w.keepalive.is_some()
+        };
+        self.touch(user_hash).await;
+        if !watching {
+            self.check(user_hash).await;
         }
     }
 
@@ -398,6 +429,10 @@ impl BackgroundWatch {
     /// Whether the user wants mail watched without a client (push, vacation
     /// responder, or snoozed mail to bring back).
     async fn wanted(&self, user_hash: &str) -> bool {
+        let badge = self.users.lock().unwrap().get(user_hash).is_some_and(|w| badge_recent(w.badge_seen, now()));
+        if badge {
+            return true;
+        }
         let push = crate::web_push::global().is_some_and(|p| p.has_subscriptions(user_hash));
         if push {
             return true;
@@ -535,6 +570,13 @@ impl BackgroundWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn badge_clients_are_held_for_a_while() {
+        assert!(!badge_recent(0, 1_000_000), "never asked");
+        assert!(badge_recent(1_000_000, 1_000_000 + BADGE_HOLD_SECS));
+        assert!(!badge_recent(1_000_000, 1_000_001 + BADGE_HOLD_SECS));
+    }
 
     #[test]
     fn only_hex_user_hashes() {

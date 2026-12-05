@@ -13,6 +13,8 @@ only allow the parts below on a secure origin.
 What the proxy must do:
 
 - forward `/api/ws` as a **WebSocket** (new mail, flag changes and folder counts arrive over it);
+- pass `/api/badge/stream` (the unread count for app tokens, Server-Sent Events) on unbuffered and
+  keep it open; Rave sends `X-Accel-Buffering: no`, which nginx honours, and a keep-alive every 30 s;
 - keep that connection open for a long time (an hour or more, Rave sends pings);
 - accept request bodies of at least **25 MB** (attachments are uploaded through the API);
 - pass `Host`, `X-Forwarded-For` and `X-Forwarded-Proto`.

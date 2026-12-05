@@ -1158,6 +1158,11 @@
         "label": "Administrators' log",
         "description": "What administrators have done",
         "keywords": "audit, history, log"
+      },
+      "appTokens": {
+        "label": "App tokens",
+        "description": "Unread count for your own programs",
+        "keywords": "token, api, badge, linux, script, rave-badge, unread, icon"
       }
     },
     "mailbox": {
@@ -1324,6 +1329,27 @@
         "password": "Your password",
         "code": "Code from your authenticator app"
       }
+    },
+    "appTokens": {
+      "title": "App tokens",
+      "description": "For programs of your own that only read the unread count, such as the rave-badge script that shows it on the app icon on Linux. A token cannot read or send mail, and needs no password.",
+      "create": "Create token",
+      "name": "Token name",
+      "namePlaceholder": "Name, e.g. Work laptop",
+      "createdFor": "Token for {name}:",
+      "shownOnce": "Copy it now: it is shown only once. Rave keeps only a fingerprint of it.",
+      "createFailed": "Could not create the token: {error}",
+      "loading": "Loading tokens...",
+      "loadFailed": "Could not load the tokens.",
+      "none": "No app tokens.",
+      "created": "Created {time}",
+      "lastUsed": "Last used {ago}",
+      "neverUsed": "Never used",
+      "revoke": "Revoke",
+      "revokeNamed": "Revoke {name}",
+      "confirmRevoke": "Revoke the token {name}? Programs using it stop working.",
+      "revoked": "Token revoked",
+      "revokeFailed": "Could not revoke: {error}"
     }
   },
   "mailList": {
@@ -1790,7 +1816,8 @@
       "exportExpired": "The export link has expired. Start the export again",
       "confirmationMismatch": "Type the user's login to confirm",
       "deletionPending": "This user is already deleted",
-      "notPending": "This user is not waiting for deletion"
+      "notPending": "This user is not waiting for deletion",
+      "tokenLimit": "You have as many app tokens as allowed. Revoke one first"
     }
   },
   "compose": {

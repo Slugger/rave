@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Folder } from "@/types/folder";
 import { badgeText, totalUnread } from "../unreadBadge";
+import shared from "./unreadBadge.cases.json";
 
 const folder = (name: string, unread: number, extra: Partial<Folder> = {}): Folder =>
   ({
@@ -28,6 +29,11 @@ describe("totalUnread", () => {
       folder("Unsubscribed", 9, { is_subscribed: false }),
     ];
     expect(totalUnread(folders)).toBe(6);
+  });
+
+  // The same cases test the server's count (backend/src/unread_badge.rs, GET /api/badge).
+  it.each(shared.cases)("agrees with the server: $why", ({ folders, unread }) => {
+    expect(totalUnread(folders.map((f) => folder(f.name, f.unread_count, f as Partial<Folder>)))).toBe(unread);
   });
 
   it("caps the badge text", () => {

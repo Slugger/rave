@@ -12,7 +12,7 @@ use serde::Serialize;
 mod embedded {
     use refinery::embed_migrations;
     // Read at compile time; this file is edited when one is added so the
-    // build picks it up (latest: V002).
+    // build picks it up (latest: V010).
     embed_migrations!("migrations_server");
 }
 
@@ -208,9 +208,10 @@ pub fn move_user_hash(conn: &Connection, from: &str, to: &str) -> Result<usize, 
     conn.execute("UPDATE users SET user_hash = ?2 WHERE user_hash = ?1", params![from, to]).map_err(sql)
 }
 
-/// Drop the login's rows (the user was deleted on the command line). The log
-/// keeps its entries. Returns how many rows went.
+/// Drop the login's rows and app tokens (the user was deleted on the command
+/// line). The log keeps its entries. Returns how many user rows went.
 pub fn forget_user(conn: &Connection, login: &str) -> Result<usize, String> {
+    conn.execute("DELETE FROM app_tokens WHERE lower(login) = lower(?1)", [login]).map_err(sql)?;
     conn.execute("DELETE FROM users WHERE lower(login) = lower(?1)", [login]).map_err(sql)
 }
 

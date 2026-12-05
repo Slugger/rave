@@ -1,5 +1,7 @@
 pub mod admin;
+pub mod app_tokens;
 pub mod attachments;
+pub mod badge;
 pub mod auth;
 pub mod mfa;
 pub mod calendar;
@@ -644,6 +646,8 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/mfa/passkeys", get(mfa::passkey_list))
         .route("/mfa/passkeys/{id}", delete(mfa::passkey_delete))
         .route("/mfa/settings/passkey-only", put(mfa::passkey_only_set))
+        .route("/tokens", get(app_tokens::list_tokens).post(app_tokens::create_token))
+        .route("/tokens/{id}", delete(app_tokens::revoke_token))
         .layer(middleware::from_fn(auth_guard))
         .layer(middleware::from_fn(csrf_protection));
 
@@ -672,6 +676,9 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/calendar/google/callback", get(google_calendar::callback))
         // Microsoft returns the browser here after "Sign in with Microsoft" (Other accounts).
         .route("/fetch-accounts/oauth/microsoft/callback", get(fetch_accounts::oauth_callback))
+        // App token (Bearer) instead of a session: no cookies, so no CSRF.
+        .route("/badge", get(badge::get_badge))
+        .route("/badge/stream", get(badge::badge_stream))
         .nest("/auth", auth_router)
         .nest("/admin", admin_router)
         .merge(ws_route)
@@ -725,6 +732,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .layer(Extension(server_db))
         .layer(Extension(fetch))
         .layer(Extension(admin))
+        .layer(Extension(Arc::new(crate::auth::app_tokens::AppTokenState::default())))
         .layer(Extension(config.clone()))
         .layer(compression_layer())
         .layer(TraceLayer::new_for_http());

@@ -30,6 +30,7 @@ import { useServerCapability } from "@/hooks/usePgp";
 import { apiPost } from "@/lib/api";
 import { ChangePasswordCard } from "@/components/settings/ChangePasswordCard";
 import { SessionsSettings } from "./SessionsSettings";
+import { AppTokensSettings } from "./AppTokensSettings";
 import { SettingsLoading, SettingsPage, SettingsSection, StatusBadge } from "./SettingsUi";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -603,6 +604,8 @@ export function SecuritySettings() {
       </SettingsSection>
 
       <SessionsSettings />
+
+      <AppTokensSettings />
 
       {/* TOTP removal dialog */}
       {typeof document !== "undefined" &&

@@ -4,8 +4,10 @@ After=graphical-session.target
 PartOf=graphical-session.target
 
 [Service]
-# Edit the host and login (and --security/--port if your server needs it).
-ExecStart=%h/.local/bin/rave-badge --host mail.example.com --user you@example.com
+# Edit Rave's address. The app token is read from the keyring (see README.md).
+ExecStart=%h/.local/bin/rave-badge --rave https://mail.example.com
+# Or count over IMAP with the mail password from the keyring instead:
+# ExecStart=%h/.local/bin/rave-badge --host mail.example.com --user you@example.com
 Restart=on-failure
 RestartSec=60
 
