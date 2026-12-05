@@ -154,7 +154,9 @@ pub async fn test(
     let Some(s) = identity::settings_from(&input.settings, old.as_ref(), account.as_ref(), &session.user_hash, input.identity_id)? else {
         return Err(AppError::BadRequest("Nothing to test".into()).with_code(codes::INVALID).with_detail("mode"));
     };
-    let to = input.send.then_some(session.email.as_str());
+    // To the signed-in address; with a bare login ("anna"), which is no address,
+    // to the address being tested.
+    let to = input.send.then_some(if session.email.contains('@') { session.email.as_str() } else { email.as_str() });
     try_settings(&s, &email, to, &session, &config, fetch.as_deref(), &smtp).await?;
     Ok(Json(serde_json::json!({ "ok": true, "sent_to": to })).into_response())
 }
