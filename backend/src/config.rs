@@ -196,6 +196,7 @@ pub struct AppConfig {
     /// password changes are disabled. The helper receives
     /// `{"username": ..., "new_password": ...}` as JSON on stdin and exits 0
     /// on success, 1 for a rejected password, 2 when the user is unknown.
+    /// Arguments may follow the program, separated by spaces.
     #[serde(default)]
     pub password_change_command: Option<String>,
 

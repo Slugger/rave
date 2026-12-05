@@ -69,6 +69,14 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Password change in the stack**: Settings → Security → Password now works in
+  `deploy/stack`. A built-in user directory helper (`rav-email-server user-directory passwd-file
+  <path>`) edits Dovecot's passwd-file with the same lock as `rave-stack`, writes ARGON2ID hashes
+  in Dovecot's format, and can also add, list, disable (`nologin`), enable and delete logins (not
+  in the web yet). It accepts the password change helper's input, so `PASSWORD_CHANGE_COMMAND`
+  points straight at it; that command may now carry arguments. The stack's Dovecot no longer
+  configures an auth cache (it never applied to the passwd-file), so an old password stops
+  working at once.
 - **mailto: links open Rave.** The installed app registers as the mail handler (manifest
   `protocol_handlers`) and starts a message with the link's addresses, subject and body. A link
   clicked while signed out waits through the login, and one clicked while the app is open goes

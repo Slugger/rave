@@ -29,6 +29,12 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   (deletion records, V071). Mail whose copy is just gone is kept and listed as "missing here"; the
   ledger row is written as `pending` before delivery, so a crash in between leads to a check, not
   to a cleanup decision or a second delivery.
+- **Built-in user directory for a Dovecot passwd-file** (`rav-email-server user-directory
+  passwd-file <path>`): `list`, `add`, `set_password`, `disable`/`enable` (the extra field
+  `nologin`: no login, mail still delivered) and `delete`, as JSON on stdin with the password
+  change helper's exit codes, under the same flock as `deploy/stack/rave-stack`. It takes the
+  password change input as `set_password`, so the stack's `PASSWORD_CHANGE_COMMAND` points at it
+  and Settings → Security → Password works there; the command may carry arguments now.
 
 - **Attachment contents in Rave's own index** ([attachment-search.md](attachment-search.md)):
   Rave sends PDF/Office/OpenDocument/text attachments to an Apache Tika server (`TIKA_URL`, only

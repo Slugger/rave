@@ -80,12 +80,19 @@ services:
       SESSION_PERSIST: "true"
       SESSION_TIMEOUT_HOURS: ${SESSION_TIMEOUT_HOURS:-720}
       IMAGE_PROXY_ENABLED: ${IMAGE_PROXY_ENABLED:-true}
+      # Settings → Security → Password: Rave's built-in helper edits the user
+      # list (the dovecot-auth volume below) with the same lock as rave-stack.
+      PASSWORD_CHANGE_COMMAND: /app/rav-email-server user-directory passwd-file /etc/dovecot/auth/passwd
       DATA_DIR: /data
       RUST_LOG: ${RUST_LOG:-info,tantivy=warn,async_imap=warn}
     volumes:
       # Per-user caches, search indexes and settings (DATA_DIR/<hash>/), and
       # the server keys that encrypt stored logins (DATA_DIR/*.key).
       - rave-data:/data
+      # Dovecot's user list, for password changes in the web. Rave runs as
+      # root in its container, as Dovecot's auth process does, so the 0600
+      # file it writes stays readable to Dovecot.
+      - dovecot-auth:/etc/dovecot/auth
     ports:
       # Only this host by default; your reverse proxy forwards to it.
       - "${RAVE_BIND:-127.0.0.1}:${RAVE_PORT:-3001}:3001"

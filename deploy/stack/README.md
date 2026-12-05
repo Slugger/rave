@@ -81,6 +81,23 @@ exactly this login, in lower case.
 The list of users is a Dovecot passwd-file in the `dovecot-auth` volume, readable by root only.
 `--password-stdin` reads the password from standard input, for scripts.
 
+**Users change their own password** under Settings → Security → Password. Rave checks the
+current one over IMAP, then its built-in helper writes the new ARGON2ID hash to the passwd-file:
+`PASSWORD_CHANGE_COMMAND` is set to `/app/rav-email-server user-directory passwd-file
+/etc/dovecot/auth/passwd`, and the `dovecot-auth` volume is mounted into the rave service too.
+The helper takes the same lock as `./rave-stack`, so both can be used at any time; it runs as
+root in the Rave container, like Dovecot's auth process, and the file stays readable by root
+only. The old password stops working at once (Dovecot keeps no auth cache here). The helper can
+also switch a login off and on again, mail kept (the line gets the extra field `nologin`, which
+Dovecot refuses at IMAP and ManageSieve login but not for delivery):
+
+```sh
+echo '{"op":"disable","username":"anna@example.com"}' |
+  docker compose exec -T rave /app/rav-email-server user-directory passwd-file /etc/dovecot/auth/passwd
+```
+
+(`enable` undoes it; `list` prints the logins with a `disabled` flag.)
+
 ## Sending
 
 There is no local mail server to send through, so Rave runs **without `SMTP_HOST`**. Every
@@ -200,7 +217,7 @@ mail volume (/srv/vmail, or MAIL_DATA on the host)
 └── example.org/
     └── carl/
 
-dovecot-auth volume (/etc/dovecot/auth)
+dovecot-auth volume (/etc/dovecot/auth, in both dovecot and rave)
 └── passwd                        logins and ARGON2ID hashes
 
 rave-data volume (/data)
@@ -475,7 +492,7 @@ deliberately, and back up before a new Dovecot version.
 | Service | Memory | Notes |
 |---|---|---|
 | Rave | 150–500 MB | Grows with the number of users and open mailboxes; fetching holds up to `FETCH_MAX_PARALLEL_DOWNLOADS` × `FETCH_MAX_MESSAGE_MB` at once. |
-| Dovecot | 50–200 MB | ARGON2ID costs 64 MB for a moment per password check; checks are cached for an hour. |
+| Dovecot | 50–200 MB | ARGON2ID costs 64 MB for a moment per password check (each IMAP login; not cached). |
 | Tika | up to `TIKA_MEMORY` (1.5 GB) | Java; the parser's heap is 1 GB (`tika/tika-config.xml`). Busiest while old mail is read for the first time. |
 
 So about 2 GB of RAM in all, and 1–2 CPU cores. Disk: the mail itself, plus Rave's cache and

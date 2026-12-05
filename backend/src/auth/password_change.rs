@@ -12,6 +12,10 @@
 //! - exit 2: no matching (active) user
 //! - anything else, or running past the timeout: failure
 //!
+//! The command may carry arguments, separated by spaces (no shell, no
+//! quoting), so the stack can run the built-in helper as
+//! `rav-email-server user-directory passwd-file <path>`.
+//!
 //! The password is never passed in argv or the environment. The helper runs
 //! with a cleared environment except `PATH` and, when set, systemd's
 //! `CREDENTIALS_DIRECTORY` (so it can read secrets from `LoadCredential=`).
@@ -69,8 +73,13 @@ pub async fn run_helper(
     new_password: &str,
     timeout: Duration,
 ) -> Result<(), ChangeError> {
-    let mut cmd = Command::new(command);
-    cmd.env_clear()
+    let mut argv = command.split_ascii_whitespace();
+    let Some(program) = argv.next() else {
+        return Err(ChangeError::Failed("the helper command is empty".to_string()));
+    };
+    let mut cmd = Command::new(program);
+    cmd.args(argv)
+        .env_clear()
         .env("PATH", HELPER_PATH)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -193,6 +202,18 @@ mod tests {
                 serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
             assert_eq!(input["username"], "user@example.com");
             assert_eq!(input["new_password"], "pä$s \"wörd\"");
+        }
+
+        #[tokio::test]
+        async fn command_may_carry_arguments() {
+            let dir = TempDir::new().unwrap();
+            let out = dir.path().join("args.txt");
+            let helper = script(&dir, &format!("cat >/dev/null; echo \"$*\" > '{}'", out.display()));
+
+            run_helper(&format!("{helper}  passwd-file /etc/dovecot/auth/passwd"), "u", "p", TIMEOUT).await.unwrap();
+            assert_eq!(std::fs::read_to_string(&out).unwrap().trim(), "passwd-file /etc/dovecot/auth/passwd");
+
+            assert!(matches!(run_helper("  ", "u", "p", TIMEOUT).await, Err(ChangeError::Failed(_))));
         }
 
         #[tokio::test]
