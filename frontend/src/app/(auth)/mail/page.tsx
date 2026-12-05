@@ -2,6 +2,7 @@
 
 import { useAppUpdate } from "@/hooks/useAppUpdate";
 import { useMailtoLaunch } from "@/hooks/useMailtoLaunch";
+import { useShareLaunch } from "@/hooks/useShareLaunch";
 import { useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ThreePanelLayout } from "@/components/shared/ThreePanelLayout";
@@ -40,6 +41,7 @@ export default function MailPage() {
   useDocumentTitle();
   useAppUpdate();
   useMailtoLaunch();
+  useShareLaunch();
   useUrlSync();
   useMobileNav();
   usePreloadLazyPanels();

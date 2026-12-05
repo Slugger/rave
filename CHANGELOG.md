@@ -72,6 +72,10 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Share to Rave on Android.** The installed app appears in the share sheet (manifest
+  `share_target`): a shared link or text opens a new message with the title as subject, and shared
+  files (up to 10, 25 MB each) are attached. The service worker keeps the share on the phone until
+  the person is signed in and deletes the files once they are attached.
 - **Export and deletion of users from the web** (Administration → Users, stack mode).
   **Export** downloads the user's mail as Maildir (one directory per folder, UTF-8 names, files
   byte for byte), their Sieve scripts and Rave data with a manifest, as a `.tar.gz` streamed

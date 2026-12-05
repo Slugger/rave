@@ -34,6 +34,7 @@ pub mod pgp;
 pub mod push;
 pub mod google_calendar;
 pub mod send;
+pub mod share_target;
 pub mod sessions;
 pub mod status;
 pub mod snooze;
@@ -701,6 +702,8 @@ pub fn create_router(svc: AppServices) -> Router {
         .nest("/api", api_router)
         .route_service("/mail", ServeFile::new(&mail_page))
         .route_service("/mail/", ServeFile::new(&mail_page))
+        // Android share sheet; normally answered by the service worker (sw.js).
+        .route("/share-target", get(share_target::share_get).post(share_target::share_post))
         .fallback_service(static_service)
         .layer(middleware::from_fn(static_cache_headers))
         .layer(middleware::from_fn({

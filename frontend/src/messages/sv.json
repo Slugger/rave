@@ -1869,7 +1869,9 @@
       "uploadFailed": "Uppladdningen misslyckades: {error}",
       "imageUploadFailed": "Det gick inte att ladda upp bilden: {error}",
       "removeAttachmentFailed": "Det gick inte att ta bort bilagan: {error}",
-      "filesAttached": "{count, plural, one {# fil bifogad} other {# filer bifogade}}"
+      "filesAttached": "{count, plural, one {# fil bifogad} other {# filer bifogade}}",
+      "shareFailed": "Det som delades kom inte fram till Rave. Dela det igen.",
+      "shareSkipped": "Inte bifogat: {names} (för stort, för många eller en filtyp som Rave inte tar emot)"
     },
     "discard": {
       "title": "Släng ändringarna?",

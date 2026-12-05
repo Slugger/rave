@@ -1869,7 +1869,9 @@
       "uploadFailed": "Upload failed: {error}",
       "imageUploadFailed": "Image upload failed: {error}",
       "removeAttachmentFailed": "Delete failed: {error}",
-      "filesAttached": "{count, plural, one {# file attached} other {# files attached}}"
+      "filesAttached": "{count, plural, one {# file attached} other {# files attached}}",
+      "shareFailed": "What was shared did not reach Rave. Share it again.",
+      "shareSkipped": "Not attached: {names} (too large, too many, or a file type Rave does not take)"
     },
     "discard": {
       "title": "Discard changes?",
