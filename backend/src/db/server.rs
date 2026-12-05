@@ -47,7 +47,13 @@ impl ServerDb {
     /// Open (or create) `data_dir/server.sqlite` and bring its schema up to date.
     pub fn open(data_dir: &str) -> Result<Self, String> {
         std::fs::create_dir_all(data_dir).map_err(|e| format!("Failed to create {data_dir}: {e}"))?;
-        Self::build(SqliteConnectionManager::file(Path::new(data_dir).join("server.sqlite")), 4)
+        let path = Path::new(data_dir).join("server.sqlite");
+        // Switch a new file to WAL once, alone: the pool opens its connections
+        // in parallel, and each switching a fresh file logged "database is locked".
+        rusqlite::Connection::open(&path)
+            .and_then(|c| c.execute_batch("PRAGMA journal_mode=WAL;"))
+            .map_err(|e| format!("Failed to open the server database: {e}"))?;
+        Self::build(SqliteConnectionManager::file(path), 4)
     }
 
     /// An empty database in memory, for tests. One connection: each in-memory
