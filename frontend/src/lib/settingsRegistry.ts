@@ -29,12 +29,16 @@ export type SettingsTabId =
   | "signin"
   | "security"
   | "pgp"
-  | "status";
+  | "status"
+  | "users";
 
-/** Server features a tab or setting needs (see /api/health capabilities). */
-export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts" | "identity_smtp";
+/**
+ * Server features a tab or setting needs (see /api/health capabilities).
+ * "admin" also needs the signed-in account to be an administrator.
+ */
+export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts" | "identity_smtp" | "admin";
 
-export type SettingsGroupId = "myAccount" | "general" | "mail" | "calendar" | "server";
+export type SettingsGroupId = "myAccount" | "general" | "mail" | "calendar" | "server" | "admin";
 
 export interface SettingsTab {
   id: SettingsTabId;
@@ -80,6 +84,11 @@ const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
     // About the install, not about you.
     id: "server",
     tabs: [{ id: "status" }],
+  },
+  {
+    // Only for administrators (RAVE_ADMINS) on a server with a user directory.
+    id: "admin",
+    tabs: [{ id: "users", requires: "admin" }],
   },
 ];
 
@@ -206,6 +215,10 @@ export const SETTINGS_INDEX: IndexDef[] = [
   { tab: "status", id: "setting-rebuild-index", key: "rebuildIndex" },
   { tab: "status", id: "setting-clear-cache", key: "clearCache" },
   { tab: "status", id: "setting-version", key: "version" },
+  // Administration
+  { tab: "users", id: "setting-admin-users", key: "adminUsers", requires: "admin" },
+  { tab: "users", id: "setting-admin-users", key: "adminAddUser", requires: "admin" },
+  { tab: "users", id: "setting-admin-log", key: "adminLog", requires: "admin" },
 ];
 
 type IndexText = { label: string; description?: string; keywords?: string };

@@ -124,7 +124,7 @@ fn user_row(r: &rusqlite::Row) -> rusqlite::Result<ServerUser> {
     })
 }
 
-#[allow(dead_code)] // for the administration routes
+#[cfg_attr(not(test), allow(dead_code))] // tests read single users
 pub fn get_user(conn: &Connection, login: &str) -> Result<Option<ServerUser>, String> {
     conn.query_row(&format!("SELECT {USER_COLUMNS} FROM users WHERE login = ?1"), [login], user_row)
         .optional()
@@ -138,15 +138,73 @@ pub fn logins_for_hash(conn: &Connection, user_hash: &str) -> Result<Vec<String>
     rows.collect::<Result<_, _>>().map_err(sql)
 }
 
-#[allow(dead_code)] // for the administration routes
 pub fn list_users(conn: &Connection) -> Result<Vec<ServerUser>, String> {
     let mut stmt = conn.prepare(&format!("SELECT {USER_COLUMNS} FROM users ORDER BY login")).map_err(sql)?;
     let rows = stmt.query_map([], user_row).map_err(sql)?;
     rows.collect::<Result<_, _>>().map_err(sql)
 }
 
+/// A row for `login`, if there is none yet (an administrator acts on a user
+/// who never signed in to Rave).
+fn ensure_row(conn: &Connection, login: &str, user_hash: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO users (login, user_hash) VALUES (?1, ?2) ON CONFLICT (login) DO NOTHING",
+        params![login, user_hash],
+    )
+    .map(|_| ())
+    .map_err(sql)
+}
+
+/// An administrator added the user: who and when, and they must choose a
+/// password of their own. A row left from an earlier user of the login is
+/// taken over (not disabled any more).
+pub fn add_user(conn: &Connection, login: &str, user_hash: &str, created_by: &str, now: i64) -> Result<(), String> {
+    ensure_row(conn, login, user_hash)?;
+    conn.execute(
+        "UPDATE users SET user_hash = ?2, created_at = ?3, created_by = ?4, must_change_password = 1,
+                          disabled_at = NULL WHERE login = ?1",
+        params![login, user_hash, now, created_by],
+    )
+    .map(|_| ())
+    .map_err(sql)
+}
+
+/// Set or clear "must change password" for the user.
+pub fn set_must_change(conn: &Connection, login: &str, user_hash: &str, on: bool) -> Result<(), String> {
+    ensure_row(conn, login, user_hash)?;
+    conn.execute("UPDATE users SET must_change_password = ?2 WHERE login = ?1", params![login, on as i64])
+        .map(|_| ())
+        .map_err(sql)
+}
+
+/// The user chose a new password: clear the flag on every row of the login,
+/// whatever case it was signed in with.
+pub fn clear_must_change(conn: &Connection, login: &str) -> Result<usize, String> {
+    conn.execute("UPDATE users SET must_change_password = 0 WHERE lower(login) = lower(?1)", [login]).map_err(sql)
+}
+
+/// Mark the user disabled (`Some(time)`) or enabled (`None`).
+pub fn set_disabled(conn: &Connection, login: &str, user_hash: &str, at: Option<i64>) -> Result<(), String> {
+    ensure_row(conn, login, user_hash)?;
+    conn.execute("UPDATE users SET disabled_at = ?2 WHERE lower(login) = lower(?1)", params![login, at])
+        .map(|_| ())
+        .map_err(sql)
+}
+
+/// The data directories of the login, in whatever case it was signed in with.
+pub fn hashes_for_login(conn: &Connection, login: &str) -> Result<Vec<String>, String> {
+    let mut stmt = conn.prepare("SELECT DISTINCT user_hash FROM users WHERE lower(login) = lower(?1)").map_err(sql)?;
+    let rows = stmt.query_map([login], |r| r.get(0)).map_err(sql)?;
+    rows.collect::<Result<_, _>>().map_err(sql)
+}
+
+/// Drop the login's rows (the user was deleted on the command line). The log
+/// keeps its entries. Returns how many rows went.
+pub fn forget_user(conn: &Connection, login: &str) -> Result<usize, String> {
+    conn.execute("DELETE FROM users WHERE lower(login) = lower(?1)", [login]).map_err(sql)
+}
+
 /// Append to the administrators' log. Returns the entry's id.
-#[allow(dead_code)] // for the administration routes
 pub fn log_admin_action(
     conn: &Connection,
     at: i64,
@@ -164,7 +222,6 @@ pub fn log_admin_action(
 }
 
 /// The latest `limit` entries, newest first.
-#[allow(dead_code)] // for the administration routes
 pub fn list_admin_log(conn: &Connection, limit: u32) -> Result<Vec<AdminLogEntry>, String> {
     let mut stmt = conn
         .prepare("SELECT id, at, admin, action, target, detail FROM admin_log ORDER BY id DESC LIMIT ?1")
@@ -223,6 +280,39 @@ mod tests {
         assert_eq!(users.iter().map(|u| u.login.as_str()).collect::<Vec<_>>(), ["anna@example.com", "bob@example.com"]);
         assert_eq!(with_server_db(&db, |c| logins_for_hash(c, "bb22")).await.unwrap(), ["bob@example.com"]);
         assert!(with_server_db(&db, |c| get_user(c, "carl@example.com")).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn admin_changes_and_forget() {
+        let db = ServerDb::open_in_memory();
+        with_server_db(&db, |c| {
+            add_user(c, "carol@example.com", "cc33", "anna@example.com", 10)?;
+            let carol = get_user(c, "carol@example.com")?.unwrap();
+            assert_eq!((carol.created_at, carol.created_by.as_deref()), (Some(10), Some("anna@example.com")));
+            assert!(carol.must_change_password && carol.last_login_at.is_none());
+
+            record_login(c, "Carol@example.com", "dd44", 20)?;
+            assert_eq!(clear_must_change(c, "carol@example.com")?, 2);
+            assert!(!get_user(c, "carol@example.com")?.unwrap().must_change_password);
+            let mut hashes = hashes_for_login(c, "CAROL@example.com")?;
+            hashes.sort();
+            assert_eq!(hashes, ["cc33", "dd44"]);
+
+            set_disabled(c, "carol@example.com", "cc33", Some(30))?;
+            assert_eq!(get_user(c, "Carol@example.com")?.unwrap().disabled_at, Some(30));
+            set_disabled(c, "carol@example.com", "cc33", None)?;
+            assert!(get_user(c, "carol@example.com")?.unwrap().disabled_at.is_none());
+
+            // A user never seen gets a row.
+            set_must_change(c, "bob@example.com", "bb22", true)?;
+            assert!(get_user(c, "bob@example.com")?.unwrap().must_change_password);
+
+            assert_eq!(forget_user(c, "carol@example.com")?, 2);
+            assert!(get_user(c, "carol@example.com")?.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

@@ -430,7 +430,7 @@ pub async fn login(
 }
 
 /// Decrypts and returns the plaintext TOTP secret for a user, or `None` if unavailable.
-fn load_totp_secret(conn: &rusqlite::Connection, mfa_crypto: &MfaCrypto) -> Option<String> {
+pub(crate) fn load_totp_secret(conn: &rusqlite::Connection, mfa_crypto: &MfaCrypto) -> Option<String> {
     let (enc, nonce) = db::mfa::get_totp_secret(conn).ok()??;
     let plaintext = mfa_crypto.decrypt(&enc, &nonce).ok()?;
     String::from_utf8(plaintext).ok()
@@ -508,6 +508,13 @@ async fn create_login_session(
     client: &super::sessions::ClientInfo,
 ) -> Response {
     let AppServices { store, config, db_pool_manager, server_db, .. } = services;
+    // Disabled by an administrator (the server database decides, also when
+    // the mail server would let them in). Checked only after the password,
+    // so this answer does not tell a guesser that the login exists.
+    if db_pool_manager.flags().is_disabled(&body.email) {
+        tracing::warn!(email = %body.email, "Login refused: account disabled");
+        return json_error(StatusCode::FORBIDDEN, crate::error::codes::ACCOUNT_DISABLED, "This account is disabled");
+    }
     // Shut down by an administrator: signing in opens the user again, but not
     // while their data is being deleted.
     if !db_pool_manager.gate().reopen(&user_hash) {
@@ -607,7 +614,9 @@ async fn create_login_session(
                 "id": account_id,
                 "email": body.email,
                 "imapHost": server.imap_host,
-                "smtpHost": server.smtp_host
+                "smtpHost": server.smtp_host,
+                "isAdmin": is_admin(config, &body.email),
+                "mustChangePassword": db_pool_manager.flags().must_change(&body.email),
             }
         })
         .to_string(),
@@ -632,6 +641,7 @@ async fn create_login_session(
 /// (the `auth_guard` middleware injects `SessionState` into extensions).
 pub async fn get_session(
     Extension(session): Extension<SessionState>,
+    Extension(config): Extension<Arc<AppConfig>>,
     Extension(outbox_worker_manager): Extension<Arc<crate::realtime::outbox_worker::OutboxWorkerManager>>,
     Extension(store): Extension<Arc<SessionStore>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
@@ -646,21 +656,37 @@ pub async fn get_session(
     // reliable point to resume any outbox entries left scheduled from
     // before a server restart (credentials are never persisted, so a
     // restarted worker needs a live session to pick them back up).
-    outbox_worker_manager
-        .ensure_worker(session.user_hash.clone(), session.email.clone(), session.password.clone())
-        .notify_one();
+    if !db_pool_manager.flags().must_change(&session.email) {
+        outbox_worker_manager
+            .ensure_worker(session.user_hash.clone(), session.email.clone(), session.password.clone())
+            .notify_one();
+    }
 
+    let must_change = db_pool_manager.flags().must_change(&session.email);
     (
         StatusCode::OK,
         [("content-type", "application/json")],
-        serde_json::json!({ "user": { "email": session.email } }).to_string(),
+        serde_json::json!({ "user": {
+            "email": session.email,
+            "isAdmin": is_admin(&config, &session.email),
+            "mustChangePassword": must_change,
+        } })
+        .to_string(),
     )
         .into_response()
+}
+
+/// Whether the client should offer Administration to this account: named in
+/// RAVE_ADMINS on a server with a user directory. Display only; the admin
+/// routes check again on every request.
+fn is_admin(config: &AppConfig, login: &str) -> bool {
+    config.user_directory_command.is_some() && config.is_admin(login)
 }
 
 pub async fn list_accounts(
     Extension(store): Extension<Arc<SessionStore>>,
     Extension(config): Extension<Arc<AppConfig>>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     headers: axum::http::HeaderMap,
 ) -> Response {
     let secure = config.environment != "development";
@@ -711,7 +737,9 @@ pub async fn list_accounts(
                     "id": valid_session.account_id,
                     "email": valid_session.email,
                     "imapHost": valid_session.imap_host,
-                    "smtpHost": valid_session.smtp_host
+                    "smtpHost": valid_session.smtp_host,
+                    "isAdmin": is_admin(&config, &valid_session.email),
+                    "mustChangePassword": db_pool_manager.flags().must_change(&valid_session.email),
                 }));
             } else {
                 store.remove_account(&session.account_id);
@@ -941,7 +969,7 @@ pub struct ChangePasswordRequest {
     pub new_password: String,
 }
 
-fn json_error(status: StatusCode, code: &str, message: &str) -> Response {
+pub(crate) fn json_error(status: StatusCode, code: &str, message: &str) -> Response {
     (
         status,
         [("content-type", "application/json")],
@@ -964,7 +992,7 @@ const VERIFY_ATTEMPTS: u32 = 3;
 const VERIFY_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Try `password` for the session's mailbox with an IMAP login.
-async fn verify_password(
+pub(crate) async fn verify_password(
     session: &SessionState,
     transport: &crate::mail_transport::MailTransport,
     password: &str,
@@ -1001,10 +1029,11 @@ pub async fn change_password(
         sync_worker_manager,
         outbox_worker_manager,
         db_pool_manager,
+        server_db,
         ..
     } = services;
 
-    let Some(command) = config.password_change_command.as_deref() else {
+    let Some(command) = config.password_helper() else {
         return json_error(
             StatusCode::NOT_FOUND,
             "PASSWORD_CHANGE_DISABLED",
@@ -1131,6 +1160,15 @@ pub async fn change_password(
             sync_worker_manager.clone(),
         )
         .await;
+
+    // A password chosen after an administrator set one: the rest of the app opens.
+    if db_pool_manager.flags().must_change(&session.email) {
+        let login = session.email.clone();
+        if let Err(e) = db::server::with_server_db(&server_db, move |c| db::server::clear_must_change(c, &login)).await {
+            tracing::error!(error = %e, "password change: could not clear must_change_password");
+        }
+        db_pool_manager.flags().set_must_change(&session.email, false);
+    }
 
     let passkeys_removed = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
         db::mfa::delete_all_passkeys(conn)

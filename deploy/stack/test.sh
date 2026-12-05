@@ -17,7 +17,11 @@
 #   reachable from Rave; sending without a Send through server is refused
 #   clearly; `passwd`; a password change in the web (Rave's built-in user
 #   directory helper) for Rave and IMAP, `disable`/`enable` through the helper
-#   and `passwd` after it; `export`; `deluser` removes exactly one user.
+#   and `passwd` after it; `export`; administration in the web (`rave-stack
+#   admin`, re-authentication, adding carol with a one-time password she must
+#   change, disable across a restart, enable, the log, a non-admin refused,
+#   `deluser` forgetting her in server.sqlite); `deluser` removes exactly one
+#   user.
 # Phase 2, an existing Maildir from the host in the fs layout with UTF-8
 #   folder names ("Köp") and a bare login: folders seen through Rave, and LMTP
 #   delivery filed by Sieve into the UTF-8 folder on disk.
@@ -289,6 +293,65 @@ check "Rave data dirs exist for both" bash -c "docker compose --progress quiet -
 ./rave-stack export anna@example.test "$TMP/anna.tar.gz" >/dev/null
 check "export: mail and Rave data in the tarball" bash -c "tar -xzOf '$TMP/anna.tar.gz' mail.tar | tar -t | grep -q 'Maildir/' && tar -xzOf '$TMP/anna.tar.gz' rave-data.tar | tar -t | grep -q 'db.sqlite'"
 check "list shows both users" bash -c "[[ \$(./rave-stack list | grep -c '@example.test') == 2 ]]"
+
+# Administration: anna becomes an administrator and manages carol in the web.
+PW_ANNA_NOW="anna-new-password-2"
+PW_CAROL="carol-own-password-1"
+./rave-stack admin anna@example.test on >/dev/null
+check "admin on: RAVE_ADMINS in the settings file" grep -qx 'RAVE_ADMINS=anna@example.test' "$ENV_FILE"
+dc up -d --wait --wait-timeout 120 rave
+check "admin: the server offers administration" bash -c "curl -sf '$API/health' | jq -e '.capabilities | index(\"admin\")' >/dev/null"
+check "admin: anna signs in as an administrator" login admin anna@example.test "$PW_ANNA_NOW"
+check "admin: the account list says so" bash -c "$(declare -f api); $(declare -p ACCOUNT TMP API); api admin '$API/auth/accounts' | jq -e '.accounts[] | select(.email == \"anna@example.test\") | .isAdmin == true' >/dev/null"
+# admin_call <name> <method> <path> [body]: the HTTP status, the body in $TMP/admin.json.
+admin_call() {
+  local name=$1 method=$2 path=$3 body=${4:-'{}'}
+  local -a data=()
+  [[ $method == GET ]] || data=(-d "$body")
+  curl -s -o "$TMP/admin.json" -w '%{http_code}' -b "$TMP/jar-$name" -H "X-Active-Account: ${ACCOUNT[$name]}" \
+    -H 'X-Requested-With: XMLHttpRequest' -H 'Content-Type: application/json' -X "$method" "${data[@]}" "$API$path"
+}
+admin_code() { jq -r '.error.code // empty' "$TMP/admin.json"; }
+check "admin: the users need a recent re-authentication" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin GET /admin/users) == 401 ]] && jq -e '.error.code == \"REAUTH_REQUIRED\"' '$TMP/admin.json' >/dev/null"
+check "admin: a wrong password does not re-authenticate" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin POST /admin/reauth '{\"password\":\"wrong-password\"}') == 403 ]]"
+check "admin: re-authentication with the password (checked over IMAP)" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin POST /admin/reauth '{\"password\":\"$PW_ANNA_NOW\"}') == 200 ]]"
+check "admin: bob (no administrator) is refused" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call bob GET /admin/users) == 403 ]] && jq -e '.error.code == \"NOT_ADMIN\"' '$TMP/admin.json' >/dev/null"
+
+admin_call admin POST /admin/users '{"login":"carol@example.test"}' >/dev/null
+cp "$TMP/admin.json" "$TMP/carol-added.json"
+PW_CAROL_ONCE=$(jq -r '.password // empty' "$TMP/carol-added.json")
+check "admin adds carol with a one-time password" bash -c "[[ ${#PW_CAROL_ONCE} -ge 20 ]] && jq -e '.login == \"carol@example.test\"' '$TMP/carol-added.json' >/dev/null"
+check "admin: an existing login is refused" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin POST /admin/users '{\"login\":\"carol@example.test\"}') == 409 ]]"
+check "admin: anna cannot disable herself" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin POST /admin/users/anna@example.test/disable) == 403 ]]"
+check "carol signs in with the one-time password" login carol carol@example.test "$PW_CAROL_ONCE"
+check "carol must change it first" jq -e '.account.mustChangePassword == true' "$TMP/login-carol.json"
+check "carol: PASSWORD_CHANGE_REQUIRED for her folders" bash -c "$(declare -f api); $(declare -p ACCOUNT TMP API); api carol '$API/folders' | jq -e '.error.code == \"PASSWORD_CHANGE_REQUIRED\"' >/dev/null"
+api carol -X POST -d "$(jq -nc --arg c "$PW_CAROL_ONCE" --arg n "$PW_CAROL" '{current_password: $c, new_password: $n}')" "$API/auth/password" >"$TMP/carol-password.json"
+check "carol chooses her own password" jq -e '.status == "changed"' "$TMP/carol-password.json"
+check "carol: her folders after the change" bash -c "$(declare -f api); $(declare -p ACCOUNT TMP API); api carol '$API/folders' | jq -e '.folders | map(.name) | index(\"INBOX\") != null' >/dev/null"
+
+check "admin disables carol" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin POST /admin/users/carol@example.test/disable) == 200 ]]"
+check "disabled: carol's session is gone" bash -c "[[ \$(curl -s -o /dev/null -w '%{http_code}' -b '$TMP/jar-carol' -H 'X-Active-Account: ${ACCOUNT[carol]}' '$API/auth/session') == 401 ]]"
+check "disabled: IMAP refuses carol" refused imap_login carol@example.test "$PW_CAROL"
+check "disabled: Rave refuses carol" login_refused carol2 carol@example.test "$PW_CAROL"
+dc restart rave
+wait_for 120 curl -sf "$API/health" >/dev/null
+# The mail server lets her in again (the helper only); Rave's own record still says no.
+echo '{"op":"enable","username":"carol@example.test"}' | user_directory
+check "after a restart: Rave still refuses carol (server database)" bash -c "[[ \$($(declare -f login_status); $(declare -p ACCOUNT TMP API); login_status carol3 carol@example.test '$PW_CAROL') == 403 ]] && jq -e '.error.code == \"ACCOUNT_DISABLED\"' '$TMP/login-carol3.json' >/dev/null"
+echo '{"op":"disable","username":"carol@example.test"}' | user_directory
+check "after a restart: re-authentication is asked again" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin GET /admin/users) == 401 ]]"
+admin_call admin POST /admin/reauth "{\"password\":\"$PW_ANNA_NOW\"}" >/dev/null
+check "after a restart: the list shows carol disabled" bash -c "$(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin GET /admin/users >/dev/null; jq -e '.users[] | select(.login == \"carol@example.test\") | .disabled and .disabledAt != null and .createdBy == \"anna@example.test\"' '$TMP/admin.json' >/dev/null"
+check "admin enables carol" bash -c "[[ \$($(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin POST /admin/users/carol@example.test/enable) == 200 ]]"
+check "enabled: carol signs in" login carol4 carol@example.test "$PW_CAROL"
+check "the administrators' log lists the actions" bash -c "$(declare -f admin_call); $(declare -p ACCOUNT TMP API); admin_call admin GET '/admin/log?limit=10' >/dev/null; jq -e '[.entries[].action] == [\"enable_user\", \"disable_user\", \"add_user\"] and all(.entries[]; .admin == \"anna@example.test\")' '$TMP/admin.json' >/dev/null"
+check "the log holds no password" bash -c "! grep -qF '$PW_CAROL_ONCE' '$TMP/admin.json' && ! docker compose --progress quiet --project-directory '$STACK_DIR' logs rave 2>&1 | grep -qF '$PW_CAROL_ONCE'"
+./rave-stack deluser carol@example.test --yes >/dev/null
+dc up -d --wait --wait-timeout 120 rave
+check "deluser: carol's row is gone from the server database" bash -c "docker compose --progress quiet --project-directory '$STACK_DIR' run --rm --no-deps -T --entrypoint /app/rav-email-server rave server-db forget carol@example.test </dev/null | grep -q 'forgot 0 row'"
+./rave-stack admin anna@example.test off >/dev/null
+check "admin off: RAVE_ADMINS emptied" grep -qx 'RAVE_ADMINS=' "$ENV_FILE"
 
 # deluser removes bob and nothing of anna's
 ./rave-stack deluser bob@example.test --yes >/dev/null

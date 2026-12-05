@@ -157,13 +157,25 @@ impl SessionStore {
     /// Bring back a persisted session after a restart, when its browser presents
     /// the browser id and the session token (both from cookies). Returns true when
     /// the account is (now) in memory.
+    #[cfg(test)]
     pub fn restore(&self, browser_id: &str, account_id: &str, token: &str) -> bool {
+        self.restore_unless(browser_id, account_id, token, |_| false)
+    }
+
+    /// As `restore`, but a session whose login `refused` names is deleted
+    /// instead (a user disabled since it was saved).
+    pub fn restore_unless(&self, browser_id: &str, account_id: &str, token: &str, refused: impl Fn(&str) -> bool) -> bool {
         if self.account_to_session.contains_key(account_id) {
             return true;
         }
         let Some(p) = &self.persist else { return false };
         let Some(saved) = p.load(token, self.timeout) else { return false };
         if saved.browser_id != browser_id || saved.account_id != account_id {
+            return false;
+        }
+        if refused(&saved.email) {
+            p.delete(token);
+            tracing::info!("Persisted session of a disabled user not restored");
             return false;
         }
 

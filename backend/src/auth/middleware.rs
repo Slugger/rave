@@ -88,8 +88,12 @@ pub async fn restore_sessions(req: Request, next: Next) -> Response {
         && store.persists()
         && let Some(browser_id) = extract_cookie_value(&req, BROWSER_COOKIE)
     {
+        // Never bring back a session of a user disabled since (the server
+        // database says so, also across a restart).
+        let db = req.extensions().get::<Arc<crate::db::pool::DbPoolManager>>().cloned();
+        let refused = |login: &str| db.as_ref().is_some_and(|db| db.flags().is_disabled(login));
         for (account_id, token) in extract_all_session_cookies(&req) {
-            store.restore(&browser_id, &account_id, &token);
+            store.restore_unless(&browser_id, &account_id, &token, refused);
         }
     }
     next.run(req).await
@@ -143,7 +147,31 @@ fn urlencoding_decode(s: &str) -> String {
     result
 }
 
-pub async fn auth_guard(mut req: Request, next: Next) -> Response {
+fn password_change_required() -> Response {
+    let body = serde_json::json!({
+        "error": {
+            "code": crate::error::codes::PASSWORD_CHANGE_REQUIRED,
+            "message": "Choose a new password first",
+            "status": 403,
+        }
+    });
+    (StatusCode::FORBIDDEN, [("content-type", "application/json")], body.to_string()).into_response()
+}
+
+/// A signed-in session for every route, refused while the user must choose a
+/// new password (see [`auth_guard_allow_password_change`]).
+pub async fn auth_guard(req: Request, next: Next) -> Response {
+    guard(req, next, false).await
+}
+
+/// As [`auth_guard`], also for a user who must change their password: only
+/// for what the forced "choose a new password" screen needs (the session,
+/// changing the password, signing out).
+pub async fn auth_guard_allow_password_change(req: Request, next: Next) -> Response {
+    guard(req, next, true).await
+}
+
+async fn guard(mut req: Request, next: Next, allow_password_change: bool) -> Response {
     let store = match req.extensions().get::<Arc<SessionStore>>() {
         Some(s) => Arc::clone(s),
         None => return unauthorized(),
@@ -171,11 +199,16 @@ pub async fn auth_guard(mut req: Request, next: Next) -> Response {
 
     // Shut down (see `crate::users::shutdown`): a session restored from disk
     // or created just before is signed out too.
-    if let Some(db) = req.extensions().get::<Arc<crate::db::pool::DbPoolManager>>()
-        && db.gate().is_closed(&session.user_hash)
-    {
-        store.remove_account(&account_id);
-        return account_expired(&account_id);
+    // Disabled (the flag also covers another spelling of the login, whose
+    // data directory has another hash).
+    if let Some(db) = req.extensions().get::<Arc<crate::db::pool::DbPoolManager>>() {
+        if db.gate().is_closed(&session.user_hash) || db.flags().is_disabled(&session.email) {
+            store.remove_account(&account_id);
+            return account_expired(&account_id);
+        }
+        if !allow_password_change && db.flags().must_change(&session.email) {
+            return password_change_required();
+        }
     }
 
     req.extensions_mut().insert(session);

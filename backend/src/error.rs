@@ -89,6 +89,32 @@ pub mod codes {
     pub const CREDENTIALS_REQUIRED: &str = "CREDENTIALS_REQUIRED";
     /// The account is already signed in in this browser.
     pub const DUPLICATE_ACCOUNT: &str = "DUPLICATE_ACCOUNT";
+    /// An administrator disabled the account (after a correct password).
+    pub const ACCOUNT_DISABLED: &str = "ACCOUNT_DISABLED";
+    /// The user must choose a new password before anything else.
+    pub const PASSWORD_CHANGE_REQUIRED: &str = "PASSWORD_CHANGE_REQUIRED";
+
+    // Administration (routes/admin.rs)
+    /// Not named in RAVE_ADMINS.
+    pub const NOT_ADMIN: &str = "NOT_ADMIN";
+    /// No user directory configured, so no administration.
+    pub const ADMIN_DISABLED: &str = "ADMIN_DISABLED";
+    /// The password (and code) must be entered again first.
+    pub const REAUTH_REQUIRED: &str = "REAUTH_REQUIRED";
+    /// Re-authentication needs the two-step verification code.
+    pub const TOTP_REQUIRED: &str = "TOTP_REQUIRED";
+    /// An administrator cannot do this to themselves or another administrator.
+    pub const ADMIN_PROTECTED: &str = "ADMIN_PROTECTED";
+    /// The login exists already in the user directory.
+    pub const USER_EXISTS: &str = "USER_EXISTS";
+    /// No such user in the user directory.
+    pub const USER_NOT_FOUND: &str = "USER_NOT_FOUND";
+    /// Not a valid login for the user directory.
+    pub const INVALID_LOGIN: &str = "INVALID_LOGIN";
+    /// The user directory helper failed.
+    pub const USER_DIRECTORY_FAILED: &str = "USER_DIRECTORY_FAILED";
+    /// Too many user additions or password resets in a short time.
+    pub const RATE_LIMITED: &str = "RATE_LIMITED";
 
     // Connecting to the mail server (see `ConnectError::code`)
     pub const SERVER_UNREACHABLE: &str = "SERVER_UNREACHABLE";

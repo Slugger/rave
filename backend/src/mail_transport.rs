@@ -153,6 +153,8 @@ mod tests {
             password_change_command: None,
             password_min_length: 8,
             password_change_timeout_secs: 10,
+            user_directory_command: None,
+            rave_admins: String::new(),
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,

@@ -19,6 +19,7 @@ import {
   Search,
   Shield,
   Smartphone,
+  Users,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -49,6 +50,7 @@ export const TAB_ICONS: Record<SettingsTabId, ComponentType<{ className?: string
   security: Shield,
   pgp: KeyRound,
   status: Activity,
+  users: Users,
 };
 
 /**

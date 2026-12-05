@@ -19,6 +19,8 @@ interface AccountsResponse {
     email: string;
     imapHost: string;
     smtpHost: string;
+    isAdmin?: boolean;
+    mustChangePassword?: boolean;
   }>;
   browserSessionExpired?: boolean;
 }
@@ -78,6 +80,12 @@ async function parseErrorResponse(res: Response): Promise<ApiRequestError> {
   const wasLoggedIn = useAuthStore.getState().accounts.length > 0;
   handleAccountSessionExpired(error);
   handleUnauthorized(res.status, wasLoggedIn);
+  // An administrator set this password: the app shows only the screen to
+  // choose a new one ((auth)/layout.tsx) until it is changed.
+  if (error.code === "PASSWORD_CHANGE_REQUIRED") {
+    const { activeAccountId, setMustChangePassword } = useAuthStore.getState();
+    if (activeAccountId) setMustChangePassword(activeAccountId, true);
+  }
   return new ApiRequestError(error, res.status);
 }
 
