@@ -97,8 +97,8 @@ lists what your mail server adds (IMAP NOTIFY, ManageSieve, LMTP).
 
 **Search** ([docs/attachment-search.md](docs/attachment-search.md))
 - Results as you type, ranked, across all folders, from Rave's own index (Tantivy).
-- Words inside PDF, Office and OpenDocument attachments (with Tika; no OCR of scanned images); a
-  result says which attachment matched.
+- Words inside PDF, Office and OpenDocument attachments (with Tika), and in scanned PDFs and
+  images with `TIKA_OCR`; a result says which attachment matched.
 - `from:`, `to:`, `subject:`, `has:attachment`, `filename:`, `has:invite`, `is:starred`,
   `after:`/`before:`, `-word` to exclude. Saved searches sit in the folder list.
 

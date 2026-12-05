@@ -41,6 +41,11 @@ pub struct SearchStatus {
     pub tika: &'static str,
     /// How far attachment indexing has come; `None` when Tika is off.
     pub attachments: Option<db::attachment_index::Progress>,
+    /// Tika reads scanned pages and images (TIKA_OCR).
+    pub ocr: bool,
+    /// After the Tika setup changed: messages checked for attachments to
+    /// read again, while that runs.
+    pub recheck: Option<db::attachment_index::RecheckProgress>,
     /// SERVER_SEARCH: "auto", "always" or "off".
     pub server_search: &'static str,
     /// Rave's own index covers the mailbox (bodies and attachments): with
@@ -220,23 +225,24 @@ pub async fn get_status(
         Some(t) if t.reachable().await => "connected",
         Some(_) => "unreachable",
     };
-    let attachments = match tika {
+    let (attachments, recheck) = match tika {
         Some(_) => {
             let uh = user.clone();
-            Some(
-                db::pool::with_user_db(&db_pool_manager, &user, move |c| {
-                    crate::folder_kind::load_flags(&uh, c);
-                    db::attachment_index::progress(c)
-                })
-                .await
-                .map_err(AppError::InternalError)?,
-            )
+            let (progress, recheck) = db::pool::with_user_db(&db_pool_manager, &user, move |c| {
+                crate::folder_kind::load_flags(&uh, c);
+                Ok((db::attachment_index::progress(c)?, db::attachment_index::recheck_progress(c)?))
+            })
+            .await
+            .map_err(AppError::InternalError)?;
+            (Some(progress), recheck)
         }
-        None => None,
+        None => (None, None),
     };
     let search = SearchStatus {
         tika: tika_state,
         attachments,
+        ocr: tika.is_some_and(|t| t.ocr),
+        recheck,
         server_search: match config.server_search_mode() {
             crate::config::ServerSearchMode::Auto => "auto",
             crate::config::ServerSearchMode::Always => "always",

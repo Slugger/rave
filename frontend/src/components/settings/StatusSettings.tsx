@@ -59,7 +59,20 @@ function AttachmentIndexRow({ search }: { search: SearchStatus }) {
   };
   const progress = a.done >= a.messages ? t("attachmentProgressDone", counts) : t("attachmentProgress", counts);
   const failures = a.failed || a.retrying ? t("attachmentFailures", { failed: a.failed, retrying: a.retrying }) : "";
-  const description = [search.tika === "unreachable" ? t("tikaUnreachableDetail") : "", progress, failures]
+  const recheck = search.recheck
+    ? t("attachmentRecheck", {
+        checked: formatNumber(search.recheck.checked),
+        messages: counts.messages,
+        requeued: formatNumber(search.recheck.requeued),
+      })
+    : "";
+  const description = [
+    search.tika === "unreachable" ? t("tikaUnreachableDetail") : "",
+    search.ocr ? t("tikaOcr") : "",
+    progress,
+    failures,
+    recheck,
+  ]
     .filter(Boolean)
     .join(" ");
   return (

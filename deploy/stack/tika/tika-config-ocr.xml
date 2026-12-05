@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Tika server settings for the Rave stack with OCR (compose.ocr.yml). The
+  image build (tika/Dockerfile) fills in the languages from TIKA_OCR_LANGS.
+
+  PDFs: pages with a text layer are read as before; pages without one
+  (scans) go through Tesseract (ocrStrategy auto). Images are read by
+  Tesseract. A scanned page takes about 2 s.
+
+  Tesseract runs outside Java's heap, so the container needs more memory
+  than the parser heap: TIKA_MEMORY defaults to 2560m with compose.ocr.yml
+  (at 1.5 GB the kernel killed the parser on large scans).
+-->
+<properties>
+  <parsers>
+    <parser class="org.apache.tika.parser.DefaultParser">
+      <parser-exclude class="org.apache.tika.parser.pdf.PDFParser"/>
+      <parser-exclude class="org.apache.tika.parser.ocr.TesseractOCRParser"/>
+    </parser>
+    <parser class="org.apache.tika.parser.pdf.PDFParser">
+      <params>
+        <param name="ocrStrategy" type="string">auto</param>
+      </params>
+    </parser>
+    <parser class="org.apache.tika.parser.ocr.TesseractOCRParser">
+      <params>
+        <param name="language" type="string">@TIKA_OCR_LANGS@</param>
+        <param name="timeoutSeconds" type="int">120</param>
+      </params>
+    </parser>
+  </parsers>
+  <server>
+    <params>
+      <!-- Rave gives up on one attachment after TIKA_TIMEOUT_SECS (60 s with
+           compose.ocr.yml) and tries it again later. -->
+      <taskTimeoutMillis>120000</taskTimeoutMillis>
+      <!-- Restart the parsing process now and then to return memory. -->
+      <maxFiles>2000</maxFiles>
+      <forkedJvmArgs>
+        <arg>-Xmx1g</arg>
+        <arg>-XX:+ExitOnOutOfMemoryError</arg>
+      </forkedJvmArgs>
+    </params>
+  </server>
+</properties>

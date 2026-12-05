@@ -93,11 +93,15 @@ describe("StatusSettings", () => {
       search: {
         tika: "connected",
         attachments: { messages: 400, done: 150, failed: 2, retrying: 1, attachments: 230 },
+        ocr: true,
+        recheck: { checked: 120, requeued: 7 },
         server_search: "auto",
         index_complete: false,
       },
     };
     const { unmount } = renderIt();
+    expect(screen.getByText(/Scanned pages and images are read too \(OCR\)\./)).toBeDefined();
+    expect(screen.getByText(/looking for attachments to read again \(120 of 400 messages checked, 7 queued\)/)).toBeDefined();
     expect(screen.getByText("Tika connected")).toBeDefined();
     expect(screen.getByText(/150 of 400 messages with attachments read, 230 attachments indexed/)).toBeDefined();
     expect(screen.getByText(/2 could not be read\. 1 will be tried again\./)).toBeDefined();

@@ -556,6 +556,8 @@
       "attachmentProgress": "{done} of {messages} messages with attachments read, {attachments} attachments indexed",
       "attachmentProgressDone": "All {messages} messages with attachments read, {attachments} attachments indexed",
       "attachmentFailures": "{failed, plural, =0 {} one {# could not be read. } other {# could not be read. }}{retrying, plural, =0 {} one {# will be tried again.} other {# will be tried again.}}",
+      "tikaOcr": "Scanned pages and images are read too (OCR).",
+      "attachmentRecheck": "The Tika setup changed: looking for attachments to read again ({checked} of {messages} messages checked, {requeued} queued).",
       "serverSearch": "Mail server search",
       "serverSearchSkipped": "Not used: Rave's own index covers the mailbox, attachments included",
       "serverSearchUsed": "Also asked until Rave's own index covers the mailbox",

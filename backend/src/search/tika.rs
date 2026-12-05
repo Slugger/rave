@@ -35,6 +35,14 @@ pub const DEFAULT_TYPES: &[&str] = &[
     "message/rfc822",
 ];
 
+/// Image types sent to Tika when it runs OCR (`TIKA_OCR`): what scanners and
+/// phone cameras produce. Not WebP: Tika 3.4 has no OCR for it (it answers
+/// with no text); GIF and BMP are almost always graphics.
+pub const OCR_IMAGE_TYPES: &[&str] = &["image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/tiff"];
+
+/// Default `TIKA_MIN_IMAGE_BYTES`.
+pub const DEFAULT_MIN_IMAGE_BYTES: u64 = 30 * 1024;
+
 /// Why an attachment's text could not be extracted.
 #[derive(Debug, PartialEq, Eq)]
 pub enum TikaError {
@@ -75,6 +83,15 @@ pub struct Tika {
     pub max_bytes: u64,
     pub timeout: Duration,
     allowed: Vec<String>,
+    /// The types from `TIKA_CONTENT_TYPES` (or the defaults), without the
+    /// images `ocr` adds.
+    configured: Vec<String>,
+    /// Tika runs OCR (`TIKA_OCR`): images go too, and OCR is not skipped.
+    pub ocr: bool,
+    /// Images smaller than this are not sent (`TIKA_MIN_IMAGE_BYTES`).
+    pub min_image_bytes: u64,
+    /// `TIKA_GENERATION`.
+    generation: u32,
     /// Tika was found down: no extraction until then (and the next pause).
     down: Mutex<Option<(Instant, Duration)>>,
 }
@@ -86,9 +103,11 @@ pub fn init(config: &AppConfig) {
     let Some(url) = config.tika_url.as_deref().map(str::trim).filter(|u| !u.is_empty()) else {
         return;
     };
-    match Tika::new(url, config.tika_max_bytes, Duration::from_secs(config.tika_timeout_secs.max(1)), config.tika_content_types.as_deref()) {
+    let made = Tika::new(url, config.tika_max_bytes, Duration::from_secs(config.tika_timeout()), config.tika_content_types.as_deref())
+        .map(|t| t.with_ocr(config.tika_ocr, config.tika_min_image_bytes, config.tika_generation));
+    match made {
         Ok(tika) => {
-            tracing::info!(url = %tika.endpoint, max_bytes = tika.max_bytes, "Attachment text extraction through Tika");
+            tracing::info!(url = %tika.endpoint, max_bytes = tika.max_bytes, ocr = tika.ocr, timeout_secs = tika.timeout.as_secs(), "Attachment text extraction through Tika");
             let _ = GLOBAL.set(Arc::new(tika));
         }
         Err(e) => tracing::warn!(error = %e, "TIKA_URL is not usable; attachment contents are not indexed"),
@@ -120,18 +139,75 @@ impl Tika {
             .timeout(timeout)
             .build()
             .map_err(|e| e.to_string())?;
-        let allowed = match content_types {
+        let configured: Vec<String> = match content_types {
             Some(list) if !list.trim().is_empty() => {
                 list.split(',').map(|t| t.trim().to_ascii_lowercase()).filter(|t| !t.is_empty()).collect()
             }
             _ => DEFAULT_TYPES.iter().map(|t| t.to_string()).collect(),
         };
-        Ok(Self { endpoint, version_url, http, max_bytes, timeout, allowed, down: Mutex::new(None) })
+        Ok(Self {
+            endpoint,
+            version_url,
+            http,
+            max_bytes,
+            timeout,
+            allowed: configured.clone(),
+            configured,
+            ocr: false,
+            min_image_bytes: DEFAULT_MIN_IMAGE_BYTES,
+            generation: 0,
+            down: Mutex::new(None),
+        })
+    }
+
+    /// OCR on the Tika server (`TIKA_OCR`): images are sent as well (from
+    /// `min_image_bytes` up), and Tika is not asked to skip OCR.
+    pub fn with_ocr(mut self, ocr: bool, min_image_bytes: u64, generation: u32) -> Self {
+        self.ocr = ocr;
+        self.min_image_bytes = min_image_bytes;
+        self.generation = generation;
+        self.allowed = self.configured.clone();
+        if ocr {
+            for t in OCR_IMAGE_TYPES {
+                if !self.allows_type(t) {
+                    self.allowed.push(t.to_string());
+                }
+            }
+        }
+        self
+    }
+
+    /// What decides which attachments give text: when it changes, attachments
+    /// that gave none (or were not sent) are worth reading again (see
+    /// `db::attachment_index::start_recheck`).
+    pub fn extractor_key(&self) -> String {
+        Self::key(self.ocr, &self.configured, self.max_bytes, self.min_image_bytes, self.generation)
+    }
+
+    /// The key a Rave from before OCR support had with this configuration
+    /// (no OCR, generation 0): an install that never recorded a key counts as
+    /// having read everything with that.
+    pub fn legacy_extractor_key(&self) -> String {
+        Self::key(false, &self.configured, self.max_bytes, self.min_image_bytes, 0)
+    }
+
+    fn key(ocr: bool, configured: &[String], max_bytes: u64, min_image_bytes: u64, generation: u32) -> String {
+        let mut types = configured.to_vec();
+        types.sort();
+        types.dedup();
+        // Without images on the list the floor changes nothing.
+        let images = ocr || types.iter().any(|t| t.starts_with("image/"));
+        let floor = if images { min_image_bytes } else { 0 };
+        format!("ocr={};max={max_bytes};min_image={floor};gen={generation};types={}", u8::from(ocr), types.join(","))
     }
 
     /// Whether an attachment of this (effective) type and size goes to Tika.
+    /// Images below `min_image_bytes` stay here (logos, signatures).
     pub fn allows(&self, content_type: &str, size: u64) -> bool {
-        size > 0 && size <= self.max_bytes && self.allows_type(content_type)
+        size > 0
+            && size <= self.max_bytes
+            && !(is_image(content_type) && size < self.min_image_bytes)
+            && self.allows_type(content_type)
     }
 
     pub fn allows_type(&self, content_type: &str) -> bool {
@@ -182,16 +258,17 @@ impl Tika {
     pub async fn extract(&self, data: &[u8], content_type: &str, limit: usize) -> Result<String, TikaError> {
         let ct = content_type.split(';').next().unwrap_or("").trim();
         let ct = if ct.is_empty() { "application/octet-stream" } else { ct };
-        let sent = self
+        let mut request = self
             .http
             .put(self.endpoint.clone())
             .header(reqwest::header::ACCEPT, "text/plain; charset=UTF-8")
-            .header(reqwest::header::CONTENT_TYPE, ct)
-            // OCR of scanned pages takes minutes per file: text layers only.
-            .header("X-Tika-OCRskipOcr", "true")
-            .body(data.to_vec())
-            .send()
-            .await;
+            .header(reqwest::header::CONTENT_TYPE, ct);
+        if !self.ocr {
+            // Without TIKA_OCR, text layers only: OCR (when the server has
+            // it) is slow and was not asked for.
+            request = request.header("X-Tika-OCRskipOcr", "true");
+        }
+        let sent = request.body(data.to_vec()).send().await;
         let mut response = match sent {
             Ok(r) => r,
             Err(e) if e.is_timeout() => return Err(TikaError::Timeout),
@@ -267,6 +344,11 @@ pub fn truncate_text(text: &str, limit: usize) -> String {
     out
 }
 
+/// An `image/...` type.
+pub fn is_image(content_type: &str) -> bool {
+    content_type.trim_start().get(..6).is_some_and(|p| p.eq_ignore_ascii_case("image/"))
+}
+
 /// The type to treat an attachment as: its declared type, or for the
 /// `application/octet-stream` many mail programs send, the type its file name
 /// suggests.
@@ -295,6 +377,9 @@ pub fn effective_type(content_type: &str, filename: Option<&str>) -> String {
         "csv" => "text/csv",
         "htm" | "html" => "text/html",
         "eml" => "message/rfc822",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "tif" | "tiff" => "image/tiff",
         _ => return if ct.is_empty() { "application/octet-stream".to_string() } else { ct },
     };
     guessed.to_string()
@@ -329,8 +414,10 @@ pub(crate) mod tests {
                     async move {
                         counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         assert_eq!(headers.get("accept").and_then(|v| v.to_str().ok()), Some("text/plain; charset=UTF-8"));
+                        // Without the skip header Tika would OCR: say so.
+                        let ocr = if headers.contains_key("x-tika-ocrskipocr") { "" } else { " (ocr)" };
                         match mode {
-                            FakeTika::Echo => (axum::http::StatusCode::OK, format!("extracted: {}", String::from_utf8_lossy(&body))),
+                            FakeTika::Echo => (axum::http::StatusCode::OK, format!("extracted{ocr}: {}", String::from_utf8_lossy(&body))),
                             FakeTika::Status(s) => (axum::http::StatusCode::from_u16(s).unwrap(), String::new()),
                             FakeTika::Slow(d) => {
                                 tokio::time::sleep(d).await;
@@ -424,9 +511,60 @@ pub(crate) mod tests {
         assert!(!t.allows("application/pdf", 0));
         let custom = Tika::new("http://tika:9998/sub", 100, Duration::from_secs(1), Some("application/pdf, image/*")).unwrap();
         assert_eq!(custom.endpoint.as_str(), "http://tika:9998/sub/tika");
-        assert!(custom.allows("image/jpeg", 5));
         assert!(!custom.allows("text/plain", 5));
+        assert!(!custom.allows("image/jpeg", 5), "below TIKA_MIN_IMAGE_BYTES");
+        assert!(custom.with_ocr(false, 5, 0).allows("image/jpeg", 5));
         assert!(Tika::new("file:///etc/passwd", 1, Duration::from_secs(1), None).is_err());
+    }
+
+    #[tokio::test]
+    async fn ocr_lets_tika_run_it() {
+        let (url, _) = fake_tika(FakeTika::Echo).await;
+        assert_eq!(tika(&url).extract(b"scan", "application/pdf", 100).await.unwrap(), "extracted: scan", "OCR skipped");
+        let ocr = tika(&url).with_ocr(true, 10, 0);
+        assert_eq!(ocr.extract(b"scan", "application/pdf", 100).await.unwrap(), "extracted (ocr): scan");
+    }
+
+    #[test]
+    fn images_only_with_ocr_and_above_the_floor() {
+        let plain = Tika::new("http://tika:9998", 1_000_000, Duration::from_secs(1), None).unwrap();
+        for ct in ["image/jpeg", "image/png", "image/tiff"] {
+            assert!(!plain.allows(ct, 100_000), "{ct} without OCR");
+        }
+        let ocr = Tika::new("http://tika:9998", 1_000_000, Duration::from_secs(1), None).unwrap().with_ocr(true, 30 * 1024, 0);
+        for ct in ["image/jpeg", "IMAGE/PNG; name=scan.png", "image/tiff", "image/jpg"] {
+            assert!(ocr.allows(ct, 30 * 1024), "{ct}");
+            assert!(!ocr.allows(ct, 30 * 1024 - 1), "{ct} below TIKA_MIN_IMAGE_BYTES");
+        }
+        assert!(!ocr.allows("image/gif", 100_000));
+        assert!(!ocr.allows("image/webp", 100_000), "Tika has no OCR for WebP");
+        assert!(!ocr.allows("image/jpeg", 1_000_001), "over TIKA_MAX_BYTES");
+        // Documents have no floor.
+        assert!(ocr.allows("application/pdf", 10));
+        // Images on TIKA_CONTENT_TYPES keep the floor; OCR does not add them twice.
+        let listed = Tika::new("http://tika:9998", 1_000_000, Duration::from_secs(1), Some("application/pdf,image/*")).unwrap().with_ocr(true, 1000, 0);
+        assert!(listed.allows("image/gif", 1000) && !listed.allows("image/gif", 999));
+        assert_eq!(listed.allowed, ["application/pdf", "image/*"]);
+        // Switching OCR off again drops the images.
+        let off = ocr.with_ocr(false, 30 * 1024, 0);
+        assert!(!off.allows("image/jpeg", 100_000));
+    }
+
+    #[test]
+    fn extractor_key_follows_what_gives_text() {
+        let base = || Tika::new("http://tika:9998", 1000, Duration::from_secs(1), None).unwrap();
+        let plain = base();
+        assert_eq!(plain.extractor_key(), plain.legacy_extractor_key(), "nothing changed since before OCR support");
+        assert_eq!(plain.extractor_key(), base().with_ocr(false, 5, 0).extractor_key(), "the image floor does not matter without images");
+        let ocr = base().with_ocr(true, DEFAULT_MIN_IMAGE_BYTES, 0);
+        assert_ne!(ocr.extractor_key(), ocr.legacy_extractor_key());
+        assert_ne!(ocr.extractor_key(), base().with_ocr(true, 1, 0).extractor_key());
+        assert_ne!(plain.extractor_key(), base().with_ocr(false, DEFAULT_MIN_IMAGE_BYTES, 1).extractor_key(), "TIKA_GENERATION");
+        assert_ne!(plain.extractor_key(), Tika::new("http://tika:9998", 2000, Duration::from_secs(1), None).unwrap().extractor_key());
+        // The order of TIKA_CONTENT_TYPES does not matter.
+        let ab = Tika::new("http://t:1", 1, Duration::from_secs(1), Some("text/plain,application/pdf")).unwrap();
+        let ba = Tika::new("http://t:1", 1, Duration::from_secs(1), Some("application/pdf, text/plain")).unwrap();
+        assert_eq!(ab.extractor_key(), ba.extractor_key());
     }
 
     #[test]
@@ -435,6 +573,9 @@ pub(crate) mod tests {
         assert_eq!(effective_type("", Some("a.docx")), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
         assert_eq!(effective_type("application/octet-stream", Some("a.zip")), "application/octet-stream");
         assert_eq!(effective_type("Application/PDF; name=x", None), "application/pdf");
+        assert_eq!(effective_type("application/octet-stream", Some("Skanning.JPG")), "image/jpeg");
+        assert_eq!(effective_type("", Some("scan.tif")), "image/tiff");
+        assert!(is_image("Image/PNG") && !is_image("application/pdf") && !is_image("img"));
         // A declared type wins over the name.
         assert_eq!(effective_type("image/png", Some("x.pdf")), "image/png");
     }
