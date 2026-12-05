@@ -126,7 +126,9 @@ export function pageBackground(css: string): string | null {
 export function hasRemoteResources(html: string | null): boolean {
   if (!html) return false;
   return (
-    /(?:src|srcset)\s*=\s*["'](?:https?:)?\/\//i.test(html) ||
+    // A whole attribute name: Outlook keeps a link's original address in
+    // originalsrc="…", which is not something the browser loads.
+    /(?<![\w-])(?:src|srcset)\s*=\s*["'](?:https?:)?\/\//i.test(html) ||
     /url\(\s*["']?(?:https?:)?\/\//i.test(html) ||
     /@import\s+["'](?:https?:)?\/\//i.test(html) ||
     /<link\b[^>]*\bhref\s*=\s*["'](?:https?:)?\/\//i.test(html)
