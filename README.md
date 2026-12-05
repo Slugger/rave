@@ -105,6 +105,8 @@ lists what your mail server adds (IMAP NOTIFY, ManageSieve, LMTP).
 **Phone and desktop**
 - Installable as an app (Chrome and Edge on desktop, Android). Push notifications, also with no
   window open; new mail within a second through IMAP IDLE and NOTIFY.
+- Share to Rave from other apps on Android: links, text and files open a new message (files as
+  attachments).
 - `mailto:` links open Rave; the unread count on the app icon (on Linux with
   [contrib/linux-badge](contrib/linux-badge), through a read-only app token and the
   [badge API](docs/badge-api.md)).

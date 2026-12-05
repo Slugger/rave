@@ -138,6 +138,14 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   Rav as an app with its own window. The unread count is shown in the tab title, on the favicon and,
   where the platform supports it, on the app icon; the window title names the open folder and the
   owner (the default identity's name).
+- **Share to Rave on Android** (Web Share Target): the installed app is in the share sheet. A link
+  or text starts a new message (the title as subject, the text and link as body); files (pictures,
+  video, audio, PDF, Office/OpenDocument, text, archives, `.eml`; at most 10, 25 MB each, 50 MB in
+  all) become its attachments. The service worker receives the share (`/share-target`) and keeps
+  the files in Cache Storage on the phone, so nothing reaches the server before the person is
+  signed in; the share waits through a login and the files are deleted once attached, or after 30
+  minutes if never picked up. Without the service worker the server answers `/share-target` itself:
+  a link or text still arrives, files are asked for again.
 - **Phone layout**: rows with letter avatars and three lines (sender, subject, preview); pull down to
   check the folder on the server; the folder tree as a drawer over the list; search behind a button
   in the top bar; a one-line reading header; 44 px touch targets; a tapped message is marked read at

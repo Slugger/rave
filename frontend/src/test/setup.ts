@@ -1,7 +1,8 @@
 import { afterEach, vi } from "vitest";
 import { resetI18nForTests } from "@/lib/i18n/runtime";
 
-if (!window.matchMedia) {
+// (No window in a test that runs with the node environment, e.g. the service worker.)
+if (typeof window !== "undefined" && !window.matchMedia) {
   Object.defineProperty(window, "matchMedia", {
     writable: true,
     value: (query: string) => ({

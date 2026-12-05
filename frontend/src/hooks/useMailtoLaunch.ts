@@ -12,6 +12,7 @@ import {
   stashMailtoFromLocation,
   textToHtml,
 } from "@/lib/mailto";
+import { SHARE_PENDING_EVENT, isFreshShare, savePendingShare, shareFromSearch } from "@/lib/shareTarget";
 
 /** The installed app's launch queue (Chrome): links the app is started with. */
 type LaunchQueue = { setConsumer: (consumer: (params: { targetURL?: string }) => void) => void };
@@ -74,6 +75,14 @@ export function useMailtoLaunch() {
     const queue = (window as unknown as { launchQueue?: LaunchQueue }).launchQueue;
     queue?.setConsumer((params) => {
       if (!params.targetURL) return;
+      // The queue has one consumer: a share (see useShareLaunch) comes here too.
+      const share = shareFromSearch(new URL(params.targetURL).search);
+      if (share !== null) {
+        if (!isFreshShare(share)) return;
+        savePendingShare(share);
+        window.dispatchEvent(new Event(SHARE_PENDING_EVENT));
+        return;
+      }
       const href = mailtoFromSearch(new URL(params.targetURL).search);
       if (href === null || !fresh(href)) return;
       savePendingMailto(href);

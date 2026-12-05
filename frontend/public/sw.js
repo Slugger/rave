@@ -10,6 +10,9 @@ const BASE = new URL(self.registration.scope).pathname.replace(/\/$/, "");
 // - the API is never touched (mail data is kept by the app in IndexedDB).
 const STATIC_CACHE = "rave-static-v1";
 const PAGE_CACHE = "rave-pages-v1";
+// Things shared to the installed app (Web Share Target, see the manifest's
+// share_target) wait here until the app has put them in a new message.
+const SHARE_CACHE = "rave-share-v1";
 const MAX_STATIC = 300;
 const PAGE_TIMEOUT_MS = 3000;
 
@@ -17,7 +20,7 @@ self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) =>
   event.waitUntil(
     (async () => {
-      const keep = new Set([STATIC_CACHE, PAGE_CACHE]);
+      const keep = new Set([STATIC_CACHE, PAGE_CACHE, SHARE_CACHE]);
       for (const name of await caches.keys()) {
         if (name.startsWith("rave-") && !keep.has(name)) await caches.delete(name);
       }
@@ -81,15 +84,135 @@ async function networkFirst(request) {
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
-  if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname === BASE + SHARE_PATH) {
+    event.respondWith(receiveShare(request));
+    return;
+  }
+  if (request.method !== "GET") return;
   if (isStatic(url.pathname)) {
     event.respondWith(cacheFirst(request));
   } else if (isPage(request, url.pathname)) {
     event.respondWith(networkFirst(request));
   }
 });
+
+// --- Web Share Target ---
+// Android's share sheet posts to BASE/share-target (multipart, see the
+// manifest). A static export has no server code for that, so the worker takes
+// it: the shared title, text, link and files go into SHARE_CACHE under a fresh
+// id and the app is opened at mail?share=<id>, which puts them in a new message
+// once signed in (the files as draft attachments) and then deletes them (see
+// src/lib/shareTarget.ts). Nothing leaves the device before the person is
+// signed in. A GET share (title/text/url in the query) is taken the same way.
+const SHARE_PATH = "/share-target";
+// Kept in step with src/lib/shareTarget.ts and the manifest's accept list.
+const SHARE_MAX_FILES = 10;
+const SHARE_MAX_FILE_BYTES = 25 * 1024 * 1024; // the server's attachment limit
+const SHARE_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
+const SHARE_MAX_TEXT = 100_000;
+const SHARE_MAX_AGE_MS = 30 * 60_000;
+const SHARE_TYPES = [
+  /^image\//,
+  /^video\//,
+  /^audio\//,
+  /^text\//,
+  /^application\/pdf$/,
+  /^application\/(zip|x-zip-compressed|gzip|x-7z-compressed)$/,
+  /^application\/(msword|rtf|vnd\.ms-excel|vnd\.ms-powerpoint)$/,
+  /^application\/vnd\.openxmlformats-officedocument\./,
+  /^application\/vnd\.oasis\.opendocument\./,
+  /^message\/rfc822$/,
+];
+
+function shareText(value) {
+  return typeof value === "string" ? value.slice(0, SHARE_MAX_TEXT) : "";
+}
+
+// Some apps share a file without a type (or as octet-stream): its name decides.
+const SHARE_EXTENSIONS = /\.(pdf|zip|docx?|xlsx?|pptx?|od[tsp]|rtf|txt|csv|eml|ics|vcf)$/i;
+
+function shareTypeAllowed(type, name) {
+  return SHARE_TYPES.some((re) => re.test((type || "").toLowerCase())) || SHARE_EXTENSIONS.test(name || "");
+}
+
+function shareKey(id, part) {
+  return `${self.registration.scope}__share/${id}/${part}`;
+}
+
+// Shares older than SHARE_MAX_AGE_MS (never picked up: the app was closed at
+// the login page) are deleted on the next share.
+async function dropOldShares(cache) {
+  const now = Date.now();
+  for (const req of await cache.keys()) {
+    const m = /__share\/([^/]+)\/meta$/.exec(req.url);
+    if (!m) continue;
+    const res = await cache.match(req);
+    let at = 0;
+    try {
+      at = (await res.json()).at || 0;
+    } catch {
+      at = 0;
+    }
+    if (now - at > SHARE_MAX_AGE_MS) {
+      for (const k of await cache.keys()) if (k.url.includes(`__share/${m[1]}/`)) await cache.delete(k);
+    }
+  }
+}
+
+async function receiveShare(request) {
+  const appUrl = (query) => `${self.registration.scope}mail?${query}`;
+  let title = "";
+  let text = "";
+  let link = "";
+  const files = [];
+  const rejected = [];
+  try {
+    if (request.method === "POST") {
+      const form = await request.formData();
+      title = shareText(form.get("title"));
+      text = shareText(form.get("text"));
+      link = shareText(form.get("url"));
+      let total = 0;
+      for (const f of form.getAll("files")) {
+        if (typeof f === "string") continue;
+        const name = f.name || "file";
+        if (!f.size) continue;
+        if (files.length >= SHARE_MAX_FILES) rejected.push({ name, reason: "count" });
+        else if (!shareTypeAllowed(f.type, name)) rejected.push({ name, reason: "type" });
+        else if (f.size > SHARE_MAX_FILE_BYTES || total + f.size > SHARE_MAX_TOTAL_BYTES) {
+          rejected.push({ name, reason: "size" });
+        } else {
+          total += f.size;
+          files.push(f);
+        }
+      }
+    } else {
+      const q = new URL(request.url).searchParams;
+      title = shareText(q.get("title"));
+      text = shareText(q.get("text"));
+      link = shareText(q.get("url"));
+    }
+    const cache = await caches.open(SHARE_CACHE);
+    await dropOldShares(cache);
+    const id = self.crypto.randomUUID();
+    const meta = { at: Date.now(), title, text, url: link, files: [], rejected };
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      await cache.put(
+        shareKey(id, `file/${i}`),
+        new Response(f, { headers: { "Content-Type": f.type || "application/octet-stream" } }),
+      );
+      meta.files.push({ name: f.name || "file", type: f.type || "application/octet-stream", size: f.size });
+    }
+    await cache.put(shareKey(id, "meta"), new Response(JSON.stringify(meta), { headers: { "Content-Type": "application/json" } }));
+    return Response.redirect(appUrl(`share=${id}`), 303);
+  } catch {
+    // Unreadable form, or no room in Cache Storage: the app says so.
+    return Response.redirect(appUrl("share=failed"), 303);
+  }
+}
 
 // Web Push from the server: new mail while Rav is closed or in the background.
 // Not shown when a Rav window is in front: that window shows its own toast.
