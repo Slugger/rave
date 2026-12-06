@@ -70,10 +70,14 @@ interface UpdateDisplayPreferences {
   light_emails_dark?: "dim" | "invert" | "show";
 }
 
-/** Safely parse the mobile_nav_tabs JSON array. Malformed input returns []. */
+/** Tabs shown next to Mail on phones until the user chooses (Settings › Mobile). */
+export const DEFAULT_MOBILE_NAV_TABS = ["calendar"];
+
+/** Safely parse the mobile_nav_tabs JSON array. Never set (null): the default tabs. Malformed input returns []. */
 export function parseMobileNavTabs(raw: string | null | undefined): string[] {
+  if (raw == null) return [...DEFAULT_MOBILE_NAV_TABS];
   try {
-    return JSON.parse(raw ?? "[]");
+    return JSON.parse(raw);
   } catch {
     return [];
   }

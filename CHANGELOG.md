@@ -8,6 +8,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **Calendar is a tab on phones by default.** Until Settings › Mobile is changed, the bottom bar shows
+  Mail and Calendar (before, a new account had only Mail and no bar).
 - **The folder menu on phones is no longer clipped.** It is drawn above the page instead of inside the
   folder drawer, and kept on screen by its real size (it has grown longer).
 - **Message lists are up to date after the phone or computer slept.** Opening new mail from a
