@@ -1,5 +1,6 @@
 "use client";
 
+import { DEFAULT_EMAIL_DIM, MAX_EMAIL_DIM, MIN_EMAIL_DIM, setEmailDim, useEmailDim } from "@/lib/emailDim";
 import { Keyboard, PanelBottom, PanelRight, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useUiStore } from "@/stores/useUiStore";
@@ -18,6 +19,7 @@ export function ReadingSettings() {
   const layout = useLayoutPrefs();
   const updatePrefs = useUpdateDisplayPreferences();
   const t = useTranslations("settings.reading");
+  const emailDim = useEmailDim();
   const tt = useTranslations("time");
   const tc = useTranslations("common");
   const markReadOptions = [
@@ -32,6 +34,7 @@ export function ReadingSettings() {
     layout.setMarkReadDelay(0);
     if (prefs?.archive_by_year === false) updatePrefs.mutate({ archive_by_year: true });
     if (prefs?.light_emails_dark && prefs.light_emails_dark !== "dim") updatePrefs.mutate({ light_emails_dark: "dim" });
+    setEmailDim(DEFAULT_EMAIL_DIM);
   };
 
   if (isLoading) return <SettingsLoading label={t("loading")} />;
@@ -82,6 +85,23 @@ export function ReadingSettings() {
             onChange={(v) => updatePrefs.mutate({ light_emails_dark: v as "dim" | "invert" | "show" })}
           />
         </SettingsRow>
+        {(prefs.light_emails_dark ?? "dim") === "dim" && (
+          <SettingsRow id="setting-email-dim" label={t("emailDim")} description={t("emailDimDescription")}>
+            <div className="flex items-center gap-3">
+              <input
+                type="range"
+                min={MIN_EMAIL_DIM * 100}
+                max={MAX_EMAIL_DIM * 100}
+                step={5}
+                value={Math.round(emailDim * 100)}
+                aria-label={t("emailDim")}
+                onChange={(e) => setEmailDim(Number(e.target.value) / 100)}
+                className="w-40 accent-primary"
+              />
+              <span className="w-10 text-right text-sm tabular-nums">{Math.round(emailDim * 100)} %</span>
+            </div>
+          </SettingsRow>
+        )}
         <SettingsRow id="setting-mark-read" label={t("markRead")} description={t("markReadDescription")}>
           <SegmentedControl
             ariaLabel={t("markRead")}

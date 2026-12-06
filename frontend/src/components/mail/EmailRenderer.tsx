@@ -1,5 +1,6 @@
 "use client";
 
+import { useEmailDim } from "@/lib/emailDim";
 import { useRef, useCallback, useEffect, useState, useMemo } from "react";
 import { useTranslations } from "@/lib/i18n";
 import { useUiStore } from "@/stores/useUiStore";
@@ -50,8 +51,7 @@ export function resolveEmailView<T extends string>(
   return appTheme;
 }
 
-/** How much a light message is dimmed in the dark theme: no glare, contrast still ~14:1. */
-export const LIGHT_EMAIL_DIM = 0.85;
+
 
 /**
  * Strip remote resource URLs from HTML, keeping data: and cid: URIs intact.
@@ -203,6 +203,7 @@ export function EmailRenderer({
   const isDark = resolvedTheme === "dark" || (resolvedTheme === "system" && isSystemDark);
   const appIsDark = appTheme === "dark" || (appTheme === "system" && isSystemDark);
   const dimLight = theme === "auto" && lightEmailsDark === "dim" && emailTheme === "light" && appIsDark;
+  const emailDim = useEmailDim();
 
    const shouldInvert = useMemo(() => {
     // Adaptive emails handle their own dark mode via CSS media queries
@@ -688,7 +689,7 @@ export function EmailRenderer({
           style={{
             minHeight: "100%",
             // A light message kept light in the dark theme, dimmed against glare.
-            filter: dimLight ? `brightness(${LIGHT_EMAIL_DIM})` : undefined,
+            filter: dimLight && emailDim < 1 ? `brightness(${emailDim})` : undefined,
           }}
           title={t("emailContent")}
           onLoad={handleIframeLoad}

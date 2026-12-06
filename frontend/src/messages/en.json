@@ -156,7 +156,9 @@
       "darkenLightEmailsDescription": "With the automatic email theme: mail designed for a white background (most newsletters and receipts) can be dimmed against glare, shown as designed, or inverted to dark (dark logos and images can then be hard to see).",
       "lightEmailsDim": "Dim",
       "lightEmailsShow": "As designed",
-      "lightEmailsInvert": "Make dark"
+      "lightEmailsInvert": "Make dark",
+      "emailDim": "Dim level",
+      "emailDimDescription": "How bright light mail is shown, on this device (screens differ)."
     },
     "composing": {
       "title": "Composing",

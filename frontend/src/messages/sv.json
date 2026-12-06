@@ -156,7 +156,9 @@
       "darkenLightEmailsDescription": "Med automatiskt e-posttema: mejl gjorda för vit bakgrund (de flesta nyhetsbrev och kvitton) kan dämpas mot bländning, visas som avsändaren tänkt eller inverteras till mörka (mörka loggor och bilder kan då bli svåra att se).",
       "lightEmailsDim": "Dämpa",
       "lightEmailsShow": "Som de är",
-      "lightEmailsInvert": "Gör mörka"
+      "lightEmailsInvert": "Gör mörka",
+      "emailDim": "Dämpningsnivå",
+      "emailDimDescription": "Hur ljust ljusa mejl visas, på den här enheten (skärmar skiljer sig)."
     },
     "composing": {
       "title": "Skriva",
