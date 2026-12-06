@@ -44,7 +44,7 @@ pub fn get_preferences(conn: &Connection) -> Result<NotificationPreferences, Str
         }
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(NotificationPreferences {
             enabled: true,
-            sound: false,
+            sound: true,
             folders: vec!["INBOX".to_string()],
             updated_at: String::new(),
         }),
@@ -60,7 +60,7 @@ pub fn update_preferences(
 ) -> Result<NotificationPreferences, String> {
     // Ensure the row exists.
     conn.execute(
-        "INSERT OR IGNORE INTO notification_preferences (id) VALUES (1)",
+        "INSERT OR IGNORE INTO notification_preferences (id, sound) VALUES (1, 1)",
         [],
     )
     .map_err(|e| format!("Failed to ensure preferences row: {e}"))?;
@@ -116,7 +116,7 @@ mod tests {
         let prefs = get_preferences(&conn).unwrap();
 
         assert!(prefs.enabled);
-        assert!(!prefs.sound);
+        assert!(prefs.sound, "notifications are audible unless the user turns sound off");
         assert_eq!(prefs.folders, vec!["INBOX".to_string()]);
     }
 
@@ -135,7 +135,7 @@ mod tests {
         .unwrap();
 
         assert!(!prefs.enabled);
-        assert!(!prefs.sound);
+        assert!(prefs.sound, "a new row keeps sound on");
         assert_eq!(prefs.folders, vec!["INBOX".to_string()]);
     }
 

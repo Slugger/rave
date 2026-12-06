@@ -14,9 +14,10 @@ version may change configuration or behaviour. Details of each change are in
   (also Back in the Android app) fails, compose comes back with the text and a "Could not save the
   draft" message with Retry and Discard.
 - **The notification sound switch works.** Settings → Notifications → Notification sound was saved
-  but never used. With it off (the default), browser notifications are now shown silently: Web
-  Push payloads carry `silent: true` for browsers and the service worker and the in-tab
-  notification pass it on. The Android app is unaffected (it follows the phone's notification
+  but never used. With it off, browser notifications are now shown silently: Web Push payloads
+  carry `silent: true` for browsers and the service worker and the in-tab notification pass it on.
+  It is on by default, and migration V077 turns it on for existing users (it used to default to off,
+  but browsers played a sound regardless). The Android app is unaffected (it follows the phone's notification
   channels).
 - **Printing no longer opens a blank tab.** Browsers print from a hidden sandboxed frame in the page
   (the print dialog opens over Rave); the installed desktop app used to open an empty browser tab.
