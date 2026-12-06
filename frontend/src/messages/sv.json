@@ -2476,6 +2476,8 @@
   },
   "demo": {
     "banner": "Demo: påhittad e-post, återställs varje timme, inget lämnar den här servern",
+    "bannerShort": "Demo · nollställs varje timme",
+    "about": "Om Rave",
     "signingIn": "Öppnar demobrevlådan…",
     "signInFailed": "Kunde inte öppna demon. Försök igen om en stund.",
     "retry": "Försök igen",

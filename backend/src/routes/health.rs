@@ -14,6 +14,10 @@ pub struct HealthResponse {
     /// left out when native push is off. Public: the app reads it before sign-in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub native_push_relay: Option<String>,
+    /// The demo's "About Rave" link (`DEMO_HOME_URL`); only in demo mode,
+    /// left out when not set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub demo_home_url: Option<String>,
 }
 
 /// Handler for `GET /api/health`.
@@ -28,7 +32,16 @@ pub async fn health_check(
         status: "ok".to_string(),
         capabilities: capabilities(&config, fetch.is_some(), office.is_some()),
         native_push_relay: crate::native_push::relay_url(&config),
+        demo_home_url: demo_home_url(&config),
     })
+}
+
+/// `DEMO_HOME_URL`, in demo mode.
+fn demo_home_url(config: &AppConfig) -> Option<String> {
+    if !config.demo.mode {
+        return None;
+    }
+    config.demo.home_url().ok().flatten()
 }
 
 /// The optional features this server has on.
@@ -88,6 +101,19 @@ mod tests {
         config.native_push_relay = Some("https://push.rave.example".into());
         assert!(super::capabilities(&config, false, false).contains(&"native_push"));
         assert_eq!(crate::native_push::relay_url(&config).as_deref(), Some("https://push.rave.example"));
+    }
+
+    #[test]
+    fn the_demo_home_url_is_told_in_demo_mode_only() {
+        let mut config: crate::config::AppConfig = figment::Figment::new().extract().unwrap();
+        config.demo.home_url = "https://rave.example.com/".into();
+        assert_eq!(super::demo_home_url(&config), None);
+        config.demo.mode = true;
+        assert_eq!(super::demo_home_url(&config).as_deref(), Some("https://rave.example.com/"));
+        config.demo.home_url = String::new();
+        assert_eq!(super::demo_home_url(&config), None);
+        config.demo.home_url = "javascript:alert(1)".into();
+        assert_eq!(super::demo_home_url(&config), None);
     }
 
     #[test]

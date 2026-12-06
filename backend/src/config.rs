@@ -485,6 +485,10 @@ pub struct DemoConfig {
     /// change the identity's name or address).
     #[serde(default)]
     pub name: Option<String>,
+    /// `DEMO_HOME_URL`: an http(s) page about Rave that the demo banner links
+    /// to ("About Rave"), e.g. the docs site. Empty: no link.
+    #[serde(default)]
+    pub home_url: String,
 }
 
 impl Default for DemoConfig {
@@ -504,6 +508,7 @@ impl Default for DemoConfig {
             global_factor: default_demo_global_factor(),
             max_sessions: default_demo_max_sessions(),
             name: None,
+            home_url: String::new(),
         }
     }
 }
@@ -590,7 +595,22 @@ impl AppConfig {
         if !matches!(d.cookie_samesite.trim().to_ascii_lowercase().as_str(), "strict" | "lax" | "none") {
             return Err(format!("DEMO_COOKIE_SAMESITE must be strict, lax or none, not `{}`", d.cookie_samesite));
         }
+        d.home_url()?;
         crate::demo::frame_ancestors(&d.frame_ancestors).map(|_| ())
+    }
+}
+
+impl DemoConfig {
+    /// `DEMO_HOME_URL` when set: an absolute http(s) URL, or an error.
+    pub fn home_url(&self) -> Result<Option<String>, String> {
+        let raw = self.home_url.trim();
+        if raw.is_empty() {
+            return Ok(None);
+        }
+        match url::Url::parse(raw) {
+            Ok(u) if matches!(u.scheme(), "http" | "https") && u.host_str().is_some() => Ok(Some(u.to_string())),
+            _ => Err(format!("DEMO_HOME_URL must be an http(s) URL, not `{raw}`")),
+        }
     }
 }
 
@@ -975,6 +995,15 @@ mod tests {
         config.demo.frame_ancestors = "https://docs.example.com".into();
         config.demo.cookie_samesite = "sometimes".into();
         assert!(config.check_demo().is_err());
+        config.demo.cookie_samesite = "strict".into();
+        assert_eq!(config.demo.home_url(), Ok(None));
+        config.demo.home_url = " https://rave.example.com ".into();
+        assert!(config.check_demo().is_ok());
+        assert_eq!(config.demo.home_url(), Ok(Some("https://rave.example.com/".into())));
+        for bad in ["javascript:alert(1)", "rave.example.com", "ftp://rave.example.com/", "https://"] {
+            config.demo.home_url = bad.into();
+            assert!(config.check_demo().is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -21,9 +21,9 @@ interface AssignIdentityParams {
   identity_id: number | null;
 }
 
-/** Returns the set of capabilities the server has enabled. Fetched once on load, no auth required. */
-export function useServerCapability(cap: ServerCapability, whileLoading = true): boolean {
-  const { data } = useQuery({
+/** `GET /api/health`: capabilities and public server settings. No auth required. */
+export function useServerHealth() {
+  return useQuery({
     queryKey: ["health"],
     queryFn: () => apiGet<HealthResponse>("/health"),
     // Kept in the persisted cache for a quick start, but checked again on each
@@ -31,6 +31,11 @@ export function useServerCapability(cap: ServerCapability, whileLoading = true):
     // and never showed new features (Other accounts).
     staleTime: 5 * 60_000,
   });
+}
+
+/** Returns the set of capabilities the server has enabled. Fetched once on load, no auth required. */
+export function useServerCapability(cap: ServerCapability, whileLoading = true): boolean {
+  const { data } = useServerHealth();
   return data?.capabilities.includes(cap) ?? whileLoading;
 }
 

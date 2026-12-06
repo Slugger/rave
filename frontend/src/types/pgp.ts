@@ -15,6 +15,8 @@ export type ServerCapability =
 export type HealthResponse = {
   status: string;
   capabilities: ServerCapability[];
+  /** The demo banner's "About Rave" link (DEMO_HOME_URL), in demo mode only. */
+  demo_home_url?: string;
 };
 
 /** A stored PGP key summary returned by the list endpoint (no private key material). */

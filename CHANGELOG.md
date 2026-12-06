@@ -18,11 +18,19 @@ version may change configuration or behaviour. Details of each change are in
   `has:attachment` mark nothing, and `from:`/`subject:`/`filename:` mark only their field. A
   message opened from the results has the terms marked too: in the HTML frame by splitting its
   text nodes (no HTML is parsed or built), in plain-text mail as React text.
+- **Demo: an "About Rave" link in the banner** (Swedish "Om Rave") when `DEMO_HOME_URL` is set
+  (sent as `demo_home_url` in `GET /api/health` in demo mode; empty: no link). It opens in the top
+  window, so in the docs site's frame it takes the docs page there. On narrow screens the banner
+  reads "Demo · resets hourly · About Rave" so the link stays in view.
 
 ### Changed
 
 - **Quoted phrases reach the search index as phrases.** `"quarterly report"` used to lose its
   quotes before the index saw it and matched either word; it now matches the words in a row.
+- **deploy/demo: Traefik example.** A second router for static files (`/_next/static/`,
+  `/pdfjs/`, icons) with only the in-flight limits, and the request rate limit raised to 30 per
+  second with a burst of 120: a browser with an empty cache got 429 on some Next.js chunks and
+  stopped with a ChunkLoadError. The docs page's iframe example allows top navigation on a click.
 - The index's attachment match ignores negated terms when choosing which attachment to show, and
   a result no longer gets the subject's HTML snippet (with `<b>` shown as text) as its preview.
 

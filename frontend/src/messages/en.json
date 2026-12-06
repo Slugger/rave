@@ -2476,6 +2476,8 @@
   },
   "demo": {
     "banner": "Demo: made-up mail, resets every hour, nothing leaves this server",
+    "bannerShort": "Demo · resets hourly",
+    "about": "About Rave",
     "signingIn": "Opening the demo mailbox…",
     "signInFailed": "Could not open the demo. Try again in a moment.",
     "retry": "Try again",

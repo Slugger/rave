@@ -153,6 +153,7 @@ is a ready-made setup around it. Never set it on a server with real mail.
 | `DEMO_PASSWORD`           | none     | Its IMAP password (**required**; public anyway). |
 | `DEMO_NAME`               | none     | Display name of the demo identity (set at the first sign-in; visitors cannot change it). |
 | `DEMO_FRAME_ANCESTORS`    | none     | Origins that may show the demo in an iframe, space or comma separated (`https://docs.example.com`; `http://localhost:port` for trying it). Empty: only the demo's own pages. |
+| `DEMO_HOME_URL`           | none     | An http(s) page about Rave (e.g. the docs site) that the demo banner links to as *About Rave* (*Om Rave*), opened in the top window (`target="_top"`; a framing page needs `allow-top-navigation-by-user-activation` in the iframe's `sandbox`). Sent in `GET /api/health` as `demo_home_url` in demo mode. Empty: no link. |
 | `DEMO_COOKIE_SAMESITE`    | `strict` | `strict`, `lax` or `none`. Only `none` (sent as `SameSite=None; Secure; Partitioned`) keeps the session in a frame on **another site**; see below. |
 | `DEMO_MAX_BODY_KB`        | `32`     | Largest request body. |
 | `DEMO_MAX_MESSAGE_KB`     | `64`     | Largest draft save or message sent (no more than `DEMO_MAX_BODY_KB` either). |

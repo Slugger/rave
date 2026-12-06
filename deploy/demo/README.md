@@ -106,6 +106,7 @@ Recommended `.env` (besides `RAVE_IMAGE`):
 ```sh
 DEMO_COOKIE_SAMESITE=strict                       # the docs page is on the same site
 DEMO_FRAME_ANCESTORS=https://rave.example.com     # the docs site that frames the demo
+DEMO_HOME_URL=https://rave.example.com/           # "About Rave" in the demo's banner
 RAVE_MEMORY=384m
 DEMO_TRAEFIK=true                                 # routing on (seed turns it off while seeding)
 DEMO_COMPOSE_EXTRA="-f compose.traefik.yml"
@@ -158,8 +159,8 @@ services:
       - traefik.http.routers.rave-demo.tls.certresolver=letsencrypt
       - traefik.http.routers.rave-demo.middlewares=rave-demo-ratelimit,rave-demo-inflight-ip,rave-demo-inflight-all
       # Requests per client address (the connection's own address: Traefik is the edge).
-      - traefik.http.middlewares.rave-demo-ratelimit.ratelimit.average=20
-      - traefik.http.middlewares.rave-demo-ratelimit.ratelimit.burst=60
+      - traefik.http.middlewares.rave-demo-ratelimit.ratelimit.average=30
+      - traefik.http.middlewares.rave-demo-ratelimit.ratelimit.burst=120
       - traefik.http.middlewares.rave-demo-ratelimit.ratelimit.period=1s
       - traefik.http.middlewares.rave-demo-ratelimit.ratelimit.sourcecriterion.ipstrategy.depth=0
       # Requests in flight per client address (WebSockets count while open) ...
@@ -168,7 +169,20 @@ services:
       # ... and for everyone together.
       - traefik.http.middlewares.rave-demo-inflight-all.inflightreq.amount=300
       - traefik.http.middlewares.rave-demo-inflight-all.inflightreq.sourcecriterion.requesthost=true
+      # Static files (the app's JavaScript chunks, the PDF viewer, icons): no request rate
+      # limit, only the in-flight limits. A browser with an empty cache asks for many chunks
+      # at once; behind the rate limit some got 429 and the app stopped with a ChunkLoadError.
+      - traefik.http.routers.rave-demo-static.rule=Host(`demo.rave.example.com`) && (PathPrefix(`/_next/static/`) || PathPrefix(`/pdfjs/`) || PathRegexp(`^/(icon|apple-touch-icon|favicon)[^/]*$`))
+      - traefik.http.routers.rave-demo-static.priority=110
+      - traefik.http.routers.rave-demo-static.entrypoints=websecure
+      - traefik.http.routers.rave-demo-static.tls.certresolver=letsencrypt
+      - traefik.http.routers.rave-demo-static.service=rave-demo
+      - traefik.http.routers.rave-demo-static.middlewares=rave-demo-inflight-ip,rave-demo-inflight-all
 ```
+
+With two routers on one container, the second names its service: `rave-demo`, which
+`compose.yml` defines (`traefik.http.services.rave-demo.loadbalancer.server.port`). Its priority
+(110) puts the static router above the main one, whose priority is the length of its rule.
 
 `compose.yml` already sets `traefik.enable=${DEMO_TRAEFIK}`, the network and the port; do not set
 `traefik.enable` in the override (or route the demo from Traefik's file provider): `demo.sh seed`
@@ -192,9 +206,15 @@ mailbox ends on the day it was generated.
 
 ```html
 <iframe src="https://demo.rave.example.com/" title="Rave demo" width="100%" height="720"
-        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
+        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
         referrerpolicy="no-referrer" loading="lazy"></iframe>
 ```
+
+With `DEMO_HOME_URL` set, the banner ends in *About Rave* (Swedish *Om Rave*), which opens that
+page in the top window (`target="_top"`): framed by the docs site, the docs page itself goes
+there. The frame needs `allow-top-navigation-by-user-activation` for that (only a click may
+navigate the page around it). On narrow screens the banner is shortened to
+*Demo · resets hourly · About Rave*.
 
 The demo's banner links to its own privacy text (`/privacy.html` in demo mode): session cookies
 for 2 hours, local storage and a service worker, IP address and user agent in the session list
