@@ -22,6 +22,27 @@ type LaunchQueue = { setConsumer: (consumer: (params: { targetURL?: string }) =>
 let lastLink: { href: string; at: number } | null = null;
 
 /**
+ * A new message with the fields of a mailto: link (from a launch, or a link
+ * clicked in a plain-text message). Returns false when it is not one.
+ */
+export function openComposeFromMailto(href: string): boolean {
+  const fields = parseMailto(href);
+  if (!fields) return false;
+  useComposeStore.getState().openCompose();
+  const { isHtml } = useComposeStore.getState();
+  useComposeStore.setState({
+    to: fields.to,
+    cc: fields.cc,
+    bcc: fields.bcc,
+    showCc: fields.cc !== "",
+    showBcc: fields.bcc !== "",
+    subject: fields.subject,
+    body: fields.body ? (isHtml ? textToHtml(fields.body) : fields.body) : "",
+  });
+  return true;
+}
+
+/**
  * Opened from a mailto: link (the installed app is the system's mail handler,
  * see protocol_handlers in the manifest): start a new message with its fields.
  * With launch_handler "focus-existing", a link clicked while the app is open
@@ -41,19 +62,7 @@ export function useMailtoLaunch() {
         .then((data) => {
           if (cancelled || data.accounts.length === 0) return;
           clearPendingMailto();
-          const fields = parseMailto(href);
-          if (!fields) return;
-          useComposeStore.getState().openCompose();
-          const { isHtml } = useComposeStore.getState();
-          useComposeStore.setState({
-            to: fields.to,
-            cc: fields.cc,
-            bcc: fields.bcc,
-            showCc: fields.cc !== "",
-            showBcc: fields.bcc !== "",
-            subject: fields.subject,
-            body: fields.body ? (isHtml ? textToHtml(fields.body) : fields.body) : "",
-          });
+          openComposeFromMailto(href);
         })
         .catch(() => {
           // Not signed in: the layout goes to the login page; the link waits.

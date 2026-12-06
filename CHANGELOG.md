@@ -40,6 +40,12 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **Links in plain-text mail are clickable.** Web addresses (http, https and www., which opens as
+  https) open like links in HTML mail: a new tab without opener or referrer, the browser in the
+  Android app; email addresses start a new message in Rave. Punctuation, quotes and an unopened
+  closing bracket after a link stay outside it. Everything else is still plain text (no HTML is
+  parsed); linking is linear-time and stops after 200 000 characters or 5 000 links. The link
+  proxy (`LINK_PROXY_ENABLED`) still only rewrites HTML mail.
 - **Reminders of Rave's own events are pushed.** A reminder set on a local event never fired: the
   reminder loop only read Google events and did not run without Google. Local reminders (each
   occurrence of a series too) now go to browsers and the app like Google's, once each; a meeting

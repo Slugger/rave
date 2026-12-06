@@ -8,6 +8,7 @@ import { useServerCapability } from "@/hooks/usePgp";
 import type { EmailTheme } from "@/types/message";
 import { stripRemoteResources } from "@/lib/remoteResources";
 
+import { LinkifiedText } from "./LinkifiedText";
 export { hasRemoteResources } from "@/lib/remoteResources";
 
 interface EmailRendererProps {
@@ -615,7 +616,7 @@ export function EmailRenderer({
           data-testid="email-renderer-plaintext-static"
           className="whitespace-pre-wrap break-words p-4 text-sm leading-relaxed text-foreground"
         >
-          {text}
+          <LinkifiedText text={text} />
         </pre>
       );
     }
@@ -638,7 +639,7 @@ export function EmailRenderer({
               animationFillMode: "both",
             }}
           >
-            {text}
+            <LinkifiedText text={text} />
           </pre>
         );
       }
@@ -663,7 +664,7 @@ export function EmailRenderer({
                 animationDelay: shouldAnimateRich ? `${Math.min(index * 18, 320)}ms` : "0ms",
               }}
             >
-              {line}
+              <LinkifiedText text={line} />
               {index < lines.length - 1 ? "\n" : ""}
             </span>
           ))}
@@ -688,7 +689,7 @@ export function EmailRenderer({
           animationFillMode: "both",
         }}
       >
-        {text}
+        <LinkifiedText text={text} />
       </pre>
     );
   }
