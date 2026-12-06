@@ -23,6 +23,17 @@
         android:gravity="center"
         android:textIsSelectable="true" />
 
+    <TextView
+        android:id="@+id/error_diag"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:alpha="0.7"
+        android:gravity="center"
+        android:textAppearance="?android:attr/textAppearanceSmall"
+        android:textIsSelectable="true"
+        android:visibility="gone" />
+
     <Button
         android:id="@+id/error_retry"
         android:layout_width="wrap_content"

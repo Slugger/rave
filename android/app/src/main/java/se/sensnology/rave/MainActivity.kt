@@ -7,6 +7,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.Network
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
@@ -63,6 +64,7 @@ import se.sensnology.rave.core.ComposeMerge
 import se.sensnology.rave.core.ComposeRequest
 import se.sensnology.rave.core.Health
 import se.sensnology.rave.core.IntentParts
+import se.sensnology.rave.core.LoadError
 import se.sensnology.rave.core.NavAction
 import se.sensnology.rave.core.NavigationGuard
 import se.sensnology.rave.core.OAuthBounce
@@ -73,6 +75,7 @@ import se.sensnology.rave.core.Origin
 import se.sensnology.rave.core.OutboundQueue
 import se.sensnology.rave.core.PageMessage
 import se.sensnology.rave.core.PdfPreview
+import se.sensnology.rave.core.Reconnect
 import se.sensnology.rave.core.RecentOpens
 import se.sensnology.rave.core.ServerAddress
 import se.sensnology.rave.core.UnreadBadge
@@ -121,11 +124,26 @@ class MainActivity : ComponentActivity() {
     private var lastAttemptNewToken = false
     private val pendingBeforeSetup = ArrayList<Intent>()
 
+    // Getting back after a failed load (network switch): see Reconnect and android/README.md.
+    private val reconnect = Reconnect()
+    private lateinit var networkWatcher: NetworkWatcher
+    /** The current main-frame load failed (reset when a new one starts). */
+    private var mainFrameFailed = false
+    /** The error screen shows a load error (not TLS): automatic tries apply. */
+    private var networkError = false
+    private var lastErrorLabel: String? = null
+    private var lastProbeError: String? = null
+    private var probing = false
+    private var foreground = false
+    private val autoRetry = Runnable { attemptReconnect("timer") }
+    private val silentRetry = Runnable { retryLoad("silent retry") }
+
     private lateinit var content: FrameLayout
     private lateinit var topBar: View
     private lateinit var topTitle: TextView
     private lateinit var setupView: View
     private lateinit var errorView: View
+    private lateinit var errorDiag: TextView
     private lateinit var addressInput: EditText
     private lateinit var connectButton: Button
     private lateinit var continueButton: Button
@@ -174,6 +192,7 @@ class MainActivity : ComponentActivity() {
         prefs = Prefs(this)
         downloads = Downloads(this)
         bindViews()
+        networkWatcher = NetworkWatcher(this, main) { info, reason -> onNetworkChanged(info != null, reason) }
         onBackPressedDispatcher.addCallback(this, backCallback)
         PushEvents.tokenChanged = { main.post { maybeReregisterPush() } }
 
@@ -190,10 +209,18 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        foreground = true
+        networkWatcher.start()
+    }
+
     override fun onResume() {
         super.onResume()
         AppState.activityResumed = true
         webView?.onResume()
+        // Back from the background with the error showing: try again (the network may differ now).
+        if (showingNetworkError()) scheduleReconnect("foreground", FOREGROUND_DELAY_MS)
     }
 
     override fun onPause() {
@@ -203,8 +230,17 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        foreground = false
+        networkWatcher.stop()
+        main.removeCallbacks(autoRetry)
+        super.onStop()
+    }
+
     override fun onDestroy() {
         PushEvents.tokenChanged = null
+        main.removeCallbacks(autoRetry)
+        main.removeCallbacks(silentRetry)
         fileCallback?.onReceiveValue(null)
         fileCallback = null
         printer.releaseAll()
@@ -231,6 +267,7 @@ class MainActivity : ComponentActivity() {
         topTitle = findViewById(R.id.top_title)
         setupView = findViewById(R.id.setup)
         errorView = findViewById(R.id.error)
+        errorDiag = findViewById(R.id.error_diag)
         addressInput = findViewById(R.id.address)
         connectButton = findViewById(R.id.connect)
         continueButton = findViewById(R.id.continue_anyway)
@@ -249,12 +286,7 @@ class MainActivity : ComponentActivity() {
         }
         findViewById<ImageButton>(R.id.top_close).setOnClickListener { origin?.let { loadMain(it.url(START_PATH)) } }
         findViewById<ImageButton>(R.id.top_menu).setOnClickListener { showMenu(it) }
-        findViewById<Button>(R.id.error_retry).setOnClickListener {
-            errorView.visibility = View.GONE
-            val o = origin ?: return@setOnClickListener
-            val target = mainFrameTarget?.takeIf { Origin.of(it) != null } ?: o.url(START_PATH)
-            loadMain(target)
-        }
+        findViewById<Button>(R.id.error_retry).setOnClickListener { onRetryPressed() }
         findViewById<Button>(R.id.error_change_server).setOnClickListener { confirmChangeServer() }
     }
 
@@ -336,13 +368,16 @@ class MainActivity : ComponentActivity() {
         ensureLoaded()
     }
 
-    /** `GET <origin>/api/health`, with the WebView's cookies (an auth proxy may need them). */
-    private fun fetchHealth(o: Origin): Health {
+    /**
+     * `GET <origin>/api/health`, with the WebView's cookies (an auth proxy may need them). With
+     * [network], bound to that network (its DNS too): the reachability probe after a failed load.
+     */
+    private fun fetchHealth(o: Origin, network: Network? = null, timeoutMs: Int = 15_000): Health {
         val url = o.url("/api/health")
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val conn = (network?.openConnection(URL(url)) ?: URL(url).openConnection()) as HttpURLConnection
         try {
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 15_000
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
             conn.instanceFollowRedirects = true
             conn.setRequestProperty("Accept", "application/json")
             CookieManager.getInstance().getCookie(url)?.let { conn.setRequestProperty("Cookie", it) }
@@ -428,10 +463,15 @@ class MainActivity : ComponentActivity() {
         loadMain(o.url(START_PATH) + (hash ?: ""))
     }
 
-    private fun loadMain(url: String) {
+    /** Loads [url] in the WebView; with [keepError] the error screen stays until the page has loaded. */
+    private fun loadMain(url: String, keepError: Boolean = false) {
         val wv = webView ?: return
         loaded = true
-        errorView.visibility = View.GONE
+        mainFrameFailed = false
+        if (!keepError) {
+            errorView.visibility = View.GONE
+            networkError = false
+        }
         mainFrameTarget = url
         if (Origin.of(url) == origin) lastInsidePath = Uri.parse(url).path
         wv.loadUrl(url)
@@ -466,6 +506,7 @@ class MainActivity : ComponentActivity() {
             val action = NavigationGuard.decide(url, o, request.isForMainFrame, allowForeign)
             if (action == NavAction.INSIDE) {
                 if (request.isForMainFrame) {
+                    mainFrameFailed = false
                     mainFrameTarget = url
                     if (Origin.of(url) == o) lastInsidePath = request.url.path
                 }
@@ -485,6 +526,7 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            if (view === webView && !mainFrameFailed && url != null && !url.startsWith("about:")) onPageLoaded(view)
             updateTopBar(url)
             updateBack()
         }
@@ -494,9 +536,9 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (!request.isForMainFrame) return
+            if (!request.isForMainFrame || view !== webView) return
             if (error.errorCode == ERROR_UNSUPPORTED_SCHEME) return
-            showError(getString(R.string.error_load_title), "${error.description} (${request.url.host ?: request.url})")
+            onMainFrameError(error.errorCode, error.description, request.url)
         }
 
         /** Never proceeds: the connection stops and the reason is shown. */
@@ -505,21 +547,17 @@ class MainActivity : ComponentActivity() {
             handler.cancel()
             val target = Origin.of(mainFrameTarget ?: view.url)
             if (target != null && Origin.of(error.url) == target) {
-                showError(getString(R.string.error_tls_title), getString(R.string.ssl_detail, sslReason(error), target.host))
+                Log.i(TAG, "TLS error on ${target.host}: ${error.primaryError}")
+                main.removeCallbacks(silentRetry)
+                main.removeCallbacks(autoRetry)
+                networkError = false
+                showError(getString(R.string.error_tls_title), getString(R.string.ssl_detail, sslReason(error), target.host), null)
             }
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             Log.w(TAG, "WebView renderer gone (crash=${detail.didCrash()}); recreating")
-            if (view === webView) {
-                content.removeView(view)
-                view.destroy()
-                webView = null
-                loaded = false
-                outbound.onPageGone()
-                startWeb()
-                ensureLoaded()
-            }
+            if (view === webView) recreateWebView { ensureLoaded() }
             return true
         }
     }
@@ -639,11 +677,184 @@ class MainActivity : ComponentActivity() {
         menu.show()
     }
 
-    private fun showError(title: String, detail: String) {
+    private fun showError(title: String, detail: String, diag: String?) {
         findViewById<TextView>(R.id.error_title).text = title
         findViewById<TextView>(R.id.error_detail).text = detail
+        setDiag(diag)
         errorView.visibility = View.VISIBLE
+        webView?.visibility = View.VISIBLE
         updateBack()
+    }
+
+    /** The small diagnostics line on the error screen (error name, network, probe result). */
+    private fun setDiag(text: String?) {
+        errorDiag.text = text ?: ""
+        errorDiag.visibility = if (text.isNullOrEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun diagText(status: String? = null): String = listOfNotNull(
+        status,
+        lastErrorLabel,
+        getString(R.string.error_diag_network, networkWatcher.describe()),
+        lastProbeError?.let { getString(R.string.error_diag_probe, it) },
+    ).joinToString("\n")
+
+    // ---------------------------------------------------------------- reconnecting
+
+    private fun showingNetworkError(): Boolean = networkError && errorView.visibility == View.VISIBLE
+
+    /** Where a new try goes: the page that failed, or the start page. */
+    private fun retryTarget(o: Origin): String = mainFrameTarget?.takeIf { Origin.of(it) != null } ?: o.url(START_PATH)
+
+    /** A main-frame load failed: retry quietly, recreate the WebView, or show the error screen. */
+    private fun onMainFrameError(code: Int, description: CharSequence?, url: Uri) {
+        // The TLS error screen stays (its load also ends in an error).
+        if (errorView.visibility == View.VISIBLE && !networkError) return
+        mainFrameFailed = true
+        val label = LoadError.label(code, description)
+        val transient = LoadError.isTransient(code, description)
+        lastErrorLabel = label
+        Log.i(TAG, "Load failed: $label on ${url.host} (transient=$transient; ${networkWatcher.describe()})")
+        when (val next = reconnect.onLoadError(transient)) {
+            is Reconnect.OnError.RetrySilently -> {
+                Log.i(TAG, "Retrying quietly in ${next.delayMs} ms")
+                // Not the WebView's own error page meanwhile.
+                if (errorView.visibility != View.VISIBLE) webView?.visibility = View.INVISIBLE
+                main.removeCallbacks(silentRetry)
+                main.postDelayed(silentRetry, next.delayMs)
+            }
+            Reconnect.OnError.Recreate -> {
+                Log.i(TAG, "The server answers the app but the WebView keeps failing: recreating the WebView")
+                val o = origin ?: return
+                val target = retryTarget(o)
+                val keep = errorView.visibility == View.VISIBLE
+                recreateWebView { loadMain(target, keepError = keep) }
+            }
+            Reconnect.OnError.ShowError -> {
+                main.removeCallbacks(silentRetry)
+                networkError = true
+                showError(getString(R.string.error_load_title), "${description ?: label} (${url.host ?: url})", diagText())
+                scheduleAutoRetry()
+            }
+        }
+    }
+
+    private fun onPageLoaded(view: WebView) {
+        main.removeCallbacks(silentRetry)
+        main.removeCallbacks(autoRetry)
+        reconnect.onLoaded()
+        view.visibility = View.VISIBLE
+        if (showingNetworkError()) {
+            Log.i(TAG, "Reconnected (${networkWatcher.describe()})")
+            errorView.visibility = View.GONE
+            updateBack()
+        }
+        networkError = false
+        lastErrorLabel = null
+        lastProbeError = null
+    }
+
+    /** A quiet retry of the page that failed (no probe: a network switch is usually over in a second). */
+    private fun retryLoad(reason: String) {
+        val o = origin ?: return
+        val target = retryTarget(o)
+        Log.i(TAG, "Loading again ($reason)")
+        loadMain(target, keepError = errorView.visibility == View.VISIBLE)
+    }
+
+    private fun onRetryPressed() {
+        Log.i(TAG, "Try again pressed")
+        reconnect.restartBackoff()
+        if (!networkError) {
+            // The TLS screen: plain reload, as before.
+            val o = origin ?: return
+            loadMain(retryTarget(o))
+            return
+        }
+        attemptReconnect("button", manual = true)
+    }
+
+    private fun onNetworkChanged(available: Boolean, reason: String) {
+        // Chromium learns of the new network too; navigator.onLine follows this.
+        webView?.setNetworkAvailable(available)
+        if (!showingNetworkError()) return
+        setDiag(diagText())
+        if (available) {
+            reconnect.restartBackoff()
+            scheduleReconnect("network $reason", NETWORK_SETTLE_MS)
+        }
+    }
+
+    private fun scheduleReconnect(reason: String, delayMs: Long) {
+        if (!foreground) return
+        Log.i(TAG, "Reconnect in $delayMs ms ($reason)")
+        main.removeCallbacks(autoRetry)
+        main.postDelayed(autoRetry, delayMs)
+    }
+
+    /** The next automatic try while the error shows (backoff), unless the app is in the background. */
+    private fun scheduleAutoRetry() {
+        if (!foreground || !showingNetworkError()) return
+        val delay = reconnect.nextAutoDelay()
+        if (delay == null) {
+            Log.i(TAG, "No more automatic tries until the network changes or the app comes back")
+            return
+        }
+        scheduleReconnect("backoff", delay)
+    }
+
+    /**
+     * Asks the server with the app's own HTTP client on the current default network first; only
+     * when it answers is the WebView loaded again (or recreated, see [Reconnect]). A [manual] try
+     * loads the page even when the probe failed, so a probe that is wrong never locks the user out.
+     */
+    private fun attemptReconnect(reason: String, manual: Boolean = false) {
+        val o = origin ?: return
+        if (probing || webView == null || !showingNetworkError()) return
+        main.removeCallbacks(autoRetry)
+        probing = true
+        val network = networkWatcher.activeNetwork()
+        setDiag(diagText(getString(R.string.error_checking)))
+        Log.i(TAG, "Reconnect ($reason): asking ${o.host} on ${networkWatcher.describe()}")
+        io.execute {
+            val problem: String? = try {
+                fetchHealth(o, network, PROBE_TIMEOUT_MS)
+                null
+            } catch (e: IOException) {
+                "${e.javaClass.simpleName}: ${e.message ?: ""}".trimEnd(':', ' ')
+            } catch (e: RuntimeException) {
+                e.javaClass.simpleName
+            }
+            main.post {
+                probing = false
+                if (isDestroyed || origin != o || !showingNetworkError()) return@post
+                reconnect.onProbe(problem == null)
+                lastProbeError = problem
+                if (problem == null) {
+                    Log.i(TAG, "The server answers; loading the page again")
+                    webView?.setNetworkAvailable(true)
+                    setDiag(diagText(getString(R.string.error_reconnecting)))
+                    loadMain(retryTarget(o), keepError = true)
+                } else {
+                    Log.i(TAG, "The server does not answer: $problem")
+                    setDiag(diagText())
+                    if (manual) loadMain(retryTarget(o), keepError = true) else scheduleAutoRetry()
+                }
+            }
+        }
+    }
+
+    /** A new WebView in place of the current one (renderer gone, or its network state stuck). */
+    private fun recreateWebView(then: () -> Unit) {
+        val old = webView ?: return
+        main.removeCallbacks(silentRetry)
+        content.removeView(old)
+        old.destroy()
+        webView = null
+        loaded = false
+        outbound.onPageGone()
+        startWeb()
+        then()
     }
 
     private fun sslReason(error: SslError): String = getString(
@@ -1244,6 +1455,9 @@ class MainActivity : ComponentActivity() {
         private const val BACK_TIMEOUT_MS = 600L
         private const val MENU_RELOAD = 1
         private const val MENU_CHANGE_SERVER = 2
+        private const val NETWORK_SETTLE_MS = 1_500L
+        private const val FOREGROUND_DELAY_MS = 500L
+        private const val PROBE_TIMEOUT_MS = 8_000
 
         /** The server's device list was asked (on the first `ready`) since this process started. */
         private var listingCheckedThisProcess = false

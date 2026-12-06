@@ -86,6 +86,28 @@ WebAuthn is turned on (`WEB_AUTHENTICATION_SUPPORT_FOR_APP`) when the WebView su
 start the WebView major version is checked (warning once per version below 120 or without
 `WEB_MESSAGE_LISTENER`). The user agent gets ` RaveMail/<version>` appended.
 
+### Network switches and the error screen
+
+Walking out of Wi-Fi onto mobile data (with a VPN up or not) can fail a page load with
+`ERR_NETWORK_CHANGED` or `ERR_NAME_NOT_RESOLVED` while the new network or its DNS settles, and the
+WebView's network state may stay stale. `core/Reconnect.kt` decides (unit-tested), the activity acts:
+
+- A main-frame load that fails with a network error (network changed, disconnected, name not
+  resolved, `ERR_CONNECTION_*`, timeouts) is retried quietly after 1 s and 3 s before the error
+  screen shows; other errors show at once. The WebView's own error page is hidden meanwhile.
+- `NetworkWatcher` follows the default network (`registerDefaultNetworkCallback`, needs
+  `ACCESS_NETWORK_STATE`). Another network, another transport under the VPN, validated now or other
+  DNS servers: with the error screen showing, a new try after 1.5 s. Coming to the foreground with
+  it showing: a new try after 0.5 s. Otherwise tries back off (2, 5, 10, 30, 60 s; ten in a row).
+  `WebView.setNetworkAvailable` follows the default network.
+- A try (and "Try again") first asks `/api/health` with the app's own `HttpURLConnection` bound to
+  the current default network (its DNS too). Only when the server answers is the page loaded again
+  behind the error screen, which goes away once the page has loaded. If the server answers but
+  the WebView still fails twice, the WebView is recreated (as after a renderer crash) and loads
+  the page again. "Try again" loads the page even when the probe failed.
+- The error screen shows the error name, the network ("VPN over mobile data, validated, DNS …")
+  and the probe's result in small text. Every step is logged: `adb logcat -s Rave`.
+
 ### Navigation guard
 
 Origins are compared parsed (scheme, host, port). Same origin loads inside; `http(s)` elsewhere

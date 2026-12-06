@@ -40,6 +40,14 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **The Android app recovers after a network switch.** Leaving Wi-Fi for mobile data could leave
+  the app on "Could not load Rave", and "Try again" kept failing until the app was restarted. A
+  load that fails with a network error is now retried quietly (1 s, 3 s) before the error shows;
+  with the error showing, the app tries again when the default network changes (another network,
+  validated, other DNS), when it comes to the foreground, and with backoff. Each try first asks
+  the server with the app's own HTTP client on the current network, and the WebView is recreated
+  when the server answers but the WebView still fails. The error screen names the error and the
+  network; `adb logcat -s Rave` shows each step.
 - **Links in plain-text mail are clickable.** Web addresses (http, https and www., which opens as
   https) open like links in HTML mail: a new tab without opener or referrer, the browser in the
   Android app; email addresses start a new message in Rave. Punctuation, quotes and an unopened

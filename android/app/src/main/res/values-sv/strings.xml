@@ -27,6 +27,10 @@
     <string name="error_load_title">Kunde inte ladda Rave</string>
     <string name="error_tls_title">Anslutningen är inte betrodd</string>
     <string name="error_retry">Försök igen</string>
+    <string name="error_checking">Kontrollerar anslutningen…</string>
+    <string name="error_reconnecting">Servern svarar; laddar Rave igen…</string>
+    <string name="error_diag_network">Nätverk: %1$s</string>
+    <string name="error_diag_probe">Appens egen förfrågan: %1$s</string>
     <string name="ssl_untrusted">Certifikatet kommer inte från en betrodd utfärdare</string>
     <string name="ssl_expired">Certifikatet har gått ut</string>
     <string name="ssl_not_yet_valid">Certifikatet är inte giltigt ännu</string>

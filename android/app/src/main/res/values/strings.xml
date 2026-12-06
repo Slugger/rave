@@ -30,6 +30,10 @@
     <string name="error_load_title">Could not load Rave</string>
     <string name="error_tls_title">Untrusted connection</string>
     <string name="error_retry">Try again</string>
+    <string name="error_checking">Checking the connection…</string>
+    <string name="error_reconnecting">The server answers; loading Rave again…</string>
+    <string name="error_diag_network">Network: %1$s</string>
+    <string name="error_diag_probe">The app\'s own request: %1$s</string>
     <string name="ssl_untrusted">The certificate is not from a trusted authority</string>
     <string name="ssl_expired">The certificate has expired</string>
     <string name="ssl_not_yet_valid">The certificate is not valid yet</string>
