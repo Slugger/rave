@@ -296,3 +296,20 @@ select option {
 .settings-flash {
   animation: settings-flash 2s ease-out;
 }
+
+/* Search terms marked in search results (<mark>). A soft yellow behind the
+   normal text colour: readable in both themes (WCAG AA, contrast above 4.5:1). */
+:root {
+  --search-hit: hsl(48 96% 76%);
+  --search-hit-foreground: hsl(20 15% 10%);
+}
+.dark {
+  --search-hit: hsl(42 55% 30%);
+  --search-hit-foreground: hsl(40 30% 96%);
+}
+mark.search-hit {
+  background-color: var(--search-hit);
+  color: var(--search-hit-foreground);
+  border-radius: 2px;
+  padding: 0 1px;
+}

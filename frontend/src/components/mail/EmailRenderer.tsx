@@ -7,6 +7,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import { useServerCapability } from "@/hooks/usePgp";
 import type { EmailTheme } from "@/types/message";
 import { stripRemoteResources } from "@/lib/remoteResources";
+import { markSearchTerms, searchTermPattern } from "@/lib/highlight";
 
 import { LinkifiedText } from "./LinkifiedText";
 export { hasRemoteResources } from "@/lib/remoteResources";
@@ -89,6 +90,14 @@ export function EmailRenderer({
   const imageProxyOn = useServerCapability("image_proxy", false);
 
   const appTheme = useUiStore((state) => state.theme);
+  // Opened from a search: its terms are marked in the message.
+  const searchActive = useUiStore((state) => state.searchActive);
+  const searchQuery = useUiStore((state) => state.searchQuery);
+  const searchPattern = useMemo(
+    () => (searchActive ? searchTermPattern(searchQuery) : null),
+    [searchActive, searchQuery],
+  );
+  const searchPatternRef = useRef(searchPattern);
   const effectiveAnimationMode = useUiStore((state) => state.effectiveAnimationMode);
   const resolvedTheme = resolveEmailView(theme, emailTheme, lightEmailsDark, appTheme);
   const [prevTrack, setPrevTrack] = useState<{
@@ -145,6 +154,9 @@ export function EmailRenderer({
           link.setAttribute("rel", "noopener noreferrer");
         });
 
+        // The search terms, in the message's text nodes (no HTML is parsed).
+        markSearchTerms(body, searchPatternRef.current);
+
         // Use the container height as a minimum so email bg fills the pane
         const containerHeight = iframe.parentElement?.clientHeight ?? 0;
         let lastHeight = 0;
@@ -186,6 +198,19 @@ export function EmailRenderer({
       iframe.style.height = "600px";
     }
   }, []);
+
+  // A search changed while the message is open: mark its terms instead.
+  useEffect(() => {
+    searchPatternRef.current = searchPattern;
+    const body = iframeRef.current?.contentDocument?.body;
+    if (body) {
+      try {
+        markSearchTerms(body, searchPattern);
+      } catch {
+        // The frame is not readable (yet): its load handler marks them.
+      }
+    }
+  }, [searchPattern]);
 
   // Memoize the heavy HTML processing — regex replacements, CSS generation, etc.
   // This only re-runs when the actual inputs change, not on every render.
@@ -616,7 +641,7 @@ export function EmailRenderer({
           data-testid="email-renderer-plaintext-static"
           className="whitespace-pre-wrap break-words p-4 text-sm leading-relaxed text-foreground"
         >
-          <LinkifiedText text={text} />
+          <LinkifiedText text={text} highlight={searchPattern} />
         </pre>
       );
     }
@@ -639,7 +664,7 @@ export function EmailRenderer({
               animationFillMode: "both",
             }}
           >
-            <LinkifiedText text={text} />
+            <LinkifiedText text={text} highlight={searchPattern} />
           </pre>
         );
       }
@@ -664,7 +689,7 @@ export function EmailRenderer({
                 animationDelay: shouldAnimateRich ? `${Math.min(index * 18, 320)}ms` : "0ms",
               }}
             >
-              <LinkifiedText text={line} />
+              <LinkifiedText text={line} highlight={searchPattern} />
               {index < lines.length - 1 ? "\n" : ""}
             </span>
           ))}
@@ -689,7 +714,7 @@ export function EmailRenderer({
           animationFillMode: "both",
         }}
       >
-        <LinkifiedText text={text} />
+        <LinkifiedText text={text} highlight={searchPattern} />
       </pre>
     );
   }

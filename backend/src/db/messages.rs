@@ -710,6 +710,21 @@ pub fn mark_index_failure(conn: &Connection, folder: &str, uid: u32) -> Result<(
     .map_err(|e| format!("Failed to mark index failure: {e}"))
 }
 
+/// A message's plain-text and HTML parts, either possibly missing.
+pub type BodyParts = (Option<String>, Option<String>);
+
+/// The cached plain-text and HTML parts of a message (`None` when its body
+/// is not cached).
+pub fn cached_body_parts(conn: &Connection, folder: &str, uid: u32) -> Result<Option<BodyParts>, String> {
+    conn.query_row(
+        "SELECT body_text, body_html FROM messages WHERE folder = ?1 AND uid = ?2 AND body_cached = 1",
+        params![folder, uid],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+    .map_err(|e| format!("Failed to get cached body: {e}"))
+}
+
 /// Return the cached body if `body_cached = 1`, otherwise `None`.
 pub fn get_cached_body(
     conn: &Connection,

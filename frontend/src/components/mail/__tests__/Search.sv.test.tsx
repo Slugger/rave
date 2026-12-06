@@ -111,6 +111,37 @@ describe("search in Swedish", () => {
     expect(screen.getByText("Match in attachment: xylofon.jpg")).toBeTruthy();
   });
 
+  it("marks the search terms in the subject, sender, preview and attachment", () => {
+    const hit = {
+      ...result(1, "Offert på xylofon"),
+      snippet: "Hej, här är <i>xylofon</i>-offerten",
+      highlights: { subject: [[10, 17]], from_name: [[0, 5]], from_address: [], snippet: [[15, 22]] },
+      attachment_match: {
+        name: "xylofon.pdf", snippet: "", name_highlights: [[0, 7]], snippet_highlights: [],
+      },
+    };
+    const inText = {
+      ...result(2, "Pris"),
+      has_attachments: true,
+      attachment_match: {
+        name: "pris.pdf", snippet: "En xylofon kostar 500 kr", name_highlights: [], snippet_highlights: [[3, 10]],
+      },
+    };
+    mockUseSearch.mockReturnValue({
+      isLoading: false, isError: false, isFetchingNextPage: false, hasNextPage: false, fetchNextPage: vi.fn(),
+      data: { pages: [{ total_count: 2, results: [hit, inText], query: "xylofon", server_search: false }], pageParams: [0] },
+    });
+    renderWithIntl(<SearchResults />, { locale: "sv" });
+    const marks = [...document.querySelectorAll("mark.search-hit")].map((m) => m.textContent);
+    expect(marks).toEqual(["Alice", "xylofon", "xylofon", "xylofon", "xylofon"]);
+    // The preview is text: its markup is not made into elements.
+    expect(screen.getByTestId("search-snippet").textContent).toBe("Hej, här är <i>xylofon</i>-offerten");
+    expect(document.querySelector("[data-testid=search-snippet] i")).toBeNull();
+    // The label around a marked file name reads as before.
+    const labels = [...document.querySelectorAll("[data-testid=attachment-match]")].map((m) => m.textContent);
+    expect(labels).toEqual(["Träff i bilaga: xylofon.pdf", "Träff i bilaga: pris.pdf– En xylofon kostar 500 kr"]);
+  });
+
   it("names the filename: operator in the tips", () => {
     renderWithIntl(<SearchBar />, { locale: "sv" });
     fireEvent.click(screen.getByLabelText("Söktips"));

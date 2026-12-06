@@ -3,12 +3,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use serde::Serialize;
+
+use super::highlight::{Highlighter, Target};
 use tantivy::collector::{Count, TopDocs};
 use tantivy::query::{BooleanQuery, Occur, QueryParser, RangeQuery, TermQuery};
 use tantivy::schema::{
     Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, INDEXED, STORED, STRING, TEXT,
 };
-use tantivy::snippet::SnippetGenerator;
 use tantivy::schema::Value;
 use tantivy::{doc, Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument, Term};
 
@@ -50,7 +51,6 @@ pub struct SearchResult {
     pub uid: u32,
     pub folder: String,
     pub score: f32,
-    pub snippet: String,
     /// The query matched this attachment (its text or its name).
     pub attachment: Option<AttachmentHit>,
 }
@@ -593,27 +593,12 @@ impl UserIndex {
             )
             .map_err(|e| format!("Search failed: {e}"))?;
 
-        // Build a snippet generator for the subject field.
-        let mut snippet_generator =
-            SnippetGenerator::create(&searcher, &combined_query, self.fields.subject)
-                .map_err(|e| format!("Failed to create snippet generator: {e}"))?;
-        snippet_generator.set_max_num_chars(200);
-        // Which attachment matched, when one did (no terms: no generator).
-        let mut term_fields = std::collections::HashSet::new();
-        tantivy::query::Query::query_terms(&combined_query, &mut |term: &Term, _| {
-            term_fields.insert(term.field());
-        });
-        let attachment_generator = |field: Field| {
-            if !term_fields.contains(&field) {
-                return None;
-            }
-            SnippetGenerator::create(&searcher, &combined_query, field).ok().map(|mut g| {
-                g.set_max_num_chars(160);
-                g
-            })
-        };
-        let text_snippets = attachment_generator(self.fields.attachment_text);
-        let name_snippets = attachment_generator(self.fields.attachment_names);
+        // Which attachment matched: the query's own terms (not the negated
+        // ones), on this page of results only.
+        let mut highlighter = Highlighter::parse(&query.text);
+        if let Some(ref filename) = query.filename {
+            highlighter.add_filename(filename);
+        }
 
         let mut results = Vec::new();
         for (i, (score, doc_address)) in top_docs.into_iter().enumerate() {
@@ -636,20 +621,12 @@ impl UserIndex {
                 .unwrap_or("")
                 .to_string();
 
-            let snippet = snippet_generator.snippet_from_doc(&retrieved_doc);
-            let snippet_html = snippet.to_html();
-
-            let attachment = if text_snippets.is_some() || name_snippets.is_some() {
-                self.attachment_hit(&retrieved_doc, text_snippets.as_ref(), name_snippets.as_ref())
-            } else {
-                None
-            };
+            let attachment = if highlighter.is_empty() { None } else { self.attachment_hit(&retrieved_doc, &highlighter) };
 
             results.push(SearchResult {
                 uid: uid_val,
                 folder: folder_val,
                 score,
-                snippet: snippet_html,
                 attachment,
             });
         }
@@ -739,26 +716,23 @@ impl UserIndex {
 
     /// The attachment a result matched: the first whose text holds a query
     /// term (with the text around it), else the first whose name does.
-    fn attachment_hit(&self, doc: &TantivyDocument, text_snippets: Option<&SnippetGenerator>, name_snippets: Option<&SnippetGenerator>) -> Option<AttachmentHit> {
+    fn attachment_hit(&self, doc: &TantivyDocument, highlighter: &Highlighter) -> Option<AttachmentHit> {
         let fields = self.attachment_fields_of(doc);
-        if let Some(generator) = text_snippets {
-            for t in fields.texts.iter().flatten() {
-                let snippet = generator.snippet(&t.text);
-                if !snippet.is_empty() {
-                    return Some(AttachmentHit { name: t.name.clone(), snippet: snippet.fragment().trim().to_string() });
-                }
+        for t in fields.texts.iter().flatten() {
+            if let Some(snippet) = highlighter.fragment(Target::AttachmentText, &t.text, ATTACHMENT_SNIPPET_CHARS) {
+                return Some(AttachmentHit { name: t.name.clone(), snippet });
             }
         }
-        if let Some(generator) = name_snippets {
-            for name in &fields.names {
-                if !generator.snippet(name).is_empty() {
-                    return Some(AttachmentHit { name: name.clone(), snippet: String::new() });
-                }
-            }
-        }
-        None
+        fields
+            .names
+            .iter()
+            .find(|name| !highlighter.byte_ranges(Target::AttachmentName, name).is_empty())
+            .map(|name| AttachmentHit { name: name.clone(), snippet: String::new() })
     }
 }
+
+/// Longest text shown around a match in an attachment, in characters.
+const ATTACHMENT_SNIPPET_CHARS: usize = 160;
 
 #[cfg(test)]
 mod tests {

@@ -9,6 +9,7 @@ use crate::db;
 use crate::error::AppError;
 use crate::folder_cipher::FolderId;
 use crate::search::engine::{SearchEngine, SearchQuery};
+use crate::search::highlight::{Highlighter, Target};
 
 // ---------------------------------------------------------------------------
 // Search query parser
@@ -62,7 +63,7 @@ fn parse_search_query(input: &str) -> ParsedQuery {
             None => (false, token.as_str()),
         };
         let Some((operator, value)) = split_operator(bare) else {
-            text_parts.push(token);
+            text_parts.push(requote(&token));
             continue;
         };
         let op = operator.to_lowercase();
@@ -113,12 +114,25 @@ fn parse_search_query(input: &str) -> ParsedQuery {
         };
         if !handled {
             // Unknown operator, treat as plain text
-            text_parts.push(token);
+            text_parts.push(requote(&token));
         }
     }
 
     p.text = text_parts.join(" ");
     p
+}
+
+/// A quoted phrase (a token with spaces: the quotes were taken off) quoted
+/// again, so the index searches the words in a row.
+fn requote(token: &str) -> String {
+    if !token.contains(char::is_whitespace) {
+        return token.to_string();
+    }
+    let (sign, rest) = match token.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", token),
+    };
+    format!("{sign}\"{}\"", rest.replace('"', ""))
 }
 
 /// Tokenize a query string, respecting quoted values attached to operators.
@@ -374,6 +388,22 @@ pub struct SearchResultItem {
     pub tags: Vec<crate::db::tags::MessageTag>,
     /// The query matched in this attachment (its text or its name).
     pub attachment_match: Option<AttachmentMatch>,
+    /// Where the search terms are in `subject`, `from_name`, `from_address`
+    /// and `snippet`.
+    pub highlights: SearchHighlights,
+}
+
+/// Matched search terms in a result's plain-text fields, each a list of
+/// `[start, end)` ranges in UTF-16 code units (JavaScript string indices),
+/// sorted and not overlapping. Never HTML.
+#[derive(Serialize, Clone, Default, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+pub struct SearchHighlights {
+    pub subject: Vec<[u32; 2]>,
+    pub from_name: Vec<[u32; 2]>,
+    pub from_address: Vec<[u32; 2]>,
+    pub snippet: Vec<[u32; 2]>,
 }
 
 /// Where in a message's attachments a search matched.
@@ -386,6 +416,10 @@ pub struct AttachmentMatch {
     /// Plain text around the match in the attachment (empty when the name
     /// matched). Untrusted: show it as text, never as HTML.
     pub snippet: String,
+    /// Where the search terms are in `name` (see [`SearchHighlights`]).
+    pub name_highlights: Vec<[u32; 2]>,
+    /// Where the search terms are in `snippet`.
+    pub snippet_highlights: Vec<[u32; 2]>,
 }
 
 // ---------------------------------------------------------------------------
@@ -488,7 +522,8 @@ pub async fn search_messages(
     let filename = parsed.filename.clone();
     let server_search = server_search_wanted(&config, &db_pool_manager, &session.user_hash).await;
     if !params.server {
-        let text_clone = parsed.text.clone();
+        // Quotes only mean something to the index.
+        let text_clone = parsed.text.replace('"', "");
         let folder_clone = folder.clone();
         let from_clone = from.clone();
         let to_clone = to.clone();
@@ -537,6 +572,7 @@ pub async fn search_messages(
                 snippet: msg.snippet,
                 tags: Vec::new(),
                 attachment_match: None,
+                highlights: SearchHighlights::default(),
             }
         }));
 
@@ -580,8 +616,13 @@ pub async fn search_messages(
                         continue;
                     }
                     if let Ok(Some(msg)) = db::messages::get_single_message(conn, &sr.folder, sr.uid) {
-                        let attachment = sr.attachment.as_ref().map(|a| AttachmentMatch { name: a.name.clone(), snippet: a.snippet.clone() });
-                        items.push((sr.score, sr.snippet.clone(), attachment, msg));
+                        let attachment = sr.attachment.as_ref().map(|a| AttachmentMatch {
+                            name: a.name.clone(),
+                            snippet: a.snippet.clone(),
+                            name_highlights: Vec::new(),
+                            snippet_highlights: Vec::new(),
+                        });
+                        items.push((sr.score, attachment, msg));
                     }
                 }
                 Ok(items)
@@ -589,7 +630,7 @@ pub async fn search_messages(
             .await
             .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
 
-            for (score, snippet, attachment, msg) in tantivy_enriched {
+            for (score, attachment, msg) in tantivy_enriched {
                 if seen.contains(&(msg.folder.clone(), msg.uid)) {
                     // Found by its headers too: still say which attachment matched.
                     if let Some(existing) = results.iter_mut().find(|r| r.uid == msg.uid && r.folder_name == msg.folder) {
@@ -611,9 +652,10 @@ pub async fn search_messages(
                     date_epoch: msg.date_epoch,
                     flags: msg.flags,
                     has_attachments: msg.has_attachments,
-                    snippet: if snippet.is_empty() { msg.snippet } else { snippet },
+                    snippet: msg.snippet,
                     tags: Vec::new(),
                     attachment_match: attachment,
+                    highlights: SearchHighlights::default(),
                 });
             }
         }
@@ -711,6 +753,7 @@ pub async fn search_messages(
                 snippet: msg.snippet,
                 tags: Vec::new(),
                 attachment_match: None,
+                highlights: SearchHighlights::default(),
             });
         }
     }
@@ -741,6 +784,12 @@ pub async fn search_messages(
         }
     }
 
+    // The search terms marked in what the list shows (this page only).
+    let highlighter = Highlighter::parse(&query_text);
+    if !highlighter.is_empty() && !results.is_empty() {
+        highlight_results(&mut results, &highlighter, &db_pool_manager, &session.user_hash).await;
+    }
+
     Ok(Json(SearchResponse {
         total_count: results.len(),
         results,
@@ -748,6 +797,74 @@ pub async fn search_messages(
         server_search: server_search && filename.is_none(),
     })
     .into_response())
+}
+
+/// Longest preview made around a match in the body, in characters.
+const BODY_FRAGMENT_CHARS: usize = 200;
+/// Most cached bodies read per response for a preview around the match.
+const MAX_BODY_FRAGMENTS: usize = 50;
+
+/// Fill in [`SearchHighlights`] (and the attachment match's). A result that
+/// matched in its body, out of sight of the preview line, gets the text
+/// around the match as its preview when its body is cached.
+async fn highlight_results(
+    results: &mut [SearchResultItem],
+    highlighter: &Highlighter,
+    db_pool_manager: &db::pool::DbPoolManager,
+    user_hash: &str,
+) {
+    // Whether the row shows where the free text matched (a `from:` filter
+    // marking the sender does not count).
+    let text = highlighter.text_terms();
+    let shows_match = |r: &SearchResultItem| {
+        r.attachment_match.as_ref().is_some_and(|a| !a.snippet.is_empty())
+            || !text.byte_ranges(Target::Subject, &r.subject).is_empty()
+            || !text.byte_ranges(Target::From, &r.from_name).is_empty()
+            || !text.byte_ranges(Target::From, &r.from_address).is_empty()
+            || !text.byte_ranges(Target::Body, &r.snippet).is_empty()
+    };
+    let wanted: Vec<(usize, String, u32)> = if highlighter.has_text_terms() {
+        results
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !shows_match(r))
+            .take(MAX_BODY_FRAGMENTS)
+            .map(|(i, r)| (i, r.folder_name.clone(), r.uid))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if !wanted.is_empty() {
+        let hl = highlighter.clone();
+        let fragments = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+            let mut out = Vec::new();
+            for (i, folder, uid) in wanted {
+                if let Some((text, html)) = db::messages::cached_body_parts(conn, &folder, uid)?
+                    && let Some(f) = hl.body_fragment(text.as_deref(), html.as_deref(), BODY_FRAGMENT_CHARS)
+                {
+                    out.push((i, f));
+                }
+            }
+            Ok(out)
+        })
+        .await
+        .unwrap_or_default();
+        for (i, fragment) in fragments {
+            results[i].snippet = fragment;
+        }
+    }
+    for r in results.iter_mut() {
+        r.highlights = SearchHighlights {
+            subject: highlighter.ranges(Target::Subject, &r.subject),
+            from_name: highlighter.ranges(Target::From, &r.from_name),
+            from_address: highlighter.ranges(Target::From, &r.from_address),
+            snippet: highlighter.ranges(Target::Body, &r.snippet),
+        };
+        if let Some(a) = r.attachment_match.as_mut() {
+            a.name_highlights = highlighter.ranges(Target::AttachmentName, &a.name);
+            a.snippet_highlights = highlighter.ranges(Target::AttachmentText, &a.snippet);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -812,6 +929,13 @@ fn server_search_paused(user_hash: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quoted_text_stays_a_phrase_for_the_index() {
+        let p = super::parse_search_query("\"quarterly report\" budget -\"team lunch\" from:\"John Doe\"");
+        assert_eq!(p.text, "\"quarterly report\" budget -\"team lunch\"");
+        assert_eq!(p.from.as_deref(), Some("John Doe"));
+    }
+
     #[test]
     fn has_invite_and_aliases() {
         for q in ["has:invite", "has:meeting", "is:invite", "HAS:Invitation olle"] {

@@ -2,6 +2,7 @@
 import type { AttachmentMatch } from "./AttachmentMatch";
 import type { FolderId } from "./FolderId";
 import type { MessageTag } from "./MessageTag";
+import type { SearchHighlights } from "./SearchHighlights";
 
 /**
  * A single search result item enriched with message metadata from SQLite.
@@ -22,4 +23,9 @@ tags: Array<MessageTag>,
 /**
  * The query matched in this attachment (its text or its name).
  */
-attachment_match: AttachmentMatch | null, };
+attachment_match: AttachmentMatch | null, 
+/**
+ * Where the search terms are in `subject`, `from_name`, `from_address`
+ * and `snippet`.
+ */
+highlights: SearchHighlights, };

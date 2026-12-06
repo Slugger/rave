@@ -7,6 +7,7 @@ import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { ArrowDown, ArrowUp, Loader2, Paperclip, SearchX, Star } from "lucide-react";
 import { Chip } from "@/components/ui/Chip";
 import { TagDots } from "./TagDots";
+import { Highlighted } from "./Highlighted";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
 import { useSearch } from "@/hooks/useSearch";
@@ -25,6 +26,29 @@ import { formatFolderName } from "./FolderTree";
 
 const formatDate = (dateStr: string) => formatListDate(dateStr);
 
+/** Stands for the file name in the translated label, so the name can be marked. */
+const NAME_SLOT = "\u0000";
+
+function AttachmentLabel({
+  label,
+  name,
+  ranges,
+}: {
+  label: string;
+  name: string;
+  ranges?: readonly (readonly [number, number])[] | null;
+}) {
+  const at = label.indexOf(NAME_SLOT);
+  if (at < 0) return <>{label}</>;
+  return (
+    <>
+      {label.slice(0, at)}
+      <Highlighted text={name} ranges={ranges} />
+      {label.slice(at + NAME_SLOT.length)}
+    </>
+  );
+}
+
 function SearchResultRow({
   result,
   isSelected,
@@ -37,6 +61,9 @@ function SearchResultRow({
   const tm = useTranslations("mailList");
   const ts = useTranslations("search");
   const sender = result.from_name || result.from_address;
+  // Older cached responses have no highlights.
+  const hl = result.highlights;
+  const senderRanges = result.from_name ? hl?.from_name : hl?.from_address;
   const formattedDate = formatDate(result.date);
   const isUnread = !result.flags.includes("\\Seen");
   // Kept here so a click shows at once; the search results are not refetched.
@@ -79,7 +106,7 @@ function SearchResultRow({
           isUnread ? "font-semibold" : "font-medium",
           isFlagged ? "text-primary" : "text-foreground",
         )}>
-          {sender}
+          <Highlighted text={sender} ranges={senderRanges} />
         </span>
         <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
           {formatFolderName(result.folder_name)}
@@ -108,7 +135,9 @@ function SearchResultRow({
           "min-w-0 flex-1 truncate text-sm",
           isUnread ? "font-medium" : "font-normal",
           isFlagged ? "text-primary" : "text-foreground",
-        )}>{result.subject || tm("noSubject")}</span>
+        )}>
+          {result.subject ? <Highlighted text={result.subject} ranges={hl?.subject} /> : tm("noSubject")}
+        </span>
         <TagDots tags={result.tags} />
         {result.has_attachments && (
           <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
@@ -117,19 +146,31 @@ function SearchResultRow({
 
       {/* Snippet */}
       {result.snippet && !result.attachment_match?.snippet && (
-        <p className="truncate pl-3.5 text-xs text-muted-foreground">
-          {result.snippet}
+        <p className="truncate pl-3.5 text-xs text-muted-foreground" data-testid="search-snippet">
+          <Highlighted text={result.snippet} ranges={hl?.snippet} />
         </p>
       )}
 
       {/* Where in the attachments it matched. The snippet is text from an
-          untrusted file: rendered as text, never as HTML. */}
+          untrusted file: rendered as text (the terms in <mark>), never as HTML. */}
       {result.attachment_match && (
         <p className="flex min-w-0 items-center gap-1 pl-3.5 text-xs text-muted-foreground" data-testid="attachment-match">
           <Paperclip className="size-3 shrink-0" aria-hidden />
-          <span className="shrink-0 font-medium">{ts("matchInAttachment", { name: result.attachment_match.name })}</span>
+          <span className="shrink-0 font-medium">
+            <AttachmentLabel
+              label={ts("matchInAttachment", { name: NAME_SLOT })}
+              name={result.attachment_match.name}
+              ranges={result.attachment_match.name_highlights}
+            />
+          </span>
           {result.attachment_match.snippet && (
-            <span className="min-w-0 truncate">– {result.attachment_match.snippet}</span>
+            <span className="min-w-0 truncate">
+              –{" "}
+              <Highlighted
+                text={result.attachment_match.snippet}
+                ranges={result.attachment_match.snippet_highlights}
+              />
+            </span>
           )}
         </p>
       )}

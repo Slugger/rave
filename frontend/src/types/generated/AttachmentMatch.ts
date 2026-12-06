@@ -12,4 +12,12 @@ name: string,
  * Plain text around the match in the attachment (empty when the name
  * matched). Untrusted: show it as text, never as HTML.
  */
-snippet: string, };
+snippet: string, 
+/**
+ * Where the search terms are in `name` (see [`SearchHighlights`]).
+ */
+name_highlights: Array<[number, number]>, 
+/**
+ * Where the search terms are in `snippet`.
+ */
+snippet_highlights: Array<[number, number]>, };

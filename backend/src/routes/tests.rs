@@ -4717,6 +4717,7 @@
         for (uid, subject) in [(1, "Budget Report"), (2, "Lunch")] {
             crate::db::messages::upsert_message(&conn, "INBOX", uid, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject, from_address: "finance@example.com", from_name: "Finance", to_json: "[]", cc_json: "[]", date: "2024-01-01", date_epoch: 1_704_067_200 + i64::from(uid), flags_csv: "", size: 1024, has_attachments: uid == 1, snippet: "", reaction: None }).unwrap();
         }
+        conn.execute("UPDATE messages SET body_text = 'Hello, the quote is attached.', body_cached = 1 WHERE uid = 1", []).unwrap();
         drop(conn);
         test_search_engine(data)
             .open_user_index(&user_hash)
@@ -4728,7 +4729,7 @@
                 from_address: "finance@example.com".into(),
                 from_name: "Finance".into(),
                 to_addresses: "[]".into(),
-                body_text: "See attached".into(),
+                body_text: "Hello, the quote is attached.".into(),
                 date_epoch: 1_704_067_201,
                 has_attachments: true,
                 attachments: Some(crate::search::engine::AttachmentFields {
@@ -4770,6 +4771,7 @@
         assert_eq!(results[0]["uid"], 1);
         assert_eq!(results[0]["attachment_match"]["name"], "offert.pdf");
         assert!(results[0]["attachment_match"]["snippet"].as_str().unwrap().contains("xylophone"));
+        assert_eq!(results[0]["attachment_match"]["snippet_highlights"], serde_json::json!([[4, 13]]));
         // Without Tika, Rave does not cover attachments: the server is still asked.
         assert_eq!(json["server_search"], true);
 
@@ -4778,6 +4780,7 @@
         let results = json["results"].as_array().unwrap();
         assert_eq!(results.len(), 1, "{json}");
         assert_eq!(results[0]["attachment_match"]["name"], "offert.pdf");
+        assert_eq!(results[0]["attachment_match"]["name_highlights"], serde_json::json!([[0, 6]]));
         assert_eq!(json["server_search"], false, "the server knows no filename:");
         let json = search_as_alice("auto", mock, r#"{"q":"filename:budget"}"#).await;
         assert_eq!(json["results"].as_array().unwrap().len(), 0, "the subject is not a file name");
@@ -4786,6 +4789,25 @@
         let mock = Arc::new(MockImapClient::new());
         let json = search_as_alice("auto", mock, r#"{"q":"budget"}"#).await;
         assert_eq!(json["results"][0]["attachment_match"], serde_json::Value::Null);
+        assert_eq!(json["results"][0]["highlights"]["subject"], serde_json::json!([[0, 6]]));
+    }
+
+    #[tokio::test]
+    async fn search_highlights_terms_and_shows_the_body_around_a_match() {
+        // A body match: the preview is the cached body around it, marked.
+        let json = search_as_alice("off", Arc::new(MockImapClient::new()), r#"{"q":"quote -lunch"}"#).await;
+        let r = &json["results"][0];
+        assert_eq!(r["uid"], 1, "{json}");
+        assert_eq!(r["snippet"], "Hello, the quote is attached.");
+        assert_eq!(r["highlights"]["snippet"], serde_json::json!([[11, 16]]));
+        assert_eq!(r["highlights"]["subject"], serde_json::json!([]));
+
+        // A phrase in a row only; field filters mark their own field.
+        let json = search_as_alice("off", Arc::new(MockImapClient::new()), r#"{"q":"\"quote is\" from:finance"}"#).await;
+        let r = &json["results"][0];
+        assert_eq!(r["highlights"]["snippet"], serde_json::json!([[11, 19]]), "{json}");
+        assert_eq!(r["highlights"]["from_name"], serde_json::json!([[0, 7]]));
+        assert_eq!(r["highlights"]["from_address"], serde_json::json!([[0, 7]]));
     }
 
     #[tokio::test]

@@ -127,8 +127,9 @@ reads everything again.
 - `filename:offert` finds attachments by name only (`filename:"offert 2024"` for several words).
   It is answered from Rave's index alone.
 - A result that matched in an attachment says so: *Match in attachment: offert.pdf* (Swedish:
-  *Träff i bilaga: offert.pdf*), with the text around the match. That text comes from an
-  untrusted file and is shown as plain text.
+  *Träff i bilaga: offert.pdf*), with the text around the match and the search terms marked.
+  That text comes from an untrusted file and is shown as plain text: the server sends the marks
+  as ranges over the text, never as HTML.
 
 ## Status
 

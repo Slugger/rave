@@ -6,6 +6,26 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Search terms are marked in search results**, as in Gmail: in the subject, the sender, the
+  preview line and the attachment that matched (its name and the text around the match). A
+  result that matched in its body shows the text around the match as its preview when the body
+  is cached. The server sends plain text and `[start, end)` ranges (`highlights`,
+  `name_highlights`, `snippet_highlights`; UTF-16 offsets), never HTML, for the page of results
+  it returns; matching follows the index's tokenizer (whole words, lowercased, no stemming),
+  with `word*` prefixes, quoted phrases, `OR`; `-word`/`NOT word` and filters such as
+  `has:attachment` mark nothing, and `from:`/`subject:`/`filename:` mark only their field. A
+  message opened from the results has the terms marked too: in the HTML frame by splitting its
+  text nodes (no HTML is parsed or built), in plain-text mail as React text.
+
+### Changed
+
+- **Quoted phrases reach the search index as phrases.** `"quarterly report"` used to lose its
+  quotes before the index saw it and matched either word; it now matches the words in a row.
+- The index's attachment match ignores negated terms when choosing which attachment to show, and
+  a result no longer gets the subject's HTML snippet (with `<b>` shown as text) as its preview.
+
 ## [0.5.0] – 2026-12-06
 
 ### Security

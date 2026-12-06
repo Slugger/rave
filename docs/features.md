@@ -52,8 +52,10 @@ More in [attachment search](attachment-search.md).
 - Results as you type, ranked, across all folders, from Rave's own index (Tantivy).
 - Words inside PDF, Office and OpenDocument attachments (with Tika), and in scanned PDFs and
   images with `TIKA_OCR`; a result says which attachment matched.
+- The search terms are marked in the results (subject, sender, the text around a body match,
+  the attachment's text) and in the message opened from them.
 - `from:`, `to:`, `subject:`, `has:attachment`, `filename:`, `has:invite`, `is:starred`,
-  `after:`/`before:`, `-word` to exclude. Saved searches sit in the folder list.
+  `after:`/`before:`, `-word` to exclude, `"a phrase"`, `word*`. Saved searches sit in the folder list.
 
 <p align="center">
   <img src="screenshots/desktop-search.webp" alt="Search results for invoice across all folders, with the folder of each hit and the attachment that matched" width="100%">
