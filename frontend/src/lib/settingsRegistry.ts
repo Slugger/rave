@@ -214,7 +214,7 @@ export const SETTINGS_INDEX: IndexDef[] = [
   { tab: "templates", id: "setting-templates", key: "templates" },
   { tab: "tags", id: "setting-tags", key: "tags" },
   { tab: "tags", id: "setting-tags", key: "tagsSidebar" },
-  { tab: "tags", id: "setting-archive-as-tags", key: "archiveAsTags" },
+  { tab: "tags", id: "setting-archive-as-tags", key: "archiveAsTags", requires: "notDemo" },
   { tab: "filters", id: "setting-filters", key: "filters" },
   { tab: "vacation", id: "setting-vacation", key: "vacation" },
   // Calendar

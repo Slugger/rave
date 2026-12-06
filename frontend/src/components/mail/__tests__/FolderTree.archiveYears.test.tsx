@@ -30,6 +30,7 @@ vi.mock("@/hooks/useFolders", async (importOriginal) => ({
   useFolders: () => ({ data: FOLDERS, isLoading: false, isError: false, refetch: vi.fn() }),
 }));
 vi.mock("@/hooks/useQuota", () => ({ useQuota: () => ({ data: undefined }) }));
+vi.mock("@/hooks/usePgp", () => ({ useServerCapability: () => false }));
 vi.mock("@/hooks/useMessages", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/useMessages")>()),
   useMoveMessage: () => ({ mutate: vi.fn() }),

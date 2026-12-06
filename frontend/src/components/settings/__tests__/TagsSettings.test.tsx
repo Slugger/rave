@@ -5,7 +5,8 @@ import { TagsSettings } from "../TagsSettings";
 import { useArchiveTagsStore } from "@/stores/useArchiveTagsStore";
 import { renderWithIntl } from "@/test/intl";
 
-const { update, sidebar, merge, restore, cancel, jobs } = vi.hoisted(() => ({
+const { update, sidebar, merge, restore, cancel, jobs, demo } = vi.hoisted(() => ({
+  demo: { current: false },
   update: vi.fn(),
   sidebar: vi.fn(),
   merge: vi.fn(),
@@ -59,6 +60,10 @@ vi.mock("@/hooks/useFolders", () => ({
   }),
 }));
 
+vi.mock("@/hooks/usePgp", () => ({
+  useServerCapability: (cap: string) => cap === "demo" && demo.current,
+}));
+
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
 const names = () => screen.getAllByTestId("tag-row").map((r) => r.textContent ?? "");
@@ -67,6 +72,7 @@ describe("Settings → Tags", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     jobs.current = [];
+    demo.current = false;
     useArchiveTagsStore.getState().close();
   });
 
@@ -144,6 +150,27 @@ describe("Settings → Tags", () => {
     expect(job.textContent).toContain("Projects #7: NO keyword refused");
     fireEvent.click(within(job).getByRole("button", { name: "Cancel" }));
     expect(cancel).toHaveBeenCalledWith("j1");
+  });
+
+  it("does not offer the jobs the public demo refuses", () => {
+    demo.current = true;
+    jobs.current = [
+      {
+        id: "j1", kind: "merge", state: "failed", title: "Car", total: 10, done: 4, failed: 0,
+        current: null, error: "Connection lost", failures: [], cancel_requested: false, created_at: "", finished_at: null,
+      },
+    ];
+    render(<TagsSettings />);
+    const row = screen.getAllByTestId("tag-row").find((r) => r.textContent?.startsWith("Receipts"))!;
+    fireEvent.click(within(row).getByRole("button", { name: "More actions" }));
+    const items = screen.getAllByRole("menuitem").map((m) => m.textContent);
+    expect(items).toContain("Rename");
+    expect(items).not.toContain("Merge into…");
+    expect(items).not.toContain("Restore as folder…");
+    expect(screen.queryByRole("button", { name: "Archive as tags…" })).toBeNull();
+    const job = screen.getByTestId("tag-job");
+    expect(within(job).queryByRole("button", { name: "Resume" })).toBeNull();
+    expect(within(job).getByRole("button", { name: "Dismiss" })).toBeTruthy();
   });
 
   it("is translated", () => {

@@ -22,5 +22,8 @@ describe("public demo (DEMO_MODE)", () => {
     expect(tabs).toContain("filters");
     expect(availableGroups(() => true).flatMap((g) => g.tabs.map((t) => t.id))).toContain("security");
     expect(searchSettings("passkey", demo)).toEqual([]);
+    // Archiving a folder as tags is refused in the demo; the tag list is not.
+    expect(searchSettings("archive tags", demo).map((e) => e.key)).not.toContain("archiveAsTags");
+    expect(searchSettings("archive tags").map((e) => e.key)).toContain("archiveAsTags");
   });
 });

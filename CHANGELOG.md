@@ -74,6 +74,12 @@ version may change configuration or behaviour. Details of each change are in
 - **Back in the Android app saves the draft.** Closing compose with the back gesture went past the
   window's save-and-close and lost unsaved text; it now saves exactly as closing by hand does.
 
+### Changed
+
+- **The public demo refuses the heavy tag jobs.** Merging tags, restoring a tag as a folder,
+  archiving a folder as tags and resuming a job get 403 `DEMO_MODE` instead of 3 per hour per
+  visitor, and the demo no longer offers them (folder menu, Settings → Tags, settings search).
+
 ### Added
 
 - **Settings → Tags.** Every tag in a table with its colour, message count and a switch for the
@@ -92,7 +98,7 @@ version may change configuration or behaviour. Details of each change are in
   emptied folders; a message whose keywords the server refuses stays where it was and is listed.
   It resumes after a restart or a lost connection, can be cancelled, and is undone per tag with
   "Restore as folder". Standard folders (Inbox, Sent, Drafts, Trash, Junk, Archive) are refused.
-  In the public demo these jobs are limited to 3 per hour per visitor.
+  The public demo refuses these jobs.
 - **The public demo (`DEMO_MODE`, [deploy/demo](deploy/demo/README.md)) is hardened for hostile
   visitors.** Changes are counted over all clients as well as per client (IPv6 per /56; past
   50 000 clients newcomers share one count instead of being refused); text values are capped at

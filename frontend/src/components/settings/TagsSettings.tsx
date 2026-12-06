@@ -17,6 +17,7 @@ import {
   type TagJob,
 } from "@/hooks/useTagJobs";
 import { useFolders } from "@/hooks/useFolders";
+import { useServerCapability } from "@/hooks/usePgp";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { useArchiveTagsStore } from "@/stores/useArchiveTagsStore";
 import { buildTagTree, branchCount, flattenTagTree, tagsBelow, TAG_COLORS, type TagNode, type TagSort } from "@/lib/tagTree";
@@ -50,7 +51,9 @@ type RowAction = { kind: "rename" | "color" | "merge"; id: string } | null;
  * Settings → Tags: every tag with its colour, message count and whether the
  * sidebar lists it, as a tree for names with "/"; rename (only the name
  * shown: the keyword on the server stays), recolour, merge, restore as a
- * folder, delete; archive a folder as tags; and the background jobs.
+ * folder, delete; archive a folder as tags; and the background jobs. The
+ * public demo (capability `demo`) refuses the jobs over many messages (merge,
+ * restore as a folder, archive as tags, resume), so they are not offered there.
  */
 export function TagsSettings() {
   const t = useTranslations("settings.tags");
@@ -62,6 +65,7 @@ export function TagsSettings() {
   const tags = useMemo(() => data?.tags ?? [], [data]);
   const rows = useMemo(() => flattenTagTree(buildTagTree(tags, sort), collapsed), [tags, sort, collapsed]);
   const jobs = jobData?.jobs ?? [];
+  const demo = useServerCapability("demo", false);
 
   const toggle = (path: string) =>
     setCollapsed((prev) => {
@@ -77,7 +81,7 @@ export function TagsSettings() {
       {jobs.length > 0 && (
         <SettingsSection id="setting-tag-jobs" title={t("jobsTitle")}>
           {jobs.map((job) => (
-            <JobRow key={job.id} job={job} />
+            <JobRow key={job.id} job={job} demo={demo} />
           ))}
         </SettingsSection>
       )}
@@ -120,6 +124,7 @@ export function TagsSettings() {
                   onToggle={() => toggle(node.path)}
                   action={node.tag && action?.id === node.tag.id ? action : null}
                   setAction={setAction}
+                  demo={demo}
                 />
               ))}
             </div>
@@ -127,8 +132,8 @@ export function TagsSettings() {
         )}
       </SettingsSection>
 
-      <ArchiveFolderSection />
-      <ArchiveAsTagsDialog />
+      {!demo && <ArchiveFolderSection />}
+      {!demo && <ArchiveAsTagsDialog />}
     </SettingsPage>
   );
 }
@@ -144,6 +149,7 @@ function TagRow({
   onToggle,
   action,
   setAction,
+  demo,
 }: {
   node: TagNode<Tag>;
   tags: Tag[];
@@ -151,6 +157,7 @@ function TagRow({
   onToggle: () => void;
   action: RowAction;
   setAction: (a: RowAction) => void;
+  demo: boolean;
 }) {
   const t = useTranslations("settings.tags");
   const tc = useTranslations("common");
@@ -224,17 +231,29 @@ function TagRow({
           >
             <MoreHorizontal className="size-4" />
           </button>
-          {menuOpen && <RowMenu tag={tag} tags={tags} onClose={closeMenu} setAction={setAction} />}
+          {menuOpen && <RowMenu tag={tag} tags={tags} onClose={closeMenu} setAction={setAction} demo={demo} />}
         </span>
       </div>
       {action?.kind === "rename" && <RenameForm tag={tag} tags={tags} onDone={() => setAction(null)} />}
       {action?.kind === "color" && <ColorForm tag={tag} onDone={() => setAction(null)} />}
-      {action?.kind === "merge" && <MergeForm tag={tag} tags={tags} onDone={() => setAction(null)} />}
+      {action?.kind === "merge" && !demo && <MergeForm tag={tag} tags={tags} onDone={() => setAction(null)} />}
     </div>
   );
 }
 
-function RowMenu({ tag, tags, onClose, setAction }: { tag: Tag; tags: Tag[]; onClose: () => void; setAction: (a: RowAction) => void }) {
+function RowMenu({
+  tag,
+  tags,
+  onClose,
+  setAction,
+  demo,
+}: {
+  tag: Tag;
+  tags: Tag[];
+  onClose: () => void;
+  setAction: (a: RowAction) => void;
+  demo: boolean;
+}) {
   const t = useTranslations("settings.tags");
   const tc = useTranslations("common");
   const setSidebar = useSetTagsInSidebar();
@@ -254,9 +273,11 @@ function RowMenu({ tag, tags, onClose, setAction }: { tag: Tag; tags: Tag[]; onC
       <button role="menuitem" className={item} onClick={run(() => setAction({ kind: "color", id: tag.id }))}>
         {t("changeColor")}
       </button>
-      <button role="menuitem" className={item} disabled={tags.length < 2} onClick={run(() => setAction({ kind: "merge", id: tag.id }))}>
-        {t("mergeInto")}
-      </button>
+      {!demo && (
+        <button role="menuitem" className={item} disabled={tags.length < 2} onClick={run(() => setAction({ kind: "merge", id: tag.id }))}>
+          {t("mergeInto")}
+        </button>
+      )}
       <button
         role="menuitem"
         className={item}
@@ -270,19 +291,21 @@ function RowMenu({ tag, tags, onClose, setAction }: { tag: Tag; tags: Tag[]; onC
             ? t("showBranch", { count: below.length })
             : t("showInSidebarItem")}
       </button>
-      <button
-        role="menuitem"
-        className={item}
-        onClick={run(() => {
-          if (!window.confirm(t("confirmRestore", { name: tag.name }))) return;
-          restore.mutate(tag.id, {
-            onSuccess: () => toast.success(t("restoreStarted", { name: tag.name })),
-            onError: (e) => toast.error(e.message),
-          });
-        })}
-      >
-        {t("restoreAsFolder")}
-      </button>
+      {!demo && (
+        <button
+          role="menuitem"
+          className={item}
+          onClick={run(() => {
+            if (!window.confirm(t("confirmRestore", { name: tag.name }))) return;
+            restore.mutate(tag.id, {
+              onSuccess: () => toast.success(t("restoreStarted", { name: tag.name })),
+              onError: (e) => toast.error(e.message),
+            });
+          })}
+        >
+          {t("restoreAsFolder")}
+        </button>
+      )}
       <button
         role="menuitem"
         className={cn(item, "text-destructive")}
@@ -418,7 +441,7 @@ function MergeForm({ tag, tags, onDone }: { tag: Tag; tags: Tag[]; onDone: () =>
 // Jobs
 // ---------------------------------------------------------------------------
 
-function JobRow({ job }: { job: TagJob }) {
+function JobRow({ job, demo }: { job: TagJob; demo: boolean }) {
   const t = useTranslations("settings.tags");
   const cancel = useCancelTagJob();
   const resume = useResumeTagJob();
@@ -466,7 +489,7 @@ function JobRow({ job }: { job: TagJob }) {
             {job.cancel_requested ? t("cancelling") : t("cancelJob")}
           </Button>
         )}
-        {job.state === "failed" && (
+        {job.state === "failed" && !demo && (
           <Button size="sm" onClick={() => resume.mutate(job.id, { onError: (e) => toast.error(e.message) })} disabled={resume.isPending}>
             {t("resumeJob")}
           </Button>

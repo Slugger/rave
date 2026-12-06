@@ -5,6 +5,7 @@ import { AnimatePresence } from "framer-motion";
 import { MailOpen, Pencil, Tags, Trash2 } from "lucide-react";
 import { useDeleteFolder, useMarkAllRead } from "@/hooks/useFolders";
 import { useLongPress } from "@/hooks/useLongPress";
+import { useServerCapability } from "@/hooks/usePgp";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
@@ -64,6 +65,8 @@ export function FolderContextMenu({
   const deleteFolder = useDeleteFolder();
   const openArchiveAsTags = useArchiveTagsStore((s) => s.open);
   const markAllRead = useMarkAllRead();
+  // The public demo refuses archiving as tags (a job over many messages).
+  const demo = useServerCapability("demo", false);
 
   const isSystem = isSystemFolder(folderName);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
@@ -188,7 +191,7 @@ export function FolderContextMenu({
             {tc("rename")}
           </button>
           )}
-          {canArchiveAsTags(folderName) && (
+          {!demo && canArchiveAsTags(folderName) && (
           <button
             type="button"
             onClick={() => {
