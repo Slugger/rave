@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_title">Mit deinem Rave-Server verbinden</string>
+    <string name="setup_intro">Gib die Adresse deines Rave-Servers ein, zum Beispiel mail.example.com. Du meldest dich auf der nächsten Seite an.</string>
+    <string name="setup_connect">Verbinden</string>
+    <string name="setup_checking">%1$s wird geprüft…</string>
+    <string name="setup_empty">Gib die Adresse des Servers ein.</string>
+    <string name="setup_not_https">Rave Mail verbindet sich nur über https.</string>
+    <string name="setup_invalid">Das ist keine gültige Adresse.</string>
+    <string name="setup_not_rave">%1$s hat geantwortet, aber nicht wie ein Rave-Server (HTTP %2$d, %3$s, von %4$s). Das kann ein Anmeldedienst vor Rave sein. Trotzdem fortfahren?</string>
+    <string name="setup_continue">Trotzdem fortfahren</string>
+    <string name="setup_tls">Das Zertifikat des Servers ist nicht vertrauenswürdig (%1$s). Wenn dein Server eine eigene Zertifizierungsstelle verwendet, installiere deren Zertifikat in den Android-Einstellungen (Sicherheit → Verschlüsselung &amp; Anmeldedaten → Zertifikat installieren → CA-Zertifikat).</string>
+    <string name="setup_network">%1$s nicht erreichbar: %2$s</string>
+    <string name="setup_always_hint">Tipp: Wenn du zum ersten Mal auf einen E-Mail-Link tippst, fragt Android, welche App verwendet werden soll. Wähle Rave Mail und „Immer“, um sie zu deiner E-Mail-App zu machen.</string>
+
+    <string name="menu_more">Weitere Optionen</string>
+    <string name="menu_reload">Neu laden</string>
+    <string name="menu_change_server">Server wechseln</string>
+    <string name="back_to_rave">Zurück zu Rave</string>
+    <string name="change_server_title">Server wechseln?</string>
+    <string name="change_server_message">Dadurch wirst du abgemeldet und alles, was Rave Mail für %1$s auf diesem Gerät gespeichert hat, wird entfernt. Die App startet neu.</string>
+    <string name="change_server_message_none">Dadurch wird alles entfernt, was Rave Mail auf diesem Gerät gespeichert hat. Die App startet neu.</string>
+    <string name="change_server_confirm">Server wechseln</string>
+    <string name="cancel">Abbrechen</string>
+    <string name="ok">OK</string>
+
+    <string name="error_load_title">Rave konnte nicht geladen werden</string>
+    <string name="error_tls_title">Nicht vertrauenswürdige Verbindung</string>
+    <string name="error_retry">Erneut versuchen</string>
+    <string name="error_checking">Verbindung wird geprüft…</string>
+    <string name="error_reconnecting">Der Server antwortet; Rave wird neu geladen…</string>
+    <string name="error_diag_network">Netzwerk: %1$s</string>
+    <string name="error_diag_probe">Eigene Anfrage der App: %1$s</string>
+    <string name="ssl_untrusted">Das Zertifikat stammt nicht von einer vertrauenswürdigen Stelle</string>
+    <string name="ssl_expired">Das Zertifikat ist abgelaufen</string>
+    <string name="ssl_not_yet_valid">Das Zertifikat ist noch nicht gültig</string>
+    <string name="ssl_mismatch">Das Zertifikat gilt für einen anderen Hostnamen</string>
+    <string name="ssl_date_invalid">Das Datum des Zertifikats ist ungültig</string>
+    <string name="ssl_invalid">Das Zertifikat ist ungültig</string>
+    <string name="ssl_detail">%1$s (%2$s). Die Verbindung wurde abgebrochen. Eine private Zertifizierungsstelle muss in den Android-Einstellungen installiert werden.</string>
+
+    <string name="webview_old_title">Android System WebView aktualisieren</string>
+    <string name="webview_old_message">Rave Mail benötigt eine neuere Android System WebView (installiert: %1$s). Benachrichtigungen, Passkeys und das Teilen mit Rave funktionieren möglicherweise nicht. Aktualisiere sie im Play Store.</string>
+
+    <string name="push_unavailable_build">Benachrichtigungen sind in diesem Build von Rave Mail nicht verfügbar.</string>
+    <string name="push_unavailable_play">Benachrichtigungen benötigen Google Play-Dienste, die dieses Gerät nicht hat. Verwende stattdessen Rave im Browser mit dessen eigenen Benachrichtigungen.</string>
+    <string name="push_unavailable_relay">Dein Rave-Server bietet keine Benachrichtigungen für die App an.</string>
+    <string name="push_permission_denied">Benachrichtigungen sind für Rave Mail deaktiviert. Erlaube sie in den Android-Einstellungen.</string>
+    <string name="push_failed">Benachrichtigungen konnten nicht aktiviert werden: %1$s</string>
+    <string name="push_server_failed">Der Server hat dieses Gerät nicht für Benachrichtigungen akzeptiert: %1$s</string>
+    <string name="print_failed">Drucken nicht möglich: %1$s</string>
+
+    <string name="channel_mail">E-Mail</string>
+    <string name="channel_calendar">Kalender</string>
+    <string name="channel_downloads">Downloads</string>
+    <string name="notification_new_mail">Neue E-Mail</string>
+    <string name="reminder_now">Jetzt</string>
+    <string name="reminder_in_minutes">In %1$d Min.</string>
+    <string name="reminder_in_hours">In %1$s Std.</string>
+
+    <string name="download_running">%1$s wird heruntergeladen</string>
+    <string name="download_done">%1$s heruntergeladen</string>
+    <string name="download_tap_to_open">Zum Öffnen tippen</string>
+    <string name="download_failed">Download fehlgeschlagen</string>
+    <string name="download_storage_denied">Rave Mail benötigt Speicherzugriff, um Downloads zu speichern.</string>
+
+    <plurals name="attachments_rejected">
+        <item quantity="one">%1$d Datei konnte nicht angehängt werden (zu groß, zu viele oder nicht lesbar).</item>
+        <item quantity="other">%1$d Dateien konnten nicht angehängt werden (zu groß, zu viele oder nicht lesbar).</item>
+    </plurals>
+    <string name="no_browser">Kein Browser zum Öffnen des Links gefunden.</string>
+    <string name="no_app">Keine App zum Öffnen des Links gefunden.</string>
+    <string name="file_chooser_none">Keine App zum Auswählen von Dateien gefunden.</string>
+    <string name="bounce_invalid">Die Anmeldung konnte nicht abgeschlossen werden. Versuche es erneut über Rave.</string>
+    <string name="pdf_opened_in_viewer">Im PDF-Viewer geöffnet.</string>
+    <string name="pdf_open_again">Erneut öffnen</string>
+    <string name="pdf_close">Schließen</string>
+    <string name="pdf_download">Herunterladen</string>
+    <string name="pdf_open_with">In anderer App öffnen</string>
+    <string name="pdf_share">Teilen</string>
+    <string name="pdf_page">Seite %1$d von %2$d</string>
+    <string name="pdf_cannot_show">Dieses PDF kann in Rave Mail nicht angezeigt werden (es ist möglicherweise passwortgeschützt oder beschädigt).</string>
+    <string name="badge_tip_title">Anzahl ungelesener Nachrichten am Symbol anzeigen</string>
+    <string name="badge_tip_message">Um die Anzahl ungelesener Nachrichten am Rave Mail-Symbol zu sehen, aktiviere „App-Symbol-Badges“ in den Benachrichtigungseinstellungen der App. Android erlaubt Apps nicht, das selbst einzuschalten.</string>
+    <string name="badge_tip_open">Einstellungen öffnen</string>
+    <string name="badge_tip_later">Nicht jetzt</string>
+</resources>
