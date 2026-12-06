@@ -11,7 +11,6 @@ use crate::auth::session::SessionState;
 use crate::config::AppConfig;
 use crate::db;
 use crate::error::AppError;
-use crate::net_guard::PrivateFilterResolver;
 
 // ---------------------------------------------------------------------------
 // WKD-specific HTTP client: no redirects, short timeout, private-IP filter
@@ -21,11 +20,10 @@ static WKD_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 fn wkd_client() -> &'static reqwest::Client {
     WKD_CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
+        crate::net_guard::guarded_client()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(10))
             .connect_timeout(Duration::from_secs(5))
-            .dns_resolver(Arc::new(PrivateFilterResolver))
             .build()
             .expect("WKD HTTP client should build")
     })

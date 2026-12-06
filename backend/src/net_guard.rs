@@ -1,8 +1,13 @@
 //! Guards for outbound HTTP requests to hosts named in untrusted input (WKD lookups,
 //! remote images in mail): refuse anything that resolves to a non-public address so the
 //! server cannot be used to reach the LAN, loopback or cloud metadata endpoints (SSRF).
+//!
+//! Build such clients with [`guarded_client`]: it installs the resolver and turns
+//! off proxies from the environment. With `HTTPS_PROXY` set, reqwest hands the
+//! host name to the proxy, the proxy resolves it and the resolver never runs.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::Arc;
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 
@@ -30,6 +35,35 @@ impl Resolve for PrivateFilterResolver {
             let addrs: Addrs = Box::new(out.into_iter());
             Ok(addrs)
         })
+    }
+}
+
+/// A reqwest client builder for requests to hosts named in untrusted input:
+/// names resolve through [`PrivateFilterResolver`], and `HTTP(S)_PROXY` /
+/// `ALL_PROXY` from the environment are ignored so a proxy cannot resolve them
+/// instead. IP literals never reach a resolver; callers still refuse them.
+pub fn guarded_client() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().no_proxy().dns_resolver(Arc::new(PrivateFilterResolver))
+}
+
+/// Cloud metadata and host-agent endpoints that are not covered by the private
+/// ranges below (or are, but must stay refused even if a private range is ever
+/// allowed): Azure's wire server (a public-range address), Oracle Cloud,
+/// Alibaba Cloud, and the AWS IPv6 instance metadata service. The common
+/// 169.254.169.254 is link-local and refused with that range.
+const METADATA_V4: [Ipv4Addr; 4] = [
+    Ipv4Addr::new(168, 63, 129, 16),
+    Ipv4Addr::new(192, 0, 0, 192),
+    Ipv4Addr::new(100, 100, 100, 200),
+    Ipv4Addr::new(169, 254, 169, 254),
+];
+const METADATA_V6: [Ipv6Addr; 1] = [Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)];
+
+/// Whether this is a cloud metadata or host-agent address.
+pub fn is_metadata_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => METADATA_V4.contains(&v4),
+        IpAddr::V6(v6) => METADATA_V6.contains(&v6) || embedded_v4(v6).is_some_and(|v4| METADATA_V4.contains(&v4)),
     }
 }
 
@@ -79,6 +113,9 @@ fn embedded_v4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
 
 /// Returns true for IPs that must never be the target of an outbound request.
 pub fn is_non_public_ip(ip: IpAddr) -> bool {
+    if is_metadata_ip(ip) {
+        return true;
+    }
     match ip {
         IpAddr::V4(v4) => is_non_public_v4(v4),
         IpAddr::V6(v6) => {
@@ -98,7 +135,64 @@ pub fn is_non_public_ip(ip: IpAddr) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_non_public_ip;
+    use super::{guarded_client, is_metadata_ip, is_non_public_ip};
+
+    #[test]
+    fn cloud_metadata_addresses_are_refused() {
+        for ip in [
+            "168.63.129.16",       // Azure wire server, in a public range
+            "192.0.0.192",         // Oracle Cloud
+            "100.100.100.200",     // Alibaba Cloud
+            "169.254.169.254",     // AWS, GCP, Azure IMDS, ...
+            "fd00:ec2::254",       // AWS IMDS over IPv6
+            "::ffff:168.63.129.16",
+            "64:ff9b::a83f:8110",  // NAT64 of 168.63.129.16
+        ] {
+            let ip = ip.parse().unwrap();
+            assert!(is_metadata_ip(ip), "{ip} is a metadata address");
+            assert!(is_non_public_ip(ip), "{ip} should be non-public");
+        }
+        // Its neighbours are ordinary public addresses.
+        for ip in ["168.63.129.15", "168.63.129.17"] {
+            assert!(!is_non_public_ip(ip.parse().unwrap()), "{ip} should be public");
+        }
+    }
+
+    /// Run in a child process (the proxy variables are process-wide): with
+    /// `HTTP_PROXY` and `ALL_PROXY` pointing at a listener, a guarded client
+    /// still resolves the name itself and refuses it; the listener never sees a
+    /// connection.
+    #[test]
+    fn proxy_variables_do_not_bypass_the_guard() {
+        if std::env::var_os("RAV_NET_GUARD_PROXY_CHILD").is_some() {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let err = rt
+                .block_on(async {
+                    let client = guarded_client().timeout(std::time::Duration::from_secs(3)).build().unwrap();
+                    client.get("http://localhost:9/").send().await
+                })
+                .expect_err("localhost must be refused");
+            let chain = format!("{err:?}");
+            assert!(chain.contains("non-public"), "refused by the resolver, not the proxy: {chain}");
+            return;
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "net_guard::tests::proxy_variables_do_not_bypass_the_guard", "--nocapture"])
+            .env("RAV_NET_GUARD_PROXY_CHILD", "1")
+            .env("HTTP_PROXY", &proxy)
+            .env("http_proxy", &proxy)
+            .env("ALL_PROXY", &proxy)
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "child failed: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"), "child ran the test");
+        assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock), "nothing went through the proxy");
+    }
 
     #[test]
     fn classifies_addresses() {

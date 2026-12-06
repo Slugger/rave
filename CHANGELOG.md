@@ -6,6 +6,15 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Security
+
+- **Proxy variables no longer bypass the private-address guard.** The HTTP clients for hosts named
+  in untrusted input (image proxy, mail autoconfig, WKD, one-click unsubscribe, Web Push) ignore
+  `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`: through a proxy the proxy resolved the name and the guard
+  never ran. Cloud metadata addresses are always refused, including Azure's wire server
+  168.63.129.16, which lies in a public range (also Oracle 192.0.0.192, Alibaba 100.100.100.200,
+  AWS `fd00:ec2::254`).
+
 ### Fixed
 
 - **A draft that cannot be saved says so.** A failed save (server error or no network) used to be

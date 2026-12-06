@@ -27,7 +27,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
 use crate::link_proxy::{load_or_create_key_file, proxy_url_expiry, sign_parts};
-use crate::net_guard::{is_non_public_ip, PrivateFilterResolver};
+use crate::net_guard::is_non_public_ip;
 
 /// Largest image the proxy fetches.
 const MAX_BYTES: usize = 10 * 1024 * 1024;
@@ -90,11 +90,10 @@ pub struct Rewritten {
 impl ImageProxy {
     pub fn new(data_dir: &str, prefetch_days: u32) -> Result<Self, String> {
         let secret = load_or_create_key_file(data_dir, "image_proxy.key")?;
-        let client = reqwest::Client::builder()
+        let client = crate::net_guard::guarded_client()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(15))
             .connect_timeout(Duration::from_secs(5))
-            .dns_resolver(Arc::new(PrivateFilterResolver))
             .user_agent(USER_AGENT)
             .build()
             .map_err(|e| format!("image proxy HTTP client: {e}"))?;

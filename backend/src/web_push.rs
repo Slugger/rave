@@ -41,7 +41,6 @@ use sha2_10::Sha256;
 use tokio::sync::Mutex;
 
 use crate::db;
-use crate::net_guard::PrivateFilterResolver;
 use crate::realtime::events::MailEvent;
 
 /// More new messages than this in one sync of a folder is a first load or a
@@ -77,9 +76,8 @@ pub async fn init(
 ) -> Result<(), String> {
     let secret = crate::link_proxy::load_or_create_key_file(data_dir, "vapid.key")?;
     let secret = SecretKey::from_slice(&secret).map_err(|_| "vapid.key is not a valid P-256 key".to_string())?;
-    let client = reqwest::Client::builder()
+    let client = crate::net_guard::guarded_client()
         .timeout(Duration::from_secs(15))
-        .dns_resolver(Arc::new(PrivateFilterResolver))
         .https_only(true)
         .build()
         .map_err(|e| format!("Web Push HTTP client: {e}"))?;

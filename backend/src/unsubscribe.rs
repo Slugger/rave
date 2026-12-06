@@ -10,12 +10,12 @@
 //! literals in non-public ranges and follows no redirects, so a mail cannot make
 //! the server reach the LAN.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::net_guard::{is_non_public_ip, PrivateFilterResolver};
+use crate::net_guard::is_non_public_ip;
 
 /// What a message's `List-Unsubscribe` header offers.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -187,11 +187,10 @@ fn check_target(url: &url::Url) -> Result<(), PostError> {
 }
 
 static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
-    reqwest::Client::builder()
+    crate::net_guard::guarded_client()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .connect_timeout(Duration::from_secs(5))
-        .dns_resolver(Arc::new(PrivateFilterResolver))
         .user_agent("Mozilla/5.0 (compatible; Rav webmail unsubscribe)")
         .build()
         .ok()

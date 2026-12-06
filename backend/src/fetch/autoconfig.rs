@@ -13,7 +13,6 @@
 //! no redirects, every address the name resolves to must be public, at most
 //! 256 KB read, 5 s per request.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -137,12 +136,11 @@ fn parse_servers(xml: &str, email: &str, element: &str, kind: &str) -> Option<(S
 }
 
 fn http_client() -> Option<reqwest::Client> {
-    reqwest::Client::builder()
+    crate::net_guard::guarded_client()
         .timeout(TIMEOUT)
         .connect_timeout(TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .https_only(true)
-        .dns_resolver(Arc::new(crate::net_guard::PrivateFilterResolver))
         .user_agent("Rave webmail autoconfig")
         .build()
         .ok()
