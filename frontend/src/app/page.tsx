@@ -196,15 +196,26 @@ export default function Home() {
   }, [step]);
 
   // The demo: sign in to the shared account without typing (POST /auth/demo).
+  // The docs show the demo in two frames at once (phone and desktop), which
+  // share this origin's cookies and storage: one signs in at a time (Web
+  // Locks), and a frame that finds an account already signed in uses it.
   async function demoSignIn() {
     setDemo("signing-in");
-    try {
+    const signIn = async () => {
+      const existing = await fetchAccounts();
+      if (existing.accounts.length > 0) return existing.accounts[0].id;
       const browserId = getCookie("rav_browser");
       const success = await apiPost<LoginSuccess>("/auth/demo", browserId ? { browser_id: browserId } : {});
+      return success.account.id;
+    };
+    try {
+      const accountId = navigator.locks
+        ? await navigator.locks.request("rave-demo-sign-in", signIn)
+        : await signIn();
       const accountsData = await fetchAccounts();
       setAccounts(accountsData.accounts);
-      await dropCache(success.account.id);
-      setActiveAccount(success.account.id);
+      await dropCache(accountId);
+      setActiveAccount(accountId);
       queryClient.clear();
       applyViewFromHash();
       router.replace(mailUrlKeepingView());
