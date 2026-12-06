@@ -826,7 +826,8 @@
       "mail": "E-post",
       "calendar": "Kalender",
       "server": "Server",
-      "admin": "Administration"
+      "admin": "Administration",
+      "help": "Hjälp"
     },
     "tabs": {
       "appearance": "Utseende",
@@ -845,7 +846,8 @@
       "pgp": "PGP-nycklar",
       "status": "Status",
       "users": "Användare",
-      "tags": "Taggar"
+      "tags": "Taggar",
+      "about": "Om Rave"
     },
     "panel": {
       "title": "Inställningar",
@@ -1229,6 +1231,21 @@
         "label": "Arkivera en mapp som taggar",
         "description": "Gör om mappar till taggar och flytta deras e-post till arkivet",
         "keywords": "mappar, etiketter, konvertera, arkiv"
+      },
+      "about": {
+        "label": "Om Rave",
+        "description": "Version, dokumentation och var du rapporterar problem",
+        "keywords": "om, version, hjälp, dokumentation, github, stjärna, rapportera, fel, bugg, ärende, nyheter"
+      },
+      "sponsor": {
+        "label": "Sponsra",
+        "description": "Stöd utvecklingen av Rave via GitHub Sponsors",
+        "keywords": "donera, donation, sponsra, stöd, github"
+      },
+      "license": {
+        "label": "Licens och tack",
+        "description": "MIT-licens, var Rave kommer ifrån, integritetspolicy",
+        "keywords": "licens, mit, tack, öppen källkod, integritet, källkod"
       }
     },
     "mailbox": {
@@ -1573,6 +1590,37 @@
       "archiveNoFolders": "Inga mappar som kan arkiveras som taggar.",
       "archiveFolder": "Mapp",
       "archiveButton": "Arkivera som taggar…"
+    },
+    "about": {
+      "title": "Om Rave",
+      "description": "Vilken version som körs, var du läser mer och rapporterar problem, och vem som gjort den.",
+      "version": "Version {version}",
+      "webApp": "webbapp {version}",
+      "build": "Bygge {id}",
+      "unknown": "okänd",
+      "open": "Öppna",
+      "whatsNew": "Nyheter",
+      "thisRelease": "Versionsnyheter för {version}",
+      "thisReleaseDescription": "Vad som ändrats i versionen du kör",
+      "allReleases": "Alla versioner",
+      "allReleasesDescription": "Varje version och vad den ändrade",
+      "links": "Länkar",
+      "docs": "Dokumentation",
+      "docsDescription": "Installation, funktioner och inställningar",
+      "report": "Rapportera ett problem",
+      "reportDescription": "Skapa ett ärende på GitHub",
+      "source": "Källkod",
+      "sourceDescription": "Rave på GitHub",
+      "star": "Stjärnmärk Rave på GitHub",
+      "starDescription": "En stjärna hjälper andra att hitta Rave",
+      "sponsor": "Sponsra",
+      "sponsorDescription": "Stöd utvecklingen av Rave via GitHub Sponsors",
+      "licenseTitle": "Licens och tack",
+      "credits": "MIT-licens. Rave började som en fork av <rav>Rav</rav> (naust-mail/rav), som i sin tur är en fork av <oxi>oxi</oxi>.",
+      "license": "Licens",
+      "licenseDescription": "MIT-licensen på GitHub",
+      "privacy": "Integritetspolicy",
+      "privacyDescription": "För Android-appen och push-reläet"
     }
   },
   "mailList": {

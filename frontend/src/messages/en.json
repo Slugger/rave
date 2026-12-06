@@ -826,7 +826,8 @@
       "mail": "Mail",
       "calendar": "Calendar",
       "server": "Server",
-      "admin": "Administration"
+      "admin": "Administration",
+      "help": "Help"
     },
     "tabs": {
       "appearance": "Appearance",
@@ -845,7 +846,8 @@
       "pgp": "PGP keys",
       "status": "Status",
       "users": "Users",
-      "tags": "Tags"
+      "tags": "Tags",
+      "about": "About Rave"
     },
     "panel": {
       "title": "Settings",
@@ -1229,6 +1231,21 @@
         "label": "Archive a folder as tags",
         "description": "Turn folders into tags and move their mail to the archive",
         "keywords": "folders, labels, convert, archive"
+      },
+      "about": {
+        "label": "About Rave",
+        "description": "Version, documentation and where to report problems",
+        "keywords": "about, version, help, docs, documentation, github, star, report, bug, issue, release notes"
+      },
+      "sponsor": {
+        "label": "Sponsor",
+        "description": "Support Rave's development through GitHub Sponsors",
+        "keywords": "donate, donation, sponsor, support, github"
+      },
+      "license": {
+        "label": "License and credits",
+        "description": "MIT license, where Rave comes from, privacy policy",
+        "keywords": "license, mit, credits, open source, privacy, source code"
       }
     },
     "mailbox": {
@@ -1573,6 +1590,37 @@
       "archiveNoFolders": "No folders that can be archived as tags.",
       "archiveFolder": "Folder",
       "archiveButton": "Archive as tags…"
+    },
+    "about": {
+      "title": "About Rave",
+      "description": "Which version runs, where to read more and report problems, and who made it.",
+      "version": "Version {version}",
+      "webApp": "web app {version}",
+      "build": "Build {id}",
+      "unknown": "unknown",
+      "open": "Open",
+      "whatsNew": "What's new",
+      "thisRelease": "Release notes for {version}",
+      "thisReleaseDescription": "What changed in the version you run",
+      "allReleases": "All releases",
+      "allReleasesDescription": "Every version and what it changed",
+      "links": "Links",
+      "docs": "Documentation",
+      "docsDescription": "Setup, features and configuration",
+      "report": "Report a problem",
+      "reportDescription": "Open an issue on GitHub",
+      "source": "Source code",
+      "sourceDescription": "Rave on GitHub",
+      "star": "Star Rave on GitHub",
+      "starDescription": "A star helps others find Rave",
+      "sponsor": "Sponsor",
+      "sponsorDescription": "Support Rave's development through GitHub Sponsors",
+      "licenseTitle": "License and credits",
+      "credits": "MIT licensed. Rave started as a fork of <rav>Rav</rav> (naust-mail/rav), itself a fork of <oxi>oxi</oxi>.",
+      "license": "License",
+      "licenseDescription": "The MIT license on GitHub",
+      "privacy": "Privacy policy",
+      "privacyDescription": "For the Android app and the push relay"
     }
   },
   "mailList": {

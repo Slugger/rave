@@ -8,6 +8,12 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Settings → Help → About Rave**: the logo, the server version (with the web app's version and
+  build id), release notes for the running version and all releases, links to the documentation,
+  to report a problem, the source code, a star on GitHub and GitHub Sponsors, the MIT license and
+  credits (Rav, oxi), and the privacy policy for the Android app and the push relay. Found by the
+  settings search (about, version, help, docs, license, star, donate). Sponsor is left out in the
+  Android app (Google Play's payments policy); browsers and the PWA show it.
 - **Office previews from the cache only** (`OFFICE_PREVIEW_CACHE_ONLY=true`): previews come only
   from PDFs already in the users' preview caches, no converter is contacted (even with
   `OFFICE_CONVERTER_URL` set), and a document not in the cache gets the download fallback. The

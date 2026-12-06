@@ -30,7 +30,8 @@ export type SettingsTabId =
   | "security"
   | "pgp"
   | "status"
-  | "users";
+  | "users"
+  | "about";
 
 /**
  * Server features a tab or setting needs (see /api/health capabilities).
@@ -40,7 +41,7 @@ export type SettingsTabId =
 /** "notDemo": not in the public demo (DEMO_MODE refuses what the tab is for). */
 export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts" | "identity_smtp" | "admin" | "browser" | "notDemo";
 
-export type SettingsGroupId = "myAccount" | "general" | "mail" | "calendar" | "server" | "admin";
+export type SettingsGroupId = "myAccount" | "general" | "mail" | "calendar" | "server" | "admin" | "help";
 
 export interface SettingsTab {
   id: SettingsTabId;
@@ -97,6 +98,11 @@ const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
     // Only for administrators (RAVE_ADMINS) on a server with a user directory.
     id: "admin",
     tabs: [{ id: "users", requires: "admin" }],
+  },
+  {
+    // About Rave itself: version, docs, where to report, credits. Last, for everyone.
+    id: "help",
+    tabs: [{ id: "about" }],
   },
 ];
 
@@ -239,6 +245,11 @@ export const SETTINGS_INDEX: IndexDef[] = [
   { tab: "users", id: "setting-admin-users", key: "adminUsers", requires: "admin" },
   { tab: "users", id: "setting-admin-users", key: "adminAddUser", requires: "admin" },
   { tab: "users", id: "setting-admin-log", key: "adminLog", requires: "admin" },
+  // About
+  { tab: "about", id: "setting-about", key: "about" },
+  // Not in the Android app (Google Play payments policy; see AboutSettings).
+  { tab: "about", id: "setting-about-sponsor", key: "sponsor", requires: "browser" },
+  { tab: "about", id: "setting-about-license", key: "license" },
 ];
 
 type IndexText = { label: string; description?: string; keywords?: string };

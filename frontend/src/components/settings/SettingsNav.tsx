@@ -10,6 +10,7 @@ import {
   CircleUser,
   FileText,
   Filter,
+  Info,
   KeyRound,
   Palette,
   PenLine,
@@ -51,6 +52,7 @@ export const TAB_ICONS: Record<SettingsTabId, ComponentType<{ className?: string
   pgp: KeyRound,
   status: Activity,
   users: Users,
+  about: Info,
 };
 
 /**

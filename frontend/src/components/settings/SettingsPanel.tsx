@@ -35,6 +35,7 @@ import { SecuritySettings } from "./SecuritySettings";
 import { PgpSettings } from "./PgpSettings";
 import { StatusSettings } from "./StatusSettings";
 import { UsersSettings } from "./admin/UsersSettings";
+import { AboutSettings } from "./AboutSettings";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { isNativeApp } from "@/lib/nativeBridge";
 
@@ -56,6 +57,7 @@ const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
   pgp: () => <PgpSettings />,
   status: () => <StatusSettings />,
   users: () => <UsersSettings />,
+  about: () => <AboutSettings />,
 };
 
 /**
