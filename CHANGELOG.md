@@ -8,14 +8,42 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Security
 
+- **Recurring events cannot tie up the server.** Expanding a series is now bounded by work, not by
+  results: at most 50 000 rule steps and 50 ms per series and 500 ms per calendar listing, then it
+  logs and shows what it found. A rule starting in 1970 or one with BYHOUR/BYMINUTE/BYSECOND (86 400
+  instants a day) could spin for minutes, and was reachable through an `.ics` import. Series
+  starting before 1900 or after 2200 are not expanded.
+- **Links from calendar events are http(s) only.** A meeting URL from an `.ics` file, an invitation
+  or a form, and Google's conference, attachment and event links, are dropped unless they are
+  http or https (`tel:` for dial-in numbers), when stored and again when shown; the event detail
+  checks them too. A `javascript:` URL in an imported event used to become a clickable link.
 - **Proxy variables no longer bypass the private-address guard.** The HTTP clients for hosts named
   in untrusted input (image proxy, mail autoconfig, WKD, one-click unsubscribe, Web Push) ignore
   `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`: through a proxy the proxy resolved the name and the guard
   never ran. Cloud metadata addresses are always refused, including Azure's wire server
   168.63.129.16, which lies in a public range (also Oracle 192.0.0.192, Alibaba 100.100.100.200,
   AWS `fd00:ec2::254`).
+- **Limits on `.ics` import.** At most 2 MB, 5 000 events and 10 000 alarms per file; titles and
+  locations are cut at 1 000 characters, descriptions at 32 KB, attendees at 500 per event; an
+  event with a UID over 1 000 bytes or a start outside 1900–2200 is skipped, an RRULE over 1 000
+  bytes is dropped, and an end before the start becomes the start.
 
 ### Fixed
+
+- **Reminders of Rave's own events are pushed.** A reminder set on a local event never fired: the
+  reminder loop only read Google events and did not run without Google. Local reminders (each
+  occurrence of a series too) now go to browsers and the app like Google's, once each; a meeting
+  that is both in Rave's calendar and in Google with the same reminder reminds once. Reminder
+  titles and places are cut to 200 characters to fit a push message. Events keep the time zone
+  they were saved in (migration V079; the zone last seen for older events), so a reminder fires at
+  the right instant. An imported `.ics` event takes its first display alarm (of at most five) as
+  its reminder; e-mail and procedure alarms, REPEAT and triggers more than four weeks ahead are
+  ignored. Accepted invitations still start without one.
+- **Recurring events keep their time across daylight saving.** Series were expanded in UTC and sent
+  back as UTC times, so a weekly 09:00 meeting showed an hour (or the zone's offset) off and moved in
+  March and October. Floating times now recur on the wall clock; UTC series stay in UTC.
+- **Recurring events show after their first week.** A series was only listed in a range that
+  contained its first occurrence; later weeks and months now show its occurrences.
 
 - **A draft that cannot be saved says so.** A failed save (server error or no network) used to be
   silent, and closing compose then lost the text. An autosave failure now shows "Not saved" in the

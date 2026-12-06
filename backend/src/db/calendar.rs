@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -28,6 +28,8 @@ pub struct CalendarEvent {
     pub meeting_url: Option<String>,
     pub color: Option<String>,
     pub reminder_minutes: Option<i64>,
+    /// IANA zone of floating start/end times (V079), when known.
+    pub time_zone: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -59,6 +61,10 @@ pub struct CreateEvent {
     pub meeting_url: Option<String>,
     pub color: Option<String>,
     pub reminder_minutes: Option<i64>,
+    /// IANA zone of floating start/end times. Set by the server (the request's
+    /// `time_zone`, an imported TZID), never read from the event JSON.
+    #[serde(skip)]
+    pub time_zone: Option<String>,
 }
 
 fn default_attendees() -> String {
@@ -89,6 +95,9 @@ pub struct UpdateEvent {
     pub meeting_url: Option<String>,
     pub color: Option<String>,
     pub reminder_minutes: Option<i64>,
+    /// See `CreateEvent::time_zone`.
+    #[serde(skip)]
+    pub time_zone: Option<String>,
 }
 
 /// Calendar settings record, mirroring the `calendar_settings` table.
@@ -147,7 +156,7 @@ pub struct MeetingTemplate {
 const EVENT_SELECT_COLS: &str = "id, title, description, location, start_time, end_time, \
     all_day, recurrence_rule, attendees, organizer, status, source, source_uid, \
     source_message_uid, source_message_folder, meeting_url, color, reminder_minutes, \
-    created_at, updated_at";
+    created_at, updated_at, time_zone";
 
 fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<CalendarEvent> {
     let all_day_int: i32 = row.get(6)?;
@@ -167,11 +176,13 @@ fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<CalendarEvent> {
         source_uid: row.get(12)?,
         source_message_uid: row.get(13)?,
         source_message_folder: row.get(14)?,
-        meeting_url: row.get(15)?,
+        // Checked again on the way out: rows stored before links were checked.
+        meeting_url: row.get::<_, Option<String>>(15)?.and_then(|u| crate::calendar::safe_link(&u, false)),
         color: row.get(16)?,
         reminder_minutes: row.get(17)?,
         created_at: row.get(18)?,
         updated_at: row.get(19)?,
+        time_zone: row.get(20)?,
     })
 }
 
@@ -218,7 +229,7 @@ pub fn list_events(
 ) -> Result<Vec<CalendarEvent>, String> {
     let sql = format!(
         "SELECT {EVENT_SELECT_COLS} FROM calendar_events
-         WHERE end_time >= ?1 AND start_time <= ?2
+         WHERE (end_time >= ?1 OR recurrence_rule IS NOT NULL) AND start_time <= ?2
          ORDER BY start_time ASC"
     );
     let mut stmt = conn
@@ -239,22 +250,158 @@ pub fn list_events(
 // Recurring event expansion
 // ---------------------------------------------------------------------------
 
+/// Work allowed for one series: iterations of the rule (not occurrences kept,
+/// since a rule starting in 1970 or one with BYHOUR/BYMINUTE/BYSECOND can step
+/// through millions of instants before reaching the window) and wall time.
+const MAX_SERIES_ITERATIONS: usize = 50_000;
+const MAX_SERIES_TIME: std::time::Duration = std::time::Duration::from_millis(50);
+/// Wall time for all series of one listing together.
+const MAX_LISTING_TIME: std::time::Duration = std::time::Duration::from_millis(500);
+/// Occurrences kept per series and window.
+const MAX_SERIES_OCCURRENCES: usize = 500;
+/// Longest RRULE value expanded.
+const MAX_RULE_LEN: usize = 1000;
+/// Series starting outside these years are not expanded (chrono and rrule can
+/// panic or spin at the extremes).
+const SERIES_YEARS: std::ops::RangeInclusive<i32> = 1900..=2200;
+
+/// How a stored time is written: a date (all-day), a floating local time
+/// (`2026-03-06T09:00:00`, the zone is the reader's or `time_zone`) or UTC.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum TimeForm {
+    Date,
+    Floating,
+    Utc,
+}
+
+/// A stored time as a naive date-time (wall clock for floating times, UTC for
+/// UTC and offset times) and its form.
+pub(crate) fn parse_stored_time(s: &str) -> Option<(NaiveDateTime, TimeForm)> {
+    let s = s.trim();
+    if s.len() == 10 && !s.contains('T') {
+        let d = NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?;
+        return Some((d.and_hms_opt(0, 0, 0)?, TimeForm::Date));
+    }
+    if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
+        return Some((dt.naive_utc(), TimeForm::Utc));
+    }
+    NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f")
+        .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M"))
+        .ok()
+        .map(|dt| (dt, TimeForm::Floating))
+}
+
+fn format_stored_time(dt: NaiveDateTime, form: TimeForm) -> String {
+    match form {
+        TimeForm::Date => dt.format("%Y-%m-%d").to_string(),
+        TimeForm::Floating => dt.format("%Y-%m-%dT%H:%M:%S").to_string(),
+        TimeForm::Utc => dt.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    }
+}
+
+/// Why a series was not (fully) expanded.
+#[derive(Debug)]
+pub(crate) enum ExpandError {
+    /// The rule or start cannot be expanded; show the event as stored.
+    Invalid(String),
+}
+
+/// Starts of a series' occurrences in `[lo, hi]`, as naive date-times in the
+/// event's own form. The rule runs on wall-clock time: for a floating event
+/// that keeps 09:00 at 09:00 across daylight saving changes in the reader's
+/// (and the event's) zone; a UTC event recurs in UTC, as RFC 5545 defines.
+///
+/// Bounded by iterations and wall time per series and by `deadline` for the
+/// whole listing; hitting a bound logs and returns what was found so far.
+pub(crate) fn occurrence_starts(
+    id: &str,
+    rule: &str,
+    start: NaiveDateTime,
+    form: TimeForm,
+    lo: NaiveDateTime,
+    hi: NaiveDateTime,
+    deadline: std::time::Instant,
+) -> Result<Vec<NaiveDateTime>, ExpandError> {
+    let rule = rule.trim();
+    let rule = rule.strip_prefix("RRULE:").unwrap_or(rule);
+    if rule.is_empty() || rule.len() > MAX_RULE_LEN || rule.contains(['\r', '\n']) {
+        return Err(ExpandError::Invalid("rule empty, too long or several lines".into()));
+    }
+    if !SERIES_YEARS.contains(&start.year()) {
+        return Err(ExpandError::Invalid(format!("start year {} out of range", start.year())));
+    }
+    // Run every form in UTC (no daylight saving, never the server's own zone)
+    // and read the results back as wall-clock times. A floating UNTIL is read
+    // the same way.
+    let dtstart = match form {
+        TimeForm::Date => format!("DTSTART;VALUE=DATE:{}", start.format("%Y%m%d")),
+        TimeForm::Floating | TimeForm::Utc => format!("DTSTART:{}", start.format("%Y%m%dT%H%M%SZ")),
+    };
+    let rule = utc_until(rule);
+    let set: rrule::RRuleSet = format!("{dtstart}\nRRULE:{rule}").parse().map_err(|e: rrule::RRuleError| ExpandError::Invalid(e.to_string()))?;
+    let started = std::time::Instant::now();
+    let mut out = Vec::new();
+    for (i, dt) in set.limit().into_iter().enumerate() {
+        let now = std::time::Instant::now();
+        if i >= MAX_SERIES_ITERATIONS || now.duration_since(started) > MAX_SERIES_TIME || now > deadline {
+            tracing::warn!(event = %id, iterations = i, "Recurring event: expansion budget used up, showing what was found");
+            break;
+        }
+        let at = dt.naive_utc();
+        let at = if form == TimeForm::Date { at.date().and_hms_opt(0, 0, 0).unwrap_or(at) } else { at };
+        if at > hi {
+            break;
+        }
+        if at >= lo {
+            out.push(at);
+            if out.len() >= MAX_SERIES_OCCURRENCES {
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A floating `UNTIL=20261231T235959` read as UTC like the start (rrule refuses
+/// a floating UNTIL with a UTC start).
+fn utc_until(rule: &str) -> String {
+    rule.split(';')
+        .map(|part| match part.split_once('=') {
+            Some((k, v)) if k.eq_ignore_ascii_case("UNTIL") && v.len() == 15 && v.contains('T') => format!("{k}={v}Z"),
+            _ => part.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
 /// Expand recurring events within [range_start, range_end].
 ///
 /// Events without a recurrence_rule pass through unchanged. Events with one are
-/// replaced by their individual occurrences inside the window. On any parse or
-/// expansion error the master event is kept as-is.
+/// replaced by their occurrences inside the window (none when the series has
+/// no occurrence there). When a series cannot be expanded the stored event is
+/// shown if it lies in the window.
 fn expand_recurring(
     events: Vec<CalendarEvent>,
     range_start: &str,
     range_end: &str,
 ) -> Vec<CalendarEvent> {
+    let deadline = std::time::Instant::now() + MAX_LISTING_TIME;
+    let window = parse_stored_time(range_start).zip(parse_stored_time(range_end)).map(|((lo, _), (hi, _))| (lo, hi));
     let mut out: Vec<CalendarEvent> = Vec::with_capacity(events.len());
 
     for event in events {
-        match try_expand(&event, range_start, range_end) {
+        if event.recurrence_rule.is_none() {
+            out.push(event);
+            continue;
+        }
+        match window.ok_or_else(|| ExpandError::Invalid("bad window".into())).and_then(|(lo, hi)| try_expand(&event, lo, hi, deadline)) {
             Ok(occurrences) => out.extend(occurrences),
-            Err(_) => out.push(event),
+            Err(ExpandError::Invalid(e)) => {
+                tracing::debug!(event = %event.id, error = %e, "Recurring event not expanded");
+                if event.end_time.as_str() >= range_start && event.start_time.as_str() <= range_end {
+                    out.push(event);
+                }
+            }
         }
     }
 
@@ -262,99 +409,62 @@ fn expand_recurring(
     out
 }
 
-fn try_expand(
-    event: &CalendarEvent,
-    range_start: &str,
-    range_end: &str,
-) -> Result<Vec<CalendarEvent>, Box<dyn std::error::Error>> {
-    let rule_str = match &event.recurrence_rule {
-        Some(r) => r,
-        None => return Ok(vec![event.clone()]),
-    };
-
-    let is_date_only = event.start_time.len() == 10 && !event.start_time.contains('T');
-
-    // Build the iCal string the rrule crate needs.
-    let dtstart = iso_to_ical_dtstart(&event.start_time);
-    let ical_str = format!("{dtstart}\nRRULE:{rule_str}");
-
-    let rrule_set: rrule::RRuleSet = ical_str.parse()?;
-
-    // Parse range bounds as UTC datetimes for comparison.
-    let window_start = parse_iso_as_utc(range_start)?;
-    let window_end = parse_iso_as_utc(range_end)?;
-
-    // Calculate duration so we can derive end_time per occurrence.
-    let duration = if is_date_only {
-        let s = NaiveDate::parse_from_str(&event.start_time, "%Y-%m-%d")?;
-        let e = NaiveDate::parse_from_str(&event.end_time, "%Y-%m-%d")?;
-        Duration::days((e - s).num_days())
-    } else {
-        let s = parse_iso_as_utc(&event.start_time)?;
-        let e = parse_iso_as_utc(&event.end_time)?;
-        e - s
-    };
-
-    let occurrences: Vec<CalendarEvent> = rrule_set
+fn try_expand(event: &CalendarEvent, lo: NaiveDateTime, hi: NaiveDateTime, deadline: std::time::Instant) -> Result<Vec<CalendarEvent>, ExpandError> {
+    let rule = event.recurrence_rule.as_deref().unwrap_or_default();
+    let invalid = |what: &str| ExpandError::Invalid(format!("unreadable {what}"));
+    let (start, form) = parse_stored_time(&event.start_time).ok_or_else(|| invalid("start"))?;
+    let end = parse_stored_time(&event.end_time).map_or(start, |(e, _)| e);
+    // Long events are cut to a year for finding the ones that reach into the window.
+    let duration = (end - start).clamp(Duration::zero(), Duration::days(366));
+    let starts = occurrence_starts(&event.id, rule, start, form, lo - duration, hi, deadline)?;
+    Ok(starts
         .into_iter()
-        .skip_while(|dt| dt.with_timezone(&Utc) < window_start)
-        .take_while(|dt| dt.with_timezone(&Utc) <= window_end)
-        .take(500)
-        .map(|dt| {
-            let utc = dt.with_timezone(&Utc);
-            let (occ_start, occ_end) = if is_date_only {
-                let d = utc.date_naive();
-                let end_d = d + duration;
-                (d.format("%Y-%m-%d").to_string(), end_d.format("%Y-%m-%d").to_string())
-            } else {
-                let end_utc = utc + duration;
-                (
-                    utc.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-                    end_utc.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-                )
-            };
+        .map(|s| {
             let mut occ = event.clone();
-            occ.start_time = occ_start;
-            occ.end_time = occ_end;
+            occ.start_time = format_stored_time(s, form);
+            occ.end_time = format_stored_time(s + (end - start), form);
             occ
         })
-        .collect();
-
-    // If expansion produced nothing (master start outside range), return master.
-    if occurrences.is_empty() {
-        return Ok(vec![event.clone()]);
-    }
-
-    Ok(occurrences)
+        .collect())
 }
 
-/// Convert an ISO 8601 datetime/date string to an iCal DTSTART line.
-fn iso_to_ical_dtstart(iso: &str) -> String {
-    if iso.len() == 10 && !iso.contains('T') {
-        // Date-only: 2025-03-06 -> DTSTART;VALUE=DATE:20250306
-        let compact = iso.replace('-', "");
-        format!("DTSTART;VALUE=DATE:{compact}")
-    } else {
-        // Datetime: 2025-03-06T09:00:00Z -> DTSTART:20250306T090000Z
-        let compact = iso.replace(['-', ':'], "");
-        // The replace above turns colons in the time part to nothing; fix the T.
-        // e.g. "20250306T090000Z"
-        format!("DTSTART:{compact}")
-    }
+/// `tz` when it is an IANA zone name chrono-tz knows.
+pub fn valid_time_zone(tz: Option<&str>) -> Option<String> {
+    let tz = tz?.trim();
+    (tz.len() <= 64 && tz.parse::<chrono_tz::Tz>().is_ok()).then(|| tz.to_string())
 }
 
-/// Parse an ISO 8601 string (datetime or date-only) as a UTC DateTime.
-fn parse_iso_as_utc(iso: &str) -> Result<DateTime<Utc>, Box<dyn std::error::Error>> {
-    if iso.len() == 10 && !iso.contains('T') {
-        let d = NaiveDate::parse_from_str(iso, "%Y-%m-%d")?;
-        Ok(d.and_hms_opt(0, 0, 0).unwrap().and_utc())
-    } else if iso.ends_with('Z') {
-        Ok(iso.parse::<DateTime<Utc>>()?)
-    } else {
-        // Local datetime without timezone - treat as UTC.
-        let naive = chrono::NaiveDateTime::parse_from_str(iso, "%Y-%m-%dT%H:%M:%S")?;
-        Ok(naive.and_utc())
-    }
+/// Remember the zone the user's browser is in (sent with each saved event),
+/// for events saved before events kept their own zone.
+pub fn remember_time_zone(conn: &Connection, tz: Option<&str>) -> Result<(), String> {
+    let Some(tz) = valid_time_zone(tz) else { return Ok(()) };
+    conn.execute("INSERT OR IGNORE INTO calendar_settings (id, week_starts_on) VALUES (1, -1)", [])
+        .and_then(|_| conn.execute("UPDATE calendar_settings SET time_zone = ?1 WHERE id = 1 AND time_zone IS NOT ?1", params![tz]))
+        .map(|_| ())
+        .map_err(|e| format!("Failed to remember the time zone: {e}"))
+}
+
+/// The zone last remembered by `remember_time_zone`.
+pub fn saved_time_zone(conn: &Connection) -> Option<String> {
+    let tz: Option<String> = conn.query_row("SELECT time_zone FROM calendar_settings WHERE id = 1", [], |r| r.get(0)).ok().flatten();
+    valid_time_zone(tz.as_deref())
+}
+
+/// Events with a reminder that may fire in `(from, to]` (unix seconds): every
+/// series, and single events starting up to the longest reminder (four weeks)
+/// after `to`. Times are compared loosely here; callers check exactly.
+pub fn events_with_reminders(conn: &Connection, from: i64, to: i64) -> Result<Vec<CalendarEvent>, String> {
+    let day = |t: i64| DateTime::from_timestamp(t, 0).unwrap_or_default().format("%Y-%m-%d").to_string();
+    // A day of slack on each side for floating times in any zone.
+    let (lo, hi) = (day(from - 24 * 3600), day(to + 30 * 24 * 3600));
+    let sql = format!(
+        "SELECT {EVENT_SELECT_COLS} FROM calendar_events
+         WHERE reminder_minutes IS NOT NULL AND reminder_minutes >= 0 AND all_day = 0 AND status != 'cancelled'
+           AND (recurrence_rule IS NOT NULL OR (start_time >= ?1 AND start_time <= ?2))"
+    );
+    let mut stmt = conn.prepare(&sql).map_err(|e| format!("Failed to prepare events_with_reminders: {e}"))?;
+    let rows = stmt.query_map(params![lo, hi], row_to_event).map_err(|e| format!("Failed to query reminders: {e}"))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| format!("Failed to read event row: {e}"))
 }
 
 /// Get a single event by ID.
@@ -381,8 +491,8 @@ pub fn create_event(conn: &Connection, data: &CreateEvent) -> Result<CalendarEve
             (id, title, description, location, start_time, end_time, all_day,
              recurrence_rule, attendees, organizer, status, source, source_uid,
              source_message_uid, source_message_folder, meeting_url, color,
-             reminder_minutes, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+             reminder_minutes, created_at, updated_at, time_zone)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
         params![
             id,
             data.title,
@@ -399,11 +509,12 @@ pub fn create_event(conn: &Connection, data: &CreateEvent) -> Result<CalendarEve
             data.source_uid,
             data.source_message_uid,
             data.source_message_folder,
-            data.meeting_url,
+            data.meeting_url.as_deref().and_then(|u| crate::calendar::safe_link(u, false)),
             data.color,
             data.reminder_minutes,
             now,
             now,
+            valid_time_zone(data.time_zone.as_deref()),
         ],
     )
     .map_err(|e| format!("Failed to create event: {e}"))?;
@@ -440,7 +551,12 @@ pub fn update_event(
     maybe_set!(attendees, "attendees");
     maybe_set!(organizer, "organizer");
     maybe_set!(status, "status");
-    maybe_set!(meeting_url, "meeting_url");
+    if let Some(ref v) = data.meeting_url {
+        // A link that is not http(s) clears the field rather than being stored.
+        sets.push(format!("meeting_url = ?{idx}"));
+        values.push(Box::new(crate::calendar::safe_link(v, false)));
+        idx += 1;
+    }
     maybe_set!(color, "color");
     maybe_set!(recurrence_rule, "recurrence_rule");
 
@@ -453,6 +569,12 @@ pub fn update_event(
     if let Some(v) = data.reminder_minutes {
         sets.push(format!("reminder_minutes = ?{idx}"));
         values.push(Box::new(v));
+        idx += 1;
+    }
+
+    if let Some(tz) = valid_time_zone(data.time_zone.as_deref()) {
+        sets.push(format!("time_zone = ?{idx}"));
+        values.push(Box::new(tz));
         idx += 1;
     }
 
@@ -704,6 +826,7 @@ mod tests {
             meeting_url: Some("https://zoom.us/j/123".to_string()),
             color: Some("blue".to_string()),
             reminder_minutes: Some(15),
+            time_zone: None,
         };
 
         let event = create_event(&conn, &data).unwrap();
@@ -738,6 +861,7 @@ mod tests {
             meeting_url: None,
             color: None,
             reminder_minutes: None,
+            time_zone: None,
         };
 
         let late = CreateEvent {
@@ -756,6 +880,112 @@ mod tests {
 
         let all = list_events(&conn, "2025-01-01T00:00:00Z", "2025-12-31T23:59:59Z").unwrap();
         assert_eq!(all.len(), 2);
+    }
+
+    fn series(title: &str, start: &str, end: &str, rule: &str) -> CreateEvent {
+        CreateEvent {
+            title: title.to_string(),
+            description: String::new(),
+            location: String::new(),
+            start_time: start.to_string(),
+            end_time: end.to_string(),
+            all_day: false,
+            recurrence_rule: Some(rule.to_string()),
+            attendees: "[]".to_string(),
+            organizer: String::new(),
+            status: "confirmed".to_string(),
+            source: "ics".to_string(),
+            source_uid: None,
+            source_message_uid: None,
+            source_message_folder: None,
+            meeting_url: None,
+            color: None,
+            reminder_minutes: None,
+            time_zone: None,
+        }
+    }
+
+    #[test]
+    fn series_keep_their_wall_clock_time_across_daylight_saving() {
+        let conn = open_test_db();
+        create_event(&conn, &series("Weekly", "2026-03-19T09:00:00", "2026-03-19T09:30:00", "FREQ=WEEKLY")).unwrap();
+        // Shown from a later month too (the series started before the window).
+        let april = list_events(&conn, "2026-04-01T00:00:00", "2026-04-14T23:59:59").unwrap();
+        let times: Vec<(&str, &str)> = april.iter().map(|e| (e.start_time.as_str(), e.end_time.as_str())).collect();
+        // Floating in, floating out: 09:00 in the reader's zone before and after the change.
+        assert_eq!(times, [("2026-04-02T09:00:00", "2026-04-02T09:30:00"), ("2026-04-09T09:00:00", "2026-04-09T09:30:00")]);
+
+        // A UTC series recurs in UTC.
+        create_event(&conn, &series("UTC", "2026-03-19T08:00:00Z", "2026-03-19T09:00:00Z", "FREQ=WEEKLY;COUNT=3")).unwrap();
+        let utc: Vec<String> = list_events(&conn, "2026-03-01T00:00:00", "2026-12-31T00:00:00").unwrap().into_iter().filter(|e| e.title == "UTC").map(|e| e.start_time).collect();
+        assert_eq!(utc, ["2026-03-19T08:00:00Z", "2026-03-26T08:00:00Z", "2026-04-02T08:00:00Z"]);
+
+        // A floating UNTIL works with a floating start.
+        create_event(&conn, &series("Until", "2026-05-04T10:00:00", "2026-05-04T11:00:00", "FREQ=DAILY;UNTIL=20260506T100000")).unwrap();
+        let until = list_events(&conn, "2026-05-01T00:00:00", "2026-05-31T00:00:00").unwrap().into_iter().filter(|e| e.title == "Until").count();
+        assert_eq!(until, 3);
+
+        // A finished series is not shown after its end.
+        assert!(list_events(&conn, "2027-01-01T00:00:00", "2027-01-31T00:00:00").unwrap().iter().all(|e| e.title == "Weekly"));
+    }
+
+    #[test]
+    fn hostile_rules_are_bounded_by_work_not_results() {
+        let conn = open_test_db();
+        let every_second = "FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23;\
+            BYMINUTE=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59;\
+            BYSECOND=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59";
+        for rule in [every_second, "FREQ=SECONDLY", "FREQ=MINUTELY;INTERVAL=1", "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30"] {
+            create_event(&conn, &series("Hostile", "1970-01-01T00:00:00Z", "1970-01-01T00:00:01Z", rule)).unwrap();
+        }
+        let started = std::time::Instant::now();
+        let events = list_events(&conn, "2026-12-01T00:00:00", "2026-12-31T23:59:59").unwrap();
+        // 50 ms per series (plus one rrule step), far from the minutes an
+        // unbounded walk from 1970 takes.
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "took {:?}", started.elapsed());
+        assert!(events.len() <= 4 * MAX_SERIES_OCCURRENCES);
+    }
+
+    #[test]
+    fn series_outside_sane_years_are_not_expanded() {
+        let conn = open_test_db();
+        create_event(&conn, &series("Old", "1600-01-01T09:00:00Z", "1600-01-01T10:00:00Z", "FREQ=DAILY")).unwrap();
+        create_event(&conn, &series("Bad rule", "2026-12-03T09:00:00Z", "2026-12-03T10:00:00Z", "FREQ=NEVER")).unwrap();
+        let events = list_events(&conn, "2026-12-01T00:00:00Z", "2026-12-31T23:59:59Z").unwrap();
+        // The unexpandable series shows as stored when that is in the window.
+        assert_eq!(events.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), ["Bad rule"]);
+    }
+
+    #[test]
+    fn meeting_links_must_be_web_links() {
+        let conn = open_test_db();
+        let mut ev = series("Link", "2026-12-03T09:00:00Z", "2026-12-03T10:00:00Z", "FREQ=DAILY;COUNT=1");
+        ev.meeting_url = Some("javascript:alert(1)".into());
+        let created = create_event(&conn, &ev).unwrap();
+        assert_eq!(created.meeting_url, None);
+        let update = |url: &str| UpdateEvent {
+            title: None,
+            description: None,
+            location: None,
+            start_time: None,
+            end_time: None,
+            all_day: None,
+            recurrence_rule: None,
+            attendees: None,
+            organizer: None,
+            status: None,
+            meeting_url: Some(url.to_string()),
+            color: None,
+            reminder_minutes: None,
+            time_zone: None,
+        };
+        let e = update_event(&conn, &created.id, &update("https://meet.example.com/a")).unwrap().unwrap();
+        assert_eq!(e.meeting_url.as_deref(), Some("https://meet.example.com/a"));
+        let e = update_event(&conn, &created.id, &update("data:text/html,x")).unwrap().unwrap();
+        assert_eq!(e.meeting_url, None);
+        // A row stored before the check is cleaned on the way out.
+        conn.execute("UPDATE calendar_events SET meeting_url = 'javascript:alert(1)'", []).unwrap();
+        assert_eq!(get_event(&conn, &created.id).unwrap().unwrap().meeting_url, None);
     }
 
     #[test]
@@ -779,6 +1009,7 @@ mod tests {
             meeting_url: None,
             color: None,
             reminder_minutes: None,
+            time_zone: None,
         };
 
         let event = create_event(&conn, &data).unwrap();
@@ -796,6 +1027,7 @@ mod tests {
             meeting_url: None,
             color: None,
             reminder_minutes: None,
+            time_zone: None,
         };
 
         let updated = update_event(&conn, &event.id, &update).unwrap();
@@ -824,6 +1056,7 @@ mod tests {
             meeting_url: None,
             color: None,
             reminder_minutes: None,
+            time_zone: None,
         };
 
         let event = create_event(&conn, &data).unwrap();
@@ -853,6 +1086,7 @@ mod tests {
             meeting_url: None,
             color: None,
             reminder_minutes: None,
+            time_zone: None,
         };
 
         create_event(&conn, &data).unwrap();
@@ -935,6 +1169,7 @@ mod tests {
                 meeting_url: self.meeting_url.clone(),
                 color: self.color.clone(),
                 reminder_minutes: self.reminder_minutes,
+                time_zone: None,
             }
         }
     }

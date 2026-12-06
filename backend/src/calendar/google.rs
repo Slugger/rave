@@ -315,7 +315,7 @@ impl ConferenceData {
                 .filter_map(|e| {
                     Some(ConferenceEntry {
                         kind: e.entry_point_type.clone().unwrap_or_else(|| "more".into()),
-                        uri: e.uri.clone()?,
+                        uri: super::safe_link(e.uri.as_deref()?, true)?,
                         label: e.label.clone().or(e.meeting_code.clone()),
                         pin: e.pin.clone().or(e.access_code.clone()).or(e.passcode.clone()),
                     })
@@ -1035,15 +1035,20 @@ pub fn event_details(conn: &Connection, id: &str) -> Result<Option<EventDetails>
         .collect();
     let my_response = guests.iter().find(|g| g.is_self && !g.organizer).map(|g| g.response.clone());
     let attachments: Vec<EventAttachment> = attachments.as_deref().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+    // Links are checked again on the way out: rows stored before the check.
+    let conference = conference.as_deref().and_then(|c| serde_json::from_str::<Conference>(c).ok()).map(|mut c| {
+        c.entry_points.retain_mut(|e| super::safe_link(&e.uri, true).map(|u| e.uri = u).is_some());
+        c
+    });
     Ok(Some(EventDetails {
-        html_link,
-        conference: conference.as_deref().and_then(|c| serde_json::from_str(c).ok()),
+        html_link: html_link.as_deref().and_then(|u| super::safe_link(u, false)),
+        conference,
         guests,
         attachments: attachments
             .into_iter()
             .filter_map(|a| {
                 Some(AttachmentLink {
-                    url: a.file_url?,
+                    url: super::safe_link(a.file_url.as_deref()?, false)?,
                     title: a.title.unwrap_or_else(|| "Attachment".into()),
                     mime_type: a.mime_type,
                     icon: a.icon_link,
@@ -1112,17 +1117,7 @@ impl GoogleCalendar {
     }
 }
 
-/// A reminder that is due: the event and how long before its start it fires.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DueReminder {
-    pub id: String,
-    pub title: String,
-    /// Start, UTC RFC 3339.
-    pub start: String,
-    pub location: String,
-    pub meeting_url: Option<String>,
-    pub minutes_before: i64,
-}
+pub use super::reminders::DueReminder;
 
 /// Reminders of shown Google events that fire in `(from, to]` (unix seconds).
 /// All-day events are left out (their reminders depend on the reader's zone),
@@ -1182,10 +1177,11 @@ pub fn due_reminders(conn: &Connection, from: i64, to: i64) -> Result<Vec<DueRem
             if fire > from && fire <= to {
                 out.push(DueReminder {
                     id: format!("google:{account_id}:{event_id}"),
+                    ical_uid: ical.clone(),
                     title: if title.is_empty() { "(No title)".to_string() } else { title.clone() },
-                    start: start.clone(),
+                    start: start_at.with_timezone(&chrono::Utc).format("%Y-%m-%dT%H:%M:%SZ").to_string(),
                     location: location.clone(),
-                    meeting_url: meeting_url.clone(),
+                    meeting_url: meeting_url.as_deref().and_then(|u| super::safe_link(u, false)),
                     minutes_before: m,
                 });
             }
@@ -1242,8 +1238,8 @@ fn store_event(conn: &Connection, account_id: i64, cal: &str, e: &Event) -> Resu
             e.status.clone().unwrap_or_else(|| "confirmed".into()),
             e.organizer.as_ref().and_then(|o| o.email.clone()).unwrap_or_default(),
             serde_json::to_string(&attendees).unwrap_or_else(|_| "[]".into()),
-            e.html_link,
-            e.hangout_link,
+            e.html_link.as_deref().and_then(|u| super::safe_link(u, false)),
+            e.hangout_link.as_deref().and_then(|u| super::safe_link(u, false)),
             e.conference_data.as_ref().and_then(|c| serde_json::to_string(&c.simplify()).ok()),
             e.attendees.as_ref().and_then(|a| serde_json::to_string(a).ok()),
             e.attachments.as_ref().and_then(|a| serde_json::to_string(a).ok()),
@@ -1362,9 +1358,10 @@ pub fn events_in_range(conn: &Connection, start: &str, end: &str) -> Result<Vec<
                     source_uid: ical_uid,
                     source_message_uid: None,
                     source_message_folder: None,
-                    meeting_url: r.get(14)?,
+                    meeting_url: r.get::<_, Option<String>>(14)?.and_then(|u| super::safe_link(&u, false)),
                     color: r.get::<_, Option<String>>(15)?.map(|hex| nearest_color(&hex).to_string()),
                     reminder_minutes: None,
+                    time_zone: None,
                     created_at: String::new(),
                     updated_at: String::new(),
                 },

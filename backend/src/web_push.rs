@@ -637,7 +637,7 @@ impl WebPush {
 
     /// Push a calendar reminder to all of a user's subscriptions (when
     /// notifications are on).
-    pub async fn push_reminder(&self, user_hash: &str, r: &crate::calendar::google::DueReminder) -> Result<(), String> {
+    pub async fn push_reminder(&self, user_hash: &str, r: &crate::calendar::reminders::DueReminder) -> Result<(), String> {
         let subs = self.store.list(user_hash).await;
         if subs.is_empty() {
             return Ok(());
@@ -646,20 +646,7 @@ impl WebPush {
         if !enabled {
             return Ok(());
         }
-        let payload = Payload {
-            title: r.title.clone(),
-            body: if r.minutes_before == 0 { "Now".to_string() } else { format!("In {} min", r.minutes_before) },
-            tag: format!("rav-cal-{}-{}", r.id, r.minutes_before),
-            hash: "#/calendar".to_string(),
-            icon: Some("/icon-calendar-192.png".to_string()),
-            badge: Some("/icon-badge-calendar.png".to_string()),
-            kind: Some("reminder".to_string()),
-            start: Some(r.start.clone()),
-            location: Some(r.location.clone()).filter(|l| !l.is_empty()),
-            unread: None,
-            silent: !sound,
-        };
-        self.deliver(user_hash, &subs, &payload).await
+        self.deliver(user_hash, &subs, &reminder_payload(r, sound)).await
     }
 
     /// A snoozed conversation is back (when notifications are on): "Snoozed:
@@ -925,6 +912,35 @@ fn badge_payload(unread: u32) -> Payload {
         location: None,
         unread: Some(unread),
         silent: false,
+    }
+}
+
+/// Longest title and location in a reminder: a long SUMMARY would not fit the
+/// 4 KB a push service accepts.
+const REMINDER_TEXT_CHARS: usize = 200;
+
+fn clip_chars(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_string(),
+    }
+}
+
+/// A calendar reminder: the event's title, "In 10 min", its start and place.
+/// The tag names the occurrence, so a repeated push replaces the notification.
+fn reminder_payload(r: &crate::calendar::reminders::DueReminder, sound: bool) -> Payload {
+    Payload {
+        title: clip_chars(&r.title, REMINDER_TEXT_CHARS),
+        body: if r.minutes_before == 0 { "Now".to_string() } else { format!("In {} min", r.minutes_before) },
+        tag: format!("rav-cal-{}-{}-{}", r.id, r.start, r.minutes_before),
+        hash: "#/calendar".to_string(),
+        icon: Some("/icon-calendar-192.png".to_string()),
+        badge: Some("/icon-badge-calendar.png".to_string()),
+        kind: Some("reminder".to_string()),
+        start: Some(r.start.clone()),
+        location: Some(clip_chars(&r.location, REMINDER_TEXT_CHARS)).filter(|l| !l.is_empty()),
+        unread: None,
+        silent: !sound,
     }
 }
 
@@ -1450,6 +1466,25 @@ mod tests {
     fn calendar_and_test_pushes_wake_with_their_kind() {
         assert_eq!(crate::native_push::kind_for(Some("reminder")), "calendar");
         assert_eq!(crate::native_push::kind_for(snoozed_payload("g", "INBOX", None, "s").kind.as_deref()), "mail");
+    }
+
+    #[test]
+    fn reminder_payloads_are_clipped_and_tagged_per_occurrence() {
+        let r = crate::calendar::reminders::DueReminder {
+            id: "ev-1".into(),
+            ical_uid: None,
+            title: "Å".repeat(10_000),
+            start: "2026-12-03T09:00:00Z".into(),
+            location: "x".repeat(10_000),
+            meeting_url: None,
+            minutes_before: 10,
+        };
+        let p = reminder_payload(&r, true);
+        assert_eq!(p.title.chars().count(), REMINDER_TEXT_CHARS + 1);
+        assert_eq!(p.location.as_ref().unwrap().chars().count(), REMINDER_TEXT_CHARS + 1);
+        assert_eq!(p.tag, "rav-cal-ev-1-2026-12-03T09:00:00Z-10");
+        assert_eq!(p.body, "In 10 min");
+        assert!(serde_json::to_vec(&p).unwrap().len() < 3000, "fits a push message");
     }
 
     #[test]

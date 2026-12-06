@@ -30,6 +30,7 @@ import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
 import { formatCalendarDate, formatDateRange as formatDayRange } from "@/lib/i18n/format";
 import { describeRecurrence } from "@/lib/recurrence";
+import { safeLink } from "@/lib/safeLink";
 
 /** Props for the EventDetail component. */
 type EventDetailProps = {
@@ -92,6 +93,9 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
       return [];
     }
   }, [event]);
+
+  // Imported events carry any URL; only http(s) becomes a link.
+  const meetingUrl = safeLink(event?.meeting_url);
 
   const handleEdit = () => {
     if (!event) return;
@@ -199,11 +203,11 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                   </div>
                 )}
 
-                {event!.meeting_url && !event!.source.startsWith("google") && (
+                {meetingUrl && !event!.source.startsWith("google") && (
                   <div className="flex items-center gap-2 text-sm">
                     <Video className="size-4 shrink-0 text-muted-foreground" />
                     <a
-                      href={event!.meeting_url}
+                      href={meetingUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 truncate text-primary hover:underline"

@@ -139,7 +139,7 @@ async fn google_event_response(db_pool_manager: &db::pool::DbPoolManager, user_h
 pub async fn create_event(
     Extension(session): Extension<SessionState>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
-    Json(CreateEventBody { event: body, google, time_zone }): Json<CreateEventBody>,
+    Json(CreateEventBody { event: mut body, google, time_zone }): Json<CreateEventBody>,
 ) -> Result<Response, AppError> {
     if body.title.trim().is_empty() {
         return Err(AppError::BadRequest("Title is required".to_string()));
@@ -175,7 +175,11 @@ pub async fn create_event(
         return Ok((axum::http::StatusCode::CREATED, resp).into_response());
     }
 
+    // The form's times are floating, in the browser's zone: kept with the
+    // event so its reminders fire at the right instant.
+    body.time_zone = db::calendar::valid_time_zone(time_zone.as_deref());
     let event = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+        db::calendar::remember_time_zone(conn, body.time_zone.as_deref())?;
         db::calendar::create_event(conn, &body)
     })
     .await
@@ -199,7 +203,7 @@ pub async fn update_event(
     Extension(session): Extension<SessionState>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<String>,
-    Json(UpdateEventBody { event: body, time_zone }): Json<UpdateEventBody>,
+    Json(UpdateEventBody { event: mut body, time_zone }): Json<UpdateEventBody>,
 ) -> Result<Response, AppError> {
     if let Some((account_id, event_id)) = crate::calendar::google::parse_id(&id) {
         let g = crate::calendar::google::global()
@@ -231,9 +235,13 @@ pub async fn update_event(
             })?;
         return google_event_response(&db_pool_manager, &session.user_hash, new_id).await;
     }
+    body.time_zone = db::calendar::valid_time_zone(time_zone.as_deref());
     let updated = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
         let id = id.clone();
-        move |conn| db::calendar::update_event(conn, &id, &body)
+        move |conn| {
+            db::calendar::remember_time_zone(conn, body.time_zone.as_deref())?;
+            db::calendar::update_event(conn, &id, &body)
+        }
     })
     .await
     .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;

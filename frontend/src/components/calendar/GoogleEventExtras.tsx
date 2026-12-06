@@ -6,6 +6,7 @@ import { useGoogleEventDetails, useRespondEvent } from "@/hooks/useCalendar";
 import { useUiStore } from "@/stores/useUiStore";
 import { DEFAULT_VIEW, viewToHash } from "@/lib/urlState";
 import { cn } from "@/lib/utils";
+import { safeLink } from "@/lib/safeLink";
 import { useTranslations } from "@/lib/i18n";
 
 type Response = "accepted" | "tentative" | "declined" | "needsAction";
@@ -36,8 +37,8 @@ export function GoogleEventExtras({ id, onClose }: { id: string; onClose: () => 
   const setViewMode = useUiStore((s) => s.setViewMode);
   if (!data) return null;
 
-  const phones = data.conference?.entry_points.filter((e) => e.kind === "phone") ?? [];
-  const video = data.conference?.entry_points.find((e) => e.kind === "video");
+  const phones = data.conference?.entry_points.filter((e) => e.kind === "phone" && safeLink(e.uri, { tel: true })) ?? [];
+  const video = data.conference?.entry_points.find((e) => e.kind === "video" && safeLink(e.uri));
   const answer = (value: (typeof ANSWERS)[number]["value"]) =>
     respond.mutate(
       { id, response: value },
@@ -59,7 +60,7 @@ export function GoogleEventExtras({ id, onClose }: { id: string; onClose: () => 
       {video && (
         <div className="flex items-center gap-2 text-sm">
           <Video className="size-4 shrink-0 text-muted-foreground" />
-          <a href={video.uri} target="_blank" rel="noopener noreferrer" className="truncate text-primary hover:underline">
+          <a href={safeLink(video.uri) ?? undefined} target="_blank" rel="noopener noreferrer" className="truncate text-primary hover:underline">
             {data.conference?.name ? t("joinWith", { name: data.conference.name }) : td("joinMeeting")}
           </a>
           {video.label && <span className="truncate text-xs text-muted-foreground">{video.label}</span>}
@@ -72,7 +73,7 @@ export function GoogleEventExtras({ id, onClose }: { id: string; onClose: () => 
           <div className="space-y-0.5">
             {phones.map((p) => (
               <div key={p.uri}>
-                <a href={p.uri} className="text-primary hover:underline">
+                <a href={safeLink(p.uri, { tel: true }) ?? undefined} className="text-primary hover:underline">
                   {p.label ?? p.uri.replace(/^tel:/, "")}
                 </a>
                 {p.pin && <span className="text-xs text-muted-foreground"> · {t("pin", { pin: p.pin })}</span>}
@@ -110,7 +111,7 @@ export function GoogleEventExtras({ id, onClose }: { id: string; onClose: () => 
           <Paperclip className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <div className="min-w-0 space-y-0.5">
             {data.attachments.map((a) => (
-              <a key={a.url} href={a.url} target="_blank" rel="noopener noreferrer" className="block truncate text-primary hover:underline">
+              <a key={a.url} href={safeLink(a.url) ?? undefined} target="_blank" rel="noopener noreferrer" className="block truncate text-primary hover:underline">
                 {a.title}
               </a>
             ))}
@@ -124,8 +125,8 @@ export function GoogleEventExtras({ id, onClose }: { id: string; onClose: () => 
             <Mail className="size-3.5" /> {t("invitationMail")}
           </button>
         )}
-        {data.html_link && (
-          <a href={data.html_link} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
+        {safeLink(data.html_link) && (
+          <a href={safeLink(data.html_link) ?? undefined} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
             <ExternalLink className="size-3.5" /> {t("openInGoogle")}
           </a>
         )}

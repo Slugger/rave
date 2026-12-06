@@ -251,6 +251,8 @@ async fn keep_in_local_calendar(services: &AppServices, session: &SessionState, 
         for mut ev in events.into_iter().take(1) {
             ev.source = "invite".to_string();
             ev.source_uid = Some(uid.clone());
+            // The organizer's alarms are theirs: no reminder unless the user sets one.
+            ev.reminder_minutes = None;
             if answer == PartStat::Tentative {
                 ev.status = "tentative".to_string();
             }
