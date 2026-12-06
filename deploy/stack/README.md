@@ -163,7 +163,7 @@ names (the flags after `:2,`) and times (when the message arrived), and 8-bit ma
 byte for byte. Maildir rather than mbox because each message's size is known before it is
 written, so the archive can be streamed; mbox would need a temporary copy of every folder.
 
-The user sees "Your mailbox was exported by an administrator on <date>" under My account →
+The user sees "Your mailbox was exported by an administrator on &lt;date&gt;" under My account →
 Mailbox until they dismiss it, and the export is in the administrators' log. `./rave-stack
 export` still makes the command-line kind (a copy of the whole home).
 
