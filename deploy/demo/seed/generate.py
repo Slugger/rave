@@ -59,6 +59,7 @@ import email.utils
 import hashlib
 import io
 import json
+import math
 import os
 import random
 import struct
@@ -188,41 +189,523 @@ def _ascii(s):
     return "".join(table.get(c, c if ord(c) < 128 else "?") for c in s)
 
 
-def make_pdf(title, lines):
-    """A one-page PDF with Helvetica text and a correct xref table."""
-    def esc(s):
-        return _ascii(s).replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-    ops = ["BT", "/F2 18 Tf", "56 780 Td", "(%s) Tj" % esc(title), "/F1 11 Tf", "0 -34 Td"]
-    for ln in lines:
-        ops.append("(%s) Tj" % esc(ln))
-        ops.append("0 -16 Td")
-    ops.append("ET")
-    ops.append("0.85 0.55 0.35 RG 2 w 56 800 m 539 800 l S")
-    stream = ("\n".join(ops) + "\n").encode("latin-1")
-    objs = [
-        b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
-        b"/Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>",
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
-        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"endstream",
-        ("<< /Title (%s) /Producer (Lumen & Pine demo) >>" % esc(title)).encode("latin-1"),
-    ]
-    out = io.BytesIO()
-    out.write(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
-    offsets = []
-    for i, body in enumerate(objs, 1):
-        offsets.append(out.tell())
-        out.write(b"%d 0 obj\n" % i + body + b"\nendobj\n")
-    xref = out.tell()
-    out.write(b"xref\n0 %d\n" % (len(objs) + 1))
-    out.write(b"0000000000 65535 f \n")
-    for off in offsets:
-        out.write(b"%010d 00000 n \n" % off)
-    out.write(b"trailer\n<< /Size %d /Root 1 0 R /Info 7 0 R >>\nstartxref\n%d\n%%%%EOF\n"
-              % (len(objs) + 1, xref))
-    return out.getvalue()
+# Glyph widths (1/1000 em) of Helvetica and Helvetica-Bold for 32..126, from
+# the standard AFM files; other characters count as 556. Only used to
+# right-align and wrap text.
+_HELV = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
+         556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+         1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+         667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+         333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+         556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584]
+_HELV_BOLD = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278,
+              556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
+              975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778,
+              667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
+              333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
+              611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584]
+_WIDE = {"—": 1000, "…": 1000, "’": 222, "‘": 222, "·": 278, "•": 350}
+
+
+def text_width(s, size, bold=False):
+    table = _HELV_BOLD if bold else _HELV
+    w = 0
+    for c in s:
+        o = ord(c)
+        w += table[o - 32] if 32 <= o <= 126 else _WIDE.get(c, 556)
+    return w * size / 1000.0
+
+
+def wrap(s, width, size, bold=False):
+    lines, cur = [], ""
+    for word in s.split():
+        cand = (cur + " " + word).strip()
+        if cur and text_width(cand, size, bold) > width:
+            lines.append(cur)
+            cur = word
+        else:
+            cur = cand
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def _pdf_str(s):
+    # WinAnsi (cp1252) covers åäö, é and the usual dashes and quotes.
+    raw = s.encode("cp1252", errors="replace")
+    return raw.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
+
+
+def hex_rgb(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+
+
+def tint(rgb, k):
+    """`rgb` mixed with white: k=0 is the colour, k=1 white."""
+    return tuple(c + (1 - c) * k for c in rgb)
+
+
+BLACK, WHITE, GREY, LIGHT, RULE = (0.13, 0.14, 0.16), (1, 1, 1), (0.42, 0.44, 0.48), (0.95, 0.95, 0.96), (0.82, 0.83, 0.86)
+
+
+class Page:
+    """One page; coordinates from the top left corner, in points."""
+
+    def __init__(self, w, h):
+        self.w, self.h, self.ops = w, h, []
+
+    def _c(self, rgb, op):
+        return "%.3f %.3f %.3f %s" % (rgb[0], rgb[1], rgb[2], op)
+
+    def rect(self, x, y, w, h, fill=None, stroke=None, lw=0.5):
+        ops = ["q"]
+        if fill:
+            ops.append(self._c(fill, "rg"))
+        if stroke:
+            ops += [self._c(stroke, "RG"), "%.2f w" % lw]
+        ops.append("%.2f %.2f %.2f %.2f re %s" % (x, self.h - y - h, w, h, "B" if fill and stroke else "f" if fill else "S"))
+        ops.append("Q")
+        self.ops.append(" ".join(ops))
+
+    def line(self, x1, y1, x2, y2, stroke=RULE, lw=0.5, dash=None):
+        self.ops.append("q %s %.2f w %s%.2f %.2f m %.2f %.2f l S Q" % (
+            self._c(stroke, "RG"), lw, "[%s] 0 d " % dash if dash else "", x1, self.h - y1, x2, self.h - y2))
+
+    def poly(self, pts, fill):
+        path = " ".join("%.2f %.2f %s" % (x, self.h - y, "m" if i == 0 else "l") for i, (x, y) in enumerate(pts))
+        self.ops.append("q %s %s h f Q" % (self._c(fill, "rg"), path))
+
+    def circle(self, cx, cy, r, fill=None, stroke=None, lw=1):
+        k = 0.5523 * r
+        y = self.h - cy
+        path = ("%.2f %.2f m %.2f %.2f %.2f %.2f %.2f %.2f c %.2f %.2f %.2f %.2f %.2f %.2f c "
+                "%.2f %.2f %.2f %.2f %.2f %.2f c %.2f %.2f %.2f %.2f %.2f %.2f c h") % (
+            cx + r, y, cx + r, y + k, cx + k, y + r, cx, y + r, cx - k, y + r, cx - r, y + k, cx - r, y,
+            cx - r, y - k, cx - k, y - r, cx, y - r, cx + k, y - r, cx + r, y - k, cx + r, y)
+        ops = ["q"]
+        if fill:
+            ops.append(self._c(fill, "rg"))
+        if stroke:
+            ops += [self._c(stroke, "RG"), "%.2f w" % lw]
+        ops += [path, "B" if fill and stroke else "f" if fill else "S", "Q"]
+        self.ops.append(" ".join(ops))
+
+    def text(self, x, y, s, size=10, bold=False, color=BLACK, align="left"):
+        """`y` is the baseline."""
+        if align == "right":
+            x -= text_width(s, size, bold)
+        elif align == "center":
+            x -= text_width(s, size, bold) / 2
+        self.ops.append("BT /%s %.1f Tf %s %.2f %.2f Td (%s) Tj ET" % (
+            "F2" if bold else "F1", size, self._c(color, "rg"), x, self.h - y, _pdf_str(s).decode("latin-1")))
+
+    def outline_text(self, x, y, s, size, deg, color, lw=1.2):
+        """Outlined (not filled) bold text turned `deg` degrees, such as a stamp."""
+        a = math.radians(deg)
+        c, si = math.cos(a), math.sin(a)
+        self.ops.append("q %s %.2f w BT 1 Tr /F2 %.1f Tf %.4f %.4f %.4f %.4f %.2f %.2f Tm (%s) Tj ET Q" % (
+            self._c(color, "RG"), lw, size, c, si, -si, c, x, self.h - y, _pdf_str(s).decode("latin-1")))
+
+    def paragraph(self, x, y, width, s, size=9.5, leading=None, color=BLACK, bold=False):
+        """Wrapped text from baseline `y`; returns the baseline after it."""
+        leading = leading or size * 1.45
+        for ln in wrap(s, width, size, bold):
+            self.text(x, y, ln, size, bold, color)
+            y += leading
+        return y
+
+    def image_placeholder(self, x, y, w, h, fill, label=""):
+        """A picture's place in a proof: a tinted block with a cross."""
+        self.rect(x, y, w, h, fill=fill)
+        self.line(x, y, x + w, y + h, stroke=WHITE, lw=0.6)
+        self.line(x, y + h, x + w, y, stroke=WHITE, lw=0.6)
+        if label:
+            self.rect(x + w / 2 - text_width(label, 8) / 2 - 6, y + h / 2 - 8, text_width(label, 8) + 12, 15, fill=WHITE)
+            self.text(x + w / 2, y + h / 2 + 3, label, 8, color=GREY, align="center")
+
+
+class Pdf:
+    def __init__(self, w=595, h=842, title="", author="", date=None):
+        self.w, self.h, self.title, self.author, self.date = w, h, title, author, date
+        self.pages = []
+
+    def page(self):
+        p = Page(self.w, self.h)
+        self.pages.append(p)
+        return p
+
+    def render(self):
+        n = len(self.pages)
+        # 1 catalog, 2 pages, 3-4 fonts, 5 info, then a page and its content each.
+        kids = " ".join("%d 0 R" % (6 + 2 * i) for i in range(n))
+        info = "<< /Title (%s) /Author (%s) /Producer (Rave demo seed)" % (
+            _pdf_str(self.title).decode("latin-1"), _pdf_str(self.author).decode("latin-1"))
+        if self.date:
+            info += " /CreationDate (D:%s)" % self.date.astimezone(UTC).strftime("%Y%m%d%H%M%SZ")
+        objs = [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            ("<< /Type /Pages /Kids [%s] /Count %d >>" % (kids, n)).encode(),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
+            (info + " >>").encode("latin-1"),
+        ]
+        for i, p in enumerate(self.pages):
+            stream = zlib.compress(("\n".join(p.ops) + "\n").encode("latin-1"), 9)
+            objs.append(("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] "
+                         "/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents %d 0 R >>" % (self.w, self.h, 7 + 2 * i)).encode())
+            objs.append(b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(stream) + stream + b"\nendstream")
+        out = io.BytesIO()
+        out.write(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+        offsets = []
+        for i, body in enumerate(objs, 1):
+            offsets.append(out.tell())
+            out.write(b"%d 0 obj\n" % i + body + b"\nendobj\n")
+        xref = out.tell()
+        out.write(b"xref\n0 %d\n" % (len(objs) + 1))
+        out.write(b"0000000000 65535 f \n")
+        for off in offsets:
+            out.write(b"%010d 00000 n \n" % off)
+        out.write(b"trailer\n<< /Size %d /Root 1 0 R /Info 5 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref))
+        return out.getvalue()
+
+
+def money(v):
+    """12 345.00"""
+    return "{:,.2f}".format(v).replace(",", " ")
+
+
+def logo_mark(p, x, y, size, kind, color=WHITE, bg=None):
+    """A small vector mark at (x, y) (top left), `size` points square."""
+    s = size
+    if kind == "pine":
+        # Lumen & Pine: a sun (lumen) behind two pines.
+        p.circle(x + s * 0.62, y + s * 0.36, s * 0.26, fill=color)
+        dark = bg or BLACK
+        p.poly([(x + s * 0.30, y + s * 0.10), (x + s * 0.56, y + s * 0.92), (x + s * 0.04, y + s * 0.92)], fill=color)
+        p.poly([(x + s * 0.62, y + s * 0.34), (x + s * 0.86, y + s * 0.92), (x + s * 0.38, y + s * 0.92)], fill=dark)
+        p.poly([(x + s * 0.62, y + s * 0.42), (x + s * 0.80, y + s * 0.88), (x + s * 0.44, y + s * 0.88)], fill=color)
+    elif kind == "cloud":
+        p.circle(x + s * 0.34, y + s * 0.58, s * 0.20, fill=color)
+        p.circle(x + s * 0.56, y + s * 0.46, s * 0.26, fill=color)
+        p.circle(x + s * 0.76, y + s * 0.62, s * 0.16, fill=color)
+        p.rect(x + s * 0.34, y + s * 0.60, s * 0.42, s * 0.18, fill=color)
+    elif kind == "plane":
+        p.poly([(x + s * 0.05, y + s * 0.55), (x + s * 0.95, y + s * 0.20), (x + s * 0.55, y + s * 0.95),
+                (x + s * 0.45, y + s * 0.62)], fill=color)
+    else:
+        # The first letter in a rounded badge.
+        p.circle(x + s / 2, y + s / 2, s / 2, fill=color)
+        p.text(x + s / 2, y + s * 0.68, kind[:1].upper(), s * 0.5, True, bg or BLACK, "center")
+
+
+def make_invoice(issuer, accent, doc_title, number, issued, mark, from_lines, to_lines, meta, items,
+                 vat_rate=0.25, vat_included=False, currency="SEK", payment=(), footer=(), note="",
+                 chart=None, author="", tagline=""):
+    """An invoice or receipt: header band, addresses, an itemised table with
+    VAT and totals, payment details; `chart` adds a usage report page."""
+    acc = hex_rgb(accent)
+    pdf = Pdf(title="%s %s" % (doc_title.title(), number), author=author or issuer, date=issued)
+    p = pdf.page()
+    W = p.w
+    pages = 2 if chart else 1
+    # Header band
+    p.rect(0, 0, W, 96, fill=acc)
+    p.rect(0, 96, W, 4, fill=tint(acc, 0.55))
+    logo_mark(p, 48, 26, 44, mark, WHITE, acc)
+    p.text(104, 50, issuer, 19, True, WHITE)
+    if tagline:
+        p.text(104, 68, tagline, 9, False, tint(acc, 0.75))
+    p.text(W - 48, 52, doc_title.upper(), 24, True, WHITE, "right")
+    p.text(W - 48, 70, number, 10, False, tint(acc, 0.75), "right")
+
+    # From / Bill to / details
+    y = 140
+    p.text(48, y, "FROM", 7.5, True, acc)
+    p.text(220, y, "BILL TO" if not vat_included else "CUSTOMER", 7.5, True, acc)
+    for i, ln in enumerate(from_lines):
+        p.text(48, y + 16 + i * 13, ln, 9.5, i == 0, BLACK if i == 0 else GREY)
+    for i, ln in enumerate(to_lines):
+        p.text(220, y + 16 + i * 13, ln, 9.5, i == 0, BLACK if i == 0 else GREY)
+    my = y
+    for k, v in meta:
+        p.text(400, my, k, 8.5, False, GREY)
+        p.text(W - 48, my, v, 8.5, True, BLACK, "right")
+        my += 14
+    y = max(y + 16 + 13 * max(len(from_lines), len(to_lines)), my) + 24
+
+    # Items
+    cols = (48, 330, 420, W - 48)
+    p.rect(48, y, W - 96, 22, fill=tint(acc, 0.85))
+    for label, x, al in (("Description", cols[0] + 8, "left"), ("Qty", cols[1], "right"),
+                         ("Unit price", cols[2], "right"), ("Amount (%s)" % currency, cols[3] - 8, "right")):
+        p.text(x, y + 15, label, 8.5, True, BLACK, al)
+    y += 22
+    subtotal = 0.0
+    for desc, qty, unit in items:
+        amount = qty * unit
+        subtotal += amount
+        lines = wrap(desc, cols[1] - cols[0] - 50, 9.5)
+        h = 10 + 13 * len(lines)
+        for i, ln in enumerate(lines):
+            p.text(cols[0] + 8, y + 16 + i * 13, ln, 9.5)
+        p.text(cols[1], y + 16, ("%g" % qty), 9.5, align="right")
+        p.text(cols[2], y + 16, money(unit), 9.5, align="right")
+        p.text(cols[3] - 8, y + 16, money(amount), 9.5, align="right")
+        y += h + 4
+        p.line(48, y, W - 48, y)
+
+    # Totals
+    y += 10
+    if vat_included:
+        vat = subtotal - subtotal / (1 + vat_rate)
+        rows = [("Total excl. VAT", money(subtotal - vat)), ("VAT %d %% (included)" % round(vat_rate * 100), money(vat))]
+        total = subtotal
+    else:
+        vat = subtotal * vat_rate
+        rows = [("Subtotal", money(subtotal)), ("VAT %d %%" % round(vat_rate * 100), money(vat))]
+        total = subtotal + vat
+    for k, v in rows:
+        p.text(400, y + 12, k, 9.5, color=GREY)
+        p.text(W - 56, y + 12, v, 9.5, align="right")
+        y += 18
+    p.rect(390, y + 4, W - 48 - 390, 28, fill=acc)
+    p.text(400, y + 23, "Total %s" % currency, 11, True, WHITE)
+    p.text(W - 56, y + 23, money(total), 12, True, WHITE, "right")
+    y += 56
+    if note:
+        y = p.paragraph(48, y, 300, note, 9, color=GREY)
+
+    # Payment details and footer
+    fy = p.h - 150
+    if payment:
+        p.rect(48, fy, W - 96, 70, fill=LIGHT)
+        p.rect(48, fy, 4, 70, fill=acc)
+        p.text(64, fy + 20, "PAYMENT DETAILS", 7.5, True, acc)
+        # Columns as wide as their contents, the room left shared out.
+        need = [max(text_width(k, 8), text_width(v, 9.5, True)) for k, v in payment]
+        spare = max(0, (W - 96 - 32 - sum(need)) / len(payment))
+        x = 64
+        for (k, v), w in zip(payment, need):
+            p.text(x, fy + 40, k, 8, False, GREY)
+            p.text(x, fy + 55, v, 9.5, True)
+            x += w + spare
+    p.line(48, p.h - 56, W - 48, p.h - 56, stroke=RULE)
+    p.text(48, p.h - 40, "  ·  ".join(footer), 7.5, False, GREY)
+    p.text(W - 48, p.h - 40, "Page 1 of %d" % pages, 7.5, False, GREY, "right")
+
+    if chart:
+        usage_page(pdf, issuer, acc, mark, number, footer, pages, **chart)
+    return pdf.render()
+
+
+def usage_page(pdf, issuer, acc, mark, number, footer, pages, title, unit, labels, values, notes=(), peak_label="%s"):
+    """A report page with a bar chart drawn with vector paths."""
+    p = pdf.page()
+    W = p.w
+    p.rect(0, 0, W, 56, fill=acc)
+    logo_mark(p, 48, 12, 32, mark, WHITE, acc)
+    p.text(92, 35, issuer, 13, True, WHITE)
+    p.text(W - 48, 35, "USAGE REPORT", 12, True, WHITE, "right")
+    p.text(48, 100, title, 16, True)
+    p.text(48, 118, "Invoice %s  ·  daily totals in %s" % (number, unit), 9, False, GREY)
+
+    # Chart frame
+    x0, y0, cw, ch = 84, 150, W - 84 - 48, 260
+    top = max(values) if values else 1
+    step = 1
+    for s in (1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000):
+        if top / s <= 6:
+            step = s
+            break
+    ymax = step * (int(top / step) + 1)
+    k = 0
+    while k <= ymax:
+        yy = y0 + ch - ch * k / ymax
+        p.line(x0, yy, x0 + cw, yy, stroke=(0.88, 0.89, 0.91), lw=0.5, dash="2 2" if k else None)
+        p.text(x0 - 8, yy + 3, "%g" % k, 7.5, False, GREY, "right")
+        k += step
+    n = len(values)
+    slot = cw / n
+    bw = slot * 0.68
+    peak = values.index(top)
+    for i, v in enumerate(values):
+        bh = ch * v / ymax
+        bx = x0 + i * slot + (slot - bw) / 2
+        p.rect(bx, y0 + ch - bh, bw, bh, fill=acc if i == peak else tint(acc, 0.45))
+        if n <= 12 or i % 5 == 0 or i == n - 1:
+            p.text(bx + bw / 2, y0 + ch + 13, labels[i], 7, False, GREY, "center")
+    p.line(x0, y0 + ch, x0 + cw, y0 + ch, stroke=GREY, lw=0.8)
+    p.text(x0 + peak * slot + slot / 2, y0 + ch - ch * top / ymax - 6, "%g" % top, 7.5, True, acc, "center")
+
+    # Summary tiles
+    ty = y0 + ch + 40
+    tiles = [("Total", "%g %s" % (round(sum(values), 1), unit)), ("Daily average", "%.1f %s" % (sum(values) / n, unit)),
+             ("Peak day", "%s (%g %s)" % (peak_label % labels[peak], top, unit))]
+    tw = (W - 96 - 2 * 12) / 3
+    for i, (k, v) in enumerate(tiles):
+        tx = 48 + i * (tw + 12)
+        p.rect(tx, ty, tw, 54, fill=LIGHT)
+        p.text(tx + 12, ty + 20, k, 8, False, GREY)
+        p.text(tx + 12, ty + 40, v, 12, True)
+    y = ty + 84
+    for ln in notes:
+        p.circle(52, y - 3, 2, fill=acc)
+        y = p.paragraph(62, y, W - 110, ln, 9, color=GREY) + 4
+    p.line(48, p.h - 56, W - 48, p.h - 56, stroke=RULE)
+    p.text(48, p.h - 40, "  ·  ".join(footer), 7.5, False, GREY)
+    p.text(W - 48, p.h - 40, "Page %d of %d" % (len(pdf.pages), pages), 7.5, False, GREY, "right")
+
+
+def make_eticket(airline, accent, ref, passenger, legs, fare, issued, bags):
+    """An e-ticket: header, booking reference, one card per flight with a
+    drawn route and a barcode made of bars."""
+    acc = hex_rgb(accent)
+    pdf = Pdf(title="E-ticket %s" % ref, author=airline, date=issued)
+    p = pdf.page()
+    W = p.w
+    p.rect(0, 0, W, 96, fill=acc)
+    logo_mark(p, 48, 28, 40, "plane", WHITE, acc)
+    p.text(100, 54, airline, 20, True, WHITE)
+    p.text(W - 48, 46, "E-TICKET", 11, True, tint(acc, 0.7), "right")
+    p.text(W - 48, 72, ref, 24, True, WHITE, "right")
+    p.text(48, 132, "PASSENGER", 7.5, True, acc)
+    p.text(48, 148, passenger, 13, True)
+    p.text(260, 132, "BOOKING REFERENCE", 7.5, True, acc)
+    p.text(260, 148, ref, 13, True)
+    p.text(430, 132, "ISSUED", 7.5, True, acc)
+    p.text(430, 148, issued.strftime("%d %b %Y"), 13, True)
+    y = 180
+    h = hashlib.sha1(ref.encode()).digest()
+    for n, (label, flight, frm, to, dep, arr, seat) in enumerate(legs):
+        p.rect(48, y, W - 96, 150, fill=LIGHT)
+        p.rect(48, y, W - 96, 26, fill=tint(acc, 0.8))
+        p.text(60, y + 17, label.upper(), 8, True, acc)
+        p.text(W - 60, y + 17, "Flight %s  ·  %s" % (flight, dep.strftime("%a %d %b %Y")), 8.5, True, BLACK, "right")
+        p.text(60, y + 78, frm, 30, True)
+        p.text(60, y + 96, dep.strftime("%H:%M"), 10, False, GREY)
+        p.text(300, y + 78, to, 30, True, BLACK, "right")
+        p.text(300, y + 96, arr.strftime("%H:%M"), 10, False, GREY, "right")
+        # the route: a dashed line with the plane in the middle
+        p.line(128, y + 66, 224, y + 66, stroke=GREY, lw=0.8, dash="3 3")
+        logo_mark(p, 167, y + 56, 18, "plane", acc)
+        for i, (k, v) in enumerate((("Seat", seat), ("Boarding", (dep - dt.timedelta(minutes=40)).strftime("%H:%M")),
+                                    ("Baggage", bags))):
+            p.text(330 + (i % 2) * 90, y + 52 + (i // 2) * 38, k, 7.5, False, GREY)
+            p.text(330 + (i % 2) * 90, y + 66 + (i // 2) * 38, v, 10.5, True)
+        # barcode
+        bx = 60
+        for j in range(40):
+            b = h[(j + n * 7) % len(h)]
+            wbar = 1 + b % 3
+            p.rect(bx, y + 112, wbar, 26, fill=BLACK)
+            bx += wbar + 1 + (b >> 4) % 2
+        p.text(bx + 8, y + 130, "%s%s%d" % (ref, flight, n + 1), 8, False, GREY)
+        y += 168
+    p.text(48, y + 10, "Fare paid", 9, False, GREY)
+    p.text(W - 48, y + 10, "%s SEK" % fare, 12, True, BLACK, "right")
+    p.line(48, y + 22, W - 48, y + 22)
+    y = p.paragraph(48, y + 44, W - 96, "Check-in opens 24 hours before departure. Bring a valid photo ID. "
+                    "Gate closes 20 minutes before departure. This is a demo ticket made up for the Rave demo; "
+                    "there is no such flight.", 8.5, color=GREY)
+    p.line(48, p.h - 56, W - 48, p.h - 56, stroke=RULE)
+    p.text(48, p.h - 40, "%s  ·  skyrail.example  ·  Booking %s" % (airline, ref), 7.5, False, GREY)
+    p.text(W - 48, p.h - 40, "Page 1 of 1", 7.5, False, GREY, "right")
+    return pdf.render()
+
+
+PROOF_TEXT = [
+    "{client} started with a single idea: do the everyday things properly, and people will notice.",
+    "Every season we look again at what we make, how we make it and who we make it for.",
+    "Our team is small on purpose. It means the people you meet are the people who do the work.",
+    "We work with local suppliers wherever we can, and we visit every one of them at least once a year.",
+    "What you hold in your hands is a look at the year ahead: new places, new people and a few old favourites.",
+    "We asked our regulars what they would change. Most of them said nothing. A few said more of the same.",
+    "Quality is not a finishing touch. It is a hundred small decisions that nobody sees.",
+    "This year we are opening our doors on Saturdays, with longer hours through the summer.",
+    "Our promise is simple: if something is not right, tell us, and we will make it right.",
+    "The new identity is calmer and more confident, but it is still us.",
+]
+PROOF_HEADINGS = ["Who we are", "What we make", "The people", "Where to find us", "The year ahead",
+                  "Our promise", "Behind the scenes", "In numbers"]
+
+
+def proof_palette(client):
+    """main, second, soft, ink"""
+    known = {"Copperleaf Bakery": ["#8a4b2a", "#e0a458", "#f6ead8", "#3b2417"],
+             "Tidewater Clinic": ["#1d5c7a", "#59b3a8", "#e6f2f1", "#14303d"],
+             "Bramble Outdoor": ["#3d5a3a", "#c9783b", "#eef0e4", "#1f2a1e"],
+             "Quillmark Press": ["#5b2a4a", "#d9a441", "#f4ece4", "#2a1622"],
+             "Harbor & Finch": ["#10324a", "#3d7eaa", "#e8eef3", "#0f1e2a"]}
+    if client in known:
+        return known[client]
+    h = hashlib.sha1(client.encode()).digest()
+    main = "#%02x%02x%02x" % (40 + h[0] % 80, 50 + h[1] % 80, 60 + h[2] % 80)
+    return [main, "#d9a441", "#f2f0ea", "#1d1d1f"]
+
+
+def make_proof(client, printer, palette, pages, quantity, rnd, issued):
+    """A multi-page A5 print proof: crop marks, a slug line, a cover, spreads
+    with headings, body text, coloured blocks and picture placeholders."""
+    cols = [hex_rgb(c) for c in palette]
+    main, second, soft, ink = cols
+    pdf = Pdf(420, 595, title="PROOF - %s brochure" % client, author=printer, date=issued)
+    texts = [s.format(client=client) for s in PROOF_TEXT]
+    heads = rnd.sample(PROOF_HEADINGS, pages - 2)
+    for n in range(1, pages + 1):
+        p = pdf.page()
+        W, H = p.w, p.h
+        m = 24  # trim margin: the page as printed sits inside the crop marks
+        if n == 1:
+            p.rect(m, m, W - 2 * m, H - 2 * m, fill=main)
+            p.image_placeholder(m, m + 150, W - 2 * m, 250, tint(main, 0.35), "Cover photo")
+            p.text(m + 28, m + 74, client, 26, True, WHITE)
+            p.text(m + 28, m + 96, "The %s brochure" % issued.year, 12, False, tint(main, 0.7))
+            p.rect(m + 28, H - m - 78, 60, 4, fill=second)
+            p.paragraph(m + 28, H - m - 56, W - 2 * m - 56, texts[0], 9.5, color=WHITE)
+        elif n == pages:
+            p.rect(m, m, W - 2 * m, H - 2 * m, fill=soft)
+            p.rect(m, H - m - 150, W - 2 * m, 150, fill=main)
+            logo_mark(p, W / 2 - 24, H - m - 120, 48, client, WHITE, main)
+            p.text(W / 2, H - m - 48, client, 14, True, WHITE, "center")
+            p.text(W / 2, m + 120, "Thank you for reading.", 16, True, ink, "center")
+            p.paragraph(m + 60, m + 150, W - 2 * m - 120, texts[8], 9.5, color=ink)
+        else:
+            x, w = m + 28, W - 2 * m - 56
+            p.rect(m, m, W - 2 * m, 8, fill=second)
+            p.text(x, m + 56, "%02d" % n, 26, True, tint(main, 0.4))
+            p.text(x, m + 84, heads[n - 2], 18, True, ink)
+            y = m + 108
+            layout = (n + rnd.randint(0, 1)) % 2
+            if layout:
+                p.image_placeholder(x, y, w, 150, tint(cols[n % 2], 0.3), "Image %d" % (n * 2 - 2))
+                y += 172
+            for t in rnd.sample(texts[1:], 3):
+                y = p.paragraph(x, y, w, t, 9.5, color=ink) + 6
+            p.rect(x, y + 4, 4, 44, fill=second)
+            y = p.paragraph(x + 14, y + 20, w - 14, rnd.choice(texts), 11.5, bold=True, color=main) + 6
+            if not layout and y < H - m - 140:
+                hb = H - m - 60 - y
+                p.image_placeholder(x, y + 8, w * 0.48, hb, tint(cols[n % 2], 0.3), "Image %d" % (n * 2 - 1))
+                p.rect(x + w * 0.52, y + 8, w * 0.48, hb, fill=tint(second, 0.25))
+                p.text(x + w * 0.52 + 12, y + 30, "%d%%" % rnd.randint(60, 98), 24, True, WHITE)
+                p.paragraph(x + w * 0.52 + 12, y + 50, w * 0.48 - 24, "of our customers come back within a month.", 9, color=WHITE)
+            p.text(W - m - 28, H - m - 20, "%d" % n, 8, False, GREY, "right")
+            p.text(x, H - m - 20, client, 8, False, GREY)
+        # crop marks
+        for cx, cy in ((m, m), (W - m, m), (m, H - m), (W - m, H - m)):
+            dx = -1 if cx == m else 1
+            dy = -1 if cy == m else 1
+            p.line(cx + dx * 6, cy, cx + dx * 20, cy, stroke=BLACK, lw=0.3)
+            p.line(cx, cy + dy * 6, cx, cy + dy * 20, stroke=BLACK, lw=0.3)
+        # colour bar and slug
+        for i, c in enumerate([(0, 0.68, 0.94), (0.93, 0.0, 0.55), (1, 0.95, 0), BLACK] + cols):
+            p.rect(W / 2 - 64 + i * 16, 6, 14, 10, fill=c)
+        p.text(m + 26, H - 8, "%s  ·  PROOF  ·  %s brochure  ·  A5, %d copies  ·  page %d of %d" % (
+            printer, client, quantity, n, pages), 6, False, GREY)
+        if n == 1:
+            p.outline_text(W / 2 - 110, H / 2 + 60, "PROOF", 64, 35, (0.93, 0.35, 0.55))
+    return pdf.render()
 
 
 def slug(s):
@@ -881,7 +1364,13 @@ class Gen:
         amount2, _ = self.fmt_amount(aval + 20000, aval + 120000)
         amount3, _ = self.fmt_amount(1200, 4200, 100)
         colleagues = [p for p in self.people_of("colleague") if p.key != them.key]
-        client = them.company if them.company and them.company != LP else r.choice(CLIENT_COMPANIES)
+        if them.kind == "vendor":
+            # A vendor's job is for one of the studio's clients (picked
+            # without the shared generator, so nothing else changes).
+            h = hashlib.sha1(("%s|client|%s|%s" % (self.seed, them.key, t0.isoformat())).encode()).digest()
+            client = CLIENT_COMPANIES[h[0] % len(CLIENT_COMPANIES)]
+        else:
+            client = them.company if them.company and them.company != LP else r.choice(CLIENT_COMPANIES)
         if scen.get("company"):
             client = scen["company"]
         city = r.choice(CITIES)[0]
@@ -984,20 +1473,13 @@ class Gen:
             return ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     make_xlsx("Expenses", rows), "Expenses %s - %s.xlsx" % (ctx["month"], self.me.name))
         if tag == "invoice.pdf":
-            return ("application/pdf", make_pdf("Invoice %s" % ctx["inv"], [
-                LP + ", Studio Commons, floor 2", "Bill to: %s" % client, "",
-                "Invoice number: %s" % ctx["inv"], "Invoice date: %s" % t.strftime("%Y-%m-%d"),
-                "Due date: %s" % (t + dt.timedelta(days=30)).strftime("%Y-%m-%d"),
-                "Your reference: %s" % them.name, "PO: %s" % ctx["po"], "",
-                "Design services, phase %d ........ %s SEK" % (ctx["n"], ctx["amount"]),
-                "VAT 25% ........ see total", "", "Payment terms: 30 days net.",
-                "Thank you for working with us!"]), "Invoice %s.pdf" % ctx["inv"])
+            return ("application/pdf", self.lp_invoice(ctx, them, t), "Invoice %s.pdf" % ctx["inv"])
         if tag == "proof.pdf":
-            return ("application/pdf", make_pdf("PROOF - %s brochure" % client, [
-                "Pressworks Print - proof for approval", "Format: A5, 24 pages, 170 g silk",
-                "Colours: CMYK + 1 spot", "Quantity: %d" % r.choice([500, 1000, 2500]), "",
-                "Please check text, images and colours carefully.",
-                "Approve by replying to this e-mail."]), "Proof %s brochure.pdf" % client)
+            quantity = r.choice([500, 1000, 2500])
+            # Its own randomness: the mailbox stays the same whatever the proof draws.
+            rnd = random.Random("%s|proof|%s" % (self.seed, ctx["inv"]))
+            return ("application/pdf", make_proof(client, them.company or "Pressworks Print", proof_palette(client),
+                                                  rnd.randint(4, 6), quantity, rnd, t), "Proof %s brochure.pdf" % client)
         if tag == "moodboard.png":
             pal = r.choice([[(16, 42, 67), (52, 101, 140), (166, 197, 215), (240, 236, 226)],
                             [(120, 84, 54), (190, 150, 105), (233, 218, 193), (60, 60, 58)],
@@ -1015,6 +1497,37 @@ class Gen:
                                     "Lumen & Pine studio, Studio Commons", "Agenda in the mail thread.", t),
                     "invite.ics")
         raise ValueError(tag)
+
+    def lp_invoice(self, ctx, them, t):
+        """The studio's own invoice: hours split over a few lines that add up
+        to the amount the mail names (excl. VAT)."""
+        total = int(ctx["amount"].replace(" ", ""))
+        rnd = random.Random("%s|invoice|%s" % (self.seed, ctx["inv"]))
+        rate = 1150
+        hours = total // rate
+        h1 = int(hours * rnd.uniform(0.45, 0.6))
+        h2 = int(hours * rnd.uniform(0.2, 0.3))
+        items = [("Design services, phase %d: concepts and refinement (%s)" % (ctx["n"], ctx["client"]), h1, rate),
+                 ("Artwork, guidelines and file delivery", h2, rate),
+                 ("Project management and meetings", hours - h1 - h2, rate)]
+        if total - hours * rate:
+            items.append(("Proofs and materials", 1, total - hours * rate))
+        due = t + dt.timedelta(days=30)
+        to = [ctx["client"], "Attn: %s" % them.name, them.email] if them.company == ctx["client"] else [ctx["client"], "Accounts payable"]
+        return make_invoice(
+            LP, "#2f4a3a", "Invoice", ctx["inv"], t, "pine",
+            [LP, "Studio Commons, floor 2", "Ljusgatan 7, 116 00 Stockholm", "hello@" + LPD],
+            to,
+            [("Invoice no.", ctx["inv"]), ("Invoice date", t.strftime("%Y-%m-%d")), ("Due date", due.strftime("%Y-%m-%d")),
+             ("Your reference", them.name), ("PO number", ctx["po"]), ("Our reference", self.me.name)],
+            items,
+            payment=[("Bank account (IBAN)", "SE00 DEMO 0000 0000 0000"), ("BIC", "DEMOSESS"),
+                     ("Reference", ctx["inv"]), ("Due", due.strftime("%Y-%m-%d"))],
+            tagline="Brand identity and design studio",
+            footer=[LP, "Org. no. 000000-0000", "VAT SE000000000001", "hello@" + LPD, LPD],
+            note="Payment terms: 30 days net. Late payment interest per the Swedish Interest Act. "
+                 "Thank you for working with us!",
+            author=self.me.name)
 
     def thread(self, t0, scen, limit):
         r = self.rng
@@ -1254,8 +1767,15 @@ class Gen:
                  "<p>Your receipt is attached. <a href=\"https://%s/orders/%s\" style=\"color:%s\">View your order</a></p>") % (
             _xml(self.me.first), order, rows, total, dom, order, accent)
         html = self.html_wrap(name, accent, inner, "%s &middot; <a href=\"https://%s\" style=\"color:#777\">%s</a>" % (_xml(name), dom, dom))
-        pdf = make_pdf("Receipt %s" % order, [name, "Order: %s" % order, "Date: %s" % t.strftime("%Y-%m-%d"), ""]
-                       + ["%s  %d SEK" % (p, c) for p, c in zip(picks, prices)] + ["Shipping  49 SEK", "Total  %d SEK (incl. 25%% VAT)" % total])
+        pdf = make_invoice(
+            name, accent, "Receipt", order, t, name,
+            [name, "Online shop", "orders@" + dom], [self.me.name, self.me.email],
+            [("Order", order), ("Date", t.strftime("%Y-%m-%d")), ("Paid with", "Card ending 4242")],
+            [(p, 1, c) for p, c in zip(picks, prices)] + [("Shipping (Parcelway, parcel locker)", 1, 49)],
+            vat_included=True, payment=[("Paid", "%d.00 SEK" % total), ("Card", "Ending 4242"), ("Date", t.strftime("%Y-%m-%d"))],
+            tagline=dom,
+            footer=[name, dom, "Returns within 30 days", "Questions? Reply to the order e-mail"],
+            note="Thank you for shopping with us. Keep this receipt for returns and warranty.")
         sender = self.svc_addr(name, "orders@" + dom)
         m = self.build(sender, [self.me.addr()], "Your %s order %s" % (name, order), t, self.mid(dom, "order"),
                        text=text, html=html, attachments=[("application/pdf", pdf, "Receipt %s.pdf" % order)])
@@ -1298,9 +1818,7 @@ class Gen:
             text = ("Hi %s,\n\nYour Cloudnest invoice for %s %d is ready.\n\nInvoice: %s\nPlan: Studio (2 vCPU, 4 GB)\nAmount: %d.00 SEK incl. VAT\n\n"
                     "The amount will be charged to your card ending in 4242 on %s.\n\nThe invoice is attached as a PDF.\n\nCloudnest Billing\nhttps://cloudnest.example/billing\n") % (
                 self.me.first, MONTHS[mth - 1], y, inv, amount, t.strftime("%d %B"))
-            pdf = make_pdf("Cloudnest invoice %s" % inv, ["Cloudnest Hosting", "Customer: %s" % self.me.name,
-                                                          "Period: %s %d" % (MONTHS[mth - 1], y), "",
-                                                          "Studio plan ........ %d.00 SEK" % amount, "Total incl. VAT ........ %d.00 SEK" % amount])
+            pdf = self.cloudnest_invoice(inv, amount, y, mth, t)
             m = self.build(self.svc_addr("Cloudnest Billing", "billing@cloudnest.example"), [self.me.addr()],
                            "Your Cloudnest invoice %s" % inv, t, self.mid("cloudnest.example", "inv"), text=text,
                            attachments=[("application/pdf", pdf, "Cloudnest-%s.pdf" % inv)])
@@ -1321,6 +1839,36 @@ class Gen:
                 n += 1
         return n
 
+    def cloudnest_invoice(self, inv, amount, y, mth, t):
+        """The hosting invoice, with a usage report page (a bar chart)."""
+        rnd = random.Random("%s|cloudnest|%s" % (self.seed, inv))
+        days = ((dt.date(y + mth // 12, mth % 12 + 1, 1)) - dt.date(y, mth, 1)).days
+        base = rnd.uniform(4, 9)
+        values = []
+        for d in range(days):
+            weekday = dt.date(y, mth, d + 1).weekday()
+            v = base * (0.55 if weekday >= 5 else 1.0) * rnd.uniform(0.7, 1.3)
+            if rnd.random() < 0.06:
+                v *= rnd.uniform(1.8, 2.6)
+            values.append(round(v, 1))
+        month = "%s %d" % (MONTHS[mth - 1], y)
+        return make_invoice(
+            "Cloudnest Hosting", "#1f6f78", "Invoice", inv, t, "cloud",
+            ["Cloudnest Hosting", "billing@cloudnest.example", "cloudnest.example/billing"],
+            [self.me.name, LP, self.me.email],
+            [("Invoice no.", inv), ("Invoice date", t.strftime("%Y-%m-%d")), ("Period", month), ("Customer no.", "C-%06d" % rnd.randint(0, 999999))],
+            [("Studio plan (2 vCPU, 4 GB RAM, 80 GB SSD), %s" % month, 1, amount / 1.25),
+             ("Daily backups, 7 days kept", 1, 0), ("Outbound traffic, first 1 TB included", 1, 0)],
+            payment=[("Paid with", "Card ending 4242"), ("Charged on", t.strftime("%Y-%m-%d")), ("Amount", "%d.00 SEK" % amount)],
+            tagline="Cloud servers for small studios",
+            footer=["Cloudnest Hosting", "Org. no. 000000-0000", "billing@cloudnest.example"],
+            note="Nothing to pay: the amount is charged to your card on file.",
+            chart=dict(title="Outbound traffic, %s" % month, unit="GB", labels=[str(d + 1) for d in range(days)], values=values,
+                       peak_label="%%s %s" % MONTHS[mth - 1][:3],
+                       notes=["Traffic is counted for all servers on your account; the first 1 TB each month is included in the plan.",
+                              "Average CPU use was %d %% and the busiest hour was %02d:00 (UTC)." % (rnd.randint(6, 31), rnd.randint(7, 20)),
+                              "Questions about your usage? Write to billing@cloudnest.example."]))
+
     def travel(self, t0, limit):
         r = self.rng
         city, code = r.choice(CITIES)
@@ -1330,10 +1878,11 @@ class Gen:
         ref = "".join(r.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
         flight = "SR%d" % r.randint(100, 999)
         price, _ = self.fmt_amount(1400, 4600, 10)
-        text = ("Booking confirmed!\n\nBooking reference: %s\nPassenger: %s\n\nOutbound: %s  STO -> %s  flight %s, departs %s\nReturn:   %s  %s -> STO  flight SR%d, departs %s\n\n"
+        ret_flight = "SR%d" % r.randint(100, 999)
+        text = ("Booking confirmed!\n\nBooking reference: %s\nPassenger: %s\n\nOutbound: %s  STO -> %s  flight %s, departs %s\nReturn:   %s  %s -> STO  flight %s, departs %s\n\n"
                 "Total paid: %s SEK\n\nYour e-ticket is attached. Check-in opens 24 hours before departure.\n\nSkyrail Air\nhttps://skyrail.example/manage/%s\n") % (
             ref, self.me.name, dep.strftime("%a %d %b %Y"), code, flight, dep.strftime("%H:%M"),
-            ret.strftime("%a %d %b %Y"), code, r.randint(100, 999), ret.strftime("%H:%M"), price, ref)
+            ret.strftime("%a %d %b %Y"), code, ret_flight, ret.strftime("%H:%M"), price, ref)
         inner = ("<p>Thanks for flying with us, %s. Your flight to <b>%s</b> is booked.</p>"
                  "<p style=\"font:bold 28px Helvetica,Arial,sans-serif;letter-spacing:3px\">%s</p>"
                  "<table width=\"100%%\" style=\"font:15px Helvetica,Arial,sans-serif\"><tr><td>Outbound</td><td>%s</td><td>STO &rarr; %s</td></tr>"
@@ -1341,10 +1890,12 @@ class Gen:
                  "<p><a href=\"https://skyrail.example/manage/%s\" style=\"color:#0b6e99\">Manage booking</a></p>") % (
             _xml(self.me.first), city, ref, dep.strftime("%d %b %H:%M"), code, ret.strftime("%d %b %H:%M"), code, ref)
         html = self.html_wrap("Skyrail Air", "#0b6e99", inner, "Skyrail Air &middot; skyrail.example")
-        pdf = make_pdf("E-ticket %s" % ref, ["Skyrail Air", "Passenger: %s" % self.me.name, "Booking: %s" % ref,
-                                              "Outbound: %s STO-%s %s" % (dep.strftime("%Y-%m-%d %H:%M"), code, flight),
-                                              "Return: %s %s-STO" % (ret.strftime("%Y-%m-%d %H:%M"), code),
-                                              "Baggage: 1 cabin bag, 8 kg", "Fare: %s SEK" % price])
+        rnd = random.Random("%s|ticket|%s" % (self.seed, ref))
+        fly = dt.timedelta(minutes=rnd.randint(110, 230))
+        seat = lambda: "%d%s" % (rnd.randint(3, 29), rnd.choice("ACDF"))
+        pdf = make_eticket("Skyrail Air", "#0b6e99", ref, self.me.name,
+                           [("Outbound", flight, "STO", code, dep, dep + fly, seat()),
+                            ("Return", ret_flight, code, "STO", ret, ret + fly, seat())], price, t, "8 kg cabin")
         m = self.build(self.svc_addr("Skyrail Air", "bookings@skyrail.example"), [self.me.addr()],
                        "Booking confirmation %s: flight to %s" % (ref, city), t, self.mid("skyrail.example", "book"),
                        text=text, html=html, attachments=[("application/pdf", pdf, "E-ticket %s.pdf" % ref)])
