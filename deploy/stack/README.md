@@ -685,13 +685,19 @@ to start). To turn it off, take the override out of `COMPOSE_FILE` and `docker c
 **What is sent.** Only attachments whose content type and file name agree on `.doc`, `.docx`,
 `.odt`, `.rtf`, `.xls`, `.xlsx`, `.ods`, `.ppt`, `.pptx` or `.odp` (a generic
 `application/octet-stream` goes by the name; CSV stays a text preview), up to
-`OFFICE_PREVIEW_MAX_MB` (25 MB), named `document.<ext>` (the real name is not sent), at most
-`OFFICE_PREVIEW_CONCURRENCY` (2) at a time, each within `OFFICE_PREVIEW_TIMEOUT_SECS` (60 s).
-The answer must be a PDF and is only ever served as `application/pdf` to the pdf.js viewer. An
+`OFFICE_PREVIEW_MAX_MB` (25 MB), and only when the file's first bytes match its format (ZIP for
+the Office Open XML and OpenDocument formats, OLE for `.doc`, `.xls` and `.ppt`, `{\rtf` for RTF),
+so an HTML page renamed to `.doc` is never handed to LibreOffice. It is sent as `document.<ext>`
+(the real name is not sent), at most `OFFICE_PREVIEW_CONCURRENCY` (2) at a time, each within
+`OFFICE_PREVIEW_TIMEOUT_SECS` (60 s). Each user has at most two previews converting at a time and
+a few more wait before the server answers *busy* (the preview asks again by itself); a file that
+fails is not sent again for 10 minutes. The answer must be a PDF of at most 50 MB and is only ever
+served as `application/pdf` to the pdf.js viewer; documents over 500 pages are not shown. An
 encrypted, damaged, too large or timed-out document shows *Download* instead.
 
-**Isolation.** Attachments are untrusted, so Gotenberg gets no published port and sits only on the
-`internal` network, which has no way out; Rave is the only thing that reaches it. Its own settings
+**Isolation.** Attachments are untrusted, so Gotenberg gets no published port and sits on a
+network of its own (`office`, no way out to the internet) that only Rave joins: it cannot reach
+Dovecot or Tika. Its own settings
 (`command:` in `compose.office.yml`) also turn off everything but LibreOffice conversion
 (`--api-disable-download-from`, `--webhook-disable`, `--pdf-disable-routes`,
 `--pdf-disable-stages`), refuse every address LibreOffice might request
@@ -699,12 +705,18 @@ encrypted, damaged, too large or timed-out document shows *Download* instead.
 Gotenberg never loads the images and other content a document links to), keep macros off
 (`--libreoffice-enable-macros=false`) and cap LibreOffice's memory
 (`--libreoffice-max-memory`, `GOTENBERG_LIBREOFFICE_MEMORY`, 700 MB: a runaway document fails
-alone). The container runs with all capabilities dropped and `no-new-privileges`.
+alone). The container runs with all capabilities dropped and `no-new-privileges`, a read-only
+file system (`/tmp`, 512 MB, and `/home/gotenberg` live in memory), one CPU (`GOTENBERG_CPUS`) and
+at most 256 processes, and starts a fresh LibreOffice for every document (about 0.3 s more per
+conversion, so one document never sees the next). Requests are limited to 30 MB
+(`GOTENBERG_BODY_LIMIT`); if you raise `OFFICE_PREVIEW_MAX_MB` above 25, raise it to a few MB more.
+Updating an existing stack: `docker compose up -d` creates the `office` network and recreates
+`gotenberg` and `rave`.
 
 **Cache.** Converted PDFs are kept per user in `DATA_DIR/<user>/office-preview/` (in the
 `rave-data` volume), keyed by a hash of the attachment, so opening it again or after moving the
 message does not convert again. Up to `OFFICE_PREVIEW_CACHE_MB` (500 MB) per user, the least
-recently viewed removed first; `0` keeps none. The cache is not part of an export and goes with
+recently viewed removed first, and any not viewed for 30 days; `0` keeps none. The cache is not part of an export and goes with
 the user's data when they are deleted.
 
 ## Coming from Gmail's "Check mail from other accounts"
