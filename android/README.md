@@ -247,3 +247,19 @@ editor stays above the keyboard. Predictive back (`enableOnBackInvokedCallback`)
 - A token rotation while the app is closed is passed to the server only at the next app start.
 - Several servers per install: not in v1 (switching = full reset).
 - Rave under a sub-path (`BASE_PATH`) is not supported.
+
+## Publishing to Google Play
+
+`scripts/play-upload.py` uploads a signed bundle with the Android Publisher API (standard library
+plus `openssl`). The service account needs release permissions for the app in Play Console.
+
+```sh
+set -a; . /path/to/signing.env; set +a          # RAVE_SIGNING_* (the upload key)
+./gradlew bundleRelease -PreleaseVersion=0.2.0
+scripts/play-upload.py --key /path/to/play-service-account.json \
+    --aab app/build/outputs/bundle/release/app-release.aab --track internal \
+    --notes "sv-SE=…;en-GB=…"
+```
+
+`--check` only verifies access. While the app is still a draft in Play Console, releases must be
+uploaded with `--status draft`.
