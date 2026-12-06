@@ -89,6 +89,7 @@ The essentials:
 | `OFFICE_PREVIEW_TIMEOUT_SECS` | `60` | Seconds one conversion may take, waiting for a free slot included. |
 | `OFFICE_PREVIEW_CONCURRENCY` | `2` | Conversions sent to the converter at the same time, from all users. |
 | `OFFICE_PREVIEW_CACHE_MB` | `500` | Converted PDFs kept per user (`DATA_DIR/<user>/office-preview/`, by a hash of the file), the least recently viewed removed first. `0`: none kept. Not part of exports. |
+| `OFFICE_PREVIEW_CACHE_ONLY` | `false` | `true`: office previews only from the PDFs already in that cache (converted earlier, or pre-converted as the [public demo](../deploy/demo/README.md#office-previews) does); a document not in it gets the usual download fallback (`404 PREVIEW_NOT_CACHED`) and no converter is contacted, even with `OFFICE_CONVERTER_URL` set. The cache is then only read: nothing is added and nothing is removed for age. Reported as the `office_preview` capability. Works in `DEMO_MODE` too (which never uses a converter). |
 | `SERVER_SEARCH` | `auto` | Ask the IMAP server's search (Dovecot FTS) too: `auto` until Rave's index covers the mailbox (bodies, and attachments with `TIKA_URL`), `always`, or `off`. |
 | `BODY_CACHE_DAYS` | `30` | Keep message bodies of mail at most this many days old in the database; older ones are dropped once indexed and fetched from IMAP when opened (see [docs/body-cache.md](body-cache.md)). `all` keeps every body. |
 | `BODY_CACHE_RECENT_OPEN_DAYS` | `14` | Also keep the bodies of mail opened in the last this many days. |
@@ -185,7 +186,8 @@ With the switch on:
   the subject marked `[Demo visitor]`, plain text only, no attachments. Filters cannot forward.
   Other accounts, sending through other servers, Google/Microsoft
   sign-in, the image proxy, the link proxy, push (Web Push and the Android relay), WKD lookups
-  and unsubscribing are off or refused.
+  and unsubscribing are off or refused. `OFFICE_CONVERTER_URL` is ignored; office previews only
+  come from the cache with `OFFICE_PREVIEW_CACHE_ONLY=true` (pre-converted by the seed).
 - **The account stays as it is**: password change, two-step verification and passkeys, app
   tokens, the sessions list (it would show other visitors), signing other sessions out,
   administration, rebuilding the search index, and adding, deleting or renaming identities

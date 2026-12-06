@@ -190,6 +190,7 @@ mod tests {
             office_preview_timeout_secs: 60,
             office_preview_cache_mb: 500,
             office_preview_concurrency: 2,
+            office_preview_cache_only: false,
             server_search: "auto".into(),
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,

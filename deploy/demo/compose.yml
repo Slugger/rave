@@ -4,6 +4,9 @@
 #   rave     DEMO_MODE=true, reached by the reverse proxy on the proxy network
 #   dovecot  the demo mailbox: IMAP for Rave, LMTP for the demo's "sent" mail
 #   tika     optional (--profile tika): attachment text for search
+#   gotenberg  only while `demo.sh seed` runs (--profile seed): converts the
+#            seed's office attachments into Rave's preview cache once; the
+#            demo itself serves those previews from the cache only
 #
 # No service can reach the internet: every network is internal (no gateway)
 # and no port is published. Rave is also on DEMO_PROXY_NETWORK, an internal
@@ -58,6 +61,9 @@ services:
       LMTP_HOST: dovecot
       LMTP_PORT: "24"
       TIKA_URL: ${TIKA_URL:-}
+      # Office previews from the cache only: the PDFs `demo.sh seed`
+      # pre-converted; no converter runs (DEMO_MODE never uses one).
+      OFFICE_PREVIEW_CACHE_ONLY: ${DEMO_OFFICE_PREVIEWS:-true}
       SERVER_SEARCH: "off"
       # Keeps syncing (and the sink's mail arriving) between page loads.
       BACKGROUND_WATCH: "true"
@@ -163,9 +169,52 @@ services:
     networks:
       - demo
 
+  # Only while seeding (demo.sh seed starts it with --profile seed and
+  # removes it, with its network, before the demo starts): the same
+  # hardening as deploy/stack/compose.office.yml, on a network of its own
+  # that only the seed's warm_previews.py joins (not Rave, not Dovecot).
+  gotenberg:
+    <<: *hardening
+    profiles: ["seed"]
+    restart: "no"
+    image: ${GOTENBERG_IMAGE:-gotenberg/gotenberg:9.12.0-libreoffice}
+    command:
+      - gotenberg
+      - --gotenberg-hide-banner=true
+      - --api-disable-download-from=true
+      - --webhook-disable=true
+      - --pdf-disable-routes=true
+      - --pdf-disable-stages=true
+      - --libreoffice-deny-public-ips=true
+      - --libreoffice-deny-private-ips=true
+      - --libreoffice-deny-list=.*
+      - --libreoffice-enable-macros=false
+      - --libreoffice-max-memory=700MB
+      - --libreoffice-auto-start=false
+      - --libreoffice-max-queue-size=8
+      - --libreoffice-restart-after=1
+      - --api-timeout=60s
+      - --api-body-limit=30MB
+    mem_limit: ${GOTENBERG_MEMORY:-1g}
+    memswap_limit: ${GOTENBERG_MEMORY:-1g}
+    cpus: ${GOTENBERG_CPUS:-1}
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+      - /home/gotenberg:size=128m
+    cap_drop:
+      - ALL
+    networks:
+      - office-seed
+
 networks:
   # No way out: an internal network has no gateway to the internet.
   demo:
+    internal: true
+  # The seed's converter and warm_previews.py only (see gotenberg).
+  office-seed:
+    name: ${COMPOSE_PROJECT_NAME:-rave-demo}-office-seed
     internal: true
   # Shared with the reverse proxy and defined by it (internal, with a fixed
   # small subnet = DEMO_PROXY_SUBNET); see README.md. Locally:

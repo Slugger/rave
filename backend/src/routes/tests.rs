@@ -97,6 +97,7 @@
             office_preview_timeout_secs: 60,
             office_preview_cache_mb: 500,
             office_preview_concurrency: 2,
+            office_preview_cache_only: false,
             server_search: "auto".into(),
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
@@ -186,6 +187,7 @@
             office_preview_timeout_secs: 60,
             office_preview_cache_mb: 500,
             office_preview_concurrency: 2,
+            office_preview_cache_only: false,
             server_search: "auto".into(),
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
@@ -275,6 +277,7 @@
             office_preview_timeout_secs: 60,
             office_preview_cache_mb: 500,
             office_preview_concurrency: 2,
+            office_preview_cache_only: false,
             server_search: "auto".into(),
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
@@ -478,6 +481,7 @@
             office_preview_timeout_secs: 60,
             office_preview_cache_mb: 500,
             office_preview_concurrency: 2,
+            office_preview_cache_only: false,
             server_search: "auto".into(),
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
@@ -567,6 +571,7 @@
             office_preview_timeout_secs: 60,
             office_preview_cache_mb: 500,
             office_preview_concurrency: 2,
+            office_preview_cache_only: false,
             server_search: "auto".into(),
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
@@ -7510,6 +7515,16 @@ exit 0
             /// Messages 42 and 43 in INBOX, each with `attachments`; the
             /// converter at `url` (none: the feature is off).
             fn new(url: Option<&str>, attachments: Vec<ImapAttachment>, max_bytes: u64, timeout: Duration) -> Env {
+                Self::with(attachments, |data| {
+                    url.map(|u| Arc::new(crate::office_preview::OfficePreview::new(u, data, max_bytes, timeout, 10 * 1024 * 1024, 2).unwrap()))
+                })
+            }
+
+            /// As [`Env::new`], with the previews `preview(data_dir)` makes.
+            fn with(
+                attachments: Vec<ImapAttachment>,
+                preview: impl FnOnce(&str) -> Option<Arc<crate::office_preview::OfficePreview>>,
+            ) -> Env {
                 let static_dir = setup_static_dir();
                 let data_dir = TempDir::new().unwrap();
                 let data = data_dir.path().to_str().unwrap().to_string();
@@ -7527,9 +7542,7 @@ exit 0
                     pgp_status: None,
                 };
                 let imap_client: Arc<dyn ImapClient> = Arc::new(MockImapClient::new().with_bodies(vec![body(42), body(43)]));
-                let office_preview = url.map(|u| {
-                    Arc::new(crate::office_preview::OfficePreview::new(u, &data, max_bytes, timeout, 10 * 1024 * 1024, 2).unwrap())
-                });
+                let office_preview = preview(&data);
                 let app = create_router(AppServices {
                     config,
                     store,
@@ -7568,6 +7581,34 @@ exit 0
         }
 
         const MB: u64 = 1024 * 1024;
+
+        #[tokio::test]
+        async fn cache_only_serves_what_is_cached_and_answers_404_otherwise() {
+            let seeded: &[u8] = b"PK\x03\x04 seeded docx";
+            let mut preview = None;
+            let env = Env::with(
+                vec![attachment("Seeded.docx", DOCX, seeded), attachment("New.docx", DOCX, b"PK\x03\x04 not seeded")],
+                |data| {
+                    preview = Some(Arc::new(crate::office_preview::OfficePreview::cache_only(data, MB)));
+                    preview.clone()
+                },
+            );
+            // What the demo seed puts in the cache.
+            let user = crate::auth::user_data::hash_email("alice@example.com");
+            let path = preview.unwrap().cache_path(&user, "docx", seeded).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"%PDF-1.7 seeded").unwrap();
+
+            let (status, headers, body) = env.get(42, 0, true).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(headers.get("content-type").unwrap(), "application/pdf");
+            assert_eq!(body, b"%PDF-1.7 seeded");
+            // Not cached: 404, which the web shows as the download fallback.
+            let (status, _, body) = env.get(42, 1, true).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert!(String::from_utf8_lossy(&body).contains("PREVIEW_NOT_CACHED"));
+            assert_eq!(env.cached_files(), 1);
+        }
 
         #[tokio::test]
         async fn converts_an_office_attachment_and_serves_the_cached_pdf_after() {

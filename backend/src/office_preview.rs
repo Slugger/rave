@@ -21,6 +21,11 @@
 //! first, and none kept longer than [`MAX_AGE`] after it was last viewed. The
 //! cache is left out of exports (it is derived data) and goes with the
 //! user's directory when the user is deleted.
+//!
+//! `OFFICE_PREVIEW_CACHE_ONLY=true`: previews come only from that cache (PDFs
+//! put there earlier, such as the public demo's pre-converted seed); a miss
+//! is [`ConvertError::NotCached`] and no converter is ever contacted. The
+//! cache is then only read: nothing is stored and nothing is aged out.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -140,6 +145,9 @@ pub enum ConvertError {
     Unreadable(u16),
     /// The converter failed otherwise, or did not answer with a PDF.
     Failed(String),
+    /// Cache-only previews (`OFFICE_PREVIEW_CACHE_ONLY`) and this file is
+    /// not in the cache.
+    NotCached,
 }
 
 impl ConvertError {
@@ -157,14 +165,16 @@ impl std::fmt::Display for ConvertError {
             ConvertError::Timeout => write!(f, "office conversion timed out"),
             ConvertError::Unreadable(s) => write!(f, "the converter cannot read the file (HTTP {s})"),
             ConvertError::Failed(e) => write!(f, "office conversion failed: {e}"),
+            ConvertError::NotCached => write!(f, "no cached preview (cache-only office previews)"),
         }
     }
 }
 
 /// A Gotenberg server and the rules for what is sent to it.
 pub struct OfficePreview {
-    /// `<OFFICE_CONVERTER_URL>/forms/libreoffice/convert`
-    endpoint: url::Url,
+    /// `<OFFICE_CONVERTER_URL>/forms/libreoffice/convert`; `None`: cache-only
+    /// (`OFFICE_PREVIEW_CACHE_ONLY`), nothing is ever converted.
+    endpoint: Option<url::Url>,
     http: reqwest::Client,
     pub max_bytes: u64,
     pub timeout: Duration,
@@ -227,7 +237,26 @@ impl OfficePreview {
             .connect_timeout(Duration::from_secs(5))
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(Self {
+        Ok(Self::with_endpoint(Some(endpoint), http, data_dir, max_bytes, timeout, cache_bytes, concurrency))
+    }
+
+    /// Previews only from the PDFs already in the users' caches: a miss is
+    /// [`ConvertError::NotCached`], nothing is converted, stored or aged out.
+    pub fn cache_only(data_dir: &str, max_bytes: u64) -> Self {
+        // A client that is never used (there is no endpoint to send to).
+        Self::with_endpoint(None, reqwest::Client::new(), data_dir, max_bytes, Duration::from_secs(1), 0, 1)
+    }
+
+    fn with_endpoint(
+        endpoint: Option<url::Url>,
+        http: reqwest::Client,
+        data_dir: &str,
+        max_bytes: u64,
+        timeout: Duration,
+        cache_bytes: u64,
+        concurrency: usize,
+    ) -> Self {
+        Self {
             endpoint,
             http,
             max_bytes,
@@ -239,7 +268,12 @@ impl OfficePreview {
             in_flight: Arc::default(),
             failed: Mutex::default(),
             data_dir: PathBuf::from(data_dir),
-        })
+        }
+    }
+
+    /// Whether previews come only from the cache (`OFFICE_PREVIEW_CACHE_ONLY`).
+    pub fn is_cache_only(&self) -> bool {
+        self.endpoint.is_none()
     }
 
     /// A preview slot of the user's, taken before the attachment is fetched;
@@ -271,8 +305,10 @@ impl OfficePreview {
 
     /// Remove every user's cached PDFs not viewed for [`MAX_AGE`], now and
     /// once a day.
+    /// Not in cache-only mode: that cache is only read, and a pre-converted
+    /// one (the demo's snapshot, restored with its old times) must stay.
     pub fn spawn_age_sweep(self: &Arc<Self>) {
-        if self.cache_bytes == 0 {
+        if self.cache_bytes == 0 || self.is_cache_only() {
             return;
         }
         let data_dir = self.data_dir.clone();
@@ -290,8 +326,16 @@ impl OfficePreview {
     }
 
     /// From the config (`OFFICE_CONVERTER_URL`); unset or empty is off, a bad
-    /// URL is logged and leaves it off.
+    /// URL is logged and leaves it off. `OFFICE_PREVIEW_CACHE_ONLY` wins over
+    /// the URL: then no converter is used at all.
     pub fn from_config(config: &AppConfig) -> Option<Arc<Self>> {
+        if config.office_preview_cache_only {
+            if config.office_converter_url.as_deref().is_some_and(|u| !u.trim().is_empty()) {
+                tracing::warn!("OFFICE_PREVIEW_CACHE_ONLY is on: OFFICE_CONVERTER_URL is not used");
+            }
+            tracing::info!("Office attachment previews from the cache only (no converter)");
+            return Some(Arc::new(Self::cache_only(&config.data_dir, config.office_preview_max_mb.saturating_mul(1024 * 1024))));
+        }
         let url = config.office_converter_url.as_deref().map(str::trim).filter(|u| !u.is_empty())?;
         match Self::new(
             url,
@@ -302,7 +346,7 @@ impl OfficePreview {
             config.office_preview_concurrency,
         ) {
             Ok(p) => {
-                tracing::info!(url = %p.endpoint, max_bytes = p.max_bytes, timeout_secs = p.timeout.as_secs(), cache_bytes = p.cache_bytes, "Office attachment previews through Gotenberg");
+                tracing::info!(url = %p.endpoint.as_ref().map(|u| u.as_str()).unwrap_or_default(), max_bytes = p.max_bytes, timeout_secs = p.timeout.as_secs(), cache_bytes = p.cache_bytes, "Office attachment previews through Gotenberg");
                 Some(Arc::new(p))
             }
             Err(e) => {
@@ -314,7 +358,7 @@ impl OfficePreview {
 
     /// The cached PDF's path for these bytes (sent as `ext`); `None` for a
     /// user hash that is not one (it names a directory).
-    fn cache_path(&self, user_hash: &str, ext: &str, data: &[u8]) -> Option<PathBuf> {
+    pub(crate) fn cache_path(&self, user_hash: &str, ext: &str, data: &[u8]) -> Option<PathBuf> {
         if !crate::db::pool::valid_user_hash(user_hash) {
             return None;
         }
@@ -334,6 +378,9 @@ impl OfficePreview {
         };
         if let Some(pdf) = read_cached(&path).await {
             return Ok(pdf);
+        }
+        if self.is_cache_only() {
+            return Err(ConvertError::NotCached);
         }
         if let Some(e) = self.failed_recently(&path) {
             return Err(e);
@@ -382,6 +429,9 @@ impl OfficePreview {
 
     /// `POST /forms/libreoffice/convert` with the file as `document.<ext>`.
     async fn convert(&self, ext: &str, data: &[u8], timeout: Duration) -> Result<Vec<u8>, ConvertError> {
+        let Some(endpoint) = &self.endpoint else {
+            return Err(ConvertError::NotCached);
+        };
         let boundary = format!("rave-{:032x}", rand::random::<u128>());
         let mut body = Vec::with_capacity(data.len() + 256);
         body.extend_from_slice(
@@ -395,7 +445,7 @@ impl OfficePreview {
 
         let sent = self
             .http
-            .post(self.endpoint.clone())
+            .post(endpoint.clone())
             .header(reqwest::header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
             .header(reqwest::header::ACCEPT, "application/pdf")
             .timeout(timeout)
@@ -733,7 +783,7 @@ mod tests {
         assert!(OfficePreview::new("ftp://x", "/tmp", 1, Duration::from_secs(1), 0, 1).is_err());
         assert!(OfficePreview::new("not a url", "/tmp", 1, Duration::from_secs(1), 0, 1).is_err());
         let p = OfficePreview::new("http://gotenberg:3000/base", "/tmp", 1, Duration::from_secs(1), 0, 1).unwrap();
-        assert_eq!(p.endpoint.as_str(), "http://gotenberg:3000/base/forms/libreoffice/convert");
+        assert_eq!(p.endpoint.as_ref().unwrap().as_str(), "http://gotenberg:3000/base/forms/libreoffice/convert");
     }
 
     #[tokio::test]
@@ -779,6 +829,81 @@ mod tests {
         // Not cached when the user is being deleted.
         p.pdf(USER, "docx", b"new", || false).await.unwrap();
         assert_eq!(std::fs::read_dir(dir.path().join(USER).join(CACHE_DIR)).unwrap().count(), 4);
+    }
+
+    #[tokio::test]
+    async fn cache_only_serves_cached_pdfs_and_never_converts() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Arc::new(OfficePreview::cache_only(dir.path().to_str().unwrap(), 1024));
+        assert!(p.is_cache_only());
+        // A PDF put there earlier (the demo seed) is served.
+        let path = p.cache_path(USER, "docx", b"seeded").unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"%PDF-1.7 seeded").unwrap();
+        assert_eq!(p.pdf(USER, "docx", b"seeded", || true).await.unwrap(), b"%PDF-1.7 seeded");
+        // A miss is NotCached (the route's download fallback), every time,
+        // and nothing is written.
+        for _ in 0..2 {
+            assert_eq!(p.pdf(USER, "docx", b"other", || true).await, Err(ConvertError::NotCached));
+        }
+        assert_eq!(p.pdf(USER, "xlsx", b"seeded", || true).await, Err(ConvertError::NotCached));
+        assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+        // Old cached PDFs stay: the cache is only read (the demo restores its
+        // snapshot with the seed's times).
+        let f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(90 * 24 * 3600)).unwrap();
+        p.spawn_age_sweep();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(path.exists());
+    }
+
+    fn config_with(data_dir: &str, converter: &str, cache_only: bool, demo: bool) -> AppConfig {
+        let mut config: AppConfig = figment::Figment::new()
+            .merge(("imap_host", "dovecot"))
+            .merge(("data_dir", data_dir))
+            .merge(("office_converter_url", converter))
+            .merge(("office_preview_cache_only", cache_only))
+            .extract()
+            .unwrap();
+        config.demo = figment::Figment::new().merge(("mode", demo)).extract().unwrap();
+        config.apply_demo_mode();
+        config
+    }
+
+    #[tokio::test]
+    async fn cache_only_and_demo_mode_never_contact_the_converter() {
+        // Answers with a PDF, so any request that reached it would succeed:
+        // the test fails on its hit count, not on an error.
+        let (url, hits) = fake((200, "%PDF-1.7 converted"), Duration::ZERO).await;
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().to_str().unwrap();
+
+        // Cache-only with a converter URL set: the URL is not used.
+        let p = OfficePreview::from_config(&config_with(data_dir, &url, true, false)).expect("cache-only previews are on");
+        assert!(p.is_cache_only());
+        assert_eq!(p.pdf(USER, "docx", b"a", || true).await, Err(ConvertError::NotCached));
+
+        // DEMO_MODE: the converter URL is dropped; cache-only still serves
+        // (and is reported as the `office_preview` capability).
+        let demo = config_with(data_dir, &url, true, true);
+        assert!(demo.office_converter_url.is_none() && demo.office_preview_cache_only);
+        let p = OfficePreview::from_config(&demo).expect("cache-only previews in the demo");
+        assert!(p.is_cache_only());
+        assert!(crate::routes::health::capabilities(&demo, false, true).contains(&"office_preview"));
+        let path = p.cache_path(USER, "docx", b"seeded").unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"%PDF-1.7 seeded").unwrap();
+        assert_eq!(p.pdf(USER, "docx", b"seeded", || true).await.unwrap(), b"%PDF-1.7 seeded");
+        assert_eq!(p.pdf(USER, "docx", b"b", || true).await, Err(ConvertError::NotCached));
+        // DEMO_MODE without cache-only: no previews at all.
+        assert!(OfficePreview::from_config(&config_with(data_dir, &url, false, true)).is_none());
+
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "the converter was contacted");
+        // The fake works: outside the demo, without cache-only, it is used.
+        let p = OfficePreview::from_config(&config_with(data_dir, &url, false, false)).unwrap();
+        assert!(!p.is_cache_only());
+        assert_eq!(p.pdf(USER, "docx", b"c", || true).await.unwrap(), b"%PDF-1.7 converted");
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 
     /// Against a real Gotenberg: `RAVE_GOTENBERG_URL=http://127.0.0.1:3000

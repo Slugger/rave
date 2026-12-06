@@ -412,6 +412,14 @@ pub struct AppConfig {
     #[serde(default = "default_office_preview_concurrency")]
     pub office_preview_concurrency: usize,
 
+    /// Office previews only from the PDFs already cached (put there by an
+    /// earlier converter run, or pre-converted as the demo's seed does); a
+    /// document not in the cache gets the download fallback and no converter
+    /// is ever contacted, even with OFFICE_CONVERTER_URL set. The cache is
+    /// then only read: nothing is added and nothing is aged out.
+    #[serde(default)]
+    pub office_preview_cache_only: bool,
+
     /// When search also asks the IMAP server (Dovecot FTS) for body matches:
     /// `auto` (default) until Rave's own index covers the mailbox (bodies and,
     /// with TIKA_URL, attachments), `always`, or `off`.
@@ -581,6 +589,8 @@ impl AppConfig {
         self.doveadm_api_url = None;
         self.doveadm_api_key = None;
         self.doveadm_api_key_file = None;
+        // Never a converter; OFFICE_PREVIEW_CACHE_ONLY (previews pre-converted
+        // into the cache by the seed) is let through.
         self.office_converter_url = None;
         self.webauthn_rp_id = None;
         self.webauthn_rp_origin = None;
@@ -923,6 +933,7 @@ mod tests {
         assert!(config.office_converter_url.is_none());
         assert_eq!((config.office_preview_max_mb, config.office_preview_timeout_secs), (25, 60));
         assert_eq!((config.office_preview_cache_mb, config.office_preview_concurrency), (500, 2));
+        assert!(!config.office_preview_cache_only);
         assert_eq!(config.server_search_mode(), ServerSearchMode::Auto);
         assert_eq!((config.body_cache_days.as_str(), config.body_cache_recent_open_days), ("30", 14));
         assert_eq!(config.body_cache_vacuum_hours, "2-5");

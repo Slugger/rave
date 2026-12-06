@@ -20,7 +20,9 @@ built for visitors who will try to abuse it.
   no doveadm API, no IMAPS). The one user is written to a tmpfs at start.
 - **tika** (optional, `--profile tika` and `TIKA_URL=http://tika:9998`): attachment text for
   search. Off by default: it needs ~1 GB and the seed's attachments are small.
-- No Gotenberg (office previews), no SMTP server, no image proxy.
+- No Gotenberg at runtime, no SMTP server, no image proxy. Office attachments are still previewed:
+  `demo.sh seed` converts them once and Rave serves those PDFs from its cache only
+  (`OFFICE_PREVIEW_CACHE_ONLY`, see [Office previews](#office-previews)).
 
 **Nothing leaves.** Rave never uses SMTP in demo mode: a message "sent" is delivered over LMTP
 to recipients in the demo login's own domain (so writing to `alex@example.com` lands in the
@@ -36,8 +38,9 @@ into the same inbox and loop). Both networks are
 | `compose.yml` | The services, with memory, CPU and process limits, read-only root filesystems and no published ports. |
 | `compose.local.yml` | For a workstation: publishes Rave on `127.0.0.1:3011` (adds an ordinary bridge network; see the file). |
 | `dovecot/` | The demo's Dovecot configuration and start script. |
-| `seed/generate.py` | Makes the mailbox: ~2000 messages over three years (threads, newsletters, receipts with small generated PDF/DOCX/XLSX attachments, invitations, junk, drafts), 40 contacts and 40 calendar events. Python standard library only; the same `--seed` and `--end-date` give byte-identical output. Only made-up people and reserved domains (`example.com/org/net`, `*.example`). |
+| `seed/generate.py` | Makes the mailbox: ~2000 messages over three years (threads, newsletters, receipts with small generated PDF/DOCX/XLSX attachments, invitations, junk, drafts), 40 contacts and 40 calendar events. The PDFs are drawn with vector shapes and the PDF base fonts (2–7 KB each): invoices and receipts with a header band, addresses, an itemised table with VAT and totals and payment details, hosting invoices with a second page of usage as a bar chart, e-tickets, and 4–6 page A5 print proofs with crop marks. Python standard library only; the same `--seed` and `--end-date` give byte-identical output. Only made-up people and reserved domains (`example.com/org/net`, `*.example`). |
 | `seed/seed_api.py` | Signs in through the API, adds the contacts and events, names the identity and waits until Rave has synced and indexed the mailbox. |
+| `seed/warm_previews.py` | Converts every office attachment of the seed mailbox with the seed-time Gotenberg and writes the PDFs into the demo user's preview cache under Rave's keys. |
 | `demo.sh` | `setup` (once, as root: the state's own disk image), `seed`, `reset`, `guard`, `up`, `down`. `seed`, `reset`, `guard` and `up` hold a lock, so they never overlap; every start is followed by a check that Rave reports `demo` in `/api/health` (else Rave is stopped). |
 | `systemd/` | Timers: reset every hour on the hour, disk guard every 5 minutes at :02, :07, ... |
 | `test/iframe.html` | A local page that frames the demo twice (phone and desktop), as the docs site will. |
@@ -62,6 +65,23 @@ short of space right after a guard reset, something else fills it: the guard the
 (`DEMO_NTFY_URL`, optional, at most hourly) and backs off for `DEMO_GUARD_BACKOFF` seconds
 (1800) instead of resetting in a loop. Seeding takes about two minutes. Rave's memory can come
 down to 256 MB if memory is tight.
+
+## Office previews
+
+Visitors see Word and Excel attachments as PDFs without a converter running: Rave has
+`OFFICE_PREVIEW_CACHE_ONLY=true` (set in `compose.yml` from `DEMO_OFFICE_PREVIEWS`, default
+`true`) and serves only what is in the demo user's preview cache. `demo.sh seed` fills it:
+after `seed_api.py`, with Rave stopped, it starts the `gotenberg` service (`--profile seed`,
+`gotenberg/gotenberg:9.12.0-libreoffice`, the hardening of `deploy/stack/compose.office.yml`)
+on an internal network of its own, runs `seed/warm_previews.py` there against the generated
+Maildir (about 70 files, under a minute), then removes the container and the network. The
+snapshot taken next holds the cache, so every reset restores it. A cache-only Rave never adds or
+ages out cached PDFs (the snapshot keeps its seed-time file times), and an attachment that is
+not in the cache, such as one in mail a visitor sent, gets the download fallback. Rave itself
+never contacts a converter in `DEMO_MODE`.
+
+`DEMO_OFFICE_PREVIEWS=false` skips the conversion and turns the previews off. Seeding then needs
+no Gotenberg image; with previews on it pulls `GOTENBERG_IMAGE` (about 840 MB) once.
 
 ## Deploying behind Traefik
 

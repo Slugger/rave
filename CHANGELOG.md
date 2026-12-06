@@ -6,6 +6,23 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Office previews from the cache only** (`OFFICE_PREVIEW_CACHE_ONLY=true`): previews come only
+  from PDFs already in the users' preview caches, no converter is contacted (even with
+  `OFFICE_CONVERTER_URL` set), and a document not in the cache gets the download fallback. The
+  cache is then only read (nothing added, nothing aged out). Also allowed in `DEMO_MODE`, which
+  still never uses a converter.
+- **The public demo previews its Word and Excel attachments**: `demo.sh seed` converts them once
+  with a Gotenberg that runs only while seeding (on a network of its own, removed afterwards)
+  into the demo user's cache, and the demo serves them cache-only (`DEMO_OFFICE_PREVIEWS`,
+  default on).
+- **Nicer PDFs in the demo mailbox**: invoices and receipts with a header band and mark,
+  addresses, an itemised table with VAT and totals and payment details; hosting invoices with a
+  usage page (bar chart); e-tickets; 4–6 page A5 print proofs with crop marks, headings, colour
+  blocks and picture placeholders. Still vector only and a few KB each. Print proofs and photo
+  shoots now name one of the studio's clients instead of the vendor itself.
+
 ### Fixed
 
 - **Calendar is a tab on phones by default.** Until Settings › Mobile is changed, the bottom bar shows

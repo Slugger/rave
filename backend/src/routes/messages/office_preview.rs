@@ -67,13 +67,18 @@ pub async fn preview_pdf(
         Ok(pdf) => pdf,
         Err(e) => {
             // The details (converter URLs, its messages) stay in the log.
-            tracing::warn!(error = %e, ext, size = attachment.data.len(), "Office preview failed");
+            if e != ConvertError::NotCached {
+                tracing::warn!(error = %e, ext, size = attachment.data.len(), "Office preview failed");
+            }
             return match e {
                 ConvertError::Busy => Ok(busy(StatusCode::SERVICE_UNAVAILABLE, "The office converter is busy", "10")),
                 ConvertError::Timeout => Err(status(StatusCode::GATEWAY_TIMEOUT, "PREVIEW_TIMEOUT", "The conversion took too long")),
                 ConvertError::Unreadable(_) => Err(status(StatusCode::UNPROCESSABLE_ENTITY, "PREVIEW_UNREADABLE", "The document cannot be converted")),
                 ConvertError::Down(_) => Err(AppError::ServiceUnavailable("The office converter is not reachable".into())),
                 ConvertError::Failed(_) => Err(status(StatusCode::BAD_GATEWAY, "PREVIEW_FAILED", "The document could not be converted")),
+                // Cache-only previews (OFFICE_PREVIEW_CACHE_ONLY) and none
+                // cached: the client shows its download fallback.
+                ConvertError::NotCached => Err(status(StatusCode::NOT_FOUND, "PREVIEW_NOT_CACHED", "No preview of this document")),
             };
         }
     };

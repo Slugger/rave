@@ -5,8 +5,10 @@
 #                      ext4 image (nodev,nosuid,noexec), so a full demo
 #                      cannot fill the host's disk
 #   ./demo.sh seed     generate the made-up mailbox, fill Rave (contacts,
-#                      calendar, search index) with routing off, take the
-#                      snapshot, then start the demo
+#                      calendar, search index) with routing off, convert the
+#                      office attachments into Rave's preview cache with a
+#                      Gotenberg that runs only meanwhile, take the snapshot,
+#                      then start the demo
 #   ./demo.sh reset    put the snapshot back and start again
 #   ./demo.sh guard    reset early when the live state or the disk is too full
 #   ./demo.sh up|down  start or stop the demo (docker compose)
@@ -166,10 +168,31 @@ seed() {
   docker run --rm --network "$PROXY_NETWORK" -v "$PWD/seed:/seed:ro" -v "$out:/build:ro" "$PYTHON_IMAGE" \
     python3 -I /seed/seed_api.py --url http://rave:3001 --dir /build --name "${DEMO_NAME:-Alex Morgan}"
   compose stop rave dovecot
+  if [ "${DEMO_OFFICE_PREVIEWS:-true}" = true ]; then
+    warm_office_previews || { stop_office; die "could not pre-convert the office previews (DEMO_OFFICE_PREVIEWS=false skips them)"; }
+    stop_office
+  fi
   on_state 'rm -rf /state/snapshot /state/build && cp -a /state/live /state/snapshot'
   echo "Snapshot taken: $(on_state 'du -sh /state/snapshot | cut -f1')"
   # Now with routing as configured.
   start
+}
+
+# The demo serves office previews from Rave's cache only
+# (OFFICE_PREVIEW_CACHE_ONLY): fill it once from the seed's attachments with
+# a Gotenberg that runs only now, on a network of its own (compose.yml).
+OFFICE_NETWORK=${COMPOSE_PROJECT_NAME:-rave-demo}-office-seed
+warm_office_previews() {
+  compose --profile seed up -d gotenberg
+  docker run --rm --network "$OFFICE_NETWORK" -v "$PWD/seed:/seed:ro" -v "$STATE/build:/build:ro" \
+    -v "$STATE/live/data:/data" "$PYTHON_IMAGE" \
+    python3 -I /seed/warm_previews.py --maildir /build/Maildir --data /data --user "$DEMO_USER" \
+    --converter http://gotenberg:3000
+}
+
+stop_office() {
+  compose --profile seed rm -fsv gotenberg >/dev/null 2>&1 || true
+  docker network rm "$OFFICE_NETWORK" >/dev/null 2>&1 || true
 }
 
 # Put the snapshot back. The copy is made next to the live state while the

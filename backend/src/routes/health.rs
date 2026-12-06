@@ -78,7 +78,8 @@ pub fn capabilities(config: &AppConfig, fetch: bool, office_preview: bool) -> Ve
     if crate::native_push::relay_url(config).is_some() {
         capabilities.push("native_push");
     }
-    // Office attachments previewed as PDF (OFFICE_CONVERTER_URL).
+    // Office attachments previewed as PDF (OFFICE_CONVERTER_URL, or from the
+    // cache only with OFFICE_PREVIEW_CACHE_ONLY).
     if office_preview {
         capabilities.push("office_preview");
     }
@@ -219,6 +220,7 @@ mod tests {
             office_preview_timeout_secs: 60,
             office_preview_cache_mb: 500,
             office_preview_concurrency: 2,
+            office_preview_cache_only: false,
             server_search: "auto".into(),
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
