@@ -35,6 +35,7 @@ import { PgpSettings } from "./PgpSettings";
 import { StatusSettings } from "./StatusSettings";
 import { UsersSettings } from "./admin/UsersSettings";
 import { useAuthStore } from "@/stores/useAuthStore";
+import { isNativeApp } from "@/lib/nativeBridge";
 
 const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
   appearance: () => <AppearanceSettings />,
@@ -81,7 +82,9 @@ export function SettingsPanel() {
           ? identitySmtp
           : r === "admin"
             ? adminCapable && isAdmin
-            : passwordChange;
+            : r === "browser"
+              ? !isNativeApp()
+              : passwordChange;
 
   const tabs = availableGroups(has).flatMap((g) => g.tabs);
   // "" (or a tab this server does not offer): the phone shows the list of tabs,

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { formatFolderName } from "@/components/mail/FolderTree";
 import { DEFAULT_VIEW, viewToHash } from "@/lib/urlState";
-import { apiGet, apiPost } from "@/lib/api";
+import { subscribeToPush, usePushThisDevice } from "@/lib/pushThisDevice";
 import { isNativeApp } from "@/lib/nativeBridge";
 import { translate } from "@/lib/i18n";
 import { useNotificationPreferences } from "./useNotificationPreferences";
@@ -25,6 +25,8 @@ export function useNotifications() {
 
   const { data: prefs } = useNotificationPreferences();
   const { prefs: quietHours } = useQuietHours();
+  // Turned off for this device only (Settings → Notifications → On this device).
+  const thisDevice = usePushThisDevice();
 
   // In the Android app, the app shows notifications (Settings → Notifications).
   const showBanner = permission === "default" && !bannerDismissed && !isNativeApp();
@@ -33,13 +35,13 @@ export function useNotifications() {
   // while Rav is closed. The server then sends the OS notifications.
   const [pushActive, setPushActive] = useState(false);
   useEffect(() => {
-    if (permission !== "granted" || !prefs?.enabled || isNativeApp()) return;
+    if (permission !== "granted" || !prefs?.enabled || !thisDevice || isNativeApp()) return;
     let cancelled = false;
     subscribeToPush()
       .then((ok) => { if (!cancelled) setPushActive(ok); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [permission, prefs?.enabled]);
+  }, [permission, prefs?.enabled, thisDevice]);
 
   const requestPermission = useCallback(async () => {
     if (!("Notification" in window)) return;
@@ -96,7 +98,7 @@ export function useNotifications() {
       if (document.hidden || !document.hasFocus()) {
         // Tab is hidden or window is unfocused — show OS notification unless in quiet hours.
         // With Web Push the service worker shows it (also when the app is closed).
-        if (permission === "granted" && !pushActive && !isQuietTime(quietHours)) {
+        if (permission === "granted" && thisDevice && !pushActive && !isQuietTime(quietHours)) {
           void showSystemNotification(title, {
             body,
             tag: `rav-${folder}`,
@@ -113,7 +115,7 @@ export function useNotifications() {
         });
       }
     },
-    [permission, prefs, quietHours, pushActive],
+    [permission, prefs, quietHours, pushActive, thisDevice],
   );
 
   return {
@@ -145,32 +147,4 @@ async function showSystemNotification(
     onClick();
     notification.close();
   };
-}
-
-function urlBase64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
-  const padded = (b64 + "===".slice((b64.length + 3) % 4)).replace(/-/g, "+").replace(/_/g, "/");
-  const raw = atob(padded);
-  const out = new Uint8Array(new ArrayBuffer(raw.length));
-  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
-  return out;
-}
-
-/** Subscribe this browser to Web Push and register it with the server. */
-async function subscribeToPush(): Promise<boolean> {
-  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return false;
-  const reg = await navigator.serviceWorker.ready;
-  const { key } = await apiGet<{ key: string }>("/push/key");
-  const serverKey = urlBase64ToBytes(key);
-  let sub = await reg.pushManager.getSubscription();
-  // A subscription made for another server key cannot be used: replace it.
-  const current = sub?.options.applicationServerKey;
-  if (sub && current && new Uint8Array(current).toString() !== serverKey.toString()) {
-    await sub.unsubscribe();
-    sub = null;
-  }
-  if (!sub) {
-    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey });
-  }
-  await apiPost("/push/subscribe", sub.toJSON() as Record<string, unknown>);
-  return true;
 }

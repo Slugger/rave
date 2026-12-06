@@ -35,6 +35,7 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **Notifications can be turned off on one device.** Settings → Notifications: *New mail notifications* (on all your devices) stays the master; a new *On this device* switch removes only this browser's push subscription and stays off (no auto re-subscribe, no in-page notifications), so the phone keeps getting them.
 - **PDF attachments preview everywhere.** The preview draws PDFs with pdf.js (6.5.438) instead of
   the browser's viewer in a frame, which desktop Chrome blocked ("Blocked by Chrome"), Android
   Chrome replaced with an *Open* button and the Android app's WebView could not show at all. Pages

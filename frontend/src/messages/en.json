@@ -222,10 +222,12 @@
       "allow": "Allow",
       "blocked": "Notifications are blocked in this browser. Allow them in the browser's site settings to get alerts here.",
       "newMail": "New mail",
-      "desktop": "Desktop notifications",
-      "desktopDescription": "Show a notification when new mail arrives",
+      "enabled": "New mail notifications",
+      "enabledDescription": "On all your devices",
+      "thisDevice": "On this device",
+      "thisDeviceDescription": "Notifications in this browser. Turning it off here leaves your other devices as they are.",
       "sound": "Notification sound",
-      "soundOn": "Play a sound when a notification is shown",
+      "soundOn": "In browsers. The app follows the phone's notification settings.",
       "soundOff": "Turn on notifications to use a sound",
       "folders": "Notify for folders",
       "foldersDescription": "Which folders notify. Spam and Trash never do.",
@@ -1007,9 +1009,14 @@
         "keywords": "full text, body, deep index, find"
       },
       "notifications": {
-        "label": "Desktop notifications",
-        "description": "Notify about new mail and calendar reminders",
+        "label": "New mail notifications",
+        "description": "On all your devices",
         "keywords": "push, alerts, new mail, notify, calendar, reminders"
+      },
+      "notificationsThisDevice": {
+        "label": "On this device",
+        "description": "Notifications in this browser only",
+        "keywords": "push, alerts, this browser, computer, laptop, desktop, turn off here"
       },
       "notificationSound": {
         "label": "Notification sound",

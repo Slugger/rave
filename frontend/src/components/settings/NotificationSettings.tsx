@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { apiDelete, apiPost } from "@/lib/api";
 import {
@@ -21,6 +21,7 @@ import { usePushDevices } from "@/hooks/useSessions";
 import { useServerCapability } from "@/hooks/usePgp";
 import { describePushService } from "@/lib/userAgent";
 import { useQueryClient } from "@tanstack/react-query";
+import { turnOffPushThisDevice, turnOnPushThisDevice, usePushThisDevice } from "@/lib/pushThisDevice";
 
 export function NotificationSettings() {
   const { data: prefs, isLoading } = useNotificationPreferences();
@@ -29,6 +30,31 @@ export function NotificationSettings() {
   const { permission: browserPermission, requestPermission } = useNotifications();
   const { prefs: quietHours, update: updateQuietHours } = useQuietHours();
   const t = useTranslations("settings.notifications");
+  const thisDevice = usePushThisDevice();
+  const [deviceBusy, setDeviceBusy] = useState(false);
+  const qc = useQueryClient();
+
+  // This browser only: the server pref above stays the master for all devices.
+  const handleThisDevice = useCallback(
+    async (on: boolean) => {
+      setDeviceBusy(true);
+      try {
+        if (on) {
+          await turnOnPushThisDevice();
+          // Picks up the permission the browser was just given.
+          await requestPermission();
+        } else {
+          await turnOffPushThisDevice();
+        }
+      } catch (e) {
+        toast.error(t("updateFailed", { error: e instanceof Error ? e.message : String(e) }));
+      } finally {
+        setDeviceBusy(false);
+        void qc.invalidateQueries({ queryKey: ["push-devices"] });
+      }
+    },
+    [requestPermission, qc, t],
+  );
 
   const handleToggle = useCallback(
     (field: "enabled" | "sound", value: boolean) => {
@@ -66,7 +92,7 @@ export function NotificationSettings() {
     <SettingsPage title={t("title")} description={t("description")}>
       {inApp && <AppNotifications />}
 
-      {!inApp && browserPermission === "default" && (
+      {!inApp && thisDevice && browserPermission === "default" && (
         <SettingsSection card>
           <SettingsRow label={t("permissionRequired")} description={t("permissionDescription")}>
             <Button size="sm" onClick={requestPermission}>
@@ -83,9 +109,19 @@ export function NotificationSettings() {
       )}
 
       <SettingsSection title={t("newMail")}>
-        <SettingsRow id="setting-notifications" label={t("desktop")} description={t("desktopDescription")}>
-          <Switch aria-label={t("desktop")} checked={prefs.enabled} onChange={(v) => handleToggle("enabled", v)} />
+        <SettingsRow id="setting-notifications" label={t("enabled")} description={t("enabledDescription")}>
+          <Switch aria-label={t("enabled")} checked={prefs.enabled} onChange={(v) => handleToggle("enabled", v)} />
         </SettingsRow>
+        {!inApp && (
+          <SettingsRow id="setting-notifications-this-device" label={t("thisDevice")} description={t("thisDeviceDescription")}>
+            <Switch
+              aria-label={t("thisDevice")}
+              checked={thisDevice}
+              onChange={(v) => void handleThisDevice(v)}
+              disabled={deviceBusy || browserPermission === "denied"}
+            />
+          </SettingsRow>
+        )}
         <SettingsRow
           id="setting-notification-sound"
           label={t("sound")}

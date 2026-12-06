@@ -222,10 +222,12 @@
       "allow": "Tillåt",
       "blocked": "Aviseringar är blockerade i den här webbläsaren. Tillåt dem i webbläsarens webbplatsinställningar för att få aviseringar här.",
       "newMail": "Ny e-post",
-      "desktop": "Skrivbordsaviseringar",
-      "desktopDescription": "Visa en avisering när ny e-post kommer",
+      "enabled": "Aviseringar om ny e-post",
+      "enabledDescription": "På alla dina enheter",
+      "thisDevice": "På den här enheten",
+      "thisDeviceDescription": "Aviseringar i den här webbläsaren. Stänger du av dem här påverkas inte dina andra enheter.",
       "sound": "Aviseringsljud",
-      "soundOn": "Spela upp ett ljud när en avisering visas",
+      "soundOn": "I webbläsare. Appen följer telefonens aviseringsinställningar.",
       "soundOff": "Slå på aviseringar för att använda ljud",
       "folders": "Avisera för mappar",
       "foldersDescription": "Vilka mappar som ger aviseringar. Skräppost och Papperskorg gör det aldrig.",
@@ -1007,9 +1009,14 @@
         "keywords": "fulltext, brödtext, index, hitta, sökning"
       },
       "notifications": {
-        "label": "Skrivbordsaviseringar",
-        "description": "Avisera om ny e-post och kalenderpåminnelser",
+        "label": "Aviseringar om ny e-post",
+        "description": "På alla dina enheter",
         "keywords": "push, notiser, aviseringar, ny e-post, meddela, kalender, påminnelser"
+      },
+      "notificationsThisDevice": {
+        "label": "På den här enheten",
+        "description": "Aviseringar bara i den här webbläsaren",
+        "keywords": "push, notiser, den här webbläsaren, dator, laptop, skrivbord, stäng av här"
       },
       "notificationSound": {
         "label": "Aviseringsljud",

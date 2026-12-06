@@ -35,7 +35,8 @@ export type SettingsTabId =
  * Server features a tab or setting needs (see /api/health capabilities).
  * "admin" also needs the signed-in account to be an administrator.
  */
-export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts" | "identity_smtp" | "admin";
+/** "browser": not in the Android app (it has settings of its own there). */
+export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts" | "identity_smtp" | "admin" | "browser";
 
 export type SettingsGroupId = "myAccount" | "general" | "mail" | "calendar" | "server" | "admin";
 
@@ -181,6 +182,7 @@ export const SETTINGS_INDEX: IndexDef[] = [
   { tab: "search", id: "setting-search-indexing", key: "searchIndexing" },
   // Notifications
   { tab: "notifications", id: "setting-notifications", key: "notifications" },
+  { tab: "notifications", id: "setting-notifications-this-device", key: "notificationsThisDevice", requires: "browser" },
   { tab: "notifications", id: "setting-notification-sound", key: "notificationSound" },
   { tab: "notifications", id: "setting-notify-folders", key: "notifyFolders" },
   { tab: "notifications", id: "setting-quiet-hours", key: "quietHours" },
