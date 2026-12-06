@@ -6,6 +6,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.4.0] – 2026-12-06
+
 ### Security
 
 - **Attachments can no longer run script with Rave's origin.** A downloaded attachment (and a file
