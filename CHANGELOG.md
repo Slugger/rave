@@ -8,6 +8,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **Printing no longer opens a blank tab.** Browsers print from a hidden sandboxed frame in the page
+  (the print dialog opens over Rave); the installed desktop app used to open an empty browser tab.
 - **Drafts without recipients are saved.** The server refused a draft with no address yet
   ("missing destination address"), so such a draft was lost on close; it now gets an envelope of
   its own.

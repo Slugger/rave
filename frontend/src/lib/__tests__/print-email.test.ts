@@ -8,7 +8,6 @@ import {
   PRINT_IFRAME_SANDBOX,
   buildPrintFrameDocument,
   escapeHtml,
-  openPrintWindow,
   printEmail,
 } from "../print-email";
 import { installFakeBridge, type FakeBridge } from "@/test/fakeNativeBridge";
@@ -53,43 +52,6 @@ describe("print-email", () => {
 
     expect(doc).not.toContain("http-equiv=\"refresh\"");
     expect(doc).toContain("<p>Hello</p>");
-  });
-
-  it("keeps HTML email in a sandboxed iframe, never in the outer document", () => {
-    const printDocument = document.implementation.createHTMLDocument("print");
-    const fakeWindow = {
-      document: printDocument,
-      focus: vi.fn(),
-      print: vi.fn(),
-    } as unknown as Window;
-
-    vi.spyOn(window, "open").mockReturnValue(fakeWindow);
-
-    const opened = openPrintWindow({
-      subject: `</title><script>alert("subject")</script>`,
-      html: `<p>Hello</p><script>alert("body")</script>`,
-      text: null,
-    });
-
-    expect(opened).toBe(true);
-    expect(printDocument.title).toBe(
-      `</title><script>alert("subject")</script>`,
-    );
-    expect(printDocument.querySelector("script")).toBeNull();
-
-    const frame = printDocument.querySelector("iframe");
-    expect(frame).not.toBeNull();
-    expect(frame?.getAttribute("sandbox")).toBe(PRINT_IFRAME_SANDBOX);
-    expect(frame?.getAttribute("sandbox")).not.toContain("allow-scripts");
-    expect(frame?.srcdoc).toContain(`alert("body")`);
-  });
-
-  it("reports a blocked popup", () => {
-    vi.spyOn(window, "open").mockReturnValue(null);
-
-    expect(
-      openPrintWindow({ subject: "Hi", html: "<p>Hi</p>", text: null }),
-    ).toBe(false);
   });
 
   it("strips remote resources unless the user allowed them", () => {
@@ -154,7 +116,7 @@ describe("printing in a browser", () => {
     document.getElementById("rave-print-frame")?.remove();
   });
 
-  it("falls back to a hidden sandboxed frame when the popup is blocked", () => {
+  it("prints from a hidden sandboxed frame, never putting the mail in the page", () => {
     vi.spyOn(window, "open").mockReturnValue(null);
 
     expect(printEmail({ subject: "Hi", html: "<p>Hi</p><script>alert(1)</script>", text: null })).toBe("frame");
@@ -166,11 +128,10 @@ describe("printing in a browser", () => {
     expect(document.body.querySelector(":scope > script")).toBeNull();
   });
 
-  it("uses the popup window on desktop", () => {
-    const printDocument = document.implementation.createHTMLDocument("print");
-    vi.spyOn(window, "open").mockReturnValue({ document: printDocument, focus: vi.fn(), print: vi.fn() } as unknown as Window);
-
-    expect(printEmail({ subject: "Hi", html: "<p>Hi</p>", text: null })).toBe("window");
-    expect(document.getElementById("rave-print-frame")).toBeNull();
+  it("prints from a hidden frame on desktop too, without opening a window", () => {
+    const open = vi.spyOn(window, "open");
+    expect(printEmail({ subject: "Hi", html: "<p>Hi</p>", text: null })).toBe("frame");
+    expect(open).not.toHaveBeenCalled();
+    expect(document.getElementById("rave-print-frame")).not.toBeNull();
   });
 });

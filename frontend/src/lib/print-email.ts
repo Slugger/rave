@@ -36,11 +36,6 @@ export const NATIVE_PRINT_MAX_CHARS = 5 * 1024 * 1024;
  */
 export const PRINT_IFRAME_SANDBOX = "allow-same-origin allow-modals";
 
-const PRINT_SHELL_STYLE = `
-  html, body { margin: 0; padding: 0; height: 100%; }
-  iframe { display: block; width: 100%; height: 100vh; border: 0; }
-`;
-
 const PRINT_FRAME_STYLE = `
   html, body { margin: 0; padding: 0; }
   body {
@@ -108,46 +103,6 @@ export function buildPrintFrameDocument(email: PrintableEmail, options: PrintOpt
 </html>`;
 }
 
-/**
- * Open a new window containing a sandboxed iframe and print it.
- *
- * Raw email HTML never reaches the outer document: the outer document only
- * gets a title (set as text) and a static style block. The email document is
- * loaded through `srcdoc` inside an iframe without `allow-scripts`.
- *
- * Returns false when the popup was blocked.
- */
-export function openPrintWindow(email: PrintableEmail, options: PrintOptions = {}): boolean {
-  const printWindow = window.open("", "_blank");
-  if (!printWindow) return false;
-
-  const doc = printWindow.document;
-  doc.title = email.subject;
-
-  const style = doc.createElement("style");
-  style.textContent = PRINT_SHELL_STYLE;
-  (doc.head ?? doc.documentElement).appendChild(style);
-
-  const frame = doc.createElement("iframe");
-  frame.setAttribute("sandbox", PRINT_IFRAME_SANDBOX);
-  frame.setAttribute("title", translate("reader.renderer")("printable"));
-  frame.srcdoc = buildPrintFrameDocument(email, options);
-  frame.addEventListener(
-    "load",
-    () => {
-      const frameWindow = frame.contentWindow;
-      if (!frameWindow) return;
-      frameWindow.focus();
-      frameWindow.print();
-    },
-    { once: true },
-  );
-
-  (doc.body ?? doc.documentElement).appendChild(frame);
-  printWindow.focus();
-  return true;
-}
-
 const HIDDEN_FRAME_ID = "rave-print-frame";
 
 /**
@@ -181,22 +136,12 @@ export function printInHiddenFrame(email: PrintableEmail, options: PrintOptions 
   return frame;
 }
 
-/** Phones and tablets: no popup window, print in the page. */
-function prefersInPagePrint(): boolean {
-  try {
-    return window.matchMedia("(pointer: coarse)").matches;
-  } catch {
-    return false;
-  }
-}
-
 export type PrintRoute = "app" | "too-large" | "window" | "frame";
 
 /**
  * Print a message. In the Android app (whose WebView has no window.print) the
  * same sandboxed document goes to the app, which prints it with Android's
- * print service; in a browser it is a popup (desktop) or a hidden iframe
- * (touch devices, or when the popup is blocked).
+ * print service; in a browser it is a hidden sandboxed iframe in the page.
  */
 export function printEmail(email: PrintableEmail, options: PrintOptions = {}): PrintRoute {
   if (isNativeApp()) {
@@ -208,7 +153,8 @@ export function printEmail(email: PrintableEmail, options: PrintOptions = {}): P
     postToApp(message);
     return "app";
   }
-  if (!prefersInPagePrint() && openPrintWindow(email, options)) return "window";
+  // Everywhere a browser prints from a hidden frame in the page: the print dialog opens over Rave,
+  // with no extra tab (an installed PWA would otherwise open a blank browser tab).
   printInHiddenFrame(email, options);
   return "frame";
 }
