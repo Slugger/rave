@@ -2983,6 +2983,14 @@
     /// Download attachment 0 of INBOX/42, sent as application/octet-stream
     /// with the given name and data. Returns (content-type, content-disposition).
     async fn download_octet_stream(filename: &str, data: &[u8]) -> (String, String) {
+        let h = download_typed(filename, "application/octet-stream", data).await;
+        let header = |name: &str| h.get(name).unwrap().to_str().unwrap().to_string();
+        (header("content-type"), header("content-disposition"))
+    }
+
+    /// Download attachment 0 of INBOX/42, sent as `content_type` with the
+    /// given name and data; the response headers.
+    async fn download_typed(filename: &str, content_type: &str, data: &[u8]) -> axum::http::HeaderMap {
         let static_dir = setup_static_dir();
         let data_dir = TempDir::new().unwrap();
         let config = test_config_with_imap(static_dir.path().to_str().unwrap(), data_dir.path().to_str().unwrap());
@@ -2997,7 +3005,7 @@
             text_html: None,
             attachments: vec![ImapAttachment {
                 filename: Some(filename.to_string()),
-                content_type: "application/octet-stream".to_string(),
+                content_type: content_type.to_string(),
                 size: data.len(),
                 data: data.to_vec(),
                 content_id: None,
@@ -3016,8 +3024,43 @@
         }
         let response = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let header = |name: &str| response.headers().get(name).unwrap().to_str().unwrap().to_string();
-        (header("content-type"), header("content-disposition"))
+        response.headers().clone()
+    }
+
+    #[tokio::test]
+    async fn download_attachment_never_lets_a_senders_file_run_script() {
+        // Script-capable types are downloads, and every type is sandboxed.
+        for (name, ct) in [
+            ("logo.svg", "image/svg+xml"),
+            ("page.html", "text/html"),
+            ("page.html", "text/html; charset=utf-8"),
+            ("feed.xml", "text/xml"),
+            ("page.xhtml", "application/xhtml+xml"),
+            ("invite.ics", "text/calendar"),
+            ("clip.mp4", "video/mp4"),
+            ("song.mp3", "audio/mpeg"),
+            ("photo.bmp", "image/bmp"),
+        ] {
+            let h = download_typed(name, ct, b"<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>").await;
+            assert_eq!(h["content-type"], ct, "{ct}");
+            assert!(h["content-disposition"].to_str().unwrap().starts_with("attachment;"), "{ct}");
+            assert_eq!(h["x-content-type-options"], "nosniff", "{ct}");
+            assert_eq!(h["content-security-policy"], crate::routes::untrusted::SANDBOX_CSP, "{ct}");
+        }
+        // Plain images, PDF and text stay inline (still sandboxed).
+        for (name, ct) in [
+            ("photo.png", "image/png"),
+            ("photo.jpg", "image/jpeg"),
+            ("anim.gif", "image/gif"),
+            ("photo.webp", "image/webp"),
+            ("notes.txt", "text/plain; charset=utf-8"),
+            ("doc.pdf", "application/pdf"),
+        ] {
+            let h = download_typed(name, ct, b"x").await;
+            assert!(h["content-disposition"].to_str().unwrap().starts_with("inline;"), "{ct}");
+            assert_eq!(h["x-content-type-options"], "nosniff", "{ct}");
+            assert_eq!(h["content-security-policy"], crate::routes::untrusted::SANDBOX_CSP, "{ct}");
+        }
     }
 
     #[tokio::test]
@@ -7298,6 +7341,8 @@ exit 0
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        /// The start of an old Word file (an OLE compound file).
+        const OLE_DOC: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0];
 
         #[derive(Clone, Copy)]
         enum Fake {
@@ -7433,13 +7478,14 @@ exit 0
         #[tokio::test]
         async fn converts_an_office_attachment_and_serves_the_cached_pdf_after() {
             let (url, hits) = fake_gotenberg(Fake::Pdf).await;
-            let env = Env::new(Some(&url), vec![attachment("Report \"Q3\".docx", DOCX, b"PK fake docx")], MB, Duration::from_secs(5));
+            let env = Env::new(Some(&url), vec![attachment("Report \"Q3\".docx", DOCX, b"PK\x03\x04 fake docx")], MB, Duration::from_secs(5));
 
             let (status, headers, body) = env.get(42, 0, true).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(headers.get("content-type").unwrap(), "application/pdf");
             assert_eq!(headers.get("content-disposition").unwrap(), "inline; filename=\"Report Q3.pdf\"");
             assert_eq!(headers.get("x-content-type-options").unwrap(), "nosniff");
+            assert_eq!(headers.get("content-security-policy").unwrap(), crate::routes::untrusted::SANDBOX_CSP);
             assert_eq!(body, b"%PDF-1.7 converted docx");
             assert_eq!(hits.load(Ordering::SeqCst), 1);
             assert_eq!(env.cached_files(), 1);
@@ -7463,18 +7509,21 @@ exit 0
                     attachment("setup.exe", "application/octet-stream", b"MZ"),
                     attachment("setup.exe", DOCX, b"MZ"),
                     attachment("data.csv", "text/csv", b"a,b"),
-                    attachment("budget.xlsx", "application/octet-stream", b"PK xlsx"),
+                    // LibreOffice would read these by their content.
+                    attachment("letter.doc", "application/msword", b"<html><body>hi</body></html>"),
+                    attachment("budget.xlsx", "application/octet-stream", b"<html>"),
+                    attachment("budget.xlsx", "application/octet-stream", b"PK\x03\x04 xlsx"),
                 ],
                 MB,
                 Duration::from_secs(5),
             );
-            for i in 0..4 {
+            for i in 0..6 {
                 let (status, _, _) = env.get(42, i, true).await;
                 assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "attachment {i}");
             }
             assert_eq!(hits.load(Ordering::SeqCst), 0);
             // A generic type with an office name is converted as that type.
-            let (status, _, body) = env.get(42, 4, true).await;
+            let (status, _, body) = env.get(42, 6, true).await;
             assert_eq!((status, body.as_slice()), (StatusCode::OK, b"%PDF-1.7 converted xlsx".as_slice()));
         }
 
@@ -7500,16 +7549,47 @@ exit 0
                 (Fake::Slow(Duration::from_secs(3)), StatusCode::GATEWAY_TIMEOUT),
             ] {
                 let (url, _) = fake_gotenberg(mode).await;
-                let env = Env::new(Some(&url), vec![attachment("a.doc", "application/msword", b"doc")], MB, Duration::from_secs(1));
-                let (status, headers, _) = env.get(42, 0, true).await;
+                let env = Env::new(Some(&url), vec![attachment("a.doc", "application/msword", OLE_DOC)], MB, Duration::from_secs(1));
+                let (status, headers, body) = env.get(42, 0, true).await;
                 assert_eq!(status, expected);
                 assert_eq!(headers.get("content-type").unwrap(), "application/json");
+                // Fixed texts: nothing from the converter or its address.
+                let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                let message = json["error"]["message"].as_str().unwrap();
+                assert!(!message.contains("127.0.0.1") && !message.contains("HTTP") && !message.contains(':'), "{message}");
                 assert_eq!(env.cached_files(), 0);
             }
             // Nothing listening.
             let dead = crate::search::tika::tests::dead_url().await;
-            let env = Env::new(Some(&dead), vec![attachment("a.doc", "application/msword", b"doc")], MB, Duration::from_secs(1));
-            assert_eq!(env.get(42, 0, true).await.0, StatusCode::SERVICE_UNAVAILABLE);
+            let env = Env::new(Some(&dead), vec![attachment("a.doc", "application/msword", OLE_DOC)], MB, Duration::from_secs(1));
+            let (status, _, body) = env.get(42, 0, true).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(json["error"]["message"], "The office converter is not reachable");
+        }
+
+        #[tokio::test]
+        async fn a_user_converts_at_most_two_at_a_time() {
+            let (url, hits) = fake_gotenberg(Fake::Slow(Duration::from_millis(600))).await;
+            let docs = (0..3u8).map(|i| attachment(&format!("{i}.docx"), DOCX, &[b'P', b'K', 3, 4, i])).collect();
+            let env = Arc::new(Env::new(Some(&url), docs, MB, Duration::from_secs(5)));
+            let mut running = Vec::new();
+            for i in 0..2 {
+                let env = env.clone();
+                running.push(tokio::spawn(async move { env.get(42, i, true).await.0 }));
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let (status, headers, body) = env.get(42, 2, true).await;
+            assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(headers.get("retry-after").unwrap(), "5");
+            let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(json["error"]["code"], "PREVIEW_BUSY");
+            for t in running {
+                assert_eq!(t.await.unwrap(), StatusCode::OK);
+            }
+            // Done: the next one goes through.
+            assert_eq!(env.get(42, 2, true).await.0, StatusCode::OK);
+            assert_eq!(hits.load(Ordering::SeqCst), 3);
         }
 
         #[tokio::test]

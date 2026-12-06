@@ -5,20 +5,28 @@
 //! Attachments are untrusted: only types on the allow-list (content type and
 //! file name extension must agree) and up to `OFFICE_PREVIEW_MAX_MB` are sent,
 //! only to the configured URL (redirects are refused), under a fixed file name
-//! (`document.<ext>`), at most `OFFICE_PREVIEW_CONCURRENCY` at a time. The
-//! reply is read up to a limit, must be a PDF, and is only ever served as
-//! `application/pdf`. Gotenberg itself runs without network access (see
-//! deploy/stack/compose.office.yml).
+//! (`document.<ext>`) and only when the bytes start like that format (an
+//! HTML file named `.doc` is not sent: LibreOffice would read it as HTML).
+//! At most `OFFICE_PREVIEW_CONCURRENCY` conversions run at a time, a few more
+//! wait (then the server is busy), and each user has at most
+//! [`PER_USER_IN_FLIGHT`] previews in progress, counted before the
+//! attachment is fetched. A file that failed or timed out is not tried again
+//! for [`FAILED_TTL`]. The reply is read up to a limit, must be a PDF, and is
+//! only ever served as `application/pdf`. Gotenberg itself runs without
+//! network access (see deploy/stack/compose.office.yml).
 //!
 //! Converted PDFs are cached per user under `DATA_DIR/<user>/office-preview/`,
 //! keyed by a hash of the attachment's bytes (so a moved message still hits),
 //! up to `OFFICE_PREVIEW_CACHE_MB` per user, the least recently viewed removed
-//! first. The cache is left out of exports (it is derived data) and goes with
-//! the user's directory when the user is deleted.
+//! first, and none kept longer than [`MAX_AGE`] after it was last viewed. The
+//! cache is left out of exports (it is derived data) and goes with the
+//! user's directory when the user is deleted.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
@@ -29,7 +37,37 @@ use crate::config::AppConfig;
 pub const CACHE_DIR: &str = "office-preview";
 
 /// Largest PDF accepted from the converter.
-const MAX_PDF_BYTES: usize = 200 * 1024 * 1024;
+const MAX_PDF_BYTES: usize = 50 * 1024 * 1024;
+
+/// Previews one user may have in progress at a time.
+pub const PER_USER_IN_FLIGHT: usize = 2;
+
+/// How long a file that could not be converted (or timed out) is answered
+/// from memory instead of being sent again.
+pub const FAILED_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// Failures remembered at most (all users); the list is cleared when full.
+const MAX_FAILED: usize = 4096;
+
+/// Cached PDFs not viewed for this long are removed.
+pub const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 3600);
+
+/// Whether `data` starts like a file of type `ext`: the OOXML and
+/// OpenDocument formats are ZIP files, the old Word/Excel/PowerPoint ones OLE
+/// compound files, RTF text starting `{\rtf` (some mail programs name RTF
+/// `.doc`).
+pub fn looks_like(ext: &str, data: &[u8]) -> bool {
+    const ZIP: &[u8] = b"PK\x03\x04";
+    const OLE: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    const RTF: &[u8] = b"{\\rtf";
+    match ext {
+        "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" => data.starts_with(ZIP),
+        "doc" => data.starts_with(OLE) || data.starts_with(RTF),
+        "xls" | "ppt" => data.starts_with(OLE),
+        "rtf" => data.starts_with(RTF),
+        _ => false,
+    }
+}
 
 /// The office formats previewed: file name extension and the content types
 /// that name it.
@@ -89,11 +127,14 @@ pub fn office_extension(content_type: &str, filename: Option<&str>) -> Option<&'
 }
 
 /// Why no PDF could be made.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConvertError {
+    /// All conversion slots are taken and the wait queue is full (or the
+    /// wait took the whole timeout).
+    Busy,
     /// The converter is not reachable (connection refused, DNS, 503, a redirect).
     Down(String),
-    /// No free slot in time, or the converter took longer than the timeout.
+    /// The converter took longer than the timeout.
     Timeout,
     /// The converter cannot read this file (400, 422: encrypted, corrupt).
     Unreadable(u16),
@@ -101,9 +142,17 @@ pub enum ConvertError {
     Failed(String),
 }
 
+impl ConvertError {
+    /// The file's own fault (it would fail again): remembered for a while.
+    fn is_the_files(&self) -> bool {
+        matches!(self, ConvertError::Timeout | ConvertError::Unreadable(_) | ConvertError::Failed(_))
+    }
+}
+
 impl std::fmt::Display for ConvertError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            ConvertError::Busy => write!(f, "office converter busy"),
             ConvertError::Down(e) => write!(f, "office converter unreachable: {e}"),
             ConvertError::Timeout => write!(f, "office conversion timed out"),
             ConvertError::Unreadable(s) => write!(f, "the converter cannot read the file (HTTP {s})"),
@@ -122,7 +171,42 @@ pub struct OfficePreview {
     /// Per user, bytes.
     cache_bytes: u64,
     slots: Semaphore,
+    /// Conversions waiting for a slot, at most `max_waiting`.
+    waiting: AtomicUsize,
+    max_waiting: usize,
+    /// Previews in progress per user (see [`OfficePreview::begin`]).
+    in_flight: Arc<Mutex<HashMap<String, usize>>>,
+    /// Cache path of a file that failed -> when, and how.
+    failed: Mutex<HashMap<PathBuf, (Instant, ConvertError)>>,
     data_dir: PathBuf,
+}
+
+/// A user's preview in progress; dropped when the request ends (also when
+/// the browser gives up on it).
+pub struct UserSlot {
+    in_flight: Arc<Mutex<HashMap<String, usize>>>,
+    user: String,
+}
+
+impl Drop for UserSlot {
+    fn drop(&mut self) {
+        let mut map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = map.get_mut(&self.user) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                map.remove(&self.user);
+            }
+        }
+    }
+}
+
+/// Leaves the wait queue when dropped.
+struct Waiting<'a>(&'a AtomicUsize);
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl OfficePreview {
@@ -150,8 +234,59 @@ impl OfficePreview {
             timeout: timeout.max(Duration::from_secs(1)),
             cache_bytes,
             slots: Semaphore::new(concurrency.max(1)),
+            waiting: AtomicUsize::new(0),
+            max_waiting: (concurrency.max(1) * 4).max(8),
+            in_flight: Arc::default(),
+            failed: Mutex::default(),
             data_dir: PathBuf::from(data_dir),
         })
+    }
+
+    /// A preview slot of the user's, taken before the attachment is fetched;
+    /// `None` when the user already has [`PER_USER_IN_FLIGHT`] in progress.
+    pub fn begin(&self, user_hash: &str) -> Option<UserSlot> {
+        let mut map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        let n = map.entry(user_hash.to_string()).or_insert(0);
+        if *n >= PER_USER_IN_FLIGHT {
+            return None;
+        }
+        *n += 1;
+        Some(UserSlot { in_flight: self.in_flight.clone(), user: user_hash.to_string() })
+    }
+
+    /// How this file failed, when it did within [`FAILED_TTL`].
+    fn failed_recently(&self, path: &Path) -> Option<ConvertError> {
+        let failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
+        failed.get(path).filter(|(at, _)| at.elapsed() < FAILED_TTL).map(|(_, e)| e.clone())
+    }
+
+    fn remember_failure(&self, path: PathBuf, error: ConvertError) {
+        let mut failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
+        failed.retain(|_, (at, _)| at.elapsed() < FAILED_TTL);
+        if failed.len() >= MAX_FAILED {
+            failed.clear();
+        }
+        failed.insert(path, (Instant::now(), error));
+    }
+
+    /// Remove every user's cached PDFs not viewed for [`MAX_AGE`], now and
+    /// once a day.
+    pub fn spawn_age_sweep(self: &Arc<Self>) {
+        if self.cache_bytes == 0 {
+            return;
+        }
+        let data_dir = self.data_dir.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(24 * 3600));
+            loop {
+                interval.tick().await;
+                let dir = data_dir.clone();
+                let removed = tokio::task::spawn_blocking(move || sweep(&dir, MAX_AGE)).await.unwrap_or(0);
+                if removed > 0 {
+                    tracing::info!(removed, "Removed office previews not viewed for 30 days");
+                }
+            }
+        });
     }
 
     /// From the config (`OFFICE_CONVERTER_URL`); unset or empty is off, a bad
@@ -177,34 +312,64 @@ impl OfficePreview {
         }
     }
 
-    /// The cached PDF's path for these bytes (sent as `ext`).
-    fn cache_path(&self, user_hash: &str, ext: &str, data: &[u8]) -> PathBuf {
+    /// The cached PDF's path for these bytes (sent as `ext`); `None` for a
+    /// user hash that is not one (it names a directory).
+    fn cache_path(&self, user_hash: &str, ext: &str, data: &[u8]) -> Option<PathBuf> {
+        if !crate::db::pool::valid_user_hash(user_hash) {
+            return None;
+        }
         let mut h = Sha256::new();
         h.update(ext.as_bytes());
         h.update([0]);
         h.update(data);
         let key: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        self.data_dir.join(user_hash).join(CACHE_DIR).join(format!("{key}.pdf"))
+        Some(self.data_dir.join(user_hash).join(CACHE_DIR).join(format!("{key}.pdf")))
     }
 
     /// The PDF of an office attachment: from the user's cache, or converted
     /// now (and cached unless `may_cache` is false: the user is being deleted).
     pub async fn pdf(&self, user_hash: &str, ext: &str, data: &[u8], may_cache: impl Fn() -> bool) -> Result<Vec<u8>, ConvertError> {
-        let path = self.cache_path(user_hash, ext, data);
+        let Some(path) = self.cache_path(user_hash, ext, data) else {
+            return Err(ConvertError::Failed("invalid user".into()));
+        };
         if let Some(pdf) = read_cached(&path).await {
             return Ok(pdf);
+        }
+        if let Some(e) = self.failed_recently(&path) {
+            return Err(e);
         }
         let started = tokio::time::Instant::now();
-        let _permit = tokio::time::timeout(self.timeout, self.slots.acquire())
-            .await
-            .map_err(|_| ConvertError::Timeout)?
-            .map_err(|_| ConvertError::Failed("closed".into()))?;
-        // Converted meanwhile (the same file opened twice).
+        let _permit = match self.slots.try_acquire() {
+            Ok(permit) => permit,
+            Err(_) => {
+                if self.waiting.fetch_add(1, Ordering::SeqCst) >= self.max_waiting {
+                    self.waiting.fetch_sub(1, Ordering::SeqCst);
+                    return Err(ConvertError::Busy);
+                }
+                let _queued = Waiting(&self.waiting);
+                tokio::time::timeout(self.timeout, self.slots.acquire())
+                    .await
+                    .map_err(|_| ConvertError::Busy)?
+                    .map_err(|_| ConvertError::Failed("closed".into()))?
+            }
+        };
+        // Converted (or failed) meanwhile: the same file opened twice.
         if let Some(pdf) = read_cached(&path).await {
             return Ok(pdf);
         }
+        if let Some(e) = self.failed_recently(&path) {
+            return Err(e);
+        }
         let left = self.timeout.saturating_sub(started.elapsed()).max(Duration::from_secs(1));
-        let pdf = self.convert(ext, data, left).await?;
+        let pdf = match self.convert(ext, data, left).await {
+            Ok(pdf) => pdf,
+            Err(e) => {
+                if e.is_the_files() {
+                    self.remember_failure(path, e.clone());
+                }
+                return Err(e);
+            }
+        };
         if self.cache_bytes > 0
             && (pdf.len() as u64) <= self.cache_bytes
             && may_cache()
@@ -309,9 +474,11 @@ async fn store(path: &Path, pdf: &[u8], limit: u64) -> std::io::Result<()> {
         .map_err(std::io::Error::other)
 }
 
-/// Remove the least recently viewed PDFs until the directory holds at most
-/// `limit` bytes; `keep` (just written) stays.
+/// Remove the PDFs not viewed for [`MAX_AGE`], then the least recently
+/// viewed until the directory holds at most `limit` bytes; `keep` (just
+/// written) stays.
 fn evict(dir: &Path, limit: u64, keep: &Path) {
+    remove_older_than(dir, MAX_AGE, Some(keep));
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
         .flatten()
@@ -338,9 +505,184 @@ fn evict(dir: &Path, limit: u64, keep: &Path) {
     }
 }
 
+/// Remove the files in `dir` last viewed (modified) more than `max_age`
+/// ago, except `keep`; the number removed.
+fn remove_older_than(dir: &Path, max_age: Duration, keep: Option<&Path>) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let Some(cutoff) = SystemTime::now().checked_sub(max_age) else { return 0 };
+    let mut removed = 0;
+    for e in entries.flatten() {
+        let Ok(meta) = e.metadata() else { continue };
+        let path = e.path();
+        if meta.is_file()
+            && meta.modified().is_ok_and(|m| m < cutoff)
+            && keep != Some(path.as_path())
+            && std::fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// [`remove_older_than`] in every user's cache under `data_dir`.
+fn sweep(data_dir: &Path, max_age: Duration) -> usize {
+    let Ok(users) = std::fs::read_dir(data_dir) else { return 0 };
+    users
+        .flatten()
+        .filter(|u| u.file_name().to_str().is_some_and(crate::db::pool::valid_user_hash))
+        .map(|u| remove_older_than(&u.path().join(CACHE_DIR), max_age, None))
+        .sum()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const USER: &str = "a1b2c3";
+
+    #[test]
+    fn only_files_that_start_like_their_format_are_sent() {
+        let zip = b"PK\x03\x04rest";
+        let ole = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0];
+        for ext in ["docx", "xlsx", "pptx", "odt", "ods", "odp"] {
+            assert!(looks_like(ext, zip), "{ext}");
+            assert!(!looks_like(ext, &ole), "{ext}");
+            assert!(!looks_like(ext, b"<html><script>"), "{ext}");
+        }
+        for ext in ["doc", "xls", "ppt"] {
+            assert!(looks_like(ext, &ole), "{ext}");
+            assert!(!looks_like(ext, zip), "{ext}");
+        }
+        assert!(looks_like("doc", b"{\\rtf1\\ansi"));
+        assert!(!looks_like("xls", b"{\\rtf1"));
+        assert!(looks_like("rtf", b"{\\rtf1"));
+        assert!(!looks_like("rtf", b"<html>"));
+        // An HTML file named .doc (LibreOffice would read it as HTML).
+        assert!(!looks_like("doc", b"<html><body>hi</body></html>"));
+        assert!(!looks_like("doc", b""));
+        assert!(!looks_like("pdf", b"%PDF-"));
+    }
+
+    #[test]
+    fn a_user_has_at_most_two_previews_in_progress() {
+        let p = OfficePreview::new("http://x", "/tmp", 1, Duration::from_secs(1), 0, 1).unwrap();
+        let a = p.begin("aa").unwrap();
+        let _b = p.begin("aa").unwrap();
+        assert!(p.begin("aa").is_none());
+        // Others are not held up.
+        let _c = p.begin("bb").unwrap();
+        drop(a);
+        assert!(p.begin("aa").is_some());
+    }
+
+    #[tokio::test]
+    async fn the_cache_path_needs_a_real_user_hash() {
+        let p = OfficePreview::new("http://127.0.0.1:9", "/tmp", 1, Duration::from_secs(1), 0, 1).unwrap();
+        assert!(p.cache_path("../etc", "docx", b"x").is_none());
+        assert!(p.cache_path("", "docx", b"x").is_none());
+        assert_eq!(p.pdf("../x", "docx", b"x", || true).await, Err(ConvertError::Failed("invalid user".into())));
+    }
+
+    #[test]
+    fn old_previews_are_removed_whatever_the_size() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path().join(USER).join(CACHE_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = SystemTime::now();
+        for (name, age_days) in [("old.pdf", 31u64), ("new.pdf", 29), ("kept.pdf", 40)] {
+            let p = dir.join(name);
+            std::fs::write(&p, b"%PDF-").unwrap();
+            let f = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
+            f.set_modified(now - Duration::from_secs(age_days * 24 * 3600)).unwrap();
+        }
+        evict(&dir, u64::MAX, &dir.join("kept.pdf"));
+        assert!(!dir.join("old.pdf").exists());
+        assert!(dir.join("new.pdf").exists());
+        assert!(dir.join("kept.pdf").exists());
+        // The daily sweep over all users (and nothing outside user directories).
+        std::fs::create_dir_all(data.path().join("not-a-user").join(CACHE_DIR)).unwrap();
+        let stray = data.path().join("not-a-user").join(CACHE_DIR).join("x.pdf");
+        std::fs::write(&stray, b"%PDF-").unwrap();
+        std::fs::OpenOptions::new().append(true).open(&stray).unwrap().set_modified(now - Duration::from_secs(90 * 24 * 3600)).unwrap();
+        assert_eq!(sweep(data.path(), MAX_AGE), 1);
+        assert!(!dir.join("kept.pdf").exists());
+        assert!(dir.join("new.pdf").exists());
+        assert!(stray.exists());
+    }
+
+    /// A fake converter answering `reply` after `delay`; its URL and hit count.
+    async fn fake(reply: (u16, &'static str), delay: Duration) -> (String, Arc<AtomicUsize>) {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h = hits.clone();
+        let app = axum::Router::new().route(
+            "/forms/libreoffice/convert",
+            axum::routing::post(move || {
+                let h = h.clone();
+                async move {
+                    h.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(delay).await;
+                    (axum::http::StatusCode::from_u16(reply.0).unwrap(), reply.1)
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (format!("http://{addr}"), hits)
+    }
+
+    #[tokio::test]
+    async fn a_file_that_failed_is_not_sent_again_for_a_while() {
+        let (url, hits) = fake((422, "bad"), Duration::ZERO).await;
+        let dir = tempfile::tempdir().unwrap();
+        let p = OfficePreview::new(&url, dir.path().to_str().unwrap(), 1024, Duration::from_secs(5), 1 << 20, 1).unwrap();
+        for _ in 0..3 {
+            assert_eq!(p.pdf(USER, "docx", b"broken", || true).await, Err(ConvertError::Unreadable(422)));
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        // Another file, or the same one for another user, is sent.
+        assert!(p.pdf(USER, "docx", b"other", || true).await.is_err());
+        assert!(p.pdf("d4e5f6", "docx", b"broken", || true).await.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+
+        // Timeouts count too; an unreachable converter does not.
+        let (slow, slow_hits) = fake((200, "%PDF-1.7"), Duration::from_secs(3)).await;
+        let p = OfficePreview::new(&slow, dir.path().to_str().unwrap(), 1024, Duration::from_secs(1), 1 << 20, 1).unwrap();
+        assert_eq!(p.pdf(USER, "docx", b"slow", || true).await, Err(ConvertError::Timeout));
+        assert_eq!(p.pdf(USER, "docx", b"slow", || true).await, Err(ConvertError::Timeout));
+        assert_eq!(slow_hits.load(Ordering::SeqCst), 1);
+        let (down, down_hits) = fake((503, "busy"), Duration::ZERO).await;
+        let p = OfficePreview::new(&down, dir.path().to_str().unwrap(), 1024, Duration::from_secs(1), 1 << 20, 1).unwrap();
+        assert!(matches!(p.pdf(USER, "docx", b"x", || true).await, Err(ConvertError::Down(_))));
+        assert!(matches!(p.pdf(USER, "docx", b"x", || true).await, Err(ConvertError::Down(_))));
+        assert_eq!(down_hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_full_wait_queue_answers_busy_at_once() {
+        let (url, hits) = fake((200, "%PDF-1.7"), Duration::from_millis(500)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let p = Arc::new(OfficePreview::new(&url, dir.path().to_str().unwrap(), 1024, Duration::from_secs(10), 1 << 20, 1).unwrap());
+        assert_eq!(p.max_waiting, 8);
+        let mut tasks = Vec::new();
+        // One converting, eight waiting.
+        for i in 0..9u8 {
+            let p = p.clone();
+            tasks.push(tokio::spawn(async move { p.pdf(USER, "docx", &[i], || true).await }));
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let started = Instant::now();
+        assert_eq!(p.pdf(USER, "docx", b"tenth", || true).await, Err(ConvertError::Busy));
+        assert!(started.elapsed() < Duration::from_millis(200));
+        for t in tasks {
+            assert!(t.await.unwrap().is_ok());
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 9);
+        assert_eq!(p.waiting.load(Ordering::SeqCst), 0);
+    }
 
     #[test]
     fn office_types_need_type_and_name_to_agree() {
@@ -396,7 +738,6 @@ mod tests {
 
     #[tokio::test]
     async fn conversions_wait_for_a_free_slot_and_the_same_file_is_converted_once() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
         let (now, max, hits) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let (n, m, h) = (now.clone(), max.clone(), hits.clone());
         let app = axum::Router::new().route(
@@ -423,12 +764,12 @@ mod tests {
         let mut tasks = Vec::new();
         for i in 0..3u8 {
             let p = p.clone();
-            tasks.push(tokio::spawn(async move { p.pdf("user", "docx", &[i], || true).await }));
+            tasks.push(tokio::spawn(async move { p.pdf(USER, "docx", &[i], || true).await }));
         }
         // The same bytes three times: converted once, then from the cache.
         for _ in 0..3 {
             let p = p.clone();
-            tasks.push(tokio::spawn(async move { p.pdf("user", "docx", b"same", || true).await }));
+            tasks.push(tokio::spawn(async move { p.pdf(USER, "docx", b"same", || true).await }));
         }
         for t in tasks {
             assert_eq!(t.await.unwrap().unwrap(), b"%PDF-1.7 ok");
@@ -436,8 +777,8 @@ mod tests {
         assert_eq!(max.load(Ordering::SeqCst), 1);
         assert_eq!(hits.load(Ordering::SeqCst), 4);
         // Not cached when the user is being deleted.
-        p.pdf("user", "docx", b"new", || false).await.unwrap();
-        assert_eq!(std::fs::read_dir(dir.path().join("user").join(CACHE_DIR)).unwrap().count(), 4);
+        p.pdf(USER, "docx", b"new", || false).await.unwrap();
+        assert_eq!(std::fs::read_dir(dir.path().join(USER).join(CACHE_DIR)).unwrap().count(), 4);
     }
 
     /// Against a real Gotenberg: `RAVE_GOTENBERG_URL=http://127.0.0.1:3000
@@ -455,10 +796,10 @@ mod tests {
             let Some(ext) = office_extension("application/octet-stream", Some(&name)) else { continue };
             let data = std::fs::read(entry.path()).unwrap();
             let started = std::time::Instant::now();
-            let pdf = p.pdf("user", ext, &data, || true).await.unwrap_or_else(|e| panic!("{name}: {e}"));
+            let pdf = p.pdf(USER, ext, &data, || true).await.unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(pdf.starts_with(b"%PDF-"));
             let again = std::time::Instant::now();
-            assert_eq!(p.pdf("user", ext, &data, || true).await.unwrap(), pdf);
+            assert_eq!(p.pdf(USER, ext, &data, || true).await.unwrap(), pdf);
             println!("{name}: {} bytes of PDF in {:?}, cached hit in {:?}", pdf.len(), started.elapsed(), again.elapsed());
             converted += 1;
         }

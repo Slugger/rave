@@ -37,10 +37,24 @@ services:
       - --libreoffice-auto-start=false
       - --libreoffice-idle-shutdown-timeout=15m
       - --libreoffice-max-queue-size=8
+      # A fresh LibreOffice for every document, so nothing one file did
+      # carries over to the next (about 0.3 s more per conversion, measured
+      # with 9.12.0-libreoffice; converted PDFs are cached by Rave).
+      - --libreoffice-restart-after=1
       - --api-timeout=${OFFICE_PREVIEW_TIMEOUT_SECS:-60}s
-      # Above OFFICE_PREVIEW_MAX_MB (Rave sends nothing larger).
-      - --api-body-limit=100MB
+      # Above OFFICE_PREVIEW_MAX_MB (25 by default; Rave sends nothing
+      # larger). Raise both together.
+      - --api-body-limit=${GOTENBERG_BODY_LIMIT:-30MB}
     mem_limit: ${GOTENBERG_MEMORY:-1g}
+    # One core: a heavy document slows previews, not the rest of the host.
+    cpus: ${GOTENBERG_CPUS:-1}
+    pids_limit: 256
+    # Nothing in the image is changed; LibreOffice's profile and the files
+    # being converted live in memory and are gone with the container.
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+      - /home/gotenberg:size=128m
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -51,10 +65,18 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
-    # No published port and no internet (the internal network has no way
-    # out): it converts untrusted files. Only Rave reaches it.
+    # No published port and no internet: it converts untrusted files. A
+    # network of its own that only Rave joins, so a compromised converter
+    # cannot reach Dovecot or Tika.
     networks:
-      - internal
+      - office
   rave:
     environment:
       OFFICE_CONVERTER_URL: http://gotenberg:3000
+    networks:
+      - office
+
+networks:
+  # Rave and Gotenberg only; no way out to the internet.
+  office:
+    internal: true

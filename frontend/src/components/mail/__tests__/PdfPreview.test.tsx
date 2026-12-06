@@ -99,11 +99,13 @@ describe("PdfPreview", () => {
     render(<PdfPreview url="/api/messages/f/1/attachments/0?account_id=a" fallback={fallback} />);
     await screen.findByTestId("pdf-preview");
 
-    expect(fetchMock).toHaveBeenCalledWith("/api/messages/f/1/attachments/0?account_id=a", { credentials: "same-origin" });
+    expect(fetchMock).toHaveBeenCalledWith("/api/messages/f/1/attachments/0?account_id=a", expect.objectContaining({ credentials: "same-origin" }));
     expect(GlobalWorkerOptions.workerSrc).toBe("/pdfjs/9.9.9/pdf.worker.min.js");
     expect(pdfjs.state.getDocumentArgs[0]).toMatchObject({
       wasmUrl: "/pdfjs/9.9.9/wasm/",
       standardFontDataUrl: "/pdfjs/9.9.9/standard_fonts/",
+      // Huge images are left out instead of filling memory.
+      maxImageSize: 67_108_864,
     });
 
     const pages = document.querySelectorAll<HTMLElement>("[data-page]");
@@ -165,6 +167,53 @@ describe("PdfPreview", () => {
     expect(pdfjs.state.getDocumentArgs).toHaveLength(0);
   });
 
+  it("asks a busy server again after the wait it names", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fetchMock
+        .mockResolvedValueOnce(new Response("{}", { status: 429, headers: { "retry-after": "5" } }))
+        .mockResolvedValueOnce(new Response("{}", { status: 503, headers: { "retry-after": "10" } }));
+      render(<PdfPreview url="/busy.pdf" fallback={fallback} />);
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10000);
+      });
+      await screen.findByTestId("pdf-preview");
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives up on a busy server without Retry-After", async () => {
+    fetchMock.mockResolvedValue(new Response("{}", { status: 503 }));
+    render(<PdfPreview url="/busy.pdf" fallback={fallback} />);
+    expect(await screen.findByText("no preview")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops the download when closed", async () => {
+    fetchMock.mockReturnValueOnce(new Promise<Response>(() => {}));
+    const { unmount } = render(<PdfPreview url="/slow.pdf" fallback={fallback} />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const signal = (fetchMock.mock.calls[0][1] as RequestInit).signal!;
+    expect(signal.aborted).toBe(false);
+    unmount();
+    expect(signal.aborted).toBe(true);
+  });
+
+  it("offers documents of too many pages as a download", async () => {
+    pdfjs.state.pages = 501;
+    render(<PdfPreview url="/long.pdf" fallback={fallback} tooLong={(n) => <p>{n} pages</p>} />);
+    expect(await screen.findByText("501 pages")).toBeTruthy();
+    expect(document.querySelectorAll("[data-page]")).toHaveLength(0);
+    expect(pdfjs.state.destroyed).toBe(1);
+  });
+
   it("destroys the document when closed", async () => {
     const { unmount } = render(<PdfPreview url="/a.pdf" fallback={fallback} />);
     await screen.findByTestId("pdf-preview");
@@ -180,7 +229,13 @@ describe("AttachmentPreviewer with a PDF", () => {
     render(<AttachmentPreviewer attachments={[pdf]} baseUrl="/api/x" accountId="acc" initialIndex={0} onClose={() => {}} />);
     await screen.findByTestId("pdf-preview");
     expect(document.querySelector("iframe")).toBeNull();
-    expect(fetchMock).toHaveBeenCalledWith("/api/x/0?account_id=acc", { credentials: "same-origin" });
+    expect(fetchMock).toHaveBeenCalledWith("/api/x/0?account_id=acc", expect.objectContaining({ credentials: "same-origin" }));
+  });
+
+  it("says why a very long PDF is only a download", async () => {
+    pdfjs.state.pages = 900;
+    render(<AttachmentPreviewer attachments={[pdf]} baseUrl="/api/x" accountId={null} initialIndex={0} onClose={() => {}} />);
+    expect(await screen.findByText(/This document has 900 pages, too many to show here/)).toBeTruthy();
   });
 
   it("offers the download when the PDF cannot be read", async () => {
@@ -209,7 +264,7 @@ describe("AttachmentPreviewer with an office document", () => {
     render(<AttachmentPreviewer attachments={[docx]} baseUrl="/api/x" accountId="acc" initialIndex={0} onClose={() => {}} officePreview />);
     // The first conversion takes a few seconds.
     expect(await screen.findByText("Converting the document for preview…")).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledWith("/api/x/2/preview.pdf?account_id=acc", { credentials: "same-origin" });
+    expect(fetchMock).toHaveBeenCalledWith("/api/x/2/preview.pdf?account_id=acc", expect.objectContaining({ credentials: "same-origin" }));
     finish(new Response(new Uint8Array([37, 80, 68, 70]), { status: 200 }));
     await screen.findByTestId("pdf-preview");
   });

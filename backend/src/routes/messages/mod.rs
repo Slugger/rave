@@ -1439,22 +1439,10 @@ pub async fn download_attachment(
     };
     let content_type = attachment_content_type(&attachment.content_type, Some(&filename), &attachment.data);
 
-    // Use inline disposition for types the browser can display natively
-    // (PDF, images) so the preview works; use attachment for everything else.
-    let is_inline = content_type == "application/pdf"
-        || content_type.starts_with("image/")
-        || content_type.starts_with("text/");
-    let disposition = if is_inline {
-        format!("inline; filename=\"{}\"", filename.replace('"', "\\\""))
-    } else {
-        format!("attachment; filename=\"{}\"", filename.replace('"', "\\\""))
-    };
-
-    Response::builder()
-        .header("content-type", &content_type)
-        .header("content-disposition", &disposition)
-        .body(axum::body::Body::from(attachment.data))
-        .map_err(|e| AppError::InternalError(format!("Failed to build response: {e}")))
+    // The sender's file and type: inline only for plain images, PDF and
+    // text, always nosniff and sandboxed (an SVG or HTML file opened in a tab
+    // of its own must not run script with this origin).
+    Ok(crate::routes::untrusted::file_response(attachment.data, &content_type, &filename))
 }
 
 /// `DELETE /api/messages/:folder/:uid`

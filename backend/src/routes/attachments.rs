@@ -184,11 +184,11 @@ pub async fn get_attachment_content(
         .await
         .map_err(|e| AppError::InternalError(format!("Failed to read attachment file: {e}")))?;
 
-    Ok(Response::builder()
-        .header("content-type", &attachment.content_type)
-        .header("cache-control", "private, max-age=3600")
-        .body(axum::body::Body::from(data))
-        .unwrap())
+    // A forwarded attachment is someone else's file: served like one.
+    let mut res = crate::routes::untrusted::file_response(data, &attachment.content_type, &attachment.filename);
+    res.headers_mut()
+        .insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("private, max-age=3600"));
+    Ok(res)
 }
 
 /// Handler for `DELETE /api/drafts/{draft_id}/attachments/{attachment_id}`.

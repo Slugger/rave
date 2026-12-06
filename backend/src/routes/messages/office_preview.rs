@@ -5,18 +5,25 @@ use std::sync::Arc;
 
 use axum::Extension;
 use axum::extract::Path;
-use axum::http::StatusCode;
-use axum::response::Response;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 
 use crate::auth::session::SessionState;
 use crate::config::AppConfig;
 use crate::error::AppError;
 use crate::folder_cipher::FolderId;
 use crate::imap::client::ImapClient;
-use crate::office_preview::{ConvertError, OfficePreview, office_extension};
+use crate::office_preview::{ConvertError, OfficePreview, looks_like, office_extension};
 
 fn status(status: StatusCode, code: &'static str, message: impl Into<String>) -> AppError {
     AppError::Status { status, code, message: message.into() }
+}
+
+/// 429 (this user) or 503 (everyone) with `Retry-After`.
+fn busy(code: StatusCode, message: &str, retry_after: &'static str) -> Response {
+    let mut res = status(code, "PREVIEW_BUSY", message).into_response();
+    res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static(retry_after));
+    res
 }
 
 pub async fn preview_pdf(
@@ -30,6 +37,10 @@ pub async fn preview_pdf(
     let Some(converter) = converter else {
         return Err(AppError::NotFound("Office previews are not enabled on this server".into()));
     };
+    // Counted before the attachment is fetched from IMAP.
+    let Some(_slot) = converter.begin(&session.user_hash) else {
+        return Ok(busy(StatusCode::TOO_MANY_REQUESTS, "Other previews are still being converted", "5"));
+    };
     let (index, attachment) = super::fetch_attachment(&session, &config, &imap_client, &folder_id, uid, &attachment_id).await?;
 
     let Some(ext) = office_extension(&attachment.content_type, attachment.filename.as_deref()) else {
@@ -41,21 +52,31 @@ pub async fn preview_pdf(
     if attachment.data.len() as u64 > converter.max_bytes {
         return Err(status(StatusCode::PAYLOAD_TOO_LARGE, "PREVIEW_TOO_LARGE", "The attachment is too large to preview"));
     }
+    // LibreOffice goes by the content, not the name: an HTML file named
+    // .doc would be read as HTML. Only files that start like their format.
+    if !looks_like(ext, &attachment.data) {
+        return Err(status(StatusCode::UNSUPPORTED_MEDIA_TYPE, "PREVIEW_UNSUPPORTED_TYPE", "Not an office document"));
+    }
 
     let gate = db_pool_manager.gate().clone();
     let user_hash = session.user_hash.clone();
-    let pdf = converter
+    let converted = converter
         .pdf(&session.user_hash, ext, &attachment.data, || crate::db::pool::valid_user_hash(&user_hash) && !gate.is_deleted(&user_hash))
-        .await
-        .map_err(|e| {
+        .await;
+    let pdf = match converted {
+        Ok(pdf) => pdf,
+        Err(e) => {
+            // The details (converter URLs, its messages) stay in the log.
             tracing::warn!(error = %e, ext, size = attachment.data.len(), "Office preview failed");
-            match e {
-                ConvertError::Timeout => status(StatusCode::GATEWAY_TIMEOUT, "PREVIEW_TIMEOUT", "The conversion took too long"),
-                ConvertError::Unreadable(_) => status(StatusCode::UNPROCESSABLE_ENTITY, "PREVIEW_UNREADABLE", "The document cannot be converted"),
-                ConvertError::Down(e) => AppError::ServiceUnavailable(format!("Office converter unreachable: {e}")),
-                ConvertError::Failed(e) => status(StatusCode::BAD_GATEWAY, "PREVIEW_FAILED", format!("Conversion failed: {e}")),
-            }
-        })?;
+            return match e {
+                ConvertError::Busy => Ok(busy(StatusCode::SERVICE_UNAVAILABLE, "The office converter is busy", "10")),
+                ConvertError::Timeout => Err(status(StatusCode::GATEWAY_TIMEOUT, "PREVIEW_TIMEOUT", "The conversion took too long")),
+                ConvertError::Unreadable(_) => Err(status(StatusCode::UNPROCESSABLE_ENTITY, "PREVIEW_UNREADABLE", "The document cannot be converted")),
+                ConvertError::Down(_) => Err(AppError::ServiceUnavailable("The office converter is not reachable".into())),
+                ConvertError::Failed(_) => Err(status(StatusCode::BAD_GATEWAY, "PREVIEW_FAILED", "The document could not be converted")),
+            };
+        }
+    };
 
     let stem: String = attachment
         .filename
@@ -67,12 +88,13 @@ pub async fn preview_pdf(
         .collect();
     let stem = if stem.trim().is_empty() { format!("attachment_{index}") } else { stem };
 
-    Response::builder()
+    let mut res = Response::builder()
         // Only ever a PDF (checked), for pdf.js; never HTML.
         .header("content-type", "application/pdf")
         .header("content-disposition", format!("inline; filename=\"{stem}.pdf\""))
-        .header("x-content-type-options", "nosniff")
         .header("cache-control", "private, no-cache")
         .body(axum::body::Body::from(pdf))
-        .map_err(|e| AppError::InternalError(format!("Failed to build response: {e}")))
+        .map_err(|e| AppError::InternalError(format!("Failed to build response: {e}")))?;
+    crate::routes::untrusted::harden(res.headers_mut());
+    Ok(res)
 }

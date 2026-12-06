@@ -6,6 +6,33 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Security
+
+- **Attachments can no longer run script with Rave's origin.** A downloaded attachment (and a file
+  added to a draft) is served with `X-Content-Type-Options: nosniff` and
+  `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, and only PNG,
+  JPEG, GIF, WebP, PDF and plain text are `inline`; everything else, SVG and HTML among them, is
+  `Content-Disposition: attachment`. Before, an SVG or HTML attachment opened in a tab of its own
+  ran its script on the app's origin. Previews (images, PDF, text, calendar, video, audio) work as
+  before.
+- **Office previews are stricter.** A file is sent to Gotenberg only when it starts like its
+  format (ZIP for docx/xlsx/pptx/odt/ods/odp, OLE for doc/xls/ppt, `{\rtf` for rtf and doc);
+  otherwise 415, so an HTML file named `.doc` is not converted as HTML. A user has at most 2
+  previews in progress (counted before the attachment is fetched; more: 429 with `Retry-After`),
+  a few more wait for a free conversion slot and beyond that the answer is 503 with `Retry-After`
+  (the preview asks again by itself). A file that failed or timed out is not sent again for 10
+  minutes. Converter errors no longer reach the browser (fixed texts; details in the log). The
+  converted PDF may be at most 50 MB (was 200), pdf.js decodes images of at most 64 megapixels,
+  and a document of more than 500 pages is offered as a download with a note. Cached preview PDFs
+  not viewed for 30 days are removed (checked daily and on each conversion), besides the
+  `OFFICE_PREVIEW_CACHE_MB` limit.
+- **Gotenberg in the stack (`compose.office.yml`)** is on a network of its own (`office`, no way
+  out) shared only with Rave, so it cannot reach Dovecot or Tika; its file system is read-only
+  (`/tmp` 512 MB and `/home/gotenberg` in memory), with `pids_limit: 256`, one CPU
+  (`GOTENBERG_CPUS`), a request limit of 30 MB (`GOTENBERG_BODY_LIMIT`, keep it above
+  `OFFICE_PREVIEW_MAX_MB`) and a fresh LibreOffice for every document
+  (`--libreoffice-restart-after=1`, about 0.3 s per conversion).
+
 ### Fixed
 
 - **PDF attachments preview everywhere.** The preview draws PDFs with pdf.js (6.5.438) instead of

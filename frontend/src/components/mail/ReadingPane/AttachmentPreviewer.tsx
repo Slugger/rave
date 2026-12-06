@@ -291,6 +291,7 @@ export function AttachmentPreviewer({
                   url={buildUrl(att.id, "/preview.pdf")}
                   loadingText={t("converting")}
                   fallback={<DownloadFallback url={url} filename={att.filename} message={t("officeUnavailable")} />}
+                  tooLong={(pages) => <DownloadFallback url={url} filename={att.filename} message={t("pdfTooLong", { pages })} />}
                 />
               </Suspense>
             ) : isPdfType(att.content_type) ? (
@@ -299,6 +300,7 @@ export function AttachmentPreviewer({
                   key={url}
                   url={url}
                   fallback={<DownloadFallback url={url} filename={att.filename} message={t("pdfUnavailable")} />}
+                  tooLong={(pages) => <DownloadFallback url={url} filename={att.filename} message={t("pdfTooLong", { pages })} />}
                 />
               </Suspense>
             ) : isCalendarType(att.content_type) ? (

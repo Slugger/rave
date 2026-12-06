@@ -1608,6 +1608,7 @@
       "pdfUnavailable": "This PDF cannot be shown here (it may be password protected or damaged).",
       "converting": "Converting the document for preview…",
       "officeUnavailable": "This document cannot be previewed here (it may be password protected, damaged or too large).",
+      "pdfTooLong": "This document has {pages} pages, too many to show here. Download it to read it.",
       "pdfPage": "Page {page} of {total}",
       "zoomIn": "Zoom in",
       "zoomOut": "Zoom out",

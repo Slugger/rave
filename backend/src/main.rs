@@ -303,6 +303,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Build the application router with auth, session, and static file serving.
     // Office attachment previews (OFFICE_CONVERTER_URL).
     let office_preview = office_preview::OfficePreview::from_config(&config);
+    if let Some(p) = &office_preview {
+        p.spawn_age_sweep();
+    }
 
     let app = routes::create_router(AppServices {
         config: config.clone(),

@@ -38,6 +38,13 @@ const ZOOM_STEP = 1.25;
 export const MAX_RENDERED = 8;
 /** Canvas size cap in pixels (mobile browsers refuse or crash on larger ones). */
 const MAX_CANVAS_PIXELS = 16_777_216;
+/** Longer documents are offered as a download (every page is laid out). */
+export const MAX_PAGES = 500;
+/** Largest image pdf.js decodes, in pixels; larger ones are left out instead of filling memory. */
+export const MAX_IMAGE_PIXELS = 67_108_864;
+/** Tries more when the server is too busy to convert (429/503 with Retry-After). */
+const BUSY_RETRIES = 3;
+const MAX_RETRY_WAIT_S = 30;
 /** Wait for zoom to settle before redrawing pages at the new size. */
 const RERENDER_DELAY_MS = 200;
 const PAGE_GAP = 12;
@@ -80,6 +87,7 @@ function releaseCanvases(holder: HTMLElement) {
 type DocState =
   | { status: "loading" }
   | { status: "error" }
+  | { status: "tooLong"; numPages: number }
   | { status: "ready"; doc: PDFDocumentProxy; numPages: number; aspect: number };
 
 interface PdfPreviewProps {
@@ -88,24 +96,40 @@ interface PdfPreviewProps {
   fallback: ReactNode;
   /** Shown while the PDF is fetched (an office file is converted first, which takes a while). */
   loadingText?: string;
+  /** Shown instead of the pages when there are more than MAX_PAGES (default: `fallback`). */
+  tooLong?: (numPages: number) => ReactNode;
 }
 
-export default function PdfPreview({ url, fallback, loadingText }: PdfPreviewProps) {
+/**
+ * The PDF's bytes. A server too busy to convert (429/503 with Retry-After)
+ * is asked again a few times, after the wait it names.
+ */
+async function fetchPdf(url: string, signal: AbortSignal): Promise<ArrayBuffer> {
+  for (let attempt = 0; ; attempt++) {
+    const r = await fetch(url, { credentials: "same-origin", signal });
+    if (r.ok) return r.arrayBuffer();
+    const wait = Number(r.headers.get("retry-after"));
+    if ((r.status === 429 || r.status === 503) && attempt < BUSY_RETRIES && wait > 0) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(wait, MAX_RETRY_WAIT_S) * 1000));
+      if (signal.aborted) throw new Error("aborted");
+      continue;
+    }
+    throw new Error(`HTTP ${r.status}`);
+  }
+}
+
+export default function PdfPreview({ url, fallback, loadingText, tooLong }: PdfPreviewProps) {
   const t = useTranslations("reader.attachments");
   const [state, setState] = useState<DocState>({ status: "loading" });
 
   useEffect(() => {
     let cancelled = false;
     let destroy: (() => Promise<void>) | null = null;
+    // Closed or moved on: the server stops converting (and counting it).
+    const abort = new AbortController();
     (async () => {
       try {
-        const [pdfjs, data] = await Promise.all([
-          loadPdfjs(),
-          fetch(url, { credentials: "same-origin" }).then((r) => {
-            if (!r.ok) throw new Error(`HTTP ${r.status}`);
-            return r.arrayBuffer();
-          }),
-        ]);
+        const [pdfjs, data] = await Promise.all([loadPdfjs(), fetchPdf(url, abort.signal)]);
         if (cancelled) return;
         const dir = pdfjsDir(pdfjs.version);
         // No onPassword: an encrypted PDF rejects with PasswordException.
@@ -115,10 +139,17 @@ export default function PdfPreview({ url, fallback, loadingText }: PdfPreviewPro
           standardFontDataUrl: `${dir}/standard_fonts/`,
           iccUrl: `${dir}/iccs/`,
           enableXfa: false,
+          maxImageSize: MAX_IMAGE_PIXELS,
         });
         destroy = () => task.destroy();
         const doc = await task.promise;
         if (cancelled) return;
+        if (doc.numPages > MAX_PAGES) {
+          setState({ status: "tooLong", numPages: doc.numPages });
+          void task.destroy().catch(() => {});
+          destroy = null;
+          return;
+        }
         const first = await doc.getPage(1);
         const vp = first.getViewport({ scale: 1 });
         if (cancelled) return;
@@ -129,11 +160,13 @@ export default function PdfPreview({ url, fallback, loadingText }: PdfPreviewPro
     })();
     return () => {
       cancelled = true;
+      abort.abort();
       void destroy?.().catch(() => {});
     };
   }, [url]);
 
   if (state.status === "error") return <>{fallback}</>;
+  if (state.status === "tooLong") return <>{tooLong ? tooLong(state.numPages) : fallback}</>;
   if (state.status === "loading") {
     return <p className="text-sm text-muted-foreground">{loadingText ?? t("loading")}</p>;
   }

@@ -41,6 +41,7 @@ pub mod status;
 pub mod snooze;
 pub mod spam;
 pub mod tags;
+pub(crate) mod untrusted;
 pub mod vacation;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
