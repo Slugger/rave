@@ -16,3 +16,51 @@ one binary serves both. Contributions are welcome: fork, branch, and open a pull
 
 The Android app lives in [`android/`](../android/README.md) (Kotlin, built with Gradle); its
 server side is described in [android.md](android.md). Translations: [translating.md](translating.md).
+
+## Release artifacts
+
+A version tag (`vX.Y.Z`, matching `backend/Cargo.toml`) runs the release in
+[CI](../.github/workflows/ci.yml): the multi-arch image `ghcr.io/henrikekblad/rave:X.Y.Z` and a
+GitHub Release with tarballs for installing without Docker:
+
+```
+https://github.com/henrikekblad/rave/releases/download/vX.Y.Z/rave_X.Y.Z_linux_amd64.tar.gz
+https://github.com/henrikekblad/rave/releases/download/vX.Y.Z/rave_X.Y.Z_linux_arm64.tar.gz
+https://github.com/henrikekblad/rave/releases/download/vX.Y.Z/SHA256SUMS
+```
+
+Each holds one directory:
+
+```
+rave-X.Y.Z/bin/rav-email-server     the server
+rave-X.Y.Z/share/rave/web/          the web app (STATIC_DIR)
+rave-X.Y.Z/README-INSTALL.txt       requirements, layout and a minimal run command
+rave-X.Y.Z/VERSION                  version=, commit=, target=
+rave-X.Y.Z/LICENSE
+```
+
+Migrations are compiled into the binary. The server needs glibc 2.36 or newer (Debian 12 and
+13, Ubuntu 22.04+), `libssl.so.3` and CA certificates, and is configured like the image
+([configuration.md](configuration.md)); outside Docker set at least `STATIC_DIR` (to
+`share/rave/web`) and `DATA_DIR` (the default `/data` is the image's volume). The web app is built
+for the site root, as in the image.
+
+The binary and web app are the image's own: each architecture's `docker` job builds the image on
+a native runner, exports the `release-artifacts` stage of the [Dockerfile](../Dockerfile) (from
+the same build cache, so nothing is compiled twice; Debian bookworm's glibc), packs it with
+[`scripts/package-release.sh`](../scripts/package-release.sh) (sorted entries, mtimes from the
+commit, root owners), checks that it needs no glibc newer than 2.36 and that the unpacked server
+answers `/api/health`. The `release` job then writes `SHA256SUMS`, a build provenance attestation
+(`gh attestation verify rave_X.Y.Z_linux_amd64.tar.gz -R henrikekblad/rave`) and uploads both
+to the release.
+
+To build one locally:
+
+```bash
+docker buildx build --target release-artifacts -o type=local,dest=dist/artifacts .
+scripts/package-release.sh --bin dist/artifacts/bin/rav-email-server --web dist/artifacts/web \
+  --arch amd64 --out dist
+```
+
+(or `--bin backend/target/release/rav-email-server --web frontend/out` after a local build,
+which then needs the build host's glibc).

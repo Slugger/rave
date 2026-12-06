@@ -62,6 +62,14 @@ version may change configuration or behaviour. Details of each change are in
   (sent as `demo_home_url` in `GET /api/health` in demo mode; empty: no link). It opens in the top
   window, so in the docs site's frame it takes the docs page there. On narrow screens the banner
   reads "Demo · resets hourly · About Rave" so the link stays in view.
+- **Release tarballs for installing without Docker** ([development.md](docs/development.md#release-artifacts)):
+  each release has `rave_<version>_linux_amd64.tar.gz` and `rave_<version>_linux_arm64.tar.gz`
+  (`rave-<version>/bin/rav-email-server`, the web app in `share/rave/web/` for `STATIC_DIR`,
+  `README-INSTALL.txt`, `VERSION`, `LICENSE`), `SHA256SUMS` and a build provenance attestation.
+  The files are the image's own (exported from the Docker build on each architecture's native
+  runner), run on glibc 2.36+ (Debian 12 and 13), and are checked to start and answer
+  `/api/health` before upload. They replace the amd64-only `rave-linux-x86_64.tar.gz` and
+  `checksums.txt`, whose binary was built against Ubuntu 24.04's glibc (newer than Debian 12's).
 
 ### Changed
 

@@ -83,23 +83,18 @@ jobs:
       - name: Build (static export)
         run: bun run build
 
-      - name: Upload static export artifact
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@v4
-        with:
-          name: frontend-static
-          path: frontend/out/
-          retention-days: 1
-
   release:
     name: GitHub Release
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    needs: [backend, frontend]
+    timeout-minutes: 15
+    # The release tarballs are packaged by the per-architecture `docker` jobs.
+    needs: [backend, frontend, docker]
     # Only for version tags; pushes to main publish the Docker image (latest, sha-…).
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
+      id-token: write # build provenance attestation
+      attestations: write
     steps:
       - uses: actions/checkout@v4
 
@@ -111,23 +106,12 @@ jobs:
             exit 1
           fi
 
-      - name: Install Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: backend/
-
-      - name: Build release binary
-        working-directory: backend/
-        run: cargo build --release
-
-      - name: Download frontend static export
+      - name: Download release tarballs
         uses: actions/download-artifact@v4
         with:
-          name: frontend-static
-          path: frontend-out/
+          path: dist/
+          pattern: release-linux-*
+          merge-multiple: true
 
       - name: Release notes from CHANGELOG.md
         run: |
@@ -138,13 +122,20 @@ jobs:
           ' CHANGELOG.md > release-notes.md
           test -s release-notes.md || echo "See CHANGELOG.md." > release-notes.md
 
-      - name: Package binary, frontend, and checksums
+      - name: Checksums
+        working-directory: dist/
         run: |
-          mkdir -p release/static
-          cp backend/target/release/rav-email-server release/
-          cp -r frontend-out/. release/static/
-          tar -czf rave-linux-x86_64.tar.gz -C release .
-          sha256sum rave-linux-x86_64.tar.gz > checksums.txt
+          version="${GITHUB_REF_NAME#v}"
+          for arch in amd64 arm64; do
+            test -f "rave_${version}_linux_${arch}.tar.gz" || { echo "::error::rave_${version}_linux_${arch}.tar.gz missing"; exit 1; }
+          done
+          sha256sum rave_*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Build provenance attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/rave_*.tar.gz
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -153,8 +144,8 @@ jobs:
           name: Rave ${{ github.ref_name }}
           body_path: release-notes.md
           files: |
-            rave-linux-x86_64.tar.gz
-            checksums.txt
+            dist/rave_*.tar.gz
+            dist/SHA256SUMS
 
   docker:
     # One native runner per architecture (no QEMU): amd64 on ubuntu-latest,
@@ -169,11 +160,14 @@ jobs:
       matrix:
         include:
           - platform: linux/amd64
+            arch: amd64
             runner: ubuntu-latest
           - platform: linux/arm64
+            arch: arm64
             runner: ubuntu-24.04-arm
     env:
       PUSH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+      RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -209,6 +203,62 @@ jobs:
           outputs: ${{ env.PUSH == 'true' && format('type=image,name=ghcr.io/{0},push-by-digest=true,name-canonical=true,push=true', github.repository) || 'type=cacheonly' }}
           cache-from: type=gha,scope=${{ env.PLATFORM_PAIR }}
           cache-to: type=gha,mode=max,scope=${{ env.PLATFORM_PAIR }}
+
+      # Release tarballs: the binary and web app come out of the image build's
+      # own stages (target release-artifacts), so they are the image's bits and
+      # nothing is compiled again; the builder still holds every layer.
+      - name: Export binary and web app for the release tarball
+        if: env.RELEASE == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          target: release-artifacts
+          outputs: type=local,dest=${{ runner.temp }}/release-artifacts
+          cache-from: type=gha,scope=${{ env.PLATFORM_PAIR }}
+
+      - name: Package release tarball
+        if: env.RELEASE == 'true'
+        run: |
+          scripts/package-release.sh \
+            --bin "${{ runner.temp }}/release-artifacts/bin/rav-email-server" \
+            --web "${{ runner.temp }}/release-artifacts/web" \
+            --arch "${{ matrix.arch }}" --version "${GITHUB_REF_NAME#v}" --out dist
+
+      - name: Smoke-test the tarball (glibc ≤ 2.36, starts, /api/health)
+        if: env.RELEASE == 'true'
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          tar -xzf dist/rave_*_linux_${{ matrix.arch }}.tar.gz -C "$tmp"
+          bin=$(echo "$tmp"/rave-*/bin/rav-email-server)
+          # Must run on Debian 12 (glibc 2.36) as well as Debian 13.
+          newest=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          echo "newest glibc symbol: $newest"
+          [ "$(printf '%s\nGLIBC_2.36\n' "$newest" | sort -V | tail -1)" = GLIBC_2.36 ] || { echo "::error::needs $newest"; exit 1; }
+          mkdir "$tmp/data"
+          STATIC_DIR=$(echo "$tmp"/rave-*/share/rave/web) DATA_DIR="$tmp/data" \
+            HOST=127.0.0.1 PORT=3999 IMAP_HOST=imap.invalid SMTP_HOST=smtp.invalid \
+            "$bin" > "$tmp/server.log" 2>&1 &
+          pid=$!
+          ok=
+          for _ in $(seq 30); do
+            if curl -fs http://127.0.0.1:3999/api/health; then ok=1; break; fi
+            sleep 1
+          done
+          echo; curl -fsS http://127.0.0.1:3999/ | grep -q '<html' || ok=
+          kill "$pid" || true
+          cat "$tmp/server.log"
+          [ -n "$ok" ] || { echo "::error::the packaged server did not answer"; exit 1; }
+
+      - name: Upload release tarball
+        if: env.RELEASE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: dist/rave_*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Export digest
         if: env.PUSH == 'true'

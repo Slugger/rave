@@ -58,6 +58,17 @@ COPY backend/migrations_server/ migrations_server/
 RUN touch src/main.rs && cargo build --release
 
 # ---------------------------------------------------------------------------
+# Release artifacts — only the built binary and the static frontend, for the
+# release tarballs (scripts/package-release.sh). CI exports it with
+#   docker buildx build --target release-artifacts -o type=local,dest=DIR .
+# which reuses the layers of the image build (nothing is compiled twice).
+# It sits before the runtime stage so the runtime stays the default target.
+# ---------------------------------------------------------------------------
+FROM scratch AS release-artifacts
+COPY --from=backend-build /app/backend/target/release/rav-email-server /bin/rav-email-server
+COPY --from=frontend-build /app/frontend/out /web
+
+# ---------------------------------------------------------------------------
 # Stage 3 — Runtime
 # ---------------------------------------------------------------------------
 FROM debian:bookworm-slim AS runtime
