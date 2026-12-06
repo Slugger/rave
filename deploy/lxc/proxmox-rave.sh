@@ -223,8 +223,11 @@ if [[ $DRY_RUN == 1 ]]; then
   run pveam update
 else
   pveam update >/dev/null 2>&1 || msg_error "pveam update failed; using the list as it is"
-  TEMPLATE=$(pveam available --section system | awk '$2 ~ /^debian-13-standard_/ { print $2 }' | sort -V | tail -n 1)
-  [[ -n $TEMPLATE ]] || die "no debian-13-standard template in 'pveam available'"
+  # The host's own architecture: Proxmox lists arm64 templates too, and "arm64" sorts after
+  # "amd64", so the newest-version pick must be limited to this host's architecture.
+  HOST_ARCH=$(dpkg --print-architecture 2>/dev/null || echo amd64)
+  TEMPLATE=$(pveam available --section system | awk -v arch="$HOST_ARCH" '$2 ~ /^debian-13-standard_/ && $2 ~ ("_" arch "\\.tar") { print $2 }' | sort -V | tail -n 1)
+  [[ -n $TEMPLATE ]] || die "no debian-13-standard template for $HOST_ARCH in 'pveam available'"
 fi
 if [[ $DRY_RUN == 1 ]] || ! grep -q "/$TEMPLATE" <<<"$(pveam list "$TEMPLATE_STORAGE")"; then
   msg_info "Downloading $TEMPLATE"
