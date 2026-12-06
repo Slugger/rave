@@ -104,6 +104,8 @@ export function useNotifications() {
             tag: `rav-${folder}`,
             icon: "/icon-192.png",
             badge: "/icon-192.png",
+            // Settings → Notifications → Notification sound.
+            silent: !prefs.sound,
             data: { hash: viewToHash({ ...DEFAULT_VIEW, folder, uid: count > 1 ? null : uid }) },
           }, open);
         }

@@ -140,6 +140,10 @@ struct Payload {
     /// badge: on mail pushes and `badge` pushes.
     #[serde(skip_serializing_if = "Option::is_none")]
     unread: Option<u32>,
+    /// Browsers show it without a sound (the user's notification sound is
+    /// off). Never sent to the app: it follows the phone's channel settings.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    silent: bool,
 }
 
 /// Where subscriptions are kept: each user's database, plus the set of users
@@ -548,6 +552,7 @@ impl WebPush {
 
         let mut payload = build_payload(&folder, count, sender.as_deref(), subject.as_deref(), uid);
         payload.unread = self.unread(user_hash).await;
+        payload.silent = !prefs.sound;
         self.deliver(user_hash, &subs, &payload).await
     }
 
@@ -621,6 +626,17 @@ impl WebPush {
         self.deliver(user_hash, &devices, &badge_payload(n)).await
     }
 
+    /// Whether the user's notifications are on and make a sound. Unreadable
+    /// preferences count as on, with sound (a database hiccup should not
+    /// silence anything).
+    async fn enabled_and_sound(&self, user_hash: &str) -> (bool, bool) {
+        db::pool::with_user_db(&self.db_pool_manager, user_hash, |conn| {
+            db::notification_preferences::get_preferences(conn).map(|p| (p.enabled, p.sound))
+        })
+        .await
+        .unwrap_or((true, true))
+    }
+
     /// Push a calendar reminder to all of a user's subscriptions (when
     /// notifications are on).
     pub async fn push_reminder(&self, user_hash: &str, r: &crate::calendar::google::DueReminder) -> Result<(), String> {
@@ -628,11 +644,7 @@ impl WebPush {
         if subs.is_empty() {
             return Ok(());
         }
-        let enabled = db::pool::with_user_db(&self.db_pool_manager, user_hash, |conn| {
-            db::notification_preferences::get_preferences(conn).map(|p| p.enabled)
-        })
-        .await
-        .unwrap_or(true);
+        let (enabled, sound) = self.enabled_and_sound(user_hash).await;
         if !enabled {
             return Ok(());
         }
@@ -647,6 +659,7 @@ impl WebPush {
             start: Some(r.start.clone()),
             location: Some(r.location.clone()).filter(|l| !l.is_empty()),
             unread: None,
+            silent: !sound,
         };
         self.deliver(user_hash, &subs, &payload).await
     }
@@ -658,16 +671,13 @@ impl WebPush {
         if subs.is_empty() {
             return Ok(());
         }
-        let enabled = db::pool::with_user_db(&self.db_pool_manager, user_hash, |conn| {
-            db::notification_preferences::get_preferences(conn).map(|p| p.enabled)
-        })
-        .await
-        .unwrap_or(true);
+        let (enabled, sound) = self.enabled_and_sound(user_hash).await;
         if !enabled {
             return Ok(());
         }
         let mut payload = snoozed_payload(group_id, folder, uid, subject);
         payload.unread = self.unread(user_hash).await;
+        payload.silent = !sound;
         self.deliver(user_hash, &subs, &payload).await
     }
 
@@ -675,6 +685,7 @@ impl WebPush {
     /// stamped with the send time so delivery delay can be measured.
     pub async fn push_test(&self, user_hash: &str) -> Result<usize, String> {
         let subs = self.store.list(user_hash).await;
+        let (_, sound) = self.enabled_and_sound(user_hash).await;
         let sent = chrono::Utc::now();
         let payload = Payload {
             title: "Rave test notification".to_string(),
@@ -687,6 +698,7 @@ impl WebPush {
             start: None,
             location: None,
             unread: None,
+            silent: !sound,
         };
         self.deliver(user_hash, &subs, &payload).await?;
         tracing::info!(devices = subs.len(), sent = %sent.to_rfc3339(), "Test push sent");
@@ -897,6 +909,7 @@ fn build_payload(folder: &str, count: u32, sender: Option<&str>, subject: Option
         start: None,
         location: None,
         unread: None,
+        silent: false,
     }
 }
 
@@ -913,6 +926,7 @@ fn badge_payload(unread: u32) -> Payload {
         start: None,
         location: None,
         unread: Some(unread),
+        silent: false,
     }
 }
 
@@ -938,6 +952,7 @@ fn snoozed_payload(group_id: &str, folder: &str, uid: Option<u32>, subject: &str
         start: None,
         location: None,
         unread: None,
+        silent: false,
     }
 }
 
@@ -949,6 +964,8 @@ fn snoozed_payload(group_id: &str, folder: &str, uid: Option<u32>, subject: &str
 fn fit_native(payload: &Payload) -> Option<Vec<u8>> {
     let max = crate::native_push::MAX_PLAINTEXT;
     let mut p = payload.clone();
+    // The app's sound follows the phone's notification channels.
+    p.silent = false;
     for field in 0..3 {
         loop {
             let json = serde_json::to_vec(&p).ok()?;
@@ -1360,6 +1377,75 @@ mod tests {
         let v: serde_json::Value = serde_json::from_slice(&decrypt(&secret, &auth, &data)).unwrap();
         assert_eq!((v["kind"].as_str(), v["unread"].as_u64()), (None, Some(5)));
         assert!(!push.badges.lock().unwrap()[USER].wanted(5));
+    }
+
+    #[test]
+    fn silent_is_in_the_payload_only_when_set_and_never_for_the_app() {
+        let mut p = build_payload("INBOX", 1, Some("Ann"), Some("Hi"), Some(1));
+        assert!(serde_json::to_value(&p).unwrap().get("silent").is_none());
+        p.silent = true;
+        assert_eq!(serde_json::to_value(&p).unwrap()["silent"], true);
+        let app: serde_json::Value = serde_json::from_slice(&fit_native(&p).unwrap()).unwrap();
+        assert!(app.get("silent").is_none(), "the app follows the phone's channel settings");
+    }
+
+    /// With the notification sound off, browsers get `silent: true` and the
+    /// app does not; with it on, neither does.
+    #[tokio::test]
+    async fn sound_off_makes_browser_pushes_silent() {
+        let (_tmp, dir, pool) = setup();
+        let (url, seen) = fake_relay().await;
+        type Bodies = Arc<std::sync::Mutex<Vec<Vec<u8>>>>;
+        let browser_bodies: Bodies = Arc::default();
+        let got = Arc::clone(&browser_bodies);
+        let app = axum::Router::new().fallback(move |body: axum::body::Bytes| {
+            got.lock().unwrap().push(body.to_vec());
+            async { axum::http::StatusCode::CREATED }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let browser = format!("http://{}/push/abc", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let relay = crate::native_push::Relay::new(&url, Duration::from_secs(5)).unwrap();
+        let store = PushStore::new(&dir, Arc::clone(&pool));
+        let vapid = SecretKey::random(&mut p256::elliptic_curve::rand_core::OsRng);
+        let push = WebPush::with_parts(store, vapid, String::new(), reqwest::Client::new(), Some(relay), Arc::clone(&pool));
+        let (secret, public, auth, auth_b64) = test_keys();
+        let (bsecret, bpublic, bauth, bauth_b64) = test_keys();
+        push.store.add(USER, Subscription { endpoint: browser, keys: SubscriptionKeys { p256dh: bpublic, auth: bauth_b64 } }).await.unwrap();
+        push.register_native(USER, native_device("dev-ok-0001", "okref-0123456789abcdef", &public, &auth_b64)).await.unwrap();
+
+        let set_sound = |sound: bool| {
+            db::pool::with_user_db(&pool, USER, move |c| {
+                db::notification_preferences::update_preferences(
+                    c,
+                    &db::notification_preferences::UpdateNotificationPreferences { enabled: Some(true), sound: Some(sound), folders: None },
+                )
+                .map(|_| ())
+            })
+        };
+        let last_browser = || -> serde_json::Value {
+            let b = browser_bodies.lock().unwrap().last().cloned().unwrap();
+            serde_json::from_slice(&decrypt(&bsecret, &bauth, &b)).unwrap()
+        };
+        let last_app = || -> serde_json::Value {
+            let b = seen.lock().unwrap().last().cloned().unwrap();
+            let data = B64.decode(b["data"].as_str().unwrap()).unwrap();
+            serde_json::from_slice(&decrypt(&secret, &auth, &data)).unwrap()
+        };
+
+        set_sound(false).await.unwrap();
+        push.notify(USER, "INBOX".into(), 1, Some("Ann".into()), Some("Hi".into()), Some(3)).await.unwrap();
+        assert_eq!(last_browser()["silent"], true);
+        assert!(last_app().get("silent").is_none());
+        push.push_test(USER).await.unwrap();
+        assert_eq!(last_browser()["silent"], true);
+
+        set_sound(true).await.unwrap();
+        push.notify(USER, "INBOX".into(), 1, Some("Ann".into()), Some("Hi".into()), Some(4)).await.unwrap();
+        assert!(last_browser().get("silent").is_none());
+        assert!(last_app().get("silent").is_none());
+        assert_eq!(browser_bodies.lock().unwrap().len(), 3);
     }
 
     #[test]

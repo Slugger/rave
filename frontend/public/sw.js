@@ -253,6 +253,8 @@ self.addEventListener("push", (event) => {
         tag: data.tag || "rav",
         renotify: true,
         requireInteraction: reminder,
+        // The user's notification sound is off (Settings → Notifications).
+        silent: data.silent === true,
         icon: BASE + (data.icon || "/icon-192.png"),
         badge: BASE + (data.badge || "/icon-badge.png"),
         data: { hash: data.hash || "" },

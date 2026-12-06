@@ -188,4 +188,21 @@ describe("useNotifications and this device", () => {
     await waitFor(() => expect(window.Notification as unknown as ReturnType<typeof vi.fn>).toHaveBeenCalled());
     spy.mockRestore();
   });
+
+  it.each([
+    [false, true],
+    [true, false],
+  ])("the in-page notification follows the sound setting (sound %s: silent %s)", async (sound, silent) => {
+    h.prefs = { enabled: true, sound, folders: ["INBOX"] };
+    delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    const spy = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const { result } = renderHook(() => useNotifications());
+    act(() => {
+      result.current.handleEvent({ type: "NewMail", data: { folder: "INBOX", count: 1, latest_subject: "Hi" } } as never);
+    });
+    const N = window.Notification as unknown as ReturnType<typeof vi.fn>;
+    await waitFor(() => expect(N).toHaveBeenCalled());
+    expect(N).toHaveBeenCalledWith("Hi", expect.objectContaining({ silent }));
+    spy.mockRestore();
+  });
 });
