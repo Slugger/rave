@@ -1684,7 +1684,8 @@
       "couldNotAddSender": "Kunde inte lägga till avsändaren: {error}",
       "senderUnjunked": "E-post från {sender} hamnar inte längre i skräpposten",
       "undoFailed": "Det gick inte att ångra: {error}",
-      "failed": "Misslyckades: {error}"
+      "failed": "Misslyckades: {error}",
+      "tooLargeToPrint": "Meddelandet är för stort för att skrivas ut i appen"
     },
     "unsubscribe": {
       "unsubscribe": "Avsluta prenumeration",

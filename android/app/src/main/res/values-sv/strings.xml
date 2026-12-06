@@ -44,6 +44,7 @@
     <string name="push_permission_denied">Aviseringar är avstängda för Rave Mail. Tillåt dem i Androids inställningar.</string>
     <string name="push_failed">Kunde inte slå på aviseringar: %1$s</string>
     <string name="push_server_failed">Servern godtog inte den här enheten för aviseringar: %1$s</string>
+    <string name="print_failed">Kunde inte skriva ut: %1$s</string>
 
     <string name="channel_mail">E-post</string>
     <string name="channel_calendar">Kalender</string>

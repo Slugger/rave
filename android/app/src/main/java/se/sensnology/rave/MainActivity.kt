@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
     private val io: ExecutorService = Executors.newCachedThreadPool()
     private val main = Handler(Looper.getMainLooper())
     private val outbound = OutboundQueue()
+    private val printer = EmailPrinter(this)
 
     @Volatile private var origin: Origin? = null
     @Volatile private var webUserAgent: String? = null
@@ -206,6 +207,7 @@ class MainActivity : ComponentActivity() {
         PushEvents.tokenChanged = null
         fileCallback?.onReceiveValue(null)
         fileCallback = null
+        printer.releaseAll()
         webView?.let {
             content.removeView(it)
             it.destroy()
@@ -691,6 +693,10 @@ class MainActivity : ComponentActivity() {
             }
             is PageMessage.DownloadChunk -> downloads.onChunk(msg)
             is PageMessage.Unread -> Notifier.applyUnread(applicationContext, msg.count)
+            is PageMessage.Print -> {
+                val o = origin ?: return
+                printer.print(o, msg.title, msg.html) { e -> toast(getString(R.string.print_failed, e.message ?: "?")) }
+            }
         }
     }
 

@@ -186,7 +186,34 @@ redirect URIs stay the same.
 The page detects the app by `window.RaveNative` (injected by the app for your server's origin only)
 and exchanges JSON messages with it: `ready`, `push-enable`, `push-disable`, `push-registered`,
 `back-result`, `can-go-back`, `unread` (`{count}`, whenever the unread count changes while the
-page is open) from the page; `push-registration`, `compose` (a `mailto:` link or a
+page is open), `print` (below) from the page; `push-registration`, `compose` (a `mailto:` link or a
 share, with attachments), `open` (an in-app `#/…` view, checked) and `back` from the app. Inside the
 app the page leaves out what does not apply there: the browser notification permission and Web Push
 (Settings → Notifications shows the app's devices instead) and the Linux badge help.
+
+### Printing: `print`
+
+The app's WebView has no `window.print()` (and no popups), so Print in the message toolbar and in
+the phone's More menu sends the message to the app instead:
+
+```json
+{"type": "print", "title": "<subject>", "html": "<!DOCTYPE html>…"}
+```
+
+`html` is the same document the browser prints in its sandboxed iframe (`buildPrintFrameDocument`
+in `frontend/src/lib/print-email.ts`): the message body (or the plain text, escaped) with a strict
+CSP (`default-src 'none'`, images only from the Rave origin, `data:` and `cid:`) and no script.
+Remote content is in it only when the user allowed it for that message in the reader (and never
+around the image proxy: then the server has already pointed remote images at `/api/img/…`);
+otherwise remote images, stylesheets and fonts are stripped, in the browser and in the app alike.
+The whole JSON message is at most 5 MB (5 × 1024 × 1024 characters); a larger message shows "too
+large to print" on the page and nothing is sent. The app ignores a `print` without `html` and any
+message over 6 MB.
+
+The app loads the document into a WebView of its own that is never shown, with JavaScript, file
+and content access off and every navigation refused, and the Rave origin as the base URL
+(`loadDataWithBaseURL`), so inline (`/api/inline/…`) and proxied images load with the app's
+cookies. When it has loaded, its `createPrintDocumentAdapter` goes to Android's print service as
+the job "Rave – <subject>" (the system print dialog: a printer or *Save as PDF*). The WebView is
+kept until the print framework is done with it.
+

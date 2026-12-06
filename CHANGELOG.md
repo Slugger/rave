@@ -6,6 +6,17 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Printing in the Android app and on phones.** Print works in the app now: the page sends the
+  sandboxed print document over the bridge (`print`, at most 5 MB, else "too large to print") and
+  the app prints it through Android's print service from a hidden WebView without JavaScript (a
+  printer or Save as PDF). Phones get Print in the message's More menu; phone and tablet browsers
+  print through a hidden sandboxed frame instead of a popup, and a desktop browser falls back to
+  it when the popup is blocked. The printed copy follows the reader's remote-content choice: remote
+  images and stylesheets are left out unless they were allowed for that message (before, printing
+  always loaded them). See [docs/android.md](docs/android.md#printing-print).
+
 ## [0.4.0] – 2026-12-06
 
 ### Security

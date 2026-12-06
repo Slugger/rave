@@ -21,6 +21,12 @@ sealed class PageMessage {
     data class Unread(val count: Int) : PageMessage()
 
     /**
+     * Print a message: [html] is the page's sandboxed print document (strict CSP, no script),
+     * [title] the subject (see [PrintJobs.jobName]).
+     */
+    data class Print(val title: String, val html: String) : PageMessage()
+
+    /**
      * App-internal, not part of the page contract: a chunk of a `blob:` download, sent by the
      * reader script the app itself injects (see BlobDownloads).
      */
@@ -38,9 +44,12 @@ sealed class PageMessage {
 object BridgeProtocol {
     const val OBJECT_NAME = "RaveNative"
 
+    /** Largest message taken (characters): a `print` document of up to 5 MB plus JSON escaping. */
+    const val MAX_MESSAGE_CHARS = 6 * 1024 * 1024
+
     /** A page message, or null for anything malformed or unknown. */
     fun parse(json: String?): PageMessage? {
-        if (json == null || json.length > 4 * 1024 * 1024) return null
+        if (json == null || json.length > MAX_MESSAGE_CHARS) return null
         val o = try {
             JSONObject(json)
         } catch (_: JSONException) {
@@ -57,6 +66,10 @@ object BridgeProtocol {
             "can-go-back" -> PageMessage.CanGoBack(o.opt("value") as? Boolean ?: return null)
             "back-result" -> PageMessage.BackResult(o.opt("handled") as? Boolean ?: return null)
             "unread" -> PageMessage.Unread(UnreadBadge.sane(o.opt("count")) ?: return null)
+            "print" -> PageMessage.Print(
+                title = o.optStringOrNull("title")?.take(1000) ?: "",
+                html = o.optStringOrNull("html")?.takeIf { it.isNotBlank() } ?: return null,
+            )
             "download-chunk" -> PageMessage.DownloadChunk(
                 id = o.optStringOrNull("id") ?: return null,
                 seq = o.optInt("seq", -1).takeIf { it >= 0 } ?: return null,

@@ -47,6 +47,7 @@
     <string name="push_permission_denied">Notifications are turned off for Rave Mail. Allow them in Android\'s settings.</string>
     <string name="push_failed">Could not turn on notifications: %1$s</string>
     <string name="push_server_failed">The server did not accept this device for notifications: %1$s</string>
+    <string name="print_failed">Could not print: %1$s</string>
 
     <string name="channel_mail">Mail</string>
     <string name="channel_calendar">Calendar</string>

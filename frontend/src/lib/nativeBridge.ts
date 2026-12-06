@@ -14,6 +14,11 @@
  * - `can-go-back` `{value}`: whenever that changes (for predictive back).
  * - `unread` `{count}`: the unread count (as in the tab title) whenever it
  *   changes while the page is open; the app sets its icon badge from it.
+ * - `print` `{title, html}`: print a message (the app's WebView has no
+ *   window.print). `html` is the sandboxed print document from
+ *   buildPrintFrameDocument (strict CSP, no script); the JSON is at most
+ *   NATIVE_PRINT_MAX_CHARS. The app renders it in a WebView of its own without
+ *   JavaScript and hands it to Android's print service.
  *
  * App → page
  * - `push-registration` `{device_id, push_ref, p256dh, auth, name}`: the page

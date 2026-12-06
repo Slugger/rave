@@ -40,6 +40,7 @@ import { createFadeSlideVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { markReadDelayMs } from "@/lib/layoutPrefs";
 import { EmailRenderer, hasRemoteResources } from "./EmailRenderer";
+import { remoteContentKey, useRemoteContentStore } from "@/stores/useRemoteContentStore";
 import { ThreadView } from "./ThreadView";
 import { Button } from "@/components/ui/button";
 import type { MessageDetail } from "@/types/message";
@@ -314,9 +315,8 @@ export function ReadingPane() {
     uid: null,
     theme: "auto",
   });
-  const [allowedRemoteUids, setAllowedRemoteUids] = useState<Set<string>>(
-    new Set()
-  );
+  const allowedRemote = useRemoteContentStore((s) => s.allowed);
+  const allowRemote = useRemoteContentStore((s) => s.allow);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const queryClient = useQueryClient();
   const selectMessage = useUiStore((s) => s.selectMessage);
@@ -452,8 +452,8 @@ export function ReadingPane() {
   }
 
   const attachmentBaseUrl = `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/api/messages/${encodeURIComponent(data.folder_id)}/${data.uid}/attachments`;
-  const messageKey = `${data.folder_name}:${data.uid}`;
-  const remoteAllowed = allowedRemoteUids.has(messageKey);
+  const messageKey = remoteContentKey(data.folder_name, data.uid);
+  const remoteAllowed = allowedRemote.has(messageKey);
   const showRemoteBanner = !remoteAllowed && hasRemoteResources(data.html);
 
   const cycleEmailTheme = () => {
@@ -698,9 +698,7 @@ export function ReadingPane() {
             variant="outline"
             size="sm"
             className="h-6 text-xs"
-            onClick={() =>
-              setAllowedRemoteUids((prev) => new Set(prev).add(messageKey))
-            }
+            onClick={() => allowRemote(messageKey)}
           >
             {t("remote.allow")}
           </Button>

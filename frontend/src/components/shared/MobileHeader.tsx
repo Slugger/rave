@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { ChevronLeft, Menu, Reply, MoreHorizontal, Trash2, Archive, Forward, Type, FileCode, Search, AlarmClock, AlarmClockOff } from "lucide-react";
+import { ChevronLeft, Menu, Reply, MoreHorizontal, Trash2, Archive, Forward, Type, FileCode, Search, AlarmClock, AlarmClockOff, Printer } from "lucide-react";
 import { SnoozePicker, useSnoozeWithUndo, useUnsnoozeNow } from "@/components/mail/SnoozeMenu";
 import { useSnoozedFolder } from "@/hooks/useSnooze";
 import { SearchBar } from "@/components/mail/SearchBar";
@@ -12,6 +12,7 @@ import { useMessage, useMessages as useFolderMessages, useDeleteMessage, useMove
 import { useComposeStore } from "@/stores/useComposeStore";
 import { useReplyToOpenMessage } from "@/hooks/useReplyToOpenMessage";
 import { useSwipeActions } from "@/hooks/useSwipeActions";
+import { usePrintMessage } from "@/hooks/usePrintMessage";
 import { formatFolderName } from "@/components/mail/FolderTree";
 import { withYear } from "@/lib/messageLists";
 import {
@@ -109,6 +110,7 @@ function ReadingHeader() {
   const snoozedFolder = useSnoozedFolder();
   const snoozeWithUndo = useSnoozeWithUndo();
   const unsnoozeNow = useUnsnoozeNow();
+  const printMessage = usePrintMessage();
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -292,6 +294,18 @@ function ReadingHeader() {
             >
               <Forward className="size-3.5" />
               {ta("forward")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                if (data) printMessage(data);
+              }}
+              disabled={!data}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70 disabled:pointer-events-none disabled:opacity-40"
+            >
+              <Printer className="size-3.5" />
+              {ta("print")}
             </button>
             <div className="my-1 border-t border-border" />
             <button

@@ -49,7 +49,7 @@ import { useReplyDraft } from "@/hooks/useCompose";
 import { apiGet } from "@/lib/api";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
-import { openPrintWindow } from "@/lib/print-email";
+import { usePrintMessage } from "@/hooks/usePrintMessage";
 import { useJunkSender } from "@/hooks/useFilters";
 import { useSnoozedFolder } from "@/hooks/useSnooze";
 import { SnoozeMenu, useSnoozeWithUndo, useUnsnoozeNow } from "./SnoozeMenu";
@@ -96,6 +96,7 @@ export function MessageActionBar() {
   const setSnoozeMenuOpen = useUiStore((s) => s.setSnoozeMenuOpen);
   const snoozeWithUndo = useSnoozeWithUndo();
   const unsnoozeNow = useUnsnoozeNow();
+  const printMessage = usePrintMessage();
 
   const deleteLabel = activeFolder === "Trash" ? t("deletePermanently") : t("moveToTrash");
   const isSeen = data?.flags.includes("\\Seen") ?? false;
@@ -601,12 +602,7 @@ export function MessageActionBar() {
         className="shrink-0 gap-1.5"
         disabled={disabled}
         onClick={() => {
-          if (!data) return;
-          openPrintWindow({
-            subject: data.subject,
-            html: data.html,
-            text: data.text,
-          });
+          if (data) printMessage(data);
         }}
       >
         <Printer className="size-4" />

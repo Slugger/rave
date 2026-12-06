@@ -1684,7 +1684,8 @@
       "couldNotAddSender": "Could not add the sender: {error}",
       "senderUnjunked": "Mail from {sender} is no longer sent to Spam",
       "undoFailed": "Undo failed: {error}",
-      "failed": "Failed: {error}"
+      "failed": "Failed: {error}",
+      "tooLargeToPrint": "This message is too large to print in the app"
     },
     "unsubscribe": {
       "unsubscribe": "Unsubscribe",
