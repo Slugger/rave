@@ -214,7 +214,7 @@
     },
     "notifications": {
       "title": "Aviseringar",
-      "description": "Aviseringar när ny e-post kommer, på den här och dina andra enheter.",
+      "description": "Aviseringar när ny e-post kommer och påminnelser om kalenderhändelser, på den här och dina andra enheter.",
       "loading": "Läser in aviseringsinställningar…",
       "updateFailed": "Kunde inte uppdatera: {error}",
       "permissionRequired": "Webbläsaren behöver tillstånd",
@@ -604,7 +604,7 @@
       "confirmSignOutOthers": "Logga ut överallt utom på den här enheten?",
       "sessionsSignedOut": "{count, plural, one {# session har loggats ut} other {# sessioner har loggats ut}}",
       "pushDevices": "Push-enheter",
-      "pushDevicesDescription": "Enheter som får aviseringar om ny e-post, även när Rave är stängt.",
+      "pushDevicesDescription": "Enheter som får aviseringar om ny e-post och kalenderpåminnelser, även när Rave är stängt.",
       "loadingDevices": "Läser in enheter…",
       "noDevices": "Inga enheter. Slå på aviseringar på en enhet för att lägga till den.",
       "added": "Tillagd {time}",
@@ -1008,8 +1008,8 @@
       },
       "notifications": {
         "label": "Skrivbordsaviseringar",
-        "description": "Avisera när ny e-post kommer",
-        "keywords": "push, notiser, aviseringar, ny e-post, meddela"
+        "description": "Avisera om ny e-post och kalenderpåminnelser",
+        "keywords": "push, notiser, aviseringar, ny e-post, meddela, kalender, påminnelser"
       },
       "notificationSound": {
         "label": "Aviseringsljud",

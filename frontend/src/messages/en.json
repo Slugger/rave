@@ -214,7 +214,7 @@
     },
     "notifications": {
       "title": "Notifications",
-      "description": "Notifications when new mail arrives, on this and your other devices.",
+      "description": "Notifications when new mail arrives and reminders for calendar events, on this and your other devices.",
       "loading": "Loading notification settings...",
       "updateFailed": "Failed to update: {error}",
       "permissionRequired": "Browser permission required",
@@ -604,7 +604,7 @@
       "confirmSignOutOthers": "Sign out everywhere except on this device?",
       "sessionsSignedOut": "{count, plural, one {# session signed out} other {# sessions signed out}}",
       "pushDevices": "Push devices",
-      "pushDevicesDescription": "Devices that get notifications of new mail, also while Rave is closed.",
+      "pushDevicesDescription": "Devices that get notifications of new mail and calendar reminders, also while Rave is closed.",
       "loadingDevices": "Loading devices...",
       "noDevices": "No devices. Turn on notifications on a device to add it.",
       "added": "Added {time}",
@@ -1008,8 +1008,8 @@
       },
       "notifications": {
         "label": "Desktop notifications",
-        "description": "Notify when new mail arrives",
-        "keywords": "push, alerts, new mail, notify"
+        "description": "Notify about new mail and calendar reminders",
+        "keywords": "push, alerts, new mail, notify, calendar, reminders"
       },
       "notificationSound": {
         "label": "Notification sound",
