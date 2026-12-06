@@ -78,4 +78,8 @@
     <string name="pdf_share">Share</string>
     <string name="pdf_page">Page %1$d of %2$d</string>
     <string name="pdf_cannot_show">This PDF can\'t be shown in Rave Mail (it may be password protected or damaged).</string>
+    <string name="badge_tip_title">Show the unread count on the icon</string>
+    <string name="badge_tip_message">To see the unread count on the Rave Mail icon, tick \"App icon badges\" in the app\'s notification settings. Android does not let apps turn it on themselves.</string>
+    <string name="badge_tip_open">Open settings</string>
+    <string name="badge_tip_later">Not now</string>
 </resources>

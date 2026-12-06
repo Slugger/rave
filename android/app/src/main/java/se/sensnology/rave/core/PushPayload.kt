@@ -15,9 +15,14 @@ data class PushPayload(
     val kind: String?,
     val start: String?,
     val location: String?,
+    /** The unread count for the icon badge (mail and `badge` pushes), when the server sends it. */
+    val unread: Int? = null,
 ) {
     val isReminder: Boolean get() = kind == "reminder"
     val isTest: Boolean get() = kind == "test"
+
+    /** A count-only update (`kind: badge`): shows nothing. */
+    val isBadge: Boolean get() = kind == "badge"
 
     companion object {
         fun parse(json: String): PushPayload? = try {
@@ -30,6 +35,7 @@ data class PushPayload(
                 kind = o.optString("kind", "").ifEmpty { null },
                 start = o.optString("start", "").ifEmpty { null },
                 location = o.optString("location", "").ifEmpty { null },
+                unread = UnreadBadge.sane(o.opt("unread")),
             )
         } catch (_: JSONException) {
             null

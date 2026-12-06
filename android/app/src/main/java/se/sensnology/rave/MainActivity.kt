@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
+import android.provider.Settings
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -74,9 +75,11 @@ import se.sensnology.rave.core.PageMessage
 import se.sensnology.rave.core.PdfPreview
 import se.sensnology.rave.core.RecentOpens
 import se.sensnology.rave.core.ServerAddress
+import se.sensnology.rave.core.UnreadBadge
 import se.sensnology.rave.pdf.PdfFiles
 import se.sensnology.rave.pdf.PdfViewerActivity
 import se.sensnology.rave.push.AppState
+import se.sensnology.rave.push.Notifier
 import se.sensnology.rave.push.PushEvents
 import se.sensnology.rave.push.PushKeys
 import se.sensnology.rave.push.PushRegistrar
@@ -668,6 +671,7 @@ class MainActivity : ComponentActivity() {
                     prefs.pushEnabled = true
                     prefs.reregisterPending = false
                     prefs.pushRegisteredAt = System.currentTimeMillis()
+                    maybeShowBadgeTip()
                 } else if (PushPolicy.afterFailure(msg.error, lastAttemptNewToken) == PushPolicy.Plan.NEW_TOKEN) {
                     // Rave says the ref is no good: a new token and ref, once.
                     prefs.relayUrl?.let { registerPush(it, newToken = true) }
@@ -686,7 +690,31 @@ class MainActivity : ComponentActivity() {
                 if (!msg.handled) fallbackBack()
             }
             is PageMessage.DownloadChunk -> downloads.onChunk(msg)
+            is PageMessage.Unread -> Notifier.applyUnread(applicationContext, msg.count)
         }
+    }
+
+    /**
+     * ColorOS/OxygenOS show no icon badge until "App icon badges" is ticked in the app's
+     * notification settings (apps cannot set it): say so once, with a way there.
+     */
+    private fun maybeShowBadgeTip() {
+        if (prefs.badgeTipShown || !UnreadBadge.needsBadgeSettingTip(Build.MANUFACTURER) || isFinishing) return
+        prefs.badgeTipShown = true
+        AlertDialog.Builder(this)
+            .setTitle(R.string.badge_tip_title)
+            .setMessage(R.string.badge_tip_message)
+            .setPositiveButton(R.string.badge_tip_open) { _, _ ->
+                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                try {
+                    startActivity(intent)
+                } catch (_: ActivityNotFoundException) {
+                    toast(R.string.no_app)
+                }
+            }
+            .setNegativeButton(R.string.badge_tip_later, null)
+            .show()
     }
 
     private fun sendCompose(req: ComposeRequest) {

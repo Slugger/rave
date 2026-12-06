@@ -1,6 +1,7 @@
 package se.sensnology.rave.push
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -15,6 +16,7 @@ import se.sensnology.rave.MainActivity
 import se.sensnology.rave.R
 import se.sensnology.rave.core.PushPayload
 import se.sensnology.rave.core.ReminderText
+import se.sensnology.rave.core.UnreadBadge
 import java.text.DateFormat
 import java.text.NumberFormat
 import java.time.Instant
@@ -68,12 +70,20 @@ object Notifier {
         )
     }
 
-    /** A decrypted Rave payload. Mail is left to the page while the app is in front. */
+    /**
+     * A decrypted Rave payload. Mail is left to the page while the app is in front (its count
+     * still renumbers the badge); a `badge` push only renumbers. All mail shares one notification
+     * ([UnreadBadge.MAIL_TAG]) numbered with the unread count, see [UnreadBadge].
+     */
     fun show(context: Context, payload: PushPayload) {
-        if (!payload.isReminder && !payload.isTest && AppState.activityResumed) return
+        val mail = !payload.isReminder && !payload.isTest
+        if (payload.isBadge || (mail && AppState.activityResumed)) {
+            applyUnread(context, payload.unread)
+            return
+        }
         val reminder = payload.isReminder
         val body = if (reminder) reminderBody(context, payload) else payload.body
-        val tag = payload.tag.ifEmpty { "rave" }
+        val tag = if (mail) UnreadBadge.MAIL_TAG else payload.tag.ifEmpty { "rave" }
         val builder = NotificationCompat.Builder(context, if (reminder) CHANNEL_CALENDAR else CHANNEL_MAIL)
             .setSmallIcon(if (reminder) R.drawable.ic_stat_calendar else R.drawable.ic_stat_mail)
             .setContentTitle(payload.title.ifEmpty { context.getString(R.string.notification_new_mail) })
@@ -84,7 +94,43 @@ object Notifier {
             .setAutoCancel(true)
             .setOnlyAlertOnce(false)
             .setContentIntent(openIntent(context, payload.hash, tag.hashCode()))
+        if (mail && payload.unread != null) {
+            // 0 (the new mail was read meanwhile) leaves the number unset: shown as one.
+            builder.setNumber(payload.unread)
+        }
         notify(context, tag, builder)
+    }
+
+    /**
+     * A new unread count: 0 removes the mail notifications (and so the badge); otherwise the mail
+     * notification showing is renumbered without sound or heads-up. None showing: nothing (Android
+     * badges only through notifications).
+     */
+    fun applyUnread(context: Context, unread: Int?) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val active = try {
+            nm.activeNotifications.filter { it.packageName == context.packageName && it.notification.channelId == CHANNEL_MAIL }
+        } catch (_: RuntimeException) {
+            return
+        }
+        val current = active.firstOrNull { it.tag == UnreadBadge.MAIL_TAG && it.id == 0 }
+        when (val action = UnreadBadge.plan(unread, current != null, current?.notification?.number ?: 0)) {
+            UnreadBadge.Action.None -> Unit
+            // Also the per-folder notifications of older versions.
+            UnreadBadge.Action.Cancel -> active.forEach { nm.cancel(it.tag, it.id) }
+            is UnreadBadge.Action.Renumber -> {
+                if (current == null || !canNotify(context)) return
+                val updated = Notification.Builder.recoverBuilder(context, current.notification)
+                    .setNumber(action.count)
+                    .setOnlyAlertOnce(true)
+                    .build()
+                try {
+                    nm.notify(UnreadBadge.MAIL_TAG, 0, updated)
+                } catch (_: SecurityException) {
+                    // Permission withdrawn between the check and the call.
+                }
+            }
+        }
     }
 
     fun notify(context: Context, tag: String, builder: NotificationCompat.Builder) {

@@ -79,6 +79,11 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_WARNED_WEBVIEW, null)
         set(value) = sp.edit().putString(KEY_WARNED_WEBVIEW, value).apply()
 
+    /** The one-time tip about "App icon badges" (ColorOS/OxygenOS) was shown. */
+    var badgeTipShown: Boolean
+        get() = sp.getBoolean(KEY_BADGE_TIP, false)
+        set(value) = sp.edit().putBoolean(KEY_BADGE_TIP, value).apply()
+
     /** The push receiver keys, wrapped by a Keystore key (see PushKeys). */
     fun getRaw(key: String): String? = sp.getString(key, null)
     fun putRaw(key: String, value: String?) {
@@ -105,5 +110,6 @@ class Prefs(context: Context) {
         private const val KEY_PUSH_TOKEN_HASH = "push_token_hash"
         private const val KEY_SIGNIN_STATE = "signin_state"
         private const val KEY_SIGNIN_AT = "signin_started_at"
+        private const val KEY_BADGE_TIP = "badge_tip_shown"
     }
 }

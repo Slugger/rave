@@ -109,6 +109,7 @@ strings and accepted only from the main frame of the configured origin.
 | `{"type":"push-registered","ok":bool,"error"?}` | the server stored (or refused) the registration |
 | `{"type":"can-go-back","value":bool}` | the page has something to close on Back |
 | `{"type":"back-result","handled":bool}` | answer to `back` |
+| `{"type":"unread","count":n}` | the unread count changed while the page is open (icon badge, below) |
 
 | App → page (reply proxy, queued until `ready`) | |
 |---|---|
@@ -179,12 +180,36 @@ intercepted) and `push-disable` delete the FCM token and turn push off for the d
 
 `onMessageReceived`: data `{"t": kind, "d": base64url}` → RFC 8291 `aes128gcm` decryption (own
 implementation, `core/WebPushCrypto.kt`, tested against the RFC 8291 appendix A vector, padding and
-multi-record messages) → Rave's Web Push payload (`title, body, tag, hash, kind, start, location`)
+multi-record messages) → Rave's Web Push payload (`title, body, tag, hash, kind, start, location, unread`)
 → a notification on channel Mail or Calendar (`kind: "reminder"`; body worded like the service
 worker's). A tap opens `MainActivity` directly with `PendingIntent.getActivity` (no trampoline) at
 the payload's hash. Mail notifications are left to the page while the activity is resumed
 (reminders and tests always show). Nothing in a message is trusted or shown before `d` decrypts
 (the AES-GCM tags authenticate it); a message that does not decrypt is dropped, and `t` is unused.
+
+### Unread count on the icon
+
+Android has no badge API; launchers draw the icon badge from the app's notifications.
+Launcher3 (Pixel, AOSP-based launchers) counts each notification as `max(1, number)` and skips group
+summaries; launchers that show numbers (ColorOS/OxygenOS, One UI, MIUI) add up `number`. So all
+mail shares **one** notification (tag `rave-mail`; a newer mail replaces the older, per-folder
+notifications are gone) whose `setNumber` is the payload's `unread` (Rave's `/api/badge` count):
+every launcher then shows that count, or a dot where it shows no numbers (the Pixel launcher; its
+long-press menu shows the number). A summary numbered n with children numbered 0 would show the
+number of children on Launcher3, hence not a group. Logic in `core/UnreadBadge.kt`.
+
+A new count without new mail — a `badge` push (kind `badge`, `{unread}`; shows nothing), the page's
+`unread` message, or a mail push while the app is in front — goes through `Notifier.applyUnread`:
+0 removes the mail notifications (so the badge goes); another count renumbers the mail notification
+showing (`Notification.Builder.recoverBuilder` + `setOnlyAlertOnce`, no sound or heads-up). With no
+mail notification showing nothing is created: Android cannot badge without one, so after the
+notification is tapped or swiped away the icon has no count until the next mail.
+
+ColorOS/OxygenOS (`Build.MANUFACTURER` OnePlus, OPPO, realme) show no icon badge until the user
+ticks **App icon badges** in the app's notification settings (App info → Notifications: Lock
+screen / Banner / App icon badges); apps cannot set it. The first time notifications are turned on
+(the server accepted the registration) on such a phone, the app says so once with a button to
+`Settings.ACTION_APP_NOTIFICATION_SETTINGS` (`Prefs.badgeTipShown`).
 
 ### Files and downloads
 

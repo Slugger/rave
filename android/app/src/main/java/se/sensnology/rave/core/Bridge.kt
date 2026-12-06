@@ -17,6 +17,9 @@ sealed class PageMessage {
     data class CanGoBack(val value: Boolean) : PageMessage()
     data class BackResult(val handled: Boolean) : PageMessage()
 
+    /** The page's unread count changed (for the icon badge). */
+    data class Unread(val count: Int) : PageMessage()
+
     /**
      * App-internal, not part of the page contract: a chunk of a `blob:` download, sent by the
      * reader script the app itself injects (see BlobDownloads).
@@ -53,6 +56,7 @@ object BridgeProtocol {
             }
             "can-go-back" -> PageMessage.CanGoBack(o.opt("value") as? Boolean ?: return null)
             "back-result" -> PageMessage.BackResult(o.opt("handled") as? Boolean ?: return null)
+            "unread" -> PageMessage.Unread(UnreadBadge.sane(o.opt("count")) ?: return null)
             "download-chunk" -> PageMessage.DownloadChunk(
                 id = o.optStringOrNull("id") ?: return null,
                 seq = o.optInt("seq", -1).takeIf { it >= 0 } ?: return null,

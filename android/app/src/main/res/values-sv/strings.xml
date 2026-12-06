@@ -75,4 +75,8 @@
     <string name="pdf_share">Dela</string>
     <string name="pdf_page">Sida %1$d av %2$d</string>
     <string name="pdf_cannot_show">PDF-filen kan inte visas i Rave Mail (den kan vara lösenordsskyddad eller skadad).</string>
+    <string name="badge_tip_title">Visa antal olästa på ikonen</string>
+    <string name="badge_tip_message">För att se antalet olästa på Rave Mail-ikonen, kryssa i \"Appikonmärken\" i appens aviseringsinställningar. Android låter inte appar slå på det själva.</string>
+    <string name="badge_tip_open">Öppna inställningar</string>
+    <string name="badge_tip_later">Inte nu</string>
 </resources>
