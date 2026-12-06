@@ -523,7 +523,7 @@ mod tests {
     #[test]
     fn test_language_values() {
         let conn = open_test_db();
-        for language in ["sv", "en", "auto"] {
+        for language in ["sv", "en", "de", "nb", "pt", "auto"] {
             let prefs = update_preferences(
                 &conn,
                 &UpdateDisplayPreferences { language: Some(language.to_string()), ..Default::default() },
@@ -531,7 +531,7 @@ mod tests {
             .unwrap();
             assert_eq!(prefs.language, language);
         }
-        for bad in ["", "de", "EN", "sv-SE", "auto "] {
+        for bad in ["", "xx", "no", "EN", "sv-SE", "pt-BR", "auto "] {
             let err = update_preferences(
                 &conn,
                 &UpdateDisplayPreferences { language: Some(bad.to_string()), ..Default::default() },
