@@ -6,6 +6,19 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Fixed
+
+- **Message lists are up to date after the phone or computer slept.** Opening new mail from a
+  notification after a while asleep and going back showed the list without it until a
+  pull-to-refresh: the WebSocket could be dead without the page knowing (no close event after sleep
+  or a network change), so no more events came and nothing was refetched. When the page comes back
+  after 30 s or more (visible again, the network back, restored from the back/forward cache,
+  timers that ran far behind, or the Android app's new `resume` message after 30 s in the
+  background) it now replaces the socket and refetches the folders, unread counts (and the app's
+  badge) and the shown list once the new one is open, or over HTTP after 4 s if it does not open;
+  signals within 2 s count once and only shown lists refetch at once. Opening a message from a
+  notification (app or browser) also refetches that folder's list.
+
 ## [0.6.0] – 2026-12-06
 
 ### Added

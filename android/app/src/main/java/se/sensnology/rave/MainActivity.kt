@@ -77,6 +77,7 @@ import se.sensnology.rave.core.PageMessage
 import se.sensnology.rave.core.PdfPreview
 import se.sensnology.rave.core.Reconnect
 import se.sensnology.rave.core.RecentOpens
+import se.sensnology.rave.core.ResumeSignal
 import se.sensnology.rave.core.ServerAddress
 import se.sensnology.rave.core.UnreadBadge
 import se.sensnology.rave.pdf.PdfFiles
@@ -107,6 +108,7 @@ class MainActivity : ComponentActivity() {
     private val io: ExecutorService = Executors.newCachedThreadPool()
     private val main = Handler(Looper.getMainLooper())
     private val outbound = OutboundQueue()
+    private val resumeSignal = ResumeSignal()
     private val printer = EmailPrinter(this)
 
     @Volatile private var origin: Origin? = null
@@ -219,12 +221,19 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         AppState.activityResumed = true
         webView?.onResume()
+        // A while in the background: the page reconnects its socket and refetches mail (it may
+        // have missed events, and visibilitychange is not reliable in every WebView). A page still
+        // loading fetches everything anyway, so nothing is queued for it.
+        if (resumeSignal.onResume(SystemClock.elapsedRealtime()) && outbound.isReady) {
+            outbound.send(BridgeProtocol.resume())
+        }
         // Back from the background with the error showing: try again (the network may differ now).
         if (showingNetworkError()) scheduleReconnect("foreground", FOREGROUND_DELAY_MS)
     }
 
     override fun onPause() {
         AppState.activityResumed = false
+        resumeSignal.onPause(SystemClock.elapsedRealtime())
         webView?.onPause()
         CookieManager.getInstance().flush()
         super.onPause()

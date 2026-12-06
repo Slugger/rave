@@ -139,6 +139,7 @@ strings and accepted only from the main frame of the configured origin.
 | `{"type":"compose","to","cc","bcc","subject","body","attachments":[{"name","type","data"}]}` | open a draft (never sent by the app; `data` is base64) |
 | `{"type":"open","hash":"#/…"}` | show a view (notification tap while running) |
 | `{"type":"back"}` | Back pressed; the page answers `back-result` |
+| `{"type":"resume"}` | the activity resumed after at least 30 s paused (not queued): the page replaces its WebSocket and refetches mail |
 
 App-internal (not part of the page contract): `{"type":"download-chunk",…}` is sent by a reader
 script the app injects for `blob:` downloads.

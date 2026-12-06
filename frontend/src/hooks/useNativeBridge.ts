@@ -21,6 +21,7 @@ import {
   type PushRegistration,
 } from "@/lib/nativeBridge";
 import { attachSharedFiles } from "@/hooks/useShareLaunch";
+import { refreshOpenedView, signalResume } from "@/lib/mailResume";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { useUiStore } from "@/stores/useUiStore";
 
@@ -169,7 +170,13 @@ export function useNativeBridge(): void {
           break;
         }
         case "open":
-          if (isAppHash(m.hash)) window.location.hash = m.hash;
+          if (isAppHash(m.hash)) {
+            refreshOpenedView(qc, m.hash);
+            window.location.hash = m.hash;
+          }
+          break;
+        case "resume":
+          signalResume();
           break;
         case "back":
           postToApp({ type: "back-result", handled: handleBack() });

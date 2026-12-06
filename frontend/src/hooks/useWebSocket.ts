@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { isOwnFlagEcho } from "@/lib/ownFlagChanges";
+import { RESUME_EVENT } from "@/lib/mailResume";
 
 export type WsStatus = "connected" | "connecting" | "disconnected";
 
@@ -29,16 +30,26 @@ interface WebSocketMessage {
 
 /** Hidden for at least this long, the page may have missed pushed events. */
 const RESUME_REFRESH_AFTER_MS = 30_000;
+/** How often the wake check runs; a much later tick means the device slept. */
+const WAKE_CHECK_MS = 10_000;
+/** Resume signals this close together (visible + online + app resume) count once. */
+const RESUME_DEBOUNCE_MS = 2_000;
+/** A resumed socket not open by then: refetch over HTTP anyway. */
+const RESUME_FALLBACK_MS = 4_000;
 
 /**
  * Connects to the backend WebSocket endpoint for real-time mail events.
  * Automatically reconnects with exponential backoff on disconnect.
  * Invalidates React Query caches when events arrive.
  *
- * Events sent while the socket was down are lost, so after a reconnect, or
- * when the page comes back from the background (sleep, mobile tab switch),
- * mail data is refetched. Coming back online or visible reconnects at once
- * instead of waiting out the backoff.
+ * Events sent while the socket was down are lost, so mail data is refetched
+ * after a reconnect. After the page was away for a while (hidden 30 s or
+ * more, back from the back/forward cache, the network back, the device
+ * asleep, or the Android app's `resume`) the old socket may be dead without
+ * having said so (no close event after sleep or a network change), so it is
+ * replaced by a fresh one and the mail is refetched once that is open (over
+ * HTTP after a few seconds if it does not open). Only active queries refetch
+ * right away; the others are marked stale.
  */
 export function useWebSocket(onEvent?: (event: MailEvent) => void) {
   const queryClient = useQueryClient();
@@ -182,7 +193,7 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
     connectRef.current = connect;
     connect();
 
-    // Skip the backoff wait when the page is usable again.
+    // Skip the backoff wait when the page is usable again (a short absence).
     const reconnectNow = () => {
       if (wsRef.current || !navigator.onLine) return;
       if (reconnectTimerRef.current) {
@@ -193,26 +204,83 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
       connect();
     };
 
+    let lastResume = -Infinity;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+    // Back after a while away: replace the socket (it may be dead without a
+    // close event) and refetch once the new one is open.
+    const resume = () => {
+      const now = Date.now();
+      if (!mountedRef.current || now - lastResume < RESUME_DEBOUNCE_MS) return;
+      lastResume = now;
+      missedEvents = true;
+      const old = wsRef.current;
+      if (old) {
+        wsRef.current = null; // its onclose is ignored from now on
+        old.onopen = old.onmessage = old.onclose = old.onerror = null;
+        try {
+          old.close();
+        } catch {
+          // already closed
+        }
+      }
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      backoffRef.current = 1000;
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      fallbackTimer = setTimeout(() => {
+        fallbackTimer = null;
+        if (missedEvents) refreshMail();
+      }, RESUME_FALLBACK_MS);
+      if (navigator.onLine) connect();
+      else setStatus("disconnected"); // the online event resumes again
+    };
+
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
         hiddenSince = Date.now();
         return;
       }
-      // An open socket can still have missed events while the page was
-      // suspended, so refetch after a long absence either way.
-      if (hiddenSince !== null && Date.now() - hiddenSince >= RESUME_REFRESH_AFTER_MS) {
-        refreshMail();
-      }
+      const longAway = hiddenSince !== null && Date.now() - hiddenSince >= RESUME_REFRESH_AFTER_MS;
       hiddenSince = null;
-      reconnectNow();
+      if (longAway) resume();
+      else reconnectNow();
     };
 
-    window.addEventListener("online", reconnectNow);
+    // The network came back (or changed): the socket is likely dead.
+    const onOnline = () => resume();
+
+    // Restored from the back/forward cache: the socket was closed meanwhile.
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) resume();
+    };
+
+    // Timers stop while the device sleeps (or the app's WebView is frozen),
+    // and the page may come back without a visibilitychange: a tick far later
+    // than planned means it was away.
+    let lastTick = Date.now();
+    const wakeCheck = setInterval(() => {
+      const now = Date.now();
+      const away = now - lastTick > WAKE_CHECK_MS + RESUME_REFRESH_AFTER_MS;
+      lastTick = now;
+      // Hidden pages get throttled timers; visibilitychange handles them.
+      if (away && document.visibilityState === "visible") resume();
+    }, WAKE_CHECK_MS);
+
+    window.addEventListener("online", onOnline);
+    window.addEventListener("pageshow", onPageShow);
+    window.addEventListener(RESUME_EVENT, resume);
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
-      window.removeEventListener("online", reconnectNow);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener(RESUME_EVENT, resume);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      clearInterval(wakeCheck);
+      if (fallbackTimer) clearTimeout(fallbackTimer);
       mountedRef.current = false;
       if (reconnectTimerRef.current) {
         clearTimeout(reconnectTimerRef.current);

@@ -120,6 +120,8 @@ object BridgeProtocol {
 
     fun back(): String = JSONObject().put("type", "back").toString()
 
+    fun resume(): String = JSONObject().put("type", "resume").toString()
+
     /** A view hash from a notification or intent: `#/...`, no whitespace or control characters. */
     fun isSafeHash(hash: String?): Boolean =
         hash != null && hash.length in 2..2048 && hash.startsWith("#/") && hash.none { it.isWhitespace() || it.isISOControl() }
@@ -161,5 +163,24 @@ class OutboundQueue(private val maxQueued: Int = 20) {
     fun clear() {
         pending.clear()
         sender = null
+    }
+}
+
+/**
+ * Whether the page should hear `resume` when the activity comes back: only after it was paused
+ * for at least [afterMs] (the page may have missed mail events meanwhile, and visibilitychange is
+ * not reliable in every WebView). Times are SystemClock.elapsedRealtime (counts deep sleep).
+ */
+class ResumeSignal(private val afterMs: Long = 30_000) {
+    private var pausedAt: Long? = null
+
+    fun onPause(now: Long) {
+        pausedAt = now
+    }
+
+    fun onResume(now: Long): Boolean {
+        val at = pausedAt ?: return false
+        pausedAt = null
+        return now - at >= afterMs
     }
 }

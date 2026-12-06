@@ -71,6 +71,7 @@ describe("the Android app bridge", () => {
       attachments: [{ name: "attachment", type: "application/octet-stream", data: "QQ" }],
     });
     expect(parseAppMessage(JSON.stringify({ type: "back" }))).toEqual({ type: "back" });
+    expect(parseAppMessage(JSON.stringify({ type: "resume" }))).toEqual({ type: "resume" });
   });
 
   it("opens only views of this app", () => {

@@ -102,4 +102,20 @@ class BridgeTest {
         q.clear()
         assertTrue(q.queued.isEmpty())
     }
+
+    @Test
+    fun resumeMessage() {
+        assertEquals("resume", JSONObject(BridgeProtocol.resume()).getString("type"))
+    }
+
+    @Test
+    fun resumeSignalOnlyAfterALongPause() {
+        val signal = ResumeSignal(afterMs = 30_000)
+        assertFalse(signal.onResume(1_000)) // first start: never paused
+        signal.onPause(10_000)
+        assertFalse(signal.onResume(20_000)) // a short switch (dialog, file chooser)
+        signal.onPause(20_000)
+        assertTrue(signal.onResume(50_000))
+        assertFalse(signal.onResume(60_000)) // only once per pause
+    }
 }

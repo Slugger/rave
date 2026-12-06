@@ -28,6 +28,9 @@
  * - `open` `{hash}`: go to an in-app view (`#/…`, checked).
  * - `back`: close the top-most thing (a dialog, compose, the reading pane on
  *   phones) and answer whether there was one.
+ * - `resume`: the app came back after a while in the background (the page may
+ *   not have seen visibilitychange); it reconnects and refetches mail as on
+ *   coming back visible (see lib/mailResume).
  */
 
 import { hashToView } from "@/lib/urlState";
@@ -60,7 +63,8 @@ export type AppMessage =
   | ({ type: "push-registration" } & PushRegistration)
   | ({ type: "compose" } & ComposeRequest)
   | { type: "open"; hash: string }
-  | { type: "back" };
+  | { type: "back" }
+  | { type: "resume" };
 
 function bridge(): Bridge | null {
   if (typeof window === "undefined") return null;
@@ -144,6 +148,8 @@ export function parseAppMessage(raw: unknown): AppMessage | null {
       return typeof m.hash === "string" ? { type: "open", hash: m.hash } : null;
     case "back":
       return { type: "back" };
+    case "resume":
+      return { type: "resume" };
     default:
       return null;
   }

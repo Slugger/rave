@@ -20,6 +20,7 @@ import { clearPendingCompose, nativeDeviceId } from "@/lib/nativeBridge";
 import { ApiRequestError } from "@/lib/apiErrors";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { useUiStore } from "@/stores/useUiStore";
+import { RESUME_EVENT } from "@/lib/mailResume";
 
 let bridge: FakeBridge;
 
@@ -149,6 +150,30 @@ describe("the page inside the Android app", () => {
     act(() => bridge.send({ type: "open", hash: "javascript:alert(1)" }));
     act(() => bridge.send({ type: "open", hash: "#/elsewhere" }));
     expect(window.location.hash).toBe("#/mail/INBOX/42");
+  });
+
+  it("refetches the opened message's folder list and the folder counts", () => {
+    const qc = new QueryClient();
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    renderHook(() => useNativeBridge(), {
+      wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    });
+    act(() => bridge.send({ type: "open", hash: "#/mail/Work%2FProjects/7" }));
+    expect(invalidate.mock.calls.map(([f]) => f?.queryKey)).toEqual([["messages", "Work/Projects"], ["folders"]]);
+
+    invalidate.mockClear();
+    act(() => bridge.send({ type: "open", hash: "#/calendar" }));
+    act(() => bridge.send({ type: "open", hash: "#/elsewhere" }));
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it("passes the app's resume on to the page (useWebSocket reconnects and refetches)", () => {
+    mount();
+    const resumed = vi.fn();
+    window.addEventListener(RESUME_EVENT, resumed);
+    act(() => bridge.send({ type: "resume" }));
+    window.removeEventListener(RESUME_EVENT, resumed);
+    expect(resumed).toHaveBeenCalledTimes(1);
   });
 
   it("Back closes the top-most thing, or says there was none", async () => {

@@ -11,6 +11,7 @@ import { makeQueryClient } from "@/lib/query-client";
 import { restoreCache, startPersisting } from "@/lib/persistCache";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useNativeBridge } from "@/hooks/useNativeBridge";
+import { refreshOpenedView } from "@/lib/mailResume";
 
 const THEME_STORAGE_KEY = "rav-theme";
 
@@ -33,18 +34,20 @@ function ThemeInitializer() {
 
 /** Registers sw.js and opens the message a notification click asks for. */
 function ServiceWorkerRegistrar() {
+  const queryClient = useQueryClient();
   useEffect(() => {
     if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
     const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
     navigator.serviceWorker.register(`${base}/sw.js`, { scope: `${base}/` }).catch(() => {});
     const onMessage = (e: MessageEvent) => {
       if (e.data?.type === "rav-open" && typeof e.data.hash === "string" && e.data.hash) {
+        refreshOpenedView(queryClient, e.data.hash);
         window.location.hash = e.data.hash;
       }
     };
     navigator.serviceWorker.addEventListener("message", onMessage);
     return () => navigator.serviceWorker.removeEventListener("message", onMessage);
-  }, []);
+  }, [queryClient]);
 
   return null;
 }

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, type ReactNode } from "react";
 
 import { useWebSocket } from "../useWebSocket";
+import { signalResume } from "@/lib/mailResume";
 
 class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
@@ -98,23 +99,110 @@ describe("useWebSocket recovery", () => {
     expect(FakeWebSocket.instances).toHaveLength(3);
   });
 
-  it("does not open a second socket while one is still connecting", () => {
+  it("does not open a second socket while one is still connecting after a short absence", () => {
     setup();
-    act(() => window.dispatchEvent(new Event("online")));
+    act(() => setVisibility("hidden"));
+    act(() => vi.advanceTimersByTime(5_000));
     act(() => setVisibility("visible"));
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
-  it("refetches after a long time in the background even if the socket stayed open", () => {
+  it("after a long time in the background replaces the socket (it may be dead) and refetches once the new one is open", () => {
     const { invalidatedKeys } = setup();
     act(() => latestSocket().open());
+    const old = latestSocket();
+    const closeOld = vi.spyOn(old, "close");
 
     act(() => setVisibility("hidden"));
     act(() => vi.advanceTimersByTime(60_000));
     act(() => setVisibility("visible"));
 
+    expect(closeOld).toHaveBeenCalled();
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(invalidatedKeys()).toEqual([]);
+
+    act(() => latestSocket().open());
     expect(invalidatedKeys()).toEqual([["messages"], ["folders"], ["outbox"]]);
+
+    // The fallback refetch is not needed any more; the old socket's close is ignored.
+    act(() => vi.advanceTimersByTime(10_000));
+    act(() => old.drop());
+    expect(invalidatedKeys()).toHaveLength(3);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  it("refetches over HTTP when the new socket does not open in a few seconds", () => {
+    const { invalidatedKeys } = setup();
+    act(() => latestSocket().open());
+    act(() => setVisibility("hidden"));
+    act(() => vi.advanceTimersByTime(60_000));
+    act(() => setVisibility("visible"));
+
+    act(() => vi.advanceTimersByTime(3_000));
+    expect(invalidatedKeys()).toEqual([]);
+    act(() => vi.advanceTimersByTime(1_500));
+    expect(invalidatedKeys()).toEqual([["messages"], ["folders"], ["outbox"]]);
+  });
+
+  it("counts resume signals close together once (visible, online, app resume)", () => {
+    setup();
+    act(() => latestSocket().open());
+    act(() => setVisibility("hidden"));
+    act(() => vi.advanceTimersByTime(60_000));
+    act(() => {
+      setVisibility("visible");
+      window.dispatchEvent(new Event("online"));
+      signalResume();
+    });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
+    act(() => vi.advanceTimersByTime(2_500));
+    act(() => signalResume());
+    expect(FakeWebSocket.instances).toHaveLength(3);
+  });
+
+  it("resumes on the app's resume signal", () => {
+    const { invalidatedKeys } = setup();
+    act(() => latestSocket().open());
+    act(() => signalResume());
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    act(() => latestSocket().open());
+    expect(invalidatedKeys()).toEqual([["messages"], ["folders"], ["outbox"]]);
+  });
+
+  it("resumes when the page comes back from the back/forward cache, not on a normal load", () => {
+    setup();
+    act(() => latestSocket().open());
+    act(() => window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: false })));
     expect(FakeWebSocket.instances).toHaveLength(1);
+    act(() => window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })));
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  it("resumes when timers ran far behind (the device slept) while visible", () => {
+    setup();
+    act(() => latestSocket().open());
+    // Timers frozen: the clock jumps without the interval running.
+    act(() => vi.setSystemTime(Date.now() + 5 * 60_000));
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
+    // Regular ticks afterwards do nothing.
+    act(() => latestSocket().open());
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  it("does not reconnect while offline; coming online does", () => {
+    setup();
+    act(() => latestSocket().open());
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
+    act(() => signalResume());
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
+    act(() => vi.advanceTimersByTime(2_500));
+    act(() => window.dispatchEvent(new Event("online")));
+    expect(FakeWebSocket.instances).toHaveLength(2);
   });
 
   it("does not refetch after a short tab switch", () => {
