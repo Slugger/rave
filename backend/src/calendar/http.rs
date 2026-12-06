@@ -1,5 +1,5 @@
-//! HTTP for calendar sources (ICS subscriptions now, CalDAV later): a guarded
-//! client for URLs that users type.
+//! HTTP for calendar sources (ICS subscriptions and CalDAV accounts): a
+//! guarded client for URLs that users type.
 //!
 //! - Names resolve through [`PolicyResolver`] inside reqwest's own connect (no
 //!   rebinding gap) and proxies from the environment are ignored
@@ -192,6 +192,14 @@ pub mod codes {
     /// The body is not iCalendar (a login or error page).
     pub const NOT_CALENDAR: &str = "not_calendar";
     pub const TOO_MANY_EVENTS: &str = "too_many_events";
+    /// CalDAV: the server refused the user name and password (401).
+    pub const AUTH: &str = "auth";
+    /// CalDAV: no calendar service found at the address.
+    pub const NO_CALDAV: &str = "no_caldav";
+    /// CalDAV: the server pointed at another host than the account's.
+    pub const CROSS_ORIGIN: &str = "cross_origin";
+    /// CalDAV: an answer that is not the XML it should be.
+    pub const BAD_RESPONSE: &str = "bad_response";
 }
 
 impl FetchFail {
@@ -206,7 +214,18 @@ impl FetchFail {
 
     /// Errors that the same URL will give again (no point retrying soon).
     pub fn is_permanent(&self) -> bool {
-        matches!(self.code, codes::BAD_URL | codes::REFUSED | codes::HTTP_NOT_ALLOWED | codes::NOT_FOUND | codes::DENIED | codes::NOT_CALENDAR)
+        matches!(
+            self.code,
+            codes::BAD_URL
+                | codes::REFUSED
+                | codes::HTTP_NOT_ALLOWED
+                | codes::NOT_FOUND
+                | codes::DENIED
+                | codes::NOT_CALENDAR
+                | codes::AUTH
+                | codes::NO_CALDAV
+                | codes::CROSS_ORIGIN
+        )
     }
 }
 
@@ -260,7 +279,7 @@ impl CalendarHttp {
             .read_timeout(IDLE_TIMEOUT)
             .timeout(TOTAL_TIMEOUT)
             .https_only(false)
-            .user_agent(concat!("Rave/", env!("CARGO_PKG_VERSION"), " (calendar subscription)"))
+            .user_agent(concat!("Rave/", env!("CARGO_PKG_VERSION"), " (calendar)"))
             .build()
             .map_err(|e| format!("calendar HTTP client: {e}"))?;
         Ok(CalendarHttp { client, policy })
@@ -338,6 +357,63 @@ impl CalendarHttp {
         }
         Err(FetchFail::new(codes::REDIRECTS))
     }
+}
+
+/// One answer to a WebDAV request ([`CalendarHttp::send_once`]).
+#[derive(Debug)]
+pub struct Answer {
+    pub status: u16,
+    pub headers: reqwest::header::HeaderMap,
+    pub body: Vec<u8>,
+}
+
+impl CalendarHttp {
+    /// One request, no redirects followed (the caller decides), the URL
+    /// checked first, the body streamed and refused above `max_body`. Any
+    /// status is returned as is.
+    pub async fn send_once(
+        &self,
+        method: &str,
+        url: &url::Url,
+        headers: &[(&'static str, String)],
+        body: Option<&str>,
+        max_body: usize,
+    ) -> Result<Answer, FetchFail> {
+        let url = check_url(&self.policy, url.as_str())?;
+        let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| FetchFail::new(codes::BAD_URL).detail("method"))?;
+        let mut req = self.client.request(method, url);
+        for (k, v) in headers {
+            req = req.header(*k, v);
+        }
+        if let Some(b) = body {
+            req = req.header(reqwest::header::CONTENT_TYPE, "application/xml; charset=utf-8").body(b.to_string());
+        }
+        let work = async {
+            let mut resp = req.send().await.map_err(classify)?;
+            if resp.content_length().is_some_and(|n| n > max_body as u64) {
+                return Err(FetchFail::new(codes::TOO_LARGE));
+            }
+            let status = resp.status().as_u16();
+            let headers = resp.headers().clone();
+            let mut bytes = Vec::new();
+            while let Some(chunk) = resp.chunk().await.map_err(classify)? {
+                if bytes.len() + chunk.len() > max_body {
+                    return Err(FetchFail::new(codes::TOO_LARGE));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(Answer { status, headers, body: bytes })
+        };
+        match tokio::time::timeout(TOTAL_TIMEOUT, work).await {
+            Ok(r) => r,
+            Err(_) => Err(FetchFail::new(codes::TIMEOUT)),
+        }
+    }
+}
+
+/// The fail for an unexpected status (see `status_fail`).
+pub fn status_fail_of(status: u16, headers: &reqwest::header::HeaderMap) -> FetchFail {
+    status_fail(reqwest::StatusCode::from_u16(status).unwrap_or(reqwest::StatusCode::BAD_GATEWAY), headers)
 }
 
 /// See [`CalendarHttp::check_url`].

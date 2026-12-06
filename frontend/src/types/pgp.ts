@@ -10,6 +10,7 @@ export type ServerCapability =
   | 'native_push'
   | 'office_preview'
   | 'calendar_subscriptions'
+  | 'calendar_caldav'
   | 'demo';
 
 /** Response shape of `GET /api/health`. */

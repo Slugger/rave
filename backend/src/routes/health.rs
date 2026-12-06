@@ -87,6 +87,7 @@ pub fn capabilities(config: &AppConfig, fetch: bool, office_preview: bool) -> Ve
     // them, so never in the demo.
     if !config.demo.mode {
         capabilities.push("calendar_subscriptions");
+        capabilities.push("calendar_caldav");
     }
     // DEMO_MODE: the web shows the demo banner, signs in by itself and
     // hides what the demo refuses.
@@ -317,11 +318,12 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_slice(&body).expect("body should be valid JSON");
         assert_eq!(json["status"], "ok");
-        assert_eq!(json["capabilities"], serde_json::json!(["pgp", "identity_smtp", "calendar_subscriptions"]));
+        assert_eq!(json["capabilities"], serde_json::json!(["pgp", "identity_smtp", "calendar_subscriptions", "calendar_caldav"]));
         // Not in the demo: subscriptions fetch from other servers.
         let mut demo = (*config).clone();
         demo.demo.mode = true;
         assert!(!super::capabilities(&demo, false, false).contains(&"calendar_subscriptions"));
+        assert!(!super::capabilities(&demo, false, false).contains(&"calendar_caldav"));
 
         // With SMTP_HOST, addresses without a route of their own can send.
         let mut with_smtp = (*config).clone();

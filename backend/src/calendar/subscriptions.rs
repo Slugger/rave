@@ -203,7 +203,7 @@ pub fn get(conn: &Connection, id: i64) -> Result<Option<SubscriptionView>, Strin
 }
 
 pub fn has_sources(conn: &Connection) -> bool {
-    conn.query_row("SELECT EXISTS (SELECT 1 FROM cal_sources)", [], |r| r.get::<_, i64>(0)).is_ok_and(|n| n != 0)
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM cal_sources WHERE kind = 'ics')", [], |r| r.get::<_, i64>(0)).is_ok_and(|n| n != 0)
 }
 
 /// Add a subscription; `seal` seals the URL for the new id.
@@ -232,8 +232,7 @@ pub fn insert(conn: &Connection, name: &str, host: &str, c: &Changes, seal: impl
 /// Apply changes; a new URL (`sealed`, `host`) starts over (validators gone,
 /// fetched at once). Returns whether the source exists.
 pub fn update(conn: &Connection, id: i64, c: &Changes, new_url: Option<(Vec<u8>, String)>) -> Result<bool, String> {
-    let exists: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM cal_sources WHERE id = ?1)", [id], |r| r.get(0)).map_err(|e| e.to_string())?;
-    if !exists {
+    if !is_subscription(conn, id)? {
         return Ok(false);
     }
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
@@ -271,6 +270,9 @@ pub fn update(conn: &Connection, id: i64, c: &Changes, new_url: Option<(Vec<u8>,
 
 /// Remove a subscription and its events (nothing is changed at the source).
 pub fn delete(conn: &Connection, id: i64) -> Result<bool, String> {
+    if !is_subscription(conn, id)? {
+        return Ok(false);
+    }
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     tx.execute("DELETE FROM cal_events WHERE calendar_id IN (SELECT id FROM cal_calendars WHERE source_id = ?1)", [id])
         .map_err(|e| e.to_string())?;
@@ -278,6 +280,11 @@ pub fn delete(conn: &Connection, id: i64) -> Result<bool, String> {
     let n = tx.execute("DELETE FROM cal_sources WHERE id = ?1", [id]).map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(n > 0)
+}
+
+/// Whether `id` is a subscription (not another kind of source).
+fn is_subscription(conn: &Connection, id: i64) -> Result<bool, String> {
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM cal_sources WHERE id = ?1 AND kind = 'ics')", [id], |r| r.get(0)).map_err(|e| e.to_string())
 }
 
 /// What a sync needs from the row.
@@ -295,7 +302,7 @@ struct SourceRow {
 
 fn load(conn: &Connection, id: i64) -> Result<Option<SourceRow>, String> {
     conn.query_row(
-        "SELECT url_enc, etag, last_modified, body_hash, parsed_at, refresh_minutes, failures, name, host FROM cal_sources WHERE id = ?1",
+        "SELECT url_enc, etag, last_modified, body_hash, parsed_at, refresh_minutes, failures, name, host FROM cal_sources WHERE id = ?1 AND kind = 'ics'",
         [id],
         |r| {
             Ok(SourceRow {
@@ -320,14 +327,14 @@ fn load(conn: &Connection, id: i64) -> Result<Option<SourceRow>, String> {
 }
 
 /// When to fetch next after a success: the interval, ±10 %.
-fn next_after_ok(now: i64, refresh_minutes: i64) -> i64 {
+pub(super) fn next_after_ok(now: i64, refresh_minutes: i64) -> i64 {
     let secs = refresh_minutes.max(60) * 60;
     let jitter = rand::rng().random_range(-secs / 10..=secs / 10);
     now + secs + jitter
 }
 
 /// When to try again after the `failures`-th failure in a row.
-fn next_after_failure(now: i64, refresh_minutes: i64, failures: i64, fail: &FetchFail) -> i64 {
+pub(super) fn next_after_failure(now: i64, refresh_minutes: i64, failures: i64, fail: &FetchFail) -> i64 {
     let interval = refresh_minutes.max(60) * 60;
     let mut delay = if fail.is_permanent() {
         interval
@@ -507,7 +514,7 @@ impl Subscriptions {
                 return Ok(None);
             }
             let mut st = c
-                .prepare("SELECT id FROM cal_sources WHERE next_sync_at <= ?1 ORDER BY next_sync_at LIMIT 20")
+                .prepare("SELECT id FROM cal_sources WHERE kind = 'ics' AND next_sync_at <= ?1 ORDER BY next_sync_at LIMIT 20")
                 .map_err(|e| e.to_string())?;
             let ids = st.query_map([now], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())?.collect::<Result<Vec<i64>, _>>();
             ids.map(Some).map_err(|e| e.to_string())

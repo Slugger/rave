@@ -1,8 +1,9 @@
 # Calendar
 
 Rave has a calendar next to the mail, in the same window and on the phone. It shows Rave's own
-events together with the calendars of your connected Google accounts and the calendars you
-subscribe to, so one view holds everything.
+events together with the calendars of your connected Google accounts, your CalDAV accounts
+(Nextcloud, iCloud, Fastmail, Radicale, Baïkal...) and the calendars you subscribe to, so one view
+holds everything.
 
 <p align="center">
   <img src="screenshots/desktop-calendar-week.webp" alt="The calendar's week view on the desktop" width="73%">
@@ -26,6 +27,9 @@ subscribe to, so one view holds everything.
   answer goes back to the organizer and the event lands in your calendar.
 - **Reminders** arrive as notifications in the browser, the installed app and the Android app, for
   Rave's own events and for Google events alike (see [Browser, PWA and Android app](apps.md)).
+- **CalDAV accounts** (Nextcloud, iCloud, Fastmail, Radicale, Baïkal and other CalDAV servers):
+  the account's calendars shown next to the others, read-only for now, kept in sync every 15
+  minutes unless you choose otherwise. See [CalDAV accounts](#caldav-accounts-nextcloud-icloud-fastmail-radicale).
 - **Calendar subscriptions**: a calendar at a web address (`.ics` or `webcal://`) shown read-only
   next to the others: holidays, sports fixtures, school schedules, another calendar's "secret
   address in iCal format" (Google, Outlook, Proton). Rave fetches it on a schedule (every 6 hours
@@ -73,7 +77,7 @@ Good to know:
 - A Google meeting that **someone else organizes** cannot be changed unless the organizer lets
   guests change it: Rave shows *Someone else organizes this event* and no Edit. You can still
   answer the invitation or remove it from your calendar.
-- Events of **subscribed calendars** stay read-only.
+- Events of **subscribed calendars** and **CalDAV accounts** stay read-only (CalDAV: for now).
 
 ## Subscribing to a calendar
 
@@ -108,10 +112,76 @@ Good to know:
   does not know are shown in UTC, with a note in the list.
 - Not available in the public demo (it would fetch from other servers).
 
+## CalDAV accounts (Nextcloud, iCloud, Fastmail, Radicale)
+
+1. Settings → My account → **Accounts** → *Connected accounts* → **Add calendar account (CalDAV)**.
+2. Choose the provider, enter your user name and an **app password** (see below), and *Connect*.
+   Rave looks up the account's calendars first; nothing is saved if that fails, and the dialog
+   says why in words (wrong password, no CalDAV calendars at the address, a certificate the
+   server does not trust, ...).
+3. The account appears as a card among your connected accounts. Its calendars are listed with a
+   checkbox to show or hide each one and a colour; task lists and other calendars without events
+   are left out. The events appear in the calendar within a few seconds, marked *From
+   ‹account› · ‹calendar›*, without Edit or Delete for now: change them in the provider's apps or
+   on its website, and Rave picks the change up at the next sync.
+
+Per provider:
+
+- **iCloud**: the user name is your Apple Account email. Create an **app-specific password** at
+  [account.apple.com](https://account.apple.com) → *Sign-In and Security* → *App-Specific
+  Passwords* (two-factor authentication must be on; your normal Apple password does not work).
+  The server is preset (`https://caldav.icloud.com`). iCloud keeps your calendars on another host
+  of its own (`pNN-caldav.icloud.com`); Rave follows it there because it is under the same
+  domain and over https. Reminders lists are not calendars and are left out.
+- **Fastmail**: the user name is your Fastmail address. Create an **app password** with calendar
+  (CalDAV) access in *Settings → Privacy & Security → Manage app passwords and access*. The
+  server is preset (`https://caldav.fastmail.com/dav/`).
+- **Nextcloud**: enter your Nextcloud's address (`cloud.example.com`); Rave uses
+  `https://cloud.example.com/remote.php/dav`. Create an **app password** in *Personal settings →
+  Security → Devices & sessions → Create new app password* (the dialog links there). Nextcloud
+  slows down logins after failed attempts from one address, which is your Rave server for all its
+  users, so Rave stops trying after the first refusal (see below).
+- **Radicale and Baïkal** (and other servers): enter the server's address, e.g.
+  `https://dav.example.com/` or a calendar's own URL. Both Basic and Digest sign-in work (Baïkal
+  has long defaulted to Digest). A server on your own network must be allowed by the administrator
+  in `CALENDAR_ALLOWED_PRIVATE_HOSTS` (see [Configuration](configuration.md)); such a listed host
+  may also use plain http.
+- **Other**: enter the server's CalDAV address. If you only know your email address, *Find server*
+  looks for it without sending your password anywhere (a known provider, the domain's
+  `_caldavs._tcp` DNS record, or where `https://‹domain›/.well-known/caldav` points) and fills in
+  what it found for you to check before you connect.
+
+How it works and what to know:
+
+- **Your password only goes to your server.** The account remembers the address you entered (and,
+  for iCloud, its calendar host); every request goes there or is not made. A redirect or a
+  calendar listed on another host is not followed, so a server cannot send your password
+  elsewhere. Over https Rave signs in with Basic at once; over plain http (allowed private hosts
+  only) it waits for the server to ask, and uses Digest when the server offers it.
+- The address and the app password are stored encrypted and never shown again; the card shows the
+  user name and the host.
+- **Syncing** asks the server only for what changed (WebDAV sync, or the calendar's change tag and
+  each event's tag where the server has no sync), every 15 minutes by default (15 minutes to once a
+  day). *Sync now* runs at once, at most once a minute. A failed sync keeps the last copy and tries
+  again after a minute, then less often; the card says what went wrong.
+- **A refused password stops the account** (the card turns red and asks for a new app password):
+  iCloud locks accounts and Nextcloud throttles the server's address after repeated failures, so
+  Rave does not keep trying. Enter a new app password on the card to start again.
+- Repeating events, moved and removed occurrences and time zones are read like subscriptions;
+  events from a year back to two years ahead are kept and the window moves weekly. The calendars'
+  own alarms are not used (a reminder per calendar comes with write support).
+- Removing the account removes its calendars from Rave; nothing is deleted on the server.
+- Limits: 100 calendars per account, 20 000 events per calendar, 50 MB of calendar data per
+  account, events larger than 1 MB (big inline attachments) are skipped with a note, and 100 000
+  events over all of a user's subscriptions and accounts. Accounts and subscriptions together:
+  50 per user.
+- Not available in the public demo (it would sign in to other servers).
+
 ## Coming next
 
-More calendar sources are on the [roadmap](../ROADMAP.md), in this order:
+More calendar work is on the [roadmap](../ROADMAP.md), in this order:
 
 1. **Outlook.com and Microsoft 365** calendars through the Microsoft account you already connect
    for mail.
-2. **CalDAV** calendars: Nextcloud, iCloud, Fastmail, Radicale, Baïkal and other CalDAV servers.
+2. **Changing CalDAV events from Rave**: creating, editing and deleting events (one occurrence or
+   the whole series) and answering invitations in CalDAV calendars.

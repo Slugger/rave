@@ -8,6 +8,22 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **CalDAV accounts, read-only** ([calendar.md](docs/calendar.md#caldav-accounts-nextcloud-icloud-fastmail-radicale)):
+  Settings → Accounts → *Add calendar account (CalDAV)* with presets for iCloud, Fastmail,
+  Nextcloud, Radicale/Baïkal and other servers (server URL, user name, app password; *Find server*
+  from an email address without sending the password). The calendars are found first
+  (`/.well-known/caldav`, principal, home set; task lists left out) and the account becomes a card
+  among the connected accounts: calendars with show/hide and colour, the status in words, *Sync
+  now*, a new-password form when the server refuses the stored one, remove. Events show in all
+  views marked *From ‹account› · ‹calendar›*, read-only for now. Sync every 15 minutes by default
+  (WebDAV sync tokens, else ctag and etag comparison; only changed events fetched; the token is
+  stored together with the data), recurring events with moved and removed occurrences and time
+  zones as for subscriptions. Basic over https, Digest when the server asks (Baïkal); the URL and
+  app password stored encrypted; every request pinned to the account's origins, so credentials
+  never follow a redirect or a listed href to another host (iCloud's calendar host is allowed
+  under the same domain over https). A refused password stops the account until a new one is
+  entered (iCloud locks, Nextcloud throttles). Private servers through
+  `CALENDAR_ALLOWED_PRIVATE_HOSTS`; not in the demo.
 - **Settings → Help → About Rave**: the logo, the server version (with the web app's version and
   build id), release notes for the running version and all releases, links to the documentation,
   to report a problem, the source code, a star on GitHub and GitHub Sponsors, the MIT license and

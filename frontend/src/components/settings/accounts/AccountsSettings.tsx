@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Download, Plus } from "lucide-react";
+import { CalendarPlus, Download, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useExportNotice } from "@/hooks/useAdmin";
+import { useCalDavAccounts, useCalDavDialog } from "@/hooks/useCalDavAccounts";
 import { useFetchAccounts } from "@/hooks/useFetchAccounts";
 import { useGoogleCalendars } from "@/hooks/useGoogleCalendars";
 import { useIdentities } from "@/hooks/useIdentities";
@@ -16,6 +17,8 @@ import { SettingsLoading, SettingsPage, SettingsSection } from "../SettingsUi";
 import { AccountCard, accountProblem } from "./AccountCard";
 import { AccountsOverview, type OverviewRow } from "./AccountsOverview";
 import { AddAccountForm } from "./AddAccountForm";
+import { CalDavAccountCard } from "./CalDavAccountCard";
+import { CalDavDialog } from "./CalDavDialog";
 import { CalendarSubscriptions } from "./CalendarSubscriptions";
 import { MailboxCard } from "./MailboxCard";
 import { accountShortName, connectedAccounts, MAILBOX_KEY, outgoingServers, ownerKey, type AccountsContext } from "./model";
@@ -72,6 +75,9 @@ export function AccountsSettings() {
   const fetch = useFetchAccounts({ enabled: fetchEnabled });
   const identities = useIdentities();
   const google = useGoogleCalendars();
+  const caldav = useCalDavAccounts();
+  const caldavAccounts = caldav.data?.available ? caldav.data.accounts : [];
+  const openCalDav = useCalDavDialog((d) => d.openNew);
   // An administrator exported this mailbox: told here until dismissed.
   const exportNotice = useExportNotice();
   const [adding, setAdding] = useState(false);
@@ -103,6 +109,7 @@ export function AccountsSettings() {
     { key: MAILBOX_KEY, error: null },
     ...accounts.map((a) => ({ key: a.key, error: accountProblem(a) })),
     ...servers.map((s) => ({ key: s.key, error: null })),
+    ...caldavAccounts.map((a) => ({ key: `caldav-${a.id}`, error: a.status === "error" || a.status === "needs_auth" ? (a.error ?? a.status) : null })),
   ];
   const cardsOpen = useCardsOpen(cards, !loading);
   const { openCard } = cardsOpen;
@@ -202,18 +209,39 @@ export function AccountsSettings() {
         />
       </div>
 
-      <SettingsSection id="setting-connected-accounts" title={t("connected")} card={false}>
-        {accounts.length === 0 ? (
+      <SettingsSection
+        id="setting-connected-accounts"
+        title={t("connected")}
+        card={false}
+        actions={
+          caldav.data?.available && (
+            <Button variant="outline" size="sm" onClick={openCalDav}>
+              <CalendarPlus className="size-4" />
+              {t("addCalDav")}
+            </Button>
+          )
+        }
+      >
+        {accounts.length === 0 && caldavAccounts.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{t("none")}</div>
         ) : (
           <div className="space-y-4">
             {accounts.map((a) => (
               <AccountCard key={a.key} account={a} ctx={ctx} open={cardsOpen.isOpen(a.key)} onToggle={() => cardsOpen.toggle(a.key)} />
             ))}
+            {caldavAccounts.map((a) => (
+              <CalDavAccountCard
+                key={a.id}
+                account={a}
+                open={cardsOpen.isOpen(`caldav-${a.id}`)}
+                onToggle={() => cardsOpen.toggle(`caldav-${a.id}`)}
+              />
+            ))}
           </div>
         )}
       </SettingsSection>
 
+      <CalDavDialog />
       <CalendarSubscriptions />
 
       {identitySmtp && (

@@ -19,8 +19,10 @@ is in the [changelog](CHANGELOG.md).
 
 ## Later
 
-- **CardDAV / CalDAV** for contacts and calendars beyond Google, so phones and other clients see
-  the same data.
+- **Changing CalDAV calendars from Rave**: create, edit and delete events (one occurrence or the
+  whole series) and answer invitations in Nextcloud, iCloud, Fastmail, Radicale and Baïkal
+  calendars (they are read-only in Rave today).
+- **CardDAV** for contacts beyond Google, on the same plumbing as CalDAV.
 - **Sender trust**: show DKIM/SPF/DMARC results and warn about look-alike or external senders.
 - **Select all matching** a search or folder, not just the loaded rows.
 - **Mute thread**, follow-up reminders.
@@ -30,6 +32,7 @@ is in the [changelog](CHANGELOG.md).
 
 ## Maybe
 
+- Rave as a CalDAV/CardDAV server for phones (today: connect them to the same CalDAV server).
 - Tracker statistics, free/busy and shared calendars, accessibility settings
   (font size), more interface languages (English and Swedish today; see
   [Translating](docs/translating.md)).

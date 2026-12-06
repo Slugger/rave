@@ -63,11 +63,13 @@ pub fn shown_times(start: String, end: String, all_day: bool) -> (String, String
 }
 
 /// What the API calls an event's source: `google` (writable), `google-readonly`,
-/// or `subscription` (an ICS feed, read-only).
+/// `caldav-readonly` (a CalDAV account; writing comes later) or `subscription`
+/// (an ICS feed, read-only).
 fn source_name(kind: &str, writable: bool) -> &'static str {
     match (kind, writable) {
         ("google", true) => "google",
         ("google", false) => "google-readonly",
+        ("caldav", _) => "caldav-readonly",
         _ => "subscription",
     }
 }

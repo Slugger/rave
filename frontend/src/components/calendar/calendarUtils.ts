@@ -21,11 +21,11 @@ export const EVENT_COLORS = [
 ] as const;
 
 /**
- * Events Rave cannot change: from a read-only Google calendar or a calendar
- * subscription (changed at their source).
+ * Events Rave cannot change: from a read-only Google calendar, a calendar
+ * subscription or a CalDAV account (read-only for now; changed at their source).
  */
 export function isReadOnlyEvent(ev: { source: string }): boolean {
-  return ev.source === "google-readonly" || ev.source === "subscription";
+  return ev.source === "google-readonly" || ev.source === "subscription" || ev.source === "caldav-readonly";
 }
 
 /** Whether an event is an occurrence of a repeating series. */
@@ -33,7 +33,7 @@ export function isRecurringEvent(ev: { series_id?: string; recurrence_rule?: str
   return !!(ev.series_id || ev.recurrence_rule);
 }
 
-/** The calendar of a subscribed calendar's event (`cal:<calendar>:<event>`), or null. */
+/** The calendar of a subscribed or CalDAV calendar's event (`cal:<calendar>:<event>`), or null. */
 export function subscriptionCalendarId(id: string): number | null {
   const m = /^cal:(\d+):/.exec(id);
   return m ? Number(m[1]) : null;

@@ -151,6 +151,8 @@ const READS_REFUSED: &[&str] = &[
     "calendar/google",
     // Subscribing fetches URLs from the server.
     "calendar/subscriptions",
+    // CalDAV accounts sign in to other servers.
+    "calendar/caldav",
     "pgp/wkd",
     "mfa/passkeys",
     "tokens",
@@ -764,6 +766,9 @@ mod tests {
         assert_eq!(write_class(&Method::PUT, &seg("calendar/subscriptions/1")), None);
         assert_eq!(write_class(&Method::POST, &seg("calendar/subscriptions/1/refresh")), None);
         assert!(read_refused(&seg("calendar/subscriptions")));
+        assert_eq!(write_class(&Method::POST, &seg("calendar/caldav")), None);
+        assert_eq!(write_class(&Method::PUT, &seg("calendar/caldav/1/calendars/2")), None);
+        assert!(read_refused(&seg("calendar/caldav")));
         assert!(!read_refused(&seg("folders")));
     }
 

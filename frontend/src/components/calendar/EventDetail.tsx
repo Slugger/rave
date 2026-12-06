@@ -23,6 +23,7 @@ import { useCalendarEvent, useDeleteEvent } from "@/hooks/useCalendar";
 import { formatTime, getEventColorClasses, isReadOnlyEvent, isRecurringEvent, subscriptionCalendarId } from "./calendarUtils";
 import { RecurringScope } from "./RecurringScope";
 import { useCalendarSubscriptions } from "@/hooks/useCalendarSubscriptions";
+import { caldavOrigin, useCalDavAccounts } from "@/hooks/useCalDavAccounts";
 import { GoogleEventExtras } from "./GoogleEventExtras";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useFloatingWindow } from "@/hooks/useFloatingWindow";
@@ -58,6 +59,10 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
   const { data: event } = useCalendarEvent(selectedEvent);
   const { data: subscriptions } = useCalendarSubscriptions();
   const fromSubscription = event?.source === "subscription";
+  const tdav = useTranslations("calendar.caldav");
+  const { data: caldav } = useCalDavAccounts();
+  const fromCalDav = event?.source === "caldav-readonly";
+  const caldavFrom = fromCalDav ? caldavOrigin(caldav?.accounts, subscriptionCalendarId(event.id)) : null;
   const subscriptionName = fromSubscription
     ? subscriptions?.subscriptions.find((s) => s.calendar_id === subscriptionCalendarId(event.id))?.name
     : undefined;
@@ -221,7 +226,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 truncate text-primary hover:underline"
                     >
-                      {fromSubscription ? ts("eventLink") : td("joinMeeting")}
+                      {fromSubscription || fromCalDav ? ts("eventLink") : td("joinMeeting")}
                       <ExternalLink className="size-3 shrink-0" />
                     </a>
                   </div>
@@ -263,6 +268,11 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                 {event!.source === "google" || event!.source === "google-readonly" ? (
                   <div className="text-xs text-muted-foreground">
                     {event!.source === "google" ? td("inGoogle") : td("googleReadOnly")}
+                  </div>
+                ) : fromCalDav ? (
+                  <div className="space-y-0.5 text-xs text-muted-foreground" data-testid="caldav-origin">
+                    <div>{caldavFrom ? tdav("from", caldavFrom) : tdav("fromAnAccount")}</div>
+                    <div>{tdav("readOnly")}</div>
                   </div>
                 ) : fromSubscription ? (
                   <div className="space-y-0.5 text-xs text-muted-foreground">

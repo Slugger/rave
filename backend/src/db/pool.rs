@@ -312,6 +312,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (79, include_str!("../../migrations/V079__calendar_time_zone.sql")),
     (80, include_str!("../../migrations/V080__calendar_sources.sql")),
     (81, include_str!("../../migrations/V081__recurring_events.sql")),
+    (82, include_str!("../../migrations/V082__caldav_accounts.sql")),
 ];
 
 #[cfg(test)]
@@ -362,6 +363,39 @@ mod tests {
     }
 
     use super::*;
+
+    /// V082 rebuilds the calendar source tables (a wider kind CHECK) without
+    /// losing subscriptions, their calendars' settings or events.
+    #[test]
+    fn caldav_migration_keeps_subscriptions() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        for &(version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < 82) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {version};")).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO cal_sources (id, kind, name, url_enc, host, status, next_sync_at) VALUES (7, 'ics', 'Fixtures', x'0102', 'example.com', 'ok', 99);
+             INSERT INTO cal_calendars (id, source_id, name, color, visible, reminder_minutes) VALUES (3, 7, 'Fixtures', 'green', 0, 15);
+             INSERT INTO cal_events (calendar_id, event_id, summary, start_time, end_time) VALUES (3, 'k1', 'Match', '2027-01-01', '2027-01-02');",
+        )
+        .unwrap();
+        let (_, v82) = MIGRATIONS.iter().find(|(v, _)| *v == 82).unwrap();
+        conn.execute_batch(v82).unwrap();
+        let row: (String, Vec<u8>, i64, String, i64, Option<i64>) = conn
+            .query_row(
+                "SELECT s.name, s.url_enc, s.next_sync_at, c.color, c.visible, c.reminder_minutes FROM cal_sources s JOIN cal_calendars c ON c.source_id = s.id",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("Fixtures".to_string(), vec![1, 2], 99, "green".to_string(), 0, Some(15)));
+        let id: String = conn.query_row("SELECT id FROM remote_events", [], |r| r.get(0)).unwrap();
+        assert_eq!(id, "cal:3:k1");
+        conn.execute("INSERT INTO cal_sources (kind, name, url_enc) VALUES ('caldav', 'Server', x'00')", []).unwrap();
+        let next: i64 = conn.query_row("SELECT MAX(id) FROM cal_sources", [], |r| r.get(0)).unwrap();
+        assert_eq!(next, 8, "ids go on after the kept ones");
+    }
 
     /// V069 links what belongs to one account in databases from before it:
     /// identities sending through an account, the identity with an account's
