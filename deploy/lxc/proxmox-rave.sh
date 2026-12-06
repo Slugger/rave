@@ -299,6 +299,8 @@ run pct push "$CTID" "$envfile" /root/rave-lxc/install.env --perms 0600
 
 msg_info "Installing Rave (packages, Dovecot, Tika, Rave): a few minutes"
 run pct exec "$CTID" -- bash -c 'export LC_ALL=C.UTF-8; set -a; . /root/rave-lxc/install.env; set +a; rm -f /root/rave-lxc/install.env; bash /root/rave-lxc/install.sh'
+# `pct exec` has no /usr/local on its PATH; installers from 0.6.0 did not link rave-admin there.
+run pct exec "$CTID" -- ln -sf /usr/local/sbin/rave-admin /usr/sbin/rave-admin
 msg_ok "$APP is installed in container $CTID"
 
 if [[ $DRY_RUN == 1 ]]; then
