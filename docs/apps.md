@@ -15,16 +15,18 @@ platform documents, not something Rave has been tried on.
 | **Get it** | open your server's address | Chrome, Edge or Chromium: *Install* [^install-desktop] | Chrome: *Install app* | Safari: *Add to Home Screen* | Google Play (coming soon) |
 | **Updates** | with your server | with your server [^updates] | with your server | with your server | Rave itself with your server; the app shell through Play |
 | **Notifications with Rave closed** | ✓ while the browser runs [^push-desktop] | ✓ while the browser runs [^push-desktop] | ✓ Web Push | ✓ iOS/iPadOS 16.4+, home-screen app only *(not yet tested)* | ✓ needs `NATIVE_PUSH_RELAY` on the server [^relay] |
+| **Notifications off on one device only** | ✓ *On this device* in Settings › Notifications | ✓ | ✓ | ✓ | ✓ the app's own switch |
 | **Unread count on the icon** | count in the tab title | ✓ Windows, macOS, ChromeOS; Linux with [`rave-badge`](../contrib/linux-badge/README.md) [^badge] | *partial*: a dot or count from the notification [^android-badge] | ✓ iOS/iPadOS 16.4+ *(not yet tested)* | ✓ count on launchers that show numbers, a dot on others [^android-badge] |
 | **Opens `mailto:` links** | – | ✓ Chromium 96+ [^mailto] | – | – | ✓ choose Rave Mail and *Always* |
 | **Share to Rave from other apps** | – | – (ChromeOS: ✓) [^share] | ✓ links, text and files | – | ✓ links, text and files |
-| **Attachment and PDF preview** | ✓ | ✓ | ✓ | ✓ | ✓ plus a native PDF viewer [^pdf] |
+| **Attachment and PDF preview** | ✓ [^pdf] | ✓ | ✓ | ✓ | ✓ |
+| **Word, Excel, PowerPoint preview** | ✓ with Gotenberg on the server [^pdf] | ✓ | ✓ | ✓ | ✓ |
 | **Starts without network** | *partial* [^offline] | *partial* [^offline] | *partial* [^offline] | *partial* [^offline] | *partial* *(not yet tested)* [^offline] |
 | **Sign in with Google / Microsoft for connected accounts** | ✓ | ✓ | ✓ *(not yet tested)* | *unknown* [^oauth-ios] | ✓ through a Custom Tab [^oauth-app] |
 | **File downloads** | ✓ | ✓ | ✓ | *partial*: Safari's preview and share sheet *(not yet tested)* | ✓ to Downloads [^downloads] |
 | **Back button** | browser Back steps through views [^back] | Alt+← or a mouse's back button | system Back steps through views | edge swipe *(not yet tested)* | system Back closes what is open, then leaves [^back] |
 | **Passkeys** | ✓ [^passkeys] | ✓ | ✓ | ✓ *(not yet tested)* | *partial* *(not yet tested)* [^passkeys-app] |
-| **Printing a message** | ✓ | ✓ | ✓ | ✓ | – [^print] |
+| **Printing a message** | ✓ | ✓ | ✓ *(not yet tested)* | ✓ *(not yet tested)* | ✓ Android's print service, *Save as PDF* [^print] |
 | **Push passes through** | the browser maker's push service | the browser maker's push service | Google (Chrome's push service) | Apple | Google (FCM) and the push relay |
 
 Push content is always encrypted end to end between your server and the device (RFC 8291); the
@@ -70,9 +72,9 @@ push services see only ciphertext and timing. Details for the app: [privacy of a
     macOS and Linux have no share target for PWAs in Chrome; Safari and Firefox have none at all.
 
 [^pdf]: PDFs are drawn in the page with pdf.js on every platform, since the browsers' own viewers
-    are blocked in Rave's sandboxed frame and Android's WebView cannot show PDFs. The app also
-    opens PDF attachments in its own viewer, with *Open in another app* and *Share*. Office files
-    are previewed as PDF when the server has Gotenberg (see the stack's *Office previews*).
+    are blocked in Rave's sandboxed frame and Android's WebView cannot show PDFs. Office files
+    (Word, Excel, PowerPoint, OpenDocument, RTF) are converted to PDF by the server when it has
+    Gotenberg (see the stack's *Office previews*) and shown the same way; without it they download.
 
 [^offline]: The service worker keeps the app shell, and Rave keeps the folder list, the first page
     of each message list, the 40 most recently opened messages and searches in IndexedDB
@@ -105,7 +107,10 @@ push services see only ciphertext and timing. Details for the app: [privacy of a
     Rave does not serve that file yet, so expect passkeys to fail in the app and sign in with your
     password (and TOTP).
 
-[^print]: Printing does nothing in the app's WebView; print from a browser.
+[^print]: Browsers print the message from a hidden sandboxed frame in the page, so the print
+    dialog opens over Rave. The app's WebView cannot print by itself: the page hands the same
+    sandboxed document to the app, which prints it with Android's print service (a printer or
+    *Save as PDF*). Remote images are printed only when they were allowed for that message.
 
 ## Installing the PWA
 
