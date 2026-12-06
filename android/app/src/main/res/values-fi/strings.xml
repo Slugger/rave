@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_title">Yhdistä Rave-palvelimeesi</string>
+    <string name="setup_intro">Anna Rave-palvelimesi osoite, esimerkiksi mail.example.com. Kirjaudut sisään seuraavalla sivulla.</string>
+    <string name="setup_connect">Yhdistä</string>
+    <string name="setup_checking">Tarkistetaan %1$s…</string>
+    <string name="setup_empty">Anna palvelimen osoite.</string>
+    <string name="setup_not_https">Rave Mail yhdistää vain https-yhteydellä.</string>
+    <string name="setup_invalid">Osoite ei ole kelvollinen.</string>
+    <string name="setup_not_rave">%1$s vastasi, mutta ei kuten Rave-palvelin (HTTP %2$d, %3$s, osoitteesta %4$s). Kyseessä voi olla Raven edessä oleva kirjautumispalvelu. Jatketaanko silti?</string>
+    <string name="setup_continue">Jatka silti</string>
+    <string name="setup_tls">Palvelimen varmenteeseen ei luoteta (%1$s). Jos palvelimesi käyttää omaa varmenteen myöntäjää, asenna sen varmenne Androidin asetuksissa (Suojaus → Salaus ja kirjautumistiedot → Asenna varmenne → CA-varmenne).</string>
+    <string name="setup_network">Kohteeseen %1$s ei saatu yhteyttä: %2$s</string>
+    <string name="setup_always_hint">Vinkki: kun napautat sähköpostilinkkiä ensimmäisen kerran, Android kysyy, mitä sovellusta käytetään. Valitse Rave Mail ja \"Aina\", niin siitä tulee sähköpostisovelluksesi.</string>
+
+    <string name="menu_more">Lisää vaihtoehtoja</string>
+    <string name="menu_reload">Lataa uudelleen</string>
+    <string name="menu_change_server">Vaihda palvelinta</string>
+    <string name="back_to_rave">Takaisin Raveen</string>
+    <string name="change_server_title">Vaihdetaanko palvelinta?</string>
+    <string name="change_server_message">Tämä kirjaa sinut ulos ja poistaa kaiken, mitä Rave Mail on tallentanut palvelimelle %1$s tällä laitteella. Sovellus käynnistyy uudelleen.</string>
+    <string name="change_server_message_none">Tämä poistaa kaiken, mitä Rave Mail on tallentanut tälle laitteelle. Sovellus käynnistyy uudelleen.</string>
+    <string name="change_server_confirm">Vaihda palvelinta</string>
+    <string name="cancel">Peruuta</string>
+    <string name="ok">OK</string>
+
+    <string name="error_load_title">Raven lataaminen epäonnistui</string>
+    <string name="error_tls_title">Epäluotettava yhteys</string>
+    <string name="error_retry">Yritä uudelleen</string>
+    <string name="error_checking">Tarkistetaan yhteyttä…</string>
+    <string name="error_reconnecting">Palvelin vastaa; ladataan Ravea uudelleen…</string>
+    <string name="error_diag_network">Verkko: %1$s</string>
+    <string name="error_diag_probe">Sovelluksen oma pyyntö: %1$s</string>
+    <string name="ssl_untrusted">Varmenne ei ole luotetulta myöntäjältä</string>
+    <string name="ssl_expired">Varmenne on vanhentunut</string>
+    <string name="ssl_not_yet_valid">Varmenne ei ole vielä voimassa</string>
+    <string name="ssl_mismatch">Varmenne on toiselle palvelinnimelle</string>
+    <string name="ssl_date_invalid">Varmenteen päivämäärä on virheellinen</string>
+    <string name="ssl_invalid">Varmenne on virheellinen</string>
+    <string name="ssl_detail">%1$s (%2$s). Yhteys katkaistiin. Yksityinen varmenteen myöntäjä on asennettava Androidin asetuksissa.</string>
+
+    <string name="webview_old_title">Päivitä Android System WebView</string>
+    <string name="webview_old_message">Rave Mail tarvitsee uudemman Android System WebView -version (asennettu: %1$s). Ilmoitukset, pääsyavaimet ja jakaminen Raveen eivät välttämättä toimi. Päivitä se Play Kaupasta.</string>
+
+    <string name="push_unavailable_build">Ilmoitukset eivät ole käytettävissä tässä Rave Mail -versiossa.</string>
+    <string name="push_unavailable_play">Ilmoitukset vaativat Google Play -palvelut, joita tässä laitteessa ei ole. Käytä sen sijaan Ravea selaimessa sen omien ilmoitusten saamiseksi.</string>
+    <string name="push_unavailable_relay">Rave-palvelimesi ei tarjoa ilmoituksia sovellukselle.</string>
+    <string name="push_permission_denied">Ilmoitukset on poistettu käytöstä Rave Mailille. Salli ne Androidin asetuksissa.</string>
+    <string name="push_failed">Ilmoitusten käyttöönotto epäonnistui: %1$s</string>
+    <string name="push_server_failed">Palvelin ei hyväksynyt tätä laitetta ilmoituksia varten: %1$s</string>
+    <string name="print_failed">Tulostus epäonnistui: %1$s</string>
+
+    <string name="channel_mail">Sähköposti</string>
+    <string name="channel_calendar">Kalenteri</string>
+    <string name="channel_downloads">Lataukset</string>
+    <string name="notification_new_mail">Uusi sähköposti</string>
+    <string name="reminder_now">Nyt</string>
+    <string name="reminder_in_minutes">%1$d min kuluttua</string>
+    <string name="reminder_in_hours">%1$s t kuluttua</string>
+
+    <string name="download_running">Ladataan %1$s</string>
+    <string name="download_done">Ladattu %1$s</string>
+    <string name="download_tap_to_open">Avaa napauttamalla</string>
+    <string name="download_failed">Lataus epäonnistui</string>
+    <string name="download_storage_denied">Rave Mail tarvitsee tallennustilan käyttöoikeuden latausten tallentamiseen.</string>
+
+    <plurals name="attachments_rejected">
+        <item quantity="one">%1$d tiedostoa ei voitu liittää (liian suuri, liian monta tai ei luettavissa).</item>
+        <item quantity="other">%1$d tiedostoa ei voitu liittää (liian suuria, liian monta tai ei luettavissa).</item>
+    </plurals>
+    <string name="no_browser">Linkin avaamiseen ei löytynyt selainta.</string>
+    <string name="no_app">Linkin avaamiseen ei löytynyt sovellusta.</string>
+    <string name="file_chooser_none">Tiedostojen valitsemiseen ei löytynyt sovellusta.</string>
+    <string name="bounce_invalid">Kirjautumista ei voitu viedä loppuun. Yritä uudelleen Ravesta.</string>
+    <string name="pdf_opened_in_viewer">Avattu PDF-katseluohjelmassa.</string>
+    <string name="pdf_open_again">Avaa uudelleen</string>
+    <string name="pdf_close">Sulje</string>
+    <string name="pdf_download">Lataa</string>
+    <string name="pdf_open_with">Avaa toisessa sovelluksessa</string>
+    <string name="pdf_share">Jaa</string>
+    <string name="pdf_page">Sivu %1$d/%2$d</string>
+    <string name="pdf_cannot_show">Tätä PDF-tiedostoa ei voi näyttää Rave Mailissa (se voi olla salasanasuojattu tai vioittunut).</string>
+    <string name="badge_tip_title">Näytä lukemattomien määrä kuvakkeessa</string>
+    <string name="badge_tip_message">Jos haluat nähdä lukemattomien määrän Rave Mailin kuvakkeessa, valitse \"Sovelluskuvakkeen merkit\" sovelluksen ilmoitusasetuksista. Android ei anna sovellusten ottaa sitä käyttöön itse.</string>
+    <string name="badge_tip_open">Avaa asetukset</string>
+    <string name="badge_tip_later">Ei nyt</string>
+</resources>
