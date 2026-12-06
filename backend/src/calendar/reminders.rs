@@ -1,9 +1,9 @@
 //! Calendar reminders as push notifications: every minute, the reminders that
 //! came due since the last check are pushed to the user's browsers and app
 //! devices (`web_push::WebPush::push_reminder`). Reminders come from Rave's own
-//! calendar (`reminder_minutes`, with each occurrence of a series) and from the
-//! selected Google calendars (`google::due_reminders`); a meeting found in both
-//! reminds once.
+//! calendar (`reminder_minutes`, with each occurrence of a series), from the
+//! selected Google calendars and from subscribed calendars that were asked to
+//! remind (`store::due_reminders`); a meeting found in several reminds once.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -18,7 +18,8 @@ use crate::db::calendar::TimeForm;
 /// A reminder that is due: the event and how long before its start it fires.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DueReminder {
-    /// The event's id in Rave (`google:<account>:<event>` or a local id).
+    /// The event's id in Rave (`google:<account>:<event>`, `cal:<calendar>:<event>`
+    /// or a local id).
     pub id: String,
     /// iCalendar UID, to remind once for a meeting seen in two calendars.
     pub ical_uid: Option<String>,
@@ -107,10 +108,10 @@ pub fn due_local_reminders(conn: &Connection, from: i64, to: i64) -> Result<Vec<
 }
 
 /// All reminders firing in `(from, to]`: Rave's own calendar first, then
-/// Google's, a meeting with the same UID, start and lead time only once.
+/// other calendars', a meeting with the same UID, start and lead time only once.
 pub fn due_reminders(conn: &Connection, from: i64, to: i64) -> Result<Vec<DueReminder>, String> {
     let mut all = due_local_reminders(conn, from, to)?;
-    all.extend(crate::calendar::google::due_reminders(conn, from, to)?);
+    all.extend(crate::calendar::store::due_reminders(conn, from, to)?);
     let mut seen = HashSet::new();
     all.retain(|r| match &r.ical_uid {
         Some(uid) => seen.insert(format!("{uid}|{}|{}", r.start, r.minutes_before)),

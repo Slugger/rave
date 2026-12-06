@@ -16,6 +16,7 @@ import { SettingsLoading, SettingsPage, SettingsSection } from "../SettingsUi";
 import { AccountCard, accountProblem } from "./AccountCard";
 import { AccountsOverview, type OverviewRow } from "./AccountsOverview";
 import { AddAccountForm } from "./AddAccountForm";
+import { CalendarSubscriptions } from "./CalendarSubscriptions";
 import { MailboxCard } from "./MailboxCard";
 import { accountShortName, connectedAccounts, MAILBOX_KEY, outgoingServers, ownerKey, type AccountsContext } from "./model";
 import { OutgoingServerCard } from "./OutgoingServerCard";
@@ -212,6 +213,8 @@ export function AccountsSettings() {
           </div>
         )}
       </SettingsSection>
+
+      <CalendarSubscriptions />
 
       {identitySmtp && (
         <SettingsSection id="setting-outgoing-servers" title={t("outgoing")} description={t("outgoingDescription")} card={false}>

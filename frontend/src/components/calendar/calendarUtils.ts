@@ -20,6 +20,20 @@ export const EVENT_COLORS = [
   { value: "teal", bg: "bg-teal-500/20 border-l-[3px] border-teal-500", text: "text-teal-900 dark:text-teal-100", dot: "bg-teal-500" },
 ] as const;
 
+/**
+ * Events Rave cannot change: from a read-only Google calendar or a calendar
+ * subscription (changed at their source).
+ */
+export function isReadOnlyEvent(ev: { source: string }): boolean {
+  return ev.source === "google-readonly" || ev.source === "subscription";
+}
+
+/** The calendar of a subscribed calendar's event (`cal:<calendar>:<event>`), or null. */
+export function subscriptionCalendarId(id: string): number | null {
+  const m = /^cal:(\d+):/.exec(id);
+  return m ? Number(m[1]) : null;
+}
+
 /** Reminder options in minutes before the event (null: none). */
 export const REMINDER_OPTIONS = [null, 5, 15, 30, 60, 1440] as const;
 

@@ -30,6 +30,6 @@ is in the [changelog](CHANGELOG.md).
 
 ## Maybe
 
-- Tracker statistics, free/busy and shared calendars, ICS subscriptions, accessibility settings
+- Tracker statistics, free/busy and shared calendars, accessibility settings
   (font size), more interface languages (English and Swedish today; see
   [Translating](docs/translating.md)).

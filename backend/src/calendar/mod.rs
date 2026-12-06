@@ -1,7 +1,12 @@
+pub mod feed;
+pub mod google;
+pub mod http;
 pub mod ics;
 pub mod invite;
-pub mod google;
 pub mod reminders;
+pub mod store;
+pub mod subscriptions;
+pub mod tz;
 
 /// Longest link kept from an event (meeting URL, conference entry, attachment).
 const MAX_LINK_LEN: usize = 2048;

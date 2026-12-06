@@ -307,6 +307,16 @@ pub struct AppConfig {
     #[serde(default)]
     pub fetch_allow_plain_imap: bool,
 
+    /// Calendar subscriptions (`.ics` / `webcal://` URLs) may reach these
+    /// private hosts: host names (`radicale.internal`, optionally with a port,
+    /// `radicale.internal:5232`) and address ranges (`192.168.1.0/24`,
+    /// `fd12::/64`), separated by commas or spaces. Empty (the default): only
+    /// public hosts over https. Listed hosts may also use plain http.
+    /// Link-local and cloud metadata addresses are refused even when listed;
+    /// loopback only when a listed range is itself a loopback range.
+    #[serde(default)]
+    pub calendar_allowed_private_hosts: String,
+
     /// LMTP server that fetched mail is delivered to (e.g. Dovecot's LMTP
     /// listener), so the server's Sieve filters, quota and duplicate checks run
     /// as for any incoming mail. Unset: fetched mail is APPENDed over IMAP.

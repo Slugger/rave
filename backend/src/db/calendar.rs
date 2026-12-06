@@ -322,6 +322,20 @@ pub(crate) fn occurrence_starts(
     hi: NaiveDateTime,
     deadline: std::time::Instant,
 ) -> Result<Vec<NaiveDateTime>, ExpandError> {
+    occurrence_starts_max(id, rule, start, form, (lo, hi), deadline, MAX_SERIES_OCCURRENCES)
+}
+
+/// [`occurrence_starts`] in `(lo, hi)` keeping at most `max` occurrences
+/// (calendar subscriptions expand a wider window once per fetch).
+pub(crate) fn occurrence_starts_max(
+    id: &str,
+    rule: &str,
+    start: NaiveDateTime,
+    form: TimeForm,
+    (lo, hi): (NaiveDateTime, NaiveDateTime),
+    deadline: std::time::Instant,
+    max: usize,
+) -> Result<Vec<NaiveDateTime>, ExpandError> {
     let rule = rule.trim();
     let rule = rule.strip_prefix("RRULE:").unwrap_or(rule);
     if rule.is_empty() || rule.len() > MAX_RULE_LEN || rule.contains(['\r', '\n']) {
@@ -354,7 +368,7 @@ pub(crate) fn occurrence_starts(
         }
         if at >= lo {
             out.push(at);
-            if out.len() >= MAX_SERIES_OCCURRENCES {
+            if out.len() >= max {
                 break;
             }
         }

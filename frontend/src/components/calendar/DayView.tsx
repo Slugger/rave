@@ -11,6 +11,7 @@ import {
   isToday,
   formatTime,
   getEventColorClasses,
+  isReadOnlyEvent,
 } from "./calendarUtils";
 import { EventListPopover, type EventListPopoverState } from "./EventListPopover";
 import { EventChip } from "./EventChip";
@@ -85,7 +86,7 @@ export function DayView({ timeFormat, date, background = false }: DayViewProps) 
   const openEventFormForEdit = useCalendarStore((s) => s.openEventForm);
   const handleEventDoubleClick = (e: React.MouseEvent, ev: { id: string; source: string }) => {
     e.stopPropagation();
-    if (ev.source === "google-readonly") return;
+    if (isReadOnlyEvent(ev)) return;
     selectEvent(null);
     openEventFormForEdit(ev.id);
   };
@@ -95,6 +96,8 @@ export function DayView({ timeFormat, date, background = false }: DayViewProps) 
   const [contextMenu, setContextMenu] = useState<CalendarContextMenuState | null>(null);
 
   const handleEventContextMenu = (x: number, y: number, ev: CalendarEvent) => {
+    // Nothing to change or delete in a read-only calendar.
+    if (isReadOnlyEvent(ev)) return;
     setContextMenu({ x, y, type: "event", eventId: ev.id, eventTitle: ev.title });
   };
 

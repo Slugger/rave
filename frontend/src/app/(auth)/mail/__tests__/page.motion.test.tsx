@@ -82,6 +82,14 @@ vi.mock("@/components/shared/KeyboardShortcuts", () => ({
   KeyboardShortcuts: vi.fn(() => <div data-testid="keyboard-shortcuts" />),
 }));
 
+vi.mock("@/hooks/useWebcalLaunch", () => ({
+  useWebcalLaunch: () => {},
+}));
+
+vi.mock("@/components/calendar/SubscriptionDialog", () => ({
+  SubscriptionDialog: () => null,
+}));
+
 vi.mock("@/components/shared/CommandPalette", () => ({
   CommandPalette: vi.fn(() => <div data-testid="command-palette" />),
 }));

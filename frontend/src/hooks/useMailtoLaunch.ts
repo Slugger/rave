@@ -13,6 +13,8 @@ import {
   textToHtml,
 } from "@/lib/mailto";
 import { SHARE_PENDING_EVENT, isFreshShare, savePendingShare, shareFromSearch } from "@/lib/shareTarget";
+import { useSubscriptionDialog } from "@/hooks/useCalendarSubscriptions";
+import { webcalFromSearch } from "@/lib/webcal";
 
 /** The installed app's launch queue (Chrome): links the app is started with. */
 type LaunchQueue = { setConsumer: (consumer: (params: { targetURL?: string }) => void) => void };
@@ -90,6 +92,12 @@ export function useMailtoLaunch() {
         if (!isFreshShare(share)) return;
         savePendingShare(share);
         window.dispatchEvent(new Event(SHARE_PENDING_EVENT));
+        return;
+      }
+      // A webcal: link (the app is the system's webcal: handler too).
+      const webcal = webcalFromSearch(new URL(params.targetURL).search);
+      if (webcal !== null) {
+        useSubscriptionDialog.getState().openNew(webcal);
         return;
       }
       const href = mailtoFromSearch(new URL(params.targetURL).search);

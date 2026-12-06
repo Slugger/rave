@@ -7,7 +7,10 @@
   "scope": "./",
   "display": "standalone",
   "launch_handler": { "client_mode": ["focus-existing", "auto"] },
-  "protocol_handlers": [{ "protocol": "mailto", "url": "mail?mailto=%s" }],
+  "protocol_handlers": [
+    { "protocol": "mailto", "url": "mail?mailto=%s" },
+    { "protocol": "webcal", "url": "mail?webcal=%s" }
+  ],
   "share_target": {
     "action": "share-target",
     "method": "POST",

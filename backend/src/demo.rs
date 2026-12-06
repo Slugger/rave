@@ -57,7 +57,8 @@ enum Class {
 /// segment, and what they count against. Everything else that is not a read
 /// is refused. Not here on purpose: uploads (draft attachments, contacts and
 /// calendar imports, the share target), other accounts, sending through other
-/// servers, PGP keys, push subscriptions, two-step verification, app tokens,
+/// servers, calendar subscriptions (they fetch URLs), PGP keys, push
+/// subscriptions, two-step verification, app tokens,
 /// password change, signing other sessions out, administration, rebuilding
 /// the search index, unsubscribing (it would contact the sender's server),
 /// signing in with a password (the demo signs in through `auth/demo`), new or
@@ -148,6 +149,8 @@ const READS_REFUSED: &[&str] = &[
     "push",
     "fetch-accounts",
     "calendar/google",
+    // Subscribing fetches URLs from the server.
+    "calendar/subscriptions",
     "pgp/wkd",
     "mfa/passkeys",
     "tokens",
@@ -756,6 +759,11 @@ mod tests {
         assert!(read_refused(&seg("auth/sessions")));
         assert!(!read_refused(&seg("auth/session")));
         assert!(read_refused(&seg("fetch-accounts/autoconfig")));
+        // Calendar subscriptions would fetch from other servers: refused, reads too.
+        assert_eq!(write_class(&Method::POST, &seg("calendar/subscriptions")), None);
+        assert_eq!(write_class(&Method::PUT, &seg("calendar/subscriptions/1")), None);
+        assert_eq!(write_class(&Method::POST, &seg("calendar/subscriptions/1/refresh")), None);
+        assert!(read_refused(&seg("calendar/subscriptions")));
         assert!(!read_refused(&seg("folders")));
     }
 

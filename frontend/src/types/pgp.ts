@@ -9,6 +9,7 @@ export type ServerCapability =
   | 'admin'
   | 'native_push'
   | 'office_preview'
+  | 'calendar_subscriptions'
   | 'demo';
 
 /** Response shape of `GET /api/health`. */

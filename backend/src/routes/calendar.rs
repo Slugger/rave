@@ -55,11 +55,12 @@ pub async fn list_events(
 ) -> Result<Response, AppError> {
     let events = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         let mut events = db::calendar::list_events(conn, &params.start, &params.end)?;
-        // Google calendars' events, minus meetings already in Rav's own calendar.
+        // Other calendars' events (Google, subscriptions), minus meetings
+        // already in Rave's own calendar.
         let own: std::collections::HashSet<String> =
             events.iter().filter_map(|e| e.source_uid.as_ref().map(|u| format!("{u}|{}", e.start_time))).collect();
-        let google = crate::calendar::google::events_in_range(conn, &params.start, &params.end).unwrap_or_default();
-        events.extend(google.into_iter().filter(|g| {
+        let remote = crate::calendar::store::events_in_range(conn, &params.start, &params.end).unwrap_or_default();
+        events.extend(remote.into_iter().filter(|g| {
             g.source_uid.as_ref().is_none_or(|u| !own.contains(&format!("{u}|{}", g.start_time)))
         }));
         Ok(events)
@@ -86,8 +87,8 @@ pub async fn get_event(
     let event = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
         let id = id.clone();
         move |conn| {
-            if id.starts_with("google:") {
-                crate::calendar::google::get_event(conn, &id)
+            if crate::calendar::store::is_remote_id(&id) {
+                crate::calendar::store::get_event(conn, &id)
             } else {
                 db::calendar::get_event(conn, &id)
             }
@@ -129,7 +130,7 @@ fn attendee_list(json: &str) -> Vec<String> {
 }
 
 async fn google_event_response(db_pool_manager: &db::pool::DbPoolManager, user_hash: &str, id: String) -> Result<Response, AppError> {
-    let event = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| crate::calendar::google::get_event(conn, &id))
+    let event = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| crate::calendar::store::get_event(conn, &id))
         .await
         .map_err(AppError::InternalError)?
         .ok_or_else(|| AppError::InternalError("Saved at Google but not found locally".to_string()))?;
@@ -205,13 +206,14 @@ pub async fn update_event(
     Path(id): Path<String>,
     Json(UpdateEventBody { event: mut body, time_zone }): Json<UpdateEventBody>,
 ) -> Result<Response, AppError> {
+    refuse_read_only(&id)?;
     if let Some((account_id, event_id)) = crate::calendar::google::parse_id(&id) {
         let g = crate::calendar::google::global()
             .ok_or_else(|| AppError::ServiceUnavailable("Google calendars are not set up".to_string()))?;
         // Changed fields over the event as it is now.
         let current = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
             let id = id.clone();
-            move |conn| crate::calendar::google::get_event(conn, &id)
+            move |conn| crate::calendar::store::get_event(conn, &id)
         })
         .await
         .map_err(AppError::InternalError)?
@@ -252,6 +254,18 @@ pub async fn update_event(
     }
 }
 
+/// Events of subscribed calendars are read-only (changed at their source).
+fn refuse_read_only(id: &str) -> Result<(), AppError> {
+    if crate::calendar::store::parse_cal_id(id).is_some() {
+        return Err(AppError::Status {
+            status: axum::http::StatusCode::FORBIDDEN,
+            code: crate::calendar::subscriptions::api_codes::READ_ONLY,
+            message: "This calendar is read-only".to_string(),
+        });
+    }
+    Ok(())
+}
+
 /// `DELETE /api/calendar/events/{id}`
 ///
 /// Delete a calendar event.
@@ -260,6 +274,7 @@ pub async fn delete_event(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {
+    refuse_read_only(&id)?;
     if let Some((account_id, event_id)) = crate::calendar::google::parse_id(&id) {
         let g = crate::calendar::google::global()
             .ok_or_else(|| AppError::ServiceUnavailable("Google calendars are not set up".to_string()))?;

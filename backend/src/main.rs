@@ -203,6 +203,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Calendar reminders as push notifications.
     calendar::reminders::spawn(Arc::clone(&db_pool_manager));
 
+    // Calendar subscriptions (ICS feeds), refreshed in the background (not in demo mode).
+    if let Err(e) = calendar::subscriptions::init(&config, Arc::clone(&db_pool_manager)).await {
+        tracing::warn!(error = %e, "Calendar subscriptions disabled");
+    }
+
     // Create the real-time event bus and IDLE manager.
     let event_bus = Arc::new(realtime::events::EventBus::new());
     let idle_manager = Arc::new(realtime::idle::IdleManager::new());

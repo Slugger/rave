@@ -5,6 +5,7 @@ pub mod badge;
 pub mod auth;
 pub mod mfa;
 pub mod calendar;
+pub mod calendar_subscriptions;
 #[cfg(feature = "stickers")]
 pub mod stickers;
 pub mod contact_groups;
@@ -619,6 +620,15 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/calendar/google/calendars", put(google_calendar::select))
         .route("/calendar/google/sync", post(google_calendar::sync_now))
         .route("/calendar/google/accounts/{id}", delete(google_calendar::disconnect))
+        .route(
+            "/calendar/subscriptions",
+            get(calendar_subscriptions::list).post(calendar_subscriptions::create),
+        )
+        .route(
+            "/calendar/subscriptions/{id}",
+            put(calendar_subscriptions::update).delete(calendar_subscriptions::remove),
+        )
+        .route("/calendar/subscriptions/{id}/refresh", post(calendar_subscriptions::refresh))
         .route(
             "/calendar/settings",
             get(calendar::get_calendar_settings)

@@ -8,6 +8,8 @@ import { useServerCapability } from "@/hooks/usePgp";
 import type { EmailTheme } from "@/types/message";
 import { stripRemoteResources } from "@/lib/remoteResources";
 import { markSearchTerms, searchTermPattern } from "@/lib/highlight";
+import { isWebcalHref } from "@/lib/webcal";
+import { useSubscriptionDialog } from "@/hooks/useCalendarSubscriptions";
 
 import { LinkifiedText } from "./LinkifiedText";
 export { hasRemoteResources } from "@/lib/remoteResources";
@@ -88,6 +90,12 @@ export function EmailRenderer({
   // it; anything still remote slipped past the rewriting and must not load
   // directly (it would reveal the reader to the sender).
   const imageProxyOn = useServerCapability("image_proxy", false);
+  // webcal: links open Rave's subscription dialog (where the server fetches them).
+  const subscriptionsOn = useServerCapability("calendar_subscriptions", false);
+  const subscriptionsRef = useRef(subscriptionsOn);
+  useEffect(() => {
+    subscriptionsRef.current = subscriptionsOn;
+  }, [subscriptionsOn]);
 
   const appTheme = useUiStore((state) => state.theme);
   // Opened from a search: its terms are marked in the message.
@@ -156,6 +164,16 @@ export function EmailRenderer({
 
         // The search terms, in the message's text nodes (no HTML is parsed).
         markSearchTerms(body, searchPatternRef.current);
+
+        // A webcal: link ("subscribe to this calendar") opens Rave's
+        // subscription dialog instead of another app.
+        body.addEventListener("click", (ev) => {
+          const link = (ev.target as Element | null)?.closest?.("a");
+          const href = link?.getAttribute("href");
+          if (!subscriptionsRef.current || !isWebcalHref(href)) return;
+          ev.preventDefault();
+          useSubscriptionDialog.getState().openNew(href!.trim());
+        });
 
         // Use the container height as a minimum so email bg fills the pane
         const containerHeight = iframe.parentElement?.clientHeight ?? 0;

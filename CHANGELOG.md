@@ -8,6 +8,27 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Calendar subscriptions** ([calendar.md](docs/calendar.md#subscribing-to-a-calendar)): a
+  calendar at an `.ics` or `webcal://` address (holidays, fixtures, school schedules, a Google or
+  Outlook "secret address in iCal format") shown read-only in the month, week and day views, with
+  its own colour, a visibility switch and an optional "remind N minutes before" (the feed's own
+  alarms are ignored). Settings → Accounts lists them compactly with when each was last updated
+  and, in words, why a refresh failed; *Refresh now*; a `webcal:` link in a mail opens the add
+  dialog (the installed app is also the system's `webcal:` handler). Refreshed in the background
+  every 6 hours by default (1 hour to 1 week), with `If-None-Match`/`If-Modified-Since`, ±10 %
+  jitter, backoff after failures, at most 4 fetches at once on the server and 2 per user. The URL
+  is sealed (it is often a secret); only its host is shown. Fetches go through a guarded client:
+  https to public hosts only, redirects followed by hand (at most 5, each target checked again,
+  never https → http), 10 MB, 30 s idle and 120 s total; private hosts only when listed in the new
+  `CALENDAR_ALLOWED_PRIVATE_HOSTS` (names and ranges; link-local and cloud metadata addresses
+  never). Feeds are parsed event by event (one bad event no longer costs the feed), with TZID
+  resolution (IANA, Windows names, ids like `/mozilla.org/.../Europe/Stockholm`, else the zone
+  whose offsets match the feed's VTIMEZONE, else UTC with a note), recurrence on the event's own
+  wall clock (no drift at daylight saving), EXDATE/RDATE, overrides matched by instant or day,
+  and caps (20 000 events per feed, 100 000 per user, 50 subscriptions). Events are kept from a
+  year back to two years ahead; no raw feed is stored. New tables `cal_sources`, `cal_calendars`,
+  `cal_events` (V080) and a `remote_events` view over them and Google's tables, which the calendar
+  views, single events and reminders now read. Not in demo mode.
 - **Search terms are marked in search results**, as in Gmail: in the subject, the sender, the
   preview line and the attachment that matched (its name and the text around the match). A
   result that matched in its body shows the text around the match as its preview when the body
@@ -25,6 +46,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- **Read-only events offer no Edit or Delete in the context menu** (read-only Google calendars and
+  subscriptions); the server refuses changes to subscribed events (403 `CALENDAR_READ_ONLY`).
 - **Quoted phrases reach the search index as phrases.** `"quarterly report"` used to lose its
   quotes before the index saw it and matched either word; it now matches the words in a row.
 - **deploy/demo: Traefik example.** A second router for static files (`/_next/static/`,

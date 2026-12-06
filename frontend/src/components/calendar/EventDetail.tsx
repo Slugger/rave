@@ -20,7 +20,8 @@ import { Chip } from "@/components/ui/Chip";
 import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { useCalendarEvent, useDeleteEvent } from "@/hooks/useCalendar";
-import { formatTime, getEventColorClasses } from "./calendarUtils";
+import { formatTime, getEventColorClasses, isReadOnlyEvent, subscriptionCalendarId } from "./calendarUtils";
+import { useCalendarSubscriptions } from "@/hooks/useCalendarSubscriptions";
 import { GoogleEventExtras } from "./GoogleEventExtras";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useFloatingWindow } from "@/hooks/useFloatingWindow";
@@ -40,6 +41,7 @@ type EventDetailProps = {
 export function EventDetail({ timeFormat }: EventDetailProps) {
   const t = useTranslations("calendar");
   const td = useTranslations("calendar.detail");
+  const ts = useTranslations("calendar.subscriptions");
   const tc = useTranslations("common");
   const selectedEvent = useCalendarStore((s) => s.selectedEvent);
   const selectEvent = useCalendarStore((s) => s.selectEvent);
@@ -52,6 +54,11 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
   const deleteConfirmMotion = useMemo(() => createScaleFadeVariants(effectiveAnimationMode), [effectiveAnimationMode]);
 
   const { data: event } = useCalendarEvent(selectedEvent);
+  const { data: subscriptions } = useCalendarSubscriptions();
+  const fromSubscription = event?.source === "subscription";
+  const subscriptionName = fromSubscription
+    ? subscriptions?.subscriptions.find((s) => s.calendar_id === subscriptionCalendarId(event.id))?.name
+    : undefined;
   const deleteEvent = useDeleteEvent();
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -212,7 +219,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 truncate text-primary hover:underline"
                     >
-                      {td("joinMeeting")}
+                      {fromSubscription ? ts("eventLink") : td("joinMeeting")}
                       <ExternalLink className="size-3 shrink-0" />
                     </a>
                   </div>
@@ -249,6 +256,11 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                   <div className="text-xs text-muted-foreground">
                     {event!.source === "google" ? td("inGoogle") : td("googleReadOnly")}
                   </div>
+                ) : fromSubscription ? (
+                  <div className="space-y-0.5 text-xs text-muted-foreground">
+                    <div>{subscriptionName ? ts("fromSubscription", { name: subscriptionName }) : ts("fromASubscription")}</div>
+                    <div>{ts("readOnly")}</div>
+                  </div>
                 ) : event!.source !== "manual" && (
                   <div className="text-xs text-muted-foreground">
                     {td("source", { source: event!.source })}
@@ -256,8 +268,8 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                 )}
               </div>
 
-              {/* Actions (Google events are read-only here for now) */}
-              {event!.source !== "google-readonly" && <div className="mt-4 flex justify-end gap-2">
+              {/* Actions (none for read-only Google calendars and subscriptions) */}
+              {!isReadOnlyEvent(event!) && <div className="mt-4 flex justify-end gap-2">
                 <Button variant="outline" size="sm" onClick={handleEdit} className="gap-1.5">
                   <Pencil className="size-3.5" />
                   {tc("edit")}

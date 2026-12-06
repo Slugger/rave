@@ -3,6 +3,8 @@
 import { useAppUpdate } from "@/hooks/useAppUpdate";
 import { useMailtoLaunch } from "@/hooks/useMailtoLaunch";
 import { useShareLaunch } from "@/hooks/useShareLaunch";
+import { useWebcalLaunch } from "@/hooks/useWebcalLaunch";
+import { SubscriptionDialog } from "@/components/calendar/SubscriptionDialog";
 import { useNativeCompose } from "@/hooks/useNativeBridge";
 import { useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -43,6 +45,7 @@ export default function MailPage() {
   useAppUpdate();
   useMailtoLaunch();
   useShareLaunch();
+  useWebcalLaunch();
   useNativeCompose();
   useUrlSync();
   useMobileNav();
@@ -124,6 +127,7 @@ export default function MailPage() {
       </div>
       <KeyboardShortcuts />
       <CommandPalette />
+      <SubscriptionDialog />
     </WsContext.Provider>
   );
 }

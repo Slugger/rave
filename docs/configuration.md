@@ -63,6 +63,7 @@ The essentials:
 | `FETCH_ACCOUNTS_ENABLED` | `true` | Settings → My account → Accounts: fetch mail from other IMAP accounts (see [docs/other-accounts.md](other-accounts.md)). `false` turns it off. |
 | `FETCH_ALLOWED_PORTS` | `993,143` | IMAP ports other accounts may use. |
 | `FETCH_ALLOW_PRIVATE_HOSTS` | `false` | Allow other accounts and identity SMTP servers on private/loopback addresses. |
+| `CALENDAR_ALLOWED_PRIVATE_HOSTS` | empty | Private hosts that calendar subscriptions may fetch from, e.g. `radicale.internal:5232, 192.168.1.0/24`: host names (optionally with a port) and address ranges, separated by commas or spaces. Empty: only public hosts, over https. Listed hosts may also use plain http (by name, or an address in a listed range). Link-local and cloud metadata addresses (169.254.0.0/16, fe80::/10, 168.63.129.16, ...) stay refused even when listed; loopback only through a loopback range such as `127.0.0.1/32` or a listed name. Separate from `FETCH_ALLOW_PRIVATE_HOSTS`; list as little as you can, since every user can then make the server fetch from those hosts. |
 | `FETCH_ALLOW_PLAIN_IMAP` | `false` | Testing only: allow unencrypted IMAP for other accounts. |
 | `FETCH_MAX_MESSAGE_MB` | `50` | Larger messages are not fetched; they stay at the source and are listed as not delivered. |
 | `FETCH_MAX_ACCOUNTS` | `10` | Most other accounts per user. |
