@@ -21,6 +21,8 @@ NATIVE_PUSH_RELAY=https://push.rave.example
 The address above is a placeholder: the public relay's real address is announced with the app.
 It must be `https://` (plain `http://` is accepted only for `localhost`/loopback, a relay on the
 same machine), and redirects from the relay are never followed.
+When set, `/api/health` lists the `native_push` capability and gives the relay's address as
+`native_push_relay` (the app registers there before it signs in).
 Empty (the default) or `off`: push to the app is off; `/api/health` then does not list the
 `native_push` capability and the app says the server does not send notifications. Everything else
 in the app works without it.

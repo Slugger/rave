@@ -10,6 +10,10 @@ pub struct HealthResponse {
     pub status: String,
     /// Enabled optional capabilities on this server instance.
     pub capabilities: Vec<&'static str>,
+    /// The push relay the Android app registers with (`NATIVE_PUSH_RELAY`);
+    /// left out when native push is off. Public: the app reads it before sign-in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub native_push_relay: Option<String>,
 }
 
 /// Handler for `GET /api/health`.
@@ -22,6 +26,7 @@ pub async fn health_check(
     Json(HealthResponse {
         status: "ok".to_string(),
         capabilities: capabilities(&config, fetch.is_some()),
+        native_push_relay: crate::native_push::relay_url(&config),
     })
 }
 
@@ -72,6 +77,7 @@ mod tests {
         assert!(!super::capabilities(&config, false).contains(&"native_push"));
         config.native_push_relay = Some("https://push.rave.example".into());
         assert!(super::capabilities(&config, false).contains(&"native_push"));
+        assert_eq!(crate::native_push::relay_url(&config).as_deref(), Some("https://push.rave.example"));
     }
 
     use crate::routes::{AppServices, create_router};
