@@ -51,8 +51,8 @@ Personal developer accounts created after November 2023 need a closed test with 
 
 ## Firebase setup (owner, once)
 
-1. Create a **new** Firebase project "Rave" (not the SpotNav one: a token registered in one
-   project must never be wakeable through the other relay). No Google Analytics.
+1. Create a Firebase project of its own for the app (not one shared with another app: a token
+   registered in one project must never be wakeable through another relay). No Google Analytics.
 2. Add an Android app with package name `se.sensnology.rave`.
 3. Download `google-services.json` into `android/app/` (ignored by git).
 4. Project settings → Service accounts → generate a private key (JSON) for the relay that sends
