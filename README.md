@@ -75,6 +75,19 @@ Also on the web at **[rave.sensnology.se/docs](https://rave.sensnology.se/docs/)
 - [Unread badge API](docs/badge-api.md) · [Translating](docs/translating.md) · [Development](docs/development.md)
 - [Changelog](CHANGELOG.md) · [What Rave adds to Rav](docs/changes.md) · [Roadmap](ROADMAP.md)
 
+## Support Rave
+
+- **Report a problem or suggest something.** [Open an issue](https://github.com/henrikekblad/rave/issues/new).
+  Leave out mail content and addresses; describe what you did and what you expected.
+- **Contribute.** Pull requests are welcome, for code as well as [translations](docs/translating.md); see
+  [Development](docs/development.md).
+- ⭐ **Star the repository.** Stars help other people leaving Gmail find Rave.
+- 💖 **Sponsor.** [GitHub Sponsors](https://github.com/sponsors/henrikekblad) takes a one-time or monthly
+  contribution towards development, support and running the push relay the Android app uses.
+
+Rave sends nothing about your installation anywhere. See the [privacy policy](https://rave.sensnology.se/privacy)
+for the Android app and the push relay.
+
 ## License
 
 [MIT](LICENSE). Rave started as a fork of [Rav](https://github.com/naust-mail/rav) (itself a fork
