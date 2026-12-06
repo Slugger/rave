@@ -8,6 +8,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **The folder menu on phones is no longer clipped.** It is drawn above the page instead of inside the
+  folder drawer, and kept on screen by its real size (it has grown longer).
 - **Message lists are up to date after the phone or computer slept.** Opening new mail from a
   notification after a while asleep and going back showed the list without it until a
   pull-to-refresh: the WebSocket could be dead without the page knowing (no close event after sleep

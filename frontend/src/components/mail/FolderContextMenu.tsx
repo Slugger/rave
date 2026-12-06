@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback, useMemo, type ReactNode } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence } from "framer-motion";
 import { MailOpen, Pencil, Tags, Trash2 } from "lucide-react";
 import { useDeleteFolder, useMarkAllRead } from "@/hooks/useFolders";
@@ -143,6 +144,17 @@ export function FolderContextMenu({
     );
   }, [confirmDelete, deleteFolder, folderName, closeMenu]);
 
+  // The menu is drawn on <body> (a portal): inside the phone's folder drawer it was clipped by
+  // the drawer, and `fixed` is relative to a transformed ancestor. Its real size keeps it on screen.
+  const [menuSize, setMenuSize] = useState({ width: 204, height: 160 });
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!menuPos || !el) return;
+    const r = el.getBoundingClientRect();
+    const next = { width: Math.ceil(r.width) + 4, height: Math.ceil(r.height) + 4 };
+    if (next.width !== menuSize.width || next.height !== menuSize.height) setMenuSize(next);
+  }, [menuPos, menuSize]);
+
   return (
     <div
       onContextMenu={handleContextMenu}
@@ -155,6 +167,7 @@ export function FolderContextMenu({
     >
       {children}
 
+      {typeof document !== "undefined" && createPortal(
       <AnimatePresence>
         {menuPos && (
         <AnimatedDiv
@@ -165,8 +178,8 @@ export function FolderContextMenu({
           exit="exit"
           className="fixed z-50 min-w-[160px] rounded-md border border-border bg-popover py-1 shadow-md"
           style={{
-            left: Math.max(4, Math.min(menuPos.x, window.innerWidth - 204)),
-            top: Math.max(4, Math.min(menuPos.y, window.innerHeight - 160)),
+            left: Math.max(4, Math.min(menuPos.x, window.innerWidth - menuSize.width)),
+            top: Math.max(4, Math.min(menuPos.y, window.innerHeight - menuSize.height)),
           }}
         >
           <button
@@ -226,7 +239,9 @@ export function FolderContextMenu({
           )}
         </AnimatedDiv>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+      document.body,
+      )}
     </div>
   );
 }
