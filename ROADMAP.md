@@ -2,29 +2,34 @@
 
 What Rave is missing compared with the clients people switch from (Gmail, Fastmail, Outlook,
 Proton, Thunderbird, Roundcube, SnappyMail), roughly in the order it would be built. Ideas and
-votes are welcome in the issues.
+votes are welcome in the [issues](https://github.com/henrikekblad/rave/issues). What has shipped
+is in the [changelog](CHANGELOG.md).
+
+## Next
+
+- **Tag settings**: a Settings page for tags: rename and recolour (the keyword is rewritten on the
+  server), merge, delete, which tags the sidebar shows, and tags with `/` shown as a tree (Gmail's
+  nested labels from an import too).
+- **Archive a folder as tags**: turn an old folder hierarchy into tags in one go: the mail is
+  tagged and moved to the archive, the empty folders removed. Subfolders become the parent tag
+  only, flat tags (`Car` + `Service`) or a hierarchy (`Car/Service`); filters that file into the
+  folder are offered a rewrite, and the tags can be turned back into a folder.
+- **Public demo** with a made-up mailbox, resetting every hour.
+- **Android app on Google Play.**
 
 ## Later
 
-- **Gmail mode**: OAuth2 sign-in for Gmail accounts, labels shown either as tags (through
-  Gmail's `X-GM-LABELS`, one message with several labels) or as folders, *All Mail* as the
-  archive, and the `[Gmail]` duplicates hidden. The choice is made when the account is added.
-- **UI languages** (the interface is English only).
 - **CardDAV / CalDAV** for contacts and calendars beyond Google, so phones and other clients see
   the same data.
 - **Sender trust**: show DKIM/SPF/DMARC results and warn about look-alike or external senders.
 - **Select all matching** a search or folder, not just the loaded rows.
-- **Unified inbox** across accounts.
 - **Mute thread**, follow-up reminders.
-- **Offline reading** of recent mail in the installed app.
 - **Export** a message or thread as `.eml`/mbox; forward as attachment.
+- **Offline reading** beyond the cached recent mail: a chosen folder kept on the device.
 - **Large attachments as links**.
 
 ## Maybe
 
-- Share target (share a file from the phone into a new mail), OAuth2 login for Gmail/Microsoft 365
-  IMAP accounts, tracker statistics, free/busy and shared calendars, ICS subscriptions, accessibility
-  settings (font size).
-
-## Under the hood
-
+- Tracker statistics, free/busy and shared calendars, ICS subscriptions, accessibility settings
+  (font size), more interface languages (English and Swedish today; see
+  [Translating](docs/translating.md)).
