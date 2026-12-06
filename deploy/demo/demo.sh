@@ -140,6 +140,8 @@ setup() {
   systemctl daemon-reload 2>/dev/null || true
   mount "$STATE"
   chown "$owner" "$STATE"
+  # The lock directory was made as root while running setup; the timers run as the owner.
+  [ -d "$RUN_DIR" ] && chown -R "$owner" "$RUN_DIR"
   echo "Mounted:"; df -h "$STATE"
   echo "Next, as $owner: ./demo.sh seed"
 }
