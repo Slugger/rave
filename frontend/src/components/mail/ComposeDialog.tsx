@@ -636,6 +636,13 @@ export function ComposeDialog() {
     closeCompose();
   }, [hasContent, saveDraft, closeCompose, computeHash, pruneRemovedInlineImages]);
 
+  // Back in the Android app closes compose through this, so the draft is saved
+  // exactly as when the window is closed by hand.
+  useEffect(() => {
+    useComposeStore.setState({ saveAndClose: handleSaveAndClose });
+    return () => useComposeStore.setState({ saveAndClose: null });
+  }, [handleSaveAndClose]);
+
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {

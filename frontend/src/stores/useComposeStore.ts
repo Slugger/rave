@@ -85,6 +85,8 @@ interface ComposeState {
   openForward: (params: ForwardParams) => void;
   openDraft: (params: DraftResumeParams) => void;
   closeCompose: () => void;
+  /** Set by the open compose window: save the draft if changed, then close (Back in the Android app). */
+  saveAndClose: (() => void) | null;
   setField: (field: "to" | "cc" | "bcc" | "subject" | "body", value: string) => void;
   setShowCc: (show: boolean) => void;
   setShowBcc: (show: boolean) => void;
@@ -262,6 +264,7 @@ export const useComposeStore = create<ComposeState>((set) => ({
     }),
 
   closeCompose: () => set({ isOpen: false }),
+  saveAndClose: null,
 
   setField: (field, value) => set({ [field]: value }),
 

@@ -47,20 +47,25 @@ export function canGoBack(): boolean {
  * does, so compose saves its draft), the search on phones, the open message
  * on phones (back to the list). False when there is nothing to close.
  */
+const COMPOSE_WINDOW = '[data-testid="compose-dialog-content-transition"]';
+
 export function handleBack(): boolean {
   const layers = openLayers();
+  const compose = useComposeStore.getState();
+  // Compose itself (not a menu or dialog on top of it): save the draft and close,
+  // as the close button does. Escape alone is not reliable here (focus, IME).
+  const top = layers[layers.length - 1];
+  if (compose.isOpen && (!top || top.matches(COMPOSE_WINDOW) || top.querySelector(COMPOSE_WINDOW))) {
+    (compose.saveAndClose ?? compose.closeCompose)();
+    return true;
+  }
   if (layers.length > 0) {
-    const top = layers[layers.length - 1];
     // Compose closes on Escape only while focus is in it.
     if (!top.contains(document.activeElement)) {
       if (!top.hasAttribute("tabindex")) top.setAttribute("tabindex", "-1");
       top.focus({ preventScroll: true });
     }
     top.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
-    return true;
-  }
-  if (useComposeStore.getState().isOpen) {
-    useComposeStore.getState().closeCompose();
     return true;
   }
   const ui = useUiStore.getState();

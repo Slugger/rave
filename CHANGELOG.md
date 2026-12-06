@@ -6,6 +6,11 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Fixed
+
+- **Back in the Android app saves the draft.** Closing compose with the back gesture went past the
+  window's save-and-close and lost unsaved text; it now saves exactly as closing by hand does.
+
 ### Added
 
 - **Printing in the Android app and on phones.** Print works in the app now: the page sends the

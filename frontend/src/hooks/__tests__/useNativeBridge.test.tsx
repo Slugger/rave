@@ -176,6 +176,25 @@ describe("the page inside the Android app", () => {
     expect(handleBack()).toBe(true);
     expect(useComposeStore.getState().isOpen).toBe(false);
 
+    // Compose shown as its window: Back goes through the window's save-and-close,
+    // not a synthetic Escape, so the draft is saved.
+    act(() => useComposeStore.getState().openCompose());
+    const saved: string[] = [];
+    useComposeStore.setState({ saveAndClose: () => { saved.push("draft"); useComposeStore.getState().closeCompose(); } });
+    const win = document.createElement("div");
+    win.setAttribute("role", "dialog");
+    win.setAttribute("data-state", "open");
+    win.setAttribute("data-testid", "compose-dialog-content-transition");
+    const winEscapes: string[] = [];
+    win.addEventListener("keydown", (e) => winEscapes.push(e.key));
+    document.body.appendChild(win);
+    expect(handleBack()).toBe(true);
+    expect(saved).toEqual(["draft"]);
+    expect(winEscapes).toEqual([]);
+    expect(useComposeStore.getState().isOpen).toBe(false);
+    win.remove();
+    useComposeStore.setState({ saveAndClose: null });
+
     // The open message on a phone: back to the list. Not on a wide screen.
     act(() => useUiStore.getState().selectMessage(7));
     expect(handleBack()).toBe(false);
