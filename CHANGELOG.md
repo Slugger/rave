@@ -113,6 +113,20 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Office attachment previews** (optional, `OFFICE_CONVERTER_URL`). Word, Excel, PowerPoint,
+  OpenDocument (Writer, Calc, Impress) and RTF attachments open in the attachment preview: a
+  [Gotenberg](https://gotenberg.dev) server turns them into PDF with LibreOffice
+  (`GET /api/messages/{folder}/{uid}/attachments/{index}/preview.pdf`) and the pdf.js preview shows
+  it (*Converting the document…* the first time). Content type and file name must agree on an
+  office format (`.doc`, `.docx`, `.odt`, `.rtf`, `.xls`, `.xlsx`, `.ods`, `.ppt`, `.pptx`, `.odp`);
+  at most `OFFICE_PREVIEW_MAX_MB` (25), `OFFICE_PREVIEW_TIMEOUT_SECS` (60) and
+  `OFFICE_PREVIEW_CONCURRENCY` (2) at a time. The PDFs are cached per user under
+  `DATA_DIR/<user>/office-preview/` by a hash of the file (a moved message still hits), up to
+  `OFFICE_PREVIEW_CACHE_MB` (500), least recently viewed removed first; left out of exports.
+  Health lists `office_preview` when on; without it nothing changes. Stack: `compose.office.yml`
+  (`gotenberg/gotenberg:9.12.0-libreoffice` on the internal network only, no URL downloads,
+  webhooks or PDF stages, LibreOffice refused every outgoing address, macros off, memory capped).
+  Office attachments also get document, spreadsheet and presentation icons.
 - **Server side of the Android app** ([docs/android.md](docs/android.md)). Notifications through a
   push relay (`NATIVE_PUSH_RELAY`, off by default): the app registers a device with its own Web
   Push keys (`POST /api/push/native`, `DELETE /api/push/native/{device_id}`, V076), and Rave sends

@@ -1,0 +1,60 @@
+# Optional: previews of Office and OpenDocument attachments (Word, Excel,
+# PowerPoint, Writer, Calc, Impress, RTF). Gotenberg turns the file into a PDF
+# with LibreOffice and Rave shows it like an attached PDF. Off by default. Add
+# it to COMPOSE_FILE in .env, then start:
+#
+#   COMPOSE_FILE=docker-compose.yml:compose.office.yml
+#
+#   docker compose up -d
+#
+# See README, "Office previews".
+services:
+  gotenberg:
+    # The LibreOffice-only variant (no Chromium). Pinned: raise deliberately.
+    image: ${GOTENBERG_IMAGE:-gotenberg/gotenberg:9.12.0-libreoffice}
+    restart: unless-stopped
+    command:
+      - gotenberg
+      - --gotenberg-hide-banner=true
+      # Only LibreOffice conversions: no URL downloads, webhooks or PDF
+      # post-processing that could make it reach out or do more than convert.
+      - --api-disable-download-from=true
+      - --webhook-disable=true
+      - --pdf-disable-routes=true
+      - --pdf-disable-stages=true
+      # LibreOffice may not fetch anything a document links to (style sheets,
+      # URLs opened by macros): every address is refused, public or private.
+      # The images and other content a document links to are never loaded.
+      - --libreoffice-deny-public-ips=true
+      - --libreoffice-deny-private-ips=true
+      - --libreoffice-deny-list=.*
+      # Macros never run (the default; stated so it stays that way).
+      - --libreoffice-enable-macros=false
+      # A runaway document fails alone instead of the container being killed.
+      - --libreoffice-max-memory=${GOTENBERG_LIBREOFFICE_MEMORY:-700MB}
+      # Started on the first preview and stopped when idle, so it costs
+      # memory only while people look at documents.
+      - --libreoffice-auto-start=false
+      - --libreoffice-idle-shutdown-timeout=15m
+      - --libreoffice-max-queue-size=8
+      - --api-timeout=${OFFICE_PREVIEW_TIMEOUT_SECS:-60}s
+      # Above OFFICE_PREVIEW_MAX_MB (Rave sends nothing larger).
+      - --api-body-limit=100MB
+    mem_limit: ${GOTENBERG_MEMORY:-1g}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    # No published port and no internet (the internal network has no way
+    # out): it converts untrusted files. Only Rave reaches it.
+    networks:
+      - internal
+  rave:
+    environment:
+      OFFICE_CONVERTER_URL: http://gotenberg:3000

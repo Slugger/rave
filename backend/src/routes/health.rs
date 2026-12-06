@@ -22,16 +22,17 @@ pub struct HealthResponse {
 pub async fn health_check(
     Extension(config): Extension<Arc<AppConfig>>,
     Extension(fetch): Extension<Option<Arc<crate::fetch::FetchService>>>,
+    Extension(office): Extension<Option<Arc<crate::office_preview::OfficePreview>>>,
 ) -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok".to_string(),
-        capabilities: capabilities(&config, fetch.is_some()),
+        capabilities: capabilities(&config, fetch.is_some(), office.is_some()),
         native_push_relay: crate::native_push::relay_url(&config),
     })
 }
 
 /// The optional features this server has on.
-pub fn capabilities(config: &AppConfig, fetch: bool) -> Vec<&'static str> {
+pub fn capabilities(config: &AppConfig, fetch: bool, office_preview: bool) -> Vec<&'static str> {
     let mut capabilities: Vec<&'static str> = Vec::new();
     if crate::image_proxy::global().is_some() {
         capabilities.push("image_proxy");
@@ -64,6 +65,10 @@ pub fn capabilities(config: &AppConfig, fetch: bool) -> Vec<&'static str> {
     if crate::native_push::relay_url(config).is_some() {
         capabilities.push("native_push");
     }
+    // Office attachments previewed as PDF (OFFICE_CONVERTER_URL).
+    if office_preview {
+        capabilities.push("office_preview");
+    }
     capabilities
 }
 
@@ -74,10 +79,17 @@ mod tests {
     #[test]
     fn native_push_is_a_capability_when_a_relay_is_set() {
         let mut config: crate::config::AppConfig = figment::Figment::new().extract().unwrap();
-        assert!(!super::capabilities(&config, false).contains(&"native_push"));
+        assert!(!super::capabilities(&config, false, false).contains(&"native_push"));
         config.native_push_relay = Some("https://push.rave.example".into());
-        assert!(super::capabilities(&config, false).contains(&"native_push"));
+        assert!(super::capabilities(&config, false, false).contains(&"native_push"));
         assert_eq!(crate::native_push::relay_url(&config).as_deref(), Some("https://push.rave.example"));
+    }
+
+    #[test]
+    fn office_preview_is_a_capability_when_a_converter_is_set() {
+        let config: crate::config::AppConfig = figment::Figment::new().extract().unwrap();
+        assert!(!super::capabilities(&config, false, false).contains(&"office_preview"));
+        assert!(super::capabilities(&config, false, true).contains(&"office_preview"));
     }
 
     use crate::routes::{AppServices, create_router};
@@ -165,6 +177,11 @@ mod tests {
             tika_ocr: false,
             tika_min_image_bytes: 30 * 1024,
             tika_generation: 0,
+            office_converter_url: None,
+            office_preview_max_mb: 25,
+            office_preview_timeout_secs: 60,
+            office_preview_cache_mb: 500,
+            office_preview_concurrency: 2,
             server_search: "auto".into(),
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
@@ -235,6 +252,7 @@ mod tests {
             server_db: Arc::new(crate::db::server::ServerDb::open_in_memory()),
             fetch: None,
             admin: Default::default(),
+            office_preview: None,
         });
 
         let response = app
@@ -264,8 +282,8 @@ mod tests {
         // With SMTP_HOST, addresses without a route of their own can send.
         let mut with_smtp = (*config).clone();
         with_smtp.smtp_host = Some("smtp.example.com".into());
-        assert!(super::capabilities(&with_smtp, false).contains(&"smtp_default"));
+        assert!(super::capabilities(&with_smtp, false, false).contains(&"smtp_default"));
         with_smtp.smtp_host = Some(" ".into());
-        assert!(!super::capabilities(&with_smtp, false).contains(&"smtp_default"));
+        assert!(!super::capabilities(&with_smtp, false, false).contains(&"smtp_default"));
     }
 }

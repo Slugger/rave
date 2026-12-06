@@ -91,6 +91,11 @@
             tika_ocr: false,
             tika_min_image_bytes: 30 * 1024,
             tika_generation: 0,
+            office_converter_url: None,
+            office_preview_max_mb: 25,
+            office_preview_timeout_secs: 60,
+            office_preview_cache_mb: 500,
+            office_preview_concurrency: 2,
             server_search: "auto".into(),
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
@@ -173,6 +178,11 @@
             tika_ocr: false,
             tika_min_image_bytes: 30 * 1024,
             tika_generation: 0,
+            office_converter_url: None,
+            office_preview_max_mb: 25,
+            office_preview_timeout_secs: 60,
+            office_preview_cache_mb: 500,
+            office_preview_concurrency: 2,
             server_search: "auto".into(),
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
@@ -255,6 +265,11 @@
             tika_ocr: false,
             tika_min_image_bytes: 30 * 1024,
             tika_generation: 0,
+            office_converter_url: None,
+            office_preview_max_mb: 25,
+            office_preview_timeout_secs: 60,
+            office_preview_cache_mb: 500,
+            office_preview_concurrency: 2,
             server_search: "auto".into(),
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
@@ -451,6 +466,11 @@
             tika_ocr: false,
             tika_min_image_bytes: 30 * 1024,
             tika_generation: 0,
+            office_converter_url: None,
+            office_preview_max_mb: 25,
+            office_preview_timeout_secs: 60,
+            office_preview_cache_mb: 500,
+            office_preview_concurrency: 2,
             server_search: "auto".into(),
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
@@ -533,6 +553,11 @@
             tika_ocr: false,
             tika_min_image_bytes: 30 * 1024,
             tika_generation: 0,
+            office_converter_url: None,
+            office_preview_max_mb: 25,
+            office_preview_timeout_secs: 60,
+            office_preview_cache_mb: 500,
+            office_preview_concurrency: 2,
             server_search: "auto".into(),
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
@@ -585,6 +610,7 @@
             server_db: Arc::new(crate::db::server::ServerDb::open_in_memory()),
             fetch: None,
             admin: Default::default(),
+            office_preview: None,
         }
     }
 
@@ -7260,5 +7286,242 @@ exit 0
             let (_, body) = env.call("GET", "/api/health", &bob, None).await;
             assert!(body["capabilities"].as_array().unwrap().iter().any(|c| c == "admin"));
             assert!(body["capabilities"].as_array().unwrap().iter().any(|c| c == "password_change"));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Office attachment previews (OFFICE_CONVERTER_URL)
+    // -----------------------------------------------------------------------
+
+    mod office_preview {
+        use super::*;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+        #[derive(Clone, Copy)]
+        enum Fake {
+            Pdf,
+            Status(u16),
+            Slow(Duration),
+            NotPdf,
+        }
+
+        /// A fake Gotenberg; returns its URL and the number of conversions it got.
+        async fn fake_gotenberg(mode: Fake) -> (String, Arc<AtomicUsize>) {
+            use axum::routing::post;
+            let hits = Arc::new(AtomicUsize::new(0));
+            let counter = hits.clone();
+            let app = axum::Router::new().route(
+                "/forms/libreoffice/convert",
+                post(move |headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+                    let counter = counter.clone();
+                    async move {
+                        counter.fetch_add(1, Ordering::SeqCst);
+                        let ct = headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+                        assert!(ct.starts_with("multipart/form-data; boundary="), "{ct}");
+                        let text = String::from_utf8_lossy(&body).to_string();
+                        // A fixed name: only the extension comes from the mail.
+                        let ext = text
+                            .split("filename=\"document.")
+                            .nth(1)
+                            .and_then(|r| r.split('"').next())
+                            .expect("a files part named document.<ext>")
+                            .to_string();
+                        assert!(text.contains("name=\"files\""));
+                        match mode {
+                            Fake::Pdf => (StatusCode::OK, format!("%PDF-1.7 converted {ext}")),
+                            Fake::Status(s) => (StatusCode::from_u16(s).unwrap(), "error".to_string()),
+                            Fake::Slow(d) => {
+                                tokio::time::sleep(d).await;
+                                (StatusCode::OK, "%PDF-1.7 late".to_string())
+                            }
+                            Fake::NotPdf => (StatusCode::OK, "<html>nope</html>".to_string()),
+                        }
+                    }
+                }),
+            );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+            (format!("http://{addr}"), hits)
+        }
+
+        fn attachment(filename: &str, content_type: &str, data: &[u8]) -> ImapAttachment {
+            ImapAttachment {
+                filename: Some(filename.to_string()),
+                content_type: content_type.to_string(),
+                size: data.len(),
+                data: data.to_vec(),
+                content_id: None,
+            }
+        }
+
+        struct Env {
+            app: axum::Router,
+            headers: Vec<(&'static str, String)>,
+            inbox_id: String,
+            data_dir: TempDir,
+            _static_dir: TempDir,
+        }
+
+        impl Env {
+            /// Messages 42 and 43 in INBOX, each with `attachments`; the
+            /// converter at `url` (none: the feature is off).
+            fn new(url: Option<&str>, attachments: Vec<ImapAttachment>, max_bytes: u64, timeout: Duration) -> Env {
+                let static_dir = setup_static_dir();
+                let data_dir = TempDir::new().unwrap();
+                let data = data_dir.path().to_str().unwrap().to_string();
+                let config = test_config_with_imap(static_dir.path().to_str().unwrap(), &data);
+                let store = test_store();
+                let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+                let inbox_id = crate::folder_cipher::FolderCipher::from_session_token(&token).encrypt("INBOX");
+                provision_user_db(&data, &crate::auth::user_data::hash_email("alice@example.com"));
+                let body = |uid| ImapMessageBody {
+                    uid,
+                    text_plain: Some("text".to_string()),
+                    text_html: None,
+                    attachments: attachments.clone(),
+                    raw_headers: String::new(),
+                    pgp_status: None,
+                };
+                let imap_client: Arc<dyn ImapClient> = Arc::new(MockImapClient::new().with_bodies(vec![body(42), body(43)]));
+                let office_preview = url.map(|u| {
+                    Arc::new(crate::office_preview::OfficePreview::new(u, &data, max_bytes, timeout, 10 * 1024 * 1024, 2).unwrap())
+                });
+                let app = create_router(AppServices {
+                    config,
+                    store,
+                    imap_client,
+                    search_engine: test_search_engine(&data),
+                    db_pool_manager: test_db_pool_manager(&data),
+                    office_preview,
+                    ..test_services("/tmp")
+                });
+                Env { app, headers: auth_headers(&browser_id, &account_id, &token), inbox_id: inbox_id.to_string(), data_dir, _static_dir: static_dir }
+            }
+
+            async fn get(&self, uid: u32, index: usize, authed: bool) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+                let mut req = Request::builder()
+                    .uri(format!("/api/messages/{}/{uid}/attachments/{index}/preview.pdf", self.inbox_id))
+                    .header("x-requested-with", "XMLHttpRequest");
+                if authed {
+                    for (name, value) in &self.headers {
+                        req = req.header(*name, value);
+                    }
+                }
+                let response = self.app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+                let (status, headers) = (response.status(), response.headers().clone());
+                let body = response.into_body().collect().await.unwrap().to_bytes().to_vec();
+                (status, headers, body)
+            }
+
+            fn cached_files(&self) -> usize {
+                let dir = self
+                    .data_dir
+                    .path()
+                    .join(crate::auth::user_data::hash_email("alice@example.com"))
+                    .join(crate::office_preview::CACHE_DIR);
+                std::fs::read_dir(dir).map(|d| d.count()).unwrap_or(0)
+            }
+        }
+
+        const MB: u64 = 1024 * 1024;
+
+        #[tokio::test]
+        async fn converts_an_office_attachment_and_serves_the_cached_pdf_after() {
+            let (url, hits) = fake_gotenberg(Fake::Pdf).await;
+            let env = Env::new(Some(&url), vec![attachment("Report \"Q3\".docx", DOCX, b"PK fake docx")], MB, Duration::from_secs(5));
+
+            let (status, headers, body) = env.get(42, 0, true).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(headers.get("content-type").unwrap(), "application/pdf");
+            assert_eq!(headers.get("content-disposition").unwrap(), "inline; filename=\"Report Q3.pdf\"");
+            assert_eq!(headers.get("x-content-type-options").unwrap(), "nosniff");
+            assert_eq!(body, b"%PDF-1.7 converted docx");
+            assert_eq!(hits.load(Ordering::SeqCst), 1);
+            assert_eq!(env.cached_files(), 1);
+
+            // Opened again, and the same file in another message (moved
+            // mail has a new UID): from the cache.
+            let (status, _, body) = env.get(42, 0, true).await;
+            assert_eq!((status, body.as_slice()), (StatusCode::OK, b"%PDF-1.7 converted docx".as_slice()));
+            let (status, _, _) = env.get(43, 0, true).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(hits.load(Ordering::SeqCst), 1);
+        }
+
+        #[tokio::test]
+        async fn only_office_types_are_sent() {
+            let (url, hits) = fake_gotenberg(Fake::Pdf).await;
+            let env = Env::new(
+                Some(&url),
+                vec![
+                    attachment("photo.png", "image/png", b"png"),
+                    attachment("setup.exe", "application/octet-stream", b"MZ"),
+                    attachment("setup.exe", DOCX, b"MZ"),
+                    attachment("data.csv", "text/csv", b"a,b"),
+                    attachment("budget.xlsx", "application/octet-stream", b"PK xlsx"),
+                ],
+                MB,
+                Duration::from_secs(5),
+            );
+            for i in 0..4 {
+                let (status, _, _) = env.get(42, i, true).await;
+                assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "attachment {i}");
+            }
+            assert_eq!(hits.load(Ordering::SeqCst), 0);
+            // A generic type with an office name is converted as that type.
+            let (status, _, body) = env.get(42, 4, true).await;
+            assert_eq!((status, body.as_slice()), (StatusCode::OK, b"%PDF-1.7 converted xlsx".as_slice()));
+        }
+
+        #[tokio::test]
+        async fn too_large_attachments_are_refused() {
+            let (url, hits) = fake_gotenberg(Fake::Pdf).await;
+            let env = Env::new(Some(&url), vec![attachment("big.odt", "application/vnd.oasis.opendocument.text", &[0u8; 64])], 32, Duration::from_secs(5));
+            let (status, _, body) = env.get(42, 0, true).await;
+            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+            let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(json["error"]["code"], "PREVIEW_TOO_LARGE");
+            assert_eq!(hits.load(Ordering::SeqCst), 0);
+        }
+
+        #[tokio::test]
+        async fn converter_failures_have_their_own_status_and_are_not_cached() {
+            for (mode, expected) in [
+                (Fake::Status(422), StatusCode::UNPROCESSABLE_ENTITY),
+                (Fake::Status(400), StatusCode::UNPROCESSABLE_ENTITY),
+                (Fake::Status(503), StatusCode::SERVICE_UNAVAILABLE),
+                (Fake::Status(500), StatusCode::BAD_GATEWAY),
+                (Fake::NotPdf, StatusCode::BAD_GATEWAY),
+                (Fake::Slow(Duration::from_secs(3)), StatusCode::GATEWAY_TIMEOUT),
+            ] {
+                let (url, _) = fake_gotenberg(mode).await;
+                let env = Env::new(Some(&url), vec![attachment("a.doc", "application/msword", b"doc")], MB, Duration::from_secs(1));
+                let (status, headers, _) = env.get(42, 0, true).await;
+                assert_eq!(status, expected);
+                assert_eq!(headers.get("content-type").unwrap(), "application/json");
+                assert_eq!(env.cached_files(), 0);
+            }
+            // Nothing listening.
+            let dead = crate::search::tika::tests::dead_url().await;
+            let env = Env::new(Some(&dead), vec![attachment("a.doc", "application/msword", b"doc")], MB, Duration::from_secs(1));
+            assert_eq!(env.get(42, 0, true).await.0, StatusCode::SERVICE_UNAVAILABLE);
+        }
+
+        #[tokio::test]
+        async fn needs_a_session_and_the_feature() {
+            let (url, hits) = fake_gotenberg(Fake::Pdf).await;
+            let env = Env::new(Some(&url), vec![attachment("a.docx", DOCX, b"PK")], MB, Duration::from_secs(5));
+            assert_eq!(env.get(42, 0, false).await.0, StatusCode::UNAUTHORIZED);
+            assert_eq!(env.get(42, 5, true).await.0, StatusCode::NOT_FOUND);
+            assert_eq!(env.get(99, 0, true).await.0, StatusCode::NOT_FOUND);
+            assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+            let off = Env::new(None, vec![attachment("a.docx", DOCX, b"PK")], MB, Duration::from_secs(5));
+            assert_eq!(off.get(42, 0, true).await.0, StatusCode::NOT_FOUND);
         }
     }

@@ -301,6 +301,10 @@ impl<W: Write> Archive<W> {
                 let path = format!("{dst}/{file_name}");
                 // Symlinks are not followed (nothing outside the directory).
                 let Ok(t) = e.file_type() else { continue };
+                // Converted office previews: derived data, made again on view.
+                if t.is_dir() && src == dir && file_name == crate::office_preview::CACHE_DIR {
+                    continue;
+                }
                 if t.is_dir() {
                     self.dir(&path)?;
                     stack.push((e.path(), path));
@@ -503,6 +507,9 @@ mod tests {
         let user_dir = data_dir.join("aa11");
         std::fs::create_dir_all(user_dir.join("search")).unwrap();
         std::fs::write(user_dir.join("search/meta.json"), "{}").unwrap();
+        // Converted office previews: derived, left out of the export.
+        std::fs::create_dir_all(user_dir.join(crate::office_preview::CACHE_DIR)).unwrap();
+        std::fs::write(user_dir.join(crate::office_preview::CACHE_DIR).join("ab.pdf"), "%PDF-").unwrap();
         let conn = rusqlite::Connection::open(user_dir.join("db.sqlite")).unwrap();
         conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('kept');").unwrap();
         // Left open, as Rave's pool would: the row may be only in the WAL.
@@ -538,6 +545,7 @@ mod tests {
         assert_eq!(get("sieve/rave.sieve"), b"require \"fileinto\";\n");
         assert_eq!(get("rave-data/search/meta.json"), b"{}");
         assert!(!e.keys().any(|k| k.ends_with("-wal") || k.ends_with("-shm")));
+        assert!(!e.keys().any(|k| k.contains(crate::office_preview::CACHE_DIR)));
 
         // The database is a consistent copy with the row, and no snapshot is left behind.
         let db = tempfile::NamedTempFile::new().unwrap();

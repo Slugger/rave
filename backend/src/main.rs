@@ -18,6 +18,7 @@ mod link_proxy;
 mod mail_transport;
 mod mfa;
 mod net_guard;
+mod office_preview;
 mod sieve;
 mod smtp;
 mod auth;
@@ -300,6 +301,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Build the application router with auth, session, and static file serving.
+    // Office attachment previews (OFFICE_CONVERTER_URL).
+    let office_preview = office_preview::OfficePreview::from_config(&config);
+
     let app = routes::create_router(AppServices {
         config: config.clone(),
         transport,
@@ -320,6 +324,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         server_db,
         fetch: fetch_service,
         admin: Default::default(),
+        office_preview,
     });
 
     // Bind to the configured host and port.

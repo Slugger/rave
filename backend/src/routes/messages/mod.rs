@@ -8,6 +8,7 @@ pub mod types;
 pub mod invite;
 pub mod inline_image;
 pub mod unsubscribe;
+pub mod office_preview;
 use types::*;
 
 use crate::auth::session::SessionState;
@@ -1361,17 +1362,19 @@ fn attachment_content_type(content_type: &str, filename: Option<&str>, data: &[u
     if is_pdf { "application/pdf".to_string() } else { content_type.to_string() }
 }
 
-/// `GET /api/messages/:folder/:uid/attachments/:attachment_id`
-///
-/// Downloads an attachment by its index from the message.
-pub async fn download_attachment(
-    Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
-    Extension(imap_client): Extension<Arc<dyn ImapClient>>,
-    Path((folder_id, uid, attachment_id)): Path<(FolderId, u32, String)>,
-) -> Result<Response, AppError> {
-    let folder = cipher_for(&session).decrypt(&folder_id)?;
-    let creds = build_creds(&session, &config)?;
+/// Attachment `attachment_id` (its index) of a message of the session's
+/// account, fetched from IMAP: 400 for a bad index, 404 when the message or
+/// the attachment is not there.
+pub(crate) async fn fetch_attachment(
+    session: &SessionState,
+    config: &AppConfig,
+    imap_client: &Arc<dyn ImapClient>,
+    folder_id: &FolderId,
+    uid: u32,
+    attachment_id: &str,
+) -> Result<(usize, crate::imap::client::ImapAttachment), AppError> {
+    let folder = cipher_for(session).decrypt(folder_id)?;
+    let creds = build_creds(session, config)?;
 
     // Parse the attachment index.
     let index: usize = attachment_id
@@ -1399,6 +1402,20 @@ pub async fn download_attachment(
                 "Attachment {attachment_id} not found on message UID {uid}"
             ))
         })?;
+
+    Ok((index, attachment))
+}
+
+/// `GET /api/messages/:folder/:uid/attachments/:attachment_id`
+///
+/// Downloads an attachment by its index from the message.
+pub async fn download_attachment(
+    Extension(session): Extension<SessionState>,
+    Extension(config): Extension<Arc<AppConfig>>,
+    Extension(imap_client): Extension<Arc<dyn ImapClient>>,
+    Path((folder_id, uid, attachment_id)): Path<(FolderId, u32, String)>,
+) -> Result<Response, AppError> {
+    let (index, attachment) = fetch_attachment(&session, &config, &imap_client, &folder_id, uid, &attachment_id).await?;
 
     // Build the response with appropriate headers.
     let raw_filename = attachment

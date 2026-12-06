@@ -246,6 +246,12 @@ pub enum AppError {
     BadRequest(String),
     /// Service unavailable (503).
     ServiceUnavailable(String),
+    /// Any other status, with its own code (413, 415, 422, 502, 504, ...).
+    Status {
+        status: StatusCode,
+        code: &'static str,
+        message: String,
+    },
     /// `inner` with a specific code (see [`codes`]) in place of its generic
     /// one, and optionally a detail for the translated text. Made with
     /// [`AppError::with_code`]; status and message are `inner`'s.
@@ -291,6 +297,7 @@ impl AppError {
             AppError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
             AppError::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            AppError::Status { status, .. } => *status,
         }
     }
 
@@ -303,6 +310,7 @@ impl AppError {
             AppError::Unauthorized(_) => "UNAUTHORIZED",
             AppError::BadRequest(_) => "BAD_REQUEST",
             AppError::ServiceUnavailable(_) => "SERVICE_UNAVAILABLE",
+            AppError::Status { code, .. } => code,
         }
     }
 
@@ -314,7 +322,8 @@ impl AppError {
             | AppError::NotFound(msg)
             | AppError::Unauthorized(msg)
             | AppError::BadRequest(msg)
-            | AppError::ServiceUnavailable(msg) => msg,
+            | AppError::ServiceUnavailable(msg)
+            | AppError::Status { message: msg, .. } => msg,
         }
     }
 }

@@ -10,6 +10,8 @@ import {
   ChevronLeft,
   ChevronRight,
   FileText,
+  FileSpreadsheet,
+  Presentation,
   FileAudio,
   FileVideo,
   File,
@@ -23,6 +25,7 @@ import { formatFileSize } from "./utils";
 import { useTranslations } from "@/lib/i18n";
 import { IcsPreview } from "./IcsPreview";
 import type { Attachment } from "@/types/message";
+import { officeKind } from "@/lib/officeTypes";
 
 // pdf.js is large: its chunk is only fetched when a PDF is opened.
 const PdfPreview = lazy(() => import("./PdfPreview"));
@@ -51,7 +54,11 @@ function isAudioType(ct: string): boolean {
   return ct.toLowerCase().startsWith("audio/");
 }
 
-function ThumbnailIcon({ contentType }: { contentType: string }) {
+function ThumbnailIcon({ contentType, filename }: { contentType: string; filename?: string | null }) {
+  const office = officeKind(contentType, filename);
+  if (office === "spreadsheet") return <FileSpreadsheet className="size-6 text-muted-foreground" />;
+  if (office === "presentation") return <Presentation className="size-6 text-muted-foreground" />;
+  if (office === "document") return <FileText className="size-6 text-muted-foreground" />;
   if (isCalendarType(contentType)) return <CalendarDays className="size-6 text-muted-foreground" />;
   if (isPdfType(contentType) || isTextType(contentType) || isPgpType(contentType)) return <FileText className="size-6 text-muted-foreground" />;
   if (isVideoType(contentType)) return <FileVideo className="size-6 text-muted-foreground" />;
@@ -106,6 +113,8 @@ interface AttachmentPreviewerProps {
   accountId: string | null;
   initialIndex: number;
   onClose: () => void;
+  /** The server converts office files to PDF (capability `office_preview`). */
+  officePreview?: boolean;
 }
 
 export function AttachmentPreviewer({
@@ -114,6 +123,7 @@ export function AttachmentPreviewer({
   accountId,
   initialIndex,
   onClose,
+  officePreview = false,
 }: AttachmentPreviewerProps) {
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const overlayMotionProps = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
@@ -122,11 +132,14 @@ export function AttachmentPreviewer({
   const t = useTranslations("reader.attachments");
   const tc = useTranslations("common");
   const att = attachments[index];
-  const buildUrl = (attId: string) => {
-    const path = `${baseUrl}/${attId}`;
+  const buildUrl = (attId: string, suffix = "") => {
+    const path = `${baseUrl}/${attId}${suffix}`;
     return accountId ? `${path}?account_id=${encodeURIComponent(accountId)}` : path;
   };
   const url = buildUrl(att.id);
+  // Office files are converted to PDF by the server and shown like PDFs.
+  const asOffice = officePreview && officeKind(att.content_type, att.filename) !== null;
+  const asPdf = asOffice || isPdfType(att.content_type);
 
   const goPrev = useCallback(() => setIndex((i) => Math.max(0, i - 1)), [setIndex]);
   const goNext = useCallback(
@@ -249,7 +262,7 @@ export function AttachmentPreviewer({
                         className="size-full object-cover"
                       />
                     ) : (
-                      <ThumbnailIcon contentType={thumb.content_type} />
+                      <ThumbnailIcon contentType={thumb.content_type} filename={thumb.filename} />
                     )}
                   </button>
                 );
@@ -261,7 +274,7 @@ export function AttachmentPreviewer({
           <div
             className={cn(
               "flex min-h-0 flex-1 items-center justify-center overflow-auto",
-              isPdfType(att.content_type) ? "p-0" : "p-4",
+              asPdf ? "p-0" : "p-4",
             )}
           >
             {att.content_type.startsWith("image/") ? (
@@ -271,6 +284,15 @@ export function AttachmentPreviewer({
                 alt={att.filename ?? t("attachment")}
                 className="max-h-full max-w-full object-contain"
               />
+            ) : asOffice ? (
+              <Suspense fallback={<p className="text-sm text-muted-foreground">{t("converting")}</p>}>
+                <PdfPreview
+                  key={`${url}#office`}
+                  url={buildUrl(att.id, "/preview.pdf")}
+                  loadingText={t("converting")}
+                  fallback={<DownloadFallback url={url} filename={att.filename} message={t("officeUnavailable")} />}
+                />
+              </Suspense>
             ) : isPdfType(att.content_type) ? (
               <Suspense fallback={<p className="text-sm text-muted-foreground">{t("loading")}</p>}>
                 <PdfPreview

@@ -30,7 +30,7 @@ Contents: [Quick start](#quick-start) · [Users](#users) · [Sending](#sending) 
 [Connecting accounts](#connecting-accounts) · [HTTPS](#https) · [Several users](#several-users) ·
 [Using an existing Maildir](#using-an-existing-maildir) · [Native mail apps](#native-mail-apps-imaps) ·
 [Filters and vacation](#filters-and-vacation) · [Backup and restore](#backup-and-restore) ·
-[Upgrading](#upgrading) · [Resources](#resources) ·
+[Upgrading](#upgrading) · [Resources](#resources) · [Office previews](#office-previews) ·
 [Coming from Gmail's "Check mail from other accounts"](#coming-from-gmails-check-mail-from-other-accounts) ·
 [Testing](#testing)
 
@@ -587,7 +587,7 @@ docker compose up -d
 
 Rave runs its database migrations on start; with `SESSION_PERSIST=true` nobody is signed out.
 Read the [changelog](../../CHANGELOG.md) first: some releases rebuild the search index in the
-background. The Dovecot and Tika images are pinned (`DOVECOT_IMAGE`, `TIKA_IMAGE`); raise them
+background. The Dovecot and Tika images are pinned (`DOVECOT_IMAGE`, `TIKA_IMAGE`; Gotenberg's too, `GOTENBERG_IMAGE`); raise them
 deliberately, and back up before a new Dovecot version.
 
 ## Resources
@@ -597,6 +597,7 @@ deliberately, and back up before a new Dovecot version.
 | Rave | 150–500 MB | Grows with the number of users and open mailboxes; fetching holds up to `FETCH_MAX_PARALLEL_DOWNLOADS` × `FETCH_MAX_MESSAGE_MB` at once. |
 | Dovecot | 50–200 MB | ARGON2ID costs 64 MB for a moment per password check (each IMAP login; not cached). |
 | Tika | up to `TIKA_MEMORY` (1.5 GB; 2.5 GB with OCR) | Java; the parser's heap is 1 GB (`tika/tika-config.xml`). Busiest while old mail is read for the first time. With OCR, Tesseract runs beside it. |
+| Gotenberg (optional) | up to `GOTENBERG_MEMORY` (1 GB) | Only with `compose.office.yml`. LibreOffice starts on the first preview and stops after 15 idle minutes; about 50 MB while stopped. |
 
 So about 2 GB of RAM in all, and 1–2 CPU cores. Disk: the mail itself, plus Rave's cache and
 index, which for a mailbox whose bodies are all cached is roughly as large again.
@@ -660,6 +661,51 @@ the look-through (*looking for attachments to read again*) and then the usual *x
 with attachments read*. New language data is invisible to Rave: after adding languages, bump
 `TIKA_GENERATION` in `.env` (1, 2, ...) to have the attachments that gave no text read again.
 *Rebuild search index* still reads everything again.
+
+## Office previews
+
+Word, Excel, PowerPoint, OpenDocument (Writer, Calc, Impress) and RTF attachments can open in the
+attachment preview like a PDF: [Gotenberg](https://gotenberg.dev) turns them into PDF with
+LibreOffice, and Rave shows the PDF with the same viewer. Off by default. In `.env`:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:compose.office.yml   # with other overrides: join them with ':'
+#GOTENBERG_MEMORY=1g
+#OFFICE_PREVIEW_MAX_MB=25
+#OFFICE_PREVIEW_CACHE_MB=500
+```
+
+then `docker compose up -d`. The override adds a `gotenberg` service
+(`gotenberg/gotenberg:9.12.0-libreoffice`, the variant without Chromium, about 1 GB to download)
+and sets `OFFICE_CONVERTER_URL=http://gotenberg:3000` for Rave; `/api/health` then lists
+`office_preview`, and the preview shows *Converting the document for preview…* the first time
+(usually under a second, longer for large spreadsheets and presentations or when LibreOffice has
+to start). To turn it off, take the override out of `COMPOSE_FILE` and `docker compose up -d`.
+
+**What is sent.** Only attachments whose content type and file name agree on `.doc`, `.docx`,
+`.odt`, `.rtf`, `.xls`, `.xlsx`, `.ods`, `.ppt`, `.pptx` or `.odp` (a generic
+`application/octet-stream` goes by the name; CSV stays a text preview), up to
+`OFFICE_PREVIEW_MAX_MB` (25 MB), named `document.<ext>` (the real name is not sent), at most
+`OFFICE_PREVIEW_CONCURRENCY` (2) at a time, each within `OFFICE_PREVIEW_TIMEOUT_SECS` (60 s).
+The answer must be a PDF and is only ever served as `application/pdf` to the pdf.js viewer. An
+encrypted, damaged, too large or timed-out document shows *Download* instead.
+
+**Isolation.** Attachments are untrusted, so Gotenberg gets no published port and sits only on the
+`internal` network, which has no way out; Rave is the only thing that reaches it. Its own settings
+(`command:` in `compose.office.yml`) also turn off everything but LibreOffice conversion
+(`--api-disable-download-from`, `--webhook-disable`, `--pdf-disable-routes`,
+`--pdf-disable-stages`), refuse every address LibreOffice might request
+(`--libreoffice-deny-public-ips`, `--libreoffice-deny-private-ips`, `--libreoffice-deny-list=.*`;
+Gotenberg never loads the images and other content a document links to), keep macros off
+(`--libreoffice-enable-macros=false`) and cap LibreOffice's memory
+(`--libreoffice-max-memory`, `GOTENBERG_LIBREOFFICE_MEMORY`, 700 MB: a runaway document fails
+alone). The container runs with all capabilities dropped and `no-new-privileges`.
+
+**Cache.** Converted PDFs are kept per user in `DATA_DIR/<user>/office-preview/` (in the
+`rave-data` volume), keyed by a hash of the attachment, so opening it again or after moving the
+message does not convert again. Up to `OFFICE_PREVIEW_CACHE_MB` (500 MB) per user, the least
+recently viewed removed first; `0` keeps none. The cache is not part of an export and goes with
+the user's data when they are deleted.
 
 ## Coming from Gmail's "Check mail from other accounts"
 
@@ -750,6 +796,7 @@ search, the text PDF still is, and a new mail's scanned PDF and PNG are found di
 | `compose.build.yml` | Build Rave from this checkout. |
 | `compose.imaps.yml` | Publish IMAPS for native apps. |
 | `compose.ocr.yml` | OCR for scanned PDFs and images (builds `tika/Dockerfile`). |
+| `compose.office.yml` | Previews of Office and OpenDocument attachments (Gotenberg). |
 | `dovecot/dovecot.conf` | Dovecot 2.4: passwd-file users, IMAP/LMTP/ManageSieve, Sieve, no FTS. |
 | `dovecot/start.sh` | Writes the storage settings from `.env`, then starts Dovecot. |
 | `tika/tika-config.xml` | Tika's memory and time limits. |

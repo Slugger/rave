@@ -1606,6 +1606,8 @@
       "previewFailed": "Det gick inte att läsa in förhandsgranskningen.",
       "loading": "Läser in…",
       "pdfUnavailable": "Den här PDF-filen kan inte visas här (den kan vara lösenordsskyddad eller skadad).",
+      "converting": "Dokumentet konverteras för förhandsgranskning…",
+      "officeUnavailable": "Det här dokumentet kan inte förhandsgranskas här (det kan vara lösenordsskyddat, skadat eller för stort).",
       "pdfPage": "Sida {page} av {total}",
       "zoomIn": "Zooma in",
       "zoomOut": "Zooma ut",

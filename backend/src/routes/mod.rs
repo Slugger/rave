@@ -209,6 +209,8 @@ pub struct AppServices {
     pub fetch: Option<Arc<crate::fetch::FetchService>>,
     /// Administrators' re-authentications and rate limits.
     pub admin: Arc<admin::AdminState>,
+    /// Office attachment previews; `None` without OFFICE_CONVERTER_URL.
+    pub office_preview: Option<Arc<crate::office_preview::OfficePreview>>,
 }
 
 /// Lets handlers take a single `AppServices` param instead of one `Extension<Arc<X>>`
@@ -258,6 +260,7 @@ where
             server_db: ext!(Arc<crate::db::server::ServerDb>),
             fetch: ext!(Option<Arc<crate::fetch::FetchService>>),
             admin: ext!(Arc<admin::AdminState>),
+            office_preview: ext!(Option<Arc<crate::office_preview::OfficePreview>>),
         })
     }
 }
@@ -283,6 +286,7 @@ pub fn create_router(svc: AppServices) -> Router {
         server_db,
         fetch,
         admin,
+        office_preview,
     } = svc;
     let key_extractor = RealIpKeyExtractor {
         trusted: parse_trusted_proxies(&config.trusted_proxies),
@@ -432,6 +436,10 @@ pub fn create_router(svc: AppServices) -> Router {
         .route(
             "/messages/{folder}/{uid}/attachments/{attachment_id}",
             get(messages::download_attachment),
+        )
+        .route(
+            "/messages/{folder}/{uid}/attachments/{attachment_id}/preview.pdf",
+            get(messages::office_preview::preview_pdf),
         )
         .route(
             "/inline/{key}/{part}/{name}",
@@ -743,6 +751,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .layer(Extension(server_db))
         .layer(Extension(fetch))
         .layer(Extension(admin))
+        .layer(Extension(office_preview))
         .layer(Extension(Arc::new(crate::auth::app_tokens::AppTokenState::default())))
         .layer(Extension(config.clone()))
         .layer(compression_layer())

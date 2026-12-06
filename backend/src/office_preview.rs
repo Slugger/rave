@@ -1,0 +1,467 @@
+//! Office attachment previews: Word, Excel, PowerPoint, OpenDocument and RTF
+//! files are turned into PDF by a Gotenberg server (LibreOffice,
+//! `OFFICE_CONVERTER_URL`) and shown with the same pdf.js preview as PDFs.
+//!
+//! Attachments are untrusted: only types on the allow-list (content type and
+//! file name extension must agree) and up to `OFFICE_PREVIEW_MAX_MB` are sent,
+//! only to the configured URL (redirects are refused), under a fixed file name
+//! (`document.<ext>`), at most `OFFICE_PREVIEW_CONCURRENCY` at a time. The
+//! reply is read up to a limit, must be a PDF, and is only ever served as
+//! `application/pdf`. Gotenberg itself runs without network access (see
+//! deploy/stack/compose.office.yml).
+//!
+//! Converted PDFs are cached per user under `DATA_DIR/<user>/office-preview/`,
+//! keyed by a hash of the attachment's bytes (so a moved message still hits),
+//! up to `OFFICE_PREVIEW_CACHE_MB` per user, the least recently viewed removed
+//! first. The cache is left out of exports (it is derived data) and goes with
+//! the user's directory when the user is deleted.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use sha2::{Digest, Sha256};
+use tokio::sync::Semaphore;
+
+use crate::config::AppConfig;
+
+/// The cache directory's name under the user's data directory.
+pub const CACHE_DIR: &str = "office-preview";
+
+/// Largest PDF accepted from the converter.
+const MAX_PDF_BYTES: usize = 200 * 1024 * 1024;
+
+/// The office formats previewed: file name extension and the content types
+/// that name it.
+const FORMATS: &[(&str, &[&str])] = &[
+    ("doc", &["application/msword"]),
+    ("docx", &["application/vnd.openxmlformats-officedocument.wordprocessingml.document"]),
+    ("odt", &["application/vnd.oasis.opendocument.text"]),
+    ("rtf", &["application/rtf", "text/rtf", "application/x-rtf", "text/richtext"]),
+    ("xls", &["application/vnd.ms-excel"]),
+    ("xlsx", &["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]),
+    ("ods", &["application/vnd.oasis.opendocument.spreadsheet"]),
+    ("ppt", &["application/vnd.ms-powerpoint"]),
+    ("pptx", &["application/vnd.openxmlformats-officedocument.presentationml.presentation"]),
+    ("odp", &["application/vnd.oasis.opendocument.presentation"]),
+];
+
+/// Content types mail programs use when they do not know better; the file
+/// name extension decides for those.
+const GENERIC_TYPES: &[&str] = &[
+    "application/octet-stream",
+    "binary/octet-stream",
+    "application/binary",
+    "application/unknown",
+    "application/x-unknown",
+    "application/zip",
+    "application/x-zip-compressed",
+];
+
+fn base_type(content_type: &str) -> String {
+    content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase()
+}
+
+fn extension_of(filename: &str) -> Option<String> {
+    let name = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
+    let (stem, ext) = name.rsplit_once('.')?;
+    (!stem.is_empty() && !ext.is_empty()).then(|| ext.to_ascii_lowercase())
+}
+
+/// The extension LibreOffice is told the attachment has, when it is an
+/// office file to preview; `None` otherwise. Content type and name must
+/// agree: an office type with an office (or no) extension, or a generic type
+/// with an office extension. An office type with another extension (`.exe`)
+/// is refused.
+pub fn office_extension(content_type: &str, filename: Option<&str>) -> Option<&'static str> {
+    let ct = base_type(content_type);
+    let by_type = FORMATS.iter().find(|(_, types)| types.contains(&ct.as_str())).map(|(ext, _)| *ext);
+    let ext = filename.and_then(extension_of);
+    let by_name = ext.as_deref().and_then(|e| FORMATS.iter().find(|(x, _)| *x == e).map(|(x, _)| *x));
+    match (by_type, by_name, ext.is_some()) {
+        // The name decides between related types (a .docx sent as msword).
+        (Some(_), Some(name), _) => Some(name),
+        (Some(t), None, false) => Some(t),
+        (Some(_), None, true) => None,
+        (None, Some(name), _) if GENERIC_TYPES.contains(&ct.as_str()) => Some(name),
+        _ => None,
+    }
+}
+
+/// Why no PDF could be made.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConvertError {
+    /// The converter is not reachable (connection refused, DNS, 503, a redirect).
+    Down(String),
+    /// No free slot in time, or the converter took longer than the timeout.
+    Timeout,
+    /// The converter cannot read this file (400, 422: encrypted, corrupt).
+    Unreadable(u16),
+    /// The converter failed otherwise, or did not answer with a PDF.
+    Failed(String),
+}
+
+impl std::fmt::Display for ConvertError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConvertError::Down(e) => write!(f, "office converter unreachable: {e}"),
+            ConvertError::Timeout => write!(f, "office conversion timed out"),
+            ConvertError::Unreadable(s) => write!(f, "the converter cannot read the file (HTTP {s})"),
+            ConvertError::Failed(e) => write!(f, "office conversion failed: {e}"),
+        }
+    }
+}
+
+/// A Gotenberg server and the rules for what is sent to it.
+pub struct OfficePreview {
+    /// `<OFFICE_CONVERTER_URL>/forms/libreoffice/convert`
+    endpoint: url::Url,
+    http: reqwest::Client,
+    pub max_bytes: u64,
+    pub timeout: Duration,
+    /// Per user, bytes.
+    cache_bytes: u64,
+    slots: Semaphore,
+    data_dir: PathBuf,
+}
+
+impl OfficePreview {
+    pub fn new(base: &str, data_dir: &str, max_bytes: u64, timeout: Duration, cache_bytes: u64, concurrency: usize) -> Result<Self, String> {
+        let mut base = url::Url::parse(base).map_err(|e| format!("{base}: {e}"))?;
+        if !matches!(base.scheme(), "http" | "https") || base.host_str().is_none() {
+            return Err(format!("{base}: not an http(s) URL"));
+        }
+        if !base.path().ends_with('/') {
+            let path = format!("{}/", base.path());
+            base.set_path(&path);
+        }
+        let endpoint = base.join("forms/libreoffice/convert").map_err(|e| e.to_string())?;
+        let http = reqwest::Client::builder()
+            // Only the configured server ever gets an attachment.
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(5))
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            endpoint,
+            http,
+            max_bytes,
+            timeout: timeout.max(Duration::from_secs(1)),
+            cache_bytes,
+            slots: Semaphore::new(concurrency.max(1)),
+            data_dir: PathBuf::from(data_dir),
+        })
+    }
+
+    /// From the config (`OFFICE_CONVERTER_URL`); unset or empty is off, a bad
+    /// URL is logged and leaves it off.
+    pub fn from_config(config: &AppConfig) -> Option<Arc<Self>> {
+        let url = config.office_converter_url.as_deref().map(str::trim).filter(|u| !u.is_empty())?;
+        match Self::new(
+            url,
+            &config.data_dir,
+            config.office_preview_max_mb.saturating_mul(1024 * 1024),
+            Duration::from_secs(config.office_preview_timeout_secs),
+            config.office_preview_cache_mb.saturating_mul(1024 * 1024),
+            config.office_preview_concurrency,
+        ) {
+            Ok(p) => {
+                tracing::info!(url = %p.endpoint, max_bytes = p.max_bytes, timeout_secs = p.timeout.as_secs(), cache_bytes = p.cache_bytes, "Office attachment previews through Gotenberg");
+                Some(Arc::new(p))
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "OFFICE_CONVERTER_URL is not usable; office attachments are not previewed");
+                None
+            }
+        }
+    }
+
+    /// The cached PDF's path for these bytes (sent as `ext`).
+    fn cache_path(&self, user_hash: &str, ext: &str, data: &[u8]) -> PathBuf {
+        let mut h = Sha256::new();
+        h.update(ext.as_bytes());
+        h.update([0]);
+        h.update(data);
+        let key: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        self.data_dir.join(user_hash).join(CACHE_DIR).join(format!("{key}.pdf"))
+    }
+
+    /// The PDF of an office attachment: from the user's cache, or converted
+    /// now (and cached unless `may_cache` is false: the user is being deleted).
+    pub async fn pdf(&self, user_hash: &str, ext: &str, data: &[u8], may_cache: impl Fn() -> bool) -> Result<Vec<u8>, ConvertError> {
+        let path = self.cache_path(user_hash, ext, data);
+        if let Some(pdf) = read_cached(&path).await {
+            return Ok(pdf);
+        }
+        let started = tokio::time::Instant::now();
+        let _permit = tokio::time::timeout(self.timeout, self.slots.acquire())
+            .await
+            .map_err(|_| ConvertError::Timeout)?
+            .map_err(|_| ConvertError::Failed("closed".into()))?;
+        // Converted meanwhile (the same file opened twice).
+        if let Some(pdf) = read_cached(&path).await {
+            return Ok(pdf);
+        }
+        let left = self.timeout.saturating_sub(started.elapsed()).max(Duration::from_secs(1));
+        let pdf = self.convert(ext, data, left).await?;
+        if self.cache_bytes > 0
+            && (pdf.len() as u64) <= self.cache_bytes
+            && may_cache()
+            && let Err(e) = store(&path, &pdf, self.cache_bytes).await
+        {
+            tracing::debug!(error = %e, "Office preview not cached");
+        }
+        Ok(pdf)
+    }
+
+    /// `POST /forms/libreoffice/convert` with the file as `document.<ext>`.
+    async fn convert(&self, ext: &str, data: &[u8], timeout: Duration) -> Result<Vec<u8>, ConvertError> {
+        let boundary = format!("rave-{:032x}", rand::random::<u128>());
+        let mut body = Vec::with_capacity(data.len() + 256);
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"document.{ext}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(data);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+        let sent = self
+            .http
+            .post(self.endpoint.clone())
+            .header(reqwest::header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
+            .header(reqwest::header::ACCEPT, "application/pdf")
+            .timeout(timeout)
+            .body(body)
+            .send()
+            .await;
+        let mut response = match sent {
+            Ok(r) => r,
+            Err(e) if e.is_timeout() => return Err(ConvertError::Timeout),
+            Err(e) => return Err(ConvertError::Down(e.to_string())),
+        };
+        let status = response.status();
+        if status.is_redirection() || status == reqwest::StatusCode::SERVICE_UNAVAILABLE || status == reqwest::StatusCode::BAD_GATEWAY {
+            return Err(ConvertError::Down(format!("HTTP {status}")));
+        }
+        if status == reqwest::StatusCode::GATEWAY_TIMEOUT {
+            return Err(ConvertError::Timeout);
+        }
+        if status == reqwest::StatusCode::BAD_REQUEST || status == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
+            return Err(ConvertError::Unreadable(status.as_u16()));
+        }
+        if !status.is_success() {
+            return Err(ConvertError::Failed(format!("HTTP {status}")));
+        }
+        let mut pdf: Vec<u8> = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    if pdf.len() + chunk.len() > MAX_PDF_BYTES {
+                        return Err(ConvertError::Failed("PDF too large".into()));
+                    }
+                    pdf.extend_from_slice(&chunk);
+                }
+                Ok(None) => break,
+                Err(e) if e.is_timeout() => return Err(ConvertError::Timeout),
+                Err(e) => return Err(ConvertError::Failed(e.to_string())),
+            }
+        }
+        if !pdf.starts_with(b"%PDF-") {
+            return Err(ConvertError::Failed("the reply is not a PDF".into()));
+        }
+        Ok(pdf)
+    }
+}
+
+async fn read_cached(path: &Path) -> Option<Vec<u8>> {
+    let pdf = tokio::fs::read(path).await.ok()?;
+    if !pdf.starts_with(b"%PDF-") {
+        return None;
+    }
+    // Viewed now: eviction goes by modification time.
+    let path = path.to_path_buf();
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Ok(f) = std::fs::OpenOptions::new().append(true).open(&path) {
+            let _ = f.set_modified(SystemTime::now());
+        }
+    })
+    .await;
+    Some(pdf)
+}
+
+/// Write `pdf` to `path` (through a temporary file), then trim the directory
+/// to `limit` bytes, oldest first.
+async fn store(path: &Path, pdf: &[u8], limit: u64) -> std::io::Result<()> {
+    let dir = path.parent().ok_or_else(|| std::io::Error::other("no directory"))?.to_path_buf();
+    tokio::fs::create_dir_all(&dir).await?;
+    let tmp = path.with_extension(format!("tmp{:08x}", rand::random::<u32>()));
+    tokio::fs::write(&tmp, pdf).await?;
+    if let Err(e) = tokio::fs::rename(&tmp, path).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(e);
+    }
+    let keep = path.to_path_buf();
+    tokio::task::spawn_blocking(move || evict(&dir, limit, &keep))
+        .await
+        .map_err(std::io::Error::other)
+}
+
+/// Remove the least recently viewed PDFs until the directory holds at most
+/// `limit` bytes; `keep` (just written) stays.
+fn evict(dir: &Path, limit: u64, keep: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            meta.is_file().then(|| (meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|(_, len, _)| len).sum();
+    if total <= limit {
+        return;
+    }
+    files.sort();
+    for (_, len, path) in files {
+        if total <= limit {
+            break;
+        }
+        if path == keep {
+            continue;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn office_types_need_type_and_name_to_agree() {
+        let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        assert_eq!(office_extension(docx, Some("Report.DOCX")), Some("docx"));
+        assert_eq!(office_extension(docx, None), Some("docx"));
+        assert_eq!(office_extension(docx, Some("report")), Some("docx"));
+        // The name decides between office types (a .docx labelled msword).
+        assert_eq!(office_extension("application/msword", Some("report.docx")), Some("docx"));
+        // An office type with a foreign extension is refused.
+        assert_eq!(office_extension(docx, Some("setup.exe")), None);
+        // Generic types go by the name.
+        assert_eq!(office_extension("application/octet-stream", Some("budget.xlsx")), Some("xlsx"));
+        assert_eq!(office_extension("application/octet-stream; name=x", Some("slides.odp")), Some("odp"));
+        assert_eq!(office_extension("application/octet-stream", Some("tool.exe")), None);
+        assert_eq!(office_extension("application/octet-stream", None), None);
+        // A non-office type is never sent, whatever the name.
+        assert_eq!(office_extension("image/png", Some("photo.docx")), None);
+        assert_eq!(office_extension("text/csv", Some("data.csv")), None);
+        assert_eq!(office_extension("text/plain", Some("notes.txt")), None);
+        assert_eq!(office_extension("text/rtf", Some("letter.rtf")), Some("rtf"));
+        assert_eq!(office_extension("application/vnd.ms-excel", Some("old.xls")), Some("xls"));
+        assert_eq!(office_extension("application/vnd.ms-powerpoint", Some("old.ppt")), Some("ppt"));
+        assert_eq!(office_extension("application/vnd.oasis.opendocument.text", Some(".odt")), Some("odt"));
+    }
+
+    #[test]
+    fn eviction_removes_the_least_recently_viewed_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        for (i, name) in ["a.pdf", "b.pdf", "c.pdf"].iter().enumerate() {
+            let p = dir.path().join(name);
+            std::fs::write(&p, vec![0u8; 100]).unwrap();
+            let f = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
+            f.set_modified(now - Duration::from_secs(100 - i as u64 * 10)).unwrap();
+        }
+        // a.pdf is the oldest but was just written: b.pdf goes instead.
+        evict(dir.path(), 250, &dir.path().join("a.pdf"));
+        assert!(dir.path().join("a.pdf").exists());
+        assert!(!dir.path().join("b.pdf").exists());
+        assert!(dir.path().join("c.pdf").exists());
+        evict(dir.path(), 1000, &dir.path().join("x.pdf"));
+        assert!(dir.path().join("c.pdf").exists());
+    }
+
+    #[test]
+    fn bad_urls_are_refused() {
+        assert!(OfficePreview::new("ftp://x", "/tmp", 1, Duration::from_secs(1), 0, 1).is_err());
+        assert!(OfficePreview::new("not a url", "/tmp", 1, Duration::from_secs(1), 0, 1).is_err());
+        let p = OfficePreview::new("http://gotenberg:3000/base", "/tmp", 1, Duration::from_secs(1), 0, 1).unwrap();
+        assert_eq!(p.endpoint.as_str(), "http://gotenberg:3000/base/forms/libreoffice/convert");
+    }
+
+    #[tokio::test]
+    async fn conversions_wait_for_a_free_slot_and_the_same_file_is_converted_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (now, max, hits) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (n, m, h) = (now.clone(), max.clone(), hits.clone());
+        let app = axum::Router::new().route(
+            "/forms/libreoffice/convert",
+            axum::routing::post(move || {
+                let (n, m, h) = (n.clone(), m.clone(), h.clone());
+                async move {
+                    h.fetch_add(1, Ordering::SeqCst);
+                    let c = n.fetch_add(1, Ordering::SeqCst) + 1;
+                    m.fetch_max(c, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    n.fetch_sub(1, Ordering::SeqCst);
+                    "%PDF-1.7 ok"
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let p = Arc::new(OfficePreview::new(&format!("http://{addr}"), dir.path().to_str().unwrap(), 1024, Duration::from_secs(5), 1024 * 1024, 1).unwrap());
+        let mut tasks = Vec::new();
+        for i in 0..3u8 {
+            let p = p.clone();
+            tasks.push(tokio::spawn(async move { p.pdf("user", "docx", &[i], || true).await }));
+        }
+        // The same bytes three times: converted once, then from the cache.
+        for _ in 0..3 {
+            let p = p.clone();
+            tasks.push(tokio::spawn(async move { p.pdf("user", "docx", b"same", || true).await }));
+        }
+        for t in tasks {
+            assert_eq!(t.await.unwrap().unwrap(), b"%PDF-1.7 ok");
+        }
+        assert_eq!(max.load(Ordering::SeqCst), 1);
+        assert_eq!(hits.load(Ordering::SeqCst), 4);
+        // Not cached when the user is being deleted.
+        p.pdf("user", "docx", b"new", || false).await.unwrap();
+        assert_eq!(std::fs::read_dir(dir.path().join("user").join(CACHE_DIR)).unwrap().count(), 4);
+    }
+
+    /// Against a real Gotenberg: `RAVE_GOTENBERG_URL=http://127.0.0.1:3000
+    /// RAVE_OFFICE_SAMPLES=<dir with .docx/.odt/.xlsx/...> cargo test -- --ignored real_gotenberg`.
+    #[tokio::test]
+    #[ignore]
+    async fn real_gotenberg() {
+        let url = std::env::var("RAVE_GOTENBERG_URL").expect("RAVE_GOTENBERG_URL");
+        let samples = std::env::var("RAVE_OFFICE_SAMPLES").expect("RAVE_OFFICE_SAMPLES");
+        let dir = tempfile::tempdir().unwrap();
+        let p = OfficePreview::new(&url, dir.path().to_str().unwrap(), 25 << 20, Duration::from_secs(60), 500 << 20, 2).unwrap();
+        let mut converted = 0;
+        for entry in std::fs::read_dir(samples).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Some(ext) = office_extension("application/octet-stream", Some(&name)) else { continue };
+            let data = std::fs::read(entry.path()).unwrap();
+            let started = std::time::Instant::now();
+            let pdf = p.pdf("user", ext, &data, || true).await.unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(pdf.starts_with(b"%PDF-"));
+            let again = std::time::Instant::now();
+            assert_eq!(p.pdf("user", ext, &data, || true).await.unwrap(), pdf);
+            println!("{name}: {} bytes of PDF in {:?}, cached hit in {:?}", pdf.len(), started.elapsed(), again.elapsed());
+            converted += 1;
+        }
+        assert!(converted > 0);
+    }
+}

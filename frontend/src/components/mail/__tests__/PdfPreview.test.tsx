@@ -192,3 +192,52 @@ describe("AttachmentPreviewer with a PDF", () => {
     expect(document.querySelector("iframe")).toBeNull();
   });
 });
+
+describe("AttachmentPreviewer with an office document", () => {
+  const docx = {
+    id: "2",
+    filename: "plan.docx",
+    content_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    size: 2048,
+    content_id: null,
+    inline: false,
+  };
+
+  it("shows the server's PDF conversion with pdf.js when the server has office_preview", async () => {
+    let finish: (r: Response) => void = () => {};
+    fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => (finish = resolve)));
+    render(<AttachmentPreviewer attachments={[docx]} baseUrl="/api/x" accountId="acc" initialIndex={0} onClose={() => {}} officePreview />);
+    // The first conversion takes a few seconds.
+    expect(await screen.findByText("Converting the document for preview…")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith("/api/x/2/preview.pdf?account_id=acc", { credentials: "same-origin" });
+    finish(new Response(new Uint8Array([37, 80, 68, 70]), { status: 200 }));
+    await screen.findByTestId("pdf-preview");
+  });
+
+  it("offers the download when the conversion fails", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 422 }));
+    render(<AttachmentPreviewer attachments={[docx]} baseUrl="/api/x" accountId={null} initialIndex={0} onClose={() => {}} officePreview />);
+    expect(await screen.findByText(/This document cannot be previewed here/)).toBeTruthy();
+    const link = screen.getAllByRole("link", { name: /Download/ }).find((a) => a.textContent?.includes("Download"))!;
+    expect(link.getAttribute("href")).toBe("/api/x/2");
+  });
+
+  it("stays a download without the capability", async () => {
+    render(<AttachmentPreviewer attachments={[docx]} baseUrl="/api/x" accountId={null} initialIndex={0} onClose={() => {}} />);
+    expect(screen.getByText("Preview not available for this file type")).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("pdf-preview")).toBeNull();
+  });
+
+  it("keeps CSV as text and refuses office types under a foreign name", async () => {
+    const csv = { ...docx, id: "3", filename: "data.csv", content_type: "text/csv" };
+    const exe = { ...docx, id: "4", filename: "setup.exe" };
+    const { unmount } = render(<AttachmentPreviewer attachments={[csv]} baseUrl="/api/x" accountId={null} initialIndex={0} onClose={() => {}} officePreview />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/x/3"));
+    unmount();
+    fetchMock.mockClear();
+    render(<AttachmentPreviewer attachments={[exe]} baseUrl="/api/x" accountId={null} initialIndex={0} onClose={() => {}} officePreview />);
+    expect(screen.getByText("Preview not available for this file type")).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

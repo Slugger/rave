@@ -19,6 +19,8 @@ import {
   Mail,
   FileText,
   FileImage,
+  FileSpreadsheet,
+  Presentation,
   FileVideo,
   FileAudio,
   FileArchive,
@@ -41,7 +43,8 @@ import { EmailRenderer, hasRemoteResources } from "./EmailRenderer";
 import { ThreadView } from "./ThreadView";
 import { Button } from "@/components/ui/button";
 import type { MessageDetail } from "@/types/message";
-import { usePgpKeys } from "@/hooks/usePgp";
+import { usePgpKeys, useServerCapability } from "@/hooks/usePgp";
+import { officeKind } from "@/lib/officeTypes";
 import { useTranslations } from "@/lib/i18n";
 import { decryptMessage, verifySignature } from "@/lib/pgp/client";
 import {
@@ -57,7 +60,11 @@ import {
 
 type HeaderMode = "summary" | "details";
 
-function attachmentIcon(contentType: string): LucideIcon {
+function attachmentIcon(contentType: string, filename?: string | null): LucideIcon {
+  const office = officeKind(contentType, filename);
+  if (office === "spreadsheet") return FileSpreadsheet;
+  if (office === "presentation") return Presentation;
+  if (office === "document") return FileText;
   if (contentType.startsWith("image/")) return FileImage;
   if (contentType.startsWith("video/")) return FileVideo;
   if (contentType.startsWith("audio/")) return FileAudio;
@@ -291,6 +298,7 @@ export function ReadingPane() {
   const markReadDelay = useUiStore((s) => s.markReadDelay);
   const isMobile = useIsMobile();
   const activeAccountId = useAuthStore((s) => s.activeAccountId);
+  const officePreview = useServerCapability("office_preview", false);
   // Phones start with the one-line summary: screen space is scarce.
   const [headerMode, setHeaderMode] = useState<HeaderMode>(() =>
     typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches ? "summary" : "details",
@@ -615,7 +623,7 @@ export function ReadingPane() {
             // content twice (calendar invitations carry the invite both as a
             // text/calendar body part and as invite.ics).
             if (!att.filename && data.attachments.some((o) => o !== att && o.filename && o.size === att.size)) return null;
-            const Icon = attachmentIcon(att.content_type ?? "");
+            const Icon = attachmentIcon(att.content_type ?? "", att.filename);
             return (
               <button
                 key={att.id}
@@ -644,6 +652,7 @@ export function ReadingPane() {
           accountId={activeAccountId}
           initialIndex={previewIndex}
           onClose={() => setPreviewIndex(null)}
+          officePreview={officePreview}
         />
       )}
 

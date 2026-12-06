@@ -83,6 +83,11 @@ The essentials:
 | `TIKA_OCR` | `false` | The Tika server has OCR (Tesseract): Rave stops asking it to skip OCR, so scanned PDF pages are read, and sends JPEG, PNG and TIFF images too. Turning it on reads again the attachments that gave no text (see [docs/attachment-search.md](attachment-search.md#ocr)). |
 | `TIKA_MIN_IMAGE_BYTES` | `30720` | Images smaller than this (decoded bytes, 30 KB) are not sent to Tika: logos, icons, signatures. |
 | `TIKA_GENERATION` | `0` | Raise it to have every attachment that gave no text read again, after a change on the Tika server Rave cannot see (new OCR languages). |
+| `OFFICE_CONVERTER_URL` | none | [Gotenberg](https://gotenberg.dev) server (e.g. `http://gotenberg:3000`) that turns Office, OpenDocument and RTF attachments into PDF for the attachment preview. Unset or empty: they are only offered for download. Run it without network access (see `deploy/stack/compose.office.yml`). |
+| `OFFICE_PREVIEW_MAX_MB` | `25` | Largest attachment (MB) sent to the converter; larger ones are offered for download. |
+| `OFFICE_PREVIEW_TIMEOUT_SECS` | `60` | Seconds one conversion may take, waiting for a free slot included. |
+| `OFFICE_PREVIEW_CONCURRENCY` | `2` | Conversions sent to the converter at the same time, from all users. |
+| `OFFICE_PREVIEW_CACHE_MB` | `500` | Converted PDFs kept per user (`DATA_DIR/<user>/office-preview/`, by a hash of the file), the least recently viewed removed first. `0`: none kept. Not part of exports. |
 | `SERVER_SEARCH` | `auto` | Ask the IMAP server's search (Dovecot FTS) too: `auto` until Rave's index covers the mailbox (bodies, and attachments with `TIKA_URL`), `always`, or `off`. |
 | `BODY_CACHE_DAYS` | `30` | Keep message bodies of mail at most this many days old in the database; older ones are dropped once indexed and fetched from IMAP when opened (see [docs/body-cache.md](body-cache.md)). `all` keeps every body. |
 | `BODY_CACHE_RECENT_OPEN_DAYS` | `14` | Also keep the bodies of mail opened in the last this many days. |

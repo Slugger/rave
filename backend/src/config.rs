@@ -379,6 +379,29 @@ pub struct AppConfig {
     #[serde(default)]
     pub tika_generation: u32,
 
+    /// Gotenberg server (e.g. `http://gotenberg:3000`) that turns Office and
+    /// OpenDocument attachments into PDF (LibreOffice) for the attachment
+    /// preview. Unset or empty: office files are only offered for download.
+    #[serde(default)]
+    pub office_converter_url: Option<String>,
+
+    /// Largest attachment (MB, decoded) sent to the converter.
+    #[serde(default = "default_office_preview_max_mb")]
+    pub office_preview_max_mb: u64,
+
+    /// Seconds one conversion may take (waiting for a free slot included).
+    #[serde(default = "default_office_preview_timeout_secs")]
+    pub office_preview_timeout_secs: u64,
+
+    /// Converted PDFs kept per user (MB, under DATA_DIR/<user>/office-preview),
+    /// the least recently viewed removed first. 0: nothing is kept.
+    #[serde(default = "default_office_preview_cache_mb")]
+    pub office_preview_cache_mb: u64,
+
+    /// Conversions sent to the converter at the same time (from all users).
+    #[serde(default = "default_office_preview_concurrency")]
+    pub office_preview_concurrency: usize,
+
     /// When search also asks the IMAP server (Dovecot FTS) for body matches:
     /// `auto` (default) until Rave's own index covers the mailbox (bodies and,
     /// with TIKA_URL, attachments), `always`, or `off`.
@@ -415,6 +438,22 @@ fn default_body_cache_vacuum_hours() -> String {
 
 fn default_tika_max_bytes() -> u64 {
     20 * 1024 * 1024
+}
+
+fn default_office_preview_max_mb() -> u64 {
+    25
+}
+
+fn default_office_preview_timeout_secs() -> u64 {
+    60
+}
+
+fn default_office_preview_cache_mb() -> u64 {
+    500
+}
+
+fn default_office_preview_concurrency() -> usize {
+    2
 }
 
 fn default_tika_min_image_bytes() -> u64 {
@@ -678,6 +717,9 @@ mod tests {
         assert_eq!(config.tika_timeout(), 30);
         assert!(!config.tika_ocr);
         assert_eq!((config.tika_min_image_bytes, config.tika_generation), (30 * 1024, 0));
+        assert!(config.office_converter_url.is_none());
+        assert_eq!((config.office_preview_max_mb, config.office_preview_timeout_secs), (25, 60));
+        assert_eq!((config.office_preview_cache_mb, config.office_preview_concurrency), (500, 2));
         assert_eq!(config.server_search_mode(), ServerSearchMode::Auto);
         assert_eq!((config.body_cache_days.as_str(), config.body_cache_recent_open_days), ("30", 14));
         assert_eq!(config.body_cache_vacuum_hours, "2-5");

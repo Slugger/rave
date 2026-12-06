@@ -270,7 +270,7 @@ pub(crate) fn is_retryable(err: &AppError) -> bool {
             !msg.contains("Authentication failed") && !msg.contains("Rejected by server")
         }
         AppError::Coded { inner, .. } => is_retryable(inner),
-        AppError::InternalError(_) | AppError::NotFound(_) | AppError::BadRequest(_) | AppError::Unauthorized(_) => false,
+        AppError::InternalError(_) | AppError::NotFound(_) | AppError::BadRequest(_) | AppError::Unauthorized(_) | AppError::Status { .. } => false,
     }
 }
 

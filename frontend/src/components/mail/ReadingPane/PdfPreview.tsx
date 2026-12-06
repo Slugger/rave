@@ -86,9 +86,11 @@ interface PdfPreviewProps {
   url: string;
   /** Shown instead of the pages when the PDF cannot be read (encrypted, damaged, not loaded). */
   fallback: ReactNode;
+  /** Shown while the PDF is fetched (an office file is converted first, which takes a while). */
+  loadingText?: string;
 }
 
-export default function PdfPreview({ url, fallback }: PdfPreviewProps) {
+export default function PdfPreview({ url, fallback, loadingText }: PdfPreviewProps) {
   const t = useTranslations("reader.attachments");
   const [state, setState] = useState<DocState>({ status: "loading" });
 
@@ -133,7 +135,7 @@ export default function PdfPreview({ url, fallback }: PdfPreviewProps) {
 
   if (state.status === "error") return <>{fallback}</>;
   if (state.status === "loading") {
-    return <p className="text-sm text-muted-foreground">{t("loading")}</p>;
+    return <p className="text-sm text-muted-foreground">{loadingText ?? t("loading")}</p>;
   }
   return <PdfPages doc={state.doc} numPages={state.numPages} firstAspect={state.aspect} />;
 }
