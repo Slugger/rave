@@ -2388,5 +2388,13 @@
       "withCount": "{rule}, {count, plural, one {once} other {# times}}",
       "withUntil": "{rule}, until {date}"
     }
+  },
+  "demo": {
+    "banner": "Demo: made-up mail, resets every hour, nothing leaves this server",
+    "signingIn": "Opening the demo mailbox…",
+    "signInFailed": "Could not open the demo. Try again in a moment.",
+    "retry": "Try again",
+    "refused": "Not available in the demo",
+    "limit": "Demo limit reached. Try again later."
   }
 }

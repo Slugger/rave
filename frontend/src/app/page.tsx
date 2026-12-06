@@ -14,7 +14,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { apiPost, fetchAccounts } from "@/lib/api";
+import { apiGet, apiPost, fetchAccounts } from "@/lib/api";
+import type { HealthResponse } from "@/types/pgp";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useQueryClient } from "@tanstack/react-query";
 import { dropCache } from "@/lib/persistCache";
@@ -131,6 +132,7 @@ type LoginStep = "email" | "password" | "totp";
 
 export default function Home() {
   const t = useTranslations("auth");
+  const td = useTranslations("demo");
   const tc = useTranslations("common");
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -138,6 +140,8 @@ export default function Home() {
   const setActiveAccount = useAuthStore((s) => s.setActiveAccount);
 
   const [checking, setChecking] = useState(true);
+  // The public demo (DEMO_MODE): signing in to the shared account by itself.
+  const [demo, setDemo] = useState<"no" | "signing-in" | "failed">("no");
   const [step, setStep] = useState<LoginStep>("email");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -159,12 +163,18 @@ export default function Home() {
   useEffect(() => {
     let cancelled = false;
     fetchAccounts()
-      .then((data) => {
+      .then(async (data) => {
         if (!cancelled) {
           if (data.accounts.length > 0) {
             applyViewFromHash();
             router.replace(mailUrlKeepingView());
           } else {
+            const health = await apiGet<HealthResponse>("/health").catch(() => null);
+            if (cancelled) return;
+            if (health?.capabilities.includes("demo")) {
+              setDemo("signing-in");
+              void demoSignIn();
+            }
             setChecking(false);
           }
         }
@@ -175,6 +185,8 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
+    // demoSignIn only uses setters and the router: once, on the first check.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
 
   useEffect(() => {
@@ -182,6 +194,24 @@ export default function Home() {
       totpInputRef.current.focus();
     }
   }, [step]);
+
+  // The demo: sign in to the shared account without typing (POST /auth/demo).
+  async function demoSignIn() {
+    setDemo("signing-in");
+    try {
+      const browserId = getCookie("rav_browser");
+      const success = await apiPost<LoginSuccess>("/auth/demo", browserId ? { browser_id: browserId } : {});
+      const accountsData = await fetchAccounts();
+      setAccounts(accountsData.accounts);
+      await dropCache(success.account.id);
+      setActiveAccount(success.account.id);
+      queryClient.clear();
+      applyViewFromHash();
+      router.replace(mailUrlKeepingView());
+    } catch {
+      setDemo("failed");
+    }
+  }
 
   // Attempt a passkey ceremony for the given email.
   // Silently transitions to the password step on any failure.
@@ -298,6 +328,24 @@ export default function Home() {
       );
       setLoading(false);
     }
+  }
+
+  if (demo !== "no" && !checking) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-background px-4 text-center">
+        {demo === "signing-in" ? (
+          <>
+            <div className="size-8 animate-spin rounded-full border-4 border-muted border-t-primary" />
+            <p className="text-sm text-muted-foreground">{td("signingIn")}</p>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-foreground">{td("signInFailed")}</p>
+            <Button onClick={() => void demoSignIn()}>{td("retry")}</Button>
+          </>
+        )}
+      </div>
+    );
   }
 
   if (checking) {

@@ -575,7 +575,7 @@ async fn cleanup_draft(
 
 /// Build RFC822 bytes from a SendableMessage for IMAP APPEND.
 /// If the message has PGP params set, produces a PGP/MIME-wrapped RFC 822 message.
-fn build_rfc822_bytes(message: &SendableMessage, message_id: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn build_rfc822_bytes(message: &SendableMessage, message_id: &str) -> Result<Vec<u8>, String> {
     use lettre::message::{header::ContentType, Attachment, Mailbox, MultiPart, SinglePart};
 
     let from_mailbox: Mailbox = message

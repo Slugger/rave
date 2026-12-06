@@ -165,6 +165,8 @@ export function ComposeDialog() {
   const enqueueMutation = useEnqueueOutbox();
   const cancelMutation = useCancelOutbox();
   const pgpCapable = useServerCapability("pgp");
+  // The public demo refuses uploads: no attach button, no inline images.
+  const demo = useServerCapability("demo", false);
   const { data: pgpKeys } = usePgpKeys();
   const hasPgpKeys = pgpCapable && (pgpKeys?.length ?? 0) > 0;
   const [pgpPassphrase, setPgpPassphrase] = useState("");
@@ -1314,7 +1316,7 @@ export function ComposeDialog() {
                 <RichTextEditor
                   content={body}
                   onChange={(html) => setField("body", html)}
-                  onImageUpload={handleImageUpload}
+                  onImageUpload={demo ? undefined : handleImageUpload}
                   placeholder={t("bodyPlaceholder")}
                   className="flex-1 overflow-auto"
                   templates={{ to, subject, onSubject: (s) => setField("subject", s) }}
@@ -1424,6 +1426,7 @@ export function ComposeDialog() {
                   onPick={(at) => handleSend(at)}
                 />
                 </div>
+                {!demo && (
                 <button
                   onClick={handleAttachFiles}
                   disabled={uploadMutation.isPending}
@@ -1436,6 +1439,7 @@ export function ComposeDialog() {
                     <Paperclip className="size-4" />
                   )}
                 </button>
+                )}
                 <button
                   onClick={() => saveDraft(true)}
                   disabled={saveDraftMutation.isPending}

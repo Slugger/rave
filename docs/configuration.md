@@ -139,3 +139,55 @@ included, and the Users tab points them to Settings → My account → Security.
 Administrators cannot reset or disable themselves or each other in the web.
 A disabled user stays disabled across restarts (Rave's own record in
 `DATA_DIR/server.sqlite`), even if the mail server would let them in.
+
+## Public demo (`DEMO_MODE`)
+
+`DEMO_MODE=true` turns Rave into a public demo where anyone signs in to one shared, made-up
+mailbox without typing anything. It is meant for hostile visitors: [deploy/demo](../deploy/demo/README.md)
+is a ready-made setup around it. Never set it on a server with real mail.
+
+| Variable                  | Default  | Description |
+|---------------------------|----------|-------------|
+| `DEMO_MODE`               | `false`  | The switch. Everything below only applies with it. |
+| `DEMO_USER`               | none     | The shared demo login (**required**), e.g. `alex@example.com`. |
+| `DEMO_PASSWORD`           | none     | Its IMAP password (**required**; public anyway). |
+| `DEMO_FRAME_ANCESTORS`    | none     | Origins that may show the demo in an iframe, space or comma separated (`https://docs.example.com`; `http://localhost:port` for trying it). Empty: only the demo's own pages. |
+| `DEMO_COOKIE_SAMESITE`    | `strict` | `strict`, `lax` or `none`. Only `none` (sent as `SameSite=None; Secure; Partitioned`) keeps the session in a frame on **another site**; see below. |
+| `DEMO_MAX_BODY_KB`        | `256`    | Largest request body. |
+| `DEMO_MAX_MESSAGE_KB`     | `64`     | Largest draft save or message sent. |
+| `DEMO_SENDS_PER_HOUR`     | `20`     | Messages sent (now or later, invitation answers) per client address (IPv6: per /64). |
+| `DEMO_DRAFTS_PER_HOUR`    | `30`     | New drafts per client address (saving the same draft again is free). |
+| `DEMO_SEARCHES_PER_MINUTE`| `30`     | Searches per client address. |
+| `DEMO_WRITES_PER_MINUTE`  | `120`    | All other changes per client address. |
+
+With the switch on:
+
+- **Signing in**: the start page signs in to `DEMO_USER` by itself (`POST /api/auth/demo`, rate
+  limited like the login), so `https://demo.example.com/` (or `/demo`) opens the mailbox. The
+  web shows a slim banner saying it is a demo and hides what the demo refuses.
+- **Nothing comes in**: attachment uploads, contact and calendar imports, PGP keys, the share
+  target and every other upload are refused with 403 `DEMO_MODE`.
+- **Nothing goes out**: sending never uses SMTP. Mail to the demo login's own domain is
+  delivered over LMTP (`LMTP_HOST`) to that mailbox, everything else is dropped; Rave then files
+  the usual copy in Sent. Other accounts, sending through other servers, Google/Microsoft
+  sign-in, the image proxy, the link proxy, push (Web Push and the Android relay), WKD lookups
+  and unsubscribing are off or refused.
+- **The account stays as it is**: password change, two-step verification and passkeys, app
+  tokens, the sessions list (it would show other visitors), signing other sessions out,
+  administration and rebuilding the search index are refused.
+- **Closed by default**: only the changes on a fixed list (`WRITES` in `backend/src/demo.rs`:
+  reading, flagging, moving, deleting, drafts, sending, search, folders, tags, contacts,
+  templates, filters, calendar, settings) are let through; any other non-GET route, including
+  ones added later, is refused until it is listed.
+- **Framing**: the pages' `Content-Security-Policy` has `frame-ancestors 'self'` plus
+  `DEMO_FRAME_ANCESTORS` instead of `'none'`.
+
+**Cookies in a frame.** Browsers send `SameSite=Strict` cookies to a frame only when the framing
+page is on the same *site* (registrable domain) as the frame: a docs page on
+`rave.example.com` framing `demo.rave.example.com` is the same site (`example.com`), so the
+default keeps working and keeps the CSRF protection of strict cookies. A docs page on another
+domain needs `DEMO_COOKIE_SAMESITE=none`: the cookies are then sent on cross-site requests too
+(the `X-Requested-With` header still blocks cross-site form posts) and are partitioned per
+top-level site (CHIPS), so browsers that block third-party cookies keep a separate demo session
+for the framing page. The demo account holds nothing secret, which is the only reason this is
+acceptable here.

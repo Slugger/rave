@@ -40,6 +40,7 @@ import { createFadeSlideVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import type { Contact } from "@/types/contact";
 import { useTranslations } from "@/lib/i18n";
+import { useServerCapability } from "@/hooks/usePgp";
 
 export function ContactsPanel() {
   const t = useTranslations("contacts");
@@ -159,6 +160,8 @@ export function ContactsPanel() {
     [updateGroup, editingGroup],
   );
 
+  // The public demo refuses imports.
+  const demo = useServerCapability("demo", false);
   const handleImport = useCallback(() => {
     fileInputRef.current?.click();
   }, []);
@@ -199,16 +202,18 @@ export function ContactsPanel() {
             <h1 className="text-base font-semibold text-foreground">{t("title")}</h1>
           </div>
           <div className="flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={handleImport}
-              title={t("importVcf")}
-              aria-label={t("importVcf")}
-              disabled={importContacts.isPending}
-            >
-              <Upload className="size-4" />
-            </Button>
+            {!demo && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={handleImport}
+                title={t("importVcf")}
+                aria-label={t("importVcf")}
+                disabled={importContacts.isPending}
+              >
+                <Upload className="size-4" />
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="icon-sm"

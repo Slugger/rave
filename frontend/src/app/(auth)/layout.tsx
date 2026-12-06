@@ -10,6 +10,7 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import { ComposeDialog } from "@/components/shared/LazyPanels";
 import { ForcedPasswordChange } from "@/components/shared/ForcedPasswordChange";
 import { useTranslations } from "@/lib/i18n";
+import { DemoBanner } from "@/components/shared/DemoBanner";
 
 export default function AuthLayout({
   children,
@@ -84,6 +85,7 @@ export default function AuthLayout({
 
   return (
     <>
+      <DemoBanner />
       {children}
       <ComposeDialog />
     </>

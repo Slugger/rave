@@ -100,6 +100,7 @@
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
             body_cache_vacuum_hours: "2-5".into(),
+            demo: Default::default(),
             identity_smtp_enabled: true,
         })
     }
@@ -187,6 +188,7 @@
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
             body_cache_vacuum_hours: "2-5".into(),
+            demo: Default::default(),
             identity_smtp_enabled: true,
         })
     }
@@ -274,6 +276,7 @@
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
             body_cache_vacuum_hours: "2-5".into(),
+            demo: Default::default(),
             identity_smtp_enabled: true,
         })
     }
@@ -475,6 +478,7 @@
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
             body_cache_vacuum_hours: "2-5".into(),
+            demo: Default::default(),
             identity_smtp_enabled: true,
         }).expect("test PasskeyService with WebAuthn"))
     }
@@ -562,6 +566,7 @@
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
             body_cache_vacuum_hours: "2-5".into(),
+            demo: Default::default(),
             identity_smtp_enabled: true,
         }).expect("test PasskeyService"))
     }
@@ -7605,3 +7610,182 @@ exit 0
             assert_eq!(off.get(42, 0, true).await.0, StatusCode::NOT_FOUND);
         }
     }
+
+    /// DEMO_MODE: the guard refuses every class of route the demo closes,
+    /// lets the listed ones through (to the usual sign-in check here), caps
+    /// bodies and counts changes, and the pages may be framed.
+    mod demo_mode {
+        use super::*;
+
+        fn demo_app(static_dir: &str, tweak: impl FnOnce(&mut crate::config::DemoConfig)) -> Router {
+            let mut config = (*test_config(static_dir)).clone();
+            config.imap_host = Some("imap.example.com".into());
+            config.demo = crate::config::DemoConfig {
+                mode: true,
+                user: Some("alex@example.com".into()),
+                password: Some("demo".into()),
+                frame_ancestors: "https://docs.example.com".into(),
+                ..Default::default()
+            };
+            tweak(&mut config.demo);
+            config.apply_demo_mode();
+            assert!(config.check_demo().is_ok());
+            create_router(AppServices { config: Arc::new(config), ..test_services(static_dir) })
+        }
+
+        async fn send(app: &Router, method: &str, uri: &str, body: Vec<u8>) -> (StatusCode, serde_json::Value, axum::http::HeaderMap) {
+            let req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("x-requested-with", "XMLHttpRequest")
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            let (status, headers) = (res.status(), res.headers().clone());
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null), headers)
+        }
+
+        fn code(v: &serde_json::Value) -> &str {
+            v["error"]["code"].as_str().unwrap_or("")
+        }
+
+        #[tokio::test]
+        async fn refuses_uploads_imports_other_servers_and_account_changes() {
+            let dir = setup_static_dir();
+            let app = demo_app(dir.path().to_str().unwrap(), |_| {});
+            let refused = [
+                // Files and data in
+                ("POST", "/api/drafts/0b7c3c1e-1111-4222-8333-444455556666/attachments"),
+                ("POST", "/api/contacts/import"),
+                ("POST", "/api/calendar/events/import-ics"),
+                ("POST", "/api/pgp/keys"),
+                ("POST", "/share-target"),
+                ("GET", "/share-target"),
+                // Other accounts, import, sending through other servers, OAuth
+                ("POST", "/api/fetch-accounts"),
+                ("POST", "/api/fetch-accounts/1/import/start"),
+                ("POST", "/api/fetch-accounts/oauth/microsoft/start"),
+                ("GET", "/api/fetch-accounts/autoconfig?email=a@example.com"),
+                ("GET", "/api/fetch-accounts/oauth/microsoft/callback"),
+                ("PUT", "/api/identities/1/smtp"),
+                ("POST", "/api/identities/smtp/test"),
+                ("GET", "/api/calendar/google/connect"),
+                ("GET", "/api/calendar/google/callback"),
+                ("GET", "/api/pgp/wkd?email=a@example.com"),
+                ("GET", "/api/img/u/1/s/x"),
+                ("POST", "/api/messages/INBOX/1/unsubscribe"),
+                // The account itself
+                ("POST", "/api/auth/password"),
+                ("POST", "/api/auth/sessions/sign-out-others"),
+                ("DELETE", "/api/auth/sessions/abc"),
+                ("GET", "/api/auth/sessions"),
+                ("POST", "/api/mfa/totp/setup"),
+                ("POST", "/api/mfa/passkey/register/begin"),
+                ("POST", "/api/auth/mfa/passkey/login/begin"),
+                ("POST", "/api/tokens"),
+                ("GET", "/api/tokens"),
+                ("GET", "/api/admin/users"),
+                ("POST", "/api/admin/users"),
+                ("POST", "/api/admin/users/a/export"),
+                ("POST", "/api/admin/users/a/delete"),
+                // Push
+                ("GET", "/api/push/key"),
+                ("POST", "/api/push/subscribe"),
+                ("POST", "/api/push/native"),
+                ("GET", "/api/push/devices"),
+                // Heavy or unknown
+                ("POST", "/api/search/rebuild"),
+                ("POST", "/api/status/reclaim"),
+                ("POST", "/api/some/route/added/later"),
+            ];
+            for (method, uri) in refused {
+                let (status, body, _) = send(&app, method, uri, b"{}".to_vec()).await;
+                assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "DEMO_MODE"), "{method} {uri}");
+            }
+            // Allowed changes and reads reach the route (here: not signed in).
+            for (method, uri) in [
+                ("POST", "/api/search"),
+                ("POST", "/api/drafts/0b7c3c1e-1111-4222-8333-444455556666"),
+                ("POST", "/api/messages/send"),
+                ("PATCH", "/api/messages/INBOX/1/flags"),
+                ("POST", "/api/calendar/events"),
+                ("GET", "/api/folders"),
+                ("GET", "/api/auth/session"),
+            ] {
+                let (status, body, _) = send(&app, method, uri, b"{}".to_vec()).await;
+                assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri}: {body}");
+            }
+        }
+
+        #[tokio::test]
+        async fn caps_bodies_and_counts_changes_per_client() {
+            let dir = setup_static_dir();
+            let app = demo_app(dir.path().to_str().unwrap(), |d| {
+                d.sends_per_hour = 1;
+                d.searches_per_minute = 2;
+            });
+            // A message over DEMO_MAX_MESSAGE_KB (64), any body over DEMO_MAX_BODY_KB (256).
+            let (status, body, _) = send(&app, "POST", "/api/drafts/x", vec![b' '; 65 * 1024]).await;
+            assert_eq!((status, code(&body)), (StatusCode::PAYLOAD_TOO_LARGE, "DEMO_LIMIT"));
+            let (status, _, _) = send(&app, "POST", "/api/filters", vec![b' '; 257 * 1024]).await;
+            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+            let (status, _, _) = send(&app, "POST", "/api/filters", vec![b' '; 100 * 1024]).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "under the cap: on to the route");
+
+            assert_eq!(send(&app, "POST", "/api/messages/send", b"{}".to_vec()).await.0, StatusCode::UNAUTHORIZED);
+            let (status, body, headers) = send(&app, "POST", "/api/outbox", b"{}".to_vec()).await;
+            assert_eq!((status, code(&body)), (StatusCode::TOO_MANY_REQUESTS, "DEMO_LIMIT"), "send later counts as a send");
+            assert!(headers.contains_key("retry-after"));
+
+            assert_eq!(send(&app, "POST", "/api/search", b"{}".to_vec()).await.0, StatusCode::UNAUTHORIZED);
+            assert_eq!(send(&app, "POST", "/api/search", b"{}".to_vec()).await.0, StatusCode::UNAUTHORIZED);
+            assert_eq!(send(&app, "POST", "/api/search", b"{}".to_vec()).await.0, StatusCode::TOO_MANY_REQUESTS);
+        }
+
+        #[tokio::test]
+        async fn pages_may_be_framed_by_the_configured_origins_only() {
+            let hash = "'sha256-2H6XR+xYS1CsAMWj+sn23bMF8lbAlvyIvu21PCncwqY='";
+            let dir = setup_static_dir();
+            fs::write(dir.path().join("csp-hashes.json"), format!(r#"{{"script-src": ["{hash}"]}}"#)).unwrap();
+            let app = demo_app(dir.path().to_str().unwrap(), |_| {});
+            let (_, _, headers) = send(&app, "GET", "/", vec![]).await;
+            let csp = headers["content-security-policy"].to_str().unwrap();
+            assert!(csp.contains("frame-ancestors 'self' https://docs.example.com"), "{csp}");
+            assert!(!csp.contains("frame-ancestors 'none'") && csp.contains("script-src 'self'"), "{csp}");
+            assert!(!headers.contains_key("x-frame-options"));
+
+            // Without the hash file the pages still get the frame directive.
+            let bare = setup_static_dir();
+            let app = demo_app(bare.path().to_str().unwrap(), |d| d.frame_ancestors.clear());
+            let (_, _, headers) = send(&app, "GET", "/", vec![]).await;
+            assert_eq!(headers["content-security-policy"], "frame-ancestors 'self'");
+
+            // /demo opens the start page, which signs in by itself.
+            let (status, _, headers) = send(&app, "GET", "/demo", vec![]).await;
+            assert!(status.is_redirection());
+            assert_eq!(headers["location"], "/");
+        }
+
+        #[tokio::test]
+        async fn health_says_demo_and_drops_what_the_demo_refuses() {
+            let dir = setup_static_dir();
+            let app = demo_app(dir.path().to_str().unwrap(), |_| {});
+            let (_, body, _) = send(&app, "GET", "/api/health", vec![]).await;
+            let caps: Vec<&str> = body["capabilities"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+            assert!(caps.contains(&"demo"), "{caps:?}");
+            for gone in ["pgp", "identity_smtp", "fetch_accounts", "admin", "password_change", "native_push", "image_proxy"] {
+                assert!(!caps.contains(&gone), "{gone} in {caps:?}");
+            }
+            assert!(caps.contains(&"smtp_default"), "sending works (into the sink)");
+
+            // Outside the demo: no capability, and no demo sign-in.
+            let app = create_router(test_services(dir.path().to_str().unwrap()));
+            let (_, body, _) = send(&app, "GET", "/api/health", vec![]).await;
+            assert!(!body["capabilities"].as_array().unwrap().iter().any(|c| c == "demo"));
+            let (status, _, _) = send(&app, "POST", "/api/auth/demo", b"{}".to_vec()).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+        }
+    }
+

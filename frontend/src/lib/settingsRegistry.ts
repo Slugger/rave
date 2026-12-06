@@ -36,7 +36,8 @@ export type SettingsTabId =
  * "admin" also needs the signed-in account to be an administrator.
  */
 /** "browser": not in the Android app (it has settings of its own there). */
-export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts" | "identity_smtp" | "admin" | "browser";
+/** "notDemo": not in the public demo (DEMO_MODE refuses what the tab is for). */
+export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts" | "identity_smtp" | "admin" | "browser" | "notDemo";
 
 export type SettingsGroupId = "myAccount" | "general" | "mail" | "calendar" | "server" | "admin";
 
@@ -60,7 +61,12 @@ const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
     // other accounts and the servers mail goes out through, with every
     // address), how you sign in.
     id: "myAccount",
-    tabs: [{ id: "accounts" }, { id: "signin" }, { id: "security" }, { id: "pgp", requires: "pgp" }],
+    tabs: [
+      { id: "accounts" },
+      { id: "signin", requires: "notDemo" },
+      { id: "security", requires: "notDemo" },
+      { id: "pgp", requires: "pgp" },
+    ],
   },
   {
     id: "general",
@@ -70,7 +76,7 @@ const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
       { id: "composing" },
       { id: "mobile" },
       { id: "search" },
-      { id: "notifications" },
+      { id: "notifications", requires: "notDemo" },
     ],
   },
   {

@@ -2388,5 +2388,13 @@
       "withCount": "{rule}, {count, plural, one {en gång} other {# gånger}}",
       "withUntil": "{rule}, till och med {date}"
     }
+  },
+  "demo": {
+    "banner": "Demo: påhittad e-post, återställs varje timme, inget lämnar den här servern",
+    "signingIn": "Öppnar demobrevlådan…",
+    "signInFailed": "Kunde inte öppna demon. Försök igen om en stund.",
+    "retry": "Försök igen",
+    "refused": "Finns inte i demon",
+    "limit": "Demons gräns är nådd. Försök igen senare."
   }
 }

@@ -54,7 +54,7 @@ impl AppCsp {
     /// From `csp-hashes.json` in the static directory; `None` when disabled,
     /// or when the file is missing or unreadable (the inline scripts could not
     /// run, so no policy rather than a broken app).
-    pub fn load(config: &AppConfig) -> Option<Arc<Self>> {
+    pub fn load(config: &AppConfig) -> Option<Self> {
         if !config.csp_enabled {
             tracing::info!("Content-Security-Policy disabled (CSP_ENABLED=false)");
             return None;
@@ -73,7 +73,15 @@ impl AppCsp {
             tracing::warn!(hash = %bad, "Invalid CSP script hash; Content-Security-Policy not sent");
             return None;
         }
-        Some(Arc::new(Self::new(&hashes, !config.image_proxy_enabled)))
+        Some(Self::new(&hashes, !config.image_proxy_enabled))
+    }
+
+    /// Allow framing (DEMO_MODE): `frame-ancestors 'self' <origins>` instead of `'none'`.
+    pub fn with_frame_ancestors(mut self, directive: Option<&str>) -> Self {
+        if let Some(d) = directive {
+            self.after_connect = self.after_connect.replace("frame-ancestors 'none'", d);
+        }
+        self
     }
 
     /// The header value for a request to `host` (the Host header).

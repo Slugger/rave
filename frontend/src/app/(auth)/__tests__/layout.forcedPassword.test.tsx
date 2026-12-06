@@ -18,6 +18,7 @@ function stubServer() {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^.*\/api/, "");
     if (path === "/auth/accounts") return json(200, { accounts: [CAROL] });
+    if (path === "/health") return json(200, { status: "ok", capabilities: [] });
     if (path === "/auth/password" && init?.method === "POST") {
       return json(200, { status: "changed", verified: true, passkeysRemoved: 0, otherSessionsSignedOut: 0 });
     }

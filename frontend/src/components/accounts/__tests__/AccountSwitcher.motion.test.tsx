@@ -40,6 +40,7 @@ vi.mock("@/stores/useUiStore", () => ({
 }));
 
 vi.mock("@tanstack/react-query", () => ({
+  useQuery: () => ({ data: undefined }),
   useQueryClient: () => ({ clear: vi.fn() }),
 }));
 

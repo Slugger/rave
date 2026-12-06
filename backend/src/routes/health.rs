@@ -69,6 +69,11 @@ pub fn capabilities(config: &AppConfig, fetch: bool, office_preview: bool) -> Ve
     if office_preview {
         capabilities.push("office_preview");
     }
+    // DEMO_MODE: the web shows the demo banner, signs in by itself and
+    // hides what the demo refuses.
+    if config.demo.mode {
+        capabilities.push("demo");
+    }
     capabilities
 }
 
@@ -186,6 +191,7 @@ mod tests {
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
             body_cache_vacuum_hours: "2-5".into(),
+            demo: Default::default(),
             identity_smtp_enabled: true,
         });
         let store = Arc::new(SessionStore::new(Duration::from_secs(3600)));

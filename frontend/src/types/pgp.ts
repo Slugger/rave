@@ -8,7 +8,8 @@ export type ServerCapability =
   | 'smtp_default'
   | 'admin'
   | 'native_push'
-  | 'office_preview';
+  | 'office_preview'
+  | 'demo';
 
 /** Response shape of `GET /api/health`. */
 export type HealthResponse = {

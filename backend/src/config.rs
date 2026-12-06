@@ -422,6 +422,155 @@ pub struct AppConfig {
     /// gives the space of dropped bodies back may run.
     #[serde(default = "default_body_cache_vacuum_hours")]
     pub body_cache_vacuum_hours: String,
+
+    /// The public demo (`DEMO_*` variables, see [`DemoConfig`]). Read from
+    /// the environment by [`AppConfig::load`], not with the flat names above.
+    #[serde(skip)]
+    pub demo: DemoConfig,
+}
+
+/// `DEMO_MODE=true` and its settings (`DEMO_USER`, `DEMO_FRAME_ANCESTORS`,
+/// ...): a public demo where anyone signs in to one shared, made-up mailbox.
+/// Everything that brings files or data in, reaches other servers or
+/// changes the account itself is refused (see `crate::demo`).
+#[derive(Debug, Deserialize, Clone)]
+pub struct DemoConfig {
+    /// `DEMO_MODE`.
+    #[serde(default)]
+    pub mode: bool,
+    /// `DEMO_USER`: the shared demo login that `POST /api/auth/demo` signs in.
+    #[serde(default)]
+    pub user: Option<String>,
+    /// `DEMO_PASSWORD`: its IMAP password (public anyway: anyone can sign in).
+    #[serde(default)]
+    pub password: Option<String>,
+    /// `DEMO_FRAME_ANCESTORS`: origins (space or comma separated, e.g.
+    /// `https://rave.example.com`) that may show the demo in an iframe.
+    /// Empty: no framing, as outside the demo.
+    #[serde(default)]
+    pub frame_ancestors: String,
+    /// `DEMO_COOKIE_SAMESITE`: `strict` (default), `lax` or `none`. `none`
+    /// (with `Secure; Partitioned`) is only needed when the page that frames
+    /// the demo is on another site (registrable domain) than the demo.
+    #[serde(default = "default_demo_samesite")]
+    pub cookie_samesite: String,
+    /// `DEMO_MAX_BODY_KB`: largest request body.
+    #[serde(default = "default_demo_max_body_kb")]
+    pub max_body_kb: u64,
+    /// `DEMO_MAX_MESSAGE_KB`: largest draft or message sent (the request body).
+    #[serde(default = "default_demo_max_message_kb")]
+    pub max_message_kb: u64,
+    /// `DEMO_SENDS_PER_HOUR`: messages sent (now or later, invitation
+    /// answers) per client address.
+    #[serde(default = "default_demo_sends_per_hour")]
+    pub sends_per_hour: u32,
+    /// `DEMO_DRAFTS_PER_HOUR`: new drafts per client address.
+    #[serde(default = "default_demo_drafts_per_hour")]
+    pub drafts_per_hour: u32,
+    /// `DEMO_SEARCHES_PER_MINUTE`: searches per client address.
+    #[serde(default = "default_demo_searches_per_minute")]
+    pub searches_per_minute: u32,
+    /// `DEMO_WRITES_PER_MINUTE`: all other changes per client address.
+    #[serde(default = "default_demo_writes_per_minute")]
+    pub writes_per_minute: u32,
+}
+
+impl Default for DemoConfig {
+    fn default() -> Self {
+        Self {
+            mode: false,
+            user: None,
+            password: None,
+            frame_ancestors: String::new(),
+            cookie_samesite: default_demo_samesite(),
+            max_body_kb: default_demo_max_body_kb(),
+            max_message_kb: default_demo_max_message_kb(),
+            sends_per_hour: default_demo_sends_per_hour(),
+            drafts_per_hour: default_demo_drafts_per_hour(),
+            searches_per_minute: default_demo_searches_per_minute(),
+            writes_per_minute: default_demo_writes_per_minute(),
+        }
+    }
+}
+
+fn default_demo_samesite() -> String {
+    "strict".to_string()
+}
+fn default_demo_max_body_kb() -> u64 {
+    256
+}
+fn default_demo_max_message_kb() -> u64 {
+    64
+}
+fn default_demo_sends_per_hour() -> u32 {
+    20
+}
+fn default_demo_drafts_per_hour() -> u32 {
+    30
+}
+fn default_demo_searches_per_minute() -> u32 {
+    30
+}
+fn default_demo_writes_per_minute() -> u32 {
+    120
+}
+
+/// Where the demo's outgoing mail goes: nowhere outside (see `crate::demo::DemoSink`).
+pub const DEMO_SMTP_HOST: &str = "demo-sink.invalid";
+
+impl AppConfig {
+    /// DEMO_MODE: switch off, whatever else the environment says, every
+    /// feature that reaches other servers, brings data in or changes the
+    /// account (the routes left are guarded by `crate::demo::guard`).
+    pub fn apply_demo_mode(&mut self) {
+        if !self.demo.mode {
+            return;
+        }
+        self.allow_custom_mail_servers = false;
+        self.fetch_accounts_enabled = false;
+        self.identity_smtp_enabled = false;
+        self.image_proxy_enabled = false;
+        self.link_proxy_enabled = false;
+        self.pgp_enabled = false;
+        self.google_client_id = None;
+        self.google_client_secret = None;
+        self.google_redirect_uri = None;
+        self.microsoft_client_id = None;
+        self.microsoft_client_secret = None;
+        self.microsoft_redirect_uri = None;
+        self.native_push_relay = None;
+        self.password_change_command = None;
+        self.user_directory_command = None;
+        self.rave_admins = String::new();
+        self.doveadm_api_url = None;
+        self.doveadm_api_key = None;
+        self.doveadm_api_key_file = None;
+        self.office_converter_url = None;
+        self.webauthn_rp_id = None;
+        self.webauthn_rp_origin = None;
+        self.rspamd_url = None;
+        // Sending goes to the in-process sink (main.rs), never to SMTP; a
+        // host is still needed for the send path, and `.invalid` never resolves.
+        self.smtp_host = Some(DEMO_SMTP_HOST.to_string());
+    }
+
+    /// DEMO_MODE needs the demo login and an IMAP server, and only known values.
+    pub fn check_demo(&self) -> Result<(), String> {
+        let d = &self.demo;
+        if !d.mode {
+            return Ok(());
+        }
+        if d.user.as_deref().is_none_or(|u| u.trim().is_empty()) || d.password.as_deref().is_none_or(str::is_empty) {
+            return Err("DEMO_MODE needs DEMO_USER and DEMO_PASSWORD".into());
+        }
+        if self.imap_host.is_none() {
+            return Err("DEMO_MODE needs IMAP_HOST".into());
+        }
+        if !matches!(d.cookie_samesite.trim().to_ascii_lowercase().as_str(), "strict" | "lax" | "none") {
+            return Err(format!("DEMO_COOKIE_SAMESITE must be strict, lax or none, not `{}`", d.cookie_samesite));
+        }
+        crate::demo::frame_ancestors(&d.frame_ancestors).map(|_| ())
+    }
 }
 
 fn default_body_cache_days() -> String {
@@ -616,9 +765,12 @@ impl AppConfig {
     /// struct fields via case-insensitive matching (e.g. `IMAP_HOST` → `imap_host`).
     #[allow(clippy::result_large_err)]
     pub fn load() -> Result<Self, figment::Error> {
-        Figment::new()
+        let mut config: Self = Figment::new()
             .merge(Env::raw())
-            .extract()
+            .extract()?;
+        config.demo = Figment::new().merge(Env::prefixed("DEMO_")).extract()?;
+        config.apply_demo_mode();
+        Ok(config)
     }
 
     /// Whether `login` is named in RAVE_ADMINS. Read on every request, never
@@ -774,6 +926,34 @@ mod tests {
         assert!(config.is_admin("anna@example.com") && config.is_admin("BOB@example.com"));
         assert!(!config.is_admin("carol@example.com") && !config.is_admin(" "));
         assert_eq!(config.password_helper(), Some("/usr/local/bin/dir passwd-file /etc/passwd"));
+    }
+
+    #[test]
+    fn demo_mode_switches_off_what_reaches_out_and_needs_its_login() {
+        let mut config: AppConfig = Figment::new()
+            .merge(("imap_host", "dovecot"))
+            .merge(("google_client_id", "id"))
+            .merge(("native_push_relay", "https://push.example.com"))
+            .merge(("user_directory_command", "/bin/dir"))
+            .extract()
+            .unwrap();
+        config.apply_demo_mode();
+        assert!(config.fetch_accounts_enabled && config.google_client_id.is_some(), "nothing changes outside the demo");
+        config.demo = Figment::new().merge(("mode", true)).extract().unwrap();
+        assert_eq!((config.demo.max_body_kb, config.demo.sends_per_hour, config.demo.cookie_samesite.as_str()), (256, 20, "strict"));
+        config.apply_demo_mode();
+        assert!(!config.fetch_accounts_enabled && !config.identity_smtp_enabled && !config.pgp_enabled && !config.image_proxy_enabled);
+        assert!(config.google_client_id.is_none() && config.native_push_relay.is_none() && config.user_directory_command.is_none());
+        assert_eq!(config.smtp_host.as_deref(), Some(DEMO_SMTP_HOST));
+        assert!(config.check_demo().unwrap_err().contains("DEMO_USER"));
+        config.demo.user = Some("alex@example.com".into());
+        config.demo.password = Some("demo".into());
+        assert!(config.check_demo().is_ok());
+        config.demo.frame_ancestors = "https://*.example.com".into();
+        assert!(config.check_demo().is_err());
+        config.demo.frame_ancestors = "https://docs.example.com".into();
+        config.demo.cookie_samesite = "sometimes".into();
+        assert!(config.check_demo().is_err());
     }
 
     #[test]

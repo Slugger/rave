@@ -119,6 +119,9 @@ function isKnownCode(code: string | undefined): code is ServerErrorCode {
 
 /** The text to show for a server error: translated by code, else the server's message. */
 export function localizeApiError(error: ApiErrorBody): string {
+  // The public demo (DEMO_MODE) refusing something, or one of its limits.
+  if (error.code === "DEMO_MODE") return translate("demo")("refused");
+  if (error.code === "DEMO_LIMIT") return translate("demo")("limit");
   if (isKnownCode(error.code)) {
     return translate("errors.server")(SERVER_ERROR_KEYS[error.code], { detail: error.detail ?? "" });
   }

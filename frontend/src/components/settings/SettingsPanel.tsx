@@ -72,6 +72,7 @@ export function SettingsPanel() {
   const fetchAccounts = useServerCapability("fetch_accounts", false);
   const identitySmtp = useServerCapability("identity_smtp", false);
   const adminCapable = useServerCapability("admin", false);
+  const demo = useServerCapability("demo", false);
   const isAdmin = useAuthStore((s) => s.accounts.find((a) => a.id === s.activeAccountId)?.isAdmin ?? false);
   const has = (r: SettingsRequirement) =>
     r === "pgp"
@@ -84,7 +85,9 @@ export function SettingsPanel() {
             ? adminCapable && isAdmin
             : r === "browser"
               ? !isNativeApp()
-              : passwordChange;
+              : r === "notDemo"
+                ? !demo
+                : passwordChange;
 
   const tabs = availableGroups(has).flatMap((g) => g.tabs);
   // "" (or a tab this server does not offer): the phone shows the list of tabs,

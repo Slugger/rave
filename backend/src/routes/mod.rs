@@ -327,6 +327,8 @@ pub fn create_router(svc: AppServices) -> Router {
     // Public auth route: GovernorLayer (outermost) -> CSRF -> handler.
     let public_auth = Router::new()
         .route("/login", post(auth::login))
+        // DEMO_MODE: sign in to the shared demo account (404 otherwise).
+        .route("/demo", post(crate::demo::demo_login))
         .layer(middleware::from_fn(csrf_protection))
         .layer(GovernorLayer::new(login_governor));
 
@@ -715,7 +717,8 @@ pub fn create_router(svc: AppServices) -> Router {
     // /mail again on the client; serve the page itself so a reload keeps the URL (and the
     // view in its hash) as it is.
     let mail_page = Path::new(&config.static_dir).join("mail.html");
-    let inner = Router::new()
+    let demo_state = crate::demo::DemoState::new(&config);
+    let mut inner = Router::new()
         .nest("/api", api_router)
         .route_service("/mail", ServeFile::new(&mail_page))
         .route_service("/mail/", ServeFile::new(&mail_page))
@@ -724,9 +727,18 @@ pub fn create_router(svc: AppServices) -> Router {
         .fallback_service(static_service)
         .layer(middleware::from_fn(static_cache_headers))
         .layer(middleware::from_fn({
-            let csp = crate::csp::AppCsp::load(&config);
+            let csp = crate::csp::AppCsp::load(&config)
+                .map(|c| Arc::new(c.with_frame_ancestors(demo_state.as_ref().and_then(|d| d.frame_ancestors_directive()))));
             move |req, next| crate::csp::apply(csp.clone(), req, next)
         }));
+    // DEMO_MODE: /demo opens the app (the start page signs in by itself), and
+    // every request passes the demo's guard (outermost, before the CSP).
+    if let Some(state) = demo_state {
+        let base = config.base_path.clone().unwrap_or_default();
+        inner = inner
+            .route("/demo", get(move || async move { axum::response::Redirect::to(&format!("{base}/")) }))
+            .layer(middleware::from_fn(move |req, next| crate::demo::guard(state.clone(), req, next)));
+    }
 
     // If BASE_PATH is set (e.g. "/rav"), nest the entire app under that prefix.
     let router = match config.base_path.as_deref() {

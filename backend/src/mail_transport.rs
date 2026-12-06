@@ -193,6 +193,7 @@ mod tests {
             body_cache_days: "30".into(),
             body_cache_recent_open_days: 14,
             body_cache_vacuum_hours: "2-5".into(),
+            demo: Default::default(),
             identity_smtp_enabled: true,
         }
     }

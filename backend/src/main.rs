@@ -3,6 +3,7 @@
 mod calendar;
 mod config;
 mod csp;
+mod demo;
 mod error;
 mod db;
 mod fetch;
@@ -93,6 +94,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Load configuration via figment (serde defaults + env vars).
     let config = Arc::new(AppConfig::load()?);
     config.check_login_case()?;
+    config.check_demo()?;
+    if config.demo.mode {
+        tracing::warn!(user = ?config.demo.user, "DEMO_MODE: public demo, uploads, other servers and account changes are refused");
+    }
 
     // In locked mode IMAP_HOST must be set - there is no fallback at login time.
     if !config.allow_custom_mail_servers && config.imap_host.is_none() {
@@ -135,7 +140,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Create the IMAP and SMTP clients for production use.
     let imap_client: Arc<dyn imap::client::ImapClient> = Arc::new(RealImapClient::new(Arc::clone(&transport)));
-    let smtp_client: Arc<dyn smtp::client::SmtpClient> = Arc::new(RealSmtpClient);
+    // In the demo, mail never leaves: the sink delivers to the demo's own domain only.
+    let smtp_client: Arc<dyn smtp::client::SmtpClient> =
+        if config.demo.mode { Arc::new(demo::DemoSink::new(&config)) } else { Arc::new(RealSmtpClient) };
 
     // Shared HTTP client for rspamd and any other outbound HTTP calls.
     let http_client = Arc::new(

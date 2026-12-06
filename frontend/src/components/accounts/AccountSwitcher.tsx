@@ -16,8 +16,11 @@ import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { pushEndpointHeader, unsubscribeThisBrowser } from "@/lib/pushSignOut";
 import { dropCache } from "@/lib/persistCache";
 import { useTranslations } from "@/lib/i18n";
+import { useServerCapability } from "@/hooks/usePgp";
 
 export function AccountSwitcher() {
+  // The public demo has one shared account: no signing in to others.
+  const demo = useServerCapability("demo", false);
   const t = useTranslations("accounts");
   const accounts = useAuthStore((s) => s.accounts);
   const activeAccountId = useAuthStore((s) => s.activeAccountId);
@@ -243,7 +246,7 @@ export function AccountSwitcher() {
               </div>
 
               <div className="border-t border-border">
-                <button
+                {!demo && <button
                   type="button"
                   onClick={() => {
                     setIsOpen(false);
@@ -255,7 +258,7 @@ export function AccountSwitcher() {
                     <Plus className="size-4" />
                   </div>
                   <span className="font-medium">{t("addAccount")}</span>
-                </button>
+                </button>}
 
                 {accounts.length > 0 && (
                   <button
