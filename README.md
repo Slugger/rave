@@ -8,7 +8,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Docker](https://img.shields.io/badge/docker-ghcr.io%2Fhenrikekblad%2Frave-blue)](https://github.com/henrikekblad/rave/pkgs/container/rave)
 
-[Website and docs](https://rave.sensnology.se) · [Install](deploy/stack/README.md) · [Features](docs/features.md) · [Changelog](CHANGELOG.md)
+**[▶ Try the live demo](https://demo.rave.sensnology.se)** · [Website and docs](https://rave.sensnology.se) · [Install](deploy/stack/README.md) · [Proxmox](docs/proxmox.md) · [Features](docs/features.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -20,6 +20,9 @@ Rave fetches mail from all your accounts into a mailbox on your own server, send
 them, and searches the whole archive as you type, like Gmail, in milliseconds. A self-hosted
 replacement for Gmail's *Check mail from other accounts* and *Send mail as*, which Google removes
 in January 2027. No mail server to expose: no MX record, no port 25.
+
+**Try it first:** [demo.rave.sensnology.se](https://demo.rave.sensnology.se) is a live Rave with a made-up
+mailbox of 2,000 messages, nothing to sign up for. It resets every hour.
 
 <p align="center">
   <img src="docs/screenshots/phone-list.webp" alt="Message list on a phone in the dark theme" width="22%">
