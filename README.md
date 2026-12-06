@@ -13,7 +13,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/screenshots/desktop-dark.png" alt="Rave on the desktop in the dark theme: folders, message list and an open message" width="100%">
+  <img src="docs/screenshots/desktop-inbox.webp" alt="Rave on the desktop in the dark theme: folders and tags, the message list and an open message" width="100%">
 </p>
 
 Rave fetches mail from all your accounts into a mailbox on your own server, sends through each of
@@ -22,9 +22,9 @@ replacement for Gmail's *Check mail from other accounts* and *Send mail as*, whi
 in January 2027. No mail server to expose: no MX record, no port 25.
 
 <p align="center">
-  <img src="docs/screenshots/phone-list-dark.png" alt="Message list on a phone in the dark theme" width="28%">
+  <img src="docs/screenshots/phone-list.webp" alt="Message list on a phone in the dark theme" width="22%">
   &nbsp;
-  <img src="docs/screenshots/desktop-calendar.png" alt="Calendar month view in the dark theme" width="66%">
+  <img src="docs/screenshots/desktop-calendar-week.webp" alt="Calendar week view in the dark theme" width="73%">
 </p>
 
 **Status:** 0.x, MIT licensed, a fork of [Rav](https://github.com/naust-mail/rav). Used daily by its

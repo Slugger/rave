@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 410" width="800" height="410" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" role="img" aria-labelledby="title desc">
+<title id="title">Rave stack architecture</title>
+<desc id="desc">The browser reaches rave over HTTPS through your proxy or Caddy. Rave fetches from and sends through your other accounts over IMAP and SMTP, stores mail in dovecot over IMAP, ManageSieve and LMTP, which keeps it in a Maildir, reads attachment text with tika over HTTP, and optionally converts office files with gotenberg on a network of its own.</desc>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6b625c"/></marker><marker id="arro" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8a817b"/></marker></defs>
+<rect x="250" y="16" width="270" height="62" rx="10" fill="#ffffff" stroke="#bdb4ad" stroke-width="1.5"/>
+<text x="385.0" y="45.0" text-anchor="middle" font-size="16" font-weight="600" fill="#1f1a17">Your other accounts</text>
+<text x="385.0" y="64.0" text-anchor="middle" font-size="12.5" fill="#5c534d">Gmail, Outlook.com, work, …</text>
+<rect x="16" y="160" width="160" height="80" rx="10" fill="#ffffff" stroke="#bdb4ad" stroke-width="1.5"/>
+<text x="96.0" y="190.0" text-anchor="middle" font-size="16" font-weight="600" fill="#1f1a17">Browser</text>
+<text x="96.0" y="209.0" text-anchor="middle" font-size="12.5" fill="#5c534d">through your proxy</text>
+<text x="96.0" y="225.0" text-anchor="middle" font-size="12.5" fill="#5c534d">or Caddy (HTTPS)</text>
+<rect x="300" y="150" width="170" height="100" rx="10" fill="#fcefe6" stroke="#d9662b" stroke-width="2"/>
+<text x="385.0" y="190.0" text-anchor="middle" font-size="16" font-weight="600" fill="#1f1a17">rave</text>
+<text x="385.0" y="209.0" text-anchor="middle" font-size="12.5" fill="#5c534d">webmail, search index</text>
+<text x="385.0" y="225.0" text-anchor="middle" font-size="12.5" fill="#5c534d">the only service online</text>
+<rect x="614" y="150" width="170" height="100" rx="10" fill="#ffffff" stroke="#bdb4ad" stroke-width="1.5"/>
+<text x="699.0" y="190.0" text-anchor="middle" font-size="16" font-weight="600" fill="#1f1a17">dovecot</text>
+<text x="699.0" y="209.0" text-anchor="middle" font-size="12.5" fill="#5c534d">IMAP, Sieve, LMTP</text>
+<text x="699.0" y="225.0" text-anchor="middle" font-size="12.5" fill="#5c534d">mail store only</text>
+<rect x="614" y="318" width="170" height="62" rx="10" fill="#ffffff" stroke="#bdb4ad" stroke-width="1.5"/>
+<text x="699.0" y="347.0" text-anchor="middle" font-size="16" font-weight="600" fill="#1f1a17">Maildir</text>
+<text x="699.0" y="366.0" text-anchor="middle" font-size="12.5" fill="#5c534d">your mail, on disk</text>
+<rect x="300" y="318" width="170" height="62" rx="10" fill="#ffffff" stroke="#bdb4ad" stroke-width="1.5"/>
+<text x="385.0" y="347.0" text-anchor="middle" font-size="16" font-weight="600" fill="#1f1a17">tika</text>
+<text x="385.0" y="366.0" text-anchor="middle" font-size="12.5" fill="#5c534d">attachment text</text>
+<rect x="16" y="318" width="200" height="62" rx="10" fill="#ffffff" stroke="#8a817b" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="116.0" y="347.0" text-anchor="middle" font-size="16" font-weight="600" fill="#1f1a17">gotenberg</text>
+<text x="116.0" y="366.0" text-anchor="middle" font-size="12.5" fill="#5c534d">optional: office previews</text>
+<path d="M176 200 H298" fill="none" stroke="#6b625c" stroke-width="1.6" marker-end="url(#arr)"/>
+<text x="237" y="192" text-anchor="middle" font-size="12" fill="#5c534d">HTTPS</text>
+<path d="M385 150 V80" fill="none" stroke="#6b625c" stroke-width="1.6" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<text x="395" y="106" text-anchor="start" font-size="12" fill="#5c534d">IMAP: fetch, spam reports, cleanup</text>
+<text x="395" y="124" text-anchor="start" font-size="12" fill="#5c534d">SMTP: sending as each account</text>
+<path d="M470 200 H612" fill="none" stroke="#6b625c" stroke-width="1.6" marker-end="url(#arr)"/>
+<text x="541" y="168" text-anchor="middle" font-size="11.5" fill="#5c534d">IMAP 143</text>
+<text x="541" y="182" text-anchor="middle" font-size="11.5" fill="#5c534d">ManageSieve 4190</text>
+<text x="541" y="196" text-anchor="middle" font-size="11.5" fill="#5c534d">LMTP 24</text>
+<path d="M699 250 V316" fill="none" stroke="#6b625c" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M385 250 V316" fill="none" stroke="#6b625c" stroke-width="1.6" marker-end="url(#arr)"/>
+<text x="393" y="288" text-anchor="start" font-size="12" fill="#5c534d">HTTP 9998</text>
+<path d="M330 250 V284 H116 V316" fill="none" stroke="#8a817b" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arro)"/>
+<text x="122" y="278" text-anchor="start" font-size="12" fill="#8a817b">HTTP, own network</text>
+</svg>

@@ -3,6 +3,11 @@
 Rave has a calendar next to the mail, in the same window and on the phone. It shows Rave's own
 events together with the calendars of your connected Google accounts, so one view holds everything.
 
+<p align="center">
+  <img src="screenshots/desktop-calendar-week.webp" alt="The calendar's week view on the desktop" width="73%">
+  <img src="screenshots/phone-calendar.webp" alt="The calendar on a phone: three days at a time" width="22%">
+</p>
+
 ## What it does
 
 - **Month, week and day views**, with week numbers if you want them and stickers on days

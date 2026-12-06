@@ -1,8 +1,11 @@
 # Features
 
 <p align="center">
-  <img src="screenshots/desktop-light.png" alt="Rave on the desktop: folders, message list and a message with an inline image" width="100%">
+  <img src="screenshots/desktop-inbox.webp" alt="Rave on the desktop in the dark theme: folders and tags, the message list and an open message" width="100%">
 </p>
+
+<sub>Screenshots are from the [public demo](https://demo.rave.sensnology.se): a made-up mailbox
+with made-up people, reset every hour.</sub>
 
 ## Why Rave
 
@@ -24,7 +27,10 @@ in place of Roundcube or SnappyMail. It is not a mail platform: it connects to t
 
 ## What it does
 
-**Connected accounts** ([other accounts](other-accounts.md))
+### Connected accounts
+
+More in [other accounts](other-accounts.md).
+
 - Fetch from any IMAP account: *Sign in with Google* or *Microsoft* (your own OAuth app), or a password.
 - Spam both ways: the source's spam folder is fetched into Junk, and marking junk (or not junk)
   is reported back to the account the message came from.
@@ -34,56 +40,121 @@ in place of Roundcube or SnappyMail. It is not a mail platform: it connects to t
 - Import a whole Gmail account once: All Mail with labels as tags, in the background within
   Gmail's daily limit, with an estimate first, progress on the card, Stop and Resume.
 - Optional cleanup at the source after N days, off by default and with a preview first.
-- Google calendars from the same account next to Rave's own, editable both ways, with
-  Accept / Maybe / Decline on invitations ([calendar](calendar.md)).
 
-**Search** ([attachment search](attachment-search.md))
+<p align="center">
+  <img src="screenshots/desktop-accounts.webp" alt="Settings, Accounts: the mailbox with its addresses, and the connected accounts below" width="100%">
+</p>
+
+### Search
+
+More in [attachment search](attachment-search.md).
+
 - Results as you type, ranked, across all folders, from Rave's own index (Tantivy).
 - Words inside PDF, Office and OpenDocument attachments (with Tika), and in scanned PDFs and
   images with `TIKA_OCR`; a result says which attachment matched.
 - `from:`, `to:`, `subject:`, `has:attachment`, `filename:`, `has:invite`, `is:starred`,
   `after:`/`before:`, `-word` to exclude. Saved searches sit in the folder list.
 
-**Phone and desktop** ([browser, PWA and app](apps.md))
+<p align="center">
+  <img src="screenshots/desktop-search.webp" alt="Search results for invoice across all folders, with the folder of each hit and the attachment that matched" width="100%">
+</p>
+
+### Reading and writing
+
+- Conversations as a tree: the replies of a thread in order, with the open message marked.
+- Compose in a window you can move and enlarge; recipients complete from your contacts and the
+  people you write to most recently (or A–Z). Templates, *Send later*, undo send, a
+  reminder when the text mentions an attachment that is not there, and in-browser PGP.
+- Attachment previews: images, and PDFs drawn with pdf.js (page counter, zoom, pinch on phones).
+  Word, Excel, PowerPoint and OpenDocument files open as PDF too when the server has
+  [Gotenberg](../deploy/stack/README.md#office-previews) (optional, `OFFICE_CONVERTER_URL`).
+- Print a message from the toolbar, also on phones and in the Android app (Android's print
+  service, or *Save as PDF*).
+- Stars, snooze, undo, keyboard shortcuts, a dark theme, and several accounts side by side.
+
+<p align="center">
+  <img src="screenshots/desktop-thread.webp" alt="A conversation of five messages shown as a tree above the open message" width="49%">
+  <img src="screenshots/desktop-compose.webp" alt="A new message with the recipient field completing an address" width="49%">
+</p>
+
+<p align="center">
+  <img src="screenshots/desktop-pdf-preview.webp" alt="A PDF invoice opened in the attachment preview" width="70%">
+</p>
+
+### Tags and the archive
+
+- Tags are IMAP keywords, so other mail programs see them. They sit as a tree in the folder list
+  ("/" in a name makes a branch), with a colour and a count each.
+- Settings → Tags renames, recolours, merges and hides them in the sidebar.
+- A folder tree can be archived as tags: the messages are tagged with the folder's path, moved
+  to the archive folder and the empty folders deleted; each tag can be restored as a folder.
+- A big archive folder by year: the years sit under it in the folder list with their counts, and
+  each opens the archive's list for that year.
+
+<p align="center">
+  <img src="screenshots/desktop-tags-settings.webp" alt="Settings, Tags: a Clients branch with three tags, two more tags, message counts and sidebar switches" width="80%">
+</p>
+
+### Calendar
+
+More in [calendar](calendar.md).
+
+- Rave's own calendar and the Google calendars of your connected accounts in one month, week or
+  day view, editable both ways.
+- Invitations in mail with *Accept*, *Maybe* and *Decline*.
+- Reminders as notifications in the browser, the installed app and the Android app.
+
+<p align="center">
+  <img src="screenshots/desktop-calendar-week.webp" alt="The calendar's week view with the week's events" width="100%">
+</p>
+
+### Phone and desktop
+
+More in [browser, PWA and app](apps.md).
+
 - Installable as an app (Chrome and Edge on desktop, Chrome on Android; Safari's home-screen and
-  Dock web apps should work but are not yet tested), plus a native Android app. Push notifications, also with no window open; new mail within a second
-  through IMAP IDLE and NOTIFY.
+  Dock web apps should work but are not yet tested), plus a native Android app.
+- Push notifications, also with no window open; new mail within a second through IMAP IDLE and
+  NOTIFY. Notifications can be turned off on one device only (Settings → Notifications → *On
+  this device*), so the phone keeps them while the desktop is quiet.
+- A phone layout with a folder drawer, swipe actions (each side chosen in Settings → Mobile) and
+  pull to refresh; a three-pane desktop.
 - Share to Rave from other apps on Android: links, text and files open a new message (files as
   attachments).
 - `mailto:` links open Rave; the unread count on the app icon (on Linux with
   [contrib/linux-badge](../contrib/linux-badge), through a read-only app token and the
   [badge API](badge-api.md)).
-- A phone layout with swipe actions and pull to refresh; a three-pane desktop with movable compose
-  windows. Conversations as a tree, tags, stars, undo, keyboard shortcuts, dark theme, several
-  accounts side by side.
-- A big archive folder by year: the years sit under it in the folder list with their counts, and
-  each opens the archive's list for that year.
-- Tags are IMAP keywords, so other mail programs see them. Settings → Tags renames, recolours,
-  merges and hides them in the sidebar, with "/" making a tag tree; a folder tree can be archived
-  as tags (tagged, moved to the archive folder, empty folders deleted) and restored per tag.
 - English and Swedish, following the browser ([translations welcome](translating.md)).
 
-**Privacy and security**
+<p align="center">
+  <img src="screenshots/phone-list.webp" alt="The message list on a phone" width="25%">
+  <img src="screenshots/phone-swipe.webp" alt="Swiping a message to archive it on a phone" width="25%">
+</p>
+
+<p align="center">
+  <img src="screenshots/phone-drawer.webp" alt="The folder drawer on a phone, with folders and tags" width="25%">
+  <img src="screenshots/phone-message.webp" alt="Reading a message on a phone" width="25%">
+</p>
+
+### Filters and vacation
+
 - Filters are your server-side Sieve script, so they run when Rave is closed
-  (`SIEVE_HOST` and `SIEVE_SCRIPT`, set in the stack).
+  (`SIEVE_HOST` and `SIEVE_SCRIPT`, set in the stack): conditions on sender, recipients, subject,
+  body, size or attachments; actions move, tag, star, mark read, forward or delete.
+- A vacation reply with a subject, a message, optional dates and how often one sender gets it.
+
+<p align="center">
+  <img src="screenshots/desktop-filters.webp" alt="Settings, Filters: a new filter rule with a condition and a move-to-folder action" width="55%">
+</p>
+
+### Privacy and security
+
 - Remote images through Rave's proxy, so senders never see your IP; tracking pixels dropped (on
   in the provided configurations).
 - In-browser PGP, passkeys and TOTP. Passwords and tokens of connected accounts are stored
   encrypted (AES-256-GCM) under keys in the data volume and never sent to the browser.
 - Several users: an administrator page to add users, reset passwords, disable, export a
   mailbox (Maildir) and delete with a 30-day grace period (in the stack).
-
-<p align="center">
-  <img src="screenshots/phone-list.png" alt="Message list on a phone" width="24%">
-  <img src="screenshots/phone-message.png" alt="Reading a message on a phone" width="24%">
-  <img src="screenshots/phone-list-dark.png" alt="Dark theme on a phone" width="24%">
-</p>
-<p align="center">
-  <img src="screenshots/desktop-compose.png" alt="Replying in a movable compose window" width="49%">
-  <img src="screenshots/desktop-calendar.png" alt="Calendar month view in the dark theme" width="49%">
-</p>
-
-<sub>Screenshots use a demo mailbox with made-up people and mail.</sub>
 
 ## How fast is search?
 

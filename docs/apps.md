@@ -5,6 +5,11 @@ PWA, progressive web app), or use the Rave Mail app for Android, which shows the
 your server inside a native shell. All of them can show notifications for new mail; they differ
 in what the operating system lets a web page do.
 
+<p align="center">
+  <img src="screenshots/phone-list.webp" alt="Rave on a phone: the message list" width="22%">
+  <img src="screenshots/desktop-inbox.webp" alt="The same Rave on the desktop: folders, the message list and an open message" width="73%">
+</p>
+
 ## What works where
 
 ✓ works · – not available · *partial* see the note. Notes marked *(not yet tested)* are what the

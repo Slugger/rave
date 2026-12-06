@@ -6,14 +6,12 @@ of your own, runs your filters on it, and sends each reply through the account i
 belongs to. Search covers everything, including the text inside PDF and Office
 attachments.
 
-```
-                  your other accounts (Gmail, Outlook, work, ...)
-                       ▲ IMAP: fetch, spam reports, cleanup
-                       │ SMTP: sending as each account
- browser ──HTTPS──▶  rave ──IMAP 143, ManageSieve 4190, LMTP 24──▶ dovecot ──▶ Maildir
- (your proxy                 │                                     (mail store only)
-  or Caddy)                  └──HTTP 9998──▶ tika (attachment text)
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/stack-architecture-dark.svg">
+    <img src="../../docs/images/stack-architecture.svg" alt="The browser reaches rave over HTTPS through your proxy or Caddy. Rave fetches from and sends through your other accounts (IMAP: fetch, spam reports, cleanup; SMTP: sending as each account), stores mail in dovecot over IMAP 143, ManageSieve 4190 and LMTP 24, which keeps it in a Maildir, reads attachment text from tika over HTTP 9998, and optionally reaches gotenberg for office previews on a network of its own." width="100%">
+  </picture>
+</p>
 
 - **rave**: the webmail. The only service that reaches the internet.
 - **dovecot**: the mail store (Dovecot 2.4). IMAP, LMTP and ManageSieve for Rave, on an
@@ -21,6 +19,8 @@ attachments.
   its own.
 - **tika**: Apache Tika, which reads attachments for Rave's search index. Internal only.
 - **caddy** (optional): HTTPS with automatic certificates, for hosts without a reverse proxy.
+- **gotenberg** (optional, [Office previews](#office-previews)): turns Word, Excel and
+  PowerPoint attachments into PDF for the preview, on a network of its own.
 
 There is no MX record and no SMTP server. Mail arrives because Rave fetches it, and leaves
 through your accounts' own SMTP servers. Nothing here needs port 25, and your domain's DNS
