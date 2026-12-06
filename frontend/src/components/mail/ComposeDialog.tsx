@@ -638,10 +638,16 @@ export function ComposeDialog() {
 
   // Back in the Android app closes compose through this, so the draft is saved
   // exactly as when the window is closed by hand.
+  // Registered once with a stable wrapper: handleSaveAndClose changes with every
+  // compose edit, and setting the store on each change would re-render in a loop.
+  const saveAndCloseRef = useRef(handleSaveAndClose);
   useEffect(() => {
-    useComposeStore.setState({ saveAndClose: handleSaveAndClose });
-    return () => useComposeStore.setState({ saveAndClose: null });
+    saveAndCloseRef.current = handleSaveAndClose;
   }, [handleSaveAndClose]);
+  useEffect(() => {
+    useComposeStore.setState({ saveAndClose: () => saveAndCloseRef.current() });
+    return () => useComposeStore.setState({ saveAndClose: null });
+  }, []);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
