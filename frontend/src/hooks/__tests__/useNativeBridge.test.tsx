@@ -17,6 +17,7 @@ vi.mock("sonner", () => ({ toast }));
 
 import { handleBack, useNativeBridge, useNativeCompose } from "../useNativeBridge";
 import { clearPendingCompose, nativeDeviceId } from "@/lib/nativeBridge";
+import { ApiRequestError } from "@/lib/apiErrors";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { useUiStore } from "@/stores/useUiStore";
 
@@ -80,6 +81,21 @@ describe("the page inside the Android app", () => {
     act(() => bridge.send({ type: "push-registration", ...reg, push_ref: "ref-2" }));
     await waitFor(() => expect(of("push-registered")).toHaveLength(2));
     expect(of("push-registered")[1]).toEqual({ type: "push-registered", ok: false, error: "Not signed in" });
+  });
+
+  it("passes the relay's ref error on as a whole word, untranslated", async () => {
+    mount();
+    const reg = { device_id: "3f2b8c1e-0000-4000-8000-000000000001", push_ref: "ref-1", p256dh: "BPk", auth: "QUFB", name: "Pixel 8" };
+    for (const code of ["invalid_ref", "unknown_ref"]) {
+      const message = `${code}: the push relay does not accept this push_ref; register a new token`;
+      apiPost.mockRejectedValueOnce(new ApiRequestError({ code: "BAD_REQUEST", message }, 400));
+      act(() => bridge.send({ type: "push-registration", ...reg }));
+    }
+    await waitFor(() => expect(of("push-registered")).toHaveLength(2));
+    const errors = of("push-registered").map((m) => String(m.error));
+    expect(errors[0]).toMatch(/\binvalid_ref\b/);
+    expect(errors[1]).toMatch(/\bunknown_ref\b/);
+    expect(of("push-registered").every((m) => m.ok === false)).toBe(true);
   });
 
   it("opens a new message with the app's fields and uploads its attachments", async () => {

@@ -12,6 +12,7 @@ import {
   type PushDevice,
   type SessionInfo,
 } from "@/hooks/useSessions";
+import { isNativeApp, postToApp, setNativeDeviceId } from "@/lib/nativeBridge";
 import { describePushService, describeUserAgent, isMobileUserAgent } from "@/lib/userAgent";
 import { formatAgo, formatDateTime } from "./format";
 import { useTranslations } from "@/lib/i18n";
@@ -49,7 +50,14 @@ export function SessionsSettings() {
   const remove = (d: PushDevice) => {
     if (!window.confirm(t("confirmRemove"))) return;
     removeDevice.mutate(d.id, {
-      onSuccess: () => toast.success(t("deviceRemoved")),
+      onSuccess: () => {
+        // This very app: tell it too, or it registers again on its next start.
+        if (d.service === "app" && d.current && isNativeApp()) {
+          postToApp({ type: "push-disable" });
+          setNativeDeviceId(null);
+        }
+        toast.success(t("deviceRemoved"));
+      },
       onError: (e) => toast.error(t("removeFailed", { error: e.message })),
     });
   };

@@ -91,8 +91,9 @@ fn android() -> String {
 }
 
 /// `POST /api/push/native`: add or refresh a device running the app (the same
-/// `device_id` replaces its ref and keys). Answers the id it has in
-/// `GET /api/push/devices`.
+/// `device_id` replaces its ref and keys, the same ref under a new
+/// `device_id` replaces that device, at most 10 per user). Answers the id it
+/// has in `GET /api/push/devices`.
 pub async fn native_register_handler(
     Extension(session): Extension<SessionState>,
     Json(b): Json<NativeBody>,
@@ -110,8 +111,11 @@ pub async fn native_register_handler(
         name: b.name.trim().to_string(),
         platform: b.platform,
         created_at: 0,
+        gone_since: None,
     };
-    push.register_native(&session.user_hash, device).await.map_err(AppError::BadRequest)?;
+    // A ref the relay rejects is refused with its code (`invalid_ref`,
+    // `unknown_ref`) in the message: the app then registers a fresh token.
+    push.register_native(&session.user_hash, device).await.map_err(|e| AppError::BadRequest(e.to_string()))?;
     Ok(Json(serde_json::json!({ "id": id })).into_response())
 }
 

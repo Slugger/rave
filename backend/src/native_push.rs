@@ -12,10 +12,21 @@
 //!
 //! Relay answers:
 //! - `invalid_ref` (400: the relay can no longer open the ref, e.g. after a
-//!   key rotation) and `unknown_ref` (404: FCM says the app is gone) drop the
-//!   device. Only these codes do: a 404 from a misconfigured URL keeps it.
-//! - `rate_limited` (429): no push to that device until `Retry-After`.
+//!   key rotation) and `unknown_ref` (404: FCM says the app is gone) mark the
+//!   device gone; it is dropped once that has lasted 24 hours (a successful
+//!   push in between clears it), so one bad answer never loses a device.
+//!   Only these codes count: a 404 from a misconfigured URL does not.
+//! - `rate_limited` (429) with `"scope":"token"` (or no scope): no push to
+//!   that device until `Retry-After`. With `"scope":"address"` or `"global"`
+//!   the limit is the relay's, not the device's: no push to any app device
+//!   until then.
 //! - Anything else, or no answer within the timeout: logged, device kept.
+//!
+//! Registration (`POST /api/push/native`) asks the relay first whether the
+//! ref still works (`/v1/push/check`); `invalid_ref`/`unknown_ref` there refuse
+//! it with that code in the message, so the app registers a fresh token. Any
+//! other answer (relay down, an older relay without the route) registers it
+//! anyway.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -41,12 +52,17 @@ pub const TIMEOUT: Duration = Duration::from_secs(8);
 /// Retry-After when the relay gives none (or nonsense), and the most honoured.
 const DEFAULT_BACKOFF: Duration = Duration::from_secs(60);
 const MAX_BACKOFF: Duration = Duration::from_secs(24 * 3600);
+/// How long a device may keep answering invalid_ref/unknown_ref before it is dropped.
+pub const GONE_GRACE_SECS: i64 = 24 * 3600;
 
 pub struct Relay {
     wake_url: String,
+    check_url: String,
     client: reqwest::Client,
     /// Devices the relay asked to wait (device id → until).
     backoff: Mutex<HashMap<String, Instant>>,
+    /// The relay asked this server to wait (an address or global limit).
+    relay_backoff: Mutex<Option<Instant>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -63,6 +79,29 @@ pub enum WakeError {
 #[derive(Deserialize)]
 struct ErrorBody {
     error: String,
+    /// On a 429: `token`, `address` or `global`.
+    #[serde(default)]
+    scope: Option<String>,
+}
+
+/// What the relay said about a ref at registration.
+#[derive(Debug, PartialEq)]
+pub enum CheckResult {
+    Ok,
+    /// `invalid_ref` or `unknown_ref`: the app must register a new token.
+    Gone(&'static str),
+    /// No verdict (relay unreachable, limited, an older relay): register anyway.
+    Unknown(String),
+}
+
+/// Whether `host` is this machine (http is allowed only there).
+fn is_loopback(url: &reqwest::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
 }
 
 /// The base URL of the relay from NATIVE_PUSH_RELAY: None when empty or off.
@@ -78,27 +117,61 @@ pub fn relay_url(config: &crate::config::AppConfig) -> Option<String> {
 impl Relay {
     pub fn new(base_url: &str, timeout: Duration) -> Result<Self, String> {
         let url = reqwest::Url::parse(base_url).map_err(|e| format!("NATIVE_PUSH_RELAY: {e}"))?;
-        if !matches!(url.scheme(), "https" | "http") {
-            return Err("NATIVE_PUSH_RELAY must be an https:// URL".into());
+        // Plain http only to this machine (a relay next to Rave, tests).
+        let ok = url.scheme() == "https" || (url.scheme() == "http" && is_loopback(&url));
+        if !ok {
+            return Err("NATIVE_PUSH_RELAY must be an https:// URL (http only for localhost)".into());
         }
         let client = reqwest::Client::builder()
             .timeout(timeout)
             .connect_timeout(timeout)
+            // A redirect would carry the ref somewhere else: never follow one.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| format!("push relay HTTP client: {e}"))?;
+        let base = base_url.trim_end_matches('/');
         Ok(Self {
-            wake_url: format!("{}/v1/push/wake", base_url.trim_end_matches('/')),
+            wake_url: format!("{base}/v1/push/wake"),
+            check_url: format!("{base}/v1/push/check"),
             client,
             backoff: Mutex::new(HashMap::new()),
+            relay_backoff: Mutex::new(None),
         })
     }
 
-    /// Whether the relay asked to wait before the next push to this device.
+    /// Whether the relay asked to wait before the next push to this device
+    /// (or to any device).
     pub fn waiting(&self, device_id: &str) -> bool {
-        let mut b = self.backoff.lock().unwrap();
         let now = Instant::now();
+        {
+            let mut all = self.relay_backoff.lock().unwrap();
+            if all.is_some_and(|until| until > now) {
+                return true;
+            }
+            *all = None;
+        }
+        let mut b = self.backoff.lock().unwrap();
         b.retain(|_, until| *until > now);
         b.contains_key(device_id)
+    }
+
+    /// Ask the relay whether a ref still opens and reaches a registered app.
+    pub async fn check(&self, push_ref: &str) -> CheckResult {
+        let body = serde_json::json!({ "v": 1, "push_ref": push_ref });
+        let resp = match self.client.post(&self.check_url).json(&body).send().await {
+            Ok(r) => r,
+            Err(e) => return CheckResult::Unknown(format!("push relay: {}", without_url(e))),
+        };
+        let status = resp.status().as_u16();
+        if (200..300).contains(&status) {
+            return CheckResult::Ok;
+        }
+        let code = resp.json::<ErrorBody>().await.map(|b| b.error).unwrap_or_default();
+        match (status, code.as_str()) {
+            (400, "invalid_ref") => CheckResult::Gone("invalid_ref"),
+            (404, "unknown_ref") => CheckResult::Gone("unknown_ref"),
+            _ => CheckResult::Unknown(format!("push relay answered {status} {code}")),
+        }
     }
 
     /// Wake one device with `data` (base64url ciphertext).
@@ -123,7 +196,7 @@ impl Relay {
             .get(reqwest::header::RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<u64>().ok());
-        let code = resp.json::<ErrorBody>().await.map(|b| b.error).unwrap_or_default();
+        let (code, scope) = resp.json::<ErrorBody>().await.map(|b| (b.error, b.scope)).unwrap_or_default();
         match (status, code.as_str()) {
             (400, "invalid_ref") => Err(WakeError::Gone("invalid_ref")),
             (404, "unknown_ref") => Err(WakeError::Gone("unknown_ref")),
@@ -133,7 +206,17 @@ impl Relay {
                     .filter(|d| !d.is_zero())
                     .unwrap_or(DEFAULT_BACKOFF)
                     .min(MAX_BACKOFF);
-                self.backoff.lock().unwrap().insert(device.device_id.clone(), Instant::now() + wait);
+                let until = Instant::now() + wait;
+                match scope.as_deref() {
+                    // This server's or the relay's own limit: every app device waits.
+                    Some("address" | "global") => {
+                        let mut all = self.relay_backoff.lock().unwrap();
+                        *all = Some(all.map_or(until, |u| u.max(until)));
+                    }
+                    _ => {
+                        self.backoff.lock().unwrap().insert(device.device_id.clone(), until);
+                    }
+                }
                 Err(WakeError::RateLimited(wait))
             }
             _ => Err(WakeError::Other(format!("push relay answered {status} {code}"))),
@@ -196,14 +279,17 @@ mod tests {
             name: "Phone".into(),
             platform: "android".into(),
             created_at: 0,
+            gone_since: None,
         }
     }
 
     type Seen = Arc<Mutex<Vec<serde_json::Value>>>;
 
     /// A relay answering by ref: `gone` → unknown_ref, `bad` → invalid_ref,
-    /// `busy` → 429 Retry-After 120, `slow` → after 2 s, `notfound` → plain
-    /// 404 page, anything else → 200.
+    /// `busy` → 429 Retry-After 120 (scope token), `addr` → 429 scope
+    /// address, `glob` → 429 scope global, `slow` → after 2 s, `notfound` →
+    /// plain 404 page, anything else → 200. `/v1/push/check` answers the same
+    /// for `gone`/`bad`, 503 for `down`.
     async fn fake_relay() -> (String, Seen) {
         let seen: Seen = Arc::default();
         async fn wake(State(seen): State<Seen>, axum::Json(body): axum::Json<serde_json::Value>) -> axum::response::Response {
@@ -211,9 +297,25 @@ mod tests {
             match body["push_ref"].as_str().unwrap_or_default() {
                 "gone-ref-0123456789" => (StatusCode::NOT_FOUND, axum::Json(serde_json::json!({"error": "unknown_ref"}))).into_response(),
                 "bad-ref-0123456789" => (StatusCode::BAD_REQUEST, axum::Json(serde_json::json!({"error": "invalid_ref"}))).into_response(),
-                "busy-ref-0123456789" => {
-                    (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "120")], axum::Json(serde_json::json!({"error": "rate_limited"}))).into_response()
-                }
+                "busy-ref-0123456789" => (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [("retry-after", "120")],
+                    axum::Json(serde_json::json!({"error": "rate_limited", "scope": "token"})),
+                )
+                    .into_response(),
+                "addr-ref-0123456789" => (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [("retry-after", "30")],
+                    axum::Json(serde_json::json!({"error": "rate_limited", "scope": "address"})),
+                )
+                    .into_response(),
+                "glob-ref-0123456789" => (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [("retry-after", "30")],
+                    axum::Json(serde_json::json!({"error": "rate_limited", "scope": "global"})),
+                )
+                    .into_response(),
+                "redirect-ref-0123456789" => (StatusCode::TEMPORARY_REDIRECT, [("location", "/elsewhere")]).into_response(),
                 "slow-ref-0123456789" => {
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     axum::Json(serde_json::json!({})).into_response()
@@ -222,7 +324,23 @@ mod tests {
                 _ => axum::Json(serde_json::json!({})).into_response(),
             }
         }
-        let app = axum::Router::new().route("/v1/push/wake", post(wake)).with_state(Arc::clone(&seen));
+        async fn check(axum::Json(body): axum::Json<serde_json::Value>) -> axum::response::Response {
+            match body["push_ref"].as_str().unwrap_or_default() {
+                "gone-ref-0123456789" => (StatusCode::NOT_FOUND, axum::Json(serde_json::json!({"error": "unknown_ref"}))).into_response(),
+                "bad-ref-0123456789" => (StatusCode::BAD_REQUEST, axum::Json(serde_json::json!({"error": "invalid_ref"}))).into_response(),
+                "down-ref-0123456789" => (StatusCode::SERVICE_UNAVAILABLE, axum::Json(serde_json::json!({"error": "fcm_unavailable"}))).into_response(),
+                _ => axum::Json(serde_json::json!({})).into_response(),
+            }
+        }
+        async fn elsewhere(State(seen): State<Seen>) -> axum::response::Response {
+            seen.lock().unwrap().push(serde_json::json!({"followed": true}));
+            axum::Json(serde_json::json!({})).into_response()
+        }
+        let app = axum::Router::new()
+            .route("/v1/push/wake", post(wake))
+            .route("/v1/push/check", post(check))
+            .route("/elsewhere", post(elsewhere))
+            .with_state(Arc::clone(&seen));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -272,6 +390,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_address_or_global_limit_holds_back_every_device() {
+        for r in ["addr-ref-0123456789", "glob-ref-0123456789"] {
+            let (url, seen) = fake_relay().await;
+            let relay = Relay::new(&url, TIMEOUT).unwrap();
+            assert_eq!(relay.wake(&device("dev-a0001", r), "mail", "").await, Err(WakeError::RateLimited(Duration::from_secs(30))));
+            // Another device is held back too: the limit is the relay's, not the device's.
+            assert_eq!(relay.wake(&device("dev-b0001", "ok-ref-0123456789"), "mail", "").await, Err(WakeError::Waiting));
+            assert_eq!(seen.lock().unwrap().len(), 1, "{r}: nothing sent while waiting");
+            *relay.relay_backoff.lock().unwrap() = Some(Instant::now() - Duration::from_secs(1));
+            relay.wake(&device("dev-b0001", "ok-ref-0123456789"), "mail", "").await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn registration_check() {
+        let (url, _) = fake_relay().await;
+        let relay = Relay::new(&url, TIMEOUT).unwrap();
+        assert_eq!(relay.check("ok-ref-0123456789").await, CheckResult::Ok);
+        assert_eq!(relay.check("gone-ref-0123456789").await, CheckResult::Gone("unknown_ref"));
+        assert_eq!(relay.check("bad-ref-0123456789").await, CheckResult::Gone("invalid_ref"));
+        assert!(matches!(relay.check("down-ref-0123456789").await, CheckResult::Unknown(_)));
+        // An older relay without the route: no verdict.
+        let old = Relay::new(&format!("{url}nope"), TIMEOUT).unwrap();
+        assert!(matches!(old.check("ok-ref-0123456789").await, CheckResult::Unknown(_)));
+    }
+
+    #[tokio::test]
+    async fn redirects_are_not_followed() {
+        let (url, seen) = fake_relay().await;
+        let relay = Relay::new(&url, TIMEOUT).unwrap();
+        let r = relay.wake(&device("dev-redir1", "redirect-ref-0123456789"), "mail", "").await;
+        assert!(matches!(r, Err(WakeError::Other(ref e)) if e.contains("307")), "{r:?}");
+        assert!(seen.lock().unwrap().iter().all(|b| b.get("followed").is_none()));
+    }
+
+    #[tokio::test]
     async fn a_slow_relay_times_out() {
         let (url, _) = fake_relay().await;
         let relay = Relay::new(&url, Duration::from_millis(300)).unwrap();
@@ -304,5 +458,12 @@ mod tests {
         c.native_push_relay = Some("https://push.rave.example/".into());
         assert_eq!(relay_url(&c).as_deref(), Some("https://push.rave.example"));
         assert!(Relay::new("ftp://x", TIMEOUT).is_err());
+        // https anywhere; plain http only to this machine.
+        assert!(Relay::new("https://push.rave.example", TIMEOUT).is_ok());
+        assert!(Relay::new("http://push.rave.example", TIMEOUT).is_err());
+        assert!(Relay::new("http://192.0.2.10:8080", TIMEOUT).is_err());
+        assert!(Relay::new("http://127.0.0.1:8080", TIMEOUT).is_ok());
+        assert!(Relay::new("http://localhost:8080", TIMEOUT).is_ok());
+        assert!(Relay::new("http://[::1]:8080", TIMEOUT).is_ok());
     }
 }

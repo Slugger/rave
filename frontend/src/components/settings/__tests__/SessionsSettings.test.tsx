@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithIntl } from "@/test/intl";
+import { installFakeBridge } from "@/test/fakeNativeBridge";
+import { nativeDeviceId, setNativeDeviceId } from "@/lib/nativeBridge";
 import { SessionsSettings } from "../SessionsSettings";
 
 const h = vi.hoisted(() => ({
@@ -90,5 +92,32 @@ describe("SessionsSettings", () => {
     expect(within(rows[1]).getByText("This device")).toBeDefined();
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Remove Chrome or Android" }));
     expect(h.removeDevice).toHaveBeenCalledWith("d1", expect.anything());
+  });
+
+  it("tells the app to stop when this app device is removed", () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    h.removeDevice.mockImplementation((_id: string, opts: { onSuccess?: () => void }) => opts.onSuccess?.());
+    h.devices = [
+      { id: "app-other", service: "app", name: "Tablet", platform: "android", created_at: now - 500, current: false },
+      { id: "app-this", service: "app", name: "Pixel 8", platform: "android", created_at: now - 100, current: true },
+    ];
+    const bridge = installFakeBridge();
+    setNativeDeviceId("3f2b8c1e-0000-4000-8000-000000000001");
+    try {
+      render(<SessionsSettings />);
+      const rows = screen.getAllByTestId("push-device-row");
+      // Another app device: no message to this app.
+      fireEvent.click(within(rows[0]).getByRole("button", { name: /Remove/ }));
+      expect(h.removeDevice).toHaveBeenCalledWith("app-other", expect.anything());
+      expect(bridge.sent.filter((m) => m.type === "push-disable")).toHaveLength(0);
+      // This one: removed on the server, and the app is told.
+      fireEvent.click(within(rows[1]).getByRole("button", { name: /Remove/ }));
+      expect(h.removeDevice).toHaveBeenCalledWith("app-this", expect.anything());
+      expect(bridge.sent.filter((m) => m.type === "push-disable")).toHaveLength(1);
+      expect(nativeDeviceId()).toBeNull();
+    } finally {
+      bridge.remove();
+      setNativeDeviceId(null);
+    }
   });
 });

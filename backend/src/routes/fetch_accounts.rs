@@ -880,6 +880,9 @@ pub struct OAuthCallback {
     pub code: Option<String>,
     pub state: Option<String>,
     pub error: Option<String>,
+    /// `1`: the app reloaded this callback in its WebView after a bounce.
+    #[serde(default)]
+    pub from_app: Option<String>,
 }
 
 fn cookie_value(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
@@ -917,7 +920,9 @@ pub async fn oauth_finish(
     let cookie = cookie_value(headers, crate::fetch::oauth::NONCE_COOKIE);
     // Started in the app and back in its Custom Tab (no cookie of this
     // sign-in here): hand it to the app, which loads it in its WebView.
+    // Never when the app already reloaded it (`from_app=1`): no loop.
     if let Some(state) = q.state.as_deref()
+        && !super::oauth_bounce::is_from_app(q.from_app.as_deref())
         && svc.oauth_verify_state(state, cookie.as_deref()).is_none()
         && let Some(st) = svc.oauth_open_state(state).filter(|st| st.app)
         && let Some(p) = svc.provider(&st.provider)

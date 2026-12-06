@@ -109,10 +109,18 @@ version may change configuration or behaviour. Details of each change are in
   Push keys (`POST /api/push/native`, `DELETE /api/push/native/{device_id}`, V076), and Rave sends
   it the same payloads as Web Push, encrypted for it (RFC 8291) and padded to one size, so the
   relay and Google see only ciphertext and timing. App devices are listed and removable under
-  Security → Push devices; a device the relay reports gone is dropped, a rate limit is waited out,
-  and all devices are pushed to at once. OAuth sign-ins (Google/Microsoft accounts, Google
-  calendar) started in the app are handed back to it from the browser's Custom Tab and completed in
-  the app, never without the sign-in's cookie. In the app the page talks to it (new message from a
+  Security → Push devices (removing the app you are in also turns its push off); at most 10 per
+  user (a new one replaces the one registered longest ago), and one relay ref belongs to one
+  device. A registration whose ref the relay rejects is refused with the relay's code, so the app
+  registers a fresh token. A device the relay reports gone is dropped only after a day of such
+  answers (a successful push in between keeps it); a rate limit is waited out for that device, or
+  for all app devices when the relay's own or this server's limit was hit; all devices are pushed
+  to at once. `NATIVE_PUSH_RELAY` must be https (http only to localhost) and redirects are never
+  followed. OAuth sign-ins (Google/Microsoft accounts, Google calendar) started in the app are
+  handed back to it from the browser's Custom Tab and completed in the app, never without the
+  sign-in's cookie; a callback the app reloads (`from_app=1`) is never handed back again. The
+  Google calendar connection now uses PKCE (S256) like the mail sign-ins, with the verifier in its
+  HttpOnly cookie. In the app the page talks to it (new message from a
   `mailto:` link or a share, opening a message from a notification, the Back button) and leaves
   out the browser notification settings and the Linux badge help. Health capability `native_push`.
 - **Archive by year.** The archive folder (the one the archive swipe uses) lists its years in the

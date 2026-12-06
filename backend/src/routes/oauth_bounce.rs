@@ -7,9 +7,15 @@
 //! started with `?app=1`, such a callback is not completed. It sends the code
 //! and state on to the app (`se.sensnology.rave:/oauth-callback?code&state&path`,
 //! with a "Back to Rave" page as fallback), and the app loads
-//! `<origin><path>?code&state` in the WebView, where the cookie is and the
-//! normal callback completes. A callback is never completed without the
-//! cookie; an intercepted code is useless without it (and the PKCE verifier).
+//! `<origin><path>?code&state&from_app=1` in the WebView, where the cookie is
+//! and the normal callback completes. A callback carrying `from_app=1` is
+//! never bounced again: without the cookie there too, it fails with the
+//! normal error instead of looping between the WebView and the app.
+//!
+//! A callback is never completed without the cookie. Both sign-ins (mail and
+//! Google Calendar) use PKCE (S256) with the verifier kept only in that
+//! HttpOnly cookie, so an intercepted code (e.g. by another app claiming the
+//! scheme) cannot be exchanged.
 
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -28,6 +34,11 @@ impl AppQuery {
     pub fn is_app(&self) -> bool {
         matches!(self.app.as_deref(), Some("1" | "true"))
     }
+}
+
+/// The marker the app adds when it reloads a bounced callback in its WebView.
+pub fn is_from_app(from_app: Option<&str>) -> bool {
+    matches!(from_app, Some("1" | "true"))
 }
 
 fn enc(s: &str) -> String {
@@ -84,5 +95,7 @@ mod tests {
         assert!(r.headers()[header::LOCATION].to_str().unwrap().starts_with("se.sensnology.rave:/oauth-callback?error=access_denied&state=m.x&path="));
         assert!(AppQuery { app: Some("1".into()) }.is_app());
         assert!(!AppQuery::default().is_app());
+        assert!(is_from_app(Some("1")));
+        assert!(!is_from_app(None) && !is_from_app(Some("0")));
     }
 }

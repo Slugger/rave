@@ -50,12 +50,15 @@ pub async fn connect(
     Query(q): Query<ConnectQuery>,
 ) -> Result<Response, AppError> {
     let nonce = crate::auth::session::SessionStore::generate_token();
-    let url = service()?.auth_url(&session.user_hash, &nonce, q.hint.as_deref(), matches!(q.app.as_deref(), Some("1" | "true")));
+    // PKCE (S256): the verifier stays in the HttpOnly cookie, next to the nonce.
+    let (verifier, challenge) = crate::fetch::oauth::pkce_pair();
+    let url = service()?.auth_url(&session.user_hash, &nonce, &challenge, q.hint.as_deref(), matches!(q.app.as_deref(), Some("1" | "true")));
     // Lax, so it comes back with Google's top-level redirect to the callback.
     let secure = if config.environment != "development" { " Secure;" } else { "" };
     let base = config.base_path.clone().unwrap_or_default();
     let cookie = format!(
-        "{NONCE_COOKIE}={nonce}; HttpOnly;{secure} SameSite=Lax; Path={base}/api/calendar/google; Max-Age={}",
+        "{NONCE_COOKIE}={}; HttpOnly;{secure} SameSite=Lax; Path={base}/api/calendar/google; Max-Age={}",
+        crate::fetch::oauth::cookie_value(&nonce, &verifier),
         crate::calendar::google::STATE_TTL_SECS
     );
     let mut res = Json(serde_json::json!({ "url": url })).into_response();
@@ -79,6 +82,9 @@ pub struct CallbackQuery {
     code: Option<String>,
     state: Option<String>,
     error: Option<String>,
+    /// `1`: the app reloaded this callback in its WebView after a bounce;
+    /// never bounced again (see `super::oauth_bounce`).
+    from_app: Option<String>,
 }
 
 /// Google sends the browser here after login. The user comes from the signed
@@ -93,14 +99,17 @@ pub async fn callback(
 ) -> Response {
     // The same redirect URI serves "Sign in with Google" in Other accounts.
     if q.state.as_deref().is_some_and(|s| s.starts_with(crate::fetch::oauth::STATE_PREFIX)) {
-        let q = crate::routes::fetch_accounts::OAuthCallback { code: q.code, state: q.state, error: q.error };
+        let q = crate::routes::fetch_accounts::OAuthCallback { code: q.code, state: q.state, error: q.error, from_app: q.from_app };
         return crate::routes::fetch_accounts::oauth_finish(fetch, &config, q, &headers).await;
     }
     let base = config.base_path.clone().unwrap_or_default();
+    let secure = if config.environment != "development" { " Secure;" } else { "" };
+    // The nonce and PKCE verifier are single-use: the cookie goes on the way back.
+    let clear = format!("{NONCE_COOKIE}=; HttpOnly;{secure} SameSite=Lax; Path={base}/api/calendar/google; Max-Age=0");
     let back = |status: &str| {
         (
             axum::http::StatusCode::SEE_OTHER,
-            [(header::LOCATION, format!("{base}/mail?google={status}#/settings/accounts"))],
+            [(header::LOCATION, format!("{base}/mail?google={status}#/settings/accounts")), (header::SET_COOKIE, clear.clone())],
         )
             .into_response()
     };
@@ -108,7 +117,9 @@ pub async fn callback(
     let cookie = nonce_cookie(&headers);
     // Started in the app and back in its Custom Tab (no cookie of this
     // sign-in here): hand it to the app, which loads it in its WebView.
+    // Never when the app already reloaded it (`from_app=1`): no loop.
     if let Some(state) = q.state.as_deref()
+        && !super::oauth_bounce::is_from_app(q.from_app.as_deref())
         && svc.verify_state(state, cookie.as_deref()).is_none()
         && svc.open_state(state).is_some_and(|(_, _, app)| app)
     {
@@ -118,8 +129,8 @@ pub async fn callback(
         return back("cancelled");
     }
     let (Some(code), Some(state)) = (q.code, q.state) else { return back("failed") };
-    let Some(user_hash) = svc.verify_state(&state, cookie.as_deref()) else { return back("expired") };
-    match svc.connect(&pool, &user_hash, &code).await {
+    let Some((user_hash, verifier)) = svc.verify_state(&state, cookie.as_deref()) else { return back("expired") };
+    match svc.connect(&pool, &user_hash, &code, &verifier).await {
         Ok(email) => {
             tracing::info!(account = %email, "Google account connected");
             let svc = Arc::clone(svc);

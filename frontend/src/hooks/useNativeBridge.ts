@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { apiPost, fetchAccounts } from "@/lib/api";
+import { ApiRequestError } from "@/lib/apiErrors";
 import { translate } from "@/lib/i18n";
 import { textToHtml } from "@/lib/mailto";
 import {
@@ -130,8 +131,21 @@ async function register(r: PushRegistration): Promise<void> {
     setNativeDeviceId(r.device_id);
     postToApp({ type: "push-registered", ok: true });
   } catch (e) {
-    postToApp({ type: "push-registered", ok: false, error: e instanceof Error ? e.message : String(e) });
+    postToApp({ type: "push-registered", ok: false, error: registrationError(e) });
   }
+}
+
+const REF_ERROR = /\b(invalid_ref|unknown_ref)\b/;
+
+/**
+ * The error for `push-registered`. When the relay rejected the ref
+ * (`invalid_ref`, `unknown_ref`) the server's own message carries that code as
+ * a whole word, and it is passed on as is (never a translation), so the app
+ * registers a fresh token.
+ */
+function registrationError(e: unknown): string {
+  if (e instanceof ApiRequestError && e.serverMessage && REF_ERROR.test(e.serverMessage)) return e.serverMessage;
+  return e instanceof Error ? e.message : String(e);
 }
 
 /** Talk to the Android app (see lib/nativeBridge). Mounted once, also on the login page. */

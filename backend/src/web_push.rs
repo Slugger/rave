@@ -225,13 +225,45 @@ impl PushStore {
         }
     }
 
-    async fn add_native(&self, user_hash: &str, device: db::push::NativeDeviceRow) -> Result<(), String> {
+    /// Add or refresh an app device; returns how many older devices were
+    /// dropped to stay within the cap.
+    async fn add_native(&self, user_hash: &str, device: db::push::NativeDeviceRow) -> Result<usize, String> {
         let _guard = self.write_lock.lock().await;
-        db::pool::with_user_db(&self.db, user_hash, move |c| db::push::upsert_native(c, &device))
+        let now = chrono::Utc::now().timestamp();
+        let evicted = db::pool::with_user_db(&self.db, user_hash, move |c| db::push::upsert_native(c, &device, now))
             .await
             .map_err(|e| format!("push store: {e}"))?;
         self.subscribed.lock().unwrap().insert(user_hash.to_string());
-        Ok(())
+        Ok(evicted)
+    }
+
+    /// The relay said an app device's ref is no good: note it, and drop the
+    /// device once that has lasted [`crate::native_push::GONE_GRACE_SECS`].
+    /// Returns whether it was dropped.
+    async fn native_gone(&self, user_hash: &str, device_id: &str, push_ref: &str, now: i64) -> Result<bool, String> {
+        let since = {
+            let _guard = self.write_lock.lock().await;
+            let (id, r) = (device_id.to_string(), push_ref.to_string());
+            db::pool::with_user_db(&self.db, user_hash, move |c| db::push::mark_native_gone(c, &id, &r, now))
+                .await
+                .map_err(|e| format!("push store: {e}"))?
+        };
+        match since {
+            Some(since) if now - since >= crate::native_push::GONE_GRACE_SECS => {
+                self.remove_native(user_hash, device_id, Some(push_ref)).await?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// A push reached an app device that was marked gone: not gone after all.
+    async fn native_back(&self, user_hash: &str, device_id: &str) -> Result<(), String> {
+        let _guard = self.write_lock.lock().await;
+        let id = device_id.to_string();
+        db::pool::with_user_db(&self.db, user_hash, move |c| db::push::clear_native_gone(c, &id))
+            .await
+            .map_err(|e| format!("push store: {e}"))
     }
 
     /// Remove an app device (only while it has `push_ref`, when given).
@@ -309,11 +341,37 @@ impl Devices {
     }
 }
 
+/// Why an app device was not registered.
+#[derive(Debug, PartialEq)]
+pub enum RegisterError {
+    /// The relay says the ref is no good (`invalid_ref`, `unknown_ref`).
+    Ref(&'static str),
+    Other(String),
+}
+
+impl From<String> for RegisterError {
+    fn from(e: String) -> Self {
+        RegisterError::Other(e)
+    }
+}
+
+impl std::fmt::Display for RegisterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            // The code as a whole word: the app looks for it.
+            RegisterError::Ref(code) => write!(f, "{code}: the push relay does not accept this push_ref; register a new token"),
+            RegisterError::Other(e) => f.write_str(e),
+        }
+    }
+}
+
 /// What came of one push to one device.
 enum Outcome {
     Sent,
     WebGone(String),
     NativeGone(String, String),
+    /// Sent to an app device that was marked gone.
+    NativeBack(String),
     Failed,
 }
 
@@ -359,13 +417,30 @@ impl WebPush {
     }
 
     /// Add or refresh a device running the app (the same `device_id`
-    /// replaces its ref, keys and name).
-    pub async fn register_native(&self, user_hash: &str, device: db::push::NativeDeviceRow) -> Result<(), String> {
+    /// replaces its ref, keys and name; the same ref under another id
+    /// replaces that row; beyond 10 devices the one registered longest ago is
+    /// dropped). The relay is asked first whether the ref works: when it
+    /// answers `invalid_ref`/`unknown_ref` the registration is refused with
+    /// that code in the message ([`RegisterError::Ref`]), so the app
+    /// registers a fresh token.
+    pub async fn register_native(&self, user_hash: &str, device: db::push::NativeDeviceRow) -> Result<(), RegisterError> {
         crate::native_push::validate(&device)?;
-        decode_key(&device.p256dh, 65)?;
         decode_key(&device.auth, 16)?;
         PublicKey::from_sec1_bytes(&decode_key(&device.p256dh, 65)?).map_err(|_| "p256dh is not a P-256 point".to_string())?;
-        self.store.add_native(user_hash, device).await
+        if let Some(relay) = &self.native {
+            match relay.check(&device.push_ref).await {
+                crate::native_push::CheckResult::Ok => {}
+                crate::native_push::CheckResult::Gone(code) => return Err(RegisterError::Ref(code)),
+                crate::native_push::CheckResult::Unknown(e) => {
+                    tracing::warn!(error = %e, "Native push: the relay could not check a new device's ref; registering it anyway");
+                }
+            }
+        }
+        let evicted = self.store.add_native(user_hash, device).await.map_err(RegisterError::Other)?;
+        if evicted > 0 {
+            tracing::info!(evicted, "Native push: device limit reached, the device registered longest ago was dropped");
+        }
+        Ok(())
     }
 
     /// Stop push to a device running the app.
@@ -570,8 +645,14 @@ impl WebPush {
                     self.unsubscribe(user_hash, &endpoint).await?;
                 }
                 Outcome::NativeGone(device_id, push_ref) => {
-                    tracing::info!("Dropping app push device the relay no longer knows");
-                    self.store.remove_native(user_hash, &device_id, Some(&push_ref)).await?;
+                    let now = chrono::Utc::now().timestamp();
+                    if self.store.native_gone(user_hash, &device_id, &push_ref, now).await? {
+                        tracing::info!("Dropping app push device the relay has not known for a day");
+                    }
+                }
+                Outcome::NativeBack(device_id) => {
+                    sent = true;
+                    self.store.native_back(user_hash, &device_id).await?;
                 }
                 Outcome::Failed => {}
             }
@@ -603,9 +684,10 @@ impl WebPush {
             }
         };
         match relay.wake(device, kind, &data).await {
+            Ok(()) if device.gone_since.is_some() => Outcome::NativeBack(device.device_id.clone()),
             Ok(()) => Outcome::Sent,
             Err(WakeError::Gone(code)) => {
-                tracing::debug!(code, "Native push: device gone");
+                tracing::debug!(code, "Native push: device gone (dropped after a day of this)");
                 Outcome::NativeGone(device.device_id.clone(), device.push_ref.clone())
             }
             Err(WakeError::RateLimited(wait)) => {
@@ -954,7 +1036,7 @@ mod tests {
     }
 
     /// A relay: `gone-…` refs are unknown, `slow-…` answer after 2 s, others
-    /// are taken and recorded.
+    /// are taken and recorded. Its check route rejects `stale-…` refs.
     async fn fake_relay() -> (String, Arc<std::sync::Mutex<Vec<serde_json::Value>>>) {
         use axum::response::IntoResponse;
         type Seen = Arc<std::sync::Mutex<Vec<serde_json::Value>>>;
@@ -970,7 +1052,16 @@ mod tests {
             seen.lock().unwrap().push(b);
             axum::Json(serde_json::json!({})).into_response()
         }
-        let app = axum::Router::new().route("/v1/push/wake", axum::routing::post(wake)).with_state(Arc::clone(&seen));
+        async fn check(axum::Json(b): axum::Json<serde_json::Value>) -> axum::response::Response {
+            if b["push_ref"].as_str().unwrap_or_default().starts_with("stale-") {
+                return (axum::http::StatusCode::BAD_REQUEST, axum::Json(serde_json::json!({"error": "invalid_ref"}))).into_response();
+            }
+            axum::Json(serde_json::json!({})).into_response()
+        }
+        let app = axum::Router::new()
+            .route("/v1/push/wake", axum::routing::post(wake))
+            .route("/v1/push/check", axum::routing::post(check))
+            .with_state(Arc::clone(&seen));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -986,6 +1077,7 @@ mod tests {
             name: "Phone".into(),
             platform: "android".into(),
             created_at: 0,
+            gone_since: None,
         }
     }
 
@@ -1006,6 +1098,10 @@ mod tests {
         push.register_native(USER, native_device("dev-slow-001", "slow-0123456789abcdef", &public, &auth_b64)).await.unwrap();
         // Bad keys are refused.
         assert!(push.register_native(USER, native_device("dev-bad-0001", "okref-0123456789abcdef", "AAAA", &auth_b64)).await.is_err());
+        // A ref the relay rejects is refused with its code, as a whole word.
+        let refused = push.register_native(USER, native_device("dev-stale-01", "stale-0123456789abcdef", &public, &auth_b64)).await;
+        assert_eq!(refused, Err(RegisterError::Ref("invalid_ref")));
+        assert!(refused.unwrap_err().to_string().starts_with("invalid_ref: "));
         assert!(push.has_subscriptions(USER));
 
         let started = std::time::Instant::now();
@@ -1022,8 +1118,34 @@ mod tests {
         assert_eq!(decrypt(&secret, &auth, &data), serde_json::to_vec(&payload).unwrap());
         assert!(push.last_sent(USER).is_some());
 
+        // One unknown_ref does not drop a device: it is marked, and kept.
+        let devices = push.store.list(USER).await.native;
+        let ids: Vec<&str> = devices.iter().map(|d| d.device_id.as_str()).collect();
+        assert_eq!(ids, vec!["dev-ok-0001", "dev-gone-001", "dev-slow-001"], "unknown_ref kept for now, timeout kept");
+        let first_gone = devices[1].gone_since.expect("marked gone");
+        assert!(devices[0].gone_since.is_none() && devices[2].gone_since.is_none());
+        // Still gone within the day: kept, and the first time stays.
+        push.deliver(USER, &push.store.list(USER).await, &payload).await.unwrap();
+        assert_eq!(push.store.list(USER).await.native[1].gone_since, Some(first_gone));
+        // Gone for a day: dropped on the next unknown_ref.
+        let db = Arc::clone(&push.store.db);
+        db::pool::with_user_db(&db, USER, move |c| {
+            c.execute("UPDATE native_push_devices SET gone_since = ?1 WHERE device_id = 'dev-gone-001'", [first_gone - crate::native_push::GONE_GRACE_SECS])
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap();
+        push.deliver(USER, &push.store.list(USER).await, &payload).await.unwrap();
         let left: Vec<String> = push.store.list(USER).await.native.into_iter().map(|d| d.device_id).collect();
-        assert_eq!(left, vec!["dev-ok-0001".to_string(), "dev-slow-001".to_string()], "unknown_ref dropped, timeout kept");
+        assert_eq!(left, vec!["dev-ok-0001".to_string(), "dev-slow-001".to_string()], "unknown_ref for a day dropped, timeout kept");
+
+        // A device marked gone that is reached again is not gone any more.
+        db::pool::with_user_db(&db, USER, |c| db::push::mark_native_gone(c, "dev-ok-0001", "okref-0123456789abcdef", 1).map(|_| ()))
+            .await
+            .unwrap();
+        push.deliver(USER, &push.store.list(USER).await, &payload).await.unwrap();
+        assert_eq!(push.store.list(USER).await.native[0].gone_since, None);
 
         // The same device registering again replaces its ref; removing it leaves no push devices.
         push.register_native(USER, native_device("dev-ok-0001", "okref-new-0123456789", &public, &auth_b64)).await.unwrap();

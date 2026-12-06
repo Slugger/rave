@@ -3,6 +3,11 @@
 -- across re-registrations; push_ref is the relay's opaque, sealed FCM token
 -- and changes on every registration; p256dh/auth are the app's Web Push keys
 -- (RFC 8291), so the relay and Firebase only carry ciphertext.
+--
+-- updated_at: the last registration (a user keeps at most 10 devices; the one
+-- registered longest ago gives way). gone_since: when the relay first said the
+-- ref is no good (invalid_ref/unknown_ref); the device is dropped only once
+-- that has gone on for 24 hours, and a successful push clears it.
 CREATE TABLE IF NOT EXISTS native_push_devices (
     device_id  TEXT PRIMARY KEY,
     push_ref   TEXT NOT NULL,
@@ -10,5 +15,11 @@ CREATE TABLE IF NOT EXISTS native_push_devices (
     auth       TEXT NOT NULL,
     name       TEXT NOT NULL DEFAULT '',
     platform   TEXT NOT NULL DEFAULT 'android',
-    created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+    created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+    updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+    gone_since INTEGER
 );
+
+-- One ref belongs to one device: the same ref registered under a new
+-- device_id replaces the old row.
+CREATE UNIQUE INDEX IF NOT EXISTS native_push_devices_push_ref ON native_push_devices (push_ref);

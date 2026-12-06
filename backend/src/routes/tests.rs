@@ -5536,7 +5536,8 @@
             name: "Pixel 8".into(),
             platform: "android".into(),
             created_at: 0,
-        })
+            gone_since: None,
+        }, 0)
         .unwrap();
         let app = session_app(data, store);
         let a = (alice.0.as_str(), alice.1.as_str(), alice.2.as_str());
@@ -5982,9 +5983,15 @@
             // A forged state is not bounced.
             let res = callback("m.forged", None).await.unwrap();
             assert!(res.headers()["location"].to_str().unwrap().contains("fetch_oauth=expired"));
+            // Reloaded by the app (`from_app=1`) but still without the cookie:
+            // never bounced again, the normal error instead of a loop.
+            let res = callback(&format!("{state}&from_app=1"), None).await.unwrap();
+            let loc = res.headers()["location"].to_str().unwrap();
+            assert!(loc.contains("fetch_oauth=expired"), "{loc}");
+            assert!(seen.lock().unwrap().is_empty());
 
             // The app loads the callback in its WebView, with the cookie: completed.
-            let res = callback(&state, Some(&cookie)).await.unwrap();
+            let res = callback(&format!("{state}&from_app=1"), Some(&cookie)).await.unwrap();
             assert_eq!(res.headers()["location"].to_str().unwrap(), "/mail?fetch_oauth=connected#/settings/accounts");
             assert_eq!(seen.lock().unwrap().len(), 1);
             let (_, list) = call_json(app.clone(), "GET", "/api/fetch-accounts", a, "").await;

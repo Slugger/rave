@@ -107,11 +107,13 @@ impl GoogleCalendar {
     /// Google's login page for connecting an account to this user. `nonce` is
     /// also set as a cookie in the browser that asked, and the callback checks
     /// both, so a connect link sent to someone else cannot attach their Google
-    /// account to the sender's Rav account.
+    /// account to the sender's Rav account. `challenge` is the PKCE (S256)
+    /// challenge of the verifier kept in the same cookie (see
+    /// [`cookie_value`]): an intercepted code cannot be exchanged without it.
     ///
     /// `app`: started in the Android app, so a callback without the cookie is
     /// bounced to the app (see `crate::routes::oauth_bounce`).
-    pub fn auth_url(&self, user_hash: &str, nonce: &str, login_hint: Option<&str>, app: bool) -> String {
+    pub fn auth_url(&self, user_hash: &str, nonce: &str, challenge: &str, login_hint: Option<&str>, app: bool) -> String {
         let app = if app { "|app" } else { "" };
         let state = B64.encode(self.seal(format!("{user_hash}|{}|{nonce}{app}", now() + STATE_TTL_SECS).as_bytes()));
         let mut q = vec![
@@ -124,6 +126,8 @@ impl GoogleCalendar {
             ("prompt", "consent select_account"),
             ("include_granted_scopes", "true"),
             ("state", state.as_str()),
+            ("code_challenge", challenge),
+            ("code_challenge_method", "S256"),
         ];
         // Turning the calendar on for a connected account: that Google account.
         if let Some(hint) = login_hint.filter(|h| h.contains('@')) {
@@ -133,12 +137,14 @@ impl GoogleCalendar {
         format!("{AUTH_URL}?{}", query.join("&"))
     }
 
-    /// The user an OAuth `state` was issued for, if it is genuine, recent and
-    /// was issued to this browser (its nonce matches the cookie).
-    pub fn verify_state(&self, state: &str, cookie_nonce: Option<&str>) -> Option<String> {
+    /// The user an OAuth `state` was issued for and the PKCE verifier, if the
+    /// state is genuine, recent and was issued to this browser (the cookie,
+    /// `<nonce>.<verifier>`, carries its nonce).
+    pub fn verify_state(&self, state: &str, cookie: Option<&str>) -> Option<(String, String)> {
         let (user_hash, nonce, _) = self.open_state(state)?;
-        let same_browser = cookie_nonce.is_some_and(|c| !c.is_empty() && c == nonce);
-        same_browser.then_some(user_hash)
+        let (cookie_nonce, verifier) = cookie?.split_once('.')?;
+        let same_browser = !cookie_nonce.is_empty() && cookie_nonce == nonce && !verifier.is_empty();
+        same_browser.then(|| (user_hash, verifier.to_string()))
     }
 
     /// A genuine, recent state (whichever browser brings it): the user, the
@@ -442,8 +448,9 @@ pub fn set_selected(conn: &Connection, account_id: i64, calendar_id: &str, selec
 }
 
 impl GoogleCalendar {
-    /// Finish connecting: trade the login code for tokens and store the account.
-    pub async fn connect(&self, pool: &db::pool::DbPoolManager, user_hash: &str, code: &str) -> Result<String, String> {
+    /// Finish connecting: trade the login code (with the PKCE verifier) for
+    /// tokens and store the account.
+    pub async fn connect(&self, pool: &db::pool::DbPoolManager, user_hash: &str, code: &str, verifier: &str) -> Result<String, String> {
         let tokens: TokenResponse = self
             .http
             .post(TOKEN_URL)
@@ -453,6 +460,7 @@ impl GoogleCalendar {
                 ("client_secret", &self.client_secret),
                 ("redirect_uri", &self.redirect_uri),
                 ("grant_type", "authorization_code"),
+                ("code_verifier", verifier),
             ])
             .send()
             .await
@@ -1468,21 +1476,27 @@ mod tests {
             http: reqwest::Client::new(),
             last_sync: Mutex::new(HashMap::new()),
         };
-        let url = g.auth_url("userhash1", "n0nce", None, false);
-        let state = url.split("state=").nth(1).unwrap();
-        assert_eq!(g.verify_state(state, Some("n0nce")).as_deref(), Some("userhash1"));
-        // Another browser (no or another nonce cookie) cannot use the link.
+        let state_of = |url: &str| url.split("state=").nth(1).unwrap().split('&').next().unwrap().to_string();
+        let ok = |user: &str, verifier: &str| Some((user.to_string(), verifier.to_string()));
+        let url = g.auth_url("userhash1", "n0nce", "the-challenge", None, false);
+        assert!(url.contains("&code_challenge=the-challenge&code_challenge_method=S256"), "{url}");
+        let state = &state_of(&url);
+        assert_eq!(g.verify_state(state, Some("n0nce.the-verifier")), ok("userhash1", "the-verifier"));
+        // Another browser (no or another nonce cookie) cannot use the link,
+        // and a cookie without a verifier is not enough.
         assert_eq!(g.verify_state(state, None), None);
-        assert_eq!(g.verify_state(state, Some("other")), None);
+        assert_eq!(g.verify_state(state, Some("other.the-verifier")), None);
+        assert_eq!(g.verify_state(state, Some("n0nce")), None);
+        assert_eq!(g.verify_state(state, Some("n0nce.")), None);
         let old = B64.encode(g.seal(b"userhash1|1|n0nce"));
-        assert_eq!(g.verify_state(&old, Some("n0nce")), None);
-        assert_eq!(g.verify_state("garbage", Some("n0nce")), None);
+        assert_eq!(g.verify_state(&old, Some("n0nce.v")), None);
+        assert_eq!(g.verify_state("garbage", Some("n0nce.v")), None);
         // Started in the app: the same checks, and the state says so.
         assert_eq!(g.open_state(state), Some(("userhash1".into(), "n0nce".into(), false)));
-        let url = g.auth_url("userhash1", "n0nce", None, true);
-        let state = url.split("state=").nth(1).unwrap();
+        let url = g.auth_url("userhash1", "n0nce", "c", None, true);
+        let state = &state_of(&url);
         assert_eq!(g.open_state(state), Some(("userhash1".into(), "n0nce".into(), true)));
-        assert_eq!(g.verify_state(state, Some("n0nce")).as_deref(), Some("userhash1"));
+        assert_eq!(g.verify_state(state, Some("n0nce.v")), ok("userhash1", "v"));
         assert_eq!(g.verify_state(state, None), None);
     }
 }
