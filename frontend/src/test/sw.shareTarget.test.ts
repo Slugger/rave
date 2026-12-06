@@ -6,7 +6,9 @@
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+afterEach(() => vi.unstubAllGlobals());
 import { FakeCacheStorage } from "./fakeCaches";
 
 const SCOPE = "https://mail.example.com/rave/";
@@ -138,6 +140,7 @@ describe("the service worker's page handling", () => {
   });
 
   it("still serves app page navigations", async () => {
+    vi.stubGlobal("fetch", async () => new Response("<html></html>"));
     let taken = false;
     onFetch({ request: navigation(SCOPE + "mail"), respondWith: () => (taken = true) });
     expect(taken).toBe(true);
