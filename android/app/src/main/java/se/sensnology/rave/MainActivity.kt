@@ -1,0 +1,1017 @@
+package se.sensnology.rave
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.provider.OpenableColumns
+import android.util.Log
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.webkit.CookieManager
+import android.webkit.MimeTypeMap
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.PopupMenu
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
+import androidx.core.text.HtmlCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import se.sensnology.rave.core.Attachment
+import se.sensnology.rave.core.AttachmentGuard
+import se.sensnology.rave.core.BridgeProtocol
+import se.sensnology.rave.core.ComposeMerge
+import se.sensnology.rave.core.ComposeRequest
+import se.sensnology.rave.core.Health
+import se.sensnology.rave.core.IntentParts
+import se.sensnology.rave.core.NavAction
+import se.sensnology.rave.core.NavigationGuard
+import se.sensnology.rave.core.OAuthBounce
+import se.sensnology.rave.core.Origin
+import se.sensnology.rave.core.OutboundQueue
+import se.sensnology.rave.core.PageMessage
+import se.sensnology.rave.core.ServerAddress
+import se.sensnology.rave.push.AppState
+import se.sensnology.rave.push.PushEvents
+import se.sensnology.rave.push.PushKeys
+import se.sensnology.rave.push.PushRegistrar
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import javax.net.ssl.SSLException
+
+/**
+ * The whole app: a setup screen, then the user's Rave server in a WebView, plus what only an app
+ * can do (mailto/share intents, native push, downloads, OAuth bounce).
+ */
+class MainActivity : ComponentActivity() {
+    private lateinit var prefs: Prefs
+    private lateinit var downloads: Downloads
+    private val io: ExecutorService = Executors.newCachedThreadPool()
+    private val main = Handler(Looper.getMainLooper())
+    private val outbound = OutboundQueue()
+
+    private var origin: Origin? = null
+    private var webView: WebView? = null
+    private var loaded = false
+    private var pageCanGoBack = false
+    private var awaitingBackResult = false
+    private var lastInsidePath: String? = null
+    private var mainFrameTarget: String? = null
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var permissionResult: ((Boolean) -> Unit)? = null
+    private var pushInFlight = false
+    private val pendingBeforeSetup = ArrayList<Intent>()
+
+    private lateinit var content: FrameLayout
+    private lateinit var topBar: View
+    private lateinit var topTitle: TextView
+    private lateinit var setupView: View
+    private lateinit var errorView: View
+    private lateinit var addressInput: EditText
+    private lateinit var connectButton: Button
+    private lateinit var continueButton: Button
+    private lateinit var setupProgress: ProgressBar
+    private lateinit var setupStatus: TextView
+
+    private val backCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = onBack()
+    }
+    private val backTimeout = Runnable {
+        if (awaitingBackResult) {
+            awaitingBackResult = false
+            fallbackBack()
+        }
+    }
+
+    private val fileChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val cb = fileCallback
+        fileCallback = null
+        val data = result.data
+        val uris: Array<Uri>? = if (result.resultCode != RESULT_OK || data == null) {
+            null
+        } else {
+            val clip = data.clipData
+            when {
+                clip != null && clip.itemCount > 0 -> Array(clip.itemCount) { clip.getItemAt(it).uri }
+                data.data != null -> arrayOf(data.data!!)
+                else -> null
+            }
+        }
+        cb?.onReceiveValue(uris)
+    }
+
+    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val cb = permissionResult
+        permissionResult = null
+        cb?.invoke(granted)
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        prefs = Prefs(this)
+        downloads = Downloads(this)
+        bindViews()
+        onBackPressedDispatcher.addCallback(this, backCallback)
+        PushEvents.tokenChanged = { main.post { maybeReregisterPush() } }
+
+        origin = prefs.origin
+        if (origin == null) showSetup() else startWeb()
+        checkWebViewVersion()
+        if (savedInstanceState == null) handleIntent(intent)
+        if (origin != null) ensureLoaded()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AppState.activityResumed = true
+        webView?.onResume()
+    }
+
+    override fun onPause() {
+        AppState.activityResumed = false
+        webView?.onPause()
+        CookieManager.getInstance().flush()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        PushEvents.tokenChanged = null
+        fileCallback?.onReceiveValue(null)
+        fileCallback = null
+        webView?.let {
+            content.removeView(it)
+            it.destroy()
+        }
+        webView = null
+        super.onDestroy()
+    }
+
+    private fun bindViews() {
+        val root = findViewById<View>(R.id.root)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime(),
+            )
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        content = findViewById(R.id.content)
+        topBar = findViewById(R.id.top_bar)
+        topTitle = findViewById(R.id.top_title)
+        setupView = findViewById(R.id.setup)
+        errorView = findViewById(R.id.error)
+        addressInput = findViewById(R.id.address)
+        connectButton = findViewById(R.id.connect)
+        continueButton = findViewById(R.id.continue_anyway)
+        setupProgress = findViewById(R.id.setup_progress)
+        setupStatus = findViewById(R.id.setup_status)
+
+        connectButton.setOnClickListener { onConnect() }
+        addressInput.setOnEditorActionListener { _, actionId, event ->
+            val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
+            if (actionId == EditorInfo.IME_ACTION_GO || enter) {
+                onConnect()
+                true
+            } else {
+                false
+            }
+        }
+        findViewById<ImageButton>(R.id.top_close).setOnClickListener { origin?.let { loadMain(it.url(START_PATH)) } }
+        findViewById<ImageButton>(R.id.top_menu).setOnClickListener { showMenu(it) }
+        findViewById<Button>(R.id.error_retry).setOnClickListener {
+            errorView.visibility = View.GONE
+            val o = origin ?: return@setOnClickListener
+            val target = mainFrameTarget?.takeIf { Origin.of(it) != null } ?: o.url(START_PATH)
+            loadMain(target)
+        }
+        findViewById<Button>(R.id.error_change_server).setOnClickListener { confirmChangeServer() }
+    }
+
+    // ---------------------------------------------------------------- setup
+
+    private fun showSetup() {
+        setupView.visibility = View.VISIBLE
+        errorView.visibility = View.GONE
+        topBar.visibility = View.GONE
+        webView?.visibility = View.GONE
+        setupProgress.visibility = View.GONE
+        continueButton.visibility = View.GONE
+        connectButton.isEnabled = true
+        updateBack()
+    }
+
+    private fun onConnect() {
+        continueButton.visibility = View.GONE
+        val parsed = ServerAddress.parse(addressInput.text.toString())
+        val o = when (parsed) {
+            is ServerAddress.Result.Ok -> parsed.origin
+            ServerAddress.Result.Empty -> return setupMessage(getString(R.string.setup_empty))
+            ServerAddress.Result.NotHttps -> return setupMessage(getString(R.string.setup_not_https))
+            ServerAddress.Result.Invalid -> return setupMessage(getString(R.string.setup_invalid))
+        }
+        connectButton.isEnabled = false
+        setupProgress.visibility = View.VISIBLE
+        setupMessage(getString(R.string.setup_checking, o.toString()))
+        io.execute {
+            val outcome: () -> Unit = try {
+                when (val health = fetchHealth(o)) {
+                    is Health.Rave -> {
+                        { finishSetup(o, health.pushRelay) }
+                    }
+                    is Health.NotRave -> {
+                        {
+                            setupMessage(
+                                getString(
+                                    R.string.setup_not_rave,
+                                    o.toString(),
+                                    health.httpCode,
+                                    health.contentType?.substringBefore(';')?.trim() ?: "?",
+                                    health.finalUrl ?: o.toString(),
+                                ),
+                            )
+                            continueButton.visibility = View.VISIBLE
+                            continueButton.setOnClickListener { finishSetup(o, null) }
+                        }
+                    }
+                }
+            } catch (e: SSLException) {
+                { setupMessage(getString(R.string.setup_tls, e.message ?: e.javaClass.simpleName)) }
+            } catch (e: IOException) {
+                { setupMessage(getString(R.string.setup_network, o.toString(), e.message ?: e.javaClass.simpleName)) }
+            }
+            main.post {
+                if (isDestroyed) return@post
+                connectButton.isEnabled = true
+                setupProgress.visibility = View.GONE
+                outcome()
+            }
+        }
+    }
+
+    private fun setupMessage(text: String) {
+        setupStatus.text = text
+        setupStatus.visibility = View.VISIBLE
+    }
+
+    private fun finishSetup(o: Origin, relay: String?) {
+        prefs.origin = o
+        prefs.relayUrl = relay
+        origin = o
+        setupView.visibility = View.GONE
+        startWeb()
+        val pending = pendingBeforeSetup.toList()
+        pendingBeforeSetup.clear()
+        pending.forEach { handleIntent(it) }
+        ensureLoaded()
+    }
+
+    /** `GET <origin>/api/health`, with the WebView's cookies (an auth proxy may need them). */
+    private fun fetchHealth(o: Origin): Health {
+        val url = o.url("/api/health")
+        val conn = URL(url).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 15_000
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty("Accept", "application/json")
+            CookieManager.getInstance().getCookie(url)?.let { conn.setRequestProperty("Cookie", it) }
+            val code = conn.responseCode
+            val stream = if (code < 400) conn.inputStream else conn.errorStream
+            val body = stream?.use { readLimited(it, 64 * 1024)?.toString(Charsets.UTF_8) ?: "" } ?: ""
+            return Health.parse(code, conn.contentType, body, conn.url?.toString())
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun refreshRelay() {
+        val o = origin ?: return
+        io.execute {
+            try {
+                val h = fetchHealth(o)
+                if (h is Health.Rave) main.post { if (origin == o) prefs.relayUrl = h.pushRelay }
+            } catch (_: IOException) {
+                // Offline or behind a proxy: keep the last known relay.
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- WebView
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun startWeb() {
+        val o = origin ?: return
+        setupView.visibility = View.GONE
+        webView?.let {
+            it.visibility = View.VISIBLE
+            return
+        }
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        val wv = WebView(this)
+        wv.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        with(wv.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = false
+            mediaPlaybackRequiresUserGesture = true
+            setGeolocationEnabled(false)
+            userAgentString = "$userAgentString RaveMail/${BuildConfig.VERSION_NAME}"
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
+            WebSettingsCompat.setWebAuthenticationSupport(wv.settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP)
+        }
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, false)
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(wv, BridgeProtocol.OBJECT_NAME, setOf(o.toString())) { _, message, sourceOrigin, isMainFrame, reply ->
+                if (!isMainFrame || Origin.of(sourceOrigin.toString()) != origin) return@addWebMessageListener
+                val msg = BridgeProtocol.parse(message.data) ?: return@addWebMessageListener
+                onPageMessage(msg) { text -> reply.postMessage(text) }
+            }
+        } else {
+            Log.w(TAG, "WebView without WEB_MESSAGE_LISTENER: no bridge (compose, push, back)")
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(wv, Downloads.DOCUMENT_START_SCRIPT, setOf(o.toString()))
+        }
+        wv.webViewClient = Client()
+        wv.webChromeClient = Chrome()
+        wv.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            onDownload(url, userAgent, contentDisposition, mimeType)
+        }
+        content.addView(wv, 0)
+        webView = wv
+        refreshRelay()
+    }
+
+    /** Loads the start page (or [hash] on it) unless something was loaded already. */
+    private fun ensureLoaded(hash: String? = null) {
+        val o = origin ?: return
+        if (loaded) return
+        loadMain(o.url(START_PATH) + (hash ?: ""))
+    }
+
+    private fun loadMain(url: String) {
+        val wv = webView ?: return
+        loaded = true
+        errorView.visibility = View.GONE
+        mainFrameTarget = url
+        if (Origin.of(url) == origin) lastInsidePath = Uri.parse(url).path
+        wv.loadUrl(url)
+    }
+
+    private fun hasRaveSession(): Boolean {
+        val o = origin ?: return false
+        val cookies = CookieManager.getInstance().getCookie(o.url("/")) ?: return false
+        return cookies.split(';').any { it.trim().startsWith("rav_session_") }
+    }
+
+    private inner class Client : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val o = origin ?: return true
+            val url = request.url.toString()
+            val showingForeign = view.url?.let { Origin.of(it) != o } ?: false
+            val allowForeign = NavigationGuard.foreignAllowed(hasRaveSession(), showingForeign, request.isRedirect, lastInsidePath)
+            val action = NavigationGuard.decide(url, o, request.isForMainFrame, allowForeign)
+            if (action == NavAction.INSIDE) {
+                if (request.isForMainFrame) {
+                    mainFrameTarget = url
+                    if (Origin.of(url) == o) lastInsidePath = request.url.path
+                }
+                return false
+            }
+            handleOutside(action, url)
+            return true
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            outbound.onPageGone()
+            pageCanGoBack = false
+            awaitingBackResult = false
+            if (url != null) mainFrameTarget = url
+            updateTopBar(url)
+            updateBack()
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            updateTopBar(url)
+            updateBack()
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+            updateBack()
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (!request.isForMainFrame) return
+            if (error.errorCode == ERROR_UNSUPPORTED_SCHEME) return
+            showError(getString(R.string.error_load_title), "${error.description} (${request.url.host ?: request.url})")
+        }
+
+        /** Never proceeds: the connection stops and the reason is shown. */
+        @SuppressLint("WebViewClientOnReceivedSslError")
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            handler.cancel()
+            val target = Origin.of(mainFrameTarget ?: view.url)
+            if (target != null && Origin.of(error.url) == target) {
+                showError(getString(R.string.error_tls_title), getString(R.string.ssl_detail, sslReason(error), target.host))
+            }
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            Log.w(TAG, "WebView renderer gone (crash=${detail.didCrash()}); recreating")
+            if (view === webView) {
+                content.removeView(view)
+                view.destroy()
+                webView = null
+                loaded = false
+                outbound.onPageGone()
+                startWeb()
+                ensureLoaded()
+            }
+            return true
+        }
+    }
+
+    private inner class Chrome : WebChromeClient() {
+        override fun onShowFileChooser(
+            view: WebView,
+            callback: ValueCallback<Array<Uri>>,
+            params: FileChooserParams,
+        ): Boolean {
+            fileCallback?.onReceiveValue(null)
+            fileCallback = callback
+            val intent = params.createIntent()
+            if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            try {
+                fileChooser.launch(intent)
+            } catch (_: ActivityNotFoundException) {
+                fileCallback = null
+                callback.onReceiveValue(null)
+                toast(R.string.file_chooser_none)
+            }
+            return true
+        }
+
+        /** Every new window (links from the mail iframe, target=_blank) leaves the app. */
+        override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+            if (!isUserGesture) return false
+            val temp = WebView(this@MainActivity)
+            temp.settings.javaScriptEnabled = false
+            var handled = false
+            fun take(url: String?) {
+                if (handled || url.isNullOrEmpty() || url == "about:blank") return
+                handled = true
+                openFromNewWindow(url)
+                main.post { temp.destroy() }
+            }
+            temp.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
+                    take(request.url.toString())
+                    return true
+                }
+
+                override fun onPageStarted(v: WebView, url: String?, favicon: Bitmap?) {
+                    if (url != null && url != "about:blank") {
+                        v.stopLoading()
+                        take(url)
+                    }
+                }
+            }
+            (resultMsg.obj as WebView.WebViewTransport).webView = temp
+            resultMsg.sendToTarget()
+            main.postDelayed({ if (!handled) temp.destroy() }, 60_000)
+            return true
+        }
+
+        override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
+            request.deny()
+        }
+
+        override fun onGeolocationPermissionsShowPrompt(
+            origin: String?,
+            callback: android.webkit.GeolocationPermissions.Callback,
+        ) {
+            callback.invoke(origin, false, false)
+        }
+    }
+
+    private fun openFromNewWindow(url: String) {
+        val o = origin ?: return
+        val action = NavigationGuard.decide(url, o, mainFrame = true, allowForeignInside = false)
+        handleOutside(if (action == NavAction.INSIDE) NavAction.BROWSER else action, url)
+    }
+
+    private fun handleOutside(action: NavAction, url: String) {
+        when (action) {
+            NavAction.MAILTO -> sendCompose(ComposeMerge.merge(IntentParts(mailtoUri = url)))
+            NavAction.BROWSER -> openCustomTab(url)
+            NavAction.OTHER_APP -> try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+            } catch (_: ActivityNotFoundException) {
+                toast(R.string.no_app)
+            }
+            NavAction.BLOCK -> Log.i(TAG, "Blocked navigation to a ${url.substringBefore(':')}: URL")
+            NavAction.INSIDE -> Unit
+        }
+    }
+
+    private fun openCustomTab(url: String) {
+        try {
+            CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(this, Uri.parse(url))
+        } catch (_: ActivityNotFoundException) {
+            toast(R.string.no_browser)
+        }
+    }
+
+    private fun updateTopBar(url: String?) {
+        val o = origin
+        val target = Origin.of(url)
+        val foreign = o != null && target != null && target != o
+        topBar.visibility = if (foreign && setupView.visibility != View.VISIBLE) View.VISIBLE else View.GONE
+        if (foreign) topTitle.text = target.host
+    }
+
+    private fun showMenu(anchor: View) {
+        val menu = PopupMenu(this, anchor)
+        menu.menu.add(0, MENU_RELOAD, 0, R.string.menu_reload)
+        menu.menu.add(0, MENU_CHANGE_SERVER, 1, R.string.menu_change_server)
+        menu.setOnMenuItemClickListener {
+            when (it.itemId) {
+                MENU_RELOAD -> webView?.reload()
+                MENU_CHANGE_SERVER -> confirmChangeServer()
+            }
+            true
+        }
+        menu.show()
+    }
+
+    private fun showError(title: String, detail: String) {
+        findViewById<TextView>(R.id.error_title).text = title
+        findViewById<TextView>(R.id.error_detail).text = detail
+        errorView.visibility = View.VISIBLE
+        updateBack()
+    }
+
+    private fun sslReason(error: SslError): String = getString(
+        when (error.primaryError) {
+            SslError.SSL_UNTRUSTED -> R.string.ssl_untrusted
+            SslError.SSL_EXPIRED -> R.string.ssl_expired
+            SslError.SSL_NOTYETVALID -> R.string.ssl_not_yet_valid
+            SslError.SSL_IDMISMATCH -> R.string.ssl_mismatch
+            SslError.SSL_DATE_INVALID -> R.string.ssl_date_invalid
+            else -> R.string.ssl_invalid
+        },
+    )
+
+    // ---------------------------------------------------------------- bridge
+
+    private fun onPageMessage(msg: PageMessage, reply: (String) -> Unit) {
+        when (msg) {
+            PageMessage.Ready -> {
+                outbound.onReady(reply)
+                maybeReregisterPush()
+                updateBack()
+            }
+            PageMessage.PushEnable -> enablePush()
+            PageMessage.PushDisable -> {
+                prefs.pushEnabled = false
+                prefs.reregisterPending = false
+                val ctx = applicationContext
+                io.execute { PushRegistrar.deleteToken(ctx) }
+            }
+            is PageMessage.PushRegistered -> {
+                prefs.pushEnabled = msg.ok
+                if (msg.ok) {
+                    prefs.reregisterPending = false
+                } else {
+                    toast(getString(R.string.push_server_failed, msg.error ?: "?"))
+                }
+            }
+            is PageMessage.CanGoBack -> {
+                pageCanGoBack = msg.value
+                updateBack()
+            }
+            is PageMessage.BackResult -> if (awaitingBackResult) {
+                awaitingBackResult = false
+                main.removeCallbacks(backTimeout)
+                if (!msg.handled) fallbackBack()
+            }
+            is PageMessage.DownloadChunk -> downloads.onChunk(msg)
+        }
+    }
+
+    private fun sendCompose(req: ComposeRequest) {
+        if (req.isEmpty()) return
+        outbound.send(BridgeProtocol.compose(req))
+    }
+
+    // ---------------------------------------------------------------- push
+
+    private fun enablePush() {
+        val o = origin ?: return
+        if (pushInFlight) return
+        pushInFlight = true
+        io.execute {
+            val relay = try {
+                (fetchHealth(o) as? Health.Rave)?.pushRelay.also { prefs.relayUrl = it }
+            } catch (_: IOException) {
+                prefs.relayUrl
+            }
+            main.post {
+                pushInFlight = false
+                when (PushRegistrar.unavailable(this, relay)) {
+                    PushRegistrar.Unavailable.NOT_BUILT -> toast(R.string.push_unavailable_build)
+                    PushRegistrar.Unavailable.NO_PLAY_SERVICES -> toast(R.string.push_unavailable_play)
+                    PushRegistrar.Unavailable.NO_RELAY -> toast(R.string.push_unavailable_relay)
+                    null -> withNotificationPermission { granted ->
+                        if (granted) registerPush(relay!!) else toast(R.string.push_permission_denied)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun withNotificationPermission(then: (Boolean) -> Unit) {
+        if (Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            then(true)
+            return
+        }
+        permissionResult = then
+        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    /** On the first `ready` of this process (app start), and after a token rotation. */
+    private fun maybeReregisterPush() {
+        if (!prefs.pushEnabled || pushInFlight) return
+        if (registeredThisProcess && !prefs.reregisterPending) return
+        val relay = prefs.relayUrl
+        if (PushRegistrar.unavailable(this, relay) != null) return
+        registerPush(relay!!)
+    }
+
+    private fun registerPush(relay: String) {
+        if (pushInFlight) return
+        pushInFlight = true
+        val ctx = applicationContext
+        io.execute {
+            val result = runCatching { PushRegistrar.register(ctx, relay) }
+            main.post {
+                pushInFlight = false
+                result.onSuccess {
+                    registeredThisProcess = true
+                    outbound.send(it)
+                }.onFailure {
+                    Log.w(TAG, "Push registration failed: ${it.message}")
+                    toast(getString(R.string.push_failed, it.message ?: it.javaClass.simpleName))
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- intents
+
+    private fun handleIntent(intent: Intent?) {
+        intent ?: return
+        val action = intent.action
+        if (action == ACTION_CHANGE_SERVER) {
+            confirmChangeServer()
+            return
+        }
+        val o = origin
+        if (o == null) {
+            if (action != Intent.ACTION_MAIN && pendingBeforeSetup.size < 5) pendingBeforeSetup += intent
+            return
+        }
+        val data = intent.data
+        val scheme = data?.scheme?.lowercase()
+        when {
+            action == ACTION_OPEN -> {
+                val hash = intent.getStringExtra(EXTRA_HASH)?.takeIf { BridgeProtocol.isSafeHash(it) }
+                when {
+                    !loaded -> ensureLoaded(hash)
+                    hash != null -> outbound.send(BridgeProtocol.open(hash))
+                }
+            }
+            action == Intent.ACTION_VIEW && scheme == OAuthBounce.SCHEME -> {
+                val url = OAuthBounce.rebuild(data.toString(), o)
+                if (url == null) toast(R.string.bounce_invalid) else loadMain(url)
+            }
+            (action == Intent.ACTION_VIEW || action == Intent.ACTION_SENDTO) && scheme == "mailto" ->
+                sendCompose(ComposeMerge.merge(intentParts(intent)))
+            action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE -> composeFromShare(intent)
+        }
+    }
+
+    private fun intentParts(intent: Intent): IntentParts {
+        fun addresses(key: String): List<String> =
+            intent.getStringArrayExtra(key)?.filterNotNull() ?: intent.getStringExtra(key)?.let { listOf(it) } ?: emptyList()
+        val html = intent.getStringExtra(Intent.EXTRA_HTML_TEXT)
+        return IntentParts(
+            mailtoUri = intent.data?.takeIf { it.scheme.equals("mailto", ignoreCase = true) }?.toString(),
+            extraTo = addresses(Intent.EXTRA_EMAIL),
+            extraCc = addresses(Intent.EXTRA_CC),
+            extraBcc = addresses(Intent.EXTRA_BCC),
+            extraSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT),
+            extraText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
+            extraHtmlAsText = html?.let { HtmlCompat.fromHtml(it, HtmlCompat.FROM_HTML_MODE_LEGACY).toString().trim() },
+        )
+    }
+
+    private fun composeFromShare(intent: Intent) {
+        val parts = intentParts(intent)
+        val uris = LinkedHashSet<Uri>()
+        if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris += it }
+        } else {
+            IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris += it }
+        }
+        if (uris.isEmpty()) {
+            intent.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { uris += it } }
+        }
+        if (uris.isEmpty()) {
+            sendCompose(ComposeMerge.merge(parts))
+            return
+        }
+        // Read at once: the grant to these URIs lasts only while this activity does.
+        io.execute {
+            val (files, rejected) = readAttachments(uris.toList())
+            main.post {
+                if (isDestroyed) return@post
+                sendCompose(ComposeMerge.merge(parts, files))
+                if (rejected > 0) {
+                    toast(resources.getQuantityString(R.plurals.attachments_rejected, rejected, rejected))
+                }
+            }
+        }
+    }
+
+    private fun readAttachments(uris: List<Uri>): Pair<List<Attachment>, Int> {
+        val files = ArrayList<Attachment>()
+        var rejected = 0
+        var total = 0L
+        for (uri in uris) {
+            if (AttachmentGuard.checkUri(uri.scheme, uri.authority, packageName) != null) {
+                rejected++
+                continue
+            }
+            try {
+                var name: String? = null
+                var size = -1L
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val si = c.getColumnIndex(OpenableColumns.SIZE)
+                        if (ni >= 0 && !c.isNull(ni)) name = c.getString(ni)
+                        if (si >= 0 && !c.isNull(si)) size = c.getLong(si)
+                    }
+                }
+                if (size >= 0 && AttachmentGuard.checkSize(files.size, total, size) != null) {
+                    rejected++
+                    continue
+                }
+                val bytes = contentResolver.openInputStream(uri)?.use { readLimited(it, AttachmentGuard.MAX_FILE_BYTES.toInt()) }
+                if (bytes == null || AttachmentGuard.checkSize(files.size, total, bytes.size.toLong()) != null) {
+                    rejected++
+                    continue
+                }
+                val safeName = AttachmentGuard.safeName(name ?: uri.lastPathSegment)
+                val type = contentResolver.getType(uri)
+                    ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(safeName.substringAfterLast('.', "").lowercase())
+                files += Attachment(safeName, AttachmentGuard.safeType(type), bytes)
+                total += bytes.size
+            } catch (e: Exception) {
+                Log.w(TAG, "Shared file not readable: ${e.javaClass.simpleName}")
+                rejected++
+            }
+        }
+        return files to rejected
+    }
+
+    // ---------------------------------------------------------------- downloads
+
+    private fun onDownload(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?) {
+        withStoragePermission {
+            when {
+                url.startsWith("blob:") -> {
+                    val wv = webView ?: return@withStoragePermission
+                    if (Origin.of(url.removePrefix("blob:")) != origin) return@withStoragePermission
+                    val id = downloads.startBlob(URLUtil.guessFileName(url, contentDisposition, mimeType))
+                    wv.evaluateJavascript(Downloads.blobReaderScript(url, id), null)
+                }
+                url.startsWith("data:") -> downloads.data(url, mimeType)
+                url.startsWith("https:") -> downloads.http(url, userAgent, contentDisposition, mimeType)
+                else -> openCustomTab(url)
+            }
+        }
+    }
+
+    /** API 26–28 need WRITE_EXTERNAL_STORAGE for the public Downloads folder. */
+    private fun withStoragePermission(then: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= 29 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        ) {
+            then()
+            return
+        }
+        permissionResult = { granted -> if (granted) then() else toast(R.string.download_storage_denied) }
+        permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    }
+
+    // ---------------------------------------------------------------- back
+
+    private fun updateBack() {
+        val webShown = webView != null && setupView.visibility != View.VISIBLE
+        backCallback.isEnabled = webShown && (
+            (pageCanGoBack && outbound.isReady) || webView?.canGoBack() == true
+            )
+    }
+
+    private fun onBack() {
+        if (pageCanGoBack && outbound.isReady) {
+            awaitingBackResult = true
+            outbound.send(BridgeProtocol.back())
+            main.removeCallbacks(backTimeout)
+            main.postDelayed(backTimeout, BACK_TIMEOUT_MS)
+            return
+        }
+        fallbackBack()
+    }
+
+    private fun fallbackBack() {
+        val wv = webView
+        if (wv != null && wv.canGoBack()) {
+            wv.goBack()
+            return
+        }
+        backCallback.isEnabled = false
+        onBackPressedDispatcher.onBackPressed()
+    }
+
+    // ---------------------------------------------------------------- server change
+
+    private fun confirmChangeServer() {
+        val message = origin?.let { getString(R.string.change_server_message, it.host) }
+            ?: getString(R.string.change_server_message_none)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.change_server_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.change_server_confirm) { _, _ -> changeServer() }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    /**
+     * Forgets the server and everything the WebView stored: cookies, Web Storage and caches now;
+     * the WebView's data directory (service workers, IndexedDB, Cache Storage) after a process
+     * restart, before any WebView exists ([RaveApplication]).
+     */
+    private fun changeServer() {
+        webView?.let { wv ->
+            if (Origin.of(wv.url) == origin) wv.evaluateJavascript(CLEAR_SITE_SCRIPT, null)
+            wv.clearCache(true)
+            wv.clearHistory()
+            wv.clearFormData()
+        }
+        outbound.clear()
+        CookieManager.getInstance().removeAllCookies(null)
+        CookieManager.getInstance().flush()
+        WebStorage.getInstance().deleteAllData()
+        prefs.resetServer()
+        prefs.wipeWebViewPending = true
+        origin = null
+        showSetup()
+        connectButton.isEnabled = false
+        setupProgress.visibility = View.VISIBLE
+        val ctx = applicationContext
+        io.execute {
+            PushRegistrar.deleteToken(ctx)
+            PushKeys(ctx).delete()
+            main.post { restartProcess() }
+        }
+    }
+
+    private fun restartProcess() {
+        val restart = Intent.makeRestartActivityTask(componentName)
+        startActivity(restart)
+        Runtime.getRuntime().exit(0)
+    }
+
+    // ---------------------------------------------------------------- misc
+
+    private fun checkWebViewVersion() {
+        val pkg = WebViewCompat.getCurrentWebViewPackage(this)
+        val version = pkg?.versionName
+        val major = version?.substringBefore('.')?.toIntOrNull()
+        val tooOld = major == null || major < MIN_WEBVIEW_MAJOR ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        if (!tooOld || prefs.warnedWebView == (version ?: "none")) return
+        prefs.warnedWebView = version ?: "none"
+        AlertDialog.Builder(this)
+            .setTitle(R.string.webview_old_title)
+            .setMessage(getString(R.string.webview_old_message, version ?: "?"))
+            .setPositiveButton(R.string.ok, null)
+            .show()
+    }
+
+    private fun toast(res: Int) = toast(getString(res))
+
+    private fun toast(text: String) {
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+    }
+
+    companion object {
+        private const val TAG = "Rave"
+        const val ACTION_OPEN = "se.sensnology.rave.action.OPEN"
+        const val ACTION_CHANGE_SERVER = "se.sensnology.rave.action.CHANGE_SERVER"
+        const val EXTRA_HASH = "hash"
+        private const val START_PATH = "/mail"
+        private const val MIN_WEBVIEW_MAJOR = 120
+        private const val BACK_TIMEOUT_MS = 600L
+        private const val MENU_RELOAD = 1
+        private const val MENU_CHANGE_SERVER = 2
+
+        /** Push registered with the relay since this process started. */
+        private var registeredThisProcess = false
+
+        /** Best effort before the restart wipes the rest: this origin's service workers and caches. */
+        private const val CLEAR_SITE_SCRIPT = """
+            try { navigator.serviceWorker && navigator.serviceWorker.getRegistrations().then(function(rs) { rs.forEach(function(r) { r.unregister(); }); }); } catch (e) {}
+            try { window.caches && caches.keys().then(function(ks) { ks.forEach(function(k) { caches.delete(k); }); }); } catch (e) {}
+        """
+
+        /** Reads at most [limit] bytes; null when the stream is longer. */
+        fun readLimited(input: InputStream, limit: Int): ByteArray? {
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > limit) return null
+                out.write(buf, 0, n)
+            }
+            return out.toByteArray()
+        }
+    }
+}

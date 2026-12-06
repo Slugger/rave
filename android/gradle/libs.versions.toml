@@ -1,0 +1,29 @@
+[versions]
+agp = "8.13.2"
+kotlin = "2.3.21"
+googleServices = "4.5.0"
+firebaseBom = "34.19.0"
+androidxActivity = "1.11.0"
+androidxCore = "1.17.0"
+androidxWebkit = "1.14.0"
+androidxBrowser = "1.9.0"
+# Firebase pulls an old fragment through play-services-base; Play flags it as outdated.
+androidxFragment = "1.8.9"
+junit = "4.13.2"
+orgJson = "20260814"
+
+[libraries]
+androidx-activity = { module = "androidx.activity:activity", version.ref = "androidxActivity" }
+androidx-core = { module = "androidx.core:core", version.ref = "androidxCore" }
+androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "androidxWebkit" }
+androidx-browser = { module = "androidx.browser:browser", version.ref = "androidxBrowser" }
+androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "androidxFragment" }
+firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebaseBom" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
+junit = { module = "junit:junit", version.ref = "junit" }
+org-json = { module = "org.json:json", version.ref = "orgJson" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+google-services = { id = "com.google.gms.google-services", version.ref = "googleServices" }

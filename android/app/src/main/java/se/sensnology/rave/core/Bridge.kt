@@ -1,0 +1,148 @@
+package se.sensnology.rave.core
+
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.util.Base64
+
+/**
+ * The `RaveNative` bridge (shared contract with the web app): JSON strings over
+ * `addWebMessageListener`, only from the configured origin's main frame.
+ */
+sealed class PageMessage {
+    data object Ready : PageMessage()
+    data object PushEnable : PageMessage()
+    data object PushDisable : PageMessage()
+    data class PushRegistered(val ok: Boolean, val error: String?) : PageMessage()
+    data class CanGoBack(val value: Boolean) : PageMessage()
+    data class BackResult(val handled: Boolean) : PageMessage()
+
+    /**
+     * App-internal, not part of the page contract: a chunk of a `blob:` download, sent by the
+     * reader script the app itself injects (see BlobDownloads).
+     */
+    data class DownloadChunk(
+        val id: String,
+        val seq: Int,
+        val data: String,
+        val last: Boolean,
+        val error: String?,
+        val name: String?,
+        val mime: String?,
+    ) : PageMessage()
+}
+
+object BridgeProtocol {
+    const val OBJECT_NAME = "RaveNative"
+
+    /** A page message, or null for anything malformed or unknown. */
+    fun parse(json: String?): PageMessage? {
+        if (json == null || json.length > 4 * 1024 * 1024) return null
+        val o = try {
+            JSONObject(json)
+        } catch (_: JSONException) {
+            return null
+        }
+        return when (o.optString("type")) {
+            "ready" -> PageMessage.Ready
+            "push-enable" -> PageMessage.PushEnable
+            "push-disable" -> PageMessage.PushDisable
+            "push-registered" -> {
+                val ok = o.opt("ok") as? Boolean ?: return null
+                PageMessage.PushRegistered(ok, o.optStringOrNull("error"))
+            }
+            "can-go-back" -> PageMessage.CanGoBack(o.opt("value") as? Boolean ?: return null)
+            "back-result" -> PageMessage.BackResult(o.opt("handled") as? Boolean ?: return null)
+            "download-chunk" -> PageMessage.DownloadChunk(
+                id = o.optStringOrNull("id") ?: return null,
+                seq = o.optInt("seq", -1).takeIf { it >= 0 } ?: return null,
+                data = o.optString("data", ""),
+                last = o.optBoolean("last", false),
+                error = o.optStringOrNull("error"),
+                name = o.optStringOrNull("name"),
+                mime = o.optStringOrNull("mime"),
+            )
+            else -> null
+        }
+    }
+
+    private fun JSONObject.optStringOrNull(key: String): String? =
+        if (has(key) && !isNull(key)) (opt(key) as? String) else null
+
+    fun compose(req: ComposeRequest): String = JSONObject()
+        .put("type", "compose")
+        .put("to", JSONArray(req.to))
+        .put("cc", JSONArray(req.cc))
+        .put("bcc", JSONArray(req.bcc))
+        .put("subject", req.subject ?: "")
+        .put("body", req.body ?: "")
+        .put(
+            "attachments",
+            JSONArray().apply {
+                req.attachments.forEach { a ->
+                    put(
+                        JSONObject().put("name", a.name).put("type", a.type)
+                            .put("data", Base64.getEncoder().encodeToString(a.data)),
+                    )
+                }
+            },
+        )
+        .toString()
+
+    fun pushRegistration(deviceId: String, pushRef: String, p256dh: String, auth: String, name: String): String =
+        JSONObject()
+            .put("type", "push-registration")
+            .put("device_id", deviceId)
+            .put("push_ref", pushRef)
+            .put("p256dh", p256dh)
+            .put("auth", auth)
+            .put("name", name)
+            .toString()
+
+    fun open(hash: String): String = JSONObject().put("type", "open").put("hash", hash).toString()
+
+    fun back(): String = JSONObject().put("type", "back").toString()
+
+    /** A view hash from a notification or intent: `#/...`, no whitespace or control characters. */
+    fun isSafeHash(hash: String?): Boolean =
+        hash != null && hash.length in 2..2048 && hash.startsWith("#/") && hash.none { it.isWhitespace() || it.isISOControl() }
+}
+
+/**
+ * App-to-page messages wait here until the page has said `ready`; a new document (navigation,
+ * reload) must say it again. Only touched on the main thread.
+ */
+class OutboundQueue(private val maxQueued: Int = 20) {
+    private val pending = ArrayDeque<String>()
+    private var sender: ((String) -> Unit)? = null
+
+    val isReady: Boolean get() = sender != null
+    val queued: List<String> get() = pending.toList()
+
+    /** Sends now if the page is ready, else keeps it (dropping the oldest beyond [maxQueued]). */
+    fun send(message: String) {
+        val s = sender
+        if (s != null) {
+            s(message)
+        } else {
+            pending.addLast(message)
+            while (pending.size > maxQueued) pending.removeFirst()
+        }
+    }
+
+    /** The page said `ready`: flush in order through its reply proxy. */
+    fun onReady(send: (String) -> Unit) {
+        sender = send
+        while (pending.isNotEmpty() && sender === send) send(pending.removeFirst())
+    }
+
+    /** The document went away (navigation, crash): queue until the next `ready`. */
+    fun onPageGone() {
+        sender = null
+    }
+
+    fun clear() {
+        pending.clear()
+        sender = null
+    }
+}

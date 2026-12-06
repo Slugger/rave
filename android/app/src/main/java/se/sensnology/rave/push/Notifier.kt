@@ -1,0 +1,133 @@
+package se.sensnology.rave.push
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import se.sensnology.rave.MainActivity
+import se.sensnology.rave.R
+import se.sensnology.rave.core.PushPayload
+import se.sensnology.rave.core.ReminderText
+import java.text.DateFormat
+import java.text.NumberFormat
+import java.time.Instant
+import java.util.Date
+
+/** Notification channels and the mail/calendar notifications. */
+object Notifier {
+    const val CHANNEL_MAIL = "mail"
+    const val CHANNEL_CALENDAR = "calendar"
+    const val CHANNEL_DOWNLOADS = "downloads"
+    private const val GENERIC_TAG = "rave-generic"
+
+    fun createChannels(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.createNotificationChannels(
+            listOf(
+                NotificationChannel(CHANNEL_MAIL, context.getString(R.string.channel_mail), NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(
+                    CHANNEL_CALENDAR,
+                    context.getString(R.string.channel_calendar),
+                    NotificationManager.IMPORTANCE_HIGH,
+                ),
+                NotificationChannel(
+                    CHANNEL_DOWNLOADS,
+                    context.getString(R.string.channel_downloads),
+                    NotificationManager.IMPORTANCE_LOW,
+                ),
+            ),
+        )
+    }
+
+    fun canNotify(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        return NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    /** Opens the app at [hash] (or its start page); a direct activity intent, no trampoline. */
+    fun openIntent(context: Context, hash: String, requestCode: Int): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java)
+            .setAction(MainActivity.ACTION_OPEN)
+            .putExtra(MainActivity.EXTRA_HASH, hash)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
+    /** A decrypted Rave payload. Mail is left to the page while the app is in front. */
+    fun show(context: Context, payload: PushPayload) {
+        if (!payload.isReminder && !payload.isTest && AppState.activityResumed) return
+        val reminder = payload.isReminder
+        val body = if (reminder) reminderBody(context, payload) else payload.body
+        val tag = payload.tag.ifEmpty { "rave" }
+        val builder = NotificationCompat.Builder(context, if (reminder) CHANNEL_CALENDAR else CHANNEL_MAIL)
+            .setSmallIcon(if (reminder) R.drawable.ic_stat_calendar else R.drawable.ic_stat_mail)
+            .setContentTitle(payload.title.ifEmpty { context.getString(R.string.notification_new_mail) })
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(if (reminder) NotificationCompat.CATEGORY_EVENT else NotificationCompat.CATEGORY_EMAIL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+            .setContentIntent(openIntent(context, payload.hash, tag.hashCode()))
+        notify(context, tag, builder)
+    }
+
+    /** When a message cannot be read (keys gone, server changed): still say something arrived. */
+    fun showGeneric(context: Context) {
+        if (AppState.activityResumed) return
+        val builder = NotificationCompat.Builder(context, CHANNEL_MAIL)
+            .setSmallIcon(R.drawable.ic_stat_mail)
+            .setContentTitle(context.getString(R.string.notification_new_mail))
+            .setContentText(context.getString(R.string.notification_open_rave))
+            .setCategory(NotificationCompat.CATEGORY_EMAIL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(openIntent(context, "", GENERIC_TAG.hashCode()))
+        notify(context, GENERIC_TAG, builder)
+    }
+
+    fun notify(context: Context, tag: String, builder: NotificationCompat.Builder) {
+        if (!canNotify(context)) return
+        try {
+            NotificationManagerCompat.from(context).notify(tag, 0, builder.build())
+        } catch (_: SecurityException) {
+            // Permission withdrawn between the check and the call.
+        }
+    }
+
+    private fun reminderBody(context: Context, payload: PushPayload): String {
+        val start = ReminderText.parseStart(payload.start) ?: return payload.body
+        val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(start.toEpochMilli()))
+        val words = ReminderText.Words(
+            now = context.getString(R.string.reminder_now),
+            inMinutes = { context.getString(R.string.reminder_in_minutes, it) },
+            inHours = {
+                val nf = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }
+                context.getString(R.string.reminder_in_hours, nf.format(it))
+            },
+        )
+        return ReminderText.format(start, Instant.now(), time, payload.location, words)
+    }
+}
+
+/** Process-wide flags shared by the activity and the messaging service. */
+object AppState {
+    @Volatile
+    var activityResumed: Boolean = false
+}

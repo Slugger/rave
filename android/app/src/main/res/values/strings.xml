@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Rave Mail</string>
+
+    <string name="setup_title">Connect to your Rave server</string>
+    <string name="setup_intro">Enter the address of your Rave server, for example mail.example.com. You sign in on the next page.</string>
+    <string name="setup_hint_address" translatable="false">https://mail.example.com</string>
+    <string name="setup_connect">Connect</string>
+    <string name="setup_checking">Checking %1$s…</string>
+    <string name="setup_empty">Enter the server\'s address.</string>
+    <string name="setup_not_https">Rave Mail only connects over https.</string>
+    <string name="setup_invalid">That is not a valid address.</string>
+    <string name="setup_not_rave">%1$s answered, but not like a Rave server (HTTP %2$d, %3$s, from %4$s). This can be a sign-in service in front of Rave. Continue anyway?</string>
+    <string name="setup_continue">Continue anyway</string>
+    <string name="setup_tls">The server\'s certificate is not trusted (%1$s). If your server uses your own certificate authority, install its certificate in Android\'s settings (Security → Encryption &amp; credentials → Install a certificate → CA certificate).</string>
+    <string name="setup_network">Could not reach %1$s: %2$s</string>
+    <string name="setup_always_hint">Tip: the first time you tap an email link, Android asks which app to use. Choose Rave Mail and \"Always\" to make it your email app.</string>
+
+    <string name="menu_more">More options</string>
+    <string name="menu_reload">Reload</string>
+    <string name="menu_change_server">Change server</string>
+    <string name="back_to_rave">Back to Rave</string>
+    <string name="change_server_title">Change server?</string>
+    <string name="change_server_message">This signs you out and removes everything Rave Mail has stored for %1$s on this device. The app restarts.</string>
+    <string name="change_server_message_none">This removes everything Rave Mail has stored on this device. The app restarts.</string>
+    <string name="change_server_confirm">Change server</string>
+    <string name="cancel">Cancel</string>
+    <string name="ok">OK</string>
+
+    <string name="error_load_title">Could not load Rave</string>
+    <string name="error_tls_title">Untrusted connection</string>
+    <string name="error_retry">Try again</string>
+    <string name="ssl_untrusted">The certificate is not from a trusted authority</string>
+    <string name="ssl_expired">The certificate has expired</string>
+    <string name="ssl_not_yet_valid">The certificate is not valid yet</string>
+    <string name="ssl_mismatch">The certificate is for another host name</string>
+    <string name="ssl_date_invalid">The certificate\'s date is invalid</string>
+    <string name="ssl_invalid">The certificate is invalid</string>
+    <string name="ssl_detail">%1$s (%2$s). The connection was stopped. A private certificate authority must be installed in Android\'s settings.</string>
+
+    <string name="webview_old_title">Update Android System WebView</string>
+    <string name="webview_old_message">Rave Mail needs a newer Android System WebView (installed: %1$s). Notifications, passkeys and sharing to Rave may not work. Update it from the Play Store.</string>
+
+    <string name="push_unavailable_build">Notifications are not available in this build of Rave Mail.</string>
+    <string name="push_unavailable_play">Notifications need Google Play services, which this device does not have. Use Rave in a browser for its own notifications instead.</string>
+    <string name="push_unavailable_relay">Your Rave server does not offer notifications for the app.</string>
+    <string name="push_permission_denied">Notifications are turned off for Rave Mail. Allow them in Android\'s settings.</string>
+    <string name="push_failed">Could not turn on notifications: %1$s</string>
+    <string name="push_server_failed">The server did not accept this device for notifications: %1$s</string>
+
+    <string name="channel_mail">Mail</string>
+    <string name="channel_calendar">Calendar</string>
+    <string name="channel_downloads">Downloads</string>
+    <string name="notification_new_mail">New email</string>
+    <string name="notification_open_rave">Open Rave Mail to read it.</string>
+    <string name="reminder_now">Now</string>
+    <string name="reminder_in_minutes">In %1$d min</string>
+    <string name="reminder_in_hours">In %1$s h</string>
+
+    <string name="download_running">Downloading %1$s</string>
+    <string name="download_done">Downloaded %1$s</string>
+    <string name="download_tap_to_open">Tap to open</string>
+    <string name="download_failed">Download failed</string>
+    <string name="download_storage_denied">Rave Mail needs storage access to save downloads.</string>
+
+    <plurals name="attachments_rejected">
+        <item quantity="one">%1$d file could not be attached (too large, too many or not readable).</item>
+        <item quantity="other">%1$d files could not be attached (too large, too many or not readable).</item>
+    </plurals>
+    <string name="no_browser">No browser found to open the link.</string>
+    <string name="no_app">No app found to open the link.</string>
+    <string name="file_chooser_none">No app found to choose files.</string>
+    <string name="bounce_invalid">The sign-in could not be completed. Try again from Rave.</string>
+</resources>
