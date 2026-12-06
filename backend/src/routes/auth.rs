@@ -868,7 +868,7 @@ pub async fn remove_account(
     // The background login goes with the last session of the mailbox; signing
     // out on one device must not stop notifications on the others.
     if let Some(user_hash) = removed_user {
-        drop_push(&store, &user_hash, push_endpoint(&headers).as_deref()).await;
+        drop_push(&store, &user_hash, &headers).await;
         if !store.has_user_sessions(&user_hash) {
             if let Some(watch) = crate::realtime::background::global() {
                 watch.forget(&user_hash).await;
@@ -903,14 +903,28 @@ fn push_endpoint(headers: &axum::http::HeaderMap) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Stop push to this browser for a mailbox that signed out here, and to every
-/// browser once no session of the mailbox is left.
-async fn drop_push(store: &SessionStore, user_hash: &str, endpoint: Option<&str>) {
+/// The app device signing out (sent by the page inside the Android app).
+fn native_device(headers: &axum::http::HeaderMap) -> Option<String> {
+    headers
+        .get("x-native-device")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty() && v.len() <= 64)
+        .map(str::to_string)
+}
+
+/// Stop push to this browser (or app device) for a mailbox that signed out
+/// here, and to every device once no session of the mailbox is left.
+async fn drop_push(store: &SessionStore, user_hash: &str, headers: &axum::http::HeaderMap) {
     let Some(push) = crate::web_push::global() else { return };
     if !store.has_user_sessions(user_hash) {
         push.unsubscribe_all(user_hash).await;
-    } else if let Some(endpoint) = endpoint {
-        let _ = push.unsubscribe(user_hash, endpoint).await;
+        return;
+    }
+    if let Some(endpoint) = push_endpoint(headers) {
+        let _ = push.unsubscribe(user_hash, &endpoint).await;
+    }
+    if let Some(device) = native_device(headers) {
+        let _ = push.unregister_native(user_hash, &device).await;
     }
 }
 
@@ -936,9 +950,8 @@ pub async fn logout(
             ));
         }
         store.remove_browser(browser_id);
-        let endpoint = push_endpoint(&headers);
         for account in &accounts {
-            drop_push(&store, &account.user_hash, endpoint.as_deref()).await;
+            drop_push(&store, &account.user_hash, &headers).await;
         }
         // Forget the background login only for mailboxes no other device is signed in to.
         for account in &accounts {

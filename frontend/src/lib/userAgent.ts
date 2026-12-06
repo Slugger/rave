@@ -36,8 +36,10 @@ export function isMobileUserAgent(ua: string): boolean {
 }
 
 /** A push service host as a name: "Google (Chrome, Android)" etc. */
-export function describePushService(host: string): string {
+export function describePushService(host: string, name?: string): string {
   const t = translate("settings.sessions.agent");
+  // A device running the Android app (see the backend's native_push).
+  if (host === "app") return name ? t("appDevice", { name }) : t("raveApp");
   if (host.endsWith("googleapis.com")) return t("chromeOrAndroid");
   if (host.endsWith("mozilla.com")) return "Firefox";
   if (host.endsWith("push.apple.com")) return t("safariOrIphone");

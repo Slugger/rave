@@ -12,6 +12,7 @@ import {
   type PushDevice,
   type SessionInfo,
 } from "@/hooks/useSessions";
+import { isNativeApp, postToApp, setNativeDeviceId } from "@/lib/nativeBridge";
 import { describePushService, describeUserAgent, isMobileUserAgent } from "@/lib/userAgent";
 import { formatAgo, formatDateTime } from "./format";
 import { useTranslations } from "@/lib/i18n";
@@ -49,7 +50,14 @@ export function SessionsSettings() {
   const remove = (d: PushDevice) => {
     if (!window.confirm(t("confirmRemove"))) return;
     removeDevice.mutate(d.id, {
-      onSuccess: () => toast.success(t("deviceRemoved")),
+      onSuccess: () => {
+        // This very app: tell it too, or it registers again on its next start.
+        if (d.service === "app" && d.current && isNativeApp()) {
+          postToApp({ type: "push-disable" });
+          setNativeDeviceId(null);
+        }
+        toast.success(t("deviceRemoved"));
+      },
       onError: (e) => toast.error(t("removeFailed", { error: e.message })),
     });
   };
@@ -137,7 +145,7 @@ export function SessionsSettings() {
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-medium">{describePushService(d.service)}</span>
+                <span className="text-sm font-medium">{describePushService(d.service, d.name)}</span>
                 {d.current && <StatusBadge tone="ok">{t("thisDevice")}</StatusBadge>}
               </div>
               <p className="mt-0.5 text-xs text-muted-foreground">{t("added", { time: formatDateTime(d.created_at) })}</p>
@@ -146,7 +154,7 @@ export function SessionsSettings() {
               type="button"
               onClick={() => remove(d)}
               className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-destructive"
-              aria-label={t("removeDevice", { device: describePushService(d.service) })}
+              aria-label={t("removeDevice", { device: describePushService(d.service, d.name) })}
               title={tc("remove")}
             >
               <Trash2 className="size-4" />

@@ -1,0 +1,162 @@
+# The Android app (server side)
+
+The Rave Android app is a small native shell around your server's Rave: you enter your server's
+address, sign in as usual, and use the same web app. What the app adds needs a little from the
+server, described here: notifications through a push relay, the bridge between the page and the
+app, and OAuth sign-ins that work from inside the app.
+
+The installed PWA keeps working as before (Web Push through the browser). The app and the PWA can
+be used side by side.
+
+## Notifications: `NATIVE_PUSH_RELAY`
+
+Android apps receive push through Firebase Cloud Messaging (FCM), which needs the app publisher's
+credentials. Your server does not hold those; a **push relay** does. It is a small stateless
+service that knows the app's FCM credentials and nothing else.
+
+```
+NATIVE_PUSH_RELAY=https://push.rave.example
+```
+
+The address above is a placeholder: the public relay's real address is announced with the app.
+It must be `https://` (plain `http://` is accepted only for `localhost`/loopback, a relay on the
+same machine), and redirects from the relay are never followed.
+Empty (the default) or `off`: push to the app is off; `/api/health` then does not list the
+`native_push` capability and the app says the server does not send notifications. Everything else
+in the app works without it.
+
+### How it works
+
+1. The app registers its FCM token with the relay and gets an opaque `push_ref` (the token sealed
+   with a key only the relay has; the relay stores nothing).
+2. The app makes its own Web Push key pair (P-256 key and 16-byte auth secret) and registers
+   `{device_id, push_ref, p256dh, auth, name}` with your server (`POST /api/push/native`, with its
+   session). Rave first asks the relay whether the ref works (`/v1/push/check`, below). The device
+   shows up in Settings → Security → Push devices with its name, where it can be removed.
+3. When Rave would send a Web Push (new mail, a calendar reminder, a returned snooze, the test
+   notification), it encrypts exactly the same payload for the app's key (RFC 8291 `aes128gcm`, as
+   for a browser), pads it to a fixed size, base64url-encodes it and posts it to the relay with the
+   ref and a kind (`mail`, `calendar`, `test`).
+4. The relay sends a data-only, high-priority FCM message to the phone; the app decrypts and shows
+   the notification. Tapping it opens the message.
+
+### Privacy
+
+- **Google and the relay see only ciphertext and timing.** No sender, subject, folder or server
+  address passes through them in the clear; every push is padded to the same size (3000 base64url
+  characters), so its length says nothing either. They can see that a device was woken, when, and
+  the kind (`mail`, `calendar`, `test`).
+- The relay sees your server's IP address when it posts a push.
+- The FCM token never reaches your server, only the sealed ref.
+- A self-hoster who wants nothing to pass through Google uses the PWA (Web Push goes through the
+  browser maker's push service, also only as ciphertext) or no push.
+
+### Relay protocol
+
+What Rave sends (and what a compatible relay must answer):
+
+`POST <NATIVE_PUSH_RELAY>/v1/push/wake`, JSON:
+
+```json
+{"v": 1, "push_ref": "<from the app>", "kind": "mail", "data": "<base64url, at most 3000 characters>"}
+```
+
+| Answer | Meaning | What Rave does |
+|---|---|---|
+| `200 {}` | Sent to FCM | Clears a pending "gone" mark |
+| `400 {"error":"invalid_ref"}` | The relay cannot open the ref (e.g. its key was rotated and the old one dropped) | Marks the device gone (see below) |
+| `404 {"error":"unknown_ref"}` | FCM says the app is gone | Marks the device gone |
+| `429 {"error":"rate_limited","scope":"token"}` + `Retry-After` | Too many pushes to this device | Sends nothing to that device until then (also when `scope` is missing) |
+| `429 {"error":"rate_limited","scope":"address"\|"global"}` + `Retry-After` | This server, or the relay as a whole, is over its limit | Sends nothing to *any* app device until then |
+| `503 {"error":"push_disabled"\|"fcm_unavailable"}` | The relay has no working FCM credentials | Logs it, keeps the device |
+| anything else, or no answer in 8 s | – | Logs it, keeps the device |
+
+A device is marked gone only for these two error codes, not for any 400 or 404 (a wrong URL keeps
+the devices). It is dropped when it is still answered with one of them 24 hours after the first
+time; a successful push in between, or the app registering again, clears the mark. So one bad
+answer (a relay restarted with the wrong key, a passing FCM error) never loses devices. Pushes to
+all of a user's devices (browsers and apps) are sent at the same time, so one slow relay or push
+service does not hold up the others.
+
+When the app registers a device, Rave asks the relay first:
+
+`POST <NATIVE_PUSH_RELAY>/v1/push/check`, JSON `{"v": 1, "push_ref": "<from the app>"}`. The
+relay answers `200 {}` when the ref opens and FCM accepts its token (nothing is delivered),
+`400 invalid_ref` or `404 unknown_ref` when not. On those two the registration is refused with
+`400` and a message starting with that code as a whole word (`invalid_ref: …`); the page passes it
+on to the app in `push-registered.error`, and the app registers a fresh FCM token. Any other answer
+(relay unreachable, limited, a relay without this route) registers the device anyway.
+
+The app registers with the relay itself (`POST /v1/push/register` `{"v":1,"fcm_token":"…"}` →
+`{"push_ref":"…"}`); Rave never calls that.
+
+### Payload size
+
+The relay takes at most 3000 characters of `data`, which is 2250 bytes: 102 bytes of RFC 8291
+header and tag, and a record of 2148 bytes (the payload, the `0x02` delimiter and zero padding).
+So the payload (JSON) may be at most 2147 bytes. A longer one is cut: first the body (the latest
+sender and subject when several arrived, or the folder name), then a calendar reminder's location,
+then the title, each on a character boundary and ending in "…".
+
+## API
+
+All with the session cookie and the usual CSRF header, like the rest of the API.
+
+- `POST /api/push/native` `{"device_id","push_ref","p256dh","auth","name","platform":"android"}` →
+  `{"id": "<id in the device list>"}`. `device_id` is generated by the app (8–64 letters, digits
+  or dashes) and stays the same: the same device registering again replaces its ref, keys and name.
+  A ref belongs to one device: the same ref registered under another `device_id` replaces that
+  device. A user keeps at most 10 app devices; registering an 11th drops the one registered (or
+  last re-registered) longest ago, rather than refusing the new one, since the newest is the one in
+  the user's hand. `p256dh` is the uncompressed P-256 public key (65 bytes), `auth` 16 bytes, both
+  base64url. `400` with `invalid_ref: …` or `unknown_ref: …` when the relay rejects the ref (see
+  above); `503` when `NATIVE_PUSH_RELAY` is not set.
+- `DELETE /api/push/native/{device_id}`: no more push to that device.
+- `GET /api/push/devices` lists app devices too (`"service": "app"`, with `name` and `platform`;
+  never the ref); `DELETE /api/push/devices/{id}` removes them. When the removed device is the app
+  the page runs in (`current`, from `X-Native-Device`), the page also sends `push-disable` to the
+  app, so it does not register again on its next start.
+- Signing out in the app sends `X-Native-Device: <device_id>` and the device stops getting push for
+  that mailbox; once no session of the mailbox is left, all its devices are dropped (as for
+  browsers).
+
+Devices are stored per user (`native_push_devices`, migration V076, with the time of the last
+registration and of the first "gone" answer) and count as push devices for the background watch
+(`BACKGROUND_WATCH`).
+
+## OAuth sign-ins from the app
+
+Google refuses OAuth sign-ins inside an app's WebView, so the app opens the provider's page in a
+Custom Tab (the system browser), whose cookies are not the WebView's. Rave's sign-ins (mail
+accounts and the Google calendar alike) are bound to the browser that started them by an HttpOnly
+cookie holding a nonce and the PKCE (S256) verifier, so the callback in the Custom Tab lacks it.
+
+When the page runs in the app it starts the sign-in with `?app=1`
+(`POST /api/fetch-accounts/oauth/{provider}/start?app=1`, `GET /api/calendar/google/connect?app=1`).
+The provider returns to the usual callback in the Custom Tab. There, a callback **without this
+sign-in's cookie** whose state is genuine, unexpired and was started with `app=1` is **not
+completed**: it redirects to
+
+```
+se.sensnology.rave:/oauth-callback?code=…&state=…&path=<the callback's path>
+```
+
+(or `error=…` instead of `code` when the user cancelled), with a small page with a *Back to Rave*
+link in case the redirect is not followed. The app then loads
+`<server><path>?code=…&state=…&from_app=1` in its WebView, where the cookie is, and the normal
+callback completes. A callback carrying `from_app=1` is **never bounced again**: if the cookie is
+missing there too (cleared, another WebView profile), it fails with the normal error (`expired`)
+instead of looping between the WebView and the app. A callback is never completed without the
+cookie; an intercepted code is of no use without it (it holds the PKCE verifier, for the mail
+sign-ins and the Google calendar alike).
+Sign-ins started outside the app are unchanged. Nothing has to be added to the OAuth clients: the
+redirect URIs stay the same.
+
+## The page and the app
+
+The page detects the app by `window.RaveNative` (injected by the app for your server's origin only)
+and exchanges JSON messages with it: `ready`, `push-enable`, `push-disable`, `push-registered`,
+`back-result`, `can-go-back` from the page; `push-registration`, `compose` (a `mailto:` link or a
+share, with attachments), `open` (an in-app `#/…` view, checked) and `back` from the app. Inside the
+app the page leaves out what does not apply there: the browser notification permission and Web Push
+(Settings → Notifications shows the app's devices instead) and the Linux badge help.

@@ -6,7 +6,8 @@ export type ServerCapability =
   | 'fetch_accounts'
   | 'identity_smtp'
   | 'smtp_default'
-  | 'admin';
+  | 'admin'
+  | 'native_push';
 
 /** Response shape of `GET /api/health`. */
 export type HealthResponse = {

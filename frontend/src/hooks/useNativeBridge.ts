@@ -1,0 +1,218 @@
+"use client";
+
+import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { apiPost, fetchAccounts } from "@/lib/api";
+import { ApiRequestError } from "@/lib/apiErrors";
+import { translate } from "@/lib/i18n";
+import { textToHtml } from "@/lib/mailto";
+import {
+  attachmentToFile,
+  clearPendingCompose,
+  isAppHash,
+  isNativeApp,
+  onAppMessage,
+  pendingCompose,
+  postToApp,
+  savePendingCompose,
+  setNativeDeviceId,
+  type ComposeRequest,
+  type PushRegistration,
+} from "@/lib/nativeBridge";
+import { attachSharedFiles } from "@/hooks/useShareLaunch";
+import { useComposeStore } from "@/stores/useComposeStore";
+import { useUiStore } from "@/stores/useUiStore";
+
+const OPEN_LAYERS = ['[role="dialog"][data-state="open"]', '[role="alertdialog"][data-state="open"]', '[role="menu"][data-state="open"]'].join(",");
+
+function isPhone(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(max-width: 767px)").matches;
+}
+
+/** Open dialogs, menus and the compose window, the top-most (last opened) last. */
+function openLayers(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>(OPEN_LAYERS));
+}
+
+/** Whether Back would close something in the page (see handleBack). */
+export function canGoBack(): boolean {
+  if (openLayers().length > 0 || useComposeStore.getState().isOpen) return true;
+  const ui = useUiStore.getState();
+  return ui.mobileSearchOpen || (isPhone() && ui.viewMode === "mail" && ui.selectedMessageUid !== null);
+}
+
+/**
+ * The app's Back: close the top-most thing — a dialog or menu (as Escape
+ * does, so compose saves its draft), the search on phones, the open message
+ * on phones (back to the list). False when there is nothing to close.
+ */
+export function handleBack(): boolean {
+  const layers = openLayers();
+  if (layers.length > 0) {
+    const top = layers[layers.length - 1];
+    // Compose closes on Escape only while focus is in it.
+    if (!top.contains(document.activeElement)) {
+      if (!top.hasAttribute("tabindex")) top.setAttribute("tabindex", "-1");
+      top.focus({ preventScroll: true });
+    }
+    top.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+    return true;
+  }
+  if (useComposeStore.getState().isOpen) {
+    useComposeStore.getState().closeCompose();
+    return true;
+  }
+  const ui = useUiStore.getState();
+  if (ui.mobileSearchOpen) {
+    ui.setMobileSearchOpen(false);
+    return true;
+  }
+  if (isPhone() && ui.viewMode === "mail" && ui.selectedMessageUid !== null) {
+    ui.selectMessage(null);
+    return true;
+  }
+  return false;
+}
+
+const joinAddresses = (s: string) =>
+  s
+    .split(/[,;]/)
+    .map((a) => a.trim())
+    .filter(Boolean)
+    .join(", ");
+
+function openCompose(req: ComposeRequest): void {
+  useComposeStore.getState().openCompose();
+  const { isHtml } = useComposeStore.getState();
+  const [to, cc, bcc] = [joinAddresses(req.to), joinAddresses(req.cc), joinAddresses(req.bcc)];
+  useComposeStore.setState({
+    to,
+    cc,
+    bcc,
+    showCc: cc !== "",
+    showBcc: bcc !== "",
+    subject: req.subject,
+    body: req.body ? (isHtml ? textToHtml(req.body) : req.body) : "",
+  });
+}
+
+/**
+ * A new message the app asked for (mailto: or a share): opened once signed
+ * in; until then it waits (through the login page).
+ */
+export function openPendingCompose(isCancelled: () => boolean = () => false): void {
+  if (pendingCompose() === null) return;
+  fetchAccounts()
+    .then(async (data) => {
+      if (isCancelled() || data.accounts.length === 0) return;
+      const req = pendingCompose();
+      if (req === null) return;
+      clearPendingCompose();
+      openCompose(req);
+      const files = req.attachments.map(attachmentToFile).filter((f): f is File => f !== null);
+      if (files.length > 0) {
+        try {
+          await attachSharedFiles(files);
+        } catch (e) {
+          toast.error(translate("compose.toast")("uploadFailed", { error: e instanceof Error ? e.message : String(e) }));
+        }
+      }
+    })
+    .catch(() => {
+      // Not signed in: the layout goes to the login page; the message waits.
+    });
+}
+
+async function register(r: PushRegistration): Promise<void> {
+  try {
+    const { device_id, push_ref, p256dh, auth, name } = r;
+    await apiPost<{ id: string }>("/push/native", { device_id, push_ref, p256dh, auth, name, platform: "android" });
+    setNativeDeviceId(r.device_id);
+    postToApp({ type: "push-registered", ok: true });
+  } catch (e) {
+    postToApp({ type: "push-registered", ok: false, error: registrationError(e) });
+  }
+}
+
+const REF_ERROR = /\b(invalid_ref|unknown_ref)\b/;
+
+/**
+ * The error for `push-registered`. When the relay rejected the ref
+ * (`invalid_ref`, `unknown_ref`) the server's own message carries that code as
+ * a whole word, and it is passed on as is (never a translation), so the app
+ * registers a fresh token.
+ */
+function registrationError(e: unknown): string {
+  if (e instanceof ApiRequestError && e.serverMessage && REF_ERROR.test(e.serverMessage)) return e.serverMessage;
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** Talk to the Android app (see lib/nativeBridge). Mounted once, also on the login page. */
+export function useNativeBridge(): void {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    const off = onAppMessage((m) => {
+      switch (m.type) {
+        case "push-registration":
+          void register(m).then(() => qc.invalidateQueries({ queryKey: ["push-devices"] }));
+          break;
+        case "compose": {
+          savePendingCompose({ to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, body: m.body, attachments: m.attachments });
+          openPendingCompose();
+          break;
+        }
+        case "open":
+          if (isAppHash(m.hash)) window.location.hash = m.hash;
+          break;
+        case "back":
+          postToApp({ type: "back-result", handled: handleBack() });
+          break;
+      }
+    });
+
+    // Back is needed ahead of time (predictive back): tell the app when it changes.
+    let last: boolean | null = null;
+    let scheduled = false;
+    const report = () => {
+      scheduled = false;
+      const value = canGoBack();
+      if (value === last) return;
+      last = value;
+      postToApp({ type: "can-go-back", value });
+    };
+    const schedule = () => {
+      if (scheduled) return;
+      scheduled = true;
+      queueMicrotask(report);
+    };
+    const observer = new MutationObserver(schedule);
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-state"] });
+    const offUi = useUiStore.subscribe(schedule);
+    const offCompose = useComposeStore.subscribe(schedule);
+    window.addEventListener("resize", schedule);
+
+    postToApp({ type: "ready" });
+    report();
+
+    return () => {
+      off();
+      observer.disconnect();
+      offUi();
+      offCompose();
+      window.removeEventListener("resize", schedule);
+    };
+  }, [qc]);
+}
+
+/** Open a new message the app asked for once the mail view is up (signed in). */
+export function useNativeCompose(): void {
+  useEffect(() => {
+    let cancelled = false;
+    openPendingCompose(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+}

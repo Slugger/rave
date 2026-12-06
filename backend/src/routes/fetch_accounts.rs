@@ -848,6 +848,7 @@ pub async fn oauth_start(
     Extension(fetch): Fetch,
     Extension(config): Extension<Arc<crate::config::AppConfig>>,
     Path(provider): Path<String>,
+    axum::extract::Query(app): axum::extract::Query<super::oauth_bounce::AppQuery>,
     Json(options): Json<crate::fetch::oauth::Options>,
 ) -> Result<Response, AppError> {
     let svc = service(fetch)?;
@@ -858,7 +859,7 @@ pub async fn oauth_start(
     if deliver_folder(options.deliver_folder.as_deref()).is_none() {
         return Err(invalid("deliver_folder"));
     }
-    let (url, cookie_val) = svc.oauth_start(&provider, &session.user_hash, &session.email, options)?;
+    let (url, cookie_val) = svc.oauth_start(&provider, &session.user_hash, &session.email, options, app.is_app())?;
     // Lax, so it comes back with the provider's top-level redirect.
     let secure = if config.environment != "development" { " Secure;" } else { "" };
     let base = config.base_path.clone().unwrap_or_default();
@@ -879,6 +880,9 @@ pub struct OAuthCallback {
     pub code: Option<String>,
     pub state: Option<String>,
     pub error: Option<String>,
+    /// `1`: the app reloaded this callback in its WebView after a bounce.
+    #[serde(default)]
+    pub from_app: Option<String>,
 }
 
 fn cookie_value(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
@@ -913,11 +917,22 @@ pub async fn oauth_finish(
             .into_response()
     };
     let Some(svc) = fetch else { return back("unavailable") };
+    let cookie = cookie_value(headers, crate::fetch::oauth::NONCE_COOKIE);
+    // Started in the app and back in its Custom Tab (no cookie of this
+    // sign-in here): hand it to the app, which loads it in its WebView.
+    // Never when the app already reloaded it (`from_app=1`): no loop.
+    if let Some(state) = q.state.as_deref()
+        && !super::oauth_bounce::is_from_app(q.from_app.as_deref())
+        && svc.oauth_verify_state(state, cookie.as_deref()).is_none()
+        && let Some(st) = svc.oauth_open_state(state).filter(|st| st.app)
+        && let Some(p) = svc.provider(&st.provider)
+    {
+        return super::oauth_bounce::bounce(&p.redirect_uri, q.code.as_deref(), q.error.as_deref(), state);
+    }
     if q.error.is_some() {
         return back("cancelled");
     }
     let (Some(code), Some(state)) = (q.code, q.state) else { return back("failed") };
-    let cookie = cookie_value(headers, crate::fetch::oauth::NONCE_COOKIE);
     let Some((st, verifier)) = svc.oauth_verify_state(&state, cookie.as_deref()) else { return back("expired") };
     match connect_oauth(&svc, &st, &code, &verifier).await {
         Ok(()) => back("connected"),

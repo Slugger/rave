@@ -31,6 +31,7 @@ mod unsubscribe;
 mod users;
 mod snooze;
 mod unread_badge;
+mod native_push;
 mod web_push;
 #[cfg(test)]
 mod test_support;
@@ -186,7 +187,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Web Push: notifications while Rav is not open.
-    if let Err(e) = web_push::init(&config.data_dir, config.push_subject.clone(), Arc::clone(&db_pool_manager)).await {
+    if let Err(e) = web_push::init(&config.data_dir, config.push_subject.clone(), native_push::relay_url(&config), Arc::clone(&db_pool_manager)).await {
         tracing::warn!(error = %e, "Web Push disabled");
     }
 

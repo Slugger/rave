@@ -74,6 +74,9 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   never see the reader's IP, browser or cookies; tracking pixels are removed; images of new mail are
   prefetched on sync (like Apple Mail Privacy Protection), so opening a message reveals nothing.
   Remote stylesheets and web fonts (e.g. Google Fonts) are dropped, as Gmail does.
+- **Android app push** (`NATIVE_PUSH_RELAY`, [android.md](android.md)): devices running the app get
+  the Web Push payloads through a push relay and FCM, encrypted for the app's own key and padded to
+  one size; OAuth sign-ins started in the app are bounced back to it from the Custom Tab.
 - **Web Push** (`PUSH_SUBJECT`): notifications for new mail also while Rav is closed, on the desktop
   and on phones. VAPID keys are generated on first start; payloads are encrypted for the browser
   (RFC 8291), so the push service only carries ciphertext. Pushes cover INBOX (after filtering) and

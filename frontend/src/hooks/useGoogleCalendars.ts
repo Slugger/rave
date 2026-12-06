@@ -1,5 +1,6 @@
 "use client";
 
+import { isNativeApp } from "@/lib/nativeBridge";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
 
@@ -45,8 +46,14 @@ function useRefresh() {
 /** Go to Google to connect an account for its calendars (`hint`: the address to sign in as). */
 export function useConnectGoogle() {
   return useMutation({
-    mutationFn: (hint?: string) =>
-      apiGet<{ url: string }>(`/calendar/google/connect${hint ? `?hint=${encodeURIComponent(hint)}` : ""}`),
+    mutationFn: (hint?: string) => {
+      const q = new URLSearchParams();
+      if (hint) q.set("hint", hint);
+      // In the Android app: back through the app (see backend routes/oauth_bounce.rs).
+      if (isNativeApp()) q.set("app", "1");
+      const query = q.toString();
+      return apiGet<{ url: string }>(`/calendar/google/connect${query ? `?${query}` : ""}`);
+    },
     onSuccess: ({ url }) => {
       window.location.href = url;
     },

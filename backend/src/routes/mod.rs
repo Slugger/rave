@@ -27,6 +27,7 @@ pub mod image_proxy;
 pub mod link_proxy;
 pub mod messages;
 pub mod notification_preferences;
+pub mod oauth_bounce;
 pub mod outbox;
 pub mod quota;
 pub mod search;
@@ -619,6 +620,8 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/push/test", post(push::test_handler))
         .route("/push/devices", get(sessions::list_push_devices))
         .route("/push/devices/{id}", delete(sessions::remove_push_device))
+        .route("/push/native", post(push::native_register_handler))
+        .route("/push/native/{device_id}", delete(push::native_remove_handler))
         .route("/status", get(status::get_status))
         .route("/search/rebuild", post(status::rebuild_search_index))
         .route("/status/reclaim", post(status::reclaim_space))
