@@ -268,7 +268,7 @@ fi
 msg_ok "Network is up"
 
 msg_info "Preparing the container"
-run pct exec "$CTID" -- bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null'
+run pct exec "$CTID" -- bash -c 'export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8; apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null'
 run pct exec "$CTID" -- install -d -m 0700 /root/rave-lxc
 if [[ $LOCAL_INSTALLER == 1 ]]; then
   run pct push "$CTID" "$HERE/install.sh" /root/rave-lxc/install.sh --perms 0755
@@ -298,7 +298,7 @@ fi
 run pct push "$CTID" "$envfile" /root/rave-lxc/install.env --perms 0600
 
 msg_info "Installing Rave (packages, Dovecot, Tika, Rave): a few minutes"
-run pct exec "$CTID" -- bash -c 'set -a; . /root/rave-lxc/install.env; set +a; rm -f /root/rave-lxc/install.env; bash /root/rave-lxc/install.sh'
+run pct exec "$CTID" -- bash -c 'export LC_ALL=C.UTF-8; set -a; . /root/rave-lxc/install.env; set +a; rm -f /root/rave-lxc/install.env; bash /root/rave-lxc/install.sh'
 msg_ok "$APP is installed in container $CTID"
 
 if [[ $DRY_RUN == 1 ]]; then
