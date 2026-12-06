@@ -1,0 +1,17 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+# Firebase client config: per owner, never committed.
+app/google-services.json
+google-services.json
+# Signing keys and their properties.
+*.jks
+*.keystore
+keystore.properties
+signing.properties

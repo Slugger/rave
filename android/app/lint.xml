@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- The whole app is a WebView for the user's own Rave server: JavaScript is required. -->
+    <issue id="SetJavaScriptEnabled" severity="ignore" />
+    <!-- Deliberate: self-hosters often run a private CA, installed as a user certificate. -->
+    <issue id="AcceptsUserCertificates" severity="ignore" />
+    <!-- The app uses androidx.core, not core-ktx; the plain SharedPreferences calls are fine. -->
+    <issue id="UseKtx" severity="ignore" />
+</lint>
