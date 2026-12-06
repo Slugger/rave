@@ -147,11 +147,11 @@ else
 fi
 ask RAVE_OCR "OCR for scanned PDFs and images (needs about 1 GB more RAM), 0/1" 0 '^[01]$'
 if [[ $RAVE_OCR == 1 ]]; then
-  ask RAVE_OCR_LANGS "OCR languages (Tesseract codes joined with +)" "swe+eng" '^[a-z0-9_]+(\+[a-z0-9_]+)*$'
+  ask RAVE_OCR_LANGS "OCR languages, any Tesseract codes joined with + (eng, swe, deu, fra, spa, fin …)" "swe+eng" '^[a-z0-9_]+(\+[a-z0-9_]+)*$'
 fi
 ask RAVE_IMAPS "IMAPS on port 993 for native mail apps, 0/1" 0 '^[01]$'
 ask RAVE_ADMIN_USER "First user, an administrator (e-mail address; empty: none)" "" '^([a-z0-9][a-z0-9._%+-]*@[a-z0-9.-]+\.[a-z]+)?$'
-ask RAVE_ADMIN_REQUIRE_2FA "Administrators must use two-step verification, true/false" true '^(true|false)$'
+ask RAVE_ADMIN_REQUIRE_2FA "Administrators must use two-step verification (app or passkey: Windows Hello, Touch ID, phone), true/false" true '^(true|false)$'
 ask RAVE_VERSION "Rave version (latest: the newest release)" latest '^(latest|v?[0-9]+\.[0-9]+\.[0-9]+.*)$'
 DEFAULT_RAM=2048
 [[ $RAVE_OCR == 1 ]] && DEFAULT_RAM=3072

@@ -136,9 +136,17 @@ RAVE_DOMAIN=${RAVE_DOMAIN%%/*}
 
 if ((INTERACTIVE && FIRST_RUN)); then
   ask RAVE_OCR "Read scanned PDFs and images (OCR, about 1 GB more memory)? 0/1" 0
-  if [[ $RAVE_OCR == 1 ]]; then ask RAVE_OCR_LANGS "OCR languages (Tesseract codes joined with +)" swe+eng; fi
+  if [[ $RAVE_OCR == 1 ]]; then
+    echo "  Any language Tesseract knows, joined with +: eng, swe, deu, fra, spa, ita, nld, nor, dan, fin,"
+    echo "  pol, por, jpn, chi_sim … (list: apt-cache search tesseract-ocr-). More languages = slower OCR."
+    ask RAVE_OCR_LANGS "OCR languages" swe+eng
+  fi
   ask RAVE_IMAPS "IMAPS on port 993 for Thunderbird, phones etc.? 0/1" 0
   ask RAVE_ADMIN_USER "First user, an administrator (e-mail address; empty: none now)" ""
+  echo "  Two-step verification for administrators: an authenticator app (TOTP) or a passkey. A passkey"
+  echo "  needs no app: Windows Hello, Touch ID, an Android or iPhone, or a password manager can hold it."
+  echo "  'false' only recommends it (fine when Rave is reachable only on your own network)."
+  ask RAVE_ADMIN_REQUIRE_2FA "Require two-step verification for administrators? true/false" true
 fi
 RAVE_PORT=${RAVE_PORT:-3001}
 RAVE_OCR=${RAVE_OCR:-0}
