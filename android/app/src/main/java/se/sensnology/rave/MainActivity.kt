@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.Log
 import android.view.KeyEvent
@@ -70,12 +71,18 @@ import se.sensnology.rave.core.SignOut
 import se.sensnology.rave.core.Origin
 import se.sensnology.rave.core.OutboundQueue
 import se.sensnology.rave.core.PageMessage
+import se.sensnology.rave.core.PdfPreview
+import se.sensnology.rave.core.RecentOpens
 import se.sensnology.rave.core.ServerAddress
+import se.sensnology.rave.pdf.PdfFiles
+import se.sensnology.rave.pdf.PdfViewerActivity
 import se.sensnology.rave.push.AppState
 import se.sensnology.rave.push.PushEvents
 import se.sensnology.rave.push.PushKeys
 import se.sensnology.rave.push.PushRegistrar
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -96,6 +103,8 @@ class MainActivity : ComponentActivity() {
     private val outbound = OutboundQueue()
 
     @Volatile private var origin: Origin? = null
+    @Volatile private var webUserAgent: String? = null
+    private val pdfOpens = RecentOpens()
     private var webView: WebView? = null
     private var loaded = false
     private var pageCanGoBack = false
@@ -378,6 +387,7 @@ class MainActivity : ComponentActivity() {
             setGeolocationEnabled(false)
             userAgentString = "$userAgentString RaveMail/${BuildConfig.VERSION_NAME}"
         }
+        webUserAgent = wv.settings.userAgentString
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
             WebSettingsCompat.setWebAuthenticationSupport(wv.settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP)
         }
@@ -429,10 +439,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private inner class Client : WebViewClient() {
-        /** Only watches: the page signing out turns push off for this device. Never intercepts. */
+        /**
+         * Watches the page signing out (push off for this device), and takes attachment preview
+         * frames that turn out to be PDFs (see [interceptPdfPreview]). Runs off the main thread.
+         */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val o = origin ?: return null
-            if (SignOut.isSignOut(request.method, request.url.toString(), o)) main.post { onSignedOut() }
+            val url = request.url.toString()
+            if (SignOut.isSignOut(request.method, url, o)) main.post { onSignedOut() }
+            if (PdfPreview.isCandidate(request.method, url, o, request.isForMainFrame, request.requestHeaders)) {
+                return interceptPdfPreview(url, request.requestHeaders)
+            }
             return null
         }
 
@@ -959,6 +976,98 @@ class MainActivity : ComponentActivity() {
         return files to rejected
     }
 
+    // ---------------------------------------------------------------- PDF preview
+
+    /**
+     * An attachment loading in a frame (Rave's preview dialog): fetched here with the WebView's
+     * cookies. A PDF goes to [PdfViewerActivity] and the frame gets a placeholder page (WebView
+     * would show net::ERR_FAILED); anything else is handed to the frame as fetched. On any failure
+     * the WebView loads the URL itself, as before. Blocks; called on a WebView IO thread.
+     */
+    private fun interceptPdfPreview(url: String, headers: Map<String, String>?): WebResourceResponse? {
+        if (!pdfOpens.shouldOpen(url, SystemClock.elapsedRealtime())) return pdfPlaceholder(url)
+        var conn: HttpURLConnection? = null
+        var handedOver = false
+        try {
+            conn = URL(url).openConnection() as HttpURLConnection
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = 20_000
+            conn.readTimeout = 60_000
+            CookieManager.getInstance().getCookie(url)?.let { conn.setRequestProperty("Cookie", it) }
+            (webUserAgent ?: headers?.get("User-Agent"))?.let { conn.setRequestProperty("User-Agent", it) }
+            headers?.get("Referer")?.let { conn.setRequestProperty("Referer", it) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                pdfOpens.forget(url)
+                return null
+            }
+            val disposition = conn.getHeaderField("Content-Disposition")
+            if (!PdfPreview.isPdf(conn.contentType, disposition)) {
+                pdfOpens.forget(url)
+                handedOver = true
+                return passThrough(conn)
+            }
+            val length = conn.contentLengthLong
+            if (length > PdfFiles.MAX_BYTES) {
+                pdfOpens.forget(url)
+                return null
+            }
+            val file = PdfFiles.newFile(this)
+            if (!copyLimited(conn.inputStream, file, PdfFiles.MAX_BYTES)) {
+                file.delete()
+                pdfOpens.forget(url)
+                return null
+            }
+            val name = PdfPreview.fileName(disposition)
+            main.post {
+                try {
+                    startActivity(PdfViewerActivity.intent(this, file, name))
+                } catch (e: Exception) {
+                    Log.w(TAG, "PDF viewer not started: ${e.javaClass.simpleName}")
+                    file.delete()
+                }
+            }
+            return pdfPlaceholder(url)
+        } catch (e: Exception) {
+            Log.w(TAG, "PDF preview fetch failed: ${e.javaClass.simpleName}")
+            pdfOpens.forget(url)
+            return null
+        } finally {
+            if (!handedOver) conn?.disconnect()
+        }
+    }
+
+    private fun pdfPlaceholder(url: String): WebResourceResponse {
+        val html = PdfPreview.placeholderHtml(getString(R.string.pdf_opened_in_viewer), getString(R.string.pdf_open_again), url)
+        return WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), html.byteInputStream())
+    }
+
+    /** The fetched response as is, for a non-PDF attachment in a frame (the WebView reads and closes it). */
+    private fun passThrough(conn: HttpURLConnection): WebResourceResponse {
+        val type = conn.contentType
+        val mime = type?.substringBefore(';')?.trim()?.ifEmpty { null } ?: "application/octet-stream"
+        val charset = type?.split(';')?.drop(1)?.map { it.trim() }
+            ?.firstOrNull { it.startsWith("charset=", ignoreCase = true) }?.substringAfter('=')?.trim('"')
+        val headers = LinkedHashMap<String, String>()
+        conn.headerFields.forEach { (k, v) ->
+            if (k == null || v.isNullOrEmpty()) return@forEach
+            // The body is already decoded and its length may differ.
+            if (k.equals("Content-Encoding", true) || k.equals("Content-Length", true) || k.equals("Transfer-Encoding", true)) return@forEach
+            headers[k] = v.joinToString(", ")
+        }
+        val reason = conn.responseMessage?.takeIf { it.isNotBlank() } ?: "OK"
+        val body = object : java.io.FilterInputStream(conn.inputStream) {
+            override fun close() {
+                try {
+                    super.close()
+                } finally {
+                    conn.disconnect()
+                }
+            }
+        }
+        return WebResourceResponse(mime, charset, conn.responseCode, reason, headers, body)
+    }
+
     // ---------------------------------------------------------------- downloads
 
     private fun onDownload(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?) {
@@ -1110,6 +1219,23 @@ class MainActivity : ComponentActivity() {
             try { navigator.serviceWorker && navigator.serviceWorker.getRegistrations().then(function(rs) { rs.forEach(function(r) { r.unregister(); }); }); } catch (e) {}
             try { window.caches && caches.keys().then(function(ks) { ks.forEach(function(k) { caches.delete(k); }); }); } catch (e) {}
         """
+
+        /** Copies at most [limit] bytes of [input] into [file]; false when the stream is longer. */
+        fun copyLimited(input: InputStream, file: File, limit: Long): Boolean {
+            input.use { src ->
+                FileOutputStream(file).use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = src.read(buf)
+                        if (n < 0) return true
+                        total += n
+                        if (total > limit) return false
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+        }
 
         /** Reads at most [limit] bytes; null when the stream is longer. */
         fun readLimited(input: InputStream, limit: Int): ByteArray? {

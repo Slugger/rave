@@ -77,6 +77,20 @@ class Downloads(context: Context) {
         }
     }
 
+    /** A file the app already has (a PDF from the viewer), copied to Downloads as [name]. */
+    fun file(source: File, name: String, mimeType: String?) {
+        val safe = fileName(name, "download", null, mimeType)
+        notifyProgress(safe)
+        io.execute {
+            try {
+                source.inputStream().use { save(it, safe, mimeType) }
+            } catch (e: Exception) {
+                Log.w(TAG, "File download failed: ${e.javaClass.simpleName}")
+                failed()
+            }
+        }
+    }
+
     /** A `data:` URL (decoded here; nothing to fetch). */
     fun data(url: String, mimeType: String?) {
         io.execute {

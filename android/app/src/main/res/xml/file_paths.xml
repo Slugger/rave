@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- PDFs the viewer shows, for "Open in another app" and "Share". -->
+    <cache-path
+        name="pdf"
+        path="pdf/" />
+</paths>

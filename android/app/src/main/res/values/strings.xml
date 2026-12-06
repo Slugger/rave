@@ -70,4 +70,12 @@
     <string name="no_app">No app found to open the link.</string>
     <string name="file_chooser_none">No app found to choose files.</string>
     <string name="bounce_invalid">The sign-in could not be completed. Try again from Rave.</string>
+    <string name="pdf_opened_in_viewer">Opened in the PDF viewer.</string>
+    <string name="pdf_open_again">Open again</string>
+    <string name="pdf_close">Close</string>
+    <string name="pdf_download">Download</string>
+    <string name="pdf_open_with">Open in another app</string>
+    <string name="pdf_share">Share</string>
+    <string name="pdf_page">Page %1$d of %2$d</string>
+    <string name="pdf_cannot_show">This PDF can\'t be shown in Rave Mail (it may be password protected or damaged).</string>
 </resources>

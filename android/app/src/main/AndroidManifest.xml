@@ -92,6 +92,23 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- Attachment PDFs: the WebView cannot render them. -->
+        <activity
+            android:name=".pdf.PdfViewerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:exported="false" />
+
+        <!-- The viewer's PDF for "Open in another app" and "Share" (cache/pdf/ only). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <service
             android:name=".push.RaveMessagingService"
             android:exported="false">

@@ -67,4 +67,12 @@
     <string name="no_app">Ingen app hittades för att öppna länken.</string>
     <string name="file_chooser_none">Ingen app hittades för att välja filer.</string>
     <string name="bounce_invalid">Inloggningen kunde inte slutföras. Försök igen från Rave.</string>
+    <string name="pdf_opened_in_viewer">Öppnad i PDF-visaren.</string>
+    <string name="pdf_open_again">Öppna igen</string>
+    <string name="pdf_close">Stäng</string>
+    <string name="pdf_download">Ladda ned</string>
+    <string name="pdf_open_with">Öppna i en annan app</string>
+    <string name="pdf_share">Dela</string>
+    <string name="pdf_page">Sida %1$d av %2$d</string>
+    <string name="pdf_cannot_show">PDF-filen kan inte visas i Rave Mail (den kan vara lösenordsskyddad eller skadad).</string>
 </resources>
