@@ -6,6 +6,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.5.0] – 2026-12-06
+
 ### Security
 
 - **Recurring events cannot tie up the server.** Expanding a series is now bounded by work, not by
