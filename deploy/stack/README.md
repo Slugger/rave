@@ -38,6 +38,9 @@ Contents: [Quick start](#quick-start) · [Users](#users) · [Sending](#sending) 
 
 You need Docker with the compose plugin, about 2 GB of free memory and a host name for Rave.
 
+The [setup generator](https://rave.sensnology.se/setup) asks a few questions and writes the `.env`,
+the commands, a reverse-proxy config and a checklist for your choices, in your browser. By hand:
+
 ```bash
 git clone https://github.com/henrikekblad/rave.git
 cd rave/deploy/stack
