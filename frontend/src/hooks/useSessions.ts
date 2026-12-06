@@ -18,10 +18,13 @@ export interface SessionInfo {
 
 export interface PushDevice {
   id: string;
-  /** Host of the push service. */
+  /** Host of the push service; "app" for a device running the Android app. */
   service: string;
   created_at: number;
   current: boolean;
+  /** The app device's name ("Pixel 8"). */
+  name?: string;
+  platform?: string;
 }
 
 /** Where this mailbox is signed in (Settings → Security). */

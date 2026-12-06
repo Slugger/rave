@@ -1,4 +1,5 @@
 import { dropCache } from "@/lib/persistCache";
+import { isNativeApp, nativeDeviceId } from "@/lib/nativeBridge";
 
 /**
  * Signing out must stop push notifications in this browser: the server is told
@@ -15,8 +16,15 @@ async function currentSubscription(): Promise<PushSubscription | null> {
   }
 }
 
-/** Header naming this browser's push subscription, if it has one. */
+/**
+ * Header naming this browser's push subscription, if it has one; in the
+ * Android app, the app device (X-Native-Device).
+ */
 export async function pushEndpointHeader(): Promise<Record<string, string>> {
+  if (isNativeApp()) {
+    const device = nativeDeviceId();
+    return device ? { "X-Native-Device": device } : {};
+  }
   const sub = await currentSubscription();
   return sub ? { "X-Push-Endpoint": sub.endpoint } : {};
 }

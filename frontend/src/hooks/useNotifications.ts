@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { formatFolderName } from "@/components/mail/FolderTree";
 import { DEFAULT_VIEW, viewToHash } from "@/lib/urlState";
 import { apiGet, apiPost } from "@/lib/api";
+import { isNativeApp } from "@/lib/nativeBridge";
 import { translate } from "@/lib/i18n";
 import { useNotificationPreferences } from "./useNotificationPreferences";
 import { useQuietHours, isQuietTime } from "./useQuietHours";
@@ -25,13 +26,14 @@ export function useNotifications() {
   const { data: prefs } = useNotificationPreferences();
   const { prefs: quietHours } = useQuietHours();
 
-  const showBanner = permission === "default" && !bannerDismissed;
+  // In the Android app, the app shows notifications (Settings → Notifications).
+  const showBanner = permission === "default" && !bannerDismissed && !isNativeApp();
 
   // With permission, subscribe this browser to Web Push so new mail is announced
   // while Rav is closed. The server then sends the OS notifications.
   const [pushActive, setPushActive] = useState(false);
   useEffect(() => {
-    if (permission !== "granted" || !prefs?.enabled) return;
+    if (permission !== "granted" || !prefs?.enabled || isNativeApp()) return;
     let cancelled = false;
     subscribeToPush()
       .then((ok) => { if (!cancelled) setPushActive(ok); })

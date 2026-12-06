@@ -238,7 +238,16 @@
       "inMinutes": "Om {count} min",
       "testScheduled": "Testavisering om {count} min, lås telefonen nu",
       "testSent": "Testaviseringen har skickats",
-      "testFailed": "Kunde inte skicka en testavisering"
+      "testFailed": "Kunde inte skicka en testavisering",
+      "appTitle": "Aviseringar i appen",
+      "appHandled": "Aviseringarna sköts av appen: de kommer även när den är stängd, via serverns push-relä (som bara bär dem krypterade).",
+      "appThisDevice": "Den här enheten",
+      "appNotRegistered": "Inte påslaget på den här enheten.",
+      "appUnavailable": "Den här servern skickar inte aviseringar till appen.",
+      "appEnable": "Slå på",
+      "appDisable": "Stäng av",
+      "appDisabled": "Aviseringar avstängda på den här enheten",
+      "appDisableFailed": "Kunde inte stänga av dem: {error}"
     },
     "identities": {
       "loading": "Läser in identiteter…",
@@ -605,7 +614,9 @@
         "browserOnSystem": "{browser} på {system}",
         "chromeOrAndroid": "Chrome eller Android",
         "safariOrIphone": "Safari eller iPhone",
-        "unknownService": "Okänd tjänst"
+        "unknownService": "Okänd tjänst",
+        "raveApp": "Rave-appen",
+        "appDevice": "{name} (Rave-appen)"
       }
     },
     "security": {
@@ -1459,6 +1470,7 @@
     "appTokens": {
       "title": "Apptoken",
       "description": "För egna program som bara läser antalet olästa, som skriptet rave-badge som visar det på appikonen i Linux. En token kan inte läsa eller skicka mejl och behöver inget lösenord.",
+      "descriptionApp": "För egna program som bara läser antalet olästa. En token kan inte läsa eller skicka mejl och behöver inget lösenord.",
       "create": "Skapa token",
       "name": "Namn på token",
       "namePlaceholder": "Namn, t.ex. Jobbdatorn",

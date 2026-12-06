@@ -108,8 +108,12 @@ impl GoogleCalendar {
     /// also set as a cookie in the browser that asked, and the callback checks
     /// both, so a connect link sent to someone else cannot attach their Google
     /// account to the sender's Rav account.
-    pub fn auth_url(&self, user_hash: &str, nonce: &str, login_hint: Option<&str>) -> String {
-        let state = B64.encode(self.seal(format!("{user_hash}|{}|{nonce}", now() + STATE_TTL_SECS).as_bytes()));
+    ///
+    /// `app`: started in the Android app, so a callback without the cookie is
+    /// bounced to the app (see `crate::routes::oauth_bounce`).
+    pub fn auth_url(&self, user_hash: &str, nonce: &str, login_hint: Option<&str>, app: bool) -> String {
+        let app = if app { "|app" } else { "" };
+        let state = B64.encode(self.seal(format!("{user_hash}|{}|{nonce}{app}", now() + STATE_TTL_SECS).as_bytes()));
         let mut q = vec![
             ("client_id", self.client_id.as_str()),
             ("redirect_uri", self.redirect_uri.as_str()),
@@ -132,11 +136,24 @@ impl GoogleCalendar {
     /// The user an OAuth `state` was issued for, if it is genuine, recent and
     /// was issued to this browser (its nonce matches the cookie).
     pub fn verify_state(&self, state: &str, cookie_nonce: Option<&str>) -> Option<String> {
-        let plain = String::from_utf8(self.open(&B64.decode(state).ok()?)?).ok()?;
-        let mut parts = plain.splitn(3, '|');
-        let (user_hash, exp, nonce) = (parts.next()?, parts.next()?, parts.next()?);
+        let (user_hash, nonce, _) = self.open_state(state)?;
         let same_browser = cookie_nonce.is_some_and(|c| !c.is_empty() && c == nonce);
-        (exp.parse::<i64>().ok()? >= now() && same_browser).then(|| user_hash.to_string())
+        same_browser.then_some(user_hash)
+    }
+
+    /// A genuine, recent state (whichever browser brings it): the user, the
+    /// nonce and whether it was started in the app.
+    pub fn open_state(&self, state: &str) -> Option<(String, String, bool)> {
+        let plain = String::from_utf8(self.open(&B64.decode(state).ok()?)?).ok()?;
+        let mut parts = plain.splitn(4, '|');
+        let (user_hash, exp, nonce) = (parts.next()?, parts.next()?, parts.next()?);
+        let app = parts.next() == Some("app");
+        (exp.parse::<i64>().ok()? >= now()).then(|| (user_hash.to_string(), nonce.to_string(), app))
+    }
+
+    /// Where Google sends the browser back to.
+    pub fn redirect_uri(&self) -> &str {
+        &self.redirect_uri
     }
 }
 
@@ -1451,7 +1468,7 @@ mod tests {
             http: reqwest::Client::new(),
             last_sync: Mutex::new(HashMap::new()),
         };
-        let url = g.auth_url("userhash1", "n0nce", None);
+        let url = g.auth_url("userhash1", "n0nce", None, false);
         let state = url.split("state=").nth(1).unwrap();
         assert_eq!(g.verify_state(state, Some("n0nce")).as_deref(), Some("userhash1"));
         // Another browser (no or another nonce cookie) cannot use the link.
@@ -1460,5 +1477,12 @@ mod tests {
         let old = B64.encode(g.seal(b"userhash1|1|n0nce"));
         assert_eq!(g.verify_state(&old, Some("n0nce")), None);
         assert_eq!(g.verify_state("garbage", Some("n0nce")), None);
+        // Started in the app: the same checks, and the state says so.
+        assert_eq!(g.open_state(state), Some(("userhash1".into(), "n0nce".into(), false)));
+        let url = g.auth_url("userhash1", "n0nce", None, true);
+        let state = url.split("state=").nth(1).unwrap();
+        assert_eq!(g.open_state(state), Some(("userhash1".into(), "n0nce".into(), true)));
+        assert_eq!(g.verify_state(state, Some("n0nce")).as_deref(), Some("userhash1"));
+        assert_eq!(g.verify_state(state, None), None);
     }
 }

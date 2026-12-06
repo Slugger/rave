@@ -55,12 +55,24 @@ pub fn capabilities(config: &AppConfig, fetch: bool) -> Vec<&'static str> {
     if fetch {
         capabilities.push("fetch_accounts");
     }
+    // Push to the Android app through a relay (NATIVE_PUSH_RELAY).
+    if crate::native_push::relay_url(config).is_some() {
+        capabilities.push("native_push");
+    }
     capabilities
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+
+    #[test]
+    fn native_push_is_a_capability_when_a_relay_is_set() {
+        let mut config: crate::config::AppConfig = figment::Figment::new().extract().unwrap();
+        assert!(!super::capabilities(&config, false).contains(&"native_push"));
+        config.native_push_relay = Some("https://push.rave.example".into());
+        assert!(super::capabilities(&config, false).contains(&"native_push"));
+    }
 
     use crate::routes::{AppServices, create_router};
     use crate::mfa::passkey::PasskeyService;
@@ -100,6 +112,7 @@ mod tests {
             background_watch: true,
             image_prefetch_days: 14,
             push_subject: String::new(),
+            native_push_relay: None,
             google_client_id: None,
             google_client_secret: None,
             google_redirect_uri: None,

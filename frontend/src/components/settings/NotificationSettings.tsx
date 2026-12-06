@@ -2,7 +2,7 @@
 
 import { useCallback } from "react";
 import { toast } from "sonner";
-import { apiPost } from "@/lib/api";
+import { apiDelete, apiPost } from "@/lib/api";
 import {
   useNotificationPreferences,
   useUpdateNotificationPreferences,
@@ -12,10 +12,15 @@ import { useQuietHours } from "@/hooks/useQuietHours";
 import { useFolders } from "@/hooks/useFolders";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
-import { CheckRow, SettingsBlock, SettingsLoading, SettingsPage, SettingsRow, SettingsSection, fieldLabelClass } from "./SettingsUi";
+import { CheckRow, SettingsBlock, SettingsLoading, SettingsPage, SettingsRow, SettingsSection, StatusBadge, fieldLabelClass } from "./SettingsUi";
 import { decodeImapUtf7 } from "@/lib/imapUtf7";
 import { DateTimeField } from "@/components/calendar/DateTimeField";
 import { useTranslations } from "@/lib/i18n";
+import { isNativeApp, nativeDeviceId, postToApp, setNativeDeviceId } from "@/lib/nativeBridge";
+import { usePushDevices } from "@/hooks/useSessions";
+import { useServerCapability } from "@/hooks/usePgp";
+import { describePushService } from "@/lib/userAgent";
+import { useQueryClient } from "@tanstack/react-query";
 
 export function NotificationSettings() {
   const { data: prefs, isLoading } = useNotificationPreferences();
@@ -54,10 +59,14 @@ export function NotificationSettings() {
   if (!prefs) return null;
 
   const folders = foldersData?.folders ?? [];
+  // In the Android app the app shows the notifications, not the browser.
+  const inApp = isNativeApp();
 
   return (
     <SettingsPage title={t("title")} description={t("description")}>
-      {browserPermission === "default" && (
+      {inApp && <AppNotifications />}
+
+      {!inApp && browserPermission === "default" && (
         <SettingsSection card>
           <SettingsRow label={t("permissionRequired")} description={t("permissionDescription")}>
             <Button size="sm" onClick={requestPermission}>
@@ -67,7 +76,7 @@ export function NotificationSettings() {
         </SettingsSection>
       )}
 
-      {browserPermission === "denied" && (
+      {!inApp && browserPermission === "denied" && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-700 dark:text-amber-400">
           {t("blocked")}
         </div>
@@ -159,6 +168,56 @@ function TestNotification() {
           ))}
         </div>
       </SettingsRow>
+    </SettingsSection>
+  );
+}
+
+/** In the Android app: notifications come through the app, listed with its devices. */
+function AppNotifications() {
+  const t = useTranslations("settings.notifications");
+  const available = useServerCapability("native_push", true);
+  const devices = usePushDevices();
+  const qc = useQueryClient();
+  const appDevices = (devices.data ?? []).filter((d) => d.service === "app");
+  const thisDevice = appDevices.find((d) => d.current);
+
+  const turnOff = async () => {
+    postToApp({ type: "push-disable" });
+    const id = nativeDeviceId();
+    try {
+      if (id) await apiDelete(`/push/native/${encodeURIComponent(id)}`);
+      setNativeDeviceId(null);
+      toast.success(t("appDisabled"));
+    } catch (e) {
+      toast.error(t("appDisableFailed", { error: e instanceof Error ? e.message : String(e) }));
+    }
+    void qc.invalidateQueries({ queryKey: ["push-devices"] });
+  };
+
+  return (
+    <SettingsSection id="setting-app-notifications" title={t("appTitle")} description={t("appHandled")} card>
+      {!available ? (
+        <p className="p-4 text-sm text-muted-foreground">{t("appUnavailable")}</p>
+      ) : (
+        <>
+          {appDevices.map((d) => (
+            <SettingsRow key={d.id} label={describePushService(d.service, d.name)}>
+              {d.current && <StatusBadge tone="ok">{t("appThisDevice")}</StatusBadge>}
+            </SettingsRow>
+          ))}
+          <SettingsRow label={t("appThisDevice")} description={thisDevice ? undefined : t("appNotRegistered")}>
+            {thisDevice ? (
+              <Button size="sm" variant="outline" onClick={() => void turnOff()}>
+                {t("appDisable")}
+              </Button>
+            ) : (
+              <Button size="sm" onClick={() => postToApp({ type: "push-enable" })}>
+                {t("appEnable")}
+              </Button>
+            )}
+          </SettingsRow>
+        </>
+      )}
     </SettingsSection>
   );
 }

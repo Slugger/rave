@@ -137,6 +137,7 @@ mod tests {
             background_watch: true,
             image_prefetch_days: 14,
             push_subject: String::new(),
+            native_push_relay: None,
             google_client_id: None,
             google_client_secret: None,
             google_redirect_uri: None,

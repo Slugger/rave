@@ -40,6 +40,8 @@ const NONCE_COOKIE: &str = "rav_google_oauth";
 #[derive(Deserialize)]
 pub struct ConnectQuery {
     hint: Option<String>,
+    /// `1`: started in the Android app (see `super::oauth_bounce`).
+    app: Option<String>,
 }
 
 pub async fn connect(
@@ -48,7 +50,7 @@ pub async fn connect(
     Query(q): Query<ConnectQuery>,
 ) -> Result<Response, AppError> {
     let nonce = crate::auth::session::SessionStore::generate_token();
-    let url = service()?.auth_url(&session.user_hash, &nonce, q.hint.as_deref());
+    let url = service()?.auth_url(&session.user_hash, &nonce, q.hint.as_deref(), matches!(q.app.as_deref(), Some("1" | "true")));
     // Lax, so it comes back with Google's top-level redirect to the callback.
     let secure = if config.environment != "development" { " Secure;" } else { "" };
     let base = config.base_path.clone().unwrap_or_default();
@@ -103,11 +105,20 @@ pub async fn callback(
             .into_response()
     };
     let Ok(svc) = service() else { return back("unavailable") };
+    let cookie = nonce_cookie(&headers);
+    // Started in the app and back in its Custom Tab (no cookie of this
+    // sign-in here): hand it to the app, which loads it in its WebView.
+    if let Some(state) = q.state.as_deref()
+        && svc.verify_state(state, cookie.as_deref()).is_none()
+        && svc.open_state(state).is_some_and(|(_, _, app)| app)
+    {
+        return crate::routes::oauth_bounce::bounce(svc.redirect_uri(), q.code.as_deref(), q.error.as_deref(), state);
+    }
     if q.error.is_some() {
         return back("cancelled");
     }
     let (Some(code), Some(state)) = (q.code, q.state) else { return back("failed") };
-    let Some(user_hash) = svc.verify_state(&state, nonce_cookie(&headers).as_deref()) else { return back("expired") };
+    let Some(user_hash) = svc.verify_state(&state, cookie.as_deref()) else { return back("expired") };
     match svc.connect(&pool, &user_hash, &code).await {
         Ok(email) => {
             tracing::info!(account = %email, "Google account connected");

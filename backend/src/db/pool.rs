@@ -306,6 +306,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (73, include_str!("../../migrations/V073__attachment_recheck.sql")),
     (74, include_str!("../../migrations/V074__archive_years.sql")),
     (75, include_str!("../../migrations/V075__darken_light_emails.sql")),
+    (76, include_str!("../../migrations/V076__native_push_devices.sql")),
 ];
 
 #[cfg(test)]

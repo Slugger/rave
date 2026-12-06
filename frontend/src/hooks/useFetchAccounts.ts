@@ -1,5 +1,6 @@
 "use client";
 
+import { isNativeApp } from "@/lib/nativeBridge";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -292,7 +293,12 @@ export interface OAuthOptions {
 export function useOAuthStart() {
   return useMutation({
     mutationFn: ({ provider, options }: { provider: string; options: OAuthOptions }) =>
-      apiPost<{ url: string }>(`/fetch-accounts/oauth/${provider}/start`, options as unknown as Record<string, unknown>),
+            // In the Android app the provider opens in a Custom Tab, which hands the
+      // callback back to the app (`app=1`, see backend routes/oauth_bounce.rs).
+      apiPost<{ url: string }>(
+        `/fetch-accounts/oauth/${provider}/start${isNativeApp() ? "?app=1" : ""}`,
+        options as unknown as Record<string, unknown>,
+      ),
     onSuccess: ({ url }) => {
       window.location.href = url;
     },

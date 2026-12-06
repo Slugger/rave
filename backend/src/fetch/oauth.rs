@@ -23,6 +23,11 @@
 //! - PKCE (S256): the code verifier is kept in that HttpOnly cookie, never in
 //!   the URL, so an intercepted code is useless. The cookie is cleared when the
 //!   browser comes back.
+//! - Started from the Android app (`?app=1`): the provider's page opens in a
+//!   Custom Tab, which does not have the WebView's cookie. A callback there
+//!   without the cookie, for a state started in the app, is not completed but
+//!   bounced to the app (`crate::routes::oauth_bounce`), which loads it again
+//!   in the WebView, where the cookie is. Nothing completes without it.
 //! - One token renewal per account at a time; a rotated refresh token is
 //!   stored only if the stored one is still the one renewed with.
 
@@ -145,6 +150,10 @@ pub struct State {
     /// The user's login here (LMTP recipient).
     pub login: String,
     pub options: Options,
+    /// Started in the Android app: a callback without the cookie is bounced
+    /// to the app instead of failing.
+    #[serde(default)]
+    pub app: bool,
 }
 
 #[derive(Deserialize)]
@@ -220,11 +229,11 @@ impl FetchService {
 
     /// The provider's login page for this user, and the value of the cookie
     /// (nonce and PKCE verifier) for the browser that starts.
-    pub fn oauth_start(&self, provider: &str, user: &str, login: &str, options: Options) -> Result<(String, String), FetchError> {
+    pub fn oauth_start(&self, provider: &str, user: &str, login: &str, options: Options, app: bool) -> Result<(String, String), FetchError> {
         let p = self.provider(provider).ok_or_else(|| FetchError::new(codes::INVALID, "This sign-in is not set up").with_detail("provider"))?;
         let (nonce, _) = pkce_pair();
         let (verifier, challenge) = pkce_pair();
-        let state = State { user: user.into(), provider: p.id.into(), exp: now() + STATE_TTL_SECS, nonce: nonce.clone(), login: login.into(), options };
+        let state = State { user: user.into(), provider: p.id.into(), exp: now() + STATE_TTL_SECS, nonce: nonce.clone(), login: login.into(), options, app };
         let sealed = self.states.seal("oauth-state", &serde_json::to_vec(&state).expect("state json"));
         let sealed = format!("{STATE_PREFIX}{}", B64.encode(sealed));
         // One Google sign-in for mail and calendar when both are asked for.
@@ -255,12 +264,18 @@ impl FetchService {
         Ok((format!("{}?{}", p.auth_url, query.join("&")), cookie_value(&nonce, &verifier)))
     }
 
-    /// A genuine, recent state that was issued to this browser (whose cookie
-    /// holds its nonce), and the PKCE verifier from that cookie.
-    pub fn oauth_verify_state(&self, state: &str, cookie: Option<&str>) -> Option<(State, String)> {
+    /// A genuine, recent state (whichever browser brings it).
+    pub fn oauth_open_state(&self, state: &str) -> Option<State> {
         let raw = B64.decode(state.strip_prefix(STATE_PREFIX)?).ok()?;
         let (plain, _) = self.states.open("oauth-state", &raw)?;
         let st: State = serde_json::from_slice(&plain).ok()?;
+        (st.exp >= now()).then_some(st)
+    }
+
+    /// A genuine, recent state that was issued to this browser (whose cookie
+    /// holds its nonce), and the PKCE verifier from that cookie.
+    pub fn oauth_verify_state(&self, state: &str, cookie: Option<&str>) -> Option<(State, String)> {
+        let st = self.oauth_open_state(state)?;
         let (nonce, verifier) = cookie?.split_once('.')?;
         let same_browser = !nonce.is_empty() && nonce == st.nonce && !verifier.is_empty();
         (st.exp >= now() && same_browser).then(|| (st, verifier.to_string()))
@@ -385,7 +400,7 @@ mod tests {
     fn states_are_sealed_bound_to_the_browser_and_expire() {
         let svc = svc_with_providers();
         let opts = Options { fetch_spam: true, cleanup_days: Some(7), ..Options::default() };
-        let (url, cookie) = svc.oauth_start("google", "ab12", "anna@here", opts.clone()).unwrap();
+        let (url, cookie) = svc.oauth_start("google", "ab12", "anna@here", opts.clone(), false).unwrap();
         assert!(url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?client_id=cid&"));
         assert!(url.contains("scope=openid%20email%20https%3A%2F%2Fmail.google.com%2F"));
         assert!(url.contains("access_type=offline"));
@@ -402,16 +417,21 @@ mod tests {
         assert!(svc.oauth_verify_state(&state, Some("other.x")).is_none(), "another browser");
         assert!(svc.oauth_verify_state(&state, Some(cookie.split('.').next().unwrap())).is_none(), "no verifier");
         assert!(svc.oauth_verify_state(&state, None).is_none());
-        assert!(svc.oauth_start("microsoft", "ab12", "a", Options::default()).is_err(), "not set up");
+        assert!(!svc.oauth_open_state(&state).unwrap().app, "not started in the app");
+        let (url, _) = svc.oauth_start("google", "ab12", "anna@here", Options::default(), true).unwrap();
+        let state = url.split("state=").nth(1).unwrap().split('&').next().unwrap().replace("%2E", ".");
+        assert!(svc.oauth_open_state(&state).unwrap().app);
+        assert!(svc.oauth_open_state("m.garbage").is_none());
+        assert!(svc.oauth_start("microsoft", "ab12", "a", Options::default(), false).is_err(), "not set up");
     }
 
     #[test]
     fn one_google_sign_in_for_mail_and_calendar() {
         let svc = svc_with_providers();
-        let (url, _) = svc.oauth_start("google", "ab12", "anna@here", Options::default()).unwrap();
+        let (url, _) = svc.oauth_start("google", "ab12", "anna@here", Options::default(), false).unwrap();
         assert!(!url.contains("auth%2Fcalendar"), "mail only: no calendar scope");
         let opts = Options { calendar: true, login_hint: Some("anna@gmail.com".into()), ..Options::default() };
-        let (url, _) = svc.oauth_start("google", "ab12", "anna@here", opts).unwrap();
+        let (url, _) = svc.oauth_start("google", "ab12", "anna@here", opts, false).unwrap();
         assert!(url.contains("scope=openid%20email%20https%3A%2F%2Fmail.google.com%2F%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar&"));
         assert!(url.contains("login_hint=anna%40gmail.com"));
     }

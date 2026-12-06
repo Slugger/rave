@@ -44,6 +44,7 @@
             background_watch: true,
             image_prefetch_days: 14,
             push_subject: String::new(),
+            native_push_relay: None,
             google_client_id: None,
             google_client_secret: None,
             google_redirect_uri: None,
@@ -125,6 +126,7 @@
             background_watch: true,
             image_prefetch_days: 14,
             push_subject: String::new(),
+            native_push_relay: None,
             google_client_id: None,
             google_client_secret: None,
             google_redirect_uri: None,
@@ -206,6 +208,7 @@
             background_watch: true,
             image_prefetch_days: 14,
             push_subject: String::new(),
+            native_push_relay: None,
             google_client_id: None,
             google_client_secret: None,
             google_redirect_uri: None,
@@ -401,6 +404,7 @@
             background_watch: true,
             image_prefetch_days: 14,
             push_subject: String::new(),
+            native_push_relay: None,
             google_client_id: None,
             google_client_secret: None,
             google_redirect_uri: None,
@@ -482,6 +486,7 @@
             background_watch: true,
             image_prefetch_days: 14,
             push_subject: String::new(),
+            native_push_relay: None,
             google_client_id: None,
             google_client_secret: None,
             google_redirect_uri: None,
@@ -5516,6 +5521,50 @@
     }
 
     #[tokio::test]
+    async fn app_devices_are_listed_with_their_name_and_removed() {
+        let data_dir = TempDir::new().unwrap();
+        let data = data_dir.path().to_str().unwrap();
+        let store = test_store();
+        let alice = sign_in(&store, data, "alice@example.com", "Firefox").await;
+        let conn = test_open_db(data, &crate::auth::user_data::hash_email("alice@example.com"));
+        crate::db::push::upsert_subscription(&conn, &crate::db::push::PushSubscriptionRow { endpoint: "https://fcm.googleapis.com/fcm/send/abc".into(), p256dh: "k".into(), auth: "a".into() }).unwrap();
+        crate::db::push::upsert_native(&conn, &crate::db::push::NativeDeviceRow {
+            device_id: "3f2b8c1e-0000-4000-8000-000000000001".into(),
+            push_ref: "secret-ref-value".into(),
+            p256dh: "k".into(),
+            auth: "a".into(),
+            name: "Pixel 8".into(),
+            platform: "android".into(),
+            created_at: 0,
+        })
+        .unwrap();
+        let app = session_app(data, store);
+        let a = (alice.0.as_str(), alice.1.as_str(), alice.2.as_str());
+
+        let (status, body) = call_with(app.clone(), "GET", "/api/push/devices", a, &[("x-native-device", "3f2b8c1e-0000-4000-8000-000000000001")]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(!body.contains("secret-ref-value"), "refs are never shown");
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let devices = json["devices"].as_array().unwrap();
+        assert_eq!(devices.len(), 2);
+        let app_device = devices.iter().find(|d| d["service"] == "app").unwrap();
+        assert_eq!((app_device["name"].as_str(), app_device["platform"].as_str(), app_device["current"].as_bool()), (Some("Pixel 8"), Some("android"), Some(true)));
+        assert_eq!(app_device["id"], crate::routes::sessions::native_list_id("3f2b8c1e-0000-4000-8000-000000000001"));
+
+        // Without the relay set up, the app cannot register.
+        let (status, _) = call_with(app.clone(), "POST", "/api/push/native", a, &[]).await;
+        assert!(status == StatusCode::SERVICE_UNAVAILABLE || status.is_client_error(), "{status}");
+
+        let id = app_device["id"].as_str().unwrap().to_string();
+        let (status, _) = call_with(app.clone(), "DELETE", &format!("/api/push/devices/{id}"), a, &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, body) = call_with(app, "GET", "/api/push/devices", a, &[]).await;
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["devices"].as_array().unwrap().len(), 1);
+        assert_eq!(json["devices"][0]["service"], "fcm.googleapis.com");
+    }
+
+    #[tokio::test]
     async fn status_reports_version_storage_and_rebuilds_the_search_index() {
         let data_dir = TempDir::new().unwrap();
         let data = data_dir.path().to_str().unwrap();
@@ -5842,6 +5891,104 @@
             let (a1, a2, a3) = tokio::join!(svc.access_token(&user, &account), svc.access_token(&user, &account), svc.access_token(&user, &account));
             assert_eq!((a1.unwrap(), a2.unwrap(), a3.unwrap()), ("access-1".into(), "access-1".into(), "access-1".into()));
             assert_eq!(seen.lock().unwrap().len() - before, 1, "a single renewal");
+        }
+
+        /// Started in the Android app (`?app=1`): the provider returns to a
+        /// Custom Tab without the cookie, which bounces the code to the app
+        /// and exchanges nothing; the app loads the callback in its WebView,
+        /// with the cookie, and that completes normally.
+        #[tokio::test]
+        async fn app_sign_ins_bounce_to_the_app_without_the_cookie() {
+            use base64::Engine;
+            let data = TempDir::new().unwrap();
+            let dir = data.path().to_str().unwrap().to_string();
+            let store = test_store();
+            let auth = setup_test_account(&store, "anna@example.com");
+            provision_user_db(&dir, &crate::auth::user_data::hash_email("anna@example.com"));
+            let pool = test_db_pool_manager(&dir);
+            let remote = FakeRemote::gmail();
+            remote.state.lock().unwrap().password = "access-1".into();
+            let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"email":"anna@gmail.com"}"#);
+            let (token_url, seen) = fake_token_endpoint(format!(
+                r#"{{"access_token":"access-1","expires_in":3600,"refresh_token":"refresh-1","id_token":"h.{claims}.s"}}"#
+            ))
+            .await;
+            let mut svc = service(Arc::clone(&pool), remote.clone(), None);
+            svc.oauth = vec![crate::fetch::oauth::Provider {
+                id: "microsoft",
+                client_id: "cid".into(),
+                client_secret: "csecret".into(),
+                redirect_uri: "https://rave.example/api/fetch-accounts/oauth/microsoft/callback".into(),
+                auth_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize".into(),
+                token_url,
+                scope: "offline_access openid email",
+                imap_host: "imap.gmail.com",
+                imap_port: 993,
+            }];
+            let app = create_router(AppServices {
+                config: test_config_with_imap("/tmp", &dir),
+                store,
+                db_pool_manager: pool,
+                search_engine: test_search_engine(&dir),
+                fetch: Some(Arc::new(svc)),
+                ..test_services("/tmp")
+            });
+            let a = (auth.0.as_str(), auth.1.as_str(), auth.2.as_str());
+            let start = |query: &'static str| {
+                let mut req = Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/fetch-accounts/oauth/microsoft/start{query}"))
+                    .header("x-requested-with", "XMLHttpRequest")
+                    .header("content-type", "application/json");
+                for (name, value) in auth_headers(a.0, a.1, a.2) {
+                    req = req.header(name, value);
+                }
+                app.clone().oneshot(req.body(Body::from("{}")).unwrap())
+            };
+            let started = |res: axum::response::Response| async move {
+                let cookie = res.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+                let body: serde_json::Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+                let state = body["url"].as_str().unwrap().split("state=").nth(1).unwrap().split('&').next().unwrap().to_string();
+                (cookie, state)
+            };
+            let callback = |state: &str, cookie: Option<&str>| {
+                let mut r = Request::builder().uri(format!("/api/fetch-accounts/oauth/microsoft/callback?code=the-code&state={state}"));
+                if let Some(c) = cookie {
+                    r = r.header("cookie", c);
+                }
+                app.clone().oneshot(r.body(Body::empty()).unwrap())
+            };
+
+            // Not from the app: no cookie is an error, as before.
+            let (_, web_state) = started(start("").await.unwrap()).await;
+            let res = callback(&web_state, None).await.unwrap();
+            assert!(res.headers()["location"].to_str().unwrap().contains("fetch_oauth=expired"));
+
+            // From the app, in the Custom Tab: bounced, nothing exchanged.
+            let (cookie, state) = started(start("?app=1").await.unwrap()).await;
+            let res = callback(&state, None).await.unwrap();
+            assert_eq!(res.status(), StatusCode::SEE_OTHER);
+            let loc = res.headers()["location"].to_str().unwrap().to_string();
+            assert!(loc.starts_with("se.sensnology.rave:/oauth-callback?code=the-code&state="), "{loc}");
+            assert!(loc.ends_with("&path=%2Fapi%2Ffetch-accounts%2Foauth%2Fmicrosoft%2Fcallback"), "{loc}");
+            assert!(res.headers().get("set-cookie").is_none(), "the WebView's cookie is not touched");
+            let page = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+            assert!(page.contains("Back to Rave") && page.contains("se.sensnology.rave:/oauth-callback?code=the-code&amp;state="));
+            assert!(seen.lock().unwrap().is_empty(), "no code exchange without the cookie");
+            // Another browser's cookie does not complete it either.
+            let res = callback(&state, Some("rav_mail_oauth=other.verifier")).await.unwrap();
+            assert!(res.headers()["location"].to_str().unwrap().starts_with("se.sensnology.rave:"));
+            assert!(seen.lock().unwrap().is_empty());
+            // A forged state is not bounced.
+            let res = callback("m.forged", None).await.unwrap();
+            assert!(res.headers()["location"].to_str().unwrap().contains("fetch_oauth=expired"));
+
+            // The app loads the callback in its WebView, with the cookie: completed.
+            let res = callback(&state, Some(&cookie)).await.unwrap();
+            assert_eq!(res.headers()["location"].to_str().unwrap(), "/mail?fetch_oauth=connected#/settings/accounts");
+            assert_eq!(seen.lock().unwrap().len(), 1);
+            let (_, list) = call_json(app.clone(), "GET", "/api/fetch-accounts", a, "").await;
+            assert_eq!(list["accounts"][0]["username"], "anna@gmail.com");
         }
 
         /// /health (no sign-in) only says the feature is there.

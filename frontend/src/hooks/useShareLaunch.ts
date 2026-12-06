@@ -22,7 +22,7 @@ import { useComposeStore } from "@/stores/useComposeStore";
 type UploadResponse = { attachments: { id: string; filename: string; content_type: string; size: number }[] };
 
 /** Put a share's files on the open message as draft attachments (like dropping them on it). */
-async function attachSharedFiles(files: File[]): Promise<void> {
+export async function attachSharedFiles(files: File[]): Promise<void> {
   const store = useComposeStore.getState();
   const draftId = store.draftId ?? crypto.randomUUID();
   if (!store.draftId) store.setDraftId(draftId);

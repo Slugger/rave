@@ -10,6 +10,7 @@ import { clearThemeTransitionArtifacts } from "@/lib/motion/theme-spread";
 import { makeQueryClient } from "@/lib/query-client";
 import { restoreCache, startPersisting } from "@/lib/persistCache";
 import { useAuthStore } from "@/stores/useAuthStore";
+import { useNativeBridge } from "@/hooks/useNativeBridge";
 
 const THEME_STORAGE_KEY = "rav-theme";
 
@@ -45,6 +46,12 @@ function ServiceWorkerRegistrar() {
     return () => navigator.serviceWorker.removeEventListener("message", onMessage);
   }, []);
 
+  return null;
+}
+
+/** The Android app's bridge (only inside the app; see lib/nativeBridge). */
+function NativeBridge() {
+  useNativeBridge();
   return null;
 }
 
@@ -96,6 +103,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <I18nProvider>
         <ThemeInitializer />
         <ServiceWorkerRegistrar />
+        <NativeBridge />
         <LazyMotion features={domAnimation}>
           <MotionProvider>
             <CachePersistence>{children}</CachePersistence>

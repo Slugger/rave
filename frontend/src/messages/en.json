@@ -238,7 +238,16 @@
       "inMinutes": "In {count} min",
       "testScheduled": "Test notification in {count} min, lock the phone now",
       "testSent": "Test notification sent",
-      "testFailed": "Could not send a test notification"
+      "testFailed": "Could not send a test notification",
+      "appTitle": "Notifications in the app",
+      "appHandled": "Notifications are handled by the app: they arrive also when it is closed, through the server's push relay (it carries them encrypted).",
+      "appThisDevice": "This device",
+      "appNotRegistered": "Not turned on on this device.",
+      "appUnavailable": "This server does not send notifications to the app.",
+      "appEnable": "Turn on",
+      "appDisable": "Turn off",
+      "appDisabled": "Notifications turned off on this device",
+      "appDisableFailed": "Could not turn them off: {error}"
     },
     "identities": {
       "loading": "Loading identities...",
@@ -605,7 +614,9 @@
         "browserOnSystem": "{browser} on {system}",
         "chromeOrAndroid": "Chrome or Android",
         "safariOrIphone": "Safari or iPhone",
-        "unknownService": "Unknown service"
+        "unknownService": "Unknown service",
+        "raveApp": "Rave app",
+        "appDevice": "{name} (Rave app)"
       }
     },
     "security": {
@@ -1459,6 +1470,7 @@
     "appTokens": {
       "title": "App tokens",
       "description": "For programs of your own that only read the unread count, such as the rave-badge script that shows it on the app icon on Linux. A token cannot read or send mail, and needs no password.",
+      "descriptionApp": "For programs of your own that only read the unread count. A token cannot read or send mail, and needs no password.",
       "create": "Create token",
       "name": "Token name",
       "namePlaceholder": "Name, e.g. Work laptop",

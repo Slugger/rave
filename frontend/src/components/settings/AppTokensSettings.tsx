@@ -1,5 +1,6 @@
 "use client";
 
+import { isNativeApp } from "@/lib/nativeBridge";
 import { useState, type FormEvent } from "react";
 import { Check, Copy, KeyRound, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -68,7 +69,8 @@ export function AppTokensSettings() {
     <SettingsSection
       id="setting-app-tokens"
       title={t("title")}
-      description={t("description")}
+      // The badge script is for Linux desktops; in the Android app it does not apply.
+      description={isNativeApp() ? t("descriptionApp") : t("description")}
       actions={
         !adding && (
           <Button variant="outline" size="sm" onClick={() => setAdding(true)}>

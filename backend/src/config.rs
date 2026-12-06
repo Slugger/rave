@@ -132,6 +132,13 @@ pub struct AppConfig {
     #[serde(default = "default_push_subject")]
     pub push_subject: String,
 
+    /// Push relay for the Android app (`NATIVE_PUSH_RELAY`, e.g.
+    /// `https://push.rave.example`): wakes the app through Firebase Cloud
+    /// Messaging with the same encrypted payload a browser gets by Web Push.
+    /// Empty (the default): native push is off. See docs/android.md.
+    #[serde(default)]
+    pub native_push_relay: Option<String>,
+
     /// Prefetch images only for messages newer than this many days.
     #[serde(default = "default_image_prefetch_days")]
     pub image_prefetch_days: u32,

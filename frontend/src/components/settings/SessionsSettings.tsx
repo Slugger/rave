@@ -137,7 +137,7 @@ export function SessionsSettings() {
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-medium">{describePushService(d.service)}</span>
+                <span className="text-sm font-medium">{describePushService(d.service, d.name)}</span>
                 {d.current && <StatusBadge tone="ok">{t("thisDevice")}</StatusBadge>}
               </div>
               <p className="mt-0.5 text-xs text-muted-foreground">{t("added", { time: formatDateTime(d.created_at) })}</p>
@@ -146,7 +146,7 @@ export function SessionsSettings() {
               type="button"
               onClick={() => remove(d)}
               className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-destructive"
-              aria-label={t("removeDevice", { device: describePushService(d.service) })}
+              aria-label={t("removeDevice", { device: describePushService(d.service, d.name) })}
               title={tc("remove")}
             >
               <Trash2 className="size-4" />

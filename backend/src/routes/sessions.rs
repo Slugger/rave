@@ -3,7 +3,8 @@
 //! - `GET /api/auth/sessions`: where this mailbox is signed in.
 //! - `DELETE /api/auth/sessions/{id}`: sign one of them out.
 //! - `POST /api/auth/sessions/sign-out-others`: sign out all but this one.
-//! - `GET /api/push/devices`, `DELETE /api/push/devices/{id}`: push subscriptions.
+//! - `GET /api/push/devices`, `DELETE /api/push/devices/{id}`: push subscriptions
+//!   and devices running the app.
 //!
 //! Sessions live in the session store (memory, plus encrypted files with
 //! SESSION_PERSIST, which can only be opened with the token in the browser's
@@ -267,21 +268,34 @@ pub(crate) async fn sign_out_others(
 
 /// Opaque id of a push subscription (the endpoint is a capability URL and
 /// stays on the server).
-fn device_id(endpoint: &str) -> String {
+fn device_id_of(endpoint: &str) -> String {
     let mut h = Sha256::new();
     h.update(b"rav-push-device\n");
     h.update(endpoint.as_bytes());
     h.finalize()[..12].iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The list id of a device running the app.
+pub fn native_list_id(device_id: &str) -> String {
+    device_id_of(&format!("native:{device_id}"))
+}
+
 #[derive(Debug, Serialize)]
 pub struct PushDevice {
     pub id: String,
-    /// Host of the push service (tells the browser family apart).
+    /// Host of the push service (tells the browser family apart); "app" for
+    /// a device running the app.
     pub service: String,
     pub created_at: i64,
-    /// The subscription of the browser making the request (X-Push-Endpoint).
+    /// The subscription of the browser making the request (X-Push-Endpoint),
+    /// or the app device making it (X-Native-Device).
     pub current: bool,
+    /// The app's device name ("Pixel 8"); browsers have none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// "android" for a device running the app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 }
 
 /// `GET /api/push/devices`
@@ -291,21 +305,35 @@ pub async fn list_push_devices(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let mine = headers.get("x-push-endpoint").and_then(|v| v.to_str().ok()).map(str::to_string);
-    let rows = db::pool::with_user_db(&db_pool_manager, &session.user_hash, db::push::list_devices)
-        .await
-        .map_err(AppError::InternalError)?;
-    let devices: Vec<PushDevice> = rows
+    let mine_native = headers.get("x-native-device").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let (rows, native) = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |c| {
+        Ok((db::push::list_devices(c)?, db::push::list_native(c)?))
+    })
+    .await
+    .map_err(AppError::InternalError)?;
+    let mut devices: Vec<PushDevice> = rows
         .into_iter()
         .map(|(endpoint, created_at)| PushDevice {
-            id: device_id(&endpoint),
+            id: device_id_of(&endpoint),
             service: reqwest::Url::parse(&endpoint)
                 .ok()
                 .and_then(|u| u.host_str().map(str::to_string))
                 .unwrap_or_default(),
             created_at,
             current: mine.as_deref() == Some(endpoint.as_str()),
+            name: None,
+            platform: None,
         })
         .collect();
+    devices.extend(native.into_iter().map(|d| PushDevice {
+        id: native_list_id(&d.device_id),
+        service: "app".to_string(),
+        created_at: d.created_at,
+        current: mine_native.as_deref() == Some(d.device_id.as_str()),
+        name: Some(d.name),
+        platform: Some(d.platform),
+    }));
+    devices.sort_by_key(|d| d.created_at);
     Ok(Json(serde_json::json!({ "devices": devices })).into_response())
 }
 
@@ -315,10 +343,23 @@ pub async fn remove_push_device(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {
-    let rows = db::pool::with_user_db(&db_pool_manager, &session.user_hash, db::push::list_devices)
-        .await
-        .map_err(AppError::InternalError)?;
-    let Some((endpoint, _)) = rows.into_iter().find(|(e, _)| device_id(e) == id) else {
+    let (rows, native) = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |c| {
+        Ok((db::push::list_devices(c)?, db::push::list_native(c)?))
+    })
+    .await
+    .map_err(AppError::InternalError)?;
+    if let Some(d) = native.into_iter().find(|d| native_list_id(&d.device_id) == id) {
+        match crate::web_push::global() {
+            Some(push) => push.unregister_native(&session.user_hash, &d.device_id).await.map_err(AppError::InternalError)?,
+            None => {
+                db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |c| db::push::delete_native(c, &d.device_id))
+                    .await
+                    .map_err(AppError::InternalError)?;
+            }
+        }
+        return Ok(Json(serde_json::json!({ "status": "removed" })).into_response());
+    }
+    let Some((endpoint, _)) = rows.into_iter().find(|(e, _)| device_id_of(e) == id) else {
         return Err(AppError::NotFound("No such device".to_string()));
     };
     match crate::web_push::global() {

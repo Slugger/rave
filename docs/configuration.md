@@ -56,6 +56,7 @@ The essentials:
 | `SESSION_PERSIST` | `false` | Keep sessions across restarts (encrypted under `DATA_DIR/sessions`). |
 | `BACKGROUND_WATCH` | `true` | Watch mail for push and the vacation responder while no Rave window is open. Keeps the IMAP login encrypted under `DATA_DIR`; `false` never stores it. |
 | `PUSH_SUBJECT` | project URL | Contact sent to push services with each push (a `mailto:` or `https:` URL). |
+| `NATIVE_PUSH_RELAY` | none | Push relay for the Android app, e.g. `https://push.rave.example` (placeholder; the public relay's address comes with the app). Rave sends it the same encrypted payloads as Web Push, padded to one size; the relay and Google see only ciphertext and timing. Empty or `off`: no push to the app. See [docs/android.md](android.md). |
 | `GOOGLE_CLIENT_ID` | none | OAuth client for Google calendars (all three `GOOGLE_*` must be set). |
 | `GOOGLE_CLIENT_SECRET` | none | Its secret. |
 | `GOOGLE_REDIRECT_URI` | none | `https://<your host>/api/calendar/google/callback` (see [docs/google-calendar.md](google-calendar.md)). Also used for *Sign in with Google* on connected accounts (one sign-in for mail and calendar). |
