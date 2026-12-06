@@ -33,6 +33,9 @@ pub struct CreateTagBody {
 pub struct UpdateTagBody {
     pub name: String,
     pub color: String,
+    /// Also rename the tags below it (`Car/Service` follows `Car`).
+    #[serde(default)]
+    pub branch: bool,
 }
 
 #[derive(Deserialize)]
@@ -266,7 +269,9 @@ pub async fn create_tag_handler(
 
 /// `PUT /api/tags/{id}`
 ///
-/// Renames or recolors a tag; its keyword on the server stays the same.
+/// Renames or recolors a tag (with `branch`, renames the tags below it too).
+/// Only the display name changes: its keyword on the server stays the same,
+/// so no message is touched and other mail programs keep their tag.
 pub async fn update_tag_handler(
     Extension(session): Extension<SessionState>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
@@ -278,19 +283,30 @@ pub async fn update_tag_handler(
         return Err(AppError::BadRequest("Tag name is required".to_string()).with_code(crate::error::codes::NAME_REQUIRED));
     }
 
-    let updated = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
-        let id = id.clone();
-        let name = name.clone();
-        let color = body.color.clone();
-        move |conn| db::tags::update_tag(conn, &id, &name, &color)
+    let result = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
+        let (id, name, color, branch) = (id.clone(), name.clone(), body.color.clone(), body.branch);
+        move |conn| {
+            let renamed = db::tags::rename_tag(conn, &id, &name, branch);
+            if let Ok(Some(_)) = renamed {
+                db::tags::set_color(conn, &id, &color)?;
+            }
+            Ok(renamed)
+        }
     })
     .await
     .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
 
-    if updated {
-        Ok(Json(serde_json::json!({ "id": id, "name": name, "color": body.color })).into_response())
-    } else {
-        Err(AppError::NotFound(format!("Tag '{id}' not found")))
+    match result {
+        Ok(Some(renamed)) => Ok(Json(serde_json::json!({ "id": id, "name": name, "color": body.color, "renamed": renamed })).into_response()),
+        Ok(None) => Err(AppError::NotFound(format!("Tag '{id}' not found"))),
+        Err(db::tags::RenameError::Exists(taken)) => Err(AppError::Status {
+            status: axum::http::StatusCode::CONFLICT,
+            code: crate::error::codes::TAG_EXISTS,
+            message: format!("A tag named '{taken}' exists already"),
+        }
+        .with_code(crate::error::codes::TAG_EXISTS)
+        .with_detail(taken)),
+        Err(db::tags::RenameError::Db(e)) => Err(AppError::InternalError(format!("Database error: {e}"))),
     }
 }
 

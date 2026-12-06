@@ -40,6 +40,7 @@ pub mod sessions;
 pub mod status;
 pub mod snooze;
 pub mod spam;
+pub mod tag_admin;
 pub mod tags;
 pub(crate) mod untrusted;
 pub mod vacation;
@@ -519,10 +520,21 @@ pub fn create_router(svc: AppServices) -> Router {
             "/tags",
             get(tags::list_tags_handler).post(tags::create_tag_handler),
         )
+        .route("/tags/sidebar", put(tag_admin::sidebar_handler))
         .route(
             "/tags/{id}",
             put(tags::update_tag_handler).delete(tags::delete_tag_handler),
         )
+        .route("/tags/{id}/merge", post(tag_admin::merge_handler))
+        .route("/tags/{id}/restore", post(tag_admin::restore_handler))
+        .route(
+            "/folders/{folder}/archive-as-tags",
+            get(tag_admin::archive_preview_handler).post(tag_admin::archive_start_handler),
+        )
+        .route("/tag-jobs", get(tag_admin::list_jobs_handler))
+        .route("/tag-jobs/{id}", delete(tag_admin::delete_job_handler))
+        .route("/tag-jobs/{id}/cancel", post(tag_admin::cancel_job_handler))
+        .route("/tag-jobs/{id}/resume", post(tag_admin::resume_job_handler))
         .route(
             "/tags/{id}/messages",
             post(tags::tag_message_handler).get(tags::list_tag_messages_handler),

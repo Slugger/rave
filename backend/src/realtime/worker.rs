@@ -248,6 +248,16 @@ async fn worker_loop(user_hash: String, shared_creds: Arc<RwLock<ImapCredentials
         // An index made by an older version (other fields) is recreated empty
         // when opened; fill it again (and finish a rebuild a restart cut short).
         crate::search::rebuild::start_if_requested(&search_engine, &db_pool_manager, &user_hash).await;
+        // A tag job (archive a folder as tags, merge, restore) a restart cut short.
+        crate::tag_jobs::resume_pending(crate::tag_jobs::JobCtx {
+            imap: imap_client.clone(),
+            creds: creds.clone(),
+            db: db_pool_manager.clone(),
+            user_hash: user_hash.clone(),
+            events: Some(event_bus.clone()),
+            search: Some(search_engine.clone()),
+        })
+        .await;
         let max_uid_before = inbox_max_uid(&db_pool_manager, &user_hash).await;
 
         match tokio::time::timeout(

@@ -24,6 +24,8 @@ pub struct Tag {
     /// The IMAP keyword that stands for this tag on the server.
     pub keyword: String,
     pub message_count: i64,
+    /// Listed in the sidebar (Settings → Tags can hide it there).
+    pub show_in_sidebar: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -272,7 +274,7 @@ pub fn list_tags(conn: &Connection) -> Result<Vec<Tag>, String> {
 
     let mut stmt = conn
         .prepare(
-            "SELECT id, name, color, keyword, created_at, updated_at FROM tags
+            "SELECT id, name, color, keyword, created_at, updated_at, show_in_sidebar FROM tags
              ORDER BY name COLLATE NOCASE ASC",
         )
         .map_err(|e| format!("Failed to prepare list_tags: {e}"))?;
@@ -285,6 +287,7 @@ pub fn list_tags(conn: &Connection) -> Result<Vec<Tag>, String> {
                 keyword: row.get(3)?,
                 created_at: row.get(4)?,
                 updated_at: row.get(5)?,
+                show_in_sidebar: row.get::<_, i64>(6)? != 0,
                 message_count: 0,
             })
         })
@@ -299,16 +302,110 @@ pub fn list_tags(conn: &Connection) -> Result<Vec<Tag>, String> {
     Ok(tags)
 }
 
-/// Update a tag's name and/or color. The keyword stays: other clients and
-/// tagged messages keep matching.
-pub fn update_tag(conn: &Connection, id: &str, name: &str, color: &str) -> Result<bool, String> {
+/// Change a tag's colour.
+pub fn set_color(conn: &Connection, id: &str, color: &str) -> Result<bool, String> {
     let updated = conn
         .execute(
-            "UPDATE tags SET name = ?1, color = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?3",
-            params![name, color, id],
+            "UPDATE tags SET color = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?2",
+            params![color, id],
         )
         .map_err(|e| format!("Failed to update tag: {e}"))?;
     Ok(updated > 0)
+}
+
+/// The tag whose name is `name` (case-insensitive), other than `except`.
+pub fn tag_named(conn: &Connection, name: &str, except: Option<&str>) -> Result<Option<MessageTag>, String> {
+    Ok(all_tags(conn)?
+        .into_iter()
+        .find(|t| t.name.to_lowercase() == name.to_lowercase() && Some(t.id.as_str()) != except))
+}
+
+/// A tag and the tags below it in its branch (`A/B` is below `A`): (id, name).
+fn branch(conn: &Connection, name: &str) -> Result<Vec<(String, String)>, String> {
+    let prefix = format!("{}/", name.to_lowercase());
+    Ok(all_tags(conn)?
+        .into_iter()
+        .filter(|t| t.name.to_lowercase() == name.to_lowercase() || t.name.to_lowercase().starts_with(&prefix))
+        .map(|t| (t.id, t.name))
+        .collect())
+}
+
+/// Rename the tag `id` to `new_name`, and with `with_branch` the tags below
+/// it too (`Car/Service` follows `Car` → `Auto`, as `Auto/Service`). Only
+/// display names change: the keywords on the server stay. Errs with
+/// [`RenameError::Exists`] when a tag outside what is renamed has one of the
+/// new names. `Ok(None)` when there is no such tag, else the number renamed.
+pub fn rename_tag(conn: &Connection, id: &str, new_name: &str, with_branch: bool) -> Result<Option<usize>, RenameError> {
+    let Some(tag) = get_tag(conn, id).map_err(RenameError::Db)? else { return Ok(None) };
+    let moving: Vec<(String, String)> = if with_branch {
+        branch(conn, &tag.name).map_err(RenameError::Db)?
+    } else {
+        vec![(tag.id.clone(), tag.name.clone())]
+    };
+    let old_len = tag.name.chars().count();
+    let renamed: Vec<(String, String)> = moving
+        .iter()
+        .map(|(id, name)| (id.clone(), format!("{new_name}{}", name.chars().skip(old_len).collect::<String>())))
+        .collect();
+    let ids: HashSet<&str> = moving.iter().map(|(id, _)| id.as_str()).collect();
+    let others: HashSet<String> = all_tags(conn)
+        .map_err(RenameError::Db)?
+        .into_iter()
+        .filter(|t| !ids.contains(t.id.as_str()))
+        .map(|t| t.name.to_lowercase())
+        .collect();
+    if let Some((_, taken)) = renamed.iter().find(|(_, n)| others.contains(&n.to_lowercase())) {
+        return Err(RenameError::Exists(taken.clone()));
+    }
+    let tx = conn.unchecked_transaction().map_err(|e| RenameError::Db(format!("Failed to begin: {e}")))?;
+    // Through a temporary name first: `A` → `B` while `B`... is in the same
+    // branch would hit the UNIQUE index half-way.
+    for (id, _) in &renamed {
+        tx.execute("UPDATE tags SET name = '~renaming~' || id WHERE id = ?1", params![id])
+            .map_err(|e| RenameError::Db(format!("Failed to rename tag: {e}")))?;
+    }
+    for (id, name) in &renamed {
+        tx.execute(
+            "UPDATE tags SET name = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?2",
+            params![name, id],
+        )
+        .map_err(|e| RenameError::Db(format!("Failed to rename tag: {e}")))?;
+    }
+    tx.commit().map_err(|e| RenameError::Db(format!("Failed to commit rename: {e}")))?;
+    Ok(Some(renamed.len()))
+}
+
+/// Why [`rename_tag`] failed.
+#[derive(Debug, PartialEq)]
+pub enum RenameError {
+    /// Another tag has this name already.
+    Exists(String),
+    Db(String),
+}
+
+/// Show or hide tags in the sidebar. Returns how many changed.
+pub fn set_show_in_sidebar(conn: &Connection, ids: &[String], show: bool) -> Result<usize, String> {
+    let mut n = 0;
+    for id in ids {
+        n += conn
+            .execute(
+                "UPDATE tags SET show_in_sidebar = ?1 WHERE id = ?2 AND show_in_sidebar <> ?1",
+                params![i64::from(show), id],
+            )
+            .map_err(|e| format!("Failed to update tag: {e}"))?;
+    }
+    Ok(n)
+}
+
+/// The tag named `name` (case-insensitive), created with `color` when there
+/// is none. Returns it and whether it was created.
+pub fn ensure_tag_named(conn: &Connection, name: &str, color: &str) -> Result<(MessageTag, bool), String> {
+    if let Some(t) = tag_named(conn, name, None)? {
+        return Ok((t, false));
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let keyword = create_tag(conn, &id, name, color)?;
+    Ok((MessageTag { id, name: name.to_string(), color: color.to_string(), keyword }, true))
 }
 
 /// Delete a tag record. CASCADE removes its local rows; the caller removes
@@ -731,9 +828,47 @@ mod tests {
     fn rename_keeps_keyword() {
         let conn = open_test_db();
         create_tag(&conn, "t1", "Urgent", "#ef4444").unwrap();
-        assert!(update_tag(&conn, "t1", "Very urgent", "#dc2626").unwrap());
+        assert_eq!(rename_tag(&conn, "t1", "Very urgent", false), Ok(Some(1)));
+        assert!(set_color(&conn, "t1", "#dc2626").unwrap());
         let t = get_tag(&conn, "t1").unwrap().unwrap();
         assert_eq!((t.name.as_str(), t.keyword.as_str(), t.color.as_str()), ("Very urgent", "urgent", "#dc2626"));
+        assert_eq!(rename_tag(&conn, "nope", "X", false), Ok(None));
+    }
+
+    #[test]
+    fn renaming_a_parent_can_take_its_branch() {
+        let conn = open_test_db();
+        for (id, name) in [("a", "Car"), ("b", "Car/Service"), ("c", "Car/Service/2020"), ("d", "Cargo"), ("e", "House")] {
+            create_tag(&conn, id, name, "#fff").unwrap();
+        }
+        let names = |conn: &Connection| all_tags(conn).unwrap().into_iter().map(|t| t.name).collect::<Vec<_>>();
+        assert_eq!(rename_tag(&conn, "a", "Auto", true), Ok(Some(3)));
+        assert_eq!(names(&conn), ["Auto", "Auto/Service", "Auto/Service/2020", "Cargo", "House"]);
+        // Alone: the children stay where they are.
+        assert_eq!(rename_tag(&conn, "a", "Vehicle", false), Ok(Some(1)));
+        assert_eq!(names(&conn), ["Auto/Service", "Auto/Service/2020", "Cargo", "House", "Vehicle"]);
+        // A name taken outside the branch is refused, nothing changes.
+        assert_eq!(rename_tag(&conn, "b", "house", true), Err(RenameError::Exists("house".into())));
+        assert_eq!(rename_tag(&conn, "b", "Cargo/Service", true), Ok(Some(2)));
+        assert_eq!(rename_tag(&conn, "e", "Cargo/Service/2020", false), Err(RenameError::Exists("Cargo/Service/2020".into())));
+        // Keywords never change.
+        assert_eq!(get_tag(&conn, "c").unwrap().unwrap().keyword, "car_service_2020");
+    }
+
+    #[test]
+    fn sidebar_visibility_is_kept_per_tag() {
+        let conn = open_test_db();
+        create_tag(&conn, "t1", "Work", "#fff").unwrap();
+        create_tag(&conn, "t2", "Old", "#fff").unwrap();
+        assert!(list_tags(&conn).unwrap().iter().all(|t| t.show_in_sidebar));
+        assert_eq!(set_show_in_sidebar(&conn, &["t2".into(), "gone".into()], false).unwrap(), 1);
+        assert_eq!(set_show_in_sidebar(&conn, &["t2".into()], false).unwrap(), 0);
+        let shown: Vec<(String, bool)> = list_tags(&conn).unwrap().into_iter().map(|t| (t.name, t.show_in_sidebar)).collect();
+        assert_eq!(shown, [("Old".to_string(), false), ("Work".to_string(), true)]);
+        let (tag, made) = ensure_tag_named(&conn, "work", "#000").unwrap();
+        assert_eq!((tag.id.as_str(), made), ("t1", false));
+        let (_, made) = ensure_tag_named(&conn, "Receipts", "#000").unwrap();
+        assert!(made);
     }
 
     #[test]

@@ -195,6 +195,17 @@ pub mod codes {
     // App tokens (routes/app_tokens.rs)
     /// The user has as many app tokens as allowed.
     pub const TOKEN_LIMIT: &str = "TOKEN_LIMIT";
+
+    // Tag administration (routes/tag_admin.rs)
+    /// Another tag has this name; `detail` has it.
+    pub const TAG_EXISTS: &str = "TAG_EXISTS";
+    /// A tag job (merge, archive as tags, restore) is running already.
+    pub const TAG_JOB_BUSY: &str = "TAG_JOB_BUSY";
+    /// A standard folder (Inbox, Sent, ...) cannot be archived as tags or
+    /// restored into; `detail` has the folder.
+    pub const FOLDER_NOT_ARCHIVABLE: &str = "FOLDER_NOT_ARCHIVABLE";
+    /// There is no archive folder (and it was not to be created).
+    pub const ARCHIVE_FOLDER_MISSING: &str = "ARCHIVE_FOLDER_MISSING";
 }
 
 /// Whether a mail server's reply says the mailbox is over its quota (IMAP

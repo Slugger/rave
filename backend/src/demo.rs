@@ -46,7 +46,15 @@ enum Class {
     /// A draft saved (only new drafts count; the body is capped).
     Draft,
     Search,
+    /// A background job over many messages (merge tags, archive a folder as
+    /// tags, restore a tag as a folder): [`JOBS_PER_HOUR`] per client. One
+    /// runs at a time for the shared account anyway, and the demo mailbox is
+    /// small and reset every hour, so a few are harmless.
+    Job,
 }
+
+/// Tag jobs a client may start (or resume) per hour.
+const JOBS_PER_HOUR: u32 = 3;
 
 /// The changes the demo allows: method, path below `/api` with `*` for one
 /// segment, and what they count against. Everything else that is not a read
@@ -106,6 +114,12 @@ const WRITES: &[(Method, &str, Class)] = &[
     (Method::POST, "tags/*/messages", Class::Write),
     (Method::POST, "tags/*/messages/bulk", Class::Write),
     (Method::DELETE, "tags/*/messages/*/*", Class::Write),
+    (Method::POST, "tags/*/merge", Class::Job),
+    (Method::POST, "tags/*/restore", Class::Job),
+    (Method::POST, "folders/*/archive-as-tags", Class::Job),
+    (Method::POST, "tag-jobs/*/resume", Class::Job),
+    (Method::POST, "tag-jobs/*/cancel", Class::Write),
+    (Method::DELETE, "tag-jobs/*", Class::Write),
     (Method::POST, "contacts", Class::Write),
     (Method::DELETE, "contacts/*", Class::Write),
     (Method::POST, "identities", Class::Write),
@@ -371,6 +385,7 @@ impl Limiter {
             Class::Send => (cfg.sends_per_hour, Duration::from_secs(3600)),
             Class::Draft => (cfg.drafts_per_hour, Duration::from_secs(3600)),
             Class::Search => (cfg.searches_per_minute, Duration::from_secs(60)),
+            Class::Job => (JOBS_PER_HOUR, Duration::from_secs(3600)),
         };
         let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let key = (client_key(ip), class);
@@ -535,6 +550,25 @@ mod tests {
         assert!(!read_refused(&seg("auth/session")));
         assert!(read_refused(&seg("fetch-accounts/autoconfig")));
         assert!(!read_refused(&seg("folders")));
+    }
+
+    #[test]
+    fn tag_jobs_are_allowed_a_few_times_an_hour() {
+        assert_eq!(write_class(&Method::PUT, &seg("tags/sidebar")), Some(Class::Write));
+        assert_eq!(write_class(&Method::POST, &seg("tags/t1/merge")), Some(Class::Job));
+        assert_eq!(write_class(&Method::POST, &seg("tags/t1/restore")), Some(Class::Job));
+        assert_eq!(write_class(&Method::POST, &seg("folders/f1/archive-as-tags")), Some(Class::Job));
+        assert_eq!(write_class(&Method::POST, &seg("tag-jobs/j1/resume")), Some(Class::Job));
+        assert_eq!(write_class(&Method::POST, &seg("tag-jobs/j1/cancel")), Some(Class::Write));
+        assert_eq!(write_class(&Method::DELETE, &seg("tag-jobs/j1")), Some(Class::Write));
+        let limiter = Limiter::default();
+        let ip: IpAddr = "192.0.2.7".parse().unwrap();
+        let now = Instant::now();
+        for _ in 0..JOBS_PER_HOUR {
+            assert!(limiter.check(&cfg(), ip, Class::Job, None, now).is_ok());
+        }
+        assert!(limiter.check(&cfg(), ip, Class::Job, None, now).is_err());
+        assert!(limiter.check(&cfg(), ip, Class::Write, None, now).is_ok(), "other changes count apart");
     }
 
     #[test]

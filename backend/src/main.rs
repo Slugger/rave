@@ -14,6 +14,7 @@ mod image_proxy;
 mod inline_parts;
 mod imap;
 mod imap_utf7;
+mod tag_jobs;
 mod tag_keywords;
 mod link_proxy;
 mod mail_transport;

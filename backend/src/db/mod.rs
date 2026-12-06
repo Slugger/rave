@@ -23,5 +23,6 @@ pub mod push;
 pub mod server;
 pub mod sessions;
 pub mod snooze;
+pub mod tag_jobs;
 pub mod tags;
 pub mod vacation;
