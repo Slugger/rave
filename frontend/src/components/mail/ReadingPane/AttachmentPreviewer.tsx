@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, lazy, Suspense } from "react";
 import { Dialog } from "radix-ui";
 import { AnimatePresence } from "framer-motion";
 import {
@@ -23,6 +23,9 @@ import { formatFileSize } from "./utils";
 import { useTranslations } from "@/lib/i18n";
 import { IcsPreview } from "./IcsPreview";
 import type { Attachment } from "@/types/message";
+
+// pdf.js is large: its chunk is only fetched when a PDF is opened.
+const PdfPreview = lazy(() => import("./PdfPreview"));
 
 function isCalendarType(ct: string): boolean {
   return ct === "text/calendar" || ct === "application/ics";
@@ -76,6 +79,24 @@ function TextPreview({ url }: { url: string }) {
     <pre className="h-full w-full overflow-auto rounded-md bg-muted p-4 font-mono text-xs leading-relaxed text-foreground">
       {text}
     </pre>
+  );
+}
+
+function DownloadFallback({ url, filename, message }: { url: string; filename: string | null | undefined; message: string }) {
+  const tc = useTranslations("common");
+  return (
+    <div className="flex flex-col items-center gap-4 p-4 text-center">
+      <Paperclip className="size-12 text-muted-foreground" />
+      <p className="text-sm text-muted-foreground">{message}</p>
+      <a
+        href={url}
+        download={filename ?? undefined}
+        className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+      >
+        <Download className="size-4" />
+        {tc("download")}
+      </a>
+    </div>
   );
 }
 
@@ -237,7 +258,12 @@ export function AttachmentPreviewer({
           )}
 
           {/* Preview content */}
-          <div className="flex flex-1 items-center justify-center overflow-auto p-4">
+          <div
+            className={cn(
+              "flex min-h-0 flex-1 items-center justify-center overflow-auto",
+              isPdfType(att.content_type) ? "p-0" : "p-4",
+            )}
+          >
             {att.content_type.startsWith("image/") ? (
               // eslint-disable-next-line @next/next/no-img-element -- blob URL preview, not optimizable
               <img
@@ -246,12 +272,13 @@ export function AttachmentPreviewer({
                 className="max-h-full max-w-full object-contain"
               />
             ) : isPdfType(att.content_type) ? (
-              <iframe
-                src={url}
-                className="h-full w-full border-none"
-                title={att.filename ?? t("pdf")}
-                sandbox="allow-scripts allow-same-origin"
-              />
+              <Suspense fallback={<p className="text-sm text-muted-foreground">{t("loading")}</p>}>
+                <PdfPreview
+                  key={url}
+                  url={url}
+                  fallback={<DownloadFallback url={url} filename={att.filename} message={t("pdfUnavailable")} />}
+                />
+              </Suspense>
             ) : isCalendarType(att.content_type) ? (
               <IcsPreview url={url} filename={att.filename} />
             ) : isTextType(att.content_type) || isPgpType(att.content_type) ? (
@@ -261,20 +288,7 @@ export function AttachmentPreviewer({
             ) : isAudioType(att.content_type) ? (
               <audio src={url} controls className="w-full max-w-md" />
             ) : (
-              <div className="flex flex-col items-center gap-4 text-center">
-                <Paperclip className="size-12 text-muted-foreground" />
-                <p className="text-sm text-muted-foreground">
-                  {t("previewUnavailable")}
-                </p>
-                <a
-                  href={url}
-                  download={att.filename ?? undefined}
-                  className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-                >
-                  <Download className="size-4" />
-                  {tc("download")}
-                </a>
-              </div>
+              <DownloadFallback url={url} filename={att.filename} message={t("previewUnavailable")} />
             )}
           </div>
             </AnimatedDiv>

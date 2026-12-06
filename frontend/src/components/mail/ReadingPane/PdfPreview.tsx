@@ -1,0 +1,472 @@
+"use client";
+
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { Maximize2, Minus, Plus } from "lucide-react";
+import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
+import { useTranslations } from "@/lib/i18n";
+
+/**
+ * PDF attachment preview drawn with pdf.js onto canvases, the same on every
+ * platform: Chrome's own viewer is blocked in the sandboxed frame, Android
+ * Chrome only offers "Open" and the Android app's WebView cannot show PDFs.
+ *
+ * pdf.js (this module's chunk) and its worker are only downloaded when a PDF
+ * is opened. The worker and the data it fetches on demand are served from
+ * this origin under /pdfjs/<version>/ (scripts/copy-pdfjs.mjs).
+ *
+ * Pages are laid out as white placeholders at their size; only pages near the
+ * viewport are rendered (and at most MAX_RENDERED of them at a time), others
+ * give their canvas back, so long documents do not hold every page in memory.
+ */
+
+const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH || "";
+/** Widest a page is shown at zoom 1 (a page as wide as a desktop dialog is hard to read). */
+const MAX_FIT_WIDTH = 1000;
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 4;
+const ZOOM_STEP = 1.25;
+/** Pages kept rendered at once, the nearest to the current page. */
+export const MAX_RENDERED = 8;
+/** Canvas size cap in pixels (mobile browsers refuse or crash on larger ones). */
+const MAX_CANVAS_PIXELS = 16_777_216;
+/** Wait for zoom to settle before redrawing pages at the new size. */
+const RERENDER_DELAY_MS = 200;
+const PAGE_GAP = 12;
+const PADDING = 12;
+
+type Pdfjs = typeof import("pdfjs-dist");
+
+let pdfjsPromise: Promise<Pdfjs> | null = null;
+
+function loadPdfjs(): Promise<Pdfjs> {
+  pdfjsPromise ??= import("pdfjs-dist")
+    .then((m) => {
+      m.GlobalWorkerOptions.workerSrc = `${pdfjsDir(m.version)}/pdf.worker.min.js`;
+      return m;
+    })
+    .catch((e) => {
+      pdfjsPromise = null;
+      throw e;
+    });
+  return pdfjsPromise;
+}
+
+function pdfjsDir(version: string): string {
+  return `${BASE_PATH}/pdfjs/${version}`;
+}
+
+function clampZoom(z: number): number {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+}
+
+function releaseCanvases(holder: HTMLElement) {
+  for (const c of holder.querySelectorAll("canvas")) {
+    // A zero-size canvas frees its bitmap right away (Safari keeps it otherwise).
+    c.width = 0;
+    c.height = 0;
+  }
+  holder.replaceChildren();
+}
+
+type DocState =
+  | { status: "loading" }
+  | { status: "error" }
+  | { status: "ready"; doc: PDFDocumentProxy; numPages: number; aspect: number };
+
+interface PdfPreviewProps {
+  url: string;
+  /** Shown instead of the pages when the PDF cannot be read (encrypted, damaged, not loaded). */
+  fallback: ReactNode;
+}
+
+export default function PdfPreview({ url, fallback }: PdfPreviewProps) {
+  const t = useTranslations("reader.attachments");
+  const [state, setState] = useState<DocState>({ status: "loading" });
+
+  useEffect(() => {
+    let cancelled = false;
+    let destroy: (() => Promise<void>) | null = null;
+    (async () => {
+      try {
+        const [pdfjs, data] = await Promise.all([
+          loadPdfjs(),
+          fetch(url, { credentials: "same-origin" }).then((r) => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r.arrayBuffer();
+          }),
+        ]);
+        if (cancelled) return;
+        const dir = pdfjsDir(pdfjs.version);
+        // No onPassword: an encrypted PDF rejects with PasswordException.
+        const task = pdfjs.getDocument({
+          data: new Uint8Array(data),
+          wasmUrl: `${dir}/wasm/`,
+          standardFontDataUrl: `${dir}/standard_fonts/`,
+          iccUrl: `${dir}/iccs/`,
+          enableXfa: false,
+        });
+        destroy = () => task.destroy();
+        const doc = await task.promise;
+        if (cancelled) return;
+        const first = await doc.getPage(1);
+        const vp = first.getViewport({ scale: 1 });
+        if (cancelled) return;
+        setState({ status: "ready", doc, numPages: doc.numPages, aspect: vp.height / vp.width });
+      } catch {
+        if (!cancelled) setState({ status: "error" });
+      }
+    })();
+    return () => {
+      cancelled = true;
+      void destroy?.().catch(() => {});
+    };
+  }, [url]);
+
+  if (state.status === "error") return <>{fallback}</>;
+  if (state.status === "loading") {
+    return <p className="text-sm text-muted-foreground">{t("loading")}</p>;
+  }
+  return <PdfPages doc={state.doc} numPages={state.numPages} firstAspect={state.aspect} />;
+}
+
+function PdfPages({ doc, numPages, firstAspect }: { doc: PDFDocumentProxy; numPages: number; firstAspect: number }) {
+  const t = useTranslations("reader.attachments");
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const pageEls = useRef<HTMLElement[]>([]);
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [zoom, setZoom] = useState(1);
+  const zoomRef = useRef(1);
+  const pendingAnchor = useRef<{ ratio: number; x: number; y: number } | null>(null);
+  const [aspects, setAspects] = useState<Record<number, number>>({ 1: firstAspect });
+  const [near, setNear] = useState<Set<number>>(() => new Set([1, 2, 3].filter((n) => n <= numPages)));
+  const [current, setCurrent] = useState(1);
+
+  // Fit to the dialog width.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const measure = () => setContainerWidth(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const fitWidth = Math.max(100, Math.min(MAX_FIT_WIDTH, (containerWidth || MAX_FIT_WIDTH) - 2 * PADDING));
+  const pageWidth = Math.round(fitWidth * zoom);
+
+  // Redraw at the new size only once zooming has settled; meanwhile the
+  // canvases are stretched.
+  // 0 until the dialog has been measured, then the first size is taken at once.
+  const [renderWidth, setRenderWidth] = useState(0);
+  useEffect(() => {
+    if (renderWidth === pageWidth || containerWidth === 0) return;
+    const id = window.setTimeout(() => setRenderWidth(pageWidth), renderWidth === 0 ? 0 : RERENDER_DELAY_MS);
+    return () => window.clearTimeout(id);
+  }, [pageWidth, renderWidth, containerWidth]);
+
+  const zoomTo = useCallback((next: number, anchor?: { x: number; y: number }) => {
+    const z = clampZoom(next);
+    const prev = zoomRef.current;
+    if (Math.abs(z - prev) < 0.001) return;
+    const el = scrollRef.current;
+    const a = anchor ?? (el ? { x: el.clientWidth / 2, y: el.clientHeight / 2 } : { x: 0, y: 0 });
+    pendingAnchor.current = { ratio: z / prev, ...a };
+    zoomRef.current = z;
+    setZoom(z);
+  }, []);
+
+  // Keep the point under the fingers / pointer / centre where it was.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const p = pendingAnchor.current;
+    if (!el || !p) return;
+    pendingAnchor.current = null;
+    el.scrollLeft = (el.scrollLeft + p.x) * p.ratio - p.x;
+    el.scrollTop = (el.scrollTop + p.y) * p.ratio - p.y;
+  }, [zoom]);
+
+  // Ctrl+wheel (and trackpad pinch, which browsers send as ctrl+wheel), and
+  // two-finger pinch on touch screens.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const local = (x: number, y: number) => {
+      const r = el.getBoundingClientRect();
+      return { x: x - r.left, y: y - r.top };
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      zoomTo(zoomRef.current * Math.exp(-e.deltaY * 0.01), local(e.clientX, e.clientY));
+    };
+    let pinch: { dist: number; zoom: number } | null = null;
+    let frame = 0;
+    const dist = (ts: TouchList) => Math.hypot(ts[0].clientX - ts[1].clientX, ts[0].clientY - ts[1].clientY);
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) pinch = { dist: dist(e.touches), zoom: zoomRef.current };
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const d = dist(e.touches);
+      const mid = local((e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2);
+      const target = pinch.zoom * (d / pinch.dist);
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => zoomTo(target, mid));
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) pinch = null;
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    el.addEventListener("touchend", onTouchEnd);
+    el.addEventListener("touchcancel", onTouchEnd);
+    return () => {
+      cancelAnimationFrame(frame);
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchEnd);
+    };
+  }, [zoomTo]);
+
+  // Pages within a screen above or below the viewport are "near".
+  useEffect(() => {
+    const root = scrollRef.current;
+    if (!root) return;
+    pageEls.current = [...root.querySelectorAll<HTMLElement>("[data-page]")];
+    if (typeof IntersectionObserver === "undefined") return;
+    const nearNow = new Set<number>();
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const n = Number((e.target as HTMLElement).dataset.page);
+          if (e.isIntersecting) nearNow.add(n);
+          else nearNow.delete(n);
+        }
+        setNear(new Set(nearNow));
+      },
+      { root, rootMargin: "100% 0px 100% 0px" },
+    );
+    for (const el of pageEls.current) io.observe(el);
+    return () => io.disconnect();
+  }, [numPages]);
+
+  // Page counter: the page across the upper third of the viewport.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    let frame = 0;
+    const update = () => {
+      const mark = el.scrollTop + el.clientHeight / 3;
+      let lo = 0;
+      let hi = numPages - 1;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        const top = pageEls.current[mid]?.offsetTop ?? 0;
+        if (top <= mark) lo = mid;
+        else hi = mid - 1;
+      }
+      setCurrent(lo + 1);
+    };
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(update);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      el.removeEventListener("scroll", onScroll);
+    };
+  }, [numPages]);
+
+  const rendered = useMemo(() => {
+    const nearest = [...near].sort((a, b) => Math.abs(a - current) - Math.abs(b - current) || a - b);
+    return new Set(nearest.slice(0, MAX_RENDERED));
+  }, [near, current]);
+
+  const onAspect = useCallback((n: number, aspect: number) => {
+    setAspects((prev) => (Math.abs((prev[n] ?? 0) - aspect) < 1e-4 ? prev : { ...prev, [n]: aspect }));
+  }, []);
+
+  const pages = useMemo(() => Array.from({ length: numPages }, (_, i) => i + 1), [numPages]);
+
+  const btn =
+    "rounded-full p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30";
+
+  return (
+    <div className="relative h-full w-full" data-testid="pdf-preview">
+      <div ref={scrollRef} className="h-full w-full overflow-auto" style={{ touchAction: "pan-x pan-y" }}>
+        <div
+          className="relative flex w-max min-w-full flex-col items-center"
+          style={{ gap: PAGE_GAP, padding: `${PADDING}px ${PADDING}px 64px` }}
+        >
+          {pages.map((n) => (
+            <PdfPage
+              key={n}
+              doc={doc}
+              pageNumber={n}
+              width={pageWidth}
+              height={Math.round(pageWidth * (aspects[n] ?? firstAspect))}
+              renderWidth={renderWidth}
+              render={renderWidth > 0 && rendered.has(n)}
+              label={t("pdfPage", { page: n, total: numPages })}
+              failedText={t("previewFailed")}
+              onAspect={onAspect}
+            />
+          ))}
+        </div>
+      </div>
+      <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-background/90 px-2 py-1 text-xs shadow-lg backdrop-blur">
+        <span className="px-1 tabular-nums text-muted-foreground" data-testid="pdf-page-counter">
+          {t("pdfPage", { page: current, total: numPages })}
+        </span>
+        <button
+          type="button"
+          className={btn}
+          onClick={() => zoomTo(zoomRef.current / ZOOM_STEP)}
+          disabled={zoom <= MIN_ZOOM}
+          title={t("zoomOut")}
+          aria-label={t("zoomOut")}
+        >
+          <Minus className="size-4" />
+        </button>
+        <button
+          type="button"
+          className={btn}
+          onClick={() => zoomTo(1)}
+          title={t("zoomFit")}
+          aria-label={t("zoomFit")}
+        >
+          <Maximize2 className="size-4" />
+        </button>
+        <button
+          type="button"
+          className={btn}
+          onClick={() => zoomTo(zoomRef.current * ZOOM_STEP)}
+          disabled={zoom >= MAX_ZOOM}
+          title={t("zoomIn")}
+          aria-label={t("zoomIn")}
+        >
+          <Plus className="size-4" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface PdfPageProps {
+  doc: PDFDocumentProxy;
+  pageNumber: number;
+  /** CSS size of the page box now (follows zoom immediately). */
+  width: number;
+  height: number;
+  /** CSS width the canvas is drawn for (follows zoom once it settles). */
+  renderWidth: number;
+  render: boolean;
+  label: string;
+  failedText: string;
+  onAspect: (n: number, aspect: number) => void;
+}
+
+const PdfPage = memo(function PdfPage({
+  doc,
+  pageNumber,
+  width,
+  height,
+  renderWidth,
+  render,
+  label,
+  failedText,
+  onAspect,
+}: PdfPageProps) {
+  const holderRef = useRef<HTMLDivElement>(null);
+  const pageRef = useRef<PDFPageProxy | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const holder = holderRef.current;
+    if (!holder) return;
+    if (!render) {
+      releaseCanvases(holder);
+      pageRef.current?.cleanup();
+      return;
+    }
+    let cancelled = false;
+    let task: RenderTask | null = null;
+    let canvas: HTMLCanvasElement | null = null;
+    (async () => {
+      try {
+        const page = await doc.getPage(pageNumber);
+        if (cancelled) return;
+        pageRef.current = page;
+        const base = page.getViewport({ scale: 1 });
+        onAspect(pageNumber, base.height / base.width);
+        const scale = renderWidth / base.width;
+        const cssArea = renderWidth * base.height * scale;
+        const outputScale = Math.min(window.devicePixelRatio || 1, Math.sqrt(MAX_CANVAS_PIXELS / cssArea));
+        const viewport = page.getViewport({ scale: scale * outputScale });
+        canvas = document.createElement("canvas");
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        canvas.style.display = "block";
+        canvas.style.width = "100%";
+        canvas.style.height = "100%";
+        task = page.render({ canvas, viewport, background: "#ffffff" });
+        await task.promise;
+        if (cancelled) return;
+        // Swap in the finished drawing; the previous one stays up until then.
+        releaseCanvases(holder);
+        holder.appendChild(canvas);
+        canvas = null;
+        setFailed(false);
+      } catch {
+        if (!cancelled) setFailed(true);
+      } finally {
+        if (canvas) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      task?.cancel();
+    };
+  }, [doc, pageNumber, render, renderWidth, onAspect]);
+
+  useEffect(() => {
+    const holder = holderRef.current;
+    return () => {
+      if (holder) releaseCanvases(holder);
+    };
+  }, []);
+
+  return (
+    <div
+      data-page={pageNumber}
+      role="img"
+      aria-label={label}
+      className="relative shrink-0 bg-white shadow-md"
+      style={{ width, height }}
+    >
+      <div ref={holderRef} className="absolute inset-0" />
+      {failed && (
+        <p className="absolute inset-0 flex items-center justify-center text-sm text-neutral-500">{failedText}</p>
+      )}
+    </div>
+  );
+});

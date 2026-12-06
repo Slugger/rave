@@ -8,6 +8,14 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **PDF attachments preview everywhere.** The preview draws PDFs with pdf.js (6.5.438) instead of
+  the browser's viewer in a frame, which desktop Chrome blocked ("Blocked by Chrome"), Android
+  Chrome replaced with an *Open* button and the Android app's WebView could not show at all. Pages
+  fit the dialog width, stay white in the dark theme, are drawn sharp for the screen and only near
+  the viewport (at most 8 at a time); page counter and zoom (buttons, ctrl+wheel, pinch). A
+  password-protected or damaged PDF shows *Download* instead. pdf.js loads only when a PDF is
+  opened; its worker and data are served by Rave under `/pdfjs/<version>/` (copied there by the
+  frontend build), so no CDN and no CSP change.
 - **The account Send switch no longer overwrites other routes.** Turning it on changed the route of
   every address of the account, also one that went out through Mailgun; turning it off removed
   every route through the account without saying so. Now on only routes the account's addresses

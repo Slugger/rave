@@ -1604,7 +1604,12 @@
       "position": "{index} av {total}",
       "previewUnavailable": "Det går inte att förhandsgranska den här filtypen",
       "previewFailed": "Det gick inte att läsa in förhandsgranskningen.",
-      "loading": "Läser in…"
+      "loading": "Läser in…",
+      "pdfUnavailable": "Den här PDF-filen kan inte visas här (den kan vara lösenordsskyddad eller skadad).",
+      "pdfPage": "Sida {page} av {total}",
+      "zoomIn": "Zooma in",
+      "zoomOut": "Zooma ut",
+      "zoomFit": "Anpassa till bredden"
     },
     "remote": {
       "blocked": "Fjärrinnehåll har blockerats för att skydda din integritet.",

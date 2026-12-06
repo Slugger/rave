@@ -1604,7 +1604,12 @@
       "position": "{index} of {total}",
       "previewUnavailable": "Preview not available for this file type",
       "previewFailed": "Failed to load preview.",
-      "loading": "Loading..."
+      "loading": "Loading...",
+      "pdfUnavailable": "This PDF cannot be shown here (it may be password protected or damaged).",
+      "pdfPage": "Page {page} of {total}",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "zoomFit": "Fit to width"
     },
     "remote": {
       "blocked": "To protect your privacy, remote resources have been blocked.",
