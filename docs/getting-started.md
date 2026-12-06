@@ -21,6 +21,10 @@ Open `http://127.0.0.1:3001` on that machine and sign in. For other devices, put
 your own reverse proxy ([examples](reverse-proxy.md)), or the bundled Caddy with
 `docker compose --profile caddy up -d` (ports 80 and 443 open, DNS pointing at the host).
 
+**Without Docker:** on Proxmox VE, one command makes a Debian 13 container with the same
+pieces ([Proxmox LXC](proxmox.md)); on any Debian 13 machine, `deploy/lxc/install.sh` installs
+them from Debian packages and the release tarball.
+
 <p align="center">
   <img src="screenshots/desktop-inbox.webp" alt="Rave after sign-in, with mail in it: folders and tags, the message list and an open message" width="100%">
 </p>

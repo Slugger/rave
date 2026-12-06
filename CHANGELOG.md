@@ -8,6 +8,17 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Install without Docker: Debian 13 and Proxmox VE** ([proxmox.md](docs/proxmox.md),
+  [deploy/lxc](deploy/lxc/README.md)). `deploy/lxc/proxmox-rave.sh` runs on a Proxmox VE 8/9 host,
+  makes an unprivileged Debian 13 container and installs Rave in it; `deploy/lxc/install.sh` does
+  the install on any Debian 13 machine: Rave from the release tarball (SHA-256 checked) under
+  `/opt/rave/<version>`, Debian's Dovecot 2.4 with the stack's passwd-file, Maildir, LMTP, Sieve and
+  doveadm API setup on localhost, Apache Tika 3.4.0 (SHA-512 pinned) with optional OCR, optional
+  Caddy and IMAPS, all as sandboxed systemd services. `rave-admin` manages users, administrators,
+  exports and backups like `rave-stack`, and updates Rave with a database copy before the switch,
+  an automatic return if the new version does not start, and `rave-admin rollback`. No Office
+  previews (Gotenberg is Docker-only).
+
 - **Repeating events: create and change them** ([calendar.md](docs/calendar.md#repeating-events)).
   The event form has *+ Repeat*: daily, every weekday, weekly on the start's weekday, monthly on
   its day or its nth weekday, yearly on its date, or a custom rule (every N days, weeks, months or
