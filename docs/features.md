@@ -35,7 +35,7 @@ in place of Roundcube or SnappyMail. It is not a mail platform: it connects to t
   Gmail's daily limit, with an estimate first, progress on the card, Stop and Resume.
 - Optional cleanup at the source after N days, off by default and with a preview first.
 - Google calendars from the same account next to Rave's own, editable both ways, with
-  Accept / Maybe / Decline on invitations ([calendar](google-calendar.md)).
+  Accept / Maybe / Decline on invitations ([calendar](calendar.md)).
 
 **Search** ([attachment search](attachment-search.md))
 - Results as you type, ranked, across all folders, from Rave's own index (Tantivy).
