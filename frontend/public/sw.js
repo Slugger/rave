@@ -38,8 +38,11 @@ function isStatic(path) {
 }
 
 function isPage(request, path) {
-  if (request.mode === "navigate") return true;
   const rest = path.slice(BASE.length);
+  // API responses (an attachment opened in a frame or tab is a navigation too)
+  // are never cached here, and are left to the network and the app shell.
+  if (rest.startsWith("/api/")) return false;
+  if (request.mode === "navigate") return true;
   // Next's static export: page HTML and the .txt payloads client navigation loads.
   return !rest.startsWith("/api/") && !rest.startsWith("/_next/") && (/\.(html|txt)$/.test(rest) || rest === "/manifest.webmanifest");
 }

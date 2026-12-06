@@ -128,3 +128,18 @@ describe("the service worker's share target", () => {
     expect(await dispatch(new Request(SCOPE + "api/drafts/x", { method: "POST", body: "{}" }))).toBeUndefined();
   });
 });
+
+describe("the service worker's page handling", () => {
+  // Node's Request cannot be built with mode "navigate"; the worker only reads these fields.
+  const navigation = (url: string) => ({ url, method: "GET", mode: "navigate" }) as unknown as Request;
+
+  it("leaves API navigations (an attachment opened in a frame) to the network", async () => {
+    expect(await dispatch(navigation(SCOPE + "api/messages/f/1/attachments/0?account_id=a"))).toBeUndefined();
+  });
+
+  it("still serves app page navigations", async () => {
+    let taken = false;
+    onFetch({ request: navigation(SCOPE + "mail"), respondWith: () => (taken = true) });
+    expect(taken).toBe(true);
+  });
+});
