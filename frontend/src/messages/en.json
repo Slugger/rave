@@ -2070,7 +2070,9 @@
       "tagExists": "A tag named “{detail}” exists already",
       "tagJobBusy": "Another tag job is still running. Wait for it or cancel it in Settings → Tags.",
       "folderNotArchivable": "“{detail}” is a standard folder and cannot be archived as tags or restored into",
-      "archiveFolderMissing": "There is no archive folder"
+      "archiveFolderMissing": "There is no archive folder",
+      "calendarRecurrenceInvalid": "The repeat settings were refused: {detail}",
+      "calendarNotOrganizer": "Only the organizer can change this event."
     }
   },
   "compose": {
@@ -2401,10 +2403,42 @@
       "reminder": "Reminder",
       "addReminder": "Add reminder",
       "reminderBefore": "{duration} before",
-      "removeField": "{field, select, location {Remove location} description {Remove description} meetingUrl {Remove meeting link} attendees {Remove attendees} reminder {Remove reminder} other {Remove}}",
+      "removeField": "{field, select, location {Remove location} description {Remove description} meetingUrl {Remove meeting link} attendees {Remove attendees} reminder {Remove reminder} repeat {Do not repeat} other {Remove}}",
       "create": "Create event",
       "update": "Update event",
-      "saveFailed": "Could not save the event: {error}"
+      "saveFailed": "Could not save the event: {error}",
+      "repeat": "Repeat",
+      "addRepeat": "Repeat",
+      "repeatPreset": "Repeats",
+      "presets": {
+        "daily": "Daily",
+        "weekdays": "Every weekday (Monday to Friday)",
+        "weekly": "Weekly on {weekday}",
+        "monthlyDay": "Monthly on day {day}",
+        "monthlyWeekday": "Monthly on the {ordinal, select, first {first} second {second} third {third} fourth {fourth} other {last}} {weekday}",
+        "yearly": "Annually on {date}",
+        "custom": "Custom…"
+      },
+      "every": "Every",
+      "interval": "Interval",
+      "unit": "{unit, select, DAILY {{count, plural, one {day} other {days}}} WEEKLY {{count, plural, one {week} other {weeks}}} MONTHLY {{count, plural, one {month} other {months}}} other {{count, plural, one {year} other {years}}}}",
+      "onDays": "On",
+      "monthlyOn": "On",
+      "monthlyByDay": "day {day}",
+      "monthlyByWeekday": "the {ordinal, select, first {first} second {second} third {third} fourth {fourth} other {last}} {weekday}",
+      "ends": "Ends",
+      "endsNever": "Never",
+      "endsOn": "On",
+      "endsAfter": "After",
+      "times": "{count, plural, one {time} other {times}}",
+      "repeatInvalid": "{reason, select, interval {The interval must be 1 to 999.} count {The number of times must be 1 to 1000.} until {The end date must be after the start.} days {Choose at least one day.} other {Check the repeat settings.}}",
+      "scopeEditTitle": "Change a repeating event",
+      "scopeDeleteTitle": "Delete a repeating event",
+      "scopeThis": "This event",
+      "scopeFollowing": "This and following events",
+      "scopeAll": "All events",
+      "scopeRuleChanged": "A new repeat applies to this and the following events, or to all of them.",
+      "guestCopy": "Someone else organizes this event: only they can change it. You can answer the invitation or remove it from your calendar."
     },
     "detail": {
       "joinMeeting": "Join meeting",
@@ -2471,7 +2505,8 @@
       "yearlyOn": "{interval, plural, one {Annually on {date}} other {Every # years on {date}}}",
       "other": "Repeats",
       "withCount": "{rule}, {count, plural, one {once} other {# times}}",
-      "withUntil": "{rule}, until {date}"
+      "withUntil": "{rule}, until {date}",
+      "yearlyOnWeekday": "{interval, plural, one {Annually} other {Every # years}} on the {ordinal, select, first {first} second {second} third {third} fourth {fourth} fifth {fifth} other {last}} {weekday, select, MO {Monday} TU {Tuesday} WE {Wednesday} TH {Thursday} FR {Friday} SA {Saturday} other {Sunday}} of {month}"
     },
     "subscriptions": {
       "title": "Calendar subscriptions",

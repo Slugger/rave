@@ -4,7 +4,7 @@ import { descriptionToPlain } from "./EventDescription";
 import { useState, useCallback, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence } from "framer-motion";
-import { X, Plus, MapPin, AlignLeft, Link, Users, Bell } from "lucide-react";
+import { X, Plus, MapPin, AlignLeft, Link, Users, Bell, Repeat } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,7 +16,7 @@ import { useGoogleCalendars,
   useUpdateEvent,
   useCalendarEvent,
 } from "@/hooks/useCalendar";
-import { getEventColorClasses, shiftEnd, toLocalInput,
+import { getEventColorClasses, isRecurringEvent, shiftEnd, toLocalInput,
   EVENT_COLORS,
   REMINDER_OPTIONS,
   formatDateTimeLocal,
@@ -29,6 +29,10 @@ import { DateTimeField } from "./DateTimeField";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useFloatingWindow } from "@/hooks/useFloatingWindow";
 import { useTranslations } from "@/lib/i18n";
+import { sameRule } from "@/lib/recurrence";
+import type { RecurrenceScope, UpdateEventRequest } from "@/types/calendar";
+import { RepeatField } from "./RepeatField";
+import { RecurringScope } from "./RecurringScope";
 const TARGET_KEY = "rav-calendar-target";
 const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -39,6 +43,7 @@ type OptionalFields = {
   meetingUrl: boolean;
   attendees: boolean;
   reminder: boolean;
+  repeat: boolean;
 };
 
 /** All editable form fields in one object to allow a single setState call. */
@@ -53,6 +58,10 @@ type FormState = {
   color: string;
   reminderMinutes: number | null;
   attendees: string;
+  /** The repeat rule (RRULE value), "" for none. */
+  rule: string;
+  /** Why the repeat settings cannot be saved, or null. */
+  ruleProblem: string | null;
   visible: OptionalFields;
 };
 
@@ -62,6 +71,7 @@ const OPTIONAL_FIELD_DEFAULTS: OptionalFields = {
   meetingUrl: false,
   attendees: false,
   reminder: false,
+  repeat: false,
 };
 
 const FORM_DEFAULTS: FormState = {
@@ -75,8 +85,17 @@ const FORM_DEFAULTS: FormState = {
   color: "blue",
   reminderMinutes: null,
   attendees: "",
+  rule: "",
+  ruleProblem: null,
   visible: OPTIONAL_FIELD_DEFAULTS,
 };
+
+/** The form's start (`YYYY-MM-DDTHH:MM` or `YYYY-MM-DD`) as a local date. */
+function formStart(value: string): Date {
+  const m = value.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
+  if (!m) return new Date(NaN);
+  return new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 0, m[5] ? +m[5] : 0);
+}
 
 /** A reminder's lead time: "15 minutes", "1 hour", "1 day". */
 function reminderDuration(minutes: number, tt: ReturnType<typeof useTranslations<"time">>): string {
@@ -140,6 +159,10 @@ export function EventForm() {
       else if (field === "meetingUrl") cleared.meetingUrl = "";
       else if (field === "attendees") cleared.attendees = "";
       else if (field === "reminder") cleared.reminderMinutes = null;
+      else if (field === "repeat") {
+        cleared.rule = "";
+        cleared.ruleProblem = null;
+      }
       return { ...f, ...cleared };
     });
   };
@@ -176,12 +199,15 @@ export function EventForm() {
         color: editingEvent.color ?? "blue",
         reminderMinutes: editingEvent.reminder_minutes,
         attendees: parsedAttendees,
+        rule: editingEvent.recurrence_rule ?? "",
+        ruleProblem: null,
         visible: {
           location: !!editingEvent.location.trim(),
           description: !!editingEvent.description.trim(),
           meetingUrl: !!(editingEvent.meeting_url ?? "").trim(),
           attendees: attendeesVisible,
           reminder: editingEvent.reminder_minutes !== null,
+          repeat: !!editingEvent.recurrence_rule,
         },
       });
     } else {
@@ -209,11 +235,33 @@ export function EventForm() {
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [showEventForm, closeEventForm]);
 
+  // Changing a repeating event first asks which occurrences it applies to.
+  const [pendingUpdate, setPendingUpdate] = useState<(UpdateEventRequest & { id: string }) | null>(null);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!showEventForm) setPendingUpdate(null);
+  }, [showEventForm]);
+  const onSaveError = useCallback((e: Error) => toast.error(tf("saveFailed", { error: e.message })), [tf]);
+  const saveWithScope = (scope: RecurrenceScope) => {
+    if (!pendingUpdate) return;
+    updateEvent.mutate(
+      { ...pendingUpdate, scope },
+      { onSuccess: () => { setPendingUpdate(null); closeEventForm(); }, onError: onSaveError },
+    );
+  };
+  const originalRule = editingEvent?.recurrence_rule ?? "";
+  const ruleChanged = !sameRule(form.visible.repeat ? form.rule : "", originalRule);
+
   const handleSubmit = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
       const { title, description, location, startTime, endTime, allDay, meetingUrl, color, reminderMinutes, attendees } = form;
       if (!title.trim()) return;
+      const rule = form.visible.repeat ? form.rule : "";
+      if (form.visible.repeat && form.ruleProblem) {
+        toast.error(form.ruleProblem);
+        return;
+      }
 
       const attendeesList = attendees.split(",").map((a) => a.trim()).filter(Boolean);
       const attendeesJson = JSON.stringify(attendeesList);
@@ -221,8 +269,7 @@ export function EventForm() {
       const formattedEnd = allDay ? `${endTime}T23:59:59` : `${endTime}:00`;
 
       if (isEditing && editingEventId) {
-        updateEvent.mutate(
-          {
+        const update: UpdateEventRequest & { id: string } = {
             id: editingEventId,
             time_zone: browserTimeZone(),
             title: title.trim(),
@@ -239,9 +286,14 @@ export function EventForm() {
             color,
             reminder_minutes: reminderMinutes ?? undefined,
             attendees: attendeesJson,
-          },
-          { onSuccess: () => closeEventForm(), onError: (e) => toast.error(tf("saveFailed", { error: e.message })) },
-        );
+            // Only a changed repetition is sent ("" ends it).
+            recurrence_rule: ruleChanged ? rule : undefined,
+        };
+        if (editingEvent && isRecurringEvent(editingEvent)) {
+          setPendingUpdate(update);
+          return;
+        }
+        updateEvent.mutate(update, { onSuccess: () => closeEventForm(), onError: onSaveError });
       } else {
         const chosen = targetValid ? target : "";
         try {
@@ -264,12 +316,13 @@ export function EventForm() {
             color,
             reminder_minutes: reminderMinutes ?? undefined,
             attendees: attendeesJson,
+            recurrence_rule: rule || undefined,
           },
-          { onSuccess: () => closeEventForm(), onError: (e) => toast.error(tf("saveFailed", { error: e.message })) },
+          { onSuccess: () => closeEventForm(), onError: onSaveError },
         );
       }
     },
-    [form, isEditing, editingEventId, editingEvent, createEvent, updateEvent, closeEventForm, target, targetValid, tf],
+    [form, isEditing, editingEventId, editingEvent, createEvent, updateEvent, closeEventForm, target, targetValid, ruleChanged, onSaveError],
   );
 
   const addButtons = [
@@ -278,6 +331,7 @@ export function EventForm() {
     { field: "meetingUrl" as const, label: tf("addMeetingLink"), icon: <Link className="size-3.5" /> },
     { field: "attendees" as const, label: tf("addAttendees"), icon: <Users className="size-3.5" /> },
     { field: "reminder" as const, label: tf("addReminder"), icon: <Bell className="size-3.5" /> },
+    { field: "repeat" as const, label: tf("addRepeat"), icon: <Repeat className="size-3.5" /> },
   ].filter((b) => !form.visible[b.field]);
 
   if (typeof document === "undefined") return null;
@@ -511,6 +565,17 @@ export function EventForm() {
                     </OptionalField>
                   </AnimatedDiv>
                 )}
+                {form.visible.repeat && (
+                  <AnimatedDiv key="field-repeat" variants={fieldMotionProps} initial="initial" animate="animate" exit="exit">
+                    <OptionalField label={tf("repeat")} removeLabel={tf("removeField", { field: "repeat" })} onRemove={() => hideField("repeat")}>
+                      <RepeatField
+                        value={form.rule}
+                        start={formStart(form.startTime)}
+                        onChange={(rule, problem) => setForm((f) => ({ ...f, rule, ruleProblem: problem }))}
+                      />
+                    </OptionalField>
+                  </AnimatedDiv>
+                )}
               </AnimatePresence>
 
               {/* Add field buttons */}
@@ -530,7 +595,18 @@ export function EventForm() {
                 </div>
               )}
 
-              {/* Actions */}
+              {/* Actions; for a repeating event first which occurrences */}
+              {pendingUpdate ? (
+                <div className="rounded-md border border-border p-3">
+                  <RecurringScope
+                    mode="edit"
+                    allowThis={!ruleChanged}
+                    pending={updateEvent.isPending}
+                    onChoose={saveWithScope}
+                    onCancel={() => setPendingUpdate(null)}
+                  />
+                </div>
+              ) : (
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" onClick={closeEventForm} disabled={isPending}>
                   {tc("cancel")}
@@ -539,6 +615,7 @@ export function EventForm() {
                   {isPending ? tc("saving") : isEditing ? tf("update") : tf("create")}
                 </Button>
               </div>
+              )}
             </form>
           </AnimatedDiv>
         </div>

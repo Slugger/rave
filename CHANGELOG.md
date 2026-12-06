@@ -8,6 +8,25 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Repeating events: create and change them** ([calendar.md](docs/calendar.md#repeating-events)).
+  The event form has *+ Repeat*: daily, every weekday, weekly on the start's weekday, monthly on
+  its day or its nth weekday, yearly on its date, or a custom rule (every N days, weeks, months or
+  years; weekdays; ends never, on a date or after up to 1,000 times), with the rule in words below.
+  Changing or deleting an occurrence asks *This event*, *This and following events* or *All
+  events*. In Rave's own calendar a changed occurrence is stored as an override (RECURRENCE-ID) and
+  a deleted one as an EXDATE, "following" splits the series with UNTIL, and "all" moves the series
+  on its wall clock while occurrences changed on their own keep their changes; listing and
+  reminders follow the exceptions. In Google calendars: new series with `recurrence` and the
+  user's time zone, "all" patches the recurring master with only the changed fields (conference
+  data and guests' answers stay), "following" uses Google's split (a new series from the
+  occurrence, the old one trimmed with UNTIL; undone if the trim fails), then the calendar syncs.
+  Google events organized by someone else whose guests may not change them show no Edit and say
+  why; Google's refusal (403) gives the same message. Occurrences of Rave's own series now have
+  their own ids (`<event>_<original start>`), so opening one shows that occurrence. Repeat rules
+  are checked on the server (daily to yearly only, no BYHOUR/BYMINUTE/BYSECOND, COUNT ≤ 1,000).
+  V081 adds the series columns, Google's `recurringEventId`/`originalStartTime` and a
+  `google_series` table of series rules, and syncs Google calendars once from the start.
+
 - **Calendar subscriptions** ([calendar.md](docs/calendar.md#subscribing-to-a-calendar)): a
   calendar at an `.ics` or `webcal://` address (holidays, fixtures, school schedules, a Google or
   Outlook "secret address in iCal format") shown read-only in the month, week and day views, with

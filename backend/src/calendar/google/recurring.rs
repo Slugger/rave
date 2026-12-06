@@ -420,6 +420,14 @@ impl GoogleCalendar {
             }
             let raw = self.patch_raw(&token, &cal, event_id, &patch, send).await?;
             if patch.get("recurrence").is_some() {
+                // Now a series: its instances replace the single event here.
+                let ev = event_id.to_string();
+                db::pool::with_user_db(pool, user_hash, move |conn| {
+                    conn.execute("DELETE FROM google_events WHERE account_id = ?1 AND event_id = ?2", params![account_id, ev])
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                })
+                .await?;
                 self.resync(pool, user_hash, account_id, &token, &cal).await?;
                 return Ok(None);
             }

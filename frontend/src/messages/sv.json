@@ -2070,7 +2070,9 @@
       "tagExists": "Det finns redan en tagg som heter ”{detail}”",
       "tagJobBusy": "Ett annat taggjobb pågår fortfarande. Vänta på det eller avbryt det under Inställningar → Taggar.",
       "folderNotArchivable": "”{detail}” är en standardmapp och kan inte arkiveras som taggar eller återställas till",
-      "archiveFolderMissing": "Det finns ingen arkivmapp"
+      "archiveFolderMissing": "Det finns ingen arkivmapp",
+      "calendarRecurrenceInvalid": "Upprepningen godtogs inte: {detail}",
+      "calendarNotOrganizer": "Bara organisatören kan ändra händelsen."
     }
   },
   "compose": {
@@ -2401,10 +2403,42 @@
       "reminder": "Påminnelse",
       "addReminder": "Lägg till påminnelse",
       "reminderBefore": "{duration} före",
-      "removeField": "{field, select, location {Ta bort plats} description {Ta bort beskrivning} meetingUrl {Ta bort möteslänk} attendees {Ta bort deltagare} reminder {Ta bort påminnelse} other {Ta bort}}",
+      "removeField": "{field, select, location {Ta bort plats} description {Ta bort beskrivning} meetingUrl {Ta bort möteslänk} attendees {Ta bort deltagare} reminder {Ta bort påminnelse} repeat {Upprepa inte} other {Ta bort}}",
       "create": "Spara",
       "update": "Spara",
-      "saveFailed": "Kunde inte spara händelsen: {error}"
+      "saveFailed": "Kunde inte spara händelsen: {error}",
+      "repeat": "Upprepa",
+      "addRepeat": "Upprepa",
+      "repeatPreset": "Upprepas",
+      "presets": {
+        "daily": "Varje dag",
+        "weekdays": "Varje vardag (måndag till fredag)",
+        "weekly": "Varje vecka på {weekday}",
+        "monthlyDay": "Varje månad den {day}:e",
+        "monthlyWeekday": "Varje månad den {ordinal, select, first {första} second {andra} third {tredje} fourth {fjärde} other {sista}} {weekday}",
+        "yearly": "Varje år den {date}",
+        "custom": "Anpassad…"
+      },
+      "every": "Var",
+      "interval": "Intervall",
+      "unit": "{unit, select, DAILY {{count, plural, one {dag} other {dag}}} WEEKLY {{count, plural, one {vecka} other {vecka}}} MONTHLY {{count, plural, one {månad} other {månad}}} other {{count, plural, one {år} other {år}}}}",
+      "onDays": "På",
+      "monthlyOn": "Den",
+      "monthlyByDay": "{day}:e",
+      "monthlyByWeekday": "{ordinal, select, first {första} second {andra} third {tredje} fourth {fjärde} other {sista}} {weekday}",
+      "ends": "Slutar",
+      "endsNever": "Aldrig",
+      "endsOn": "Den",
+      "endsAfter": "Efter",
+      "times": "{count, plural, one {gång} other {gånger}}",
+      "repeatInvalid": "{reason, select, interval {Intervallet ska vara 1 till 999.} count {Antalet gånger ska vara 1 till 1000.} until {Slutdatumet ska vara efter starten.} days {Välj minst en dag.} other {Kontrollera upprepningen.}}",
+      "scopeEditTitle": "Ändra en återkommande händelse",
+      "scopeDeleteTitle": "Ta bort en återkommande händelse",
+      "scopeThis": "Den här händelsen",
+      "scopeFollowing": "Den här och följande händelser",
+      "scopeAll": "Alla händelser",
+      "scopeRuleChanged": "En ny upprepning gäller den här och följande händelser, eller alla.",
+      "guestCopy": "Någon annan organiserar händelsen och bara den kan ändra den. Du kan svara på inbjudan eller ta bort den från din kalender."
     },
     "detail": {
       "joinMeeting": "Anslut till mötet",
@@ -2471,7 +2505,8 @@
       "yearlyOn": "{interval, plural, one {Varje år den {date}} =2 {Vartannat år den {date}} other {Vart {interval, selectordinal, one {#:a} other {#:e}} år den {date}}}",
       "other": "Upprepas",
       "withCount": "{rule}, {count, plural, one {en gång} other {# gånger}}",
-      "withUntil": "{rule}, till och med {date}"
+      "withUntil": "{rule}, till och med {date}",
+      "yearlyOnWeekday": "{interval, plural, one {Varje år} =2 {Vartannat år} other {Vart {interval, selectordinal, one {#:a} other {#:e}} år}} den {ordinal, select, first {första} second {andra} third {tredje} fourth {fjärde} fifth {femte} other {sista}} {weekday, select, MO {måndagen} TU {tisdagen} WE {onsdagen} TH {torsdagen} FR {fredagen} SA {lördagen} other {söndagen}} i {month}"
     },
     "subscriptions": {
       "title": "Kalenderprenumerationer",

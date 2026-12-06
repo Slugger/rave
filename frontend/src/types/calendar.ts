@@ -18,7 +18,16 @@ export type CalendarEvent = {
   reminder_minutes: number | null;
   created_at: string;
   updated_at: string;
+  /** The series this is an occurrence of (Rave's master id, Google's recurringEventId). */
+  series_id?: string;
+  /** The occurrence's original start (Rave's own calendar). */
+  recurrence_id?: string;
+  /** A Google event someone else organizes that guests may not change. */
+  guest_copy?: boolean;
 };
+
+/** Which occurrences of a repeating event a change or deletion applies to. */
+export type RecurrenceScope = "this" | "following" | "all";
 
 /** Body for POST /events. */
 export type CreateEventRequest = {
@@ -36,6 +45,8 @@ export type CreateEventRequest = {
   color?: string;
   reminder_minutes?: number;
   attendees?: string;
+  /** RFC 5545 RRULE value (FREQ=...); absent: does not repeat. */
+  recurrence_rule?: string;
 };
 
 /** Body for PATCH /events/:id. */
@@ -52,6 +63,8 @@ export type UpdateEventRequest = {
   reminder_minutes?: number;
   status?: string;
   attendees?: string;
+  /** The repeat rule; "" ends the repetition. */
+  recurrence_rule?: string;
 };
 
 /** User calendar preferences. */

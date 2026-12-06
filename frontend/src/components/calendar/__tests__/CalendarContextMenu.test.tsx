@@ -141,3 +141,24 @@ describe("CalendarContextMenu", () => {
     expect(screen.getByText(new RegExp(label))).toBeTruthy();
   });
 });
+
+describe("CalendarContextMenu on repeating events", () => {
+  beforeEach(() => {
+    mockDeleteEvent.mutate.mockClear();
+    mockCalendarState.openEventForm.mockClear();
+  });
+
+  it("asks which occurrences to delete", () => {
+    render(<CalendarContextMenu state={makeEventState({ recurring: true })} onClose={vi.fn()} timeFormat="12h" />);
+    fireEvent.click(screen.getByText("Delete"));
+    expect(screen.getByTestId("context-delete-scope")).toBeTruthy();
+    fireEvent.click(screen.getByText("This and following events"));
+    expect(mockDeleteEvent.mutate).toHaveBeenCalledWith({ id: "ev-1", scope: "following" }, expect.anything());
+  });
+
+  it("offers no Edit for a guest's copy", () => {
+    render(<CalendarContextMenu state={makeEventState({ guestCopy: true })} onClose={vi.fn()} timeFormat="12h" />);
+    expect(screen.queryByText("Edit")).toBeNull();
+    expect(screen.getByText("Delete")).toBeTruthy();
+  });
+});

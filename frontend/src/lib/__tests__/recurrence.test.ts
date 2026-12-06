@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { describeRecurrence } from "@/lib/recurrence";
+import {
+  buildRule,
+  describeRecurrence,
+  nthWeekday,
+  parseRepeat,
+  presetOf,
+  presetRule,
+  repeatProblem,
+  sameRule,
+  type RepeatSpec,
+} from "@/lib/recurrence";
 import { setTestLocale } from "@/test/intl";
 
 // Friday 4 December 2026
@@ -47,5 +57,77 @@ describe("describeRecurrence", () => {
     setTestLocale("sv");
     expect(describeRecurrence("FREQ=WEEKLY;INTERVAL=2")).toBe("Varannan vecka");
     expect(describeRecurrence("FREQ=MONTHLY")).toBe("Varje månad");
+  });
+});
+
+describe("the form's repeat rules", () => {
+  // Wednesday 16 December 2026, the third Wednesday.
+  const wed = new Date(2026, 11, 16, 18, 0);
+  // Thursday 31 December 2026, the fifth (last) Thursday.
+  const lastThu = new Date(2026, 11, 31, 9, 0);
+
+  it("builds the quick choices from the start", () => {
+    expect(presetRule("daily", wed)).toBe("FREQ=DAILY");
+    expect(presetRule("weekdays", wed)).toBe("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
+    expect(presetRule("weekly", wed)).toBe("FREQ=WEEKLY;BYDAY=WE");
+    expect(presetRule("monthlyDay", wed)).toBe("FREQ=MONTHLY;BYMONTHDAY=16");
+    expect(presetRule("monthlyWeekday", wed)).toBe("FREQ=MONTHLY;BYDAY=3WE");
+    expect(presetRule("monthlyWeekday", lastThu)).toBe("FREQ=MONTHLY;BYDAY=-1TH");
+    expect(presetRule("yearly", wed)).toBe("FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=16");
+    expect(nthWeekday(new Date(2026, 11, 1))).toEqual({ n: 1, day: "TU" });
+  });
+
+  it("builds custom rules with an interval, days and an end", () => {
+    const spec: RepeatSpec = { freq: "WEEKLY", interval: 2, weekdays: ["WE", "MO"], monthly: "day", end: { kind: "until", date: "2027-03-31" } };
+    const rule = buildRule(spec, wed);
+    expect(rule).toBe("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20270331");
+    expect(describeRecurrence(rule, wed)).toBe("Every 2 weeks on Monday and Wednesday, until Mar 31, 2027");
+    setTestLocale("sv");
+    expect(describeRecurrence(rule, wed)).toBe("Varannan vecka på måndag och onsdag, till och med 31 mars 2027");
+    setTestLocale("en");
+    expect(buildRule({ ...spec, freq: "MONTHLY", interval: 3, monthly: "weekday", end: { kind: "count", count: 12 } }, wed)).toBe(
+      "FREQ=MONTHLY;INTERVAL=3;BYDAY=3WE;COUNT=12",
+    );
+    expect(buildRule({ ...spec, freq: "DAILY", interval: 1, end: { kind: "never" } }, wed)).toBe("FREQ=DAILY");
+  });
+
+  it("reads stored rules back, the server's UNTIL forms included", () => {
+    for (const rule of [
+      "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20270331",
+      "FREQ=MONTHLY;BYDAY=3WE;COUNT=5",
+      "FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=16",
+      "FREQ=DAILY;INTERVAL=3",
+    ]) {
+      expect(buildRule(parseRepeat(rule, wed)!, wed)).toBe(rule);
+    }
+    // A floating UNTIL (Rave's calendar) and a UTC one (Google) end on the same day.
+    expect(parseRepeat("FREQ=DAILY;UNTIL=20270331T235959", wed)?.end).toEqual({ kind: "until", date: "2027-03-31" });
+    expect(parseRepeat("FREQ=DAILY;UNTIL=20270331T120000Z", wed)?.end).toEqual({ kind: "until", date: "2027-03-31" });
+    // What the form cannot show is kept as it is.
+    expect(parseRepeat("FREQ=MONTHLY;BYDAY=MO,TU", wed)).toBeNull();
+    expect(parseRepeat("FREQ=HOURLY", wed)).toBeNull();
+    expect(parseRepeat("FREQ=DAILY;BYHOUR=9", wed)).toBeNull();
+    expect(presetOf("BYDAY=WE;FREQ=WEEKLY", wed)).toBe("weekly");
+    expect(presetOf("FREQ=WEEKLY;BYDAY=WE;COUNT=3", wed)).toBe("custom");
+    expect(sameRule("FREQ=WEEKLY;BYDAY=WE", "RRULE:BYDAY=WE;FREQ=WEEKLY")).toBe(true);
+  });
+
+  it("finds what cannot be saved", () => {
+    const ok: RepeatSpec = { freq: "WEEKLY", interval: 1, weekdays: ["WE"], monthly: "day", end: { kind: "never" } };
+    expect(repeatProblem(ok, wed)).toBeNull();
+    expect(repeatProblem({ ...ok, interval: 0 }, wed)).toBe("interval");
+    expect(repeatProblem({ ...ok, interval: 1000 }, wed)).toBe("interval");
+    expect(repeatProblem({ ...ok, interval: NaN }, wed)).toBe("interval");
+    expect(repeatProblem({ ...ok, end: { kind: "count", count: 1001 } }, wed)).toBe("count");
+    expect(repeatProblem({ ...ok, end: { kind: "count", count: 1000 } }, wed)).toBeNull();
+    expect(repeatProblem({ ...ok, end: { kind: "until", date: "2026-12-15" } }, wed)).toBe("until");
+    expect(repeatProblem({ ...ok, end: { kind: "until", date: "2026-12-16" } }, wed)).toBeNull();
+    expect(repeatProblem({ ...ok, weekdays: [] }, wed)).toBe("days");
+  });
+
+  it("describes yearly rules on a weekday", () => {
+    expect(describeRecurrence("FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", wed)).toBe("Annually on the second Sunday of March");
+    setTestLocale("sv");
+    expect(describeRecurrence("FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU", wed)).toBe("Varje år den sista söndagen i mars");
   });
 });

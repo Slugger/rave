@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useCalendarEvents } from "@/hooks/useCalendar";
 import {
+  isRecurringEvent,
   getMonthGrid,
   getDayNames,
   getMonthViewRange,
@@ -139,7 +140,7 @@ export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, s
   const handleEventContextMenu = (x: number, y: number, ev: CalendarEvent) => {
     // Nothing to change or delete in a read-only calendar.
     if (isReadOnlyEvent(ev)) return;
-    setContextMenu({ x, y, type: "event", eventId: ev.id, eventTitle: ev.title });
+    setContextMenu({ x, y, type: "event", eventId: ev.id, eventTitle: ev.title, recurring: isRecurringEvent(ev), guestCopy: !!ev.guest_copy });
   };
 
   return (

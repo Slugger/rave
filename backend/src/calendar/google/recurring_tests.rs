@@ -158,6 +158,7 @@ async fn fixture() -> Fixture {
                VALUES {rows};
              INSERT INTO google_events (account_id, calendar_id, event_id, summary, start_time, end_time, organizer, guest_copy)
                VALUES (1, 'primary', 'theirs', 'Their meeting', '2027-01-05T08:00:00Z', '2027-01-05T09:00:00Z', 'boss@example.com', 0),
+                      (1, 'primary', 'solo', 'Solo', '2027-01-07T08:00:00Z', '2027-01-07T09:00:00Z', 'me@example.com', 0),
                       (1, 'primary', 'guestonly', 'Guest copy', '2027-01-06T08:00:00Z', '2027-01-06T09:00:00Z', 'boss@example.com', 1);"
         ))
         .map_err(|e| e.to_string())
@@ -397,4 +398,38 @@ async fn sync_keeps_series_rules_and_guest_copies() {
     .await
     .unwrap();
     assert_eq!(original, "2027-01-25T08:00:00Z");
+}
+
+#[tokio::test]
+async fn a_single_event_can_start_repeating() {
+    let f = fixture().await;
+    let input = EventInput {
+        title: "Solo".into(),
+        description: String::new(),
+        location: String::new(),
+        start_time: "2027-01-07T09:00:00".into(),
+        end_time: "2027-01-07T10:00:00".into(),
+        all_day: false,
+        attendees: vec![],
+        time_zone: Some(TZ.into()),
+        recurrence: Some("FREQ=DAILY;COUNT=3".into()),
+    };
+    f.g.update_event(&f.pool, USER, 1, "solo", &input, Scope::This).await.unwrap();
+    let w = f.fake.writes();
+    assert_eq!((w[0].method.as_str(), w[0].path.as_str()), ("PATCH", "/calendars/primary/events/solo"));
+    assert_eq!(
+        w[0].body,
+        json!({
+            "recurrence": ["RRULE:FREQ=DAILY;COUNT=3"],
+            "start": { "dateTime": "2027-01-07T09:00:00", "timeZone": TZ },
+            "end": { "dateTime": "2027-01-07T10:00:00", "timeZone": TZ }
+        })
+    );
+    // The single copy is gone here; the instances come with the sync.
+    let left: i64 = db::pool::with_user_db(&f.pool, USER, |c| {
+        c.query_row("SELECT COUNT(*) FROM google_events WHERE event_id = 'solo'", [], |r| r.get(0)).map_err(|e| e.to_string())
+    })
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
 }

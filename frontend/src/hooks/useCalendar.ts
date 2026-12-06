@@ -8,6 +8,7 @@ import type {
   CalendarSettings,
   CreateEventRequest,
   UpdateEventRequest,
+  RecurrenceScope,
   MeetingTemplate,
   MeetingTemplatesResponse,
 } from "@/types/calendar";
@@ -55,9 +56,9 @@ export function useCreateEvent() {
 export function useUpdateEvent() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ...body }: UpdateEventRequest & { id: string }) =>
+    mutationFn: ({ id, scope, ...body }: UpdateEventRequest & { id: string; scope?: RecurrenceScope }) =>
       apiPut<CalendarEvent>(
-        `/calendar/events/${id}`,
+        `/calendar/events/${id}${scope ? `?scope=${scope}` : ""}`,
         body as unknown as Record<string, unknown>,
       ),
     onSuccess: () => {
@@ -70,9 +71,14 @@ export function useUpdateEvent() {
 export function useDeleteEvent() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiDelete(`/calendar/events/${id}`),
+    /** An id, or an occurrence of a repeating event with which ones to delete. */
+    mutationFn: (target: string | { id: string; scope: RecurrenceScope }) =>
+      typeof target === "string"
+        ? apiDelete(`/calendar/events/${target}`)
+        : apiDelete(`/calendar/events/${target.id}?scope=${target.scope}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      queryClient.invalidateQueries({ queryKey: ["calendar-event"] });
     },
   });
 }

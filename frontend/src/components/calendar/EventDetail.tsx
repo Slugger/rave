@@ -20,7 +20,8 @@ import { Chip } from "@/components/ui/Chip";
 import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { useCalendarEvent, useDeleteEvent } from "@/hooks/useCalendar";
-import { formatTime, getEventColorClasses, isReadOnlyEvent, subscriptionCalendarId } from "./calendarUtils";
+import { formatTime, getEventColorClasses, isReadOnlyEvent, isRecurringEvent, subscriptionCalendarId } from "./calendarUtils";
+import { RecurringScope } from "./RecurringScope";
 import { useCalendarSubscriptions } from "@/hooks/useCalendarSubscriptions";
 import { GoogleEventExtras } from "./GoogleEventExtras";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -41,6 +42,7 @@ type EventDetailProps = {
 export function EventDetail({ timeFormat }: EventDetailProps) {
   const t = useTranslations("calendar");
   const td = useTranslations("calendar.detail");
+  const tf = useTranslations("calendar.form");
   const ts = useTranslations("calendar.subscriptions");
   const tc = useTranslations("common");
   const selectedEvent = useCalendarStore((s) => s.selectedEvent);
@@ -252,6 +254,12 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                   </div>
                 )}
 
+                {event!.guest_copy && (
+                  <div className="text-xs text-muted-foreground" data-testid="guest-copy-note">
+                    {tf("guestCopy")}
+                  </div>
+                )}
+
                 {event!.source === "google" || event!.source === "google-readonly" ? (
                   <div className="text-xs text-muted-foreground">
                     {event!.source === "google" ? td("inGoogle") : td("googleReadOnly")}
@@ -270,10 +278,12 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
 
               {/* Actions (none for read-only Google calendars and subscriptions) */}
               {!isReadOnlyEvent(event!) && <div className="mt-4 flex justify-end gap-2">
-                <Button variant="outline" size="sm" onClick={handleEdit} className="gap-1.5">
-                  <Pencil className="size-3.5" />
-                  {tc("edit")}
-                </Button>
+                {!event!.guest_copy && (
+                  <Button variant="outline" size="sm" onClick={handleEdit} className="gap-1.5">
+                    <Pencil className="size-3.5" />
+                    {tc("edit")}
+                  </Button>
+                )}
                 <div ref={deleteConfirmRef} className="relative">
                   <Button
                     variant="destructive"
@@ -292,8 +302,23 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                         initial="initial"
                         animate="animate"
                         exit="exit"
-                        className="absolute bottom-full right-0 z-20 mb-1 w-52 rounded-lg border border-border bg-background p-3 shadow-lg"
+                        className={cn(
+                          "absolute bottom-full right-0 z-20 mb-1 rounded-lg border border-border bg-background p-3 shadow-lg",
+                          isRecurringEvent(event!) ? "w-64" : "w-52",
+                        )}
                       >
+                        {isRecurringEvent(event!) ? (
+                          <RecurringScope
+                            mode="delete"
+                            pending={deleteEvent.isPending}
+                            onCancel={() => setDeleteConfirmOpen(false)}
+                            onChoose={(scope) => {
+                              deleteEvent.mutate({ id: event!.id, scope }, { onSuccess: () => selectEvent(null) });
+                              setDeleteConfirmOpen(false);
+                            }}
+                          />
+                        ) : (
+                        <>
                         <p className="mb-3 text-sm font-medium text-foreground">{td("confirmDelete")}</p>
                         <div className="flex justify-end gap-2">
                           <Button variant="outline" size="sm" onClick={() => setDeleteConfirmOpen(false)}>
@@ -311,6 +336,8 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                             {deleteEvent.isPending ? td("deleting") : tc("delete")}
                           </Button>
                         </div>
+                        </>
+                        )}
                       </AnimatedDiv>
                     )}
                   </AnimatePresence>

@@ -28,6 +28,11 @@ export function isReadOnlyEvent(ev: { source: string }): boolean {
   return ev.source === "google-readonly" || ev.source === "subscription";
 }
 
+/** Whether an event is an occurrence of a repeating series. */
+export function isRecurringEvent(ev: { series_id?: string; recurrence_rule?: string | null }): boolean {
+  return !!(ev.series_id || ev.recurrence_rule);
+}
+
 /** The calendar of a subscribed calendar's event (`cal:<calendar>:<event>`), or null. */
 export function subscriptionCalendarId(id: string): number | null {
   const m = /^cal:(\d+):/.exec(id);

@@ -15,6 +15,9 @@ subscribe to, so one view holds everything.
   (birthdays, holidays).
 - **Rave's own calendar**: events stored on your Rave server, with recurrence (daily, weekly,
   monthly, yearly and the usual rules), all-day events, location, a meeting link and a description.
+  Repeating events can be created and changed one occurrence at a time, from one occurrence on, or
+  all at once, in Rave's own calendar and in Google calendars alike. See
+  [Repeating events](#repeating-events).
 - **Google calendars** from one or more Google accounts, shown side by side with their own colours.
   Events can be created, changed and deleted from Rave and are written back to Google. Turning a
   calendar off hides it without touching it in Google. Setting up the Google connection:
@@ -32,6 +35,45 @@ subscribe to, so one view holds everything.
   own calendar. Very large or hostile files are capped (2 MB, 5,000 events) so an import cannot
   overload the server.
 - **Meeting templates** for events you create often.
+
+## Repeating events
+
+**Creating one.** In the event form, click **+ Repeat** (*+ Upprepa*) and pick one of the quick
+choices, which follow the start date: *Daily*, *Every weekday (Monday to Friday)*, *Weekly on
+Wednesday*, *Monthly on day 16*, *Monthly on the third Wednesday*, *Annually on December 16*. Or
+choose **Custom…**: every N days, weeks, months or years; for weekly, which days; for monthly, on
+the day or on the nth weekday; and when it ends: never, on a date, or after a number of times (at
+most 1,000). The line below says the rule in words ("Every 2 weeks on Monday and Wednesday, until
+Mar 31, 2027"). This works for Rave's own calendar and for a Google calendar chosen in the form; a
+Google series gets your time zone, so its times stay put when daylight saving time changes.
+
+**Changing one.** Open an occurrence, click **Edit**, make the change and save. Rave asks what it
+applies to:
+
+- **This event**: only this occurrence. It keeps its place in the series, and the others are as
+  before. (Not offered when you changed the repetition itself.)
+- **This and following events**: this occurrence and the ones after it. The series is split in
+  two: the old one ends before this occurrence, a new one starts here with your changes. An end
+  "after N times" is shared out, so the two together still have N.
+- **All events**: the whole series. Moving the time of one occurrence moves all of them by as
+  much, on the clock (09:00 stays 09:00 across daylight saving time). Occurrences you changed one
+  by one keep their own changes; the fields you did not change in them follow the series.
+
+**Deleting** asks the same: *This event* removes one occurrence, *This and following events* ends
+the series before it, *All events* removes the whole series with any occurrences changed on their
+own. Reminders follow all of this: a moved occurrence reminds at its new time, a removed one not
+at all.
+
+Good to know:
+
+- In a **Google calendar** the same three choices use Google's own model, so other Google
+  calendar apps show the result the same way. *All events* sends Google only what you changed, so a
+  Meet link, guests' answers and anything Rave does not show are kept. Guests get Google's update
+  when the event has any.
+- A Google meeting that **someone else organizes** cannot be changed unless the organizer lets
+  guests change it: Rave shows *Someone else organizes this event* and no Edit. You can still
+  answer the invitation or remove it from your calendar.
+- Events of **subscribed calendars** stay read-only.
 
 ## Subscribing to a calendar
 

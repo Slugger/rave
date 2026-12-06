@@ -4,6 +4,7 @@ import { useMemo, useRef, useEffect, useLayoutEffect, useState } from "react";
 import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useCalendarEvents } from "@/hooks/useCalendar";
 import {
+  isRecurringEvent,
   getDayViewRange,
   getHours,
   layoutEvents,
@@ -98,7 +99,7 @@ export function DayView({ timeFormat, date, background = false }: DayViewProps) 
   const handleEventContextMenu = (x: number, y: number, ev: CalendarEvent) => {
     // Nothing to change or delete in a read-only calendar.
     if (isReadOnlyEvent(ev)) return;
-    setContextMenu({ x, y, type: "event", eventId: ev.id, eventTitle: ev.title });
+    setContextMenu({ x, y, type: "event", eventId: ev.id, eventTitle: ev.title, recurring: isRecurringEvent(ev), guestCopy: !!ev.guest_copy });
   };
 
   const [currentMinutes, setCurrentMinutes] = useState(() => {

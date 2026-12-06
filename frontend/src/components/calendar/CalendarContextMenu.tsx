@@ -10,6 +10,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useDeleteEvent } from "@/hooks/useCalendar";
 import { formatTime, formatDateISO } from "./calendarUtils";
+import type { RecurrenceScope } from "@/types/calendar";
 import { useTranslations } from "@/lib/i18n";
 import { formatCalendarDate } from "@/lib/i18n/format";
 
@@ -20,7 +21,7 @@ import { formatCalendarDate } from "@/lib/i18n/format";
  * - "day": right-click on an all-day/month cell
  */
 export type CalendarContextMenuState =
-  | { x: number; y: number; type: "event"; eventId: string; eventTitle: string }
+  | { x: number; y: number; type: "event"; eventId: string; eventTitle: string; recurring?: boolean; guestCopy?: boolean }
   | { x: number; y: number; type: "slot"; date: Date; hour: number }
   | { x: number; y: number; type: "day"; date: Date };
 
@@ -40,6 +41,7 @@ const MARGIN = 8;
 export function CalendarContextMenu({ state, onClose, timeFormat, onAddSticker }: CalendarContextMenuProps) {
   const t = useTranslations("calendar.contextMenu");
   const td = useTranslations("calendar.detail");
+  const tf = useTranslations("calendar.form");
   const tc = useTranslations("common");
   const openEventForm = useCalendarStore((s) => s.openEventForm);
   const setDate = useCalendarStore((s) => s.setDate);
@@ -99,14 +101,14 @@ export function CalendarContextMenu({ state, onClose, timeFormat, onAddSticker }
         >
           {state.type === "event" && !confirmDelete && (
             <>
-              <button
+              {!state.guestCopy && <button
                 type="button"
                 onClick={() => { openEventForm(state.eventId); handleClose(); }}
                 className="flex w-full items-center gap-2.5 px-3 py-1.5 text-sm text-foreground hover:bg-accent"
               >
                 <Pencil className="size-3.5 shrink-0 text-muted-foreground" />
                 {tc("edit")}
-              </button>
+              </button>}
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
@@ -118,7 +120,37 @@ export function CalendarContextMenu({ state, onClose, timeFormat, onAddSticker }
             </>
           )}
 
-          {state.type === "event" && confirmDelete && (
+          {state.type === "event" && confirmDelete && state.recurring && (
+            <div className="px-3 py-2" data-testid="context-delete-scope">
+              <p className="mb-2 truncate text-xs text-muted-foreground">
+                {t("confirmDelete", { title: state.eventTitle })}
+              </p>
+              <div className="flex flex-col gap-1">
+                {(["this", "following", "all"] as RecurrenceScope[]).map((scope) => (
+                  <button
+                    key={scope}
+                    type="button"
+                    disabled={deleteEvent.isPending}
+                    onClick={() =>
+                      deleteEvent.mutate({ id: state.eventId, scope }, { onSuccess: () => { selectEvent(null); handleClose(); } })
+                    }
+                    className="rounded px-2 py-1 text-left text-xs text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                  >
+                    {scope === "this" ? tf("scopeThis") : scope === "following" ? tf("scopeFollowing") : tf("scopeAll")}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="mt-1 rounded border border-input px-2 py-1 text-xs hover:bg-accent"
+                >
+                  {tc("cancel")}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {state.type === "event" && confirmDelete && !state.recurring && (
             <div className="px-3 py-2">
               <p className="mb-2 truncate text-xs text-muted-foreground">
                 {t("confirmDelete", { title: state.eventTitle })}

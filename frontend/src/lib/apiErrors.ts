@@ -104,6 +104,8 @@ export const SERVER_ERROR_KEYS = {
   TAG_JOB_BUSY: "tagJobBusy",
   FOLDER_NOT_ARCHIVABLE: "folderNotArchivable",
   ARCHIVE_FOLDER_MISSING: "archiveFolderMissing",
+  CALENDAR_RECURRENCE_INVALID: "calendarRecurrenceInvalid",
+  CALENDAR_NOT_ORGANIZER: "calendarNotOrganizer",
 } as const;
 
 type ServerErrorCode = keyof typeof SERVER_ERROR_KEYS;
