@@ -66,6 +66,23 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Settings → Tags.** Every tag in a table with its colour, message count and a switch for the
+  sidebar, as a tree for names with "/" (collapsible, sorted by name or by messages). Rename
+  changes only the name shown: the IMAP keyword stays, so no message is rewritten and other mail
+  programs keep the tag; renaming a parent offers to rename its branch. Recolour, merge into
+  another tag (a background job: its messages get the other tag, then it is deleted) and delete.
+  The sidebar lists only the tags switched on there (kept per user, V078), as a tree, with a
+  "Show all tags" expander and a "Manage tags…" link.
+- **Archive a folder as tags**, from the folder's menu or Settings → Tags. Three ways to name the
+  tags (one tag, a tag per level, a tag tree), each folder's tags editable in a preview that marks
+  tags that exist already and folders that would end up with the same tag; new tags can start
+  hidden in the sidebar. It warns about Sieve filters that file into the folders (and can change
+  them to tag and file into the archive) and about other accounts delivering into them. A
+  background job tags every message in batches, moves it to the archive folder and deletes the
+  emptied folders; a message whose keywords the server refuses stays where it was and is listed.
+  It resumes after a restart or a lost connection, can be cancelled, and is undone per tag with
+  "Restore as folder". Standard folders (Inbox, Sent, Drafts, Trash, Junk, Archive) are refused.
+  In the public demo these jobs are limited to 3 per hour per visitor.
 - **Printing in the Android app and on phones.** Print works in the app now: the page sends the
   sandboxed print document over the bridge (`print`, at most 5 MB, else "too large to print") and
   the app prints it through Android's print service from a hidden WebView without JavaScript (a

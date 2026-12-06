@@ -58,6 +58,9 @@ in place of Roundcube or SnappyMail. It is not a mail platform: it connects to t
   accounts side by side.
 - A big archive folder by year: the years sit under it in the folder list with their counts, and
   each opens the archive's list for that year.
+- Tags are IMAP keywords, so other mail programs see them. Settings → Tags renames, recolours,
+  merges and hides them in the sidebar, with "/" making a tag tree; a folder tree can be archived
+  as tags (tagged, moved to the archive folder, empty folders deleted) and restored per tag.
 - English and Swedish, following the browser ([translations welcome](translating.md)).
 
 **Privacy and security**

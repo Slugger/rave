@@ -25,6 +25,7 @@ import { MobileSettings } from "./MobileSettings";
 import { SearchSettings } from "./SearchSettings";
 import { NotificationSettings } from "./NotificationSettings";
 import { TemplateSettings } from "./TemplateSettings";
+import { TagsSettings } from "./TagsSettings";
 import { FiltersSettings } from "./FiltersSettings";
 import { VacationSettings } from "./VacationSettings";
 import { CalendarSettings } from "./CalendarSettings";
@@ -46,6 +47,7 @@ const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
   notifications: () => <NotificationSettings />,
   accounts: () => <AccountsSettings />,
   templates: () => <TemplateSettings />,
+  tags: () => <TagsSettings />,
   filters: () => <FiltersSettings />,
   vacation: () => <VacationSettings />,
   calendars: () => <CalendarSettings />,

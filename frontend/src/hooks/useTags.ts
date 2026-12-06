@@ -139,6 +139,11 @@ export function useCreateTag() {
   });
 }
 
+/**
+ * Rename or recolour a tag; with `branch`, the tags below it are renamed too
+ * ("Car/Service" follows "Car"). Only the name shown changes: the keyword on
+ * the server stays, so no message is touched.
+ */
 export function useUpdateTag() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -146,14 +151,33 @@ export function useUpdateTag() {
       id,
       name,
       color,
+      branch = false,
     }: {
       id: string;
       name: string;
       color: string;
-    }) => apiPut<{ id: string; name: string; color: string }>(`/tags/${id}`, { name, color }),
+      branch?: boolean;
+    }) => apiPut<{ id: string; name: string; color: string; renamed: number }>(`/tags/${id}`, { name, color, branch }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["tags"] });
+      // Tag names shown on the messages.
+      queryClient.invalidateQueries({ queryKey: ["message-tags"] });
+      queryClient.invalidateQueries({ queryKey: ["messages"] });
     },
+  });
+}
+
+/** Show or hide tags in the sidebar (kept on the server, per user). */
+export function useSetTagsInSidebar() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ ids, show }: { ids: string[]; show: boolean }) => apiPut<{ changed: number }>("/tags/sidebar", { ids, show }),
+    onMutate: ({ ids, show }) => {
+      queryClient.setQueryData<ListTagsResponse>(["tags"], (old) =>
+        old && { tags: old.tags.map((t) => (ids.includes(t.id) ? { ...t, show_in_sidebar: show } : t)) },
+      );
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["tags"] }),
   });
 }
 

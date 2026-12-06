@@ -1,40 +1,58 @@
 "use client";
 
-import { useState, useRef, useEffect, useMemo } from "react";
+import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { AnimatePresence } from "framer-motion";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
-import { ChevronRight, Plus, X, Loader2 } from "lucide-react";
+import { ChevronRight, Plus, X, Loader2, Settings2 } from "lucide-react";
 import { useTags, useCreateTag, useDeleteTag } from "@/hooks/useTags";
+import { runningJob, useTagJobs } from "@/hooks/useTagJobs";
+import { buildTagTree, flattenTagTree, TAG_COLORS, type TagNode } from "@/lib/tagTree";
+import type { Tag } from "@/types/tag";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { useUiStore } from "@/stores/useUiStore";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useTranslations } from "@/lib/i18n";
 
-const PRESET_COLORS = [
-  "#ef4444", // red
-  "#f97316", // orange
-  "#eab308", // yellow
-  "#22c55e", // green
-  "#06b6d4", // cyan
-  "#3b82f6", // blue
-  "#8b5cf6", // violet
-  "#ec4899", // pink
-  "#6b7280", // gray
-];
+const PRESET_COLORS = TAG_COLORS;
+
+/** Collapsed tag branches in the sidebar (lowercase paths), kept in this browser. */
+const COLLAPSED_KEY = "rave.sidebarTagsCollapsed";
+
+function loadCollapsed(): Set<string> {
+  try {
+    const raw = localStorage.getItem(COLLAPSED_KEY);
+    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveCollapsed(paths: Set<string>): void {
+  try {
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...paths]));
+  } catch {
+    // Private mode: the tree just opens expanded next time.
+  }
+}
 
 export function TagSection() {
   const t = useTranslations("folderTree.tags");
   const tc = useTranslations("common");
   const { data, isLoading } = useTags();
+  const { data: jobs } = useTagJobs();
   const createTag = useCreateTag();
   const deleteTag = useDeleteTag();
   const activeTagId = useUiStore((s) => s.activeTagId);
   const setActiveTag = useUiStore((s) => s.setActiveTag);
+  const setViewMode = useUiStore((s) => s.setViewMode);
+  const setSettingsTab = useUiStore((s) => s.setSettingsTab);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
   const [newName, setNewName] = useState("");
   const [newColor, setNewColor] = useState(PRESET_COLORS[5]);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -62,7 +80,119 @@ export function TagSection() {
     );
   };
 
-  const tags = data?.tags ?? [];
+  const toggleBranch = useCallback((path: string) => {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      const key = path.toLowerCase();
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      saveCollapsed(next);
+      return next;
+    });
+  }, []);
+
+  const openSettings = () => {
+    setViewMode("settings");
+    setSettingsTab("tags");
+  };
+
+  const tags = useMemo(() => data?.tags ?? [], [data]);
+  // Tags hidden in Settings → Tags stay out unless "Show all tags" is open;
+  // the one being viewed always shows.
+  const hiddenCount = tags.filter((tag) => !tag.show_in_sidebar).length;
+  const shown = useMemo(
+    () => (showAll ? tags : tags.filter((tag) => tag.show_in_sidebar || tag.id === activeTagId)),
+    [tags, showAll, activeTagId],
+  );
+  const rows = useMemo(() => flattenTagTree(buildTagTree(shown), collapsed), [shown, collapsed]);
+  const job = runningJob(jobs?.jobs);
+
+  const deleteOne = (tag: Tag) => {
+    // The tag is an IMAP keyword: deleting it takes it off all its
+    // messages on the server (in every folder, also ones Rave hasn't
+    // loaded), so other mail programs lose it too.
+    if (tag.message_count > 0 && !window.confirm(t("confirmDelete", { name: tag.name, count: tag.message_count }))) {
+      return;
+    }
+    deleteTag.mutate(tag.id, {
+      onSuccess: (res) => {
+        if (res?.status === "removing") {
+          toast.info(t("deletedInBackground", { name: tag.name }));
+        }
+      },
+      onError: (e) => toast.error(t("deleteFailed", { error: e.message })),
+    });
+  };
+
+  const renderNode = (node: TagNode<Tag>) => {
+    const tag = node.tag;
+    const hasChildren = node.children.length > 0;
+    const isOpen = !collapsed.has(node.path.toLowerCase());
+    const indent = { paddingLeft: `${0.75 + node.depth * 0.875}rem` };
+    const chevron = hasChildren ? (
+      <span
+        role="button"
+        tabIndex={-1}
+        aria-label={isOpen ? t("collapseBranch", { name: node.path }) : t("expandBranch", { name: node.path })}
+        onClick={(e) => {
+          e.stopPropagation();
+          toggleBranch(node.path);
+        }}
+        className="-ml-1 rounded p-0.5 text-muted-foreground hover:text-foreground"
+      >
+        <ChevronRight className={cn("size-3 transition-transform", isOpen && "rotate-90")} />
+      </span>
+    ) : null;
+    if (!tag) {
+      // A parent that is only part of other tags' names.
+      return (
+        <button
+          key={`branch:${node.path}`}
+          type="button"
+          onClick={() => toggleBranch(node.path)}
+          style={indent}
+          className="flex w-full items-center gap-2 rounded-md py-1.5 pr-3 text-sm font-medium text-muted-foreground hover:bg-sidebar-accent"
+        >
+          {chevron}
+          <span className="flex-1 truncate text-left">{node.label}</span>
+        </button>
+      );
+    }
+    return (
+      <button
+        key={tag.id}
+        onClick={() => setActiveTag(activeTagId === tag.id ? null : tag.id)}
+        style={indent}
+        className={cn(
+          "group flex w-full items-center gap-2 rounded-md py-1.5 pr-3 text-sm transition-colors",
+          activeTagId === tag.id
+            ? "bg-primary/10 font-semibold text-primary"
+            : "font-medium text-sidebar-foreground hover:bg-sidebar-accent",
+        )}
+      >
+        {chevron}
+        <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: tag.color }} />
+        <span className="flex-1 truncate text-left" title={`${tag.name} · ${t("imapKeyword", { keyword: tag.keyword })}`}>
+          {node.label}
+        </span>
+        {tag.message_count > 0 && <span className="text-xs text-muted-foreground">{tag.message_count}</span>}
+        <span
+          role="button"
+          tabIndex={-1}
+          onClick={(e) => {
+            e.stopPropagation();
+            deleteOne(tag);
+          }}
+          className="hidden rounded p-0.5 text-muted-foreground hover:text-destructive group-hover:block"
+          title={t("deleteTag")}
+          aria-label={t("deleteTag")}
+        >
+          <X className="size-3" />
+        </span>
+      </button>
+    );
+  };
+
   const sectionBody = (
     <div className="flex flex-col gap-0.5 pt-0.5">
       {isLoading && (
@@ -71,65 +201,37 @@ export function TagSection() {
         </div>
       )}
 
-      {/* Tag items */}
-      {tags.map((tag) => (
+      {/* Tag items, as a tree for names with "/" */}
+      {rows.map(renderNode)}
+
+      {hiddenCount > 0 && (
         <button
-          key={tag.id}
-          onClick={() =>
-            setActiveTag(activeTagId === tag.id ? null : tag.id)
-          }
-          className={cn(
-            "group flex w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-sm transition-colors",
-            activeTagId === tag.id
-              ? "bg-primary/10 font-semibold text-primary"
-              : "font-medium text-sidebar-foreground hover:bg-sidebar-accent",
-          )}
+          type="button"
+          onClick={() => setShowAll((v) => !v)}
+          className="rounded-md px-3 py-1 text-left text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
         >
-          <span
-            className="size-2.5 shrink-0 rounded-full"
-            style={{ backgroundColor: tag.color }}
-          />
-          <span className="flex-1 truncate text-left" title={t("imapKeyword", { keyword: tag.keyword })}>
-            {tag.name}
-          </span>
-          {tag.message_count > 0 && (
-            <span className="text-xs text-muted-foreground">
-              {tag.message_count}
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              // The tag is an IMAP keyword: deleting it takes it off all its
-              // messages on the server (in every folder, also ones Rave hasn't
-              // loaded), so other mail programs lose it too.
-              if (
-                tag.message_count > 0 &&
-                !window.confirm(
-                  t("confirmDelete", { name: tag.name, count: tag.message_count }),
-                )
-              ) {
-                return;
-              }
-              deleteTag.mutate(tag.id, {
-                onSuccess: (res) => {
-                  if (res?.status === "removing") {
-                    toast.info(
-                      t("deletedInBackground", { name: tag.name }),
-                    );
-                  }
-                },
-                onError: (e) => toast.error(t("deleteFailed", { error: e.message })),
-              });
-            }}
-            className="hidden rounded p-0.5 text-muted-foreground hover:text-destructive group-hover:block"
-            title={t("deleteTag")}
-          >
-            <X className="size-3" />
-          </button>
+          {showAll ? t("showFewer") : t("showAll", { count: hiddenCount })}
         </button>
-      ))}
+      )}
+
+      {job && (
+        <button
+          type="button"
+          onClick={openSettings}
+          className="flex items-center gap-2 rounded-md px-3 py-1 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
+        >
+          <Loader2 className="size-3 shrink-0 animate-spin" />
+          <span className="truncate">{t("jobRunning", { title: job.title, done: job.done, total: job.total })}</span>
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={openSettings}
+        className="rounded-md px-3 py-1 text-left text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+      >
+        {t("manageLink")}
+      </button>
 
       {/* Inline create form */}
       <AnimatePresence initial={false}>
@@ -229,12 +331,22 @@ export function TagSection() {
         </button>
         <button
           type="button"
+          onClick={openSettings}
+          className="rounded p-0.5 hover:bg-sidebar-accent"
+          title={t("manage")}
+          aria-label={t("manage")}
+        >
+          <Settings2 className="size-3" />
+        </button>
+        <button
+          type="button"
           onClick={() => {
             setIsCreating(true);
             setIsCollapsed(false);
           }}
           className="rounded p-0.5 hover:bg-sidebar-accent"
           title={t("createTag")}
+          aria-label={t("createTag")}
         >
           <Plus className="size-3" />
         </button>

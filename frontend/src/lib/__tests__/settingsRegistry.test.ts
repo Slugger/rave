@@ -49,6 +49,13 @@ describe("settings registry", () => {
     expect(top("Reindex")).toBe("Status › Rebuild search index");
   });
 
+  it("finds the tag settings", () => {
+    expect(top("merge tags")).toBe("Tags › Tags");
+    expect(top("labels sidebar")).toBe("Tags › Tags in the sidebar");
+    expect(top("folder to tags")).toBe("Tags › Archive a folder as tags");
+    expect(settingsGroups().find((g) => g.id === "mail")?.tabs.map((t) => t.id)).toEqual(["templates", "tags", "filters", "vacation"]);
+  });
+
   it("needs every word to match the start of a word", () => {
     expect(searchSettings("zzz")).toEqual([]);
     expect(searchSettings("   ")).toEqual([]);

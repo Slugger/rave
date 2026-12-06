@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo, type ReactNode } from "react";
 import { AnimatePresence } from "framer-motion";
-import { MailOpen, Pencil, Trash2 } from "lucide-react";
+import { MailOpen, Pencil, Tags, Trash2 } from "lucide-react";
 import { useDeleteFolder, useMarkAllRead } from "@/hooks/useFolders";
 import { useLongPress } from "@/hooks/useLongPress";
 import { cn } from "@/lib/utils";
@@ -10,6 +10,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { createScaleFadeVariants } from "@/lib/motion/variants";
 import { useTranslations } from "@/lib/i18n";
+import { useArchiveTagsStore } from "@/stores/useArchiveTagsStore";
 
 /** System folders that cannot be renamed or deleted. */
 const SYSTEM_FOLDERS = new Set([
@@ -23,6 +24,12 @@ const SYSTEM_FOLDERS = new Set([
 
 export function isSystemFolder(name: string): boolean {
   return SYSTEM_FOLDERS.has(name);
+}
+
+/** Folders that can be archived as tags: not the standard ones (the server checks too). */
+function canArchiveAsTags(name: string): boolean {
+  const lower = name.toLowerCase();
+  return !isSystemFolder(name) && !["inbox", "archive", "archives", "snoozed", "outbox"].includes(lower) && !lower.startsWith("[gmail]");
 }
 
 interface FolderContextMenuProps {
@@ -55,6 +62,7 @@ export function FolderContextMenu({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const deleteFolder = useDeleteFolder();
+  const openArchiveAsTags = useArchiveTagsStore((s) => s.open);
   const markAllRead = useMarkAllRead();
 
   const isSystem = isSystemFolder(folderName);
@@ -155,7 +163,7 @@ export function FolderContextMenu({
           className="fixed z-50 min-w-[160px] rounded-md border border-border bg-popover py-1 shadow-md"
           style={{
             left: Math.max(4, Math.min(menuPos.x, window.innerWidth - 204)),
-            top: Math.max(4, Math.min(menuPos.y, window.innerHeight - 88)),
+            top: Math.max(4, Math.min(menuPos.y, window.innerHeight - 160)),
           }}
         >
           <button
@@ -178,6 +186,19 @@ export function FolderContextMenu({
           >
             <Pencil className="size-3.5" />
             {tc("rename")}
+          </button>
+          )}
+          {canArchiveAsTags(folderName) && (
+          <button
+            type="button"
+            onClick={() => {
+              closeMenu();
+              openArchiveAsTags(folderName);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70"
+          >
+            <Tags className="size-3.5" />
+            {t("archiveAsTags")}
           </button>
           )}
           {!isSystem && (

@@ -22,6 +22,7 @@ export type SettingsTabId =
   | "notifications"
   | "accounts"
   | "templates"
+  | "tags"
   | "filters"
   | "vacation"
   | "calendars"
@@ -81,7 +82,7 @@ const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
   },
   {
     id: "mail",
-    tabs: [{ id: "templates" }, { id: "filters" }, { id: "vacation" }],
+    tabs: [{ id: "templates" }, { id: "tags" }, { id: "filters" }, { id: "vacation" }],
   },
   {
     id: "calendar",
@@ -211,6 +212,9 @@ export const SETTINGS_INDEX: IndexDef[] = [
   { tab: "accounts", id: "setting-outgoing-servers", key: "outgoingServers", requires: "identity_smtp" },
   // Mail
   { tab: "templates", id: "setting-templates", key: "templates" },
+  { tab: "tags", id: "setting-tags", key: "tags" },
+  { tab: "tags", id: "setting-tags", key: "tagsSidebar" },
+  { tab: "tags", id: "setting-archive-as-tags", key: "archiveAsTags" },
   { tab: "filters", id: "setting-filters", key: "filters" },
   { tab: "vacation", id: "setting-vacation", key: "vacation" },
   // Calendar

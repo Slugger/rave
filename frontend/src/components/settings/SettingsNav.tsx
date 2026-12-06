@@ -18,6 +18,7 @@ import {
   Search,
   Shield,
   Smartphone,
+  Tags,
   Users,
   X,
 } from "lucide-react";
@@ -41,6 +42,7 @@ export const TAB_ICONS: Record<SettingsTabId, ComponentType<{ className?: string
   notifications: Bell,
   accounts: Inbox,
   templates: FileText,
+  tags: Tags,
   filters: Filter,
   vacation: Plane,
   calendars: CalendarDays,

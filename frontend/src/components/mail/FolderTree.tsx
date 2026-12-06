@@ -33,6 +33,7 @@ import { cn } from "@/lib/utils";
 import { formatFileSize, formatNumber } from "@/lib/i18n/format";
 import { decodeImapUtf7, encodeImapUtf7 } from "@/lib/imapUtf7";
 import { TagSection } from "@/components/mail/TagSection";
+import { ArchiveAsTagsDialog } from "@/components/mail/ArchiveAsTagsDialog";
 import { SavedSearchSection } from "@/components/mail/SavedSearchSection";
 import { OutboxFolderRow } from "@/components/shared/OutboxFolderRow";
 import type { Folder as FolderType } from "@/types/folder";
@@ -919,6 +920,8 @@ export function FolderTree() {
         open={createDialogOpen}
         onClose={() => setCreateDialogOpen(false)}
       />
+      {/* Archive a folder as tags (from a folder's menu) */}
+      <ArchiveAsTagsDialog />
     </div>
   );
 }

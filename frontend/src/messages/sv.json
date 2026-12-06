@@ -844,7 +844,8 @@
       "security": "Säkerhet",
       "pgp": "PGP-nycklar",
       "status": "Status",
-      "users": "Användare"
+      "users": "Användare",
+      "tags": "Taggar"
     },
     "panel": {
       "title": "Inställningar",
@@ -1213,6 +1214,21 @@
         "label": "Ljusa mejl",
         "description": "Mejl gjorda för vit bakgrund: dämpa, som de är eller invertera",
         "keywords": "dämpa, invertera, nyhetsbrev, vit bakgrund, bländning, e-posttema, kvitton"
+      },
+      "tags": {
+        "label": "Taggar",
+        "description": "Byt namn, färg, slå ihop och ta bort taggar",
+        "keywords": "etiketter, nyckelord, byt namn, slå ihop, färg"
+      },
+      "tagsSidebar": {
+        "label": "Taggar i sidofältet",
+        "description": "Välj vilka taggar sidofältet visar",
+        "keywords": "dölj, visa, etiketter"
+      },
+      "archiveAsTags": {
+        "label": "Arkivera en mapp som taggar",
+        "description": "Gör om mappar till taggar och flytta deras e-post till arkivet",
+        "keywords": "mappar, etiketter, konvertera, arkiv"
       }
     },
     "mailbox": {
@@ -1500,6 +1516,63 @@
       "confirmRevoke": "Återkalla token {name}? Program som använder den slutar fungera.",
       "revoked": "Token återkallad",
       "revokeFailed": "Kunde inte återkalla: {error}"
+    },
+    "tags": {
+      "title": "Taggar",
+      "description": "Dina taggar är IMAP-nyckelord på e-postservern, så andra e-postprogram ser dem också. Namn med ”/” bildar ett träd.",
+      "jobsTitle": "Arbete i bakgrunden",
+      "listTitle": "{count, plural, one {# tagg} other {# taggar}}",
+      "sortBy": "Sortera efter",
+      "sortName": "Namn",
+      "sortCount": "Meddelanden",
+      "loading": "Läser in taggar…",
+      "empty": "Inga taggar än. Tagga ett meddelande, eller arkivera en mapp som taggar nedan.",
+      "colName": "Namn",
+      "colMessages": "Meddelanden",
+      "colSidebar": "Sidofält",
+      "collapse": "Fäll ihop {name}",
+      "expand": "Fäll ut {name}",
+      "recolor": "Färg för {name}",
+      "keyword": "IMAP-nyckelord: {keyword}",
+      "showInSidebar": "Visa {name} i sidofältet",
+      "changeColor": "Byt färg",
+      "mergeInto": "Slå ihop med…",
+      "hideInSidebar": "Dölj i sidofältet",
+      "showInSidebarItem": "Visa i sidofältet",
+      "hideBranch": "{count, plural, one {Dölj med taggen under den} other {Dölj med de # taggarna under den}}",
+      "showBranch": "{count, plural, one {Visa med taggen under den} other {Visa med de # taggarna under den}}",
+      "restoreAsFolder": "Återställ som mapp…",
+      "confirmRestore": "Flytta de arkiverade meddelandena med taggen ”{name}” tillbaka till en mapp ”{name}”? Mappen skapas vid behov; meddelandena behåller taggen.",
+      "restoreStarted": "Återställer ”{name}” som mapp. Förloppet visas här.",
+      "confirmDelete": "Ta bort taggen ”{name}”? Den tas bort från alla sina meddelanden på e-postservern ({count} här), även i andra e-postprogram.",
+      "deletedInBackground": "Taggen ”{name}” är borttagen. Den tas fortfarande bort från meddelanden på e-postservern, i bakgrunden.",
+      "newName": "Nytt namn",
+      "renameHint": "Bara namnet som visas ändras: meddelandena behåller samma nyckelord på servern, så inget behöver skrivas om.",
+      "renameBranch": "{count, plural, one {Byt också namn på taggen under ”{from}” så att den börjar med ”{to}/”?} other {Byt också namn på de # taggarna under ”{from}” så att de börjar med ”{to}/”?}}",
+      "mergeLabel": "Slå ihop ”{name}” med",
+      "merge": "Slå ihop",
+      "confirmMerge": "Ge de {count} meddelandena med taggen ”{from}” taggen ”{to}” och ta bort ”{from}”? Det sker i bakgrunden.",
+      "mergeStarted": "Slår ihop ”{from}” med ”{to}”. Förloppet visas här.",
+      "jobArchiveFolder": "Arkiverar ”{title}” som taggar",
+      "jobMerge": "Slår ihop {title}",
+      "jobRestore": "Återställer ”{title}” som mapp",
+      "stateRunning": "Pågår",
+      "stateDone": "Klart",
+      "stateFailed": "Stoppat",
+      "stateCancelled": "Avbrutet",
+      "progress": "{done} av {total} meddelanden",
+      "failedCount": "{count, plural, one {# lämnades kvar} other {# lämnades kvar}}",
+      "showFailures": "Visa vad som lämnades kvar",
+      "hideFailures": "Dölj listan",
+      "cancelJob": "Avbryt",
+      "cancelling": "Avbryter…",
+      "resumeJob": "Fortsätt",
+      "dismissJob": "Ta bort från listan",
+      "archiveTitle": "Arkivera en mapp som taggar",
+      "archiveDescription": "Gör om en mapp och dess undermappar till taggar: meddelandena får taggarna och flyttas till arkivmappen, och de tömda mapparna tas bort.",
+      "archiveNoFolders": "Inga mappar som kan arkiveras som taggar.",
+      "archiveFolder": "Mapp",
+      "archiveButton": "Arkivera som taggar…"
     }
   },
   "mailList": {
@@ -1882,8 +1955,16 @@
       "deletedInBackground": "Etiketten ”{name}” har tagits bort. Den tas fortfarande bort från meddelanden på e-postservern i bakgrunden.",
       "imapKeyword": "IMAP-nyckelord: {keyword}",
       "tagName": "Etikettnamn",
-      "title": "Etiketter"
-    }
+      "title": "Etiketter",
+      "collapseBranch": "Fäll ihop {name}",
+      "expandBranch": "Fäll ut {name}",
+      "showAll": "{count, plural, one {Visa # dold tagg…} other {Visa alla taggar (# dolda)…}}",
+      "showFewer": "Visa färre taggar",
+      "jobRunning": "{title}: {done} av {total}",
+      "manage": "Hantera taggar",
+      "manageLink": "Hantera taggar…"
+    },
+    "archiveAsTags": "Arkivera som taggar…"
   },
   "accounts": {
     "addAccount": "Lägg till konto",
@@ -1985,7 +2066,11 @@
       "fetchImportNotGmail": "Att importera hela kontot fungerar bara med Gmail; för andra servrar, se imapsync",
       "fetchImportNoAllMail": "Gmail visar inte Alla mail via IMAP: slå på ”Visa i IMAP” för Alla mail i Gmails inställningar (Etiketter)",
       "fetchImportBusy": "Ett annat konto importeras redan; ett i taget",
-      "identityEmailExists": "Den adressen finns redan: varje adress kan bara läggas till en gång."
+      "identityEmailExists": "Den adressen finns redan: varje adress kan bara läggas till en gång.",
+      "tagExists": "Det finns redan en tagg som heter ”{detail}”",
+      "tagJobBusy": "Ett annat taggjobb pågår fortfarande. Vänta på det eller avbryt det under Inställningar → Taggar.",
+      "folderNotArchivable": "”{detail}” är en standardmapp och kan inte arkiveras som taggar eller återställas till",
+      "archiveFolderMissing": "Det finns ingen arkivmapp"
     }
   },
   "compose": {
@@ -2396,5 +2481,39 @@
     "retry": "Försök igen",
     "refused": "Finns inte i demon",
     "limit": "Demons gräns är nådd. Försök igen senare."
+  },
+  "archiveTags": {
+    "title": "Arkivera ”{folder}” som taggar",
+    "loading": "Tittar på mapparna…",
+    "refused": "Det här är en standardmapp (Inkorg, Skickat, Utkast, Papperskorg, Skräppost eller Arkiv), eller så ligger arkivmappen i den. Den kan inte arkiveras som taggar.",
+    "intro": "{messages} meddelanden i {folders, plural, one {# mapp} other {# mappar}} får taggar och flyttas till {archive}. Mappar som blir tomma tas bort. Du kan ångra det per tagg med ”Återställ som mapp” under Inställningar → Taggar.",
+    "mode": "Hur mappar blir taggar",
+    "modeParent": "En tagg",
+    "modeFlat": "En tagg per nivå",
+    "modeHierarchy": "Taggträd",
+    "modeExample": "{folder} → {tags}",
+    "colFolder": "Mapp",
+    "colMessages": "Meddelanden",
+    "colTags": "Taggar (kommaseparerade)",
+    "tagsFor": "Taggar för {folder}",
+    "exists": "finns, {count, plural, one {# meddelande} other {# meddelanden}}",
+    "existsHint": "Taggen finns redan: de här meddelandena hamnar bland dem som har den.",
+    "shared": "även en annan mapps",
+    "sharedHint": "En annan mapp får samma tagg: deras meddelanden går inte längre att skilja åt.",
+    "skipped": "Utelämnade (standardmappar): {folders}",
+    "hideNew": "{count, plural, =0 {Dölj nya taggar i sidofältet} one {Dölj den nya taggen i sidofältet} other {Dölj de # nya taggarna i sidofältet}}",
+    "noArchive": "Det finns ingen arkivmapp.",
+    "createArchive": "Skapa en mapp ”Archive”",
+    "filtersUnavailable": "Filtren på e-postservern gick inte att läsa: kontrollera om något filter sorterar e-post till de här mapparna.",
+    "filtersTitle": "{count, plural, one {Ett filter sorterar e-post till de här mapparna} other {# filter sorterar e-post till de här mapparna}}",
+    "filterInto": "”{name}” → {folders}",
+    "filterRaw": "Sieve-text, ändra den för hand",
+    "filtersRewrite": "Tagga och arkivera i stället",
+    "filtersLeave": "Låt dem vara",
+    "fetchTitle": "E-post från andra konton levereras till de här mapparna",
+    "fetchInto": "{name} → {folder} (ändra det under Inställningar → Konton, annars skapas mappen igen)",
+    "emptyRow": "Varje mapp behöver minst en tagg",
+    "start": "Arkivera som taggar",
+    "started": "Arkiveringen har börjat{count, plural, =0 {} one {, # ny tagg} other {, # nya taggar}}{filters, plural, =0 {} one {, # filter ändrat} other {, # filter ändrade}}. Förlopp: Inställningar → Taggar."
   }
 }

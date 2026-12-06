@@ -844,7 +844,8 @@
       "security": "Security",
       "pgp": "PGP keys",
       "status": "Status",
-      "users": "Users"
+      "users": "Users",
+      "tags": "Tags"
     },
     "panel": {
       "title": "Settings",
@@ -1213,6 +1214,21 @@
         "label": "Light-designed mail",
         "description": "Mail designed for a white background: dim, as designed or inverted",
         "keywords": "dim, invert, newsletter, white background, glare, email theme, receipts"
+      },
+      "tags": {
+        "label": "Tags",
+        "description": "Rename, recolour, merge and delete tags",
+        "keywords": "labels, keywords, rename, merge, colour, color"
+      },
+      "tagsSidebar": {
+        "label": "Tags in the sidebar",
+        "description": "Choose which tags the sidebar lists",
+        "keywords": "hide, show, labels"
+      },
+      "archiveAsTags": {
+        "label": "Archive a folder as tags",
+        "description": "Turn folders into tags and move their mail to the archive",
+        "keywords": "folders, labels, convert, archive"
       }
     },
     "mailbox": {
@@ -1500,6 +1516,63 @@
       "confirmRevoke": "Revoke the token {name}? Programs using it stop working.",
       "revoked": "Token revoked",
       "revokeFailed": "Could not revoke: {error}"
+    },
+    "tags": {
+      "title": "Tags",
+      "description": "Your tags are IMAP keywords on the mail server, so other mail programs see them too. Names with “/” form a tree.",
+      "jobsTitle": "Background work",
+      "listTitle": "{count, plural, one {# tag} other {# tags}}",
+      "sortBy": "Sort by",
+      "sortName": "Name",
+      "sortCount": "Messages",
+      "loading": "Loading tags…",
+      "empty": "No tags yet. Tag a message, or archive a folder as tags below.",
+      "colName": "Name",
+      "colMessages": "Messages",
+      "colSidebar": "Sidebar",
+      "collapse": "Collapse {name}",
+      "expand": "Expand {name}",
+      "recolor": "Colour of {name}",
+      "keyword": "IMAP keyword: {keyword}",
+      "showInSidebar": "Show {name} in the sidebar",
+      "changeColor": "Change colour",
+      "mergeInto": "Merge into…",
+      "hideInSidebar": "Hide in the sidebar",
+      "showInSidebarItem": "Show in the sidebar",
+      "hideBranch": "{count, plural, one {Hide with the tag below it} other {Hide with the # tags below it}}",
+      "showBranch": "{count, plural, one {Show with the tag below it} other {Show with the # tags below it}}",
+      "restoreAsFolder": "Restore as folder…",
+      "confirmRestore": "Move the archived messages tagged “{name}” back into a folder “{name}”? The folder is made if needed; the messages keep the tag.",
+      "restoreStarted": "Restoring “{name}” as a folder. Progress is shown here.",
+      "confirmDelete": "Delete the tag “{name}”? It is removed from all its messages on the mail server ({count} here), also in other mail programs.",
+      "deletedInBackground": "Tag “{name}” deleted. It is still being removed from messages on the mail server, in the background.",
+      "newName": "New name",
+      "renameHint": "Only the name shown changes: messages keep the same keyword on the server, so nothing has to be rewritten.",
+      "renameBranch": "{count, plural, one {Also rename the tag below “{from}” to start with “{to}/”?} other {Also rename the # tags below “{from}” to start with “{to}/”?}}",
+      "mergeLabel": "Merge “{name}” into",
+      "merge": "Merge",
+      "confirmMerge": "Give the {count} messages tagged “{from}” the tag “{to}” and delete “{from}”? This runs in the background.",
+      "mergeStarted": "Merging “{from}” into “{to}”. Progress is shown here.",
+      "jobArchiveFolder": "Archiving “{title}” as tags",
+      "jobMerge": "Merging {title}",
+      "jobRestore": "Restoring “{title}” as a folder",
+      "stateRunning": "Running",
+      "stateDone": "Done",
+      "stateFailed": "Stopped",
+      "stateCancelled": "Cancelled",
+      "progress": "{done} of {total} messages",
+      "failedCount": "{count, plural, one {# left in place} other {# left in place}}",
+      "showFailures": "Show what was left in place",
+      "hideFailures": "Hide the list",
+      "cancelJob": "Cancel",
+      "cancelling": "Cancelling…",
+      "resumeJob": "Resume",
+      "dismissJob": "Dismiss",
+      "archiveTitle": "Archive a folder as tags",
+      "archiveDescription": "Turn a folder and its subfolders into tags: their messages get the tags and move to the archive folder, and the emptied folders are deleted.",
+      "archiveNoFolders": "No folders that can be archived as tags.",
+      "archiveFolder": "Folder",
+      "archiveButton": "Archive as tags…"
     }
   },
   "mailList": {
@@ -1882,8 +1955,16 @@
       "deletedInBackground": "Tag \"{name}\" deleted. It is still being removed from messages on the mail server, in the background.",
       "imapKeyword": "IMAP keyword: {keyword}",
       "tagName": "Tag name",
-      "title": "Tags"
-    }
+      "title": "Tags",
+      "collapseBranch": "Collapse {name}",
+      "expandBranch": "Expand {name}",
+      "showAll": "{count, plural, one {Show # hidden tag…} other {Show all tags (# hidden)…}}",
+      "showFewer": "Show fewer tags",
+      "jobRunning": "{title}: {done} of {total}",
+      "manage": "Manage tags",
+      "manageLink": "Manage tags…"
+    },
+    "archiveAsTags": "Archive as tags…"
   },
   "accounts": {
     "addAccount": "Add account",
@@ -1985,7 +2066,11 @@
       "fetchImportNotGmail": "Importing the whole account works with Gmail only; for other servers see imapsync",
       "fetchImportNoAllMail": "Gmail does not show All Mail over IMAP: turn on \"Show in IMAP\" for All Mail in Gmail's settings (Labels)",
       "fetchImportBusy": "Another account is being imported; one at a time",
-      "identityEmailExists": "An address you already have: each address can be added once."
+      "identityEmailExists": "An address you already have: each address can be added once.",
+      "tagExists": "A tag named “{detail}” exists already",
+      "tagJobBusy": "Another tag job is still running. Wait for it or cancel it in Settings → Tags.",
+      "folderNotArchivable": "“{detail}” is a standard folder and cannot be archived as tags or restored into",
+      "archiveFolderMissing": "There is no archive folder"
     }
   },
   "compose": {
@@ -2396,5 +2481,39 @@
     "retry": "Try again",
     "refused": "Not available in the demo",
     "limit": "Demo limit reached. Try again later."
+  },
+  "archiveTags": {
+    "title": "Archive “{folder}” as tags",
+    "loading": "Looking at the folders…",
+    "refused": "This is a standard folder (Inbox, Sent, Drafts, Trash, Junk or Archive), or the archive folder is inside it. It cannot be archived as tags.",
+    "intro": "{messages} messages in {folders, plural, one {# folder} other {# folders}} get tags and move to {archive}. Folders left empty are deleted. You can undo it per tag with “Restore as folder” in Settings → Tags.",
+    "mode": "How folders become tags",
+    "modeParent": "One tag",
+    "modeFlat": "A tag per level",
+    "modeHierarchy": "Tag tree",
+    "modeExample": "{folder} → {tags}",
+    "colFolder": "Folder",
+    "colMessages": "Messages",
+    "colTags": "Tags (comma-separated)",
+    "tagsFor": "Tags for {folder}",
+    "exists": "exists, {count, plural, one {# message} other {# messages}}",
+    "existsHint": "This tag exists already: these messages join the ones that have it.",
+    "shared": "also another folder's",
+    "sharedHint": "Another folder gets the same tag: their messages can no longer be told apart.",
+    "skipped": "Left out (standard folders): {folders}",
+    "hideNew": "{count, plural, =0 {Hide new tags in the sidebar} one {Hide the new tag in the sidebar} other {Hide the # new tags in the sidebar}}",
+    "noArchive": "There is no archive folder.",
+    "createArchive": "Create a folder “Archive”",
+    "filtersUnavailable": "The filters on the mail server could not be read: check whether any files mail into these folders.",
+    "filtersTitle": "{count, plural, one {A filter files mail into these folders} other {# filters file mail into these folders}}",
+    "filterInto": "“{name}” → {folders}",
+    "filterRaw": "Sieve text, change it by hand",
+    "filtersRewrite": "Tag and archive instead",
+    "filtersLeave": "Leave them",
+    "fetchTitle": "Mail from other accounts is delivered into these folders",
+    "fetchInto": "{name} → {folder} (change it under Settings → Accounts, or the folder is made again)",
+    "emptyRow": "Every folder needs at least one tag",
+    "start": "Archive as tags",
+    "started": "Archiving started{count, plural, =0 {} one {, # new tag} other {, # new tags}}{filters, plural, =0 {} one {, # filter changed} other {, # filters changed}}. Progress: Settings → Tags."
   }
 }

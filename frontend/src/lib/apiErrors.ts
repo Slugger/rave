@@ -100,6 +100,10 @@ export const SERVER_ERROR_KEYS = {
   DELETION_PENDING: "deletionPending",
   NOT_PENDING: "notPending",
   TOKEN_LIMIT: "tokenLimit",
+  TAG_EXISTS: "tagExists",
+  TAG_JOB_BUSY: "tagJobBusy",
+  FOLDER_NOT_ARCHIVABLE: "folderNotArchivable",
+  ARCHIVE_FOLDER_MISSING: "archiveFolderMissing",
 } as const;
 
 type ServerErrorCode = keyof typeof SERVER_ERROR_KEYS;
