@@ -38,8 +38,8 @@ export interface DisplayPreferences {
   mark_read_delay?: number;
   /** The archive folder's years in the folder tree (on unless switched off). */
   archive_by_year?: boolean;
-  /** Automatic email theme in the dark app theme: invert light-designed mail (off: show it light). */
-  darken_light_emails?: boolean;
+  /** Automatic email theme, light-designed mail in the dark app theme: dim (default), invert or show. */
+  light_emails_dark?: "dim" | "invert" | "show";
 }
 
 interface UpdateDisplayPreferences {
@@ -66,8 +66,8 @@ interface UpdateDisplayPreferences {
   mark_read_delay?: number;
   /** The archive folder's years in the folder tree (on unless switched off). */
   archive_by_year?: boolean;
-  /** Automatic email theme in the dark app theme: invert light-designed mail (off: show it light). */
-  darken_light_emails?: boolean;
+  /** Automatic email theme, light-designed mail in the dark app theme: dim (default), invert or show. */
+  light_emails_dark?: "dim" | "invert" | "show";
 }
 
 /** Safely parse the mobile_nav_tabs JSON array. Malformed input returns []. */

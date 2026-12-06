@@ -31,7 +31,7 @@ export function ReadingSettings() {
     layout.setConversationView(true);
     layout.setMarkReadDelay(0);
     if (prefs?.archive_by_year === false) updatePrefs.mutate({ archive_by_year: true });
-    if (prefs?.darken_light_emails === true) updatePrefs.mutate({ darken_light_emails: false });
+    if (prefs?.light_emails_dark && prefs.light_emails_dark !== "dim") updatePrefs.mutate({ light_emails_dark: "dim" });
   };
 
   if (isLoading) return <SettingsLoading label={t("loading")} />;
@@ -71,10 +71,15 @@ export function ReadingSettings() {
           />
         </SettingsRow>
         <SettingsRow id="setting-darken-light-emails" label={t("darkenLightEmails")} description={t("darkenLightEmailsDescription")}>
-          <Switch
-            aria-label={t("darkenLightEmails")}
-            checked={prefs.darken_light_emails === true}
-            onChange={(on) => updatePrefs.mutate({ darken_light_emails: on })}
+          <SegmentedControl
+            ariaLabel={t("darkenLightEmails")}
+            value={prefs.light_emails_dark ?? "dim"}
+            options={[
+              { value: "dim", label: t("lightEmailsDim") },
+              { value: "show", label: t("lightEmailsShow") },
+              { value: "invert", label: t("lightEmailsInvert") },
+            ]}
+            onChange={(v) => updatePrefs.mutate({ light_emails_dark: v as "dim" | "invert" | "show" })}
           />
         </SettingsRow>
         <SettingsRow id="setting-mark-read" label={t("markRead")} description={t("markReadDescription")}>

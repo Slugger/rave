@@ -48,8 +48,9 @@ pub struct DisplayPreferences {
     pub mark_read_delay: i64,
     /// The archive folder's years in the folder tree (V074).
     pub archive_by_year: bool,
-    /// Invert messages designed for a light background in the dark theme (automatic email theme).
-    pub darken_light_emails: bool,
+    /// Mail designed for a light background in the dark theme, with the
+    /// automatic email theme: "dim" (default), "invert" or "show".
+    pub light_emails_dark: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -89,7 +90,7 @@ pub struct UpdateDisplayPreferences {
     pub mark_read_delay: Option<i64>,
     #[serde(default)]
     pub archive_by_year: Option<bool>,
-    pub darken_light_emails: Option<bool>,
+    pub light_emails_dark: Option<String>,
 }
 
 fn deserialize_animation_mode_field<'de, D>(
@@ -100,6 +101,26 @@ where
 {
     let value = Option::<String>::deserialize(deserializer)?;
     Ok(Some(value))
+}
+
+// The column darken_light_emails (V075) holds the choice as a number: 0 dim
+// (the default, also for rows from before the choice had three values),
+// 1 invert, 2 show as designed.
+fn light_emails_dark_name(code: i64) -> &'static str {
+    match code {
+        1 => "invert",
+        2 => "show",
+        _ => "dim",
+    }
+}
+
+fn light_emails_dark_code(name: &str) -> Option<i64> {
+    match name {
+        "dim" => Some(0),
+        "invert" => Some(1),
+        "show" => Some(2),
+        _ => None,
+    }
 }
 
 /// Retrieve the singleton display preferences row.
@@ -144,7 +165,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 conversation_view: row.get::<_, Option<i64>>(16)?.unwrap_or(1) != 0,
                 mark_read_delay: row.get::<_, Option<i64>>(17)?.unwrap_or(0),
                 archive_by_year: row.get::<_, Option<i64>>("archive_by_year")?.unwrap_or(1) != 0,
-                darken_light_emails: row.get::<_, Option<i64>>("darken_light_emails")?.unwrap_or(0) != 0,
+                light_emails_dark: light_emails_dark_name(row.get::<_, Option<i64>>("darken_light_emails")?.unwrap_or(0)).to_string(),
             })
         },
     );
@@ -177,7 +198,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             conversation_view: true,
             mark_read_delay: 0,
             archive_by_year: true,
-            darken_light_emails: false,
+            light_emails_dark: "dim".to_string(),
         }),
         Err(e) => Err(format!("Failed to get display preferences: {e}")),
     }
@@ -339,9 +360,10 @@ pub fn update_preferences(
         values.push(Box::new(v as i32));
         idx += 1;
     }
-    if let Some(v) = data.darken_light_emails {
+    if let Some(v) = &data.light_emails_dark {
+        let code = light_emails_dark_code(v).ok_or_else(|| format!("Invalid light_emails_dark: {v}"))?;
         sets.push(format!("darken_light_emails = ?{idx}"));
-        values.push(Box::new(v as i32));
+        values.push(Box::new(code));
         idx += 1;
     }
     if let Some(v) = data.mark_read_delay {
@@ -1075,13 +1097,17 @@ mod tests {
 
 
     #[test]
-    fn darken_light_emails_is_off_by_default_and_round_trips() {
+    fn light_emails_dark_defaults_to_dim_and_round_trips() {
         let conn = crate::db::pool::open_test_db();
-        assert!(!get_preferences(&conn).unwrap().darken_light_emails);
-        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { darken_light_emails: Some(true), ..Default::default() }).unwrap();
-        assert!(prefs.darken_light_emails);
-        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { theme: Some("dark".into()), ..Default::default() }).unwrap();
-        assert!(prefs.darken_light_emails, "other updates leave it alone");
+        assert_eq!(get_preferences(&conn).unwrap().light_emails_dark, "dim");
+        for v in ["invert", "show", "dim"] {
+            let prefs = update_preferences(&conn, &UpdateDisplayPreferences { light_emails_dark: Some(v.into()), ..Default::default() }).unwrap();
+            assert_eq!(prefs.light_emails_dark, v);
+        }
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { light_emails_dark: Some("invert".into()), ..Default::default() }).unwrap();
+        let prefs2 = update_preferences(&conn, &UpdateDisplayPreferences { theme: Some("dark".into()), ..Default::default() }).unwrap();
+        assert_eq!((prefs.light_emails_dark.as_str(), prefs2.light_emails_dark.as_str()), ("invert", "invert"), "other updates leave it alone");
+        assert!(update_preferences(&conn, &UpdateDisplayPreferences { light_emails_dark: Some("bright".into()), ..Default::default() }).is_err());
     }
 
 }

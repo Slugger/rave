@@ -12,8 +12,8 @@ interface EmailRendererProps {
   blockRemoteResources?: boolean;
   theme?: "light" | "dark" | "auto";
   emailTheme?: EmailTheme | null;
-  /** The user's choice to invert mail designed for a light background in the dark theme. */
-  darkenLightEmails?: boolean;
+  /** Mail designed for a light background in the dark theme (automatic theme): dim it, invert it or show it as designed. */
+  lightEmailsDark?: LightEmailsDark;
 }
 
 // We want to
@@ -37,16 +37,21 @@ const imageProxyOrigin = typeof window !== "undefined" ? window.location.origin 
  * and adaptive messages (their own dark CSS) follow the app as before. Light and
  * Dark in the reader force that look.
  */
+export type LightEmailsDark = "dim" | "invert" | "show";
+
 export function resolveEmailView<T extends string>(
   view: "light" | "dark" | "auto",
   emailTheme: EmailTheme | null | undefined,
-  darkenLightEmails: boolean,
+  lightEmailsDark: LightEmailsDark,
   appTheme: T,
 ): T | "light" | "dark" {
   if (view !== "auto") return view;
-  if (!darkenLightEmails && (emailTheme === "light" || emailTheme === "dark")) return emailTheme;
+  if (lightEmailsDark !== "invert" && (emailTheme === "light" || emailTheme === "dark")) return emailTheme;
   return appTheme;
 }
+
+/** How much a light message is dimmed in the dark theme: no glare, contrast still ~14:1. */
+export const LIGHT_EMAIL_DIM = 0.85;
 
 /**
  * Strip remote resource URLs from HTML, keeping data: and cid: URIs intact.
@@ -162,7 +167,7 @@ export function EmailRenderer({
   blockRemoteResources = false,
   theme = "auto",
   emailTheme,
-  darkenLightEmails = false,
+  lightEmailsDark = "dim",
 }: EmailRendererProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const t = useTranslations("reader.renderer");
@@ -174,7 +179,7 @@ export function EmailRenderer({
 
   const appTheme = useUiStore((state) => state.theme);
   const effectiveAnimationMode = useUiStore((state) => state.effectiveAnimationMode);
-  const resolvedTheme = resolveEmailView(theme, emailTheme, darkenLightEmails, appTheme);
+  const resolvedTheme = resolveEmailView(theme, emailTheme, lightEmailsDark, appTheme);
   const [prevTrack, setPrevTrack] = useState<{
     surface: "html" | "text" | "empty" | null;
     textSignature: string | null;
@@ -196,6 +201,8 @@ export function EmailRenderer({
   }, []);
 
   const isDark = resolvedTheme === "dark" || (resolvedTheme === "system" && isSystemDark);
+  const appIsDark = appTheme === "dark" || (appTheme === "system" && isSystemDark);
+  const dimLight = theme === "auto" && lightEmailsDark === "dim" && emailTheme === "light" && appIsDark;
 
    const shouldInvert = useMemo(() => {
     // Adaptive emails handle their own dark mode via CSS media queries
@@ -680,6 +687,8 @@ export function EmailRenderer({
           className="w-full border-none"
           style={{
             minHeight: "100%",
+            // A light message kept light in the dark theme, dimmed against glare.
+            filter: dimLight ? `brightness(${LIGHT_EMAIL_DIM})` : undefined,
           }}
           title={t("emailContent")}
           onLoad={handleIframeLoad}

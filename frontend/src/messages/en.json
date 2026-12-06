@@ -152,8 +152,11 @@
       "keyboard": "Keyboard",
       "shortcuts": "Keyboard shortcuts",
       "shortcutsDescription": "Also shown with the ? key.",
-      "darkenLightEmails": "Darken light mail in the dark theme",
-      "darkenLightEmailsDescription": "With the automatic email theme, mail designed for a white background (most newsletters and receipts) is shown light, as designed. Switch this on to invert it to dark instead; dark logos and images can then be hard to see."
+      "darkenLightEmails": "Light mail in the dark theme",
+      "darkenLightEmailsDescription": "With the automatic email theme: mail designed for a white background (most newsletters and receipts) can be dimmed against glare, shown as designed, or inverted to dark (dark logos and images can then be hard to see).",
+      "lightEmailsDim": "Dim",
+      "lightEmailsShow": "As designed",
+      "lightEmailsInvert": "Make dark"
     },
     "composing": {
       "title": "Composing",
@@ -1187,9 +1190,9 @@
         "keywords": "address, alias, sends via, route, overview"
       },
       "darkenLightEmails": {
-        "label": "Invert light-designed mail",
-        "description": "For mail designed for a white background",
-        "keywords": "invert, newsletter, white background, email theme, receipts"
+        "label": "Light-designed mail",
+        "description": "Mail designed for a white background: dim, as designed or inverted",
+        "keywords": "dim, invert, newsletter, white background, glare, email theme, receipts"
       }
     },
     "mailbox": {

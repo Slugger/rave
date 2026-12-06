@@ -1,6 +1,7 @@
 "use client";
 
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
+import type { LightEmailsDark } from "./EmailRenderer";
 import { InviteCard } from "./InviteCard";
 import { cn } from "@/lib/utils";
 import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
@@ -77,10 +78,10 @@ type PgpBodyViewProps = {
   message: MessageDetail;
   emailTheme: "light" | "dark" | "auto";
   blockRemoteResources: boolean;
-  darkenLightEmails: boolean;
+  lightEmailsDark: LightEmailsDark;
 };
 
-function PgpBodyView({ message, emailTheme, blockRemoteResources, darkenLightEmails }: PgpBodyViewProps) {
+function PgpBodyView({ message, emailTheme, blockRemoteResources, lightEmailsDark }: PgpBodyViewProps) {
   const t = useTranslations("reader.pgp");
   const [pgpDecrypted, setPgpDecrypted] = useState<{ text: string; html: string | null; verified: import("@/types/pgp").DecryptResult["verified"] } | null>(null);
   const [pgpDecryptPassphrase, setPgpDecryptPassphrase] = useState("");
@@ -262,7 +263,7 @@ function PgpBodyView({ message, emailTheme, blockRemoteResources, darkenLightEma
           blockRemoteResources={true}
           theme={emailTheme}
           emailTheme={message.email_theme}
-          darkenLightEmails={darkenLightEmails}
+          lightEmailsDark={lightEmailsDark}
         />
       ) : message.pgp_status?.kind === "encrypted" ? null : (
         <EmailRenderer
@@ -271,7 +272,7 @@ function PgpBodyView({ message, emailTheme, blockRemoteResources, darkenLightEma
           blockRemoteResources={blockRemoteResources}
           theme={emailTheme}
           emailTheme={message.email_theme}
-          darkenLightEmails={darkenLightEmails}
+          lightEmailsDark={lightEmailsDark}
         />
       )}
     </>
@@ -279,7 +280,7 @@ function PgpBodyView({ message, emailTheme, blockRemoteResources, darkenLightEma
 }
 
 export function ReadingPane() {
-  const darkenLightEmails = useDisplayPreferences().data?.darken_light_emails === true;
+  const lightEmailsDark = useDisplayPreferences().data?.light_emails_dark ?? "dim";
   const t = useTranslations("reader");
   const tc = useTranslations("common");
   const activeFolder = useUiStore((s) => s.activeFolder);
@@ -713,7 +714,7 @@ export function ReadingPane() {
             key={`${data.folder_name}-${data.uid}`}
             message={data}
             emailTheme={emailTheme}
-            blockRemoteResources={!remoteAllowed} darkenLightEmails={darkenLightEmails} />
+            blockRemoteResources={!remoteAllowed} lightEmailsDark={lightEmailsDark} />
         )}
       </div>
     </div>

@@ -152,8 +152,11 @@
       "keyboard": "Tangentbord",
       "shortcuts": "Kortkommandon",
       "shortcutsDescription": "Visas också med tangenten ?.",
-      "darkenLightEmails": "Gör ljusa mejl mörka i mörkt tema",
-      "darkenLightEmailsDescription": "Med automatiskt e-posttema visas mejl som är gjorda för vit bakgrund (de flesta nyhetsbrev och kvitton) ljusa, som avsändaren tänkt. Slå på för att i stället invertera dem till mörka; mörka loggor och bilder kan då bli svåra att se."
+      "darkenLightEmails": "Ljusa mejl i mörkt tema",
+      "darkenLightEmailsDescription": "Med automatiskt e-posttema: mejl gjorda för vit bakgrund (de flesta nyhetsbrev och kvitton) kan dämpas mot bländning, visas som avsändaren tänkt eller inverteras till mörka (mörka loggor och bilder kan då bli svåra att se).",
+      "lightEmailsDim": "Dämpa",
+      "lightEmailsShow": "Som de är",
+      "lightEmailsInvert": "Gör mörka"
     },
     "composing": {
       "title": "Skriva",
@@ -1187,9 +1190,9 @@
         "keywords": "adress, alias, skickas via, väg ut, översikt"
       },
       "darkenLightEmails": {
-        "label": "Invertera ljusa mejl",
-        "description": "För mejl gjorda för vit bakgrund",
-        "keywords": "invertera, nyhetsbrev, vit bakgrund, e-posttema, kvitton"
+        "label": "Ljusa mejl",
+        "description": "Mejl gjorda för vit bakgrund: dämpa, som de är eller invertera",
+        "keywords": "dämpa, invertera, nyhetsbrev, vit bakgrund, bländning, e-posttema, kvitton"
       }
     },
     "mailbox": {
