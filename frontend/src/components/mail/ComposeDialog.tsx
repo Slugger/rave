@@ -75,6 +75,54 @@ const RichTextEditor = dynamic(
   { ssr: false }
 );
 
+type DraftVars = Parameters<ReturnType<typeof useSaveDraft>["mutateAsync"]>[0];
+
+/** One "could not save" toast per draft: a new failure replaces the old one. */
+const saveFailedToastId = (uuid: string) => `draft-save-failed-${uuid}`;
+
+/**
+ * A save on close failed. The text is still in the compose store (closing
+ * only hides compose) and in rememberDraft: bring compose back if nothing else
+ * was opened since, and offer Retry / Discard.
+ */
+function reportCloseSaveFailed(
+  vars: DraftVars,
+  reason: string,
+  ctx: { reopen: () => void; retryInCompose: () => void; save: (v: DraftVars) => Promise<unknown> },
+): void {
+  const { uuid } = vars;
+  const stillThis = () => useComposeStore.getState().draftId === uuid;
+  if (stillThis() && !useComposeStore.getState().isOpen) ctx.reopen();
+  const tc = translate("common");
+  toast.error(translate("compose.toast")("draftSaveFailed", { error: reason }), {
+    id: saveFailedToastId(uuid),
+    duration: Infinity,
+    action: {
+      label: tc("retry"),
+      onClick: () => {
+        // Compose still holds it: save what is there now and close.
+        if (stillThis()) {
+          ctx.retryInCompose();
+          return;
+        }
+        // Something else was opened since: save the text as it was.
+        ctx
+          .save(vars)
+          .then(() => toast.success(translate("compose")("draftSaved")))
+          .catch((e: unknown) => reportCloseSaveFailed(vars, e instanceof Error ? e.message : String(e), ctx));
+      },
+    },
+    cancel: {
+      label: tc("discard"),
+      onClick: () => {
+        // Close without saving; the draft on the server (if any) stays as it was.
+        forgetDraft(uuid);
+        if (stillThis()) useComposeStore.getState().reset();
+      },
+    },
+  });
+}
+
 export function ComposeDialog() {
   const {
     isOpen,
@@ -130,6 +178,29 @@ export function ComposeDialog() {
   const { data: identities } = useIdentities();
   const { data: displayPrefs } = useDisplayPreferences();
   const [draftSaved, setDraftSaved] = useState(false);
+  // Why the last draft save failed ("Not saved" in the header); null once a
+  // save goes through.
+  const [saveError, setSaveError] = useState<string | null>(null);
+  // Compose is being opened again after a failed save on close: its text is
+  // not saved, so the opening must not mark it as saved.
+  const reopenedUnsavedRef = useRef(false);
+  // handleSaveAndClose, kept current below (it changes with every edit).
+  const saveAndCloseRef = useRef<() => void>(() => {});
+  const mutateDraft = saveDraftMutation.mutateAsync;
+  // The save on close failed: compose comes back with a Retry / Discard toast.
+  // Called from the save's promise, never from an effect.
+  const closeSaveFailed = useCallback(
+    (vars: DraftVars, reason: string) =>
+      reportCloseSaveFailed(vars, reason, {
+        reopen: () => {
+          reopenedUnsavedRef.current = true;
+          useComposeStore.setState({ isOpen: true });
+        },
+        retryInCompose: () => saveAndCloseRef.current(),
+        save: mutateDraft,
+      }),
+    [mutateDraft],
+  );
   const [showDiscardAlert, setShowDiscardAlert] = useState(false);
   // Send / Send later held back by the attachment reminder (sendAt null = now).
   const [attachmentReminder, setAttachmentReminder] = useState<{ sendAt: Date | null } | null>(null);
@@ -217,8 +288,9 @@ export function ComposeDialog() {
   }, [to, cc, bcc, subject, body]);
 
   // Save draft function. When force=true, skip the hash guard (used for explicit save/close).
+  // closing: compose is being closed; a failure brings it back (see onCloseSaveFailed).
   const saveDraft = useCallback(
-    (force = false) => {
+    (force = false, closing = false) => {
       // Skip a redundant autosave tick if one is already in flight - the
       // server serializes saves per UUID anyway, so this just avoids an
       // extra IMAP round trip. Forced saves (close/Cmd+S) always go through,
@@ -260,30 +332,38 @@ export function ComposeDialog() {
             : old,
         );
       }
-      saveDraftMutation.mutate(
-        {
-          uuid: currentDraftId,
-          to,
-          cc,
-          bcc,
-          subject,
-          textBody: draftTextBody,
-          htmlBody: draftHtmlBody,
-          inReplyTo: inReplyTo,
-          references: references,
-        },
-        {
-          onSuccess: (res) => {
-            // The saved copy has a new UID: later saves update that list row.
-            const src = useComposeStore.getState().draftSource;
-            if (src && res?.uid) useComposeStore.setState({ draftSource: { folder: src.folder, uid: res.uid } });
-            lastSavedHashRef.current = hash;
-            setLastSavedHash(hash);
-            setDraftSaved(true);
-            setTimeout(() => setDraftSaved(false), 3000);
-          },
-        }
-      );
+      const uuid = currentDraftId;
+      const vars = {
+        uuid,
+        to,
+        cc,
+        bcc,
+        subject,
+        textBody: draftTextBody,
+        htmlBody: draftHtmlBody,
+        inReplyTo: inReplyTo,
+        references: references,
+      };
+      // mutateAsync, not mutate: mutate's callbacks only run for the latest
+      // call, and a failed save must never go unnoticed.
+      saveDraftMutation
+        .mutateAsync(vars)
+        .then((res) => {
+          // The saved copy has a new UID: later saves update that list row.
+          const src = useComposeStore.getState().draftSource;
+          if (src && res?.uid) useComposeStore.setState({ draftSource: { folder: src.folder, uid: res.uid } });
+          lastSavedHashRef.current = hash;
+          setLastSavedHash(hash);
+          setSaveError(null);
+          toast.dismiss(saveFailedToastId(uuid));
+          setDraftSaved(true);
+          setTimeout(() => setDraftSaved(false), 3000);
+        })
+        .catch((error: unknown) => {
+          const reason = error instanceof Error ? error.message : String(error);
+          setSaveError(reason);
+          if (closing) closeSaveFailed(vars, reason);
+        });
     },
     [
       computeHash,
@@ -300,6 +380,7 @@ export function ComposeDialog() {
       references,
       saveDraftMutation,
       queryClient,
+      closeSaveFailed,
     ]
   );
 
@@ -315,10 +396,15 @@ export function ComposeDialog() {
   // Reset saved hash when dialog opens
   useEffect(() => {
     if (isOpen) {
+      // Back after a failed save on close: still unsaved, keep the saved hash.
+      if (reopenedUnsavedRef.current) {
+        reopenedUnsavedRef.current = false;
+        return;
+      }
       const h = computeHash();
       lastSavedHashRef.current = h;
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setLastSavedHash(h);
+      setSaveError(null);
     }
   }, [isOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -630,7 +716,7 @@ export function ComposeDialog() {
     // Only save if the user actually changed something - pre-filled reply fields
     // (to/subject) count as content but not as a reason to save a draft.
     if (hasContent() && computeHash() !== lastSavedHashRef.current) {
-      saveDraft(true);
+      saveDraft(true, true);
     }
     void pruneRemovedInlineImages();
     closeCompose();
@@ -640,7 +726,6 @@ export function ComposeDialog() {
   // exactly as when the window is closed by hand.
   // Registered once with a stable wrapper: handleSaveAndClose changes with every
   // compose edit, and setting the store on each change would re-render in a loop.
-  const saveAndCloseRef = useRef(handleSaveAndClose);
   useEffect(() => {
     saveAndCloseRef.current = handleSaveAndClose;
   }, [handleSaveAndClose]);
@@ -1035,8 +1120,14 @@ export function ComposeDialog() {
                 <Dialog.Title className="text-sm font-semibold">
                   {t("title", { mode })}
                 </Dialog.Title>
-                {hasContent() && computeHash() !== lastSavedHash && !draftSaved && (
-                  <span className="size-1.5 rounded-full bg-muted-foreground/50" title={t("unsavedChanges")} />
+                {saveError ? (
+                  <span className="text-xs text-destructive" title={saveError} data-testid="compose-not-saved">
+                    {t("notSaved")}
+                  </span>
+                ) : (
+                  hasContent() && computeHash() !== lastSavedHash && !draftSaved && (
+                    <span className="size-1.5 rounded-full bg-muted-foreground/50" title={t("unsavedChanges")} />
+                  )
                 )}
               </div>
               <div className="flex items-center gap-1">

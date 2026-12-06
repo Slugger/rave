@@ -8,6 +8,11 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **A draft that cannot be saved says so.** A failed save (server error or no network) used to be
+  silent, and closing compose then lost the text. An autosave failure now shows "Not saved" in the
+  compose header (the reason on hover) until the next save goes through; when the save on close
+  (also Back in the Android app) fails, compose comes back with the text and a "Could not save the
+  draft" message with Retry and Discard.
 - **The notification sound switch works.** Settings → Notifications → Notification sound was saved
   but never used. With it off (the default), browser notifications are now shown silently: Web
   Push payloads carry `silent: true` for browsers and the service worker and the in-tab

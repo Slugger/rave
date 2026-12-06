@@ -1991,6 +1991,7 @@
   "compose": {
     "title": "{mode, select, reply {Svara} forward {Vidarebefordra} other {Nytt meddelande}}",
     "unsavedChanges": "Osparade ändringar",
+    "notSaved": "Inte sparat",
     "minimize": "Förminska",
     "maximize": "Förstora",
     "collapse": "Fäll ihop",
@@ -2034,6 +2035,7 @@
       "sendingMessage": "{mode, select, encrypt {Skickar krypterat meddelande…} sign {Skickar signerat meddelande…} other {Skickar meddelandet…}}",
       "queueFailed": "Det gick inte att lägga meddelandet i kö: {error}",
       "saveForLaterFailed": "Det gick inte att spara meddelandet till senare: {error}",
+      "draftSaveFailed": "Kunde inte spara utkastet: {error}",
       "uploadFailed": "Uppladdningen misslyckades: {error}",
       "imageUploadFailed": "Det gick inte att ladda upp bilden: {error}",
       "removeAttachmentFailed": "Det gick inte att ta bort bilagan: {error}",

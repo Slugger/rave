@@ -1991,6 +1991,7 @@
   "compose": {
     "title": "{mode, select, reply {Reply} forward {Forward} other {New message}}",
     "unsavedChanges": "Unsaved changes",
+    "notSaved": "Not saved",
     "minimize": "Minimize",
     "maximize": "Maximize",
     "collapse": "Collapse",
@@ -2034,6 +2035,7 @@
       "sendingMessage": "{mode, select, encrypt {Sending encrypted message...} sign {Sending signed message...} other {Sending message...}}",
       "queueFailed": "Failed to queue send: {error}",
       "saveForLaterFailed": "Could not save the message for later: {error}",
+      "draftSaveFailed": "Could not save the draft: {error}",
       "uploadFailed": "Upload failed: {error}",
       "imageUploadFailed": "Image upload failed: {error}",
       "removeAttachmentFailed": "Delete failed: {error}",
