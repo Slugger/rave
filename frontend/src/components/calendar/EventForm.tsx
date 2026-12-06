@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { useCalendarStore } from "@/stores/useCalendarStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { useCalDavAccounts } from "@/hooks/useCalDavAccounts";
+import { useGraphCalendars } from "@/hooks/useGraphCalendars";
 import { useGoogleCalendars,
   useCreateEvent,
   useUpdateEvent,
@@ -130,7 +131,7 @@ export function EventForm() {
 
   const [form, setForm] = useState<FormState>(FORM_DEFAULTS);
   // Which calendar a new event goes into: "" (Rav), "<account>|<calendar id>"
-  // (Google) or "caldav:<calendar>".
+  // (Google), "caldav:<calendar>" or "graph:<calendar>" (Outlook / Microsoft 365).
   const [target, setTarget] = useState<string>(() => {
     try {
       return localStorage.getItem(TARGET_KEY) ?? "";
@@ -140,6 +141,7 @@ export function EventForm() {
   });
   const { data: google } = useGoogleCalendars();
   const { data: caldav } = useCalDavAccounts();
+  const { data: graph } = useGraphCalendars();
   const writableCalendars = useMemo(
     () => [
       ...(google?.accounts ?? []).flatMap((a) =>
@@ -152,8 +154,13 @@ export function EventForm() {
           .filter((c) => c.visible && c.can_write)
           .map((c) => ({ key: `caldav:${c.id}`, label: c.name, account: a.name })),
       ),
+      ...(graph?.accounts ?? []).flatMap((a) =>
+        a.calendars
+          .filter((c) => c.visible && c.can_write)
+          .map((c) => ({ key: `graph:${c.id}`, label: c.name, account: a.email })),
+      ),
     ],
-    [google, caldav],
+    [google, caldav, graph],
   );
   const targetValid = target === "" || writableCalendars.some((c) => c.key === target);
 
@@ -311,11 +318,16 @@ export function EventForm() {
           // Not remembered; the default is Rav's calendar.
         }
         const caldavCalendar = chosen.startsWith("caldav:") ? Number(chosen.slice(7)) : undefined;
+        const graphCalendar = chosen.startsWith("graph:") ? Number(chosen.slice(6)) : undefined;
         const [accountId, ...calParts] = chosen.split("|");
         createEvent.mutate(
           {
-            google: chosen && caldavCalendar === undefined ? { account_id: Number(accountId), calendar_id: calParts.join("|") } : undefined,
+            google:
+              chosen && caldavCalendar === undefined && graphCalendar === undefined
+                ? { account_id: Number(accountId), calendar_id: calParts.join("|") }
+                : undefined,
             caldav: caldavCalendar,
+            graph: graphCalendar,
             time_zone: browserTimeZone(),
             title: title.trim(),
             description: description.trim(),

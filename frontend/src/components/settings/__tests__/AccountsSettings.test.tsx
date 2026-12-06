@@ -78,6 +78,7 @@ let accounts: FetchAccount[] = [];
 let identities: Identity[] = [];
 let calendars: GoogleAccount[] = [];
 let oauth: string[] = [];
+let graph: { available: boolean; accounts: unknown[] } = { available: false, accounts: [] };
 let capabilities: string[] = [];
 let exportedAt: number | null = null;
 
@@ -114,6 +115,7 @@ describe("Accounts", () => {
     identities = [gmailIdentity, ownIdentity];
     calendars = [gmailCalendar, workCalendar];
     oauth = [];
+    graph = { available: false, accounts: [] };
     capabilities = ["fetch_accounts", "identity_smtp", "smtp_default"];
     exportedAt = null;
     window.history.replaceState(null, "", "/mail#/settings/accounts");
@@ -123,6 +125,7 @@ describe("Accounts", () => {
       if (path === "/fetch-accounts") return { accounts, lmtp: true, allow_plain: false, oauth };
       if (path === "/identities") return { identities };
       if (path === "/calendar/google") return { configured: true, accounts: calendars };
+      if (path === "/calendar/microsoft") return graph;
       if (path.startsWith("/fetch-accounts/autoconfig")) {
         const email = decodeURIComponent(path.split("email=")[1]);
         if (email.endsWith("@gmail.com")) {
@@ -167,6 +170,76 @@ describe("Accounts", () => {
     // A calendar-only Google account is a card of its own.
     const w = await card("anna@corp.example");
     expect(within(w).getByRole("switch", { name: "Receive" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("turns on a Microsoft account's calendar with a sign-in for calendar access, then lists its calendars", async () => {
+    const outlook: FetchAccount = { ...gmail, id: 3, name: "Outlook", host: "outlook.office365.com", username: "anna@outlook.example", auth: "microsoft" };
+    accounts = [outlook];
+    identities = [ownIdentity];
+    calendars = [];
+    oauth = ["microsoft"];
+    graph = { available: true, accounts: [] };
+    api.post.mockImplementation(async () => new Promise(() => {}));
+    const view = renderIt();
+    const o = await card("Outlook");
+    const sw = await within(o).findByRole("switch", { name: "Calendar" });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    expect(within(o).getByText(/sign in once more to allow calendar access/)).toBeDefined();
+    fireEvent.click(sw);
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        "/fetch-accounts/oauth/microsoft/start",
+        expect.objectContaining({ calendar: true, login_hint: "anna@outlook.example", receive: true }),
+      ),
+    );
+    view.unmount();
+
+    graph = {
+      available: true,
+      accounts: [
+        {
+          id: 9,
+          fetch_account_id: 3,
+          email: "anna@outlook.example",
+          status: "ok",
+          last_ok_at: now - 60,
+          last_attempt_at: now - 60,
+          error: null,
+          error_detail: null,
+          refreshing: false,
+          calendars: [
+            { id: 21, name: "Calendar", color: "red", visible: true, can_write: true, is_primary: true, owner: null, events: 12 },
+            { id: 22, name: "Birthdays", color: "purple", visible: false, can_write: false, is_primary: false, owner: null, events: 3 },
+          ],
+        },
+      ],
+    };
+    api.put.mockResolvedValue({});
+    renderIt();
+    const o2 = await card("Outlook");
+    expect((await within(o2).findByRole("switch", { name: "Calendar" })).getAttribute("aria-checked")).toBe("true");
+    expect(within(o2).getByTestId("graph-status").textContent).toMatch(/Synced/);
+    const list = within(o2).getByTestId("graph-calendars");
+    expect(within(list).getByText("read-only")).toBeDefined();
+    fireEvent.click(within(list).getByRole("checkbox", { name: "Show Birthdays in the calendar" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/calendar/microsoft/9/calendars/22", { visible: true }));
+  });
+
+  it("asks a Microsoft account to sign in again when calendar access is missing", async () => {
+    accounts = [{ ...gmail, id: 3, name: "Outlook", host: "outlook.office365.com", username: "anna@outlook.example", auth: "microsoft" }];
+    identities = [ownIdentity];
+    calendars = [];
+    oauth = ["microsoft"];
+    graph = {
+      available: true,
+      accounts: [
+        { id: 9, fetch_account_id: 3, email: "anna@outlook.example", status: "needs_consent", last_ok_at: null, last_attempt_at: now, error: "needs_consent", error_detail: null, refreshing: false, calendars: [] },
+      ],
+    };
+    renderIt();
+    const o = await card("Outlook");
+    expect((await within(o).findByTestId("graph-status")).textContent).toMatch(/administrator's approval/);
+    expect(within(o).getByRole("button", { name: "Sign in" })).toBeDefined();
   });
 
   it("switches receiving and sending, and sends through the account's own server", async () => {

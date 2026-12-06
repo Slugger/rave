@@ -1,7 +1,8 @@
 # Calendar
 
 Rave has a calendar next to the mail, in the same window and on the phone. It shows Rave's own
-events together with the calendars of your connected Google accounts, your CalDAV accounts
+events together with the calendars of your connected Google and Microsoft (Outlook.com,
+Microsoft 365) accounts, your CalDAV accounts
 (Nextcloud, iCloud, Fastmail, Radicale, Baïkal...) and the calendars you subscribe to, so one view
 holds everything.
 
@@ -31,6 +32,9 @@ holds everything.
   the account's calendars shown next to the others and kept in sync every 15 minutes unless you
   choose otherwise. Events in calendars the server lets you change are created, edited and
   deleted from Rave too (two-way). See [CalDAV accounts](#caldav-accounts-nextcloud-icloud-fastmail-radicale).
+- **Outlook.com and Microsoft 365 calendars** of a connected Microsoft account, two-way, with
+  Teams links, invitation answers and Outlook's reminders. See
+  [Outlook.com and Microsoft 365 calendars](#outlookcom-and-microsoft-365-calendars).
 - **Calendar subscriptions**: a calendar at a web address (`.ics` or `webcal://`) shown read-only
   next to the others: holidays, sports fixtures, school schedules, another calendar's "secret
   address in iCal format" (Google, Outlook, Proton). Rave fetches it on a schedule (every 6 hours
@@ -210,11 +214,73 @@ Changing events (two-way):
   50 per user.
 - Not available in the public demo (it would sign in to other servers).
 
+## Outlook.com and Microsoft 365 calendars
+
+For a connected **Microsoft** account (Outlook.com, Hotmail, Live or Microsoft 365, signed in with
+*Sign in with Microsoft*), Rave shows and changes its calendars through Microsoft Graph.
+
+1. Settings → My account → **Accounts** → open the Microsoft account's card → turn **Calendar** on.
+2. Microsoft asks you to sign in once more and to allow Rave to *read and write your calendars*
+   (the mail permissions you gave before are kept). Sign in as the same account: another account
+   is refused.
+3. Back in Rave the card lists the account's calendars with a checkbox to show or hide each one
+   and a colour; the default calendar is marked *primary*, calendars Outlook does not let you
+   change (birthdays, holidays, calendars shared with you read-only) *read-only*. The events
+   appear within a few seconds, marked *From ‹account› · ‹calendar›*.
+4. **New events** can go into any shown calendar you may change (*Calendar* in the event form).
+   **Edit** and **Delete** work as for Rave's own events, with *this occurrence*, *this and
+   following* and *all occurrences* for repeating ones.
+
+How it works and what to know:
+
+- **No second password or token.** The calendar uses the account's own sign-in: Rave asks
+  Microsoft for a calendar token with the refresh token it already keeps for mail. A new refresh
+  token from Microsoft is stored for the account, so mail and calendar keep working with it.
+- **Calendar access refused** (the permission was never given, was withdrawn, or an administrator
+  must approve it first): the calendar stops and the card says so with a *Sign in* button. **Mail
+  is not affected.**
+- **Syncing** every 10 minutes asks only for what changed (Graph delta queries) in a window from a
+  year back to two years ahead; *Sync now* runs at once, at most once a minute. If Graph asks Rave
+  to slow down, it waits as long as asked. A failed sync keeps the last copy and tries again after
+  a minute, then less often (up to 30 minutes).
+- **Repeating events** come from Outlook already expanded; Rave remembers each series' rule, so the
+  event shows how it repeats and *this / following / all* work:
+  - *this occurrence* changes or deletes only that occurrence;
+  - *all occurrences* changes the series; a moved occurrence moves the series by as much, on the
+    wall clock, so 09:00 stays 09:00 across daylight saving;
+  - *this and following*: Outlook cannot split a series, so Rave ends the series the day before
+    and creates a new one from this occurrence with the same title, text, place, guests and
+    reminder. A **Teams meeting** in the new series gets a new Teams meeting (a new join link);
+    the guests receive invitations for the new series.
+- **Repetitions Outlook cannot express** are refused with the reason before anything is sent: a
+  daily repetition limited to some weekdays, a monthly one on the last or several days of the
+  month, the fifth weekday of a month, a yearly one in several months.
+- **Only what you change is sent.** Changing the title sends only the title; the description is
+  sent only when you change it (as plain text), so a Teams meeting's join information stays.
+- **Meetings someone else organizes** cannot be edited. The event shows **Yes / Maybe / No**;
+  your answer goes to the organizer. Deleting such a meeting declines it (the organizer is told).
+  Answering an occurrence of a repeating meeting answers the whole series.
+- **Teams and other online meetings**: the event shows *Join meeting* with the meeting's link
+  (https links only).
+- **Reminders**: an event's Outlook reminder (on, and how long before) is pushed like Google's;
+  the reminder chosen in the event form is saved in Outlook.
+- Times are written in your browser's time zone under its Windows name (Outlook's), e.g.
+  Europe/Stockholm as *W. Europe Standard Time*. A repeating event in a zone without a Windows
+  equivalent is refused; single events are then written in UTC.
+- Removing the account, or turning Calendar off, removes its calendars from Rave; nothing changes
+  in Outlook, and the calendar permission stays granted at Microsoft until you remove it in your
+  Microsoft account (*Privacy → Apps and services*) or the administrator does.
+- Requires Microsoft sign-in set up on the server with the **Calendars.ReadWrite** permission
+  (see [Other accounts](other-accounts.md#sign-in-with-google--microsoft-oauth-20)). **Work and
+  school accounts:** many organizations let users allow calendar access themselves; others
+  require an **administrator's consent** for the app first (Microsoft then shows *Need admin
+  approval*). The administrator grants it once for everyone in Microsoft Entra admin center →
+  Enterprise applications → the app → Permissions → *Grant admin consent*.
+- Not available in the public demo.
+
 ## Coming next
 
 More calendar work is on the [roadmap](../ROADMAP.md), in this order:
 
-1. **Outlook.com and Microsoft 365** calendars through the Microsoft account you already connect
-   for mail.
-2. **Invitations from CalDAV calendars**: Rave mailing invitations and updates to guests for
+1. **Invitations from CalDAV calendars**: Rave mailing invitations and updates to guests for
    servers that do not send them themselves, and applying updates that arrive by mail.

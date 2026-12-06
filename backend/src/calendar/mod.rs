@@ -3,6 +3,8 @@ pub mod caldav_accounts;
 pub mod dav;
 pub mod feed;
 pub mod google;
+pub mod graph;
+pub mod graph_accounts;
 pub mod http;
 pub mod ical_edit;
 pub mod ics;

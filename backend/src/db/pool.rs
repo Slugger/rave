@@ -314,6 +314,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (81, include_str!("../../migrations/V081__recurring_events.sql")),
     (82, include_str!("../../migrations/V082__caldav_accounts.sql")),
     (83, include_str!("../../migrations/V083__caldav_write.sql")),
+    (84, include_str!("../../migrations/V084__graph_calendars.sql")),
 ];
 
 #[cfg(test)]
@@ -429,6 +430,42 @@ mod tests {
         let (id, kind, rid): (String, String, Option<String>) =
             conn.query_row("SELECT id, kind, recurrence_id FROM remote_events", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
         assert_eq!((id.as_str(), kind.as_str(), rid), ("cal:1:k1", "caldav", None));
+    }
+
+    /// V084 rebuilds the calendar source tables (a `graph` kind) keeping
+    /// every source, calendar, event and CalDAV object with its ids.
+    #[test]
+    fn graph_migration_keeps_sources_and_objects() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        for &(version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < 84) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {version};")).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO cal_sources (id, kind, name, url_enc, login, secret_enc, origins) VALUES (4, 'caldav', 'Server', x'01', 'alex', x'02', '[]');
+             INSERT INTO cal_calendars (id, source_id, remote_id, name, can_write, writable, sync_token) VALUES (9, 4, 'https://dav.example.com/a/', 'A', 1, 1, 'tok');
+             INSERT INTO cal_objects (calendar_id, href, url_path, etag, raw) VALUES (9, '/a/x.ics', '/a/x.ics', '\"1\"', 'BEGIN:VCALENDAR');
+             INSERT INTO cal_events (calendar_id, event_id, summary, start_time, end_time, object_href, recurrence_id, rrule)
+                 VALUES (9, 'k1', 'Kept', '2027-01-01T09:00:00Z', '2027-01-01T10:00:00Z', '/a/x.ics', 'T20270101T090000', 'FREQ=DAILY');",
+        )
+        .unwrap();
+        let (_, v84) = MIGRATIONS.iter().find(|(v, _)| *v == 84).unwrap();
+        conn.execute_batch(v84).unwrap();
+        let (login, token, raw): (String, String, String) = conn
+            .query_row(
+                "SELECT s.login, c.sync_token, o.raw FROM cal_sources s JOIN cal_calendars c ON c.source_id = s.id JOIN cal_objects o ON o.calendar_id = c.id",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((login.as_str(), token.as_str(), raw.as_str()), ("alex", "tok", "BEGIN:VCALENDAR"));
+        let (id, series, guest): (String, String, i64) =
+            conn.query_row("SELECT id, series_id, guest_copy FROM remote_events", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!((id.as_str(), series.as_str(), guest), ("cal:9:k1", "9:/a/x.ics", 0));
+        conn.execute("INSERT INTO cal_sources (kind, name, url_enc, fetch_account_id) VALUES ('graph', 'Outlook', x'', 3)", []).unwrap();
+        let next: i64 = conn.query_row("SELECT MAX(id) FROM cal_sources", [], |r| r.get(0)).unwrap();
+        assert_eq!(next, 5, "ids go on after the kept ones");
     }
 
     /// V069 links what belongs to one account in databases from before it:

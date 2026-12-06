@@ -97,10 +97,19 @@ pub async fn get_event(
     .await
     .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
 
-    match event {
-        Some(e) => Ok(Json(e).into_response()),
-        None => Err(AppError::NotFound(format!("Event '{id}' not found"))),
+    let Some(mut event) = event else { return Err(AppError::NotFound(format!("Event '{id}' not found"))) };
+    // A CalDAV meeting someone else organizes: no editing, an answer instead.
+    if event.source == "caldav" {
+        let me = my_addresses(&db_pool_manager, &session).await;
+        let eid = id.clone();
+        if let Ok(Some((guest, answer))) =
+            db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |c| crate::calendar::caldav_accounts::edit::viewer_state(c, &eid, &me)).await
+        {
+            event.guest_copy = guest;
+            event.my_response = answer;
+        }
     }
+    Ok(Json(event).into_response())
 }
 
 /// `POST /api/calendar/events`
@@ -123,6 +132,9 @@ pub struct CreateEventBody {
     /// Or in this CalDAV calendar (`cal_calendars.id`).
     #[serde(default)]
     pub caldav: Option<i64>,
+    /// Or in this Outlook / Microsoft 365 calendar (`cal_calendars.id`).
+    #[serde(default)]
+    pub graph: Option<i64>,
     /// IANA zone of the event's local times (the browser's), for Google.
     #[serde(default)]
     pub time_zone: Option<String>,
@@ -181,7 +193,7 @@ fn google_refusal(e: String) -> AppError {
 pub async fn create_event(
     Extension(session): Extension<SessionState>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
-    Json(CreateEventBody { event: mut body, google, caldav, time_zone }): Json<CreateEventBody>,
+    Json(CreateEventBody { event: mut body, google, caldav, graph, time_zone }): Json<CreateEventBody>,
 ) -> Result<Response, AppError> {
     if body.title.trim().is_empty() {
         return Err(AppError::BadRequest("Title is required".to_string()));
@@ -215,6 +227,14 @@ pub async fn create_event(
                 tracing::warn!(error = %e, "Creating Google event failed");
                 google_refusal(e)
             })?;
+        let resp = google_event_response(&db_pool_manager, &session.user_hash, id).await?;
+        return Ok((axum::http::StatusCode::CREATED, resp).into_response());
+    }
+
+    if let Some(calendar) = graph {
+        let zone = form_zone(&db_pool_manager, &session.user_hash, time_zone.as_deref()).await;
+        let input = edit_input(&body, zone);
+        let id = graph_service()?.create_event(&session.user_hash, calendar, &input).await.map_err(caldav_refusal)?;
         let resp = google_event_response(&db_pool_manager, &session.user_hash, id).await?;
         return Ok((axum::http::StatusCode::CREATED, resp).into_response());
     }
@@ -274,6 +294,31 @@ pub async fn update_event(
     Json(UpdateEventBody { event: mut body, time_zone }): Json<UpdateEventBody>,
 ) -> Result<Response, AppError> {
     body.recurrence_rule = checked_rule(body.recurrence_rule.take())?;
+    if is_graph_event(&db_pool_manager, &session.user_hash, &id).await? {
+        let current = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
+            let id = id.clone();
+            move |conn| crate::calendar::store::get_event(conn, &id)
+        })
+        .await
+        .map_err(AppError::InternalError)?
+        .ok_or_else(|| AppError::NotFound(format!("Event '{id}' not found")))?;
+        let zone = form_zone(&db_pool_manager, &session.user_hash, time_zone.as_deref()).await;
+        let input = crate::calendar::caldav_accounts::edit::EventInput {
+            title: body.title.unwrap_or(current.title),
+            description: body.description.unwrap_or(current.description),
+            location: body.location.unwrap_or(current.location),
+            start: body.start_time.unwrap_or(current.start_time),
+            end: body.end_time.unwrap_or(current.end_time),
+            all_day: body.all_day.unwrap_or(current.all_day),
+            zone,
+            meeting_url: None,
+            attendees: attendee_list(&body.attendees.unwrap_or(current.attendees)),
+            rule: body.recurrence_rule,
+            reminder_minutes: body.reminder_minutes,
+        };
+        let new_id = graph_service()?.update_event(&session.user_hash, &id, &input, scope).await.map_err(caldav_refusal)?;
+        return google_event_response(&db_pool_manager, &session.user_hash, new_id).await;
+    }
     if crate::calendar::store::parse_cal_id(&id).is_some() {
         let svc = caldav_service()?;
         let current = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
@@ -357,6 +402,35 @@ fn read_only() -> AppError {
     }
 }
 
+/// Microsoft calendars (not in demo mode, nor without Microsoft sign-in).
+fn graph_service() -> Result<&'static Arc<crate::calendar::graph_accounts::GraphAccounts>, AppError> {
+    crate::calendar::graph_accounts::global().ok_or_else(read_only)
+}
+
+/// Whether an id names an event of an Outlook / Microsoft 365 calendar.
+async fn is_graph_event(pool: &db::pool::DbPoolManager, user_hash: &str, id: &str) -> Result<bool, AppError> {
+    let Some((cal, _)) = crate::calendar::store::parse_cal_id(id) else { return Ok(false) };
+    let kind = db::pool::with_user_db(pool, user_hash, move |c| crate::calendar::store::calendar_kind(c, cal)).await.map_err(AppError::InternalError)?;
+    Ok(kind.as_deref() == Some("graph"))
+}
+
+/// A new event from the form as the calendar writers take it.
+fn edit_input(body: &CreateEvent, zone: chrono_tz::Tz) -> crate::calendar::caldav_accounts::edit::EventInput {
+    crate::calendar::caldav_accounts::edit::EventInput {
+        title: body.title.clone(),
+        description: body.description.clone(),
+        location: body.location.clone(),
+        start: body.start_time.clone(),
+        end: body.end_time.clone(),
+        all_day: body.all_day,
+        zone,
+        meeting_url: body.meeting_url.clone(),
+        attendees: attendee_list(&body.attendees),
+        rule: body.recurrence_rule.clone(),
+        reminder_minutes: body.reminder_minutes,
+    }
+}
+
 /// CalDAV accounts (not in demo mode, where every `cal:` event is read-only).
 fn caldav_service() -> Result<&'static Arc<crate::calendar::caldav_accounts::CalDavAccounts>, AppError> {
     crate::calendar::caldav_accounts::global().ok_or_else(read_only)
@@ -425,6 +499,10 @@ pub async fn delete_event(
     Path(id): Path<String>,
     Query(ScopeQuery { scope }): Query<ScopeQuery>,
 ) -> Result<Response, AppError> {
+    if is_graph_event(&db_pool_manager, &session.user_hash, &id).await? {
+        graph_service()?.delete_event(&session.user_hash, &id, scope).await.map_err(caldav_refusal)?;
+        return Ok(Json(serde_json::json!({ "status": "deleted" })).into_response());
+    }
     if crate::calendar::store::parse_cal_id(&id).is_some() {
         let me = my_addresses(&db_pool_manager, &session).await;
         caldav_service()?.delete_event(&session.user_hash, &id, scope, &me).await.map_err(caldav_refusal)?;
@@ -715,6 +793,10 @@ pub async fn respond(
     Path(id): Path<String>,
     Json(body): Json<RespondBody>,
 ) -> Result<Response, AppError> {
+    if is_graph_event(&services.db_pool_manager, &session.user_hash, &id).await? {
+        graph_service()?.respond(&session.user_hash, &id, &body.response).await.map_err(caldav_refusal)?;
+        return Ok(Json(serde_json::json!({ "status": "ok", "response": body.response, "via": "microsoft" })).into_response());
+    }
     if crate::calendar::store::parse_cal_id(&id).is_some() {
         let answer = match body.response.as_str() {
             "accepted" => crate::calendar::invite::PartStat::Accepted,

@@ -2700,6 +2700,13 @@
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong"
       }
+    },
+    "microsoft": {
+      "calendarOff": "De agenda's van dit Microsoft-account in Rave tonen. Je meldt je nog een keer aan om toegang tot de agenda te geven.",
+      "notConfigured": "Outlook-agenda's zijn niet ingesteld op deze server.",
+      "needsMicrosoftSignIn": "Voor de agenda moet het account met Microsoft zijn aangemeld (niet met een app-wachtwoord).",
+      "needsConsent": "Toegang tot de agenda is niet gegeven (of ingetrokken). Meld je opnieuw aan om die toe te staan; een werkaccount heeft mogelijk goedkeuring van een beheerder nodig.",
+      "confirmOff": "De agenda van {email} uitschakelen? De agenda's verdwijnen uit Rave; in Outlook verandert niets."
     }
   },
   "demo": {

@@ -30,6 +30,14 @@
 //!   in the WebView, where the cookie is. Nothing completes without it.
 //! - One token renewal per account at a time; a rotated refresh token is
 //!   stored only if the stored one is still the one renewed with.
+//! - Microsoft calendars (`calendar::graph_accounts`): turning Calendar on
+//!   signs in again with `https://graph.microsoft.com/Calendars.ReadWrite`
+//!   added (incremental consent, same app). The code is redeemed for the
+//!   Outlook resource as before; Graph access tokens come from refreshing the
+//!   same refresh token with the Graph scope (Microsoft refresh tokens are
+//!   not tied to one resource), cached apart from the mail token. A refused
+//!   Graph refresh is the calendar's problem ("needs consent"), never the
+//!   mail account's.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -185,14 +193,46 @@ fn url_encode(s: &str) -> String {
 
 type TokenKey = (String, i64);
 
-/// Access tokens in memory: (user, account) → (token, expires at), and one
-/// renewal lock per account.
+/// The resource an access token is for: the mail account's own (IMAP and
+/// SMTP), or Microsoft Graph calendars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Resource {
+    Mail,
+    Graph,
+}
+
+/// (user, account, resource) of a cached access token.
+type ResourceKey = (String, i64, Resource);
+
+/// Microsoft Graph's calendar scope, asked for when Calendar is turned on.
+pub const GRAPH_CALENDAR_SCOPE: &str = "https://graph.microsoft.com/Calendars.ReadWrite";
+
+/// Access tokens in memory: (user, account, resource) → (token, expires
+/// at), and one renewal lock per account (shared by its resources, so
+/// renewals of one refresh token never overlap).
 #[derive(Default)]
-pub struct TokenCache(Mutex<HashMap<TokenKey, (String, i64)>>, Mutex<HashMap<TokenKey, Arc<tokio::sync::Mutex<()>>>>);
+pub struct TokenCache(
+    Mutex<HashMap<ResourceKey, (String, i64)>>,
+    Mutex<HashMap<TokenKey, Arc<tokio::sync::Mutex<()>>>>,
+);
 
 impl TokenCache {
-    fn valid(&self, key: &TokenKey) -> Option<String> {
-        self.0.lock().unwrap().get(key).filter(|(_, exp)| *exp > now() + 120).map(|(t, _)| t.clone())
+    fn valid(&self, key: &TokenKey, resource: Resource) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(&(key.0.clone(), key.1, resource))
+            .filter(|(_, exp)| *exp > now() + 120)
+            .map(|(t, _)| t.clone())
+    }
+
+    fn put(&self, key: &TokenKey, resource: Resource, token: &str, expires_in: i64) {
+        self.0.lock().unwrap().insert((key.0.clone(), key.1, resource), (token.into(), now() + expires_in.max(60)));
+    }
+
+    /// Forget an account's Graph token (consent withdrawn or refused).
+    pub fn forget_graph(&self, user_hash: &str, account: i64) {
+        self.0.lock().unwrap().remove(&(user_hash.to_string(), account, Resource::Graph));
     }
 
     fn renewal_lock(&self, key: &TokenKey) -> Arc<tokio::sync::Mutex<()>> {
@@ -201,7 +241,7 @@ impl TokenCache {
 
     /// Drop a shut-down user's tokens.
     pub fn forget_user(&self, user_hash: &str) {
-        self.0.lock().unwrap().retain(|(u, _), _| u != user_hash);
+        self.0.lock().unwrap().retain(|(u, _, _), _| u != user_hash);
         self.1.lock().unwrap().retain(|(u, _), _| u != user_hash);
     }
 }
@@ -236,9 +276,12 @@ impl FetchService {
         let state = State { user: user.into(), provider: p.id.into(), exp: now() + STATE_TTL_SECS, nonce: nonce.clone(), login: login.into(), options, app };
         let sealed = self.states.seal("oauth-state", &serde_json::to_vec(&state).expect("state json"));
         let sealed = format!("{STATE_PREFIX}{}", B64.encode(sealed));
-        // One Google sign-in for mail and calendar when both are asked for.
+        // One Google sign-in for mail and calendar when both are asked for;
+        // Microsoft: consent for Graph calendars added to the mail scopes.
         let scope = if p.id == "google" && state.options.calendar {
             format!("{} {}", p.scope, crate::calendar::google::CALENDAR_SCOPE)
+        } else if p.id == "microsoft" && state.options.calendar {
+            format!("{} {GRAPH_CALENDAR_SCOPE}", p.scope)
         } else {
             p.scope.to_string()
         };
@@ -298,20 +341,30 @@ impl FetchService {
         if !status.is_success() {
             // invalid_grant: revoked, expired, or the password changed.
             let code = if text.contains("invalid_grant") { codes::AUTH_FAILED } else { codes::PROTOCOL };
-            return Err(FetchError::new(code, "The sign-in was not accepted; sign in again").with_detail(format!("{status}")));
+            let error = serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
+                .filter(|e| e.len() < 64 && e.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+            let detail = match error {
+                Some(e) => format!("{status} {e}"),
+                None => format!("{status}"),
+            };
+            return Err(FetchError::new(code, "The sign-in was not accepted; sign in again").with_detail(detail));
         }
         serde_json::from_str(&text).map_err(|e| FetchError::new(codes::PROTOCOL, "Unexpected answer from the sign-in service").with_detail(e.to_string()))
     }
 
-    /// Exchange the code from the callback: (address, refresh token, access token, expires in).
-    pub async fn oauth_exchange(&self, provider: &str, code: &str, verifier: &str) -> Result<(String, String, String, i64), FetchError> {
+    /// Exchange the code from the callback: (address, refresh token, access
+    /// token, expires in). `calendar`: the sign-in also asked for Graph
+    /// calendars (Microsoft), so the code is redeemed naming the mail
+    /// resource's scopes (one resource per token).
+    pub async fn oauth_exchange(&self, provider: &str, code: &str, verifier: &str, calendar: bool) -> Result<(String, String, String, i64), FetchError> {
         let p = self.provider(provider).ok_or_else(|| FetchError::new(codes::INVALID, "This sign-in is not set up"))?.clone();
-        let t = self
-            .token_request(
-                &p,
-                &[("grant_type", "authorization_code"), ("code", code), ("redirect_uri", p.redirect_uri.as_str()), ("code_verifier", verifier)],
-            )
-            .await?;
+        let mut form = vec![("grant_type", "authorization_code"), ("code", code), ("redirect_uri", p.redirect_uri.as_str()), ("code_verifier", verifier)];
+        if calendar && p.id == "microsoft" {
+            form.push(("scope", p.scope));
+        }
+        let t = self.token_request(&p, &form).await?;
         let email = t
             .id_token
             .as_deref()
@@ -324,19 +377,19 @@ impl FetchService {
     }
 
     pub fn cache_token(&self, user: &str, id: i64, token: &str, expires_in: i64) {
-        self.tokens.0.lock().unwrap().insert((user.into(), id), (token.into(), now() + expires_in.max(60)));
+        self.tokens.put(&(user.into(), id), Resource::Mail, token, expires_in);
     }
 
     /// A valid access token for an OAuth account, renewed when needed. One
     /// renewal per account at a time: the others wait and take its token.
     pub async fn access_token(&self, user: &str, account: &crate::db::fetch_accounts::FetchAccount) -> Result<String, FetchError> {
         let key = (user.to_string(), account.id);
-        if let Some(token) = self.tokens.valid(&key) {
+        if let Some(token) = self.tokens.valid(&key, Resource::Mail) {
             return Ok(token);
         }
         let lock = self.tokens.renewal_lock(&key);
         let _one = lock.lock().await;
-        if let Some(token) = self.tokens.valid(&key) {
+        if let Some(token) = self.tokens.valid(&key, Resource::Mail) {
             return Ok(token);
         }
         // The stored refresh token as it is now (another renewal may have rotated it).
@@ -347,20 +400,78 @@ impl FetchService {
             .clone();
         let (refresh, legacy) = self.open_secret(user, &account)?;
         let t = self.token_request(&p, &[("grant_type", "refresh_token"), ("refresh_token", refresh.as_str())]).await?;
-        match t.refresh_token.filter(|r| *r != refresh) {
+        self.keep_rotated(user, &account, &refresh, legacy, t.refresh_token.as_deref()).await;
+        self.cache_token(user, account.id, &t.access_token, t.expires_in);
+        Ok(t.access_token)
+    }
+
+    /// Store a refresh token the provider rotated, only if the stored one is
+    /// still the one renewed with (compare-and-set: mail and calendar renew
+    /// the same token).
+    async fn keep_rotated(&self, user: &str, account: &crate::db::fetch_accounts::FetchAccount, refresh: &str, legacy: bool, new: Option<&str>) {
+        match new.filter(|r| *r != refresh) {
             Some(rotated) => {
-                if !self.store_secret(user, account.id, account.password_enc.clone(), &rotated).await {
+                if !self.store_secret(user, account.id, account.password_enc.clone(), rotated).await {
                     tracing::warn!(account = account.id, "Other accounts: refresh token changed meanwhile, rotated one not stored");
                 }
             }
             None if legacy => {
-                self.store_secret(user, account.id, account.password_enc.clone(), &refresh).await;
+                self.store_secret(user, account.id, account.password_enc.clone(), refresh).await;
             }
             None => {}
         }
-        self.cache_token(user, account.id, &t.access_token, t.expires_in);
+    }
+
+    /// A Microsoft Graph access token for a Microsoft account's calendars:
+    /// its refresh token renewed with the Graph calendar scope. A refusal
+    /// (consent missing or withdrawn, the grant revoked) is
+    /// [`GraphTokenError::NeedsConsent`] and changes nothing about the mail
+    /// account.
+    pub async fn graph_access_token(&self, user: &str, account_id: i64) -> Result<String, GraphTokenError> {
+        let key = (user.to_string(), account_id);
+        if let Some(token) = self.tokens.valid(&key, Resource::Graph) {
+            return Ok(token);
+        }
+        let lock = self.tokens.renewal_lock(&key);
+        let _one = lock.lock().await;
+        if let Some(token) = self.tokens.valid(&key, Resource::Graph) {
+            return Ok(token);
+        }
+        let account = self.load(user, account_id).await.map_err(|e| GraphTokenError::Unavailable(e.to_string()))?;
+        if account.auth != "microsoft" {
+            return Err(GraphTokenError::NeedsConsent("not a Microsoft sign-in".into()));
+        }
+        let p = self.provider("microsoft").ok_or(GraphTokenError::NotSetUp)?.clone();
+        let (refresh, legacy) = self.open_secret(user, &account).map_err(|_| GraphTokenError::NeedsConsent("unreadable".into()))?;
+        let scope = format!("{GRAPH_CALENDAR_SCOPE} offline_access");
+        let t = match self
+            .token_request(&p, &[("grant_type", "refresh_token"), ("refresh_token", refresh.as_str()), ("scope", scope.as_str())])
+            .await
+        {
+            Ok(t) => t,
+            Err(e) => {
+                let detail = e.detail.clone().unwrap_or_default();
+                let refused = e.code == codes::AUTH_FAILED
+                    || ["invalid_scope", "consent_required", "interaction_required", "unauthorized_client"].iter().any(|c| detail.contains(c));
+                return Err(if refused { GraphTokenError::NeedsConsent(detail) } else { GraphTokenError::Unavailable(e.to_string()) });
+            }
+        };
+        self.keep_rotated(user, &account, &refresh, legacy, t.refresh_token.as_deref()).await;
+        self.tokens.put(&key, Resource::Graph, &t.access_token, t.expires_in);
         Ok(t.access_token)
     }
+}
+
+/// Why no Graph token could be had.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GraphTokenError {
+    /// The account has not granted calendar access (or no longer does):
+    /// turning Calendar on again asks for it.
+    NeedsConsent(String),
+    /// The sign-in service failed or could not be reached: try later.
+    Unavailable(String),
+    /// Microsoft sign-in is not set up on this server.
+    NotSetUp,
 }
 
 /// HTTP client for the token endpoints.
@@ -434,6 +545,28 @@ mod tests {
         let (url, _) = svc.oauth_start("google", "ab12", "anna@here", opts, false).unwrap();
         assert!(url.contains("scope=openid%20email%20https%3A%2F%2Fmail.google.com%2F%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar&"));
         assert!(url.contains("login_hint=anna%40gmail.com"));
+    }
+
+    #[test]
+    fn microsoft_calendar_asks_for_the_graph_scope_too() {
+        let mut svc = svc_with_providers();
+        svc.oauth.push(Provider {
+            id: "microsoft",
+            client_id: "mcid".into(),
+            client_secret: "msec".into(),
+            redirect_uri: "https://rave.example/api/fetch-accounts/oauth/microsoft/callback".into(),
+            auth_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize".into(),
+            token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token".into(),
+            scope: "offline_access openid email https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send",
+            imap_host: "outlook.office365.com",
+            imap_port: 993,
+        });
+        let (url, _) = svc.oauth_start("microsoft", "ab12", "anna@here", Options::default(), false).unwrap();
+        assert!(!url.contains("graph.microsoft.com"), "mail only: no calendar consent asked");
+        let opts = Options { calendar: true, login_hint: Some("anna@outlook.example".into()), ..Options::default() };
+        let (url, _) = svc.oauth_start("microsoft", "ab12", "anna@here", opts, false).unwrap();
+        assert!(url.contains("SMTP.Send%20https%3A%2F%2Fgraph.microsoft.com%2FCalendars.ReadWrite&"), "{url}");
+        assert!(url.contains("login_hint=anna%40outlook.example"));
     }
 
     #[test]

@@ -73,7 +73,7 @@ The essentials:
 | `LMTP_PORT` | `24` | LMTP port. |
 | `LMTP_RECIPIENT` | `{login}` | LMTP recipient template: `{login}` or `{local}` (before the @), e.g. `{local}@example.com`. |
 | `IDENTITY_SMTP_ENABLED` | `true` | Settings → My account: *Send* on a connected account, *Send through* on an address: send an identity's mail through a connected account or another SMTP server. |
-| `MICROSOFT_CLIENT_ID` | none | Azure app for *Sign in with Microsoft* (Outlook.com/Hotmail need it); all three must be set. |
+| `MICROSOFT_CLIENT_ID` | none | Azure app for *Sign in with Microsoft* (Outlook.com/Hotmail need it) and Outlook calendars (with the delegated Graph permission `Calendars.ReadWrite`, see [Other accounts](other-accounts.md#sign-in-with-google--microsoft-oauth-20)); all three must be set. |
 | `MICROSOFT_CLIENT_SECRET` | none | Its secret. |
 | `MICROSOFT_REDIRECT_URI` | none | `https://<your host>/api/fetch-accounts/oauth/microsoft/callback`. |
 | `MICROSOFT_TENANT` | `common` | `common`, `consumers`, `organizations` or a tenant id. |

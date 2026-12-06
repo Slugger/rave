@@ -322,9 +322,41 @@ pub fn to_utc(tz: Tz, wall: NaiveDateTime) -> Option<chrono::DateTime<Utc>> {
         .map(|d| d.with_timezone(&Utc))
 }
 
+/// A Windows zone name for an IANA zone (what Microsoft Graph accepts for
+/// writes): the table's own entry, else the table zone whose offset is the
+/// same at every day of `year` (Europe/Stockholm → W. Europe Standard
+/// Time). `None` when none matches.
+pub fn windows_zone(tz: Tz, year: i32) -> Option<&'static str> {
+    if let Some((w, _)) = WINDOWS_ZONES.iter().find(|(_, i)| *i == tz.name()) {
+        return Some(w);
+    }
+    let offsets = |z: Tz| -> Vec<i32> {
+        (0..365)
+            .filter_map(|d| NaiveDate::from_yo_opt(year, d + 1))
+            .map(|day| z.offset_from_utc_datetime(&day.and_hms_opt(12, 0, 0).unwrap_or_default()).fix().local_minus_utc())
+            .collect()
+    };
+    let want = offsets(tz);
+    WINDOWS_ZONES
+        .iter()
+        .filter(|(w, _)| *w != "Coordinated Universal Time")
+        .find(|(_, iana)| iana.parse::<Tz>().is_ok_and(|z| offsets(z) == want))
+        .map(|(w, _)| *w)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_names_for_graph_writes() {
+        assert_eq!(windows_zone(chrono_tz::Europe::Berlin, 2027), Some("W. Europe Standard Time"));
+        assert_eq!(windows_zone(chrono_tz::Europe::Stockholm, 2027), Some("W. Europe Standard Time"));
+        assert_eq!(windows_zone(chrono_tz::America::New_York, 2027), Some("Eastern Standard Time"));
+        assert_eq!(windows_zone(chrono_tz::UTC, 2027), Some("UTC"));
+        assert_eq!(windows_zone(chrono_tz::Asia::Kathmandu, 2027), Some("Nepal Standard Time"));
+        assert_eq!(windows_zone(chrono_tz::Pacific::Chatham, 2027), None);
+    }
 
     fn vtimezone(text: &str) -> IcalTimeZone {
         let wrapped = format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{text}END:VCALENDAR\r\n");

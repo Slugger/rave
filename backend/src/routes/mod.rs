@@ -6,6 +6,7 @@ pub mod auth;
 pub mod mfa;
 pub mod calendar;
 pub mod calendar_caldav;
+pub mod calendar_graph;
 pub mod calendar_subscriptions;
 #[cfg(feature = "stickers")]
 pub mod stickers;
@@ -635,6 +636,10 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/calendar/caldav/{id}", put(calendar_caldav::update).delete(calendar_caldav::remove))
         .route("/calendar/caldav/{id}/refresh", post(calendar_caldav::refresh))
         .route("/calendar/caldav/{id}/calendars/{cal}", put(calendar_caldav::update_calendar))
+        .route("/calendar/microsoft", get(calendar_graph::list))
+        .route("/calendar/microsoft/{id}", delete(calendar_graph::remove))
+        .route("/calendar/microsoft/{id}/refresh", post(calendar_graph::refresh))
+        .route("/calendar/microsoft/{id}/calendars/{cal}", put(calendar_graph::update_calendar))
         .route(
             "/calendar/settings",
             get(calendar::get_calendar_settings)

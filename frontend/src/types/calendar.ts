@@ -22,8 +22,10 @@ export type CalendarEvent = {
   series_id?: string;
   /** The occurrence's original start (Rave's own calendar; a CalDAV occurrence's key). */
   recurrence_id?: string;
-  /** A Google event someone else organizes that guests may not change. */
+  /** A meeting someone else organizes that guests may not change (Google, Outlook, CalDAV). */
   guest_copy?: boolean;
+  /** Your answer to an invitation in an Outlook or CalDAV calendar (present when you can answer it there). */
+  my_response?: "accepted" | "tentative" | "declined" | "needsAction";
 };
 
 /** Which occurrences of a repeating event a change or deletion applies to. */
@@ -35,6 +37,8 @@ export type CreateEventRequest = {
   google?: { account_id: number; calendar_id: string };
   /** Or in this CalDAV calendar (its id among the account's calendars). */
   caldav?: number;
+  /** Or in this Outlook / Microsoft 365 calendar. */
+  graph?: number;
   /** IANA zone of local times (for Google). */
   time_zone?: string;
   title: string;

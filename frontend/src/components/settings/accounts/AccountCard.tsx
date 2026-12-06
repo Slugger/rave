@@ -17,11 +17,15 @@ import {
   type SendResult,
 } from "@/hooks/useFetchAccounts";
 import { useConnectGoogle, useDisconnectGoogle, useSelectGoogleCalendar, useSyncGoogle } from "@/hooks/useGoogleCalendars";
+import { useOAuthStart } from "@/hooks/useFetchAccounts";
+import { useGraphCalendars, useRefreshGraph, useRemoveGraph, useUpdateGraphCalendar, type GraphAccount } from "@/hooks/useGraphCalendars";
+import { caldavError } from "./CalDavAccountCard";
 import { errorMessage } from "@/lib/apiErrors";
 import { useTranslations } from "@/lib/i18n";
 import { formatNumber } from "@/lib/i18n/format";
 import { cn } from "@/lib/utils";
-import { getEventColorClasses } from "@/components/calendar/calendarUtils";
+import { EVENT_COLORS, getEventColorClasses } from "@/components/calendar/calendarUtils";
+import { ApiRequestError } from "@/lib/apiErrors";
 import type { Identity } from "@/types/identity";
 import { IdentityRow } from "../Identities";
 import { SendThroughForm } from "../SendThrough";
@@ -434,6 +438,142 @@ function MailService({ account, ctx }: { account: ConnectedAccount; ctx: Account
   );
 }
 
+/** The state of a Microsoft calendar in words. */
+function graphStatus(t: ReturnType<typeof useTranslations<"calendar.caldav">>, tm: ReturnType<typeof useTranslations<"calendar.microsoft">>, a: GraphAccount): string {
+  if (a.refreshing) return t("refreshing");
+  if (a.status === "needs_consent") return tm("needsConsent");
+  if (a.status === "pending") return t("pending");
+  if (a.status === "error") {
+    const code = a.error === "auth" ? "denied" : a.error;
+    const reason = t("notSynced", { reason: caldavError(t, code, a.error_detail) });
+    return a.last_ok_at ? `${reason}; ${t("lastGood", { time: formatAgo(a.last_ok_at) })}` : reason;
+  }
+  return a.last_ok_at ? t("synced", { time: formatAgo(a.last_ok_at) }) : t("pending");
+}
+
+const colorSelect =
+  "h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground outline-none focus:border-ring focus:ring-[3px] focus:ring-ring/50 dark:bg-input/30";
+
+/**
+ * Calendar of a Microsoft account (Outlook.com / Microsoft 365, through
+ * Microsoft Graph): turning it on signs in again to allow calendar access;
+ * then its calendars with show/hide and colours, the sync state and "Sync now".
+ */
+function MicrosoftCalendarService({ account, ctx }: { account: ConnectedAccount; ctx: AccountsContext }) {
+  const t = useTranslations("settings.accounts");
+  const tm = useTranslations("calendar.microsoft");
+  const tdav = useTranslations("calendar.caldav");
+  const tcal = useTranslations("calendar");
+  const tsc = useTranslations("settings.calendars");
+  const { data } = useGraphCalendars();
+  const start = useOAuthStart();
+  const remove = useRemoveGraph();
+  const refresh = useRefreshGraph();
+  const update = useUpdateGraphCalendar();
+  const mail = account.mail;
+  const source = mail ? data?.accounts.find((a) => a.fetch_account_id === mail.id) : undefined;
+
+  if (!data?.available || !ctx.oauth.includes("microsoft")) {
+    return <ServiceRow icon={CalendarDays} title={t("calendar")} description={tm("notConfigured")} />;
+  }
+  if (!mail || mail.auth !== "microsoft") {
+    return <ServiceRow icon={CalendarDays} title={t("calendar")} description={tm("needsMicrosoftSignIn")} />;
+  }
+
+  const turnOn = () =>
+    start.mutate(
+      {
+        provider: "microsoft",
+        options: {
+          name: mail.name,
+          fetch_spam: mail.fetch_spam,
+          apply_filters: mail.apply_filters,
+          cleanup_days: mail.cleanup_days,
+          backfill_days: null,
+          receive: mail.enabled,
+          calendar: true,
+          login_hint: account.email,
+        },
+      },
+      { onError: (e) => toast.error(errorMessage(e)) },
+    );
+  const toggle = (on: boolean) => {
+    if (on) turnOn();
+    else if (source && window.confirm(tm("confirmOff", { email: account.email }))) {
+      remove.mutate(source.id, { onError: (e) => toast.error(errorMessage(e)) });
+    }
+  };
+  const syncNow = () =>
+    source &&
+    refresh.mutate(source.id, {
+      onError: (e) => toast.error(e instanceof ApiRequestError && e.code === "CALENDAR_MICROSOFT_BUSY" ? tdav("busy") : errorMessage(e)),
+    });
+  const failing = source?.status === "error" || source?.status === "needs_consent";
+
+  return (
+    <ServiceRow
+      icon={CalendarDays}
+      title={t("calendar")}
+      description={source ? t("calendarOn") : tm("calendarOff")}
+      testId="service-calendar"
+      control={<Switch aria-label={t("calendar")} checked={source != null} disabled={start.isPending || remove.isPending} onChange={toggle} />}
+    >
+      {source && (
+        <>
+          <p className={cn("text-xs", failing ? "text-destructive" : "text-muted-foreground")} role="status" data-testid="graph-status">
+            {graphStatus(tdav, tm, source)}
+          </p>
+          {source.status === "needs_consent" && (
+            <Button variant="outline" size="sm" onClick={turnOn} disabled={start.isPending}>
+              {start.isPending && <Loader2 className="size-4 animate-spin" />}
+              {t("signIn")}
+            </Button>
+          )}
+          {source.calendars.length > 0 && (
+            <ul className="divide-y divide-border rounded-md border border-border bg-background" data-testid="graph-calendars">
+              {source.calendars.map((c) => (
+                <li key={c.id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+                    <input
+                      type="checkbox"
+                      checked={c.visible}
+                      aria-label={tdav("showCalendar", { name: c.name })}
+                      disabled={update.isPending}
+                      onChange={(e) => update.mutate({ account: source.id, calendar: c.id, visible: e.target.checked })}
+                    />
+                    <span className={cn("size-3 shrink-0 rounded-full", getEventColorClasses(c.color).dot)} aria-hidden />
+                    <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                  </label>
+                  {c.is_primary && <span className="text-[11px] text-muted-foreground">{tsc("primary")}</span>}
+                  {!c.can_write && <span className="text-[11px] text-muted-foreground">{tdav("readOnlyCalendar")}</span>}
+                  <span className="text-[11px] text-muted-foreground">{tdav("events", { count: c.events })}</span>
+                  <select
+                    aria-label={tdav("colorOf", { name: c.name })}
+                    className={colorSelect}
+                    value={c.color}
+                    onChange={(e) => update.mutate({ account: source.id, calendar: c.id, color: e.target.value })}
+                  >
+                    {EVENT_COLORS.map((col) => (
+                      <option key={col.value} value={col.value}>
+                        {tcal(`colors.${col.value}`)}
+                      </option>
+                    ))}
+                  </select>
+                </li>
+              ))}
+            </ul>
+          )}
+          {source.status !== "needs_consent" && (
+            <Button variant="outline" size="sm" onClick={syncNow} disabled={refresh.isPending || source.refreshing}>
+              <RefreshCw className={cn("size-4", (refresh.isPending || source.refreshing) && "animate-spin")} /> {tdav("refreshNow")}
+            </Button>
+          )}
+        </>
+      )}
+    </ServiceRow>
+  );
+}
+
 /** Calendar: Google's calendar connection (one sign-in with mail), or later. */
 function CalendarService({ account, ctx }: { account: ConnectedAccount; ctx: AccountsContext }) {
   const t = useTranslations("settings.accounts");
@@ -444,6 +584,9 @@ function CalendarService({ account, ctx }: { account: ConnectedAccount; ctx: Acc
   const sync = useSyncGoogle();
   const cal = account.calendar;
 
+  if (account.provider === "microsoft") {
+    return <MicrosoftCalendarService account={account} ctx={ctx} />;
+  }
   if (account.provider !== "google") {
     return <ServiceRow icon={CalendarDays} title={t("calendar")} description={t("calendarLater")} control={<ComingLater />} />;
   }

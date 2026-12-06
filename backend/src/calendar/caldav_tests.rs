@@ -1049,7 +1049,15 @@ async fn answering_an_invitation_sets_the_users_partstat() {
     fake.put("work", "invited.ics", INVITED);
     let (fake, f, _) = writable_setup(fake).await;
     let theirs = f.at("2027-03-06T10:00:00Z").await;
+    // Someone else's meeting: shown without editing, with the user's answer.
+    let state = |id: String| {
+        let me = me();
+        db::pool::with_user_db(&f.pool, USER, move |c| edit::viewer_state(c, &id, &me))
+    };
+    assert_eq!(state(theirs.id.clone()).await.unwrap(), Some((true, Some("needsAction".to_string()))));
     let done = f.svc.respond(USER, &theirs.id, "ACCEPTED", &me()).await.unwrap();
+    let theirs = f.at("2027-03-06T10:00:00Z").await;
+    assert_eq!(state(theirs.id.clone()).await.unwrap(), Some((true, Some("accepted".to_string()))));
     assert!(!done.scheduled, "no calendar-auto-schedule: the caller mails the reply");
     assert_eq!(done.attendee, LOGIN);
     let body = object(&fake, "work", "invited.ics").unwrap();

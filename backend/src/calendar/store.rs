@@ -11,7 +11,7 @@ use crate::db::calendar::TimeForm;
 
 const COLS: &str = "id, kind, ical_uid, summary, description, location, start_time, end_time, all_day, status,
     organizer, attendees, meeting_url, color, writable, is_primary, is_owner, reminders, guests,
-    recurrence, series_id, guest_copy, recurrence_id";
+    recurrence, series_id, guest_copy, recurrence_id, my_response";
 
 /// Rave's event colours (Tailwind 500 shades) and the nearest one to a calendar colour.
 pub const PALETTE: [(&str, (i32, i32, i32)); 8] = [
@@ -63,7 +63,8 @@ pub fn shown_times(start: String, end: String, all_day: bool) -> (String, String
 }
 
 /// What the API calls an event's source: `google` (writable), `google-readonly`,
-/// `caldav` (a CalDAV calendar the user may write to), `caldav-readonly` or
+/// `caldav` (a CalDAV calendar the user may write to), `caldav-readonly`,
+/// `graph` / `graph-readonly` (Outlook.com / Microsoft 365) or
 /// `subscription` (an ICS feed, read-only).
 fn source_name(kind: &str, writable: bool) -> &'static str {
     match (kind, writable) {
@@ -71,6 +72,8 @@ fn source_name(kind: &str, writable: bool) -> &'static str {
         ("google", false) => "google-readonly",
         ("caldav", true) => "caldav",
         ("caldav", false) => "caldav-readonly",
+        ("graph", true) => "graph",
+        ("graph", false) => "graph-readonly",
         _ => "subscription",
     }
 }
@@ -110,6 +113,7 @@ fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<(Option<String>, db::
             recurrence_id: r.get(22)?,
             guest_copy: r.get::<_, i64>(21)? != 0,
             exdates: None,
+            my_response: r.get(23)?,
         },
     ))
 }
@@ -149,6 +153,13 @@ pub fn get_event(conn: &Connection, id: &str) -> Result<Option<db::calendar::Cal
     conn.query_row(&format!("SELECT {COLS} FROM remote_events WHERE id = ?1"), params![id], row_to_event)
         .optional()
         .map(|o| o.map(|(_, e)| e))
+        .map_err(|e| e.to_string())
+}
+
+/// The kind of source (`ics`, `caldav`, `graph`) a `cal_calendars` calendar belongs to.
+pub fn calendar_kind(conn: &Connection, cal: i64) -> Result<Option<String>, String> {
+    conn.query_row("SELECT s.kind FROM cal_calendars c JOIN cal_sources s ON s.id = c.source_id WHERE c.id = ?1", [cal], |r| r.get(0))
+        .optional()
         .map_err(|e| e.to_string())
 }
 

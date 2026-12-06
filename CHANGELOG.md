@@ -8,6 +8,32 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Outlook.com and Microsoft 365 calendars, two-way** ([calendar.md](docs/calendar.md#outlookcom-and-microsoft-365-calendars)):
+  a Microsoft connected account's card gets a **Calendar** switch. Turning it on signs in again
+  with Microsoft Graph's `Calendars.ReadWrite` added (incremental consent, same app registration;
+  the admin adds that delegated permission, see [other-accounts.md](docs/other-accounts.md#sign-in-with-google--microsoft-oauth-20));
+  the calendar then borrows the account's refresh token, renewed with the Graph scope, a rotated
+  token stored for the account with the existing compare-and-set. A refused Graph renewal marks
+  only the calendar *needs consent* (stopped until signed in again); mail is never touched. Calendars
+  from `/me/calendars` (name, colour, write access, default, owner) with show/hide and colour;
+  events by calendarView delta rounds (a year back, two ahead, re-anchored monthly; the delta link
+  stored with the data; 410 / `syncStateNotFound` → a new round; calendars other than the default
+  read in full when Graph refuses a per-calendar delta) every 10 minutes, *Sync now*, 429/503
+  `Retry-After` honoured, server links followed only on Graph's own origin, UTC times and immutable
+  ids. Series masters kept with their rule (as RRULE), occurrences completed from them, so *this /
+  following / all* work: *this* changes the occurrence, *all* the master (a moved occurrence moves
+  the series on the wall clock), *following* ends the master the day before and creates a new
+  series from the occurrence (a Teams meeting asks for its own). Updates PATCH only the changed
+  fields (the body only when the description changed, so Teams join blocks stay). New events in
+  the user's zone by its Windows name; RRULEs become `patternedRecurrence` (daily, weekly,
+  absolute/relative monthly and yearly, end date or count), others refused with the reason.
+  Meetings someone else organizes: edits refused (`CALENDAR_NOT_ORGANIZER`), deleting declines,
+  **Yes / Maybe / No** in the event (accept / tentativelyAccept / decline with `sendResponse`).
+  Teams links shown (https only); Outlook reminders pushed. Not in the demo. Migration V084
+  (`cal_sources.kind` adds `graph`, tables rebuilt keeping ids; Graph columns on events; `graph_series`).
+- **Invitation answers in the event** for CalDAV meetings too (they were answered only from the
+  mail's card), and **Edit hidden** for CalDAV meetings someone else organizes.
+
 - **CalDAV calendars are two-way** ([calendar.md](docs/calendar.md#caldav-accounts-nextcloud-icloud-fastmail-radicale)):
   events in calendars the server lets you change (its `current-user-privilege-set`) are created,
   edited and deleted from Rave; the event form lists those calendars next to Rave's own and

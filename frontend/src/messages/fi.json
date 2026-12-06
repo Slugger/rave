@@ -2700,6 +2700,13 @@
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong"
       }
+    },
+    "microsoft": {
+      "calendarOff": "Näytä tämän Microsoft-tilin kalenterit Ravessa. Kirjaudut vielä kerran sisään salliaksesi kalenterin käytön.",
+      "notConfigured": "Outlook-kalentereita ei ole otettu käyttöön tällä palvelimella.",
+      "needsMicrosoftSignIn": "Kalenteri edellyttää, että tili on kirjautunut Microsoftilla (ei sovellussalasanalla).",
+      "needsConsent": "Kalenterin käyttöä ei ole sallittu (tai lupa on peruttu). Kirjaudu uudelleen salliaksesi sen; työtili voi tarvita ylläpitäjän hyväksynnän.",
+      "confirmOff": "Poistetaanko tilin {email} kalenteri käytöstä? Sen kalenterit katoavat Ravesta; Outlookissa mikään ei muutu."
     }
   },
   "demo": {

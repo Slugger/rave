@@ -773,6 +773,8 @@ pub async fn remove(
             .filter(|r| !(identities == db::fetch_accounts::IdentityChoice::Delete && r.owner == Some(id) && !r.is_default))
             .map(|r| r.email)
             .collect();
+        // A Microsoft calendar borrows the account's sign-in: it goes too.
+        crate::calendar::graph_accounts::delete_for_account(c, id)?;
         Ok((db::fetch_accounts::delete_account_with(c, id, identities)?, unrouted))
     })
     .await
@@ -951,7 +953,15 @@ pub async fn oauth_finish(
 /// account (or the new sign-in of one already there).
 async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State, code: &str, verifier: &str) -> Result<(), FetchError> {
     let p = svc.provider(&st.provider).ok_or_else(|| FetchError::new(codes::INVALID, "not set up"))?.clone();
-    let (email, refresh, access, expires_in) = svc.oauth_exchange(&st.provider, code, verifier).await?;
+    let (email, refresh, access, expires_in) = svc.oauth_exchange(&st.provider, code, verifier, st.options.calendar).await?;
+    // Calendar turned on for an account: the sign-in must be that account.
+    if st.options.calendar
+        && p.id == "microsoft"
+        && let Some(hint) = st.options.login_hint.as_deref().filter(|h| h.contains('@'))
+        && !hint.trim().eq_ignore_ascii_case(&email)
+    {
+        return Err(FetchError::new(codes::INVALID, "Signed in as another account than the one Calendar was turned on for"));
+    }
     let login = RemoteLogin {
         host: p.imap_host.to_string(),
         port: p.imap_port,
@@ -1043,6 +1053,14 @@ async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State,
             }
             Err(e) => tracing::warn!(error = %e, "Accounts: keeping the calendar of a Google sign-in failed"),
         }
+    }
+    // Microsoft: Graph calendar access was granted with this sign-in.
+    if o.calendar
+        && p.id == "microsoft"
+        && let Some(g) = crate::calendar::graph_accounts::global()
+        && let Err(e) = g.connect(&user, id, &email).await
+    {
+        tracing::warn!(error = %e, "Accounts: turning on the Microsoft calendar failed");
     }
     svc.accounts_changed(&user).await;
     Ok(())

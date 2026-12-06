@@ -2700,6 +2700,13 @@
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong"
       }
+    },
+    "microsoft": {
+      "calendarOff": "Mostrar los calendarios de esta cuenta de Microsoft en Rave. Inicias sesión una vez más para permitir el acceso al calendario.",
+      "notConfigured": "Los calendarios de Outlook no están configurados en este servidor.",
+      "needsMicrosoftSignIn": "El calendario necesita que la cuenta inicie sesión con Microsoft (no con una contraseña de aplicación).",
+      "needsConsent": "No se ha concedido el acceso al calendario (o se ha retirado). Inicia sesión de nuevo para permitirlo; una cuenta de trabajo puede necesitar la aprobación de un administrador.",
+      "confirmOff": "¿Desactivar el calendario de {email}? Sus calendarios desaparecen de Rave; nada cambia en Outlook."
     }
   },
   "demo": {

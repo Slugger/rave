@@ -47,6 +47,10 @@ pub struct CalendarEvent {
     /// Removed occurrences of a master (JSON array of stored starts).
     #[serde(skip)]
     pub exdates: Option<String>,
+    /// Your answer to an invitation in another calendar (accepted,
+    /// tentative, declined, needsAction): present when you can answer it there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub my_response: Option<String>,
 }
 
 /// Fields for creating a new calendar event.
@@ -202,6 +206,7 @@ fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<CalendarEvent> {
         recurrence_id: row.get(22)?,
         guest_copy: false,
         exdates: row.get(23)?,
+        my_response: None,
     })
 }
 

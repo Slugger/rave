@@ -410,7 +410,16 @@ does not revoke the token at Google while the mail still uses it (a revoke ends 
 3. API permissions → *Add a permission* → APIs my organization uses → **Office 365 Exchange Online**
    (or Microsoft Graph's delegated `IMAP.AccessAsUser.All` and `SMTP.Send`) → delegated permissions
    `IMAP.AccessAsUser.All` and `SMTP.Send`, plus `offline_access`, `openid` and `email`.
-4. In `.env`:
+4. For **Outlook calendars** (the Calendar switch on a Microsoft account's card, see
+   [calendar.md](calendar.md#outlookcom-and-microsoft-365-calendars)): API permissions → *Add a
+   permission* → **Microsoft Graph** → *Delegated permissions* → `Calendars.ReadWrite`. Nothing
+   else changes (same app, secret and redirect URI). Rave asks for it only when a user turns
+   Calendar on (incremental consent), so users who only want mail never see the calendar
+   permission. Work and school tenants that do not let users consent to apps need an
+   administrator to *Grant admin consent* for the app once (Entra admin center → Enterprise
+   applications → the app → Permissions); until then those users see *Need admin approval* and
+   their calendar says access is missing. Their mail keeps working either way.
+5. In `.env`:
 
    ```
    MICROSOFT_CLIENT_ID=<Application (client) ID>
@@ -422,6 +431,11 @@ does not revoke the token at Google while the mail still uses it (a revoke ends 
 
 Microsoft 365 tenants must allow IMAP (and authenticated SMTP, for sending) for the mailbox. If the
 sign-in works but IMAP refuses, Rave says so.
+
+With Calendar on, the same refresh token serves both: mail renews it for Outlook's IMAP/SMTP
+resource and the calendar for Microsoft Graph (`Calendars.ReadWrite`), one renewal at a time per
+account; when Microsoft hands out a new refresh token it is stored for the account only if the
+stored one is still the one that was renewed. A refused calendar renewal stops only the calendar.
 
 ## Send through (per identity)
 

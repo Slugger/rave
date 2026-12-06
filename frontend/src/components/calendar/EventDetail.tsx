@@ -24,6 +24,8 @@ import { formatTime, getEventColorClasses, isReadOnlyEvent, isRecurringEvent, su
 import { RecurringScope } from "./RecurringScope";
 import { useCalendarSubscriptions } from "@/hooks/useCalendarSubscriptions";
 import { caldavOrigin, useCalDavAccounts } from "@/hooks/useCalDavAccounts";
+import { graphOrigin, useGraphCalendars } from "@/hooks/useGraphCalendars";
+import { InvitationAnswer } from "./InvitationAnswer";
 import { GoogleEventExtras } from "./GoogleEventExtras";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useFloatingWindow } from "@/hooks/useFloatingWindow";
@@ -63,6 +65,9 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
   const { data: caldav } = useCalDavAccounts();
   const fromCalDav = event?.source === "caldav" || event?.source === "caldav-readonly";
   const caldavFrom = fromCalDav ? caldavOrigin(caldav?.accounts, subscriptionCalendarId(event.id)) : null;
+  const { data: graph } = useGraphCalendars();
+  const fromGraph = event?.source === "graph" || event?.source === "graph-readonly";
+  const graphFrom = fromGraph ? graphOrigin(graph?.accounts, subscriptionCalendarId(event.id)) : null;
   const subscriptionName = fromSubscription
     ? subscriptions?.subscriptions.find((s) => s.calendar_id === subscriptionCalendarId(event.id))?.name
     : undefined;
@@ -259,6 +264,10 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                   </div>
                 )}
 
+                {event!.my_response && !event!.source.startsWith("google") && (
+                  <InvitationAnswer id={event!.id} current={event!.my_response} />
+                )}
+
                 {event!.guest_copy && (
                   <div className="text-xs text-muted-foreground" data-testid="guest-copy-note">
                     {tf("guestCopy")}
@@ -268,6 +277,11 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                 {event!.source === "google" || event!.source === "google-readonly" ? (
                   <div className="text-xs text-muted-foreground">
                     {event!.source === "google" ? td("inGoogle") : td("googleReadOnly")}
+                  </div>
+                ) : fromGraph ? (
+                  <div className="space-y-0.5 text-xs text-muted-foreground" data-testid="graph-origin">
+                    <div>{graphFrom ? tdav("from", graphFrom) : tdav("fromAnAccount")}</div>
+                    {event!.source === "graph-readonly" && <div>{tdav("readOnly")}</div>}
                   </div>
                 ) : fromCalDav ? (
                   <div className="space-y-0.5 text-xs text-muted-foreground" data-testid="caldav-origin">

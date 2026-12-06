@@ -274,6 +274,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    // Outlook.com / Microsoft 365 calendars through Microsoft Graph, borrowing
+    // the Microsoft accounts' sign-in (not in demo mode).
+    if let Err(e) = calendar::graph_accounts::init(&config, Arc::clone(&db_pool_manager), fetch_service.clone()).await {
+        tracing::warn!(error = %e, "Microsoft calendars disabled");
+    }
+
     // Load or generate the MFA encryption key from the data directory.
     let mfa_crypto = Arc::new(MfaCrypto::from_data_dir(&config.data_dir)?);
 

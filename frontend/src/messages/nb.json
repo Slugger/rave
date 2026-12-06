@@ -2700,6 +2700,13 @@
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong"
       }
+    },
+    "microsoft": {
+      "calendarOff": "Vis kalenderne til denne Microsoft-kontoen i Rave. Du logger på én gang til for å gi tilgang til kalenderen.",
+      "notConfigured": "Outlook-kalendere er ikke satt opp på denne serveren.",
+      "needsMicrosoftSignIn": "Kalenderen krever at kontoen er pålogget med Microsoft (ikke et app-passord).",
+      "needsConsent": "Tilgang til kalenderen er ikke gitt (eller er trukket tilbake). Logg på igjen for å tillate den; en jobbkonto kan trenge godkjenning fra en administrator.",
+      "confirmOff": "Slå av kalenderen for {email}? Kalenderne forsvinner fra Rave; ingenting endres i Outlook."
     }
   },
   "demo": {

@@ -25,7 +25,7 @@ export const EVENT_COLORS = [
  * subscription or a CalDAV calendar the server does not let the user write to.
  */
 export function isReadOnlyEvent(ev: { source: string }): boolean {
-  return ev.source === "google-readonly" || ev.source === "subscription" || ev.source === "caldav-readonly";
+  return ev.source === "google-readonly" || ev.source === "subscription" || ev.source === "caldav-readonly" || ev.source === "graph-readonly";
 }
 
 /** Whether an event is an occurrence of a repeating series. */

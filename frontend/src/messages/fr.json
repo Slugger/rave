@@ -2700,6 +2700,13 @@
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong"
       }
+    },
+    "microsoft": {
+      "calendarOff": "Afficher les agendas de ce compte Microsoft dans Rave. Vous vous connectez une fois de plus pour autoriser l'accès à l'agenda.",
+      "notConfigured": "Les agendas Outlook ne sont pas configurés sur ce serveur.",
+      "needsMicrosoftSignIn": "L'agenda nécessite que le compte soit connecté avec Microsoft (pas avec un mot de passe d'application).",
+      "needsConsent": "L'accès à l'agenda n'a pas été accordé (ou a été retiré). Reconnectez-vous pour l'autoriser ; un compte professionnel peut nécessiter l'approbation d'un administrateur.",
+      "confirmOff": "Désactiver l'agenda de {email} ? Ses agendas disparaissent de Rave ; rien ne change dans Outlook."
     }
   },
   "demo": {

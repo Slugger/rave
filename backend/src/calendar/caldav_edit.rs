@@ -923,6 +923,47 @@ fn load_shown(conn: &Connection, cal: i64, event: &str) -> Result<Option<(Shown,
     .map_err(|e| e.to_string())
 }
 
+/// How the user stands to a CalDAV event (`cal:<calendar>:<event>`): whether
+/// it is a meeting someone else organizes (no editing then), and the user's
+/// answer in it (accepted, tentative, declined, needsAction) when they are
+/// invited. `None` when the event or its object is not there.
+pub fn viewer_state(conn: &Connection, id: &str, me: &[String]) -> Result<Option<(bool, Option<String>)>, String> {
+    let Some((cal, event)) = super::super::store::parse_cal_id(id) else { return Ok(None) };
+    let Some((shown, kind, _)) = load_shown(conn, cal, event)? else { return Ok(None) };
+    if kind != "caldav" {
+        return Ok(None);
+    }
+    let login: String = conn
+        .query_row("SELECT COALESCE(login, '') FROM cal_sources WHERE id = ?1", [shown.source], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    let me = my_addresses(me, &login);
+    let (Some(cal_obj), Some(uid)) = (Ical::parse(&shown.raw), shown.uid.as_deref()) else { return Ok(None) };
+    let comps: Vec<&Component> = cal_obj.events_of(uid).collect();
+    // The occurrence's own override when there is one, else the master.
+    let comp = shown
+        .occurrence
+        .as_deref()
+        .and_then(|key| comps.iter().find(|c| occurrence_key_of(&cal_obj, c).is_some_and(|dt| names(key, dt))))
+        .or_else(|| comps.iter().find(|c| c.get("RECURRENCE-ID").is_none()))
+        .or(comps.first());
+    let Some(comp) = comp else { return Ok(None) };
+    let guest = guest_copy(comp, &me);
+    let answer = guest
+        .then(|| {
+            comp.get_all("ATTENDEE").into_iter().find(|l| me.contains(&mail_of(l.value()))).map(|l| {
+                match l.param("PARTSTAT").map(|p| p.to_ascii_uppercase()).as_deref() {
+                    Some("ACCEPTED") => "accepted",
+                    Some("TENTATIVE") => "tentative",
+                    Some("DECLINED") => "declined",
+                    _ => "needsAction",
+                }
+                .to_string()
+            })
+        })
+        .flatten();
+    Ok(Some((guest, answer)))
+}
+
 /// A CalDAV calendar the user may write to: (source, collection URL).
 fn writable_calendar(conn: &Connection, cal: i64) -> Result<Option<(i64, String, bool)>, String> {
     conn.query_row(
