@@ -6,6 +6,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.6.0] – 2026-12-06
+
 ### Added
 
 - **Install without Docker: Debian 13 and Proxmox VE** ([proxmox.md](docs/proxmox.md),
