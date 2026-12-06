@@ -24,7 +24,7 @@ in place of Roundcube or SnappyMail. It is not a mail platform: it connects to t
 
 ## What it does
 
-**Connected accounts** ([other-accounts.md](other-accounts.md))
+**Connected accounts** ([other accounts](other-accounts.md))
 - Fetch from any IMAP account: *Sign in with Google* or *Microsoft* (your own OAuth app), or a password.
 - Spam both ways: the source's spam folder is fetched into Junk, and marking junk (or not junk)
   is reported back to the account the message came from.
@@ -35,16 +35,16 @@ in place of Roundcube or SnappyMail. It is not a mail platform: it connects to t
   Gmail's daily limit, with an estimate first, progress on the card, Stop and Resume.
 - Optional cleanup at the source after N days, off by default and with a preview first.
 - Google calendars from the same account next to Rave's own, editable both ways, with
-  Accept / Maybe / Decline on invitations ([google-calendar.md](google-calendar.md)).
+  Accept / Maybe / Decline on invitations ([calendar](google-calendar.md)).
 
-**Search** ([attachment-search.md](attachment-search.md))
+**Search** ([attachment search](attachment-search.md))
 - Results as you type, ranked, across all folders, from Rave's own index (Tantivy).
 - Words inside PDF, Office and OpenDocument attachments (with Tika), and in scanned PDFs and
   images with `TIKA_OCR`; a result says which attachment matched.
 - `from:`, `to:`, `subject:`, `has:attachment`, `filename:`, `has:invite`, `is:starred`,
   `after:`/`before:`, `-word` to exclude. Saved searches sit in the folder list.
 
-**Phone and desktop** ([apps.md](apps.md))
+**Phone and desktop** ([browser, PWA and app](apps.md))
 - Installable as an app (Chrome and Edge on desktop, Chrome on Android; Safari's home-screen and
   Dock web apps should work but are not yet tested), plus a native Android app. Push notifications, also with no window open; new mail within a second
   through IMAP IDLE and NOTIFY.

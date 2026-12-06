@@ -66,6 +66,12 @@ pub(crate) fn extension_for(content_type: &str) -> &'static str {
 /// `inline; filename="ascii fallback"; filename*=UTF-8''percent-encoded` so
 /// names with å/ä/ö survive.
 pub(crate) fn content_disposition(name: &str) -> String {
+    disposition("inline", name)
+}
+
+/// `<kind>; filename="ascii fallback"; filename*=UTF-8''percent-encoded`
+/// (`kind` is `inline` or `attachment`).
+pub(crate) fn disposition(kind: &str, name: &str) -> String {
     let ascii: String = name
         .chars()
         .map(|c| if c.is_ascii() && c != '"' && c != '\\' && !c.is_ascii_control() { c } else { '_' })
@@ -78,7 +84,7 @@ pub(crate) fn content_disposition(name: &str) -> String {
             encoded.push_str(&format!("%{b:02X}"));
         }
     }
-    format!("inline; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
+    format!("{kind}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
 #[cfg(test)]

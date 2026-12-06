@@ -18,7 +18,7 @@ docker compose up -d
 ```
 
 Open `http://127.0.0.1:3001` on that machine and sign in. For other devices, put it behind HTTPS:
-your own reverse proxy ([reverse-proxy.md](reverse-proxy.md)), or the bundled Caddy with
+your own reverse proxy ([examples](reverse-proxy.md)), or the bundled Caddy with
 `docker compose --profile caddy up -d` (ports 80 and 443 open, DNS pointing at the host).
 
 ## Your first account
@@ -26,7 +26,7 @@ your own reverse proxy ([reverse-proxy.md](reverse-proxy.md)), or the bundled Ca
 Settings → My account → Accounts → Add account. A Gmail
 [app password](https://myaccount.google.com/apppasswords) works straight away. *Sign in with
 Google* and Outlook.com (*Sign in with Microsoft*) need an OAuth app you register once for your
-server ([other-accounts.md](other-accounts.md)). Under *Existing mail*, choose *The last
+server ([other accounts](other-accounts.md)). Under *Existing mail*, choose *The last
 N days* to bring recent mail in, or for Gmail *The whole account*.
 
 ## Rave alone, in front of your IMAP server
@@ -41,7 +41,7 @@ docker compose up -d
 It answers on `http://127.0.0.1:3001`. `.env.example` sets `ENVIRONMENT=production`, whose cookies
 need HTTPS; for a quick test over plain HTTP set `ENVIRONMENT=development`. People sign in with
 their own mail login. Attachment search needs a Tika server
-([attachment-search.md](attachment-search.md)); [mail-server.md](mail-server.md)
+([attachment search](attachment-search.md)); [existing mail server](mail-server.md)
 lists what your mail server adds (IMAP NOTIFY, ManageSieve, LMTP).
 
 ## Moving in
@@ -62,7 +62,7 @@ lists what your mail server adds (IMAP NOTIFY, ManageSieve, LMTP).
 - **Updates:** `git pull && docker compose pull && docker compose up -d` in the stack;
   `docker compose pull && docker compose up -d` for Rave alone. Migrations run at start. Images:
   `latest`, `sha-<commit>` per build, and version tags such as `0.3.0`.
-- **Configuration:** [configuration.md](configuration.md).
+- **Configuration:** [all settings](configuration.md).
 - **Phones and desktops:** [Browser, PWA and Android app](apps.md).
 
 More: [changelog](../CHANGELOG.md) · [what Rave adds to Rav](changes.md) ·

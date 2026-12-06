@@ -28,7 +28,7 @@ platform documents, not something Rave has been tried on.
 | **Push passes through** | the browser maker's push service | the browser maker's push service | Google (Chrome's push service) | Apple | Google (FCM) and the push relay |
 
 Push content is always encrypted end to end between your server and the device (RFC 8291); the
-push services see only ciphertext and timing. Details for the app: [android.md](android.md#privacy).
+push services see only ciphertext and timing. Details for the app: [privacy of app notifications](android.md#privacy).
 
 [^install-desktop]: Firefox has no PWA install on Linux or macOS. Firefox 143+ on Windows can pin
     a site to the taskbar as a web app (*Taskbar Tabs*); Rave has not been tried that way.
@@ -46,7 +46,7 @@ push services see only ciphertext and timing. Details for the app: [android.md](
 
 [^relay]: The app gets push through Firebase Cloud Messaging and a push relay; your server needs
     `NATIVE_PUSH_RELAY`. Without it everything else in the app works and the app says the server
-    does not send notifications. See [android.md](android.md).
+    does not send notifications. See [Android app and push](android.md).
 
 [^badge]: The installed app sets the count with the Badging API, from the open window and from
     each mail push. Chrome ignores it on Linux; [`contrib/linux-badge`](../contrib/linux-badge/README.md)
@@ -88,7 +88,7 @@ push services see only ciphertext and timing. Details for the app: [android.md](
 
 [^oauth-app]: Google refuses sign-ins inside an app's WebView, so the app opens the provider in a
     Custom Tab and hands the result back to its WebView. Nothing changes in the OAuth clients. See
-    [android.md](android.md#oauth-sign-ins-from-the-app).
+    [Android app and push](android.md#oauth-sign-ins-from-the-app).
 
 [^downloads]: The app downloads with the session's cookies into the Downloads folder (and honours
     private CAs that the system download manager would refuse); a notification opens the file.
@@ -98,7 +98,7 @@ push services see only ciphertext and timing. Details for the app: [android.md](
     message), then leaves the app; predictive Back is supported.
 
 [^passkeys]: Passkey sign-in needs `WEBAUTHN_RP_ID` on the server
-    ([configuration.md](configuration.md)).
+    ([configuration](configuration.md)).
 
 [^passkeys-app]: The app turns WebAuthn on when the device's WebView supports it. Android only
     lets an app use passkeys for a domain that lists the app in `/.well-known/assetlinks.json`;
@@ -138,7 +138,7 @@ include a mail service: it connects to your Rave server.
    (`BASE_PATH`) is not supported.
 3. Sign in as in the browser.
 4. Turn notifications on in Rave under Settings → Notifications and allow them when Android asks.
-   This needs `NATIVE_PUSH_RELAY` on the server: see [android.md](android.md).
+   This needs `NATIVE_PUSH_RELAY` on the server: see [Android app and push](android.md).
 5. Open a `mailto:` link once and choose Rave Mail and *Always*.
 
 *Change server* (on the error screen, and on a long press of the app icon) signs you out and
