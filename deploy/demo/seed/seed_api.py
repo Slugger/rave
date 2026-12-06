@@ -6,7 +6,7 @@
 Signs in to the demo account (POST /api/auth/demo), keeps a WebSocket open
 so Rave syncs and indexes the mailbox, creates the contacts and calendar
 events from OUT/contacts.json and OUT/calendar.json (written by generate.py),
-gives the identity its display name, waits until the search index covers the
+checks the identity's display name (DEMO_NAME), waits until the search index covers the
 mailbox, and signs out. Python standard library only; talks to Rave over
 plain HTTP on the host (Rave's published loopback port).
 """
@@ -117,10 +117,12 @@ def main():
     ws = threading.Thread(target=rave.websocket, args=(stop,), daemon=True)
     ws.start()
 
+    # The identity is named by Rave from DEMO_NAME at the first sign-in
+    # (visitors, and so this script, cannot rename it).
     ident = rave.request("GET", "/identities")["identities"]
     default = next((i for i in ident if i.get("is_default")), ident[0] if ident else None)
-    if default:
-        rave.request("PUT", f"/identities/{default['id']}", {"display_name": args.name})
+    if default and default.get("display_name") != args.name:
+        print(f"  note: the identity is named {default.get('display_name')!r}, not {args.name!r} (DEMO_NAME)", file=sys.stderr)
 
     with open(os.path.join(args.dir, "contacts.json")) as f:
         contacts = json.load(f)

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::extract::Path;
@@ -15,6 +16,7 @@ use crate::sieve::{ServerScript, server_mode};
 use crate::imap::client::{ImapClient, ImapCredentials};
 use crate::mail_transport::MailTransport;
 use crate::smtp::client::{SendableMessage, SmtpClient, SmtpCredentials};
+use crate::smtp::types::FILTER_FORWARD_HEADER;
 
 /// Owned copy of `MessageContext`'s fields, used to carry a message's
 /// filter-matching context into a `with_user_db` closure (which must be
@@ -28,6 +30,104 @@ struct OwnedMessageContext {
     size: u32,
     has_attachments: bool,
     is_reply: bool,
+}
+
+/// Whether a filter's "forward" action may forward a message (mail loops):
+/// never in DEMO_MODE (its sink delivers to the demo's own inbox), never a
+/// message from the account's own address or one of its identities (a
+/// forward to oneself would come back and match again), and never one that
+/// carries [`FILTER_FORWARD_HEADER`] (a filter forwarded it already, here or
+/// on another Rave). Loads what it needs on first use.
+pub(crate) struct ForwardGuard<'a> {
+    demo: bool,
+    login: &'a str,
+    user_hash: &'a str,
+    own: Option<Vec<String>>,
+    forwarded: Option<HashSet<u32>>,
+}
+
+impl<'a> ForwardGuard<'a> {
+    pub(crate) fn new(config: &AppConfig, login: &'a str, user_hash: &'a str) -> Self {
+        Self { demo: config.demo.mode, login, user_hash, own: None, forwarded: None }
+    }
+
+    /// Whether the INBOX message `uid` from `from` may be forwarded.
+    pub(crate) async fn allows(
+        &mut self,
+        db_pool_manager: &db::pool::DbPoolManager,
+        imap_client: &dyn ImapClient,
+        creds: &ImapCredentials,
+        uid: u32,
+        from: &str,
+    ) -> bool {
+        if self.demo {
+            return false;
+        }
+        if self.own.is_none() {
+            let identities = db::pool::with_user_db(db_pool_manager, self.user_hash, db::identities::list_identities).await;
+            let mut own: Vec<String> = identities.unwrap_or_default().into_iter().map(|i| i.email.to_ascii_lowercase()).collect();
+            own.push(self.login.to_ascii_lowercase());
+            self.own = Some(own);
+        }
+        if own_address(from, self.own.as_deref().unwrap_or_default()) {
+            return false;
+        }
+        if self.forwarded.is_none() {
+            // An IMAP error counts as "forwarded": better a missed forward than a loop.
+            match imap_client.find_uids_by_header(creds, "INBOX", FILTER_FORWARD_HEADER, "yes").await {
+                Ok(uids) => self.forwarded = Some(uids.into_iter().collect()),
+                Err(e) => {
+                    tracing::warn!(error = %e, "filter forward: could not check for earlier forwards");
+                    return false;
+                }
+            }
+        }
+        !self.forwarded.as_ref().is_some_and(|f| f.contains(&uid))
+    }
+}
+
+/// Whether `from` (an address, perhaps with a display name) is one of `own`
+/// (lower case), or empty.
+fn own_address(from: &str, own: &[String]) -> bool {
+    let addr = from.rsplit_once('<').map(|(_, a)| a.trim_end_matches('>')).unwrap_or(from).trim().to_ascii_lowercase();
+    addr.is_empty() || own.contains(&addr)
+}
+
+/// The message a filter's "forward" action sends: the original's sender,
+/// subject and snippet, marked with [`FILTER_FORWARD_HEADER`].
+pub(crate) fn forward_message(login: &str, to: &str, msg: &db::messages::CachedMessage) -> SendableMessage {
+    SendableMessage {
+        from: login.to_string(),
+        to: vec![to.to_string()],
+        cc: vec![],
+        bcc: vec![],
+        subject: format!("Fwd: {}", msg.subject),
+        text_body: format!(
+            "---------- Forwarded message ----------\nFrom: {}\nSubject: {}\n\n{}",
+            msg.from_address, msg.subject, msg.snippet
+        ),
+        html_body: None,
+        in_reply_to: None,
+        reply_to: None,
+        references: None,
+        attachments: vec![],
+        auto_submitted: false,
+        filter_forward: true,
+        pgp: None,
+        calendar: None,
+    }
+}
+
+fn demo_refused(message: &str) -> AppError {
+    AppError::Status { status: axum::http::StatusCode::FORBIDDEN, code: crate::demo::DEMO_MODE, message: message.into() }
+}
+
+/// DEMO_MODE: rules that forward are refused (see [`ForwardGuard`]).
+fn refuse_forward_in_demo(config: &AppConfig, actions: Option<&[FilterAction]>) -> Result<(), AppError> {
+    if config.demo.mode && actions.is_some_and(|a| a.iter().any(|a| a.action_type == "forward")) {
+        return Err(demo_refused("Forwarding is not available in the demo"));
+    }
+    Ok(())
 }
 
 /// Spawn a background task to push the given filter set to ManageSieve.
@@ -183,6 +283,10 @@ pub async fn create_filter_handler(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Json(CreateBody { rule: body, raw }): Json<CreateBody>,
 ) -> Result<Response, AppError> {
+    refuse_forward_in_demo(&config, Some(&body.actions))?;
+    if config.demo.mode && raw.is_some() {
+        return Err(demo_refused("Not available in the demo"));
+    }
     if server_mode(&config) {
         let edit = match raw {
             Some(text) => RuleEdit::Raw { name: body.name, text },
@@ -223,6 +327,10 @@ pub async fn update_filter_handler(
     Path(id): Path<String>,
     Json(UpdateBody { rule: body, raw }): Json<UpdateBody>,
 ) -> Result<Response, AppError> {
+    refuse_forward_in_demo(&config, body.actions.as_deref())?;
+    if config.demo.mode && raw.is_some() {
+        return Err(demo_refused("Not available in the demo"));
+    }
     if server_mode(&config) {
         let mut s = open_script(&config, &session).await?;
         let current = s
@@ -426,6 +534,7 @@ pub async fn apply_filters_handler(
 
     let mut applied = 0u32;
     let mut errors: Vec<String> = Vec::new();
+    let mut forward_guard = ForwardGuard::new(&config, &session.email, &session.user_hash);
 
     'msg: for msg in &messages {
         let owned_ctx = OwnedMessageContext {
@@ -541,25 +650,11 @@ pub async fn apply_filters_handler(
                     }
                     "forward" => {
                         if let (Some(forward_to), Some(smtp_creds)) = (&action.action_value, &smtp_creds_opt) {
-                            let fwd = SendableMessage {
-                                from: session.email.clone(),
-                                to: vec![forward_to.clone()],
-                                cc: vec![],
-                                bcc: vec![],
-                                subject: format!("Fwd: {}", msg.subject),
-                                text_body: format!(
-                                    "---------- Forwarded message ----------\nFrom: {}\nSubject: {}\n\n{}",
-                                    msg.from_address, msg.subject, msg.snippet
-                                ),
-                                html_body: None,
-                                in_reply_to: None,
-                                reply_to: None,
-                                references: None,
-                                attachments: vec![],
-                                auto_submitted: false,
-                                pgp: None,
-                                calendar: None,
-                            };
+                            if !forward_guard.allows(&db_pool_manager, imap_client.as_ref(), &creds, msg.uid, &msg.from_address).await {
+                                errors.push(format!("uid {} forward: not forwarded (own address, already forwarded, or demo)", msg.uid));
+                                continue;
+                            }
+                            let fwd = forward_message(&session.email, forward_to, msg);
                             if let Err(e) = smtp_client.send_message(smtp_creds, &fwd).await {
                                 errors.push(format!("uid {} forward: {e}", msg.uid));
                             }
@@ -575,4 +670,63 @@ pub async fn apply_filters_handler(
     }
 
     Ok(Json(serde_json::json!({ "applied": applied, "errors": errors })).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn own_addresses_are_recognised() {
+        let own = vec!["alex@example.com".to_string(), "info@example.org".to_string()];
+        assert!(own_address("alex@example.com", &own));
+        assert!(own_address("Alex Morgan <ALEX@example.com>", &own));
+        assert!(own_address("info@example.org", &own));
+        assert!(own_address("", &own), "no sender: never forwarded");
+        assert!(!own_address("sam@example.com", &own));
+    }
+
+    #[test]
+    fn a_filter_forward_is_marked() {
+        let msg = db::messages::CachedMessage {
+            uid: 1,
+            folder: "INBOX".into(),
+            message_id: None,
+            in_reply_to: None,
+            references_header: None,
+            subject: "Hello".into(),
+            from_address: "sam@example.com".into(),
+            from_name: String::new(),
+            to_addresses: String::new(),
+            cc_addresses: String::new(),
+            date: String::new(),
+            flags: String::new(),
+            size: 1,
+            has_attachments: false,
+            snippet: "Hi".into(),
+            reaction: None,
+            date_epoch: 0,
+        };
+        let fwd = forward_message("alex@example.com", "kim@example.net", &msg);
+        assert!(fwd.filter_forward && fwd.subject == "Fwd: Hello");
+        let bytes = crate::routes::send::build_rfc822_bytes(&fwd, "<a@example.com>").unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("X-Rave-Forwarded: yes\r\n"));
+    }
+
+    #[tokio::test]
+    async fn the_forward_guard_stops_loops() {
+        let pool = db::pool::DbPoolManager::new("/tmp/rav-test-forward".into(), 1, std::time::Duration::from_secs(60), 10);
+        let imap = crate::imap::client::mock::MockImapClient::new();
+        let creds = ImapCredentials { host: "imap.example.com".into(), port: 993, tls: true, email: "alex@example.com".into(), password: "x".into() };
+        let mut config: AppConfig = figment::Figment::new().extract().unwrap();
+        let mut guard = ForwardGuard::new(&config, "alex@example.com", "h");
+        guard.own = Some(vec!["alex@example.com".into()]);
+        guard.forwarded = Some([7].into_iter().collect());
+        assert!(guard.allows(&pool, &imap, &creds, 8, "sam@example.com").await);
+        assert!(!guard.allows(&pool, &imap, &creds, 7, "sam@example.com").await, "forwarded by a filter already");
+        assert!(!guard.allows(&pool, &imap, &creds, 8, "Alex <alex@example.com>").await, "from the account itself");
+        config.demo.mode = true;
+        let mut demo = ForwardGuard::new(&config, "alex@example.com", "h");
+        assert!(!demo.allows(&pool, &imap, &creds, 8, "sam@example.com").await, "never in the demo");
+    }
 }

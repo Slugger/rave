@@ -151,30 +151,46 @@ is a ready-made setup around it. Never set it on a server with real mail.
 | `DEMO_MODE`               | `false`  | The switch. Everything below only applies with it. |
 | `DEMO_USER`               | none     | The shared demo login (**required**), e.g. `alex@example.com`. |
 | `DEMO_PASSWORD`           | none     | Its IMAP password (**required**; public anyway). |
+| `DEMO_NAME`               | none     | Display name of the demo identity (set at the first sign-in; visitors cannot change it). |
 | `DEMO_FRAME_ANCESTORS`    | none     | Origins that may show the demo in an iframe, space or comma separated (`https://docs.example.com`; `http://localhost:port` for trying it). Empty: only the demo's own pages. |
 | `DEMO_COOKIE_SAMESITE`    | `strict` | `strict`, `lax` or `none`. Only `none` (sent as `SameSite=None; Secure; Partitioned`) keeps the session in a frame on **another site**; see below. |
-| `DEMO_MAX_BODY_KB`        | `256`    | Largest request body. |
-| `DEMO_MAX_MESSAGE_KB`     | `64`     | Largest draft save or message sent. |
-| `DEMO_SENDS_PER_HOUR`     | `20`     | Messages sent (now or later, invitation answers) per client address (IPv6: per /64). |
+| `DEMO_MAX_BODY_KB`        | `32`     | Largest request body. |
+| `DEMO_MAX_MESSAGE_KB`     | `64`     | Largest draft save or message sent (no more than `DEMO_MAX_BODY_KB` either). |
+| `DEMO_SENDS_PER_HOUR`     | `20`     | Messages sent (now or later, invitation answers) per client address (IPv6: per /56). |
 | `DEMO_DRAFTS_PER_HOUR`    | `30`     | New drafts per client address (saving the same draft again is free). |
 | `DEMO_SEARCHES_PER_MINUTE`| `30`     | Searches per client address. |
 | `DEMO_WRITES_PER_MINUTE`  | `120`    | All other changes per client address. |
+| `DEMO_GLOBAL_FACTOR`      | `10`     | Each limit above times this, counted over all clients together (many addresses share it). |
+| `DEMO_MAX_SESSIONS`       | `300`    | Signed-in browsers kept; a new sign-in past it signs out the least recently used one. |
 
 With the switch on:
 
 - **Signing in**: the start page signs in to `DEMO_USER` by itself (`POST /api/auth/demo`, rate
   limited like the login), so `https://demo.example.com/` (or `/demo`) opens the mailbox. The
-  web shows a slim banner saying it is a demo and hides what the demo refuses.
+  web shows a slim banner saying it is a demo and hides what the demo refuses. Signing in with a
+  password (`POST /api/auth/login`) is refused, a browser id the server does not know is
+  replaced, and at most `DEMO_MAX_SESSIONS` sessions are kept.
+- **Bounded**: besides the body caps and the per-client and overall limits, every text value in
+  a change is capped at 1 KB (bodies such as templates, signatures and descriptions at 8 KB),
+  and the tables visitors fill have a ceiling for all visitors together (200 contacts, 50 tags,
+  150 events, 20 filters, contact groups, templates, saved searches and meeting templates, 300
+  group members, 100 stickers, 60 folders; `ROW_CAPS` in `backend/src/demo.rs`).
 - **Nothing comes in**: attachment uploads, contact and calendar imports, PGP keys, the share
   target and every other upload are refused with 403 `DEMO_MODE`.
 - **Nothing goes out**: sending never uses SMTP. Mail to the demo login's own domain is
   delivered over LMTP (`LMTP_HOST`) to that mailbox, everything else is dropped; Rave then files
-  the usual copy in Sent. Other accounts, sending through other servers, Google/Microsoft
+  the usual copy in Sent. What lands in the shared mailbox is rewritten: from the demo identity,
+  the subject marked `[Demo visitor]`, plain text only, no attachments. Filters cannot forward.
+  Other accounts, sending through other servers, Google/Microsoft
   sign-in, the image proxy, the link proxy, push (Web Push and the Android relay), WKD lookups
   and unsubscribing are off or refused.
 - **The account stays as it is**: password change, two-step verification and passkeys, app
   tokens, the sessions list (it would show other visitors), signing other sessions out,
-  administration and rebuilding the search index are refused.
+  administration, rebuilding the search index, and adding, deleting or renaming identities
+  (name and address) are refused.
+- **Privacy**: `/privacy.html` is the demo's own privacy text (cookies, what is stored and for
+  how long, and that whatever visitors type is visible to the others until the reset); the
+  banner links to it.
 - **Closed by default**: only the changes on a fixed list (`WRITES` in `backend/src/demo.rs`:
   reading, flagging, moving, deleting, drafts, sending, search, folders, tags, contacts,
   templates, filters, calendar, settings) are let through; any other non-GET route, including

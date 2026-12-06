@@ -91,6 +91,7 @@ async fn try_settings(
                 references: None,
                 attachments: vec![],
                 auto_submitted: true,
+                filter_forward: false,
                 pgp: None,
                 calendar: None,
             };

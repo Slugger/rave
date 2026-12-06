@@ -1,8 +1,8 @@
 [Unit]
-Description=Rave demo: disk guard every 5 minutes
+Description=Rave demo: disk guard every 5 minutes (not on the hour: the reset runs then)
 
 [Timer]
-OnCalendar=*:0/5
+OnCalendar=*:02/5
 Persistent=false
 
 [Install]

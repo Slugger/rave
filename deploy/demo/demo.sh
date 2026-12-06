@@ -1,9 +1,13 @@
 #!/bin/sh
 # Rave demo: build the seed snapshot, reset to it, guard the disk.
 #
-#   ./demo.sh seed     generate the made-up mailbox, start the demo, fill Rave
-#                      (contacts, calendar, search index) and take the snapshot
-#   ./demo.sh reset    stop Rave and Dovecot, put the snapshot back, start again
+#   sudo ./demo.sh setup  once: put DEMO_STATE on its own fixed-size loopback
+#                      ext4 image (nodev,nosuid,noexec), so a full demo
+#                      cannot fill the host's disk
+#   ./demo.sh seed     generate the made-up mailbox, fill Rave (contacts,
+#                      calendar, search index) with routing off, take the
+#                      snapshot, then start the demo
+#   ./demo.sh reset    put the snapshot back and start again
 #   ./demo.sh guard    reset early when the live state or the disk is too full
 #   ./demo.sh up|down  start or stop the demo (docker compose)
 #
@@ -11,10 +15,15 @@
 # lives in DEMO_STATE (default ./state): live/ is mounted into the
 # containers, snapshot/ is what `reset` restores. File operations on it run
 # in a throwaway container (the files belong to the containers' users), so
-# this script needs Docker but not root.
+# this script needs Docker but not root (except `setup`). seed, reset and
+# guard take a lock, so they never run over each other; after every start
+# the script checks that Rave reports DEMO_MODE and stops it if not.
 set -eu
 cd "$(dirname "$0")"
+# shellcheck disable=SC1091
 [ -f .env ] && set -a && . ./.env && set +a
+
+die() { echo "demo.sh: $*" >&2; exit 1; }
 
 STATE=${DEMO_STATE:-./state}
 mkdir -p "$STATE"
@@ -24,8 +33,31 @@ PYTHON_IMAGE=${SEED_PYTHON_IMAGE:-python:3.13-alpine}
 DEMO_USER=${DEMO_USER:-alex@example.com}
 HELPER_IMAGE=${DOVECOT_IMAGE:-dovecot/dovecot:2.4.5-root}
 MAX_STATE_MB=${DEMO_MAX_STATE_MB:-1024}
-MIN_FREE_MB=${DEMO_MIN_FREE_MB:-2048}
+MIN_FREE_MB=${DEMO_MIN_FREE_MB:-512}
+# The guard resets for a full disk at most this often (seconds); sooner than
+# that the disk is full for another reason, and it only alerts.
+GUARD_BACKOFF=${DEMO_GUARD_BACKOFF:-1800}
+# The lock and the guard's notes: next to the script, not on the state disk
+# (which may be full).
+RUN_DIR=${DEMO_RUN_DIR:-./.run}
+mkdir -p "$RUN_DIR"
 
+# DEMO_USER becomes a path below the state and a line in Dovecot's user
+# list: a plain address only (as dovecot/start.sh checks).
+case $DEMO_USER in
+  *[!A-Za-z0-9.@_+-]* | *..* | .* | @* | *@ | *@*@* | *@.*) die "DEMO_USER must be a plain address like alex@example.com" ;;
+  *@*.*) ;;
+  *) die "DEMO_USER must be a plain address like alex@example.com" ;;
+esac
+
+case ${RAVE_IMAGE:-} in
+  *@sha256:* | sha256:*) ;;
+  "") case ${1:-} in setup | down | "") ;; *) die "set RAVE_IMAGE to the image, pinned by digest (repo@sha256:...) or by image ID (sha256:...)" ;; esac ;;
+  *) echo "demo.sh: note: RAVE_IMAGE=$RAVE_IMAGE is not pinned by digest; a pull or a new tag could swap the image" >&2 ;;
+esac
+
+# DEMO_COMPOSE_EXTRA is split into words on purpose ("-f a.yml -f b.yml").
+# shellcheck disable=SC2086
 compose() { docker compose -f compose.yml ${DEMO_COMPOSE_EXTRA:-} "$@"; }
 
 # Run a shell command as root on the state directory, without network.
@@ -34,51 +66,165 @@ on_state() { docker run --rm --network none -v "$STATE:/state" --entrypoint sh "
 user_dir() {
   domain=${DEMO_USER#*@}
   local=${DEMO_USER%@*}
-  echo "vmail/$(echo "$domain" | tr 'A-Z' 'a-z')/$(echo "$local" | tr 'A-Z' 'a-z')"
+  echo "vmail/$(echo "$domain" | tr '[:upper:]' '[:lower:]')/$(echo "$local" | tr '[:upper:]' '[:lower:]')"
+}
+
+# One of seed/reset/guard/up at a time. `lock wait` waits (up to 15
+# minutes), `lock try` gives up at once (the guard: whatever holds the lock
+# is a reset or a seed, which leave a fresh state).
+lock() {
+  exec 9>"$RUN_DIR/lock"
+  if [ "$1" = try ]; then
+    flock -n 9 || { echo "Another demo.sh run holds the lock; skipping"; exit 0; }
+  else
+    flock -w 900 9 || die "timed out waiting for the lock ($RUN_DIR/lock)"
+  fi
+}
+
+# Rave must say it is in DEMO_MODE: an image without it would serve an
+# ordinary, open Rave. Asked over the proxy network, as the proxy would.
+check_demo() {
+  tries=0
+  while [ $tries -lt 45 ]; do
+    rc=0
+    docker run --rm --network "$PROXY_NETWORK" "$PYTHON_IMAGE" python3 -I -c '
+import json, sys, urllib.request
+h = json.load(urllib.request.urlopen("http://rave:3001/api/health", timeout=5))
+sys.exit(0 if "demo" in h.get("capabilities", []) else 3)' 2>/dev/null || rc=$?
+    [ $rc -eq 0 ] && return 0
+    [ $rc -eq 3 ] && break
+    tries=$((tries + 1))
+    sleep 2
+  done
+  compose stop rave >/dev/null 2>&1 || true
+  die "Rave does not report DEMO_MODE (capability \"demo\" in /api/health); stopped it. Check RAVE_IMAGE."
+}
+
+start() {
+  compose up -d
+  check_demo
+}
+
+alert() {
+  echo "demo.sh: ALERT: $*" >&2
+  [ -n "${DEMO_NTFY_URL:-}" ] || return 0
+  # At most one alert an hour.
+  last=$(cat "$RUN_DIR/alerted" 2>/dev/null || echo 0)
+  now=$(date +%s)
+  [ $((now - last)) -ge 3600 ] || return 0
+  echo "$now" > "$RUN_DIR/alerted"
+  curl -fsS -m 10 -H "Title: Rave demo" -d "$*" "$DEMO_NTFY_URL" >/dev/null || echo "demo.sh: could not send the alert" >&2
+}
+
+setup() {
+  [ "$(id -u)" = 0 ] || die "setup needs root: sudo ./demo.sh setup"
+  img=${DEMO_STATE_IMAGE:-/var/lib/rave-demo/state.img}
+  size=${DEMO_STATE_IMAGE_GB:-3}
+  owner=${DEMO_OWNER:-${SUDO_USER:-rave-demo}}
+  if mountpoint -q "$STATE"; then
+    echo "$STATE is already a mount point:"; df -h "$STATE"; return 0
+  fi
+  [ -z "$(ls -A "$STATE")" ] || die "$STATE is not empty; move its contents away first (and seed again afterwards)"
+  mkdir -p "$(dirname "$img")"
+  if [ ! -e "$img" ]; then
+    fallocate -l "${size}G" "$img"
+    chmod 600 "$img"
+    mkfs.ext4 -q -m 0 -L rave-demo "$img"
+    echo "Made $img (${size} GB)"
+  fi
+  if ! awk -v d="$STATE" '$2 == d { found = 1 } END { exit !found }' /etc/fstab; then
+    line="$img $STATE ext4 loop,nodev,nosuid,noexec,noatime 0 2"
+    echo "$line" >> /etc/fstab
+    echo "Added to /etc/fstab: $line"
+  fi
+  systemctl daemon-reload 2>/dev/null || true
+  mount "$STATE"
+  chown "$owner" "$STATE"
+  echo "Mounted:"; df -h "$STATE"
+  echo "Next, as $owner: ./demo.sh seed"
 }
 
 seed() {
+  lock wait
+  mountpoint -q "$STATE" || echo "demo.sh: note: $STATE is not a filesystem of its own (sudo ./demo.sh setup)" >&2
   out="$STATE/build"
   # Containers keep a removed directory mounted: stop them before replacing it.
   compose stop rave dovecot >/dev/null 2>&1 || true
-  on_state 'rm -rf /state/build /state/live && mkdir -p /state/build && chown '"$(id -u):$(id -g)"' /state/build'
+  on_state 'rm -rf /state/build /state/live /state/live.new && mkdir -p /state/build && chown '"$(id -u):$(id -g)"' /state/build'
   python3 seed/generate.py --out "$out" --user "$DEMO_USER" --name "${DEMO_NAME:-Alex Morgan}" \
     --seed "${DEMO_SEED:-42}" ${DEMO_END_DATE:+--end-date "$DEMO_END_DATE"}
   dir=$(user_dir)
   on_state "mkdir -p /state/live/data /state/live/$dir && cp -a /state/build/Maildir /state/live/$dir/ \
     && chown -R 1000:1000 /state/live/vmail && chmod -R go-rwx /state/live/vmail"
-  compose up -d dovecot rave
+  # Routing off while seeding: the proxy must not send visitors to a
+  # half-filled demo (the router follows DEMO_TRAEFIK, see README.md).
+  DEMO_TRAEFIK=false compose up -d dovecot rave
+  check_demo
   # The API part runs on the proxy network (Rave has no published port).
   docker run --rm --network "$PROXY_NETWORK" -v "$PWD/seed:/seed:ro" -v "$out:/build:ro" "$PYTHON_IMAGE" \
     python3 -I /seed/seed_api.py --url http://rave:3001 --dir /build --name "${DEMO_NAME:-Alex Morgan}"
   compose stop rave dovecot
   on_state 'rm -rf /state/snapshot /state/build && cp -a /state/live /state/snapshot'
-  compose up -d
-  echo "Snapshot taken: $(du -sh "$STATE/snapshot" 2>/dev/null | cut -f1)"
+  echo "Snapshot taken: $(on_state 'du -sh /state/snapshot | cut -f1')"
+  # Now with routing as configured.
+  start
 }
 
-reset() {
-  [ -d "$STATE/snapshot" ] || { echo "No snapshot yet: run ./demo.sh seed first" >&2; exit 1; }
-  compose stop rave dovecot
-  on_state 'rm -rf /state/live && cp -a /state/snapshot /state/live'
-  compose up -d
+# Put the snapshot back. The copy is made next to the live state while the
+# demo still runs and swapped in while it is stopped; without room for a
+# second copy, the live state goes first.
+reset_locked() {
+  [ -d "$STATE/snapshot" ] || die "No snapshot yet: run ./demo.sh seed first"
+  if on_state 'rm -rf /state/live.new && cp -a /state/snapshot /state/live.new'; then
+    compose stop rave dovecot
+    on_state 'rm -rf /state/live.old; if [ -d /state/live ]; then mv /state/live /state/live.old; fi; mv /state/live.new /state/live && rm -rf /state/live.old'
+  else
+    echo "demo.sh: no room for a second copy; replacing the live state in place" >&2
+    compose stop rave dovecot
+    on_state 'rm -rf /state/live.new /state/live && cp -a /state/snapshot /state/live'
+  fi
+  start
   echo "Reset to the snapshot at $(date -u +%FT%TZ)"
 }
 
+reset() {
+  lock wait
+  reset_locked
+}
+
 guard() {
-  used=$(du -sm "$STATE/live" 2>/dev/null | cut -f1 || echo 0)
+  lock try
+  mountpoint -q "$STATE" || echo "demo.sh: note: $STATE is not a filesystem of its own (sudo ./demo.sh setup)" >&2
+  # du as root in the helper: vmail belongs to the containers' users.
+  used=$(on_state 'du -sm /state/live 2>/dev/null | cut -f1' || echo 0)
   free=$(df -Pm "$STATE" | awk 'NR==2 {print $4}')
-  if [ "${used:-0}" -gt "$MAX_STATE_MB" ] || [ "${free:-0}" -lt "$MIN_FREE_MB" ]; then
-    echo "Demo state ${used} MB (max $MAX_STATE_MB), disk free ${free} MB (min $MIN_FREE_MB): resetting"
-    reset
+  if [ "${used:-0}" -gt "$MAX_STATE_MB" ]; then
+    echo "Demo state ${used} MB (max $MAX_STATE_MB): resetting"
+    reset_locked
+    used=$(on_state 'du -sm /state/live 2>/dev/null | cut -f1' || echo 0)
+    [ "${used:-0}" -le "$MAX_STATE_MB" ] || alert "The demo state is ${used} MB right after a reset (max $MAX_STATE_MB): the snapshot is too large; seed again or raise DEMO_MAX_STATE_MB."
+  elif [ "${free:-0}" -lt "$MIN_FREE_MB" ]; then
+    last=$(cat "$RUN_DIR/guard-reset" 2>/dev/null || echo 0)
+    now=$(date +%s)
+    if [ $((now - last)) -lt "$GUARD_BACKOFF" ]; then
+      alert "Disk under $STATE has ${free} MB free (min $MIN_FREE_MB) although the guard reset the demo $(((now - last) / 60)) min ago; the demo state is ${used} MB. Not resetting again: something else fills the disk."
+      return 0
+    fi
+    echo "Disk free ${free} MB (min $MIN_FREE_MB), demo state ${used} MB: resetting"
+    echo "$now" > "$RUN_DIR/guard-reset"
+    reset_locked
+    free=$(df -Pm "$STATE" | awk 'NR==2 {print $4}')
+    [ "${free:-0}" -ge "$MIN_FREE_MB" ] || alert "Disk under $STATE still has only ${free} MB free after a reset (min $MIN_FREE_MB)."
   fi
+  return 0
 }
 
 case ${1:-} in
+  setup) setup ;;
   seed) seed ;;
   reset) reset ;;
   guard) guard ;;
-  up) compose up -d ;;
+  up) lock wait; start ;;
   down) compose down ;;
-  *) sed -n '2,13p' "$0"; exit 2 ;;
+  *) sed -n '2,20p' "$0"; exit 2 ;;
 esac

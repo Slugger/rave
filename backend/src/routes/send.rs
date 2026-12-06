@@ -177,6 +177,7 @@ pub(crate) async fn perform_send(
         references: job.references,
         attachments,
         auto_submitted: false,
+        filter_forward: false,
         pgp: job.pgp,
         calendar: job.calendar,
     };
@@ -604,6 +605,16 @@ pub(crate) fn build_rfc822_bytes(message: &SendableMessage, message_id: &str) ->
     }
     if let Some(ref refs) = message.references {
         builder = builder.references(refs.clone());
+    }
+    if message.auto_submitted {
+        use lettre::message::header::{HeaderName, HeaderValue};
+        let name = HeaderName::new_from_ascii_str("Auto-Submitted");
+        builder = builder.raw_header(HeaderValue::new(name, "auto-replied".to_string()));
+    }
+    if message.filter_forward {
+        use lettre::message::header::{HeaderName, HeaderValue};
+        let name = HeaderName::new_from_ascii_str(crate::smtp::types::FILTER_FORWARD_HEADER);
+        builder = builder.raw_header(HeaderValue::new(name, "yes".to_string()));
     }
 
     let html_body = message.html_body.as_deref().unwrap_or("");

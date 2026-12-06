@@ -5,6 +5,9 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
+# A reset stops and starts the stack and checks /api/health; the guard may
+# reset too. Both wait for each other through demo.sh's lock.
+TimeoutStartSec=900
 # The user who owns the checkout and is in the docker group.
 User=rave-demo
 WorkingDirectory=/srv/rave/deploy/demo

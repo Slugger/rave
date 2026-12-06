@@ -12,12 +12,15 @@ use crate::mail_transport::MailTransport;
 use crate::realtime::events::EventBus;
 use crate::realtime::idle::IdleManager;
 
+/// Largest message or frame a client may send over the WebSocket.
+const WS_MAX_INBOUND: usize = 4 * 1024;
+
 fn extract_browser_id(cookie_header: &str) -> Option<String> {
     for segment in cookie_header.split(';') {
         let trimmed = segment.trim();
         if let Some(id) = trimmed.strip_prefix("rav_browser=") {
             let id = id.trim();
-            if !id.is_empty() {
+            if crate::auth::session::SessionStore::valid_browser_id(id) {
                 return Some(id.to_string());
             }
         }
@@ -81,7 +84,10 @@ pub async fn ws_handler(
             .into_response();
     }
 
-    ws.on_upgrade(move |socket| {
+    // The server only pushes; what a client sends is read for Close and Pong
+    // and otherwise ignored, so a few KB per frame is plenty (the default
+    // allows 64 MB messages, buffered before they are dropped).
+    ws.max_message_size(WS_MAX_INBOUND).max_frame_size(WS_MAX_INBOUND).on_upgrade(move |socket| {
         handle_socket_multi_account(
             socket,
             store,

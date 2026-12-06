@@ -26,7 +26,8 @@ describe("DemoBanner", () => {
   it("shows the banner and moves the app below it on a demo server", async () => {
     stubHealth(["demo"]);
     renderBanner();
-    expect(await screen.findByText(/made-up mail, resets every hour/)).toBeDefined();
+    const text = await screen.findByText(/made-up mail, resets every hour/);
+    expect(text.closest("a")?.getAttribute("href")).toBe("privacy.html");
     expect(document.documentElement.style.getPropertyValue("--demo-banner-h")).toBe("1.5rem");
   });
 

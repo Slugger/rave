@@ -1,6 +1,6 @@
 # Trying the demo on a workstation without a reverse proxy:
 #
-#   docker network create --internal rave-demo-proxy   # once
+#   docker network create --internal --subnet 172.30.99.0/28 rave-demo-proxy   # once
 #   DEMO_COMPOSE_EXTRA="-f compose.local.yml" ./demo.sh seed
 #
 # Publishes Rave on 127.0.0.1:${DEMO_PORT:-3011}. Docker does not publish ports

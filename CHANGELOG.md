@@ -28,6 +28,16 @@ version may change configuration or behaviour. Details of each change are in
   event with a UID over 1 000 bytes or a start outside 1900–2200 is skipped, an RRULE over 1 000
   bytes is dropped, and an end before the start becomes the start.
 
+- **Filters never forward in a loop.** A filter's Forward action no longer forwards mail from the
+  account's own address or one of its identities, nor mail that a filter forwarded already:
+  forwards carry `X-Rave-Forwarded: yes`, and a message with it is not forwarded again (here or by
+  another Rave). A rule forwarding to one's own address used to forward its own forward forever.
+- **Browser ids are checked.** The `rav_browser` id from a cookie, a login or the WebSocket is used
+  only if it looks like one Rave hands out (1–64 letters, digits, `-` and `_`); any other value is
+  replaced with a new one instead of becoming a session-store key and going back in `Set-Cookie`.
+- **WebSocket frames from clients are capped at 4 KB.** The server only pushes over `/api/ws`; a
+  client could send messages of up to 64 MB, which were buffered before being ignored.
+
 ### Fixed
 
 - **Reminders of Rave's own events are pushed.** A reminder set on a local event never fired: the
@@ -83,6 +93,21 @@ version may change configuration or behaviour. Details of each change are in
   It resumes after a restart or a lost connection, can be cancelled, and is undone per tag with
   "Restore as folder". Standard folders (Inbox, Sent, Drafts, Trash, Junk, Archive) are refused.
   In the public demo these jobs are limited to 3 per hour per visitor.
+- **The public demo (`DEMO_MODE`, [deploy/demo](deploy/demo/README.md)) is hardened for hostile
+  visitors.** Changes are counted over all clients as well as per client (IPv6 per /56; past
+  50 000 clients newcomers share one count instead of being refused); text values are capped at
+  1 KB (bodies 8 KB) and request bodies at 32 KB; visitors' contacts, tags, events, filters,
+  groups, templates, saved searches, stickers and folders have a ceiling per table; at most 300
+  sessions are kept and unknown browser ids are ignored. Password sign-in, forwarding filters and
+  new, deleted or renamed identities are refused, and mail that visitors send to the demo address
+  arrives as plain text from the demo identity, marked `[Demo visitor]`. `/privacy.html` is the
+  demo's own privacy text, linked from the banner (`DEMO_NAME`, `DEMO_GLOBAL_FACTOR`,
+  `DEMO_MAX_SESSIONS` are new). The deployment puts the state on its own fixed-size disk image
+  (`demo.sh setup`), seeds with routing off, locks seed/reset/guard against each other, checks
+  `/api/health` for `demo` after every start, needs the image pinned by digest, backs the guard
+  off (with an optional ntfy alert) when the disk is full for other reasons, drops all
+  capabilities, trusts only the proxy network's subnet and documents per-address and overall
+  Traefik limits, the iframe embed and host connection limits.
 - **Printing in the Android app and on phones.** Print works in the app now: the page sends the
   sandboxed print document over the bridge (`print`, at most 5 MB, else "too large to print") and
   the app prints it through Android's print service from a hidden WebView without JavaScript (a

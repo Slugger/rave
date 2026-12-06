@@ -13,9 +13,14 @@
 //!   lookups on other servers). It also caps request bodies, limits sends,
 //!   new drafts, searches and other changes per client address, and lets the
 //!   pages be framed by `DEMO_FRAME_ANCESTORS`.
+//!   Changes are counted per client and over all clients together; text
+//!   fields are capped at [`MAX_FIELD`] bytes (bodies at [`MAX_BODY_FIELD`])
+//!   and the tables visitors fill at [`ROW_CAPS`] rows.
 //! - [`DemoSink`] stands in for SMTP: a message "sent" is delivered over LMTP
 //!   to recipients in the demo login's own domain (on the demo's Dovecot) and
-//!   dropped for everyone else, so no mail ever leaves.
+//!   dropped for everyone else, so no mail ever leaves. What it delivers is
+//!   plain text from the demo identity, marked as a visitor's.
+//! - `/privacy.html` is the demo's own privacy text ([`PRIVACY_PAGE`]).
 
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
@@ -62,9 +67,11 @@ const JOBS_PER_HOUR: u32 = 3;
 /// calendar imports, the share target), other accounts, sending through other
 /// servers, PGP keys, push subscriptions, two-step verification, app tokens,
 /// password change, signing other sessions out, administration, rebuilding
-/// the search index, unsubscribing (it would contact the sender's server).
+/// the search index, unsubscribing (it would contact the sender's server),
+/// signing in with a password (the demo signs in through `auth/demo`), new or
+/// deleted identities (and [`identity_change_refused`] keeps the name and
+/// address of the existing ones).
 const WRITES: &[(Method, &str, Class)] = &[
-    (Method::POST, "auth/login", Class::Write),
     (Method::POST, "auth/demo", Class::Write),
     (Method::POST, "auth/logout", Class::Write),
     (Method::DELETE, "auth/accounts/*", Class::Write),
@@ -122,9 +129,7 @@ const WRITES: &[(Method, &str, Class)] = &[
     (Method::DELETE, "tag-jobs/*", Class::Write),
     (Method::POST, "contacts", Class::Write),
     (Method::DELETE, "contacts/*", Class::Write),
-    (Method::POST, "identities", Class::Write),
     (Method::PUT, "identities/*", Class::Write),
-    (Method::DELETE, "identities/*", Class::Write),
     (Method::PUT, "settings/display", Class::Write),
     (Method::PUT, "settings/notifications", Class::Write),
     (Method::PUT, "settings/vacation", Class::Write),
@@ -163,11 +168,39 @@ const READS_REFUSED: &[&str] = &[
     "identities/smtp",
 ];
 
+/// Longest text value in a change (JSON string), in bytes, except
+/// [`BODY_FIELDS`].
+const MAX_FIELD: usize = 1024;
+/// Longest body-like text value (a template, signature, description, ...).
+const MAX_BODY_FIELD: usize = 8 * 1024;
+/// JSON keys whose values are bodies (see [`MAX_BODY_FIELD`]).
+const BODY_FIELDS: &[&str] = &[
+    "body", "body_html", "bodyHtml", "html", "text", "signature_html", "signatureHtml", "description", "notes", "attendees",
+];
+
+/// Most rows visitors can make, all together, per table: (method, path
+/// pattern, table, cap). The seed stays well below each.
+const ROW_CAPS: &[(Method, &str, &str, i64)] = &[
+    (Method::POST, "contacts", "contacts", 200),
+    (Method::POST, "tags", "tags", 50),
+    (Method::POST, "calendar/events", "calendar_events", 150),
+    (Method::POST, "filters", "filter_rules", 20),
+    (Method::POST, "contact-groups", "contact_groups", 20),
+    (Method::POST, "contact-groups/*/members", "contact_group_members", 300),
+    (Method::POST, "templates", "templates", 20),
+    (Method::POST, "search/saved", "saved_searches", 20),
+    (Method::POST, "calendar/meeting-templates", "meeting_templates", 20),
+    (Method::PUT, "calendar/stickers/*", "calendar_stickers", 100),
+    (Method::POST, "folders", "folders", 60),
+];
+
 /// Shared state of [`guard`]: the settings and the rate counters.
 pub struct DemoState {
     config: DemoConfig,
     frame_ancestors: Option<HeaderValue>,
     limiter: Limiter,
+    /// The demo login's data directory name (its database).
+    user_hash: String,
 }
 
 impl DemoState {
@@ -180,7 +213,8 @@ impl DemoState {
         let frame_ancestors = (!list.is_empty())
             .then(|| HeaderValue::from_str(&format!("frame-ancestors 'self' {}", list.join(" "))).ok())
             .flatten();
-        Some(Arc::new(Self { config: config.demo.clone(), frame_ancestors, limiter: Limiter::default() }))
+        let user_hash = config.user_hash(config.demo.user.as_deref().unwrap_or_default());
+        Some(Arc::new(Self { config: config.demo.clone(), frame_ancestors, limiter: Limiter::default(), user_hash }))
     }
 
     /// The CSP directive for the pages: `'self'` and DEMO_FRAME_ANCESTORS.
@@ -241,6 +275,85 @@ fn read_refused(path: &[&str]) -> bool {
     })
 }
 
+/// Whether a JSON body has a text value over its cap ([`MAX_FIELD`], or
+/// [`MAX_BODY_FIELD`] for [`BODY_FIELDS`]). Returns the offending key.
+fn oversized_field(value: &serde_json::Value) -> Option<String> {
+    fn walk(v: &serde_json::Value, key: &str) -> Option<String> {
+        match v {
+            serde_json::Value::String(s) => {
+                let cap = if BODY_FIELDS.contains(&key) { MAX_BODY_FIELD } else { MAX_FIELD };
+                (s.len() > cap).then(|| key.to_string())
+            }
+            serde_json::Value::Array(a) => a.iter().find_map(|x| walk(x, key)),
+            serde_json::Value::Object(o) => o.iter().find_map(|(k, x)| walk(x, k)),
+            _ => None,
+        }
+    }
+    walk(value, "")
+}
+
+/// The row cap for a change that adds a row: (table, cap).
+fn row_cap(method: &Method, path: &[&str]) -> Option<(&'static str, i64)> {
+    ROW_CAPS.iter().find(|(m, p, _, _)| m == method && matches(p, path)).map(|(_, _, t, c)| (*t, *c))
+}
+
+/// Whether a change to the identity `id` would change its display name or
+/// address (visitors may change its signature and Reply-To only: the name
+/// and address are on every message the demo delivers).
+fn identity_change_refused(conn: &rusqlite::Connection, id: &str, body: &serde_json::Value) -> bool {
+    let Ok(id) = id.parse::<i64>() else { return false };
+    let Ok(Some(current)) = crate::db::identities::get_identity(conn, id) else { return false };
+    let differs = |key: &str, now: &str| body.get(key).and_then(|v| v.as_str()).is_some_and(|v| v.trim() != now.trim());
+    differs("display_name", &current.display_name) || differs("email", &current.email)
+}
+
+/// Checks that need the demo account's database: the row caps and identity
+/// changes. `Some(response)`: refused.
+async fn database_checks(
+    state: &DemoState,
+    parts: &axum::http::request::Parts,
+    path: &[&str],
+    body: Option<&serde_json::Value>,
+) -> Option<Response> {
+    let cap = row_cap(&parts.method, path);
+    let identity = (parts.method == Method::PUT && path.len() == 2 && path[0] == "identities").then(|| path[1].to_string());
+    if cap.is_none() && identity.is_none() {
+        return None;
+    }
+    let pool = parts.extensions.get::<Arc<crate::db::pool::DbPoolManager>>()?.clone();
+    let body = body.cloned().unwrap_or(serde_json::Value::Null);
+    let verdict = crate::db::pool::with_user_db(&pool, &state.user_hash, move |conn| {
+        if let Some((table, cap)) = cap {
+            // `table` is one of ROW_CAPS' constants.
+            let n: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap_or(0);
+            if n >= cap {
+                return Ok(Some(refuse(StatusCode::FORBIDDEN, DEMO_LIMIT, &format!("The demo keeps at most {cap} of these; delete some first"))));
+            }
+        }
+        if let Some(id) = identity
+            && identity_change_refused(conn, &id, &body)
+        {
+            return Ok(Some(refuse(StatusCode::FORBIDDEN, DEMO_MODE, "The demo identity's name and address cannot be changed")));
+        }
+        Ok(None)
+    })
+    .await;
+    verdict.unwrap_or(None)
+}
+
+/// The demo's privacy text, served at `/privacy.html` in DEMO_MODE.
+pub const PRIVACY_PAGE: &str = include_str!("demo_privacy.html");
+
+fn privacy_page(state: &DemoState) -> Response {
+    let frame = state.frame_ancestors_directive().unwrap_or("frame-ancestors 'self'");
+    let csp = format!("default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; {frame}");
+    let mut resp = (StatusCode::OK, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], PRIVACY_PAGE).into_response();
+    if let Ok(v) = HeaderValue::from_str(&csp) {
+        resp.headers_mut().insert(header::CONTENT_SECURITY_POLICY, v);
+    }
+    resp
+}
+
 /// Middleware for the whole app in DEMO_MODE (see the module comment).
 pub async fn guard(state: Arc<DemoState>, req: Request, next: Next) -> Response {
     let raw_path = req.uri().path().to_string();
@@ -251,6 +364,9 @@ pub async fn guard(state: Arc<DemoState>, req: Request, next: Next) -> Response 
     // The Android share sheet posts files; there is nothing else outside /api to refuse.
     if segments.first() == Some(&"share-target") {
         return refused();
+    }
+    if read && segments == ["privacy.html"] {
+        return privacy_page(&state);
     }
 
     let mut req = req;
@@ -279,12 +395,24 @@ pub async fn guard(state: Arc<DemoState>, req: Request, next: Next) -> Response 
                 Err(_) => return refuse(StatusCode::PAYLOAD_TOO_LARGE, DEMO_LIMIT, "Too large for the demo"),
             };
 
+            // Text fields of ordinary changes are short (bodies a little longer).
+            let json: Option<serde_json::Value> = serde_json::from_slice(&bytes).ok();
+            if class == Class::Write
+                && let Some(key) = json.as_ref().and_then(oversized_field)
+            {
+                tracing::debug!(%key, "Demo: field too long");
+                return refuse(StatusCode::PAYLOAD_TOO_LARGE, DEMO_LIMIT, "Too long for the demo");
+            }
+
             let draft = (class == Class::Draft && path.len() == 2).then(|| path[1].to_string());
             if let Err(retry) = state.limiter.check(&state.config, ip, class, draft, Instant::now()) {
                 let mut resp = refuse(StatusCode::TOO_MANY_REQUESTS, DEMO_LIMIT, "Demo limit reached; try again later");
                 if let Ok(v) = HeaderValue::from_str(&retry.as_secs().max(1).to_string()) {
                     resp.headers_mut().insert(header::RETRY_AFTER, v);
                 }
+                return resp;
+            }
+            if let Some(resp) = database_checks(&state, &parts, path, json.as_ref()).await {
                 return resp;
             }
             req = Request::from_parts(parts, Body::from(bytes));
@@ -350,19 +478,41 @@ fn rewrite_cookie(cookie: &str, samesite: &str) -> String {
 // Rate limits
 // ---------------------------------------------------------------------------
 
-/// Most client keys counted at once; past it, after pruning, changes are
-/// refused rather than letting the table grow without bound.
+/// Most client keys counted at once. Past it, new clients share one
+/// overflow count until a prune (at most every [`PRUNE_EVERY`]) makes room,
+/// so a flood of addresses neither grows the table nor locks everyone out.
 const MAX_KEYS: usize = 50_000;
+const PRUNE_EVERY: Duration = Duration::from_secs(60);
+
+/// Who a count is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Who {
+    /// An IPv4 address or an IPv6 /56.
+    Client(IpAddr),
+    /// New clients while the table is full.
+    Overflow,
+    /// Every client together.
+    All,
+}
 
 /// Times of the counted changes (and the draft ids) per client and class.
-type Windows = HashMap<(IpAddr, Class), VecDeque<(Instant, Option<String>)>>;
+type Window = VecDeque<(Instant, Option<String>)>;
 
-/// Sliding-window counters per client: an IPv4 address or an IPv6 /64.
+#[derive(Default)]
+struct Windows {
+    map: HashMap<(Who, Class), Window>,
+    last_prune: Option<Instant>,
+}
+
+/// Sliding-window counters per client and over all clients.
 #[derive(Default)]
 struct Limiter {
     inner: Mutex<Windows>,
 }
 
+/// The key of a client: an IPv4 address, or the /56 of an IPv6 address (a
+/// home or small site gets a /56 or a /48; per /64 one connection could
+/// count as 256 clients).
 fn client_key(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V4(_) => ip,
@@ -371,14 +521,33 @@ fn client_key(ip: IpAddr) -> IpAddr {
                 return IpAddr::V4(v4);
             }
             let s = v6.segments();
-            IpAddr::V6(std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+            IpAddr::V6(std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3] & 0xff00, 0, 0, 0, 0))
         }
     }
 }
 
+/// Drop what fell out of the window; `Err(time to wait)` when `limit` is
+/// reached. A draft already counted in the window is free (`Ok(false)`).
+fn room(q: &mut Window, window: Duration, limit: usize, draft: Option<&String>, now: Instant) -> Result<bool, Duration> {
+    while q.front().is_some_and(|(t, _)| now.duration_since(*t) >= window) {
+        q.pop_front();
+    }
+    if let Some(id) = draft
+        && q.iter().any(|(_, d)| d.as_ref() == Some(id))
+    {
+        return Ok(false);
+    }
+    if q.len() >= limit {
+        let oldest = q.front().map(|(t, _)| *t).unwrap_or(now);
+        return Err(window.saturating_sub(now.duration_since(oldest)).max(Duration::from_secs(1)));
+    }
+    Ok(true)
+}
+
 impl Limiter {
-    /// Count one change, or `Err(time to wait)`. A draft counts only the first
-    /// time its id is seen in the window (autosave saves it again and again).
+    /// Count one change for the client and for everyone, or `Err(time to
+    /// wait)` when either is at its limit. A draft counts only the first time
+    /// its id is seen in the window (autosave saves it again and again).
     fn check(&self, cfg: &DemoConfig, ip: IpAddr, class: Class, draft: Option<String>, now: Instant) -> Result<(), Duration> {
         let (limit, window) = match class {
             Class::Write => (cfg.writes_per_minute, Duration::from_secs(60)),
@@ -387,28 +556,32 @@ impl Limiter {
             Class::Search => (cfg.searches_per_minute, Duration::from_secs(60)),
             Class::Job => (JOBS_PER_HOUR, Duration::from_secs(3600)),
         };
-        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let key = (client_key(ip), class);
-        if !map.contains_key(&key) && map.len() >= MAX_KEYS {
-            map.retain(|_, q| q.back().is_some_and(|(t, _)| now.duration_since(*t) < Duration::from_secs(3600)));
-            if map.len() >= MAX_KEYS {
-                return Err(Duration::from_secs(60));
+        let limit = limit as usize;
+        let global = limit.saturating_mul(cfg.global_factor.max(1) as usize);
+        let mut w = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+
+        let mut who = Who::Client(client_key(ip));
+        if !w.map.contains_key(&(who, class)) && w.map.len() >= MAX_KEYS {
+            if w.last_prune.is_none_or(|t| now.duration_since(t) >= PRUNE_EVERY) {
+                w.last_prune = Some(now);
+                w.map.retain(|(k, _), q| {
+                    !matches!(k, Who::Client(_)) || q.back().is_some_and(|(t, _)| now.duration_since(*t) < Duration::from_secs(3600))
+                });
+            }
+            if w.map.len() >= MAX_KEYS {
+                who = Who::Overflow;
             }
         }
-        let q = map.entry(key).or_default();
-        while q.front().is_some_and(|(t, _)| now.duration_since(*t) >= window) {
-            q.pop_front();
-        }
-        if let Some(id) = &draft
-            && q.iter().any(|(_, d)| d.as_ref() == Some(id))
-        {
+        let own_limit = if who == Who::Overflow { global } else { limit };
+
+        let mine = w.map.entry((who, class)).or_default();
+        if !room(mine, window, own_limit, draft.as_ref(), now)? {
             return Ok(());
         }
-        if q.len() >= limit as usize {
-            let oldest = q.front().map(|(t, _)| *t).unwrap_or(now);
-            return Err(window.saturating_sub(now.duration_since(oldest)));
-        }
-        q.push_back((now, draft));
+        let all = w.map.entry((Who::All, class)).or_default();
+        room(all, window, global, None, now)?;
+        all.push_back((now, None));
+        w.map.entry((who, class)).or_default().push_back((now, draft));
         Ok(())
     }
 }
@@ -434,7 +607,16 @@ pub async fn demo_login(
     let (true, Some(user), Some(password)) = (demo.mode, demo.user.clone(), demo.password.clone()) else {
         return refuse(StatusCode::NOT_FOUND, "NOT_FOUND", "Not found");
     };
-    let browser_id = body.and_then(|b| b.0.browser_id);
+    // Only a browser this server knows (one of ours, still here); any other
+    // id gets a new browser, as without one.
+    let browser_id = body
+        .and_then(|b| b.0.browser_id)
+        .filter(|id| crate::auth::session::SessionStore::valid_browser_id(id) && services.store.browser_exists(id));
+    // Sign-ins need no password here: keep the number of sessions bounded.
+    let trimmed = services.store.trim_to(demo.max_sessions.saturating_sub(1));
+    if trimmed > 0 {
+        tracing::info!(trimmed, "Demo: signed out the least recently used sessions");
+    }
     let request = crate::routes::auth::LoginRequest {
         email: user,
         password,
@@ -458,12 +640,19 @@ pub async fn demo_login(
 /// Most local deliveries for one message.
 const MAX_LOCAL_RECIPIENTS: usize = 5;
 
+/// Subject prefix of what visitors send into the shared mailbox.
+const VISITOR_SUBJECT: &str = "[Demo visitor] ";
+
 /// The demo's "SMTP server": delivers over LMTP (LMTP_HOST) to recipients in
 /// the demo login's domain and drops everything else. It opens no other
-/// connection, whatever the message or the credentials say.
+/// connection, whatever the message or the credentials say. What it delivers
+/// is rewritten ([`DemoSink::visitor_copy`]): it lands in a mailbox every
+/// visitor reads.
 pub struct DemoSink {
     lmtp: Option<(String, u16)>,
     local_domain: String,
+    /// `DEMO_NAME <DEMO_USER>`.
+    from: String,
 }
 
 impl DemoSink {
@@ -475,7 +664,36 @@ impl DemoSink {
             .and_then(|u| u.rsplit_once('@'))
             .map(|(_, d)| d.to_ascii_lowercase())
             .unwrap_or_default();
-        Self { lmtp: config.lmtp_host.clone().map(|h| (h, config.lmtp_port)), local_domain }
+        let user = config.demo.user.clone().unwrap_or_default();
+        let name = config.demo.name.as_deref().map(str::trim).filter(|n| !n.is_empty());
+        let from = match (name, user.parse::<lettre::Address>()) {
+            (Some(name), Ok(addr)) => lettre::message::Mailbox::new(Some(name.to_string()), addr).to_string(),
+            _ => user,
+        };
+        Self { lmtp: config.lmtp_host.clone().map(|h| (h, config.lmtp_port)), local_domain, from }
+    }
+
+    /// The message as it is delivered into the shared mailbox: from the demo
+    /// identity whatever the visitor chose, the subject marked, plain text
+    /// only (no HTML, so no remote or `data:` images, no styling), without
+    /// attachments.
+    fn visitor_copy(&self, message: &SendableMessage) -> SendableMessage {
+        let text = if message.text_body.trim().is_empty() {
+            message.html_body.as_deref().map(crate::snippet::html_to_text).unwrap_or_default()
+        } else {
+            message.text_body.clone()
+        };
+        let subject = message.subject.strip_prefix(VISITOR_SUBJECT).unwrap_or(&message.subject);
+        SendableMessage {
+            from: self.from.clone(),
+            subject: format!("{VISITOR_SUBJECT}{subject}"),
+            text_body: text,
+            html_body: None,
+            attachments: vec![],
+            reply_to: None,
+            pgp: None,
+            ..message.clone()
+        }
     }
 
     /// The bare addresses of the recipients that stay here.
@@ -505,8 +723,9 @@ impl SmtpClient for DemoSink {
         if let Some((host, port)) = &self.lmtp
             && !local.is_empty()
         {
-            let bytes = crate::routes::send::build_rfc822_bytes(message, &message_id).map_err(SmtpError::SendFailed)?;
-            let sender = from.email.to_string();
+            let copy = self.visitor_copy(message);
+            let bytes = crate::routes::send::build_rfc822_bytes(&copy, &message_id).map_err(SmtpError::SendFailed)?;
+            let sender = copy.from.parse::<lettre::message::Mailbox>().map(|m| m.email.to_string()).unwrap_or_else(|_| from.email.to_string());
             for rcpt in &local {
                 match crate::fetch::lmtp::deliver(host, *port, &sender, rcpt, &bytes).await {
                     Ok(outcome) => tracing::info!(?outcome, "Demo: delivered locally"),
@@ -616,10 +835,26 @@ mod tests {
             references: None,
             attachments: vec![],
             auto_submitted: false,
+            filter_forward: false,
             pgp: None,
             calendar: None,
         };
         assert_eq!(sink.local_recipients(&msg), vec!["sam@example.com", "alex@example.com"]);
+        // What lands in the shared mailbox: from the demo identity, marked, plain text.
+        let html = SendableMessage {
+            from: "Someone Else <alex@example.com>".into(),
+            text_body: String::new(),
+            html_body: Some("<p>Hi <img src=\"data:image/png;base64,AAAA\"><b>there</b></p>".into()),
+            ..msg.clone()
+        };
+        let copy = sink.visitor_copy(&html);
+        assert_eq!(copy.from, "alex@example.com");
+        assert_eq!(copy.subject, "[Demo visitor] Hi");
+        assert!(copy.html_body.is_none() && copy.attachments.is_empty());
+        assert!(copy.text_body.contains("Hi") && copy.text_body.contains("there") && !copy.text_body.contains("data:"), "{}", copy.text_body);
+        assert_eq!(sink.visitor_copy(&copy).subject, "[Demo visitor] Hi", "marked once");
+        config.demo.name = Some("Alex Morgan".into());
+        assert_eq!(DemoSink::new(&config).visitor_copy(&html).from, "Alex Morgan <alex@example.com>");
         // No LMTP_HOST: nothing is delivered, the send still "works".
         assert!(sink.send_message(&creds, &msg).await.is_ok());
         let bad = SendableMessage { to: vec!["not an address".into()], ..msg };
@@ -644,9 +879,78 @@ mod tests {
         assert!(l.check(&c, a, Class::Draft, Some("d1".into()), t).is_ok());
         assert!(l.check(&c, a, Class::Draft, Some("d1".into()), t).is_ok());
         assert!(l.check(&c, a, Class::Draft, Some("d2".into()), t).is_err());
-        // One IPv6 /64 is one client.
-        let x: IpAddr = "2001:db8:1:2::1".parse().unwrap();
-        let y: IpAddr = "2001:db8:1:2:ffff::9".parse().unwrap();
+        // One IPv6 /56 is one client.
+        let x: IpAddr = "2001:db8:1:200::1".parse().unwrap();
+        let y: IpAddr = "2001:db8:1:2ff:ffff::9".parse().unwrap();
+        let z: IpAddr = "2001:db8:1:300::1".parse().unwrap();
         assert_eq!(client_key(x), client_key(y));
+        assert_ne!(client_key(x), client_key(z));
+    }
+
+    #[test]
+    fn all_clients_together_have_a_limit_too() {
+        let mut c = cfg();
+        c.sends_per_hour = 2;
+        c.global_factor = 3;
+        let l = Limiter::default();
+        let t = Instant::now();
+        for i in 0..6u8 {
+            let ip = IpAddr::from([198, 51, 100, i]);
+            assert!(l.check(&c, ip, Class::Send, None, t).is_ok(), "{i}");
+        }
+        let fresh = IpAddr::from([198, 51, 100, 200]);
+        assert!(l.check(&c, fresh, Class::Send, None, t).is_err(), "6 sends over all clients: full");
+        assert!(l.check(&c, fresh, Class::Search, None, t).is_ok(), "per class");
+        assert!(l.check(&c, fresh, Class::Send, None, t + Duration::from_secs(3601)).is_ok());
+        // A client over its own limit does not use up everyone's.
+        let l = Limiter::default();
+        let a = IpAddr::from([198, 51, 100, 1]);
+        for _ in 0..10 {
+            let _ = l.check(&c, a, Class::Send, None, t);
+        }
+        for i in 2..6u8 {
+            assert!(l.check(&c, IpAddr::from([198, 51, 100, i]), Class::Send, None, t).is_ok(), "{i}");
+        }
+    }
+
+    #[test]
+    fn a_full_table_shares_an_overflow_count_instead_of_refusing() {
+        let mut c = cfg();
+        c.writes_per_minute = 1;
+        c.global_factor = 1_000_000;
+        let l = Limiter::default();
+        let t = Instant::now();
+        {
+            let mut w = l.inner.lock().unwrap();
+            for i in 0..MAX_KEYS as u32 {
+                w.map.insert((Who::Client(IpAddr::from(i.to_be_bytes())), Class::Write), VecDeque::from([(t, None)]));
+            }
+        }
+        // Nothing stale to prune: newcomers share the overflow count.
+        let newcomer = IpAddr::from([203, 0, 113, 77]);
+        assert!(l.check(&c, newcomer, Class::Write, None, t).is_ok());
+        assert!(l.inner.lock().unwrap().map.contains_key(&(Who::Overflow, Class::Write)));
+        assert!(!l.inner.lock().unwrap().map.contains_key(&(Who::Client(newcomer), Class::Write)));
+        // An hour later the old keys are pruned and newcomers get their own.
+        let later = t + Duration::from_secs(3700);
+        assert!(l.check(&c, newcomer, Class::Write, None, later).is_ok());
+        assert!(l.inner.lock().unwrap().map.contains_key(&(Who::Client(newcomer), Class::Write)));
+    }
+
+    #[test]
+    fn text_fields_are_short() {
+        assert_eq!(oversized_field(&serde_json::json!({"name": "a".repeat(1024)})), None);
+        assert_eq!(oversized_field(&serde_json::json!({"name": "a".repeat(1025)})).as_deref(), Some("name"));
+        assert_eq!(oversized_field(&serde_json::json!({"description": "a".repeat(8000)})), None);
+        assert_eq!(oversized_field(&serde_json::json!({"a": [{"value": "a".repeat(2000)}]})).as_deref(), Some("value"));
+        assert_eq!(oversized_field(&serde_json::json!(["a".repeat(2000)])).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn row_caps_only_for_changes_that_add_rows() {
+        assert_eq!(row_cap(&Method::POST, &seg("contacts")), Some(("contacts", 200)));
+        assert_eq!(row_cap(&Method::POST, &seg("contact-groups/g1/members")), Some(("contact_group_members", 300)));
+        assert_eq!(row_cap(&Method::DELETE, &seg("contacts/c1")), None);
+        assert_eq!(row_cap(&Method::PUT, &seg("filters/f1")), None);
     }
 }

@@ -544,6 +544,7 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
                                 references: None,
                                 attachments: vec![],
                                 auto_submitted: true,
+                                filter_forward: false,
                                 pgp: None,
                                 calendar: None,
                             };
@@ -578,6 +579,7 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
     // With a server-side script as the source of truth the server filters new mail;
     // applying rules here too would act on it twice.
     if !rules.is_empty() && !crate::sieve::server_mode(config) {
+    let mut forward_guard = crate::routes::filters::ForwardGuard::new(config, &creds.email, user_hash);
     'msg: for msg in &new_messages {
         let matched = db::pool::with_user_db(db_pool_manager, user_hash, {
             let ctx = OwnedMessageContext {
@@ -697,7 +699,9 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
                     "forward" => {
                         if let Some(ref forward_to) = action.action_value {
                             let smtp_host = config.smtp_host.as_deref().unwrap_or_default();
-                            if !smtp_host.is_empty() {
+                            if !smtp_host.is_empty()
+                                && forward_guard.allows(db_pool_manager, imap_client.as_ref(), creds, msg.uid, &msg.from_address).await
+                            {
                                 let smtp_creds = SmtpCredentials {
                                     host: smtp_host.to_string(),
                                     connect_host: transport.smtp_connect_host.clone(),
@@ -709,25 +713,7 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
                                     starttls: None,
                                     xoauth2: false,
                                 };
-                                let fwd = SendableMessage {
-                                    from: creds.email.clone(),
-                                    to: vec![forward_to.clone()],
-                                    cc: vec![],
-                                    bcc: vec![],
-                                    subject: format!("Fwd: {}", msg.subject),
-                                    text_body: format!(
-                                        "---------- Forwarded message ----------\nFrom: {}\nSubject: {}\n\n{}",
-                                        msg.from_address, msg.subject, msg.snippet
-                                    ),
-                                    html_body: None,
-                                    in_reply_to: None,
-                                    reply_to: None,
-                                    references: None,
-                                    attachments: vec![],
-                                    auto_submitted: false,
-                                    pgp: None,
-                                    calendar: None,
-                                };
+                                let fwd = crate::routes::filters::forward_message(&creds.email, forward_to, msg);
                                 if let Err(e) = smtp_client.send_message(&smtp_creds, &fwd).await {
                                     tracing::warn!(error = %e, uid = msg.uid, to = %forward_to, "filter forward failed");
                                 }

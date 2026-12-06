@@ -24,7 +24,9 @@ built for visitors who will try to abuse it.
 
 **Nothing leaves.** Rave never uses SMTP in demo mode: a message "sent" is delivered over LMTP
 to recipients in the demo login's own domain (so writing to `alex@example.com` lands in the
-inbox) and dropped for everyone else; Rave files the usual copy in Sent. Both networks are
+inbox, from the demo identity, marked `[Demo visitor]`, as plain text) and dropped for everyone
+else; Rave files the usual copy in Sent. Filters cannot forward (a forward would come back
+into the same inbox and loop). Both networks are
 `internal: true` (no gateway), so no container can reach the internet even if something tried.
 
 ## Files
@@ -36,8 +38,8 @@ inbox) and dropped for everyone else; Rave files the usual copy in Sent. Both ne
 | `dovecot/` | The demo's Dovecot configuration and start script. |
 | `seed/generate.py` | Makes the mailbox: ~2000 messages over three years (threads, newsletters, receipts with small generated PDF/DOCX/XLSX attachments, invitations, junk, drafts), 40 contacts and 40 calendar events. Python standard library only; the same `--seed` and `--end-date` give byte-identical output. Only made-up people and reserved domains (`example.com/org/net`, `*.example`). |
 | `seed/seed_api.py` | Signs in through the API, adds the contacts and events, names the identity and waits until Rave has synced and indexed the mailbox. |
-| `demo.sh` | `seed`, `reset`, `guard`, `up`, `down`. |
-| `systemd/` | Timers: reset every hour, disk guard every 5 minutes. |
+| `demo.sh` | `setup` (once, as root: the state's own disk image), `seed`, `reset`, `guard`, `up`, `down`. `seed`, `reset`, `guard` and `up` hold a lock, so they never overlap; every start is followed by a check that Rave reports `demo` in `/api/health` (else Rave is stopped). |
+| `systemd/` | Timers: reset every hour on the hour, disk guard every 5 minutes at :02, :07, ... |
 | `test/iframe.html` | A local page that frames the demo twice (phone and desktop), as the docs site will. |
 
 ## Resources
@@ -46,58 +48,138 @@ Measured locally (x86-64, seed of 2000 messages, one signed-in browser plus 23 s
 
 | Service | Limit | Idle | Under that load |
 |---|---|---|---|
-| rave | 512 MB, 1 CPU, 256 pids | ~10 MB | ~20–30 MB (a search takes ~0.1 s) |
-| dovecot | 256 MB, 0.5 CPU, 128 pids | ~12 MB | ~15 MB |
+| rave | 384 MB (no swap), 1 CPU, 256 pids, no capabilities | ~10 MB | ~20–30 MB (a search takes ~0.1 s) |
+| dovecot | 256 MB (no swap), 0.5 CPU, 128 pids, a few capabilities | ~12 MB | ~15 MB |
 | tika (optional) | 1 GB, 1 CPU | ~300 MB | |
 
 The state (Maildir, Rave's database and search index) is about 11 MB; the snapshot is a second
-copy. Dovecot's quota (200 MB) and `./demo.sh guard` (state over `DEMO_MAX_STATE_MB`, default
-1024, or less than `DEMO_MIN_FREE_MB`, default 2048, free on the disk) bound the growth between
-resets. Seeding takes about two minutes. Rave's limits can come down to 256 MB if memory is
-tight.
+copy. It lives on its own fixed-size disk image (`sudo ./demo.sh setup`, 3 GB by default), so a
+demo that fills up breaks only the demo, never the host. Between resets the growth is bounded by
+Rave's caps (body sizes, text fields, rows per table, rates per client and overall), Dovecot's
+quota (200 MB, 5000 messages) and `./demo.sh guard` (state over `DEMO_MAX_STATE_MB`, default
+1024, or less than `DEMO_MIN_FREE_MB`, default 512, free on the image). If the image is still
+short of space right after a guard reset, something else fills it: the guard then alerts
+(`DEMO_NTFY_URL`, optional, at most hourly) and backs off for `DEMO_GUARD_BACKOFF` seconds
+(1800) instead of resetting in a loop. Seeding takes about two minutes. Rave's memory can come
+down to 256 MB if memory is tight.
 
 ## Deploying behind Traefik
 
-On the server (an ARM VM is fine; build the image there, see below):
+### 1. The image
+
+Build the image elsewhere (a workstation or CI) and load it on the server; the server needs no
+toolchain and no registry access, and a `latest` tag can never swap the image under the demo:
 
 ```sh
-git clone https://github.com/henrikekblad/rave.git /srv/rave && cd /srv/rave/deploy/demo
-cp .env.example .env && $EDITOR .env          # DEMO_FRAME_ANCESTORS, RAVE_IMAGE, ...
-docker network create --internal rave-demo-proxy
-docker network connect rave-demo-proxy traefik  # your Traefik container
-./demo.sh seed                                 # generate, fill, snapshot, start
+# on the build machine, from the repository root (an ARM server: --platform linux/arm64)
+docker buildx build --platform linux/arm64 -t rave:demo --load .
+docker save rave:demo | gzip | ssh server 'gunzip | docker load'
+# on the server: pin the image by its ID
+docker image inspect --format '{{.Id}}' rave:demo     # sha256:...
 ```
 
-Traefik reaches Rave on the internal `rave-demo-proxy` network (no published port, no way out
-for Rave). An override file with the router, for example `compose.traefik.yml`:
+and put that ID in `.env` as `RAVE_IMAGE=sha256:...` (an image from a registry: `repo@sha256:...`).
+`compose.yml` has no default image, and `demo.sh` warns about one that is not pinned. Under QEMU
+emulation an ARM build takes long; CI's `ghcr.io/henrikekblad/rave` is built natively for both
+`linux/amd64` and `linux/arm64` once it has `DEMO_MODE`. Dovecot (`dovecot/dovecot:2.4.5-root`)
+is published for both.
+
+### 2. The host
+
+```sh
+sudo useradd --system --create-home --shell /usr/sbin/nologin --groups docker rave-demo
+sudo git clone https://github.com/henrikekblad/rave.git /srv/rave
+sudo chown -R rave-demo /srv/rave/deploy/demo
+cd /srv/rave/deploy/demo
+sudo -u rave-demo cp .env.example .env && sudoedit .env   # RAVE_IMAGE, DEMO_FRAME_ANCESTORS, ...
+sudo DEMO_OWNER=rave-demo ./demo.sh setup                # the state's own 3 GB disk image
+```
+
+`setup` makes `/var/lib/rave-demo/state.img` (`DEMO_STATE_IMAGE`, size `DEMO_STATE_IMAGE_GB`),
+formats it ext4, adds it to `/etc/fstab` as a loop mount of `DEMO_STATE` with
+`nodev,nosuid,noexec` and mounts it. Membership of the `docker` group is equivalent to root on
+the host: give `rave-demo` no password, no SSH key and no login shell; it exists only for the
+timers.
+
+Recommended `.env` (besides `RAVE_IMAGE`):
+
+```sh
+DEMO_COOKIE_SAMESITE=strict                       # the docs page is on the same site
+DEMO_FRAME_ANCESTORS=https://rave.example.com     # the docs site that frames the demo
+RAVE_MEMORY=384m
+DEMO_TRAEFIK=true                                 # routing on (seed turns it off while seeding)
+DEMO_COMPOSE_EXTRA="-f compose.traefik.yml"
+#DEMO_NTFY_URL=https://ntfy.example.com/rave-demo # guard alerts
+```
+
+Optionally limit connections per client before they reach Traefik (Traefik published on 443 by
+Docker; on the host network use `INPUT` instead of `DOCKER-USER`). Other services behind the same
+Traefik that keep a few long-lived connections stay far below it:
+
+```sh
+sudo iptables  -I DOCKER-USER -p tcp --dport 443 --syn -m connlimit --connlimit-above 100 --connlimit-mask 32 -j REJECT --reject-with tcp-reset
+sudo ip6tables -I DOCKER-USER -p tcp --dport 443 --syn -m connlimit --connlimit-above 100 --connlimit-mask 64 -j REJECT --reject-with tcp-reset
+```
+
+(made permanent with your firewall's own tooling, e.g. `iptables-persistent`).
+
+### 3. Traefik
+
+The proxy network belongs to the Traefik stack: define it in Traefik's compose file as internal,
+with a fixed small subnet, and attach Traefik to it:
+
+```yaml
+# in Traefik's compose.yml
+services:
+  traefik:
+    networks: [default, rave-demo-proxy]
+networks:
+  rave-demo-proxy:
+    name: rave-demo-proxy
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.99.0/28
+```
+
+The demo joins it as an external network (`DEMO_PROXY_NETWORK`) and believes `X-Real-IP` /
+`X-Forwarded-For` only from that subnet (`TRUSTED_PROXIES` = `DEMO_PROXY_SUBNET`, default
+`172.30.99.0/28`): only Traefik and Rave are on it, so nothing else can claim another client's
+address, and Rave cannot reach anything but Traefik through it.
+
+The router and the limits go in an override file, `compose.traefik.yml` (git-ignored):
 
 ```yaml
 services:
   rave:
     labels:
-      - traefik.enable=true
-      - traefik.docker.network=rave-demo-proxy
       - traefik.http.routers.rave-demo.rule=Host(`demo.rave.example.com`)
       - traefik.http.routers.rave-demo.entrypoints=websecure
       - traefik.http.routers.rave-demo.tls.certresolver=letsencrypt
-      - traefik.http.routers.rave-demo.middlewares=rave-demo-ratelimit,rave-demo-inflight
+      - traefik.http.routers.rave-demo.middlewares=rave-demo-ratelimit,rave-demo-inflight-ip,rave-demo-inflight-all
+      # Requests per client address (the connection's own address: Traefik is the edge).
       - traefik.http.middlewares.rave-demo-ratelimit.ratelimit.average=20
       - traefik.http.middlewares.rave-demo-ratelimit.ratelimit.burst=60
       - traefik.http.middlewares.rave-demo-ratelimit.ratelimit.period=1s
-      - traefik.http.middlewares.rave-demo-inflight.inflightreq.amount=20
-      - traefik.http.services.rave-demo.loadbalancer.server.port=3001
+      - traefik.http.middlewares.rave-demo-ratelimit.ratelimit.sourcecriterion.ipstrategy.depth=0
+      # Requests in flight per client address (WebSockets count while open) ...
+      - traefik.http.middlewares.rave-demo-inflight-ip.inflightreq.amount=16
+      - traefik.http.middlewares.rave-demo-inflight-ip.inflightreq.sourcecriterion.ipstrategy.depth=0
+      # ... and for everyone together.
+      - traefik.http.middlewares.rave-demo-inflight-all.inflightreq.amount=300
+      - traefik.http.middlewares.rave-demo-inflight-all.inflightreq.sourcecriterion.requesthost=true
 ```
 
-and `DEMO_COMPOSE_EXTRA="-f compose.traefik.yml"` in `.env`. Do not add a headers middleware
-with `frameDeny` or `X-Frame-Options`: framing is governed by the page's CSP
-(`frame-ancestors 'self'` plus `DEMO_FRAME_ANCESTORS`). Rave believes `X-Real-IP` /
-`X-Forwarded-For` only from `TRUSTED_PROXIES` (private ranges by default); its per-client limits
-need the real client address, so check that Traefik sets them (it does by default) and that
-nothing else on that network can.
+`compose.yml` already sets `traefik.enable=${DEMO_TRAEFIK}`, the network and the port; do not set
+`traefik.enable` in the override (or route the demo from Traefik's file provider): `demo.sh seed`
+starts Rave with `DEMO_TRAEFIK=false` so no visitor reaches a half-filled demo, and turns routing
+on only after the snapshot. Add no headers middleware with `frameDeny` or `X-Frame-Options`:
+framing is governed by the page's CSP (`frame-ancestors 'self'` plus `DEMO_FRAME_ANCESTORS`).
 
-Then the timers (as a user in the `docker` group, here `rave-demo`; adjust the paths):
+### 4. Seed and timers
 
 ```sh
+sudo -u rave-demo ./demo.sh seed            # generate, fill, snapshot, start with routing on
 sudo cp systemd/rave-demo-* /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now rave-demo-reset.timer rave-demo-guard.timer
@@ -106,23 +188,26 @@ sudo systemctl enable --now rave-demo-reset.timer rave-demo-guard.timer
 Re-run `./demo.sh seed` now and then (monthly, say) so the newest mail stays recent: the
 mailbox ends on the day it was generated.
 
-### The image on ARM
+### 5. The docs page
 
-CI builds `ghcr.io/henrikekblad/rave` for `linux/amd64` and `linux/arm64` (native runners, no
-emulation). Until that image has `DEMO_MODE`, build it on the ARM host itself, which needs no
-cross-compiling (about 15 minutes and 3 GB of memory for the Rust build):
-
-```sh
-cd /srv/rave && docker build -t rave:demo . && echo RAVE_IMAGE=rave:demo >> deploy/demo/.env
+```html
+<iframe src="https://demo.rave.example.com/" title="Rave demo" width="100%" height="720"
+        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
+        referrerpolicy="no-referrer" loading="lazy"></iframe>
 ```
 
-or elsewhere with `docker buildx build --platform linux/arm64 -t rave:demo --load .` (under QEMU
-emulation that takes much longer). Dovecot (`dovecot/dovecot:2.4.5-root`) is published for both.
+The demo's banner links to its own privacy text (`/privacy.html` in demo mode): session cookies
+for 2 hours, local storage and a service worker, IP address and user agent in the session list
+until the hourly reset and in memory for rate limiting, failed sign-ins logged with the address
+in the container logs (capped at 30 MB), and that whatever a visitor types is visible to the
+others until the reset.
 
 ## Reset
 
-`./demo.sh reset` stops Rave and Dovecot, replaces `state/live` with `state/snapshot` (taken by
-`seed` right after the mailbox was synced and indexed) and starts them again, in a few seconds.
+`./demo.sh reset` copies `state/snapshot` (taken by `seed` right after the mailbox was synced and
+indexed) to `state/live.new` while the demo runs, then stops Rave and Dovecot, swaps it in for
+`state/live` and starts them again, in a few seconds (without room for the copy, the live state
+is removed first).
 Everything visitors did is gone: mail, drafts, folders, settings, sessions. A browser that was
 signed in gets "not signed in", lands on the start page and signs in again by itself. File work
 runs in a throwaway container (`--network none`), so the script needs Docker but not root.
@@ -131,8 +216,8 @@ runs in a throwaway container (`--network none`), so the script needs Docker but
 
 ```sh
 docker build -t rave:demo ../..                       # from this directory
-docker network create --internal rave-demo-proxy
-export RAVE_IMAGE=rave:demo DEMO_FRAME_ANCESTORS=http://localhost:8099
+docker network create --internal --subnet 172.30.99.0/28 rave-demo-proxy
+export RAVE_IMAGE=$(docker image inspect --format '{{.Id}}' rave:demo) DEMO_FRAME_ANCESTORS=http://localhost:8099
 DEMO_COMPOSE_EXTRA="-f compose.local.yml" ./demo.sh seed
 python3 -m http.server 8099 --bind :: --directory test &
 xdg-open "http://localhost:8099/iframe.html?src=http://localhost:3011/"
@@ -146,12 +231,14 @@ Assume visitors are hostile and automated.
 
 | Threat | What stops it |
 |---|---|
-| Uploading malware, illegal or large files to a public site | Every upload route is refused (draft attachments, inline images, contact and calendar imports, PGP keys, share target); bodies over 256 KB are refused (413) before a handler reads them; drafts and messages over 64 KB too. |
+| Uploading malware, illegal or large files to a public site | Every upload route is refused (draft attachments, inline images, contact and calendar imports, PGP keys, share target); bodies over 32 KB are refused (413) before a handler reads them, and text values over 1 KB (bodies 8 KB). |
 | Using the demo to send spam or reach other servers | No SMTP in demo mode (in-process sink, LMTP to the demo domain only); identity SMTP, other accounts, OAuth, WKD, the image and link proxies, push relays and unsubscribing are off or refused; both Docker networks are internal (no egress). |
-| Taking over or locking the shared account | Password change, two-step verification, passkeys, app tokens, sign-out of other sessions, administration: refused. The Dovecot password is public but changes nothing outside the demo. |
-| Seeing other visitors | The sessions and push-device lists (addresses, browsers) are refused. What visitors write into the shared mailbox (drafts, sent mail, contacts, signatures, folder names) **is** visible to others until the next reset; that is the main residual risk (abusive text). |
-| Filling the disk or memory | Body caps, per-client limits (sends 20/h, new drafts 30/h, searches 30/min, other changes 120/min; IPv6 counted per /64; the counter table is bounded), Dovecot quota 200 MB, hourly reset, 5-minute disk guard, container memory/CPU/pids limits, read-only root filesystems, size-capped tmpfs. |
-| Denial of service by many clients | Rate and in-flight limits in Traefik; Rave's own limits are per address, so a botnet is the proxy's job. WebSockets count against the proxy's in-flight limit only. |
+| Mail loops | Filters cannot forward in the demo; everywhere, a filter never forwards mail from the account's own addresses or mail a filter forwarded already (`X-Rave-Forwarded`). |
+| Taking over or locking the shared account | Password change, two-step verification, passkeys, app tokens, sign-out of other sessions, administration, password sign-in, new, deleted or renamed identities: refused. Browser ids the server did not hand out are ignored; at most 300 sessions are kept. The Dovecot password is public but changes nothing outside the demo. |
+| Seeing other visitors | The sessions and push-device lists (addresses, browsers) are refused. What visitors write into the shared mailbox (drafts, sent mail, contacts, signatures, folder names) **is** visible to others until the next reset; that is the main residual risk (abusive text). Mail delivered into the inbox is plain text from the demo identity, marked `[Demo visitor]`; the privacy page says so. |
+| Filling the disk or memory | Body and field caps, rows per table (200 contacts, 50 tags, 150 events, 20 filters, ...), per-client limits (sends 20/h, new drafts 30/h, searches 30/min, other changes 120/min; IPv6 counted per /56) and ten times that over all clients; the counter table is bounded (past 50 000 clients newcomers share one count). Dovecot quota 200 MB and 5000 messages, hourly reset, 5-minute disk guard, the state on its own fixed-size disk image (a full demo breaks only the demo), container memory (no swap)/CPU/pids limits, read-only root filesystems, size-capped tmpfs. |
+| Denial of service by many clients | Rate and in-flight limits in Traefik per address and overall, optional connection limits per address in the host firewall; Rave's overall limits cap what a botnet can change. WebSocket frames from clients are capped at 4 KB. |
+| An image without `DEMO_MODE` (old or wrong tag) serving an open Rave | `RAVE_IMAGE` pinned by digest or image ID, no default; after every start `demo.sh` checks `/api/health` for `demo` and stops Rave if it is missing. |
 | New routes added to Rave later | `DEMO_MODE` is closed by default: a non-GET route that is not on the list in `backend/src/demo.rs` is refused until it is added there. |
 | Clickjacking of other sites | Only `DEMO_FRAME_ANCESTORS` may frame the pages. |
 | Cross-site requests | Cookies stay `SameSite=Strict` by default (the docs on the same registrable domain still work); `X-Requested-With` is required for every change. With `DEMO_COOKIE_SAMESITE=none` the cookies are `Partitioned` and only the CSRF header remains; acceptable only because the account is public. |

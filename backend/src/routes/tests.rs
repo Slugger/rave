@@ -6788,6 +6788,68 @@ exit 0
                 .collect()
         }
 
+        /// POST `uri` with `body`; the status and the rav_browser cookie set.
+        async fn sign_in_with(env: &Env, uri: &str, body: serde_json::Value) -> (StatusCode, Option<String>) {
+            let req = Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", "application/json")
+                .header("x-requested-with", "XMLHttpRequest")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let response = env.app.clone().oneshot(req).await.unwrap();
+            let browser = response
+                .headers()
+                .get_all("set-cookie")
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .find_map(|c| c.strip_prefix("rav_browser=").map(|v| v.split(';').next().unwrap_or("").to_string()));
+            (response.status(), browser)
+        }
+
+        #[tokio::test]
+        async fn a_browser_id_that_is_not_ours_is_replaced() {
+            let env = Env::new().await;
+            for bad in ["x;y=z", "a b", &"a".repeat(65)] {
+                let (status, browser) = sign_in_with(&env, "/api/auth/login", serde_json::json!({
+                    "email": "carol@example.com", "password": crate::test_support::FAKE_PASSWORD,
+                    "imap_host": "imap.example.com", "imap_port": env.imap_port, "imap_tls": false,
+                    "browser_id": bad,
+                }))
+                .await;
+                assert_eq!(status, StatusCode::CREATED, "{bad}");
+                let browser = browser.unwrap();
+                assert!(browser != bad && SessionStore::valid_browser_id(&browser), "{bad} -> {browser}");
+                assert!(!env.store.browser_exists(bad));
+            }
+        }
+
+        #[tokio::test]
+        async fn demo_sign_in_takes_known_browsers_only_and_keeps_few_sessions() {
+            let mut env = Env::new().await;
+            let mut config = (*env.config).clone();
+            config.imap_port = env.imap_port;
+            config.tls_enabled = false;
+            config.demo = crate::config::DemoConfig {
+                mode: true,
+                user: Some("carol@example.com".into()),
+                password: Some(crate::test_support::FAKE_PASSWORD.into()),
+                max_sessions: 2,
+                ..Default::default()
+            };
+            config.apply_demo_mode();
+            env.config = Arc::new(config);
+            env.rebuild_app();
+            let (status, browser) = sign_in_with(&env, "/api/auth/demo", serde_json::json!({"browser_id": "made-up-by-a-visitor"})).await;
+            assert_eq!(status, StatusCode::CREATED);
+            assert_ne!(browser.as_deref(), Some("made-up-by-a-visitor"), "an id the server does not know is not taken");
+            assert!(!env.store.browser_exists("made-up-by-a-visitor"));
+            for _ in 0..4 {
+                assert_eq!(sign_in_with(&env, "/api/auth/demo", serde_json::json!({})).await.0, StatusCode::CREATED);
+            }
+            assert!(env.store.len() <= 2, "{} sessions", env.store.len());
+        }
+
         #[tokio::test]
         async fn login_case_lower_gives_one_directory_and_one_row() {
             let env = Env::build_with(true, |c| c.login_case = "lower".to_string()).await;
@@ -7726,13 +7788,24 @@ exit 0
                 d.sends_per_hour = 1;
                 d.searches_per_minute = 2;
             });
-            // A message over DEMO_MAX_MESSAGE_KB (64), any body over DEMO_MAX_BODY_KB (256).
-            let (status, body, _) = send(&app, "POST", "/api/drafts/x", vec![b' '; 65 * 1024]).await;
+            // A message or any body over DEMO_MAX_BODY_KB (32).
+            let (status, body, _) = send(&app, "POST", "/api/drafts/x", vec![b' '; 33 * 1024]).await;
             assert_eq!((status, code(&body)), (StatusCode::PAYLOAD_TOO_LARGE, "DEMO_LIMIT"));
-            let (status, _, _) = send(&app, "POST", "/api/filters", vec![b' '; 257 * 1024]).await;
+            let (status, _, _) = send(&app, "POST", "/api/filters", vec![b' '; 33 * 1024]).await;
             assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-            let (status, _, _) = send(&app, "POST", "/api/filters", vec![b' '; 100 * 1024]).await;
+            let (status, _, _) = send(&app, "POST", "/api/filters", vec![b' '; 20 * 1024]).await;
             assert_eq!(status, StatusCode::UNAUTHORIZED, "under the cap: on to the route");
+
+            // Text fields: 1 KB, bodies 8 KB.
+            let long = |n: usize| "x".repeat(n);
+            let (status, body, _) = send(&app, "POST", "/api/contacts", serde_json::json!({"email": "a@example.com", "name": long(1025)}).to_string().into_bytes()).await;
+            assert_eq!((status, code(&body)), (StatusCode::PAYLOAD_TOO_LARGE, "DEMO_LIMIT"));
+            let (status, _, _) = send(&app, "POST", "/api/templates", serde_json::json!({"name": "t", "body_html": long(8000)}).to_string().into_bytes()).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "a body may be longer");
+            let (status, _, _) = send(&app, "POST", "/api/templates", serde_json::json!({"name": "t", "body_html": long(9000)}).to_string().into_bytes()).await;
+            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+            let (status, _, _) = send(&app, "POST", "/api/filters", serde_json::json!({"conditions": [{"value": long(2000)}]}).to_string().into_bytes()).await;
+            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "nested values count too");
 
             assert_eq!(send(&app, "POST", "/api/messages/send", b"{}".to_vec()).await.0, StatusCode::UNAUTHORIZED);
             let (status, body, headers) = send(&app, "POST", "/api/outbox", b"{}".to_vec()).await;
@@ -7766,6 +7839,117 @@ exit 0
             let (status, _, headers) = send(&app, "GET", "/demo", vec![]).await;
             assert!(status.is_redirection());
             assert_eq!(headers["location"], "/");
+        }
+
+        /// A demo app whose account database lives in `data`.
+        fn demo_app_with_data(static_dir: &str, data: &str) -> (Router, Arc<crate::db::pool::DbPoolManager>, String) {
+            let mut config = (*test_config(static_dir)).clone();
+            config.imap_host = Some("imap.example.com".into());
+            config.data_dir = data.to_string();
+            config.demo = crate::config::DemoConfig {
+                mode: true,
+                user: Some("alex@example.com".into()),
+                password: Some("demo".into()),
+                ..Default::default()
+            };
+            config.apply_demo_mode();
+            let pool = test_db_pool_manager(data);
+            let hash = config.user_hash("alex@example.com");
+            crate::auth::user_data::provision_user_data(data, &hash).unwrap();
+            let app = create_router(AppServices { config: Arc::new(config), db_pool_manager: pool.clone(), ..test_services(static_dir) });
+            (app, pool, hash)
+        }
+
+        #[tokio::test]
+        async fn tables_visitors_fill_are_capped() {
+            let dir = setup_static_dir();
+            let data = TempDir::new().unwrap();
+            let (app, pool, hash) = demo_app_with_data(dir.path().to_str().unwrap(), data.path().to_str().unwrap());
+            let rule = serde_json::json!({"name": "r", "conditions": [], "actions": []}).to_string().into_bytes();
+            assert_eq!(send(&app, "POST", "/api/filters", rule.clone()).await.0, StatusCode::UNAUTHORIZED, "room left: on to the route");
+            crate::db::pool::with_user_db(&pool, &hash, |c| {
+                for i in 0..20 {
+                    c.execute("INSERT INTO filter_rules (id, name, action_type) VALUES (?1, 'r', 'mark_read')", [format!("f{i}")]).map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+            let (status, body, _) = send(&app, "POST", "/api/filters", rule).await;
+            assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "DEMO_LIMIT"), "{body}");
+            assert_eq!(send(&app, "POST", "/api/contacts", b"{}".to_vec()).await.0, StatusCode::UNAUTHORIZED, "other tables have their own cap");
+        }
+
+        #[tokio::test]
+        async fn the_identity_keeps_its_name_and_address() {
+            let dir = setup_static_dir();
+            let data = TempDir::new().unwrap();
+            let (app, pool, hash) = demo_app_with_data(dir.path().to_str().unwrap(), data.path().to_str().unwrap());
+            let id = crate::db::pool::with_user_db(&pool, &hash, |c| {
+                crate::db::identities::create_identity(
+                    c,
+                    &crate::db::identities::CreateIdentity { display_name: "Alex Morgan".into(), email: "alex@example.com".into(), signature_html: String::new(), is_default: true },
+                )
+            })
+            .await
+            .unwrap()
+            .id;
+            let uri = format!("/api/identities/{id}");
+            for change in [serde_json::json!({"display_name": "Someone Else"}), serde_json::json!({"email": "x@example.com"})] {
+                let (status, body, _) = send(&app, "PUT", &uri, change.to_string().into_bytes()).await;
+                assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "DEMO_MODE"), "{change}");
+            }
+            // The same name and address (as the editor sends them) and a new signature pass.
+            let same = serde_json::json!({"display_name": "Alex Morgan", "email": "alex@example.com", "signature_html": "<p>Hi</p>"});
+            assert_eq!(send(&app, "PUT", &uri, same.to_string().into_bytes()).await.0, StatusCode::UNAUTHORIZED);
+            // No new identities, none deleted, no password sign-in.
+            for (method, uri) in [("POST", "/api/identities"), ("DELETE", uri.as_str()), ("POST", "/api/auth/login")] {
+                let (status, body, _) = send(&app, method, uri, b"{}".to_vec()).await;
+                assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "DEMO_MODE"), "{method} {uri}");
+            }
+        }
+
+        #[tokio::test]
+        async fn forwarding_filters_are_refused() {
+            let dir = setup_static_dir();
+            let store = test_store();
+            let (b, a, t) = setup_test_account(&store, "alex@example.com");
+            let mut config = (*test_config(dir.path().to_str().unwrap())).clone();
+            config.imap_host = Some("imap.example.com".into());
+            config.demo = crate::config::DemoConfig { mode: true, user: Some("alex@example.com".into()), password: Some("demo".into()), ..Default::default() };
+            config.apply_demo_mode();
+            let app = create_router(AppServices { config: Arc::new(config), store: store.clone(), ..test_services(dir.path().to_str().unwrap()) });
+            let rule = serde_json::json!({
+                "name": "loop", "conditions": [{"field": "from", "op": "contains", "value": "a"}],
+                "actions": [{"action_type": "forward", "action_value": "alex@example.com"}]
+            });
+            let mut req = Request::builder()
+                .method("POST")
+                .uri("/api/filters")
+                .header("x-requested-with", "XMLHttpRequest")
+                .header("content-type", "application/json");
+            for (name, value) in auth_headers(&b, &a, &t) {
+                req = req.header(name, value);
+            }
+            let res = app.clone().oneshot(req.body(Body::from(rule.to_string())).unwrap()).await.unwrap();
+            let status = res.status();
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+            assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "DEMO_MODE"), "{body}");
+        }
+
+        #[tokio::test]
+        async fn the_privacy_page_is_the_demos() {
+            let dir = setup_static_dir();
+            fs::write(dir.path().join("privacy.html"), "private installation").unwrap();
+            let app = demo_app(dir.path().to_str().unwrap(), |_| {});
+            let req = Request::builder().uri("/privacy.html").body(Body::empty()).unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let csp = res.headers()["content-security-policy"].to_str().unwrap().to_string();
+            assert!(csp.contains("default-src 'none'") && csp.contains("frame-ancestors 'self' https://docs.example.com"), "{csp}");
+            let html = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+            assert!(html.contains("Privacy in the Rave demo") && html.contains("visible to the other visitors"));
         }
 
         #[tokio::test]

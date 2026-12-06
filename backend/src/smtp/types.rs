@@ -89,6 +89,9 @@ pub struct SendableMessage {
     /// When true, adds `Auto-Submitted: auto-replied` per RFC 3834.
     /// Set on automated replies (vacation responder) to prevent mail loops.
     pub auto_submitted: bool,
+    /// Sent by a filter's "forward" action: adds [`FILTER_FORWARD_HEADER`],
+    /// which filters check so they never forward a forward again.
+    pub filter_forward: bool,
     /// If set, wrap outbound message in PGP/MIME.
     pub pgp: Option<PgpSendParams>,
     /// iCalendar object sent as a `text/calendar` part (iMIP), e.g. a
@@ -110,3 +113,8 @@ pub struct AttachmentData {
     /// regular file attachment.
     pub content_id: Option<String>,
 }
+
+/// Header on messages a filter forwarded (value `yes`); a message that has it
+/// is never forwarded by a filter again (mail loops).
+pub const FILTER_FORWARD_HEADER: &str = "X-Rave-Forwarded";
+

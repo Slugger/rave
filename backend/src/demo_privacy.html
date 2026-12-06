@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy – Rave demo</title>
+<style>
+  body { font: 16px/1.6 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; color: #222; background: #fff; }
+  @media (prefers-color-scheme: dark) { body { color: #ddd; background: #141211; } a { color: #f0a070; } }
+  h1 { font-size: 1.5rem; }
+  h2 { font-size: 1.15rem; margin-top: 1.5rem; }
+</style>
+</head>
+<body>
+<h1>Privacy in the Rave demo</h1>
+<p>This is a public demo of <a href="https://github.com/henrikekblad/rave" rel="noopener noreferrer">Rave</a>, a
+webmail client. Everyone who opens it shares one made-up mailbox. There is no sign-up, and no mail is
+sent anywhere: the demo is put back to its starting state every hour.</p>
+
+<h2>What everyone else can see</h2>
+<p><strong>Whatever you type is visible to the other visitors until the next reset</strong>: messages you
+send to the demo address, drafts, contacts, calendar events, folder and tag names, templates, filters
+and settings. Do not type anything personal.</p>
+
+<h2>What is stored about your visit</h2>
+<ul>
+  <li><strong>Cookies</strong>: <code>rav_browser</code> and <code>rav_session_…</code> keep you signed in to
+  the demo mailbox. They expire after 2 hours and are used for nothing else.</li>
+  <li><strong>Your browser</strong> keeps settings and cached mail in local storage, and a service worker
+  for the app's offline files. Clearing the site's data removes them.</li>
+  <li><strong>On the server</strong>: your IP address and user agent are kept in the session list until the
+  hourly reset, and your IP address in memory for rate limiting (until the server restarts at the
+  next reset at the latest).</li>
+  <li><strong>Logs</strong>: failed sign-ins are logged with the address that was tried; the server's logs
+  are capped at about 30 MB and the oldest entries are overwritten.</li>
+</ul>
+<p>Nothing is shared with anyone, sold or used for advertising, and there are no analytics or
+third-party resources.</p>
+
+<h2>Terms</h2>
+<p>The demo is provided as is, to try Rave. Abuse (illegal content, attacks, automated load) is not
+allowed and may be blocked.</p>
+</body>
+</html>

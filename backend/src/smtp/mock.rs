@@ -125,6 +125,7 @@ mod tests {
             references: None,
             attachments: vec![],
             auto_submitted: false,
+            filter_forward: false,
             pgp: None,
             calendar: None,
         }
@@ -160,6 +161,7 @@ mod tests {
                 content_id: None,
             }],
             auto_submitted: false,
+            filter_forward: false,
             pgp: None,
             calendar: None,
         };

@@ -403,6 +403,29 @@ impl SessionStore {
         self.sessions.iter().any(|s| s.user_hash == user_hash)
     }
 
+    /// Whether a browser id from a client (cookie or request body) has the
+    /// shape of one this store hands out: 1–64 of `A-Z a-z 0-9 - _`. Anything
+    /// else is ignored, so a client cannot store arbitrary text as a key or
+    /// put it into the Set-Cookie header.
+    pub fn valid_browser_id(id: &str) -> bool {
+        (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    }
+
+    /// Sign out the least recently used sessions until at most `keep` are
+    /// left (expired ones first). Returns how many went. For the public demo,
+    /// whose sign-ins need no password.
+    pub fn trim_to(&self, keep: usize) -> usize {
+        self.purge_expired();
+        let excess = self.sessions.len().saturating_sub(keep);
+        if excess == 0 {
+            return 0;
+        }
+        let mut by_age: Vec<(Instant, AccountId)> =
+            self.sessions.iter().map(|e| (e.last_accessed, e.account_id.clone())).collect();
+        by_age.sort_by_key(|(t, _)| *t);
+        by_age.into_iter().take(excess).filter(|(_, a)| self.remove_account(a)).count()
+    }
+
     pub fn browser_exists(&self, browser_id: &str) -> bool {
         self.browsers.contains_key(browser_id)
     }
@@ -547,7 +570,6 @@ impl SessionStore {
         });
     }
 
-    #[allow(dead_code)]
     pub fn purge_expired(&self) {
         let now = Instant::now();
 
@@ -719,6 +741,35 @@ mod tests {
         let browser_id = store.create_browser();
         assert_eq!(browser_id.len(), 22);
         assert!(store.browsers.contains_key(&browser_id));
+    }
+
+    #[test]
+    fn browser_ids_from_clients_are_checked() {
+        let store = long_lived_store();
+        assert!(SessionStore::valid_browser_id(&store.create_browser()), "our own ids pass");
+        assert!(SessionStore::valid_browser_id("abc-DEF_123"));
+        for bad in ["", "a b", "a;b", "a=b", "x\r\nSet-Cookie: y", "ö", &"a".repeat(65)] {
+            assert!(!SessionStore::valid_browser_id(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn trim_to_signs_out_the_least_recently_used() {
+        let store = long_lived_store();
+        let ep = || ServerEndpoint { host: "imap.example.com".into(), port: 993, tls: true };
+        let mut tokens = Vec::new();
+        for i in 0..5 {
+            let b = store.create_browser();
+            let (token, _) = store.add_account_to_browser(&b, format!("u{i}@example.com"), crate::test_support::FAKE_PASSWORD.into(), "hash".into(), ep(), ep());
+            tokens.push(token);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(store.trim_to(10), 0);
+        assert_eq!(store.trim_to(3), 2);
+        assert_eq!(store.len(), 3);
+        assert!(store.get(&tokens[0]).is_none() && store.get(&tokens[1]).is_none());
+        assert!(store.get(&tokens[4]).is_some());
+        assert!(store.check_consistency().is_empty());
     }
 
     #[test]

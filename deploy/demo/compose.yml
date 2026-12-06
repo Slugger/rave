@@ -7,8 +7,8 @@
 #
 # No service can reach the internet: every network is internal (no gateway)
 # and no port is published. Rave is also on DEMO_PROXY_NETWORK, an internal
-# network you create and attach your reverse proxy (Traefik) to; see
-# README.md. compose.local.yml publishes a port instead, for trying it on a
+# network with a fixed small subnet that your reverse proxy's (Traefik's)
+# compose file defines and this one joins; see README.md. compose.local.yml publishes a port instead, for trying it on a
 # workstation. State lives under ./state
 # (DEMO_STATE): live/ is what runs, snapshot/ what `./demo.sh reset` restores.
 
@@ -27,7 +27,9 @@ x-hardening: &hardening
 services:
   rave:
     <<: *hardening
-    image: ${RAVE_IMAGE:-ghcr.io/henrikekblad/rave:latest}
+    # Pinned by digest (repo@sha256:...) or image ID (sha256:...), so a pull
+    # or a moved tag cannot swap in an image without DEMO_MODE.
+    image: ${RAVE_IMAGE:?set RAVE_IMAGE in .env, pinned by digest}
     depends_on:
       dovecot:
         condition: service_healthy
@@ -35,14 +37,17 @@ services:
       DEMO_MODE: "true"
       DEMO_USER: ${DEMO_USER:-alex@example.com}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-demo}
+      DEMO_NAME: ${DEMO_NAME:-Alex Morgan}
       DEMO_FRAME_ANCESTORS: ${DEMO_FRAME_ANCESTORS:-}
       DEMO_COOKIE_SAMESITE: ${DEMO_COOKIE_SAMESITE:-strict}
-      DEMO_MAX_BODY_KB: ${DEMO_MAX_BODY_KB:-256}
-      DEMO_MAX_MESSAGE_KB: ${DEMO_MAX_MESSAGE_KB:-64}
+      DEMO_MAX_BODY_KB: ${DEMO_MAX_BODY_KB:-32}
+      DEMO_MAX_MESSAGE_KB: ${DEMO_MAX_MESSAGE_KB:-32}
       DEMO_SENDS_PER_HOUR: ${DEMO_SENDS_PER_HOUR:-20}
       DEMO_DRAFTS_PER_HOUR: ${DEMO_DRAFTS_PER_HOUR:-30}
       DEMO_SEARCHES_PER_MINUTE: ${DEMO_SEARCHES_PER_MINUTE:-30}
       DEMO_WRITES_PER_MINUTE: ${DEMO_WRITES_PER_MINUTE:-120}
+      DEMO_GLOBAL_FACTOR: ${DEMO_GLOBAL_FACTOR:-10}
+      DEMO_MAX_SESSIONS: ${DEMO_MAX_SESSIONS:-300}
       IMAP_HOST: dovecot
       IMAP_PORT: "143"
       TLS_ENABLED: "false"
@@ -58,7 +63,9 @@ services:
       SESSION_PERSIST: "false"
       SESSION_TIMEOUT_HOURS: "2"
       ENVIRONMENT: ${RAVE_ENVIRONMENT:-production}
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}
+      # Only the proxy network's own subnet: nothing else may set
+      # X-Forwarded-For (the per-client limits depend on it).
+      TRUSTED_PROXIES: ${DEMO_PROXY_SUBNET:-172.30.99.0/28}
       # Small per-user caches: there is one user.
       DB_POOL_MAX_USERS: "20"
       BODY_CACHE_DAYS: all
@@ -67,17 +74,23 @@ services:
     volumes:
       - ${DEMO_STATE:-./state}/live/data:/data
     read_only: true
+    cap_drop:
+      - ALL
     tmpfs:
       - /tmp:size=64m
-    mem_limit: ${RAVE_MEMORY:-512m}
+    mem_limit: ${RAVE_MEMORY:-384m}
+    memswap_limit: ${RAVE_MEMORY:-384m}
     cpus: ${RAVE_CPUS:-1.0}
     pids_limit: 256
+    blkio_config:
+      weight: 100
     networks:
       - demo
       - proxy
     labels:
-      # Traefik (see README.md): the router, TLS and the rate limit live in
-      # your Traefik configuration or in labels added by an override file.
+      # Traefik (see README.md): the router, TLS and the rate limits live in
+      # labels added by an override file. Routing is on only with
+      # DEMO_TRAEFIK=true (demo.sh seed turns it off while seeding).
       - traefik.enable=${DEMO_TRAEFIK:-false}
       - traefik.docker.network=${DEMO_PROXY_NETWORK:-rave-demo-proxy}
       - traefik.http.services.rave-demo.loadbalancer.server.port=3001
@@ -96,6 +109,19 @@ services:
     # Dovecot writes its runtime files (sockets, the generated user list)
     # under /run and /tmp only.
     read_only: true
+    # Root in the container only to start: it binds 24 and 143, chroots its
+    # login processes and runs the mail processes as uid 1000.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETUID
+      - SETGID
+      - SYS_CHROOT
+      - NET_BIND_SERVICE
+      - KILL
     tmpfs:
       - /run:size=16m
       - /tmp:size=16m
@@ -107,8 +133,11 @@ services:
       retries: 6
       start_period: 5s
     mem_limit: ${DOVECOT_MEMORY:-256m}
+    memswap_limit: ${DOVECOT_MEMORY:-256m}
     cpus: ${DOVECOT_CPUS:-0.5}
     pids_limit: 128
+    blkio_config:
+      weight: 100
     networks:
       - demo
 
@@ -124,7 +153,10 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=256m
+    cap_drop:
+      - ALL
     mem_limit: ${TIKA_MEMORY:-1g}
+    memswap_limit: ${TIKA_MEMORY:-1g}
     cpus: ${TIKA_CPUS:-1.0}
     pids_limit: 256
     networks:
@@ -134,8 +166,9 @@ networks:
   # No way out: an internal network has no gateway to the internet.
   demo:
     internal: true
-  # Shared with the reverse proxy; create it once, internal too:
-  #   docker network create --internal rave-demo-proxy
+  # Shared with the reverse proxy and defined by it (internal, with a fixed
+  # small subnet = DEMO_PROXY_SUBNET); see README.md. Locally:
+  #   docker network create --internal --subnet 172.30.99.0/28 rave-demo-proxy
   proxy:
     name: ${DEMO_PROXY_NETWORK:-rave-demo-proxy}
     external: true

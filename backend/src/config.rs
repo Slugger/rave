@@ -473,6 +473,18 @@ pub struct DemoConfig {
     /// `DEMO_WRITES_PER_MINUTE`: all other changes per client address.
     #[serde(default = "default_demo_writes_per_minute")]
     pub writes_per_minute: u32,
+    /// `DEMO_GLOBAL_FACTOR`: the limits above times this, counted over all
+    /// clients together (a botnet's many addresses share them).
+    #[serde(default = "default_demo_global_factor")]
+    pub global_factor: u32,
+    /// `DEMO_MAX_SESSIONS`: signed-in browsers kept; past it the least
+    /// recently used one is signed out.
+    #[serde(default = "default_demo_max_sessions")]
+    pub max_sessions: usize,
+    /// `DEMO_NAME`: the display name of the demo identity (visitors cannot
+    /// change the identity's name or address).
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 impl Default for DemoConfig {
@@ -489,6 +501,9 @@ impl Default for DemoConfig {
             drafts_per_hour: default_demo_drafts_per_hour(),
             searches_per_minute: default_demo_searches_per_minute(),
             writes_per_minute: default_demo_writes_per_minute(),
+            global_factor: default_demo_global_factor(),
+            max_sessions: default_demo_max_sessions(),
+            name: None,
         }
     }
 }
@@ -497,7 +512,7 @@ fn default_demo_samesite() -> String {
     "strict".to_string()
 }
 fn default_demo_max_body_kb() -> u64 {
-    256
+    32
 }
 fn default_demo_max_message_kb() -> u64 {
     64
@@ -513,6 +528,12 @@ fn default_demo_searches_per_minute() -> u32 {
 }
 fn default_demo_writes_per_minute() -> u32 {
     120
+}
+fn default_demo_global_factor() -> u32 {
+    10
+}
+fn default_demo_max_sessions() -> usize {
+    300
 }
 
 /// Where the demo's outgoing mail goes: nowhere outside (see `crate::demo::DemoSink`).
@@ -940,7 +961,7 @@ mod tests {
         config.apply_demo_mode();
         assert!(config.fetch_accounts_enabled && config.google_client_id.is_some(), "nothing changes outside the demo");
         config.demo = Figment::new().merge(("mode", true)).extract().unwrap();
-        assert_eq!((config.demo.max_body_kb, config.demo.sends_per_hour, config.demo.cookie_samesite.as_str()), (256, 20, "strict"));
+        assert_eq!((config.demo.max_body_kb, config.demo.sends_per_hour, config.demo.cookie_samesite.as_str()), (32, 20, "strict"));
         config.apply_demo_mode();
         assert!(!config.fetch_accounts_enabled && !config.identity_smtp_enabled && !config.pgp_enabled && !config.image_proxy_enabled);
         assert!(config.google_client_id.is_none() && config.native_push_relay.is_none() && config.user_directory_command.is_none());

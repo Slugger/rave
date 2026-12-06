@@ -167,7 +167,7 @@ fn extract_browser_id(headers: &axum::http::HeaderMap) -> Option<String> {
                 let trimmed = segment.trim();
                 if let Some(id) = trimmed.strip_prefix("rav_browser=") {
                     let id = id.trim();
-                    if !id.is_empty() {
+                    if SessionStore::valid_browser_id(id) {
                         return Some(id.to_string());
                     }
                 }
@@ -221,8 +221,11 @@ enum MfaGate {
 pub async fn login(
     services: AppServices,
     super::sessions::Client { addr: client_ip, info: client }: super::sessions::Client,
-    Json(body): Json<LoginRequest>,
+    Json(mut body): Json<LoginRequest>,
 ) -> Response {
+    // A browser id that is not one of ours is dropped (a new one is made):
+    // it becomes a key in the session store and goes back in Set-Cookie.
+    body.browser_id = body.browser_id.filter(|id| SessionStore::valid_browser_id(id));
     let (config, transport, mfa_crypto, db_pool_manager) = (
         services.config.clone(),
         services.transport.clone(),
@@ -568,12 +571,14 @@ async fn create_login_session(
 
     let _ = db::pool::with_user_db(db_pool_manager, &user_hash, {
         let email = body.email.clone();
+        // DEMO_MODE: the demo identity's name (visitors cannot change it).
+        let display_name = if config.demo.mode { config.demo.name.clone().unwrap_or_default() } else { String::new() };
         move |conn| {
             match db::identities::has_identities(conn) {
                 Ok(false) => {
                     let default_identity = db::identities::CreateIdentity {
                         email,
-                        display_name: String::new(),
+                        display_name,
                         signature_html: String::new(),
                         is_default: true,
                     };
