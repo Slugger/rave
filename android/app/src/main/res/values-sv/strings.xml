@@ -49,7 +49,6 @@
     <string name="channel_calendar">Kalender</string>
     <string name="channel_downloads">Nedladdningar</string>
     <string name="notification_new_mail">Nytt e-postmeddelande</string>
-    <string name="notification_open_rave">Öppna Rave Mail för att läsa det.</string>
     <string name="reminder_now">Nu</string>
     <string name="reminder_in_minutes">Om %1$d min</string>
     <string name="reminder_in_hours">Om %1$s h</string>

@@ -28,6 +28,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
@@ -63,6 +64,9 @@ import se.sensnology.rave.core.IntentParts
 import se.sensnology.rave.core.NavAction
 import se.sensnology.rave.core.NavigationGuard
 import se.sensnology.rave.core.OAuthBounce
+import se.sensnology.rave.core.PendingSignIn
+import se.sensnology.rave.core.PushPolicy
+import se.sensnology.rave.core.SignOut
 import se.sensnology.rave.core.Origin
 import se.sensnology.rave.core.OutboundQueue
 import se.sensnology.rave.core.PageMessage
@@ -91,7 +95,7 @@ class MainActivity : ComponentActivity() {
     private val main = Handler(Looper.getMainLooper())
     private val outbound = OutboundQueue()
 
-    private var origin: Origin? = null
+    @Volatile private var origin: Origin? = null
     private var webView: WebView? = null
     private var loaded = false
     private var pageCanGoBack = false
@@ -101,6 +105,7 @@ class MainActivity : ComponentActivity() {
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var permissionResult: ((Boolean) -> Unit)? = null
     private var pushInFlight = false
+    private var lastAttemptNewToken = false
     private val pendingBeforeSetup = ArrayList<Intent>()
 
     private lateinit var content: FrameLayout
@@ -424,6 +429,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private inner class Client : WebViewClient() {
+        /** Only watches: the page signing out turns push off for this device. Never intercepts. */
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val o = origin ?: return null
+            if (SignOut.isSignOut(request.method, request.url.toString(), o)) main.post { onSignedOut() }
+            return null
+        }
+
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val o = origin ?: return true
             val url = request.url.toString()
@@ -574,6 +586,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openCustomTab(url: String) {
+        // An OAuth sign-in returning to Rave: its bounce back to the app is expected (only this one).
+        OAuthBounce.signInState(url)?.let { prefs.pendingSignIn = PendingSignIn(it, System.currentTimeMillis()) }
         try {
             CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(this, Uri.parse(url))
         } catch (_: ActivityNotFoundException) {
@@ -627,21 +641,21 @@ class MainActivity : ComponentActivity() {
         when (msg) {
             PageMessage.Ready -> {
                 outbound.onReady(reply)
-                maybeReregisterPush()
+                onReadyPush()
                 updateBack()
             }
             PageMessage.PushEnable -> enablePush()
-            PageMessage.PushDisable -> {
-                prefs.pushEnabled = false
-                prefs.reregisterPending = false
-                val ctx = applicationContext
-                io.execute { PushRegistrar.deleteToken(ctx) }
-            }
+            PageMessage.PushDisable -> pushOff()
             is PageMessage.PushRegistered -> {
-                prefs.pushEnabled = msg.ok
                 if (msg.ok) {
+                    prefs.pushEnabled = true
                     prefs.reregisterPending = false
+                    prefs.pushRegisteredAt = System.currentTimeMillis()
+                } else if (PushPolicy.afterFailure(msg.error, lastAttemptNewToken) == PushPolicy.Plan.NEW_TOKEN) {
+                    // Rave says the ref is no good: a new token and ref, once.
+                    prefs.relayUrl?.let { registerPush(it, newToken = true) }
                 } else {
+                    prefs.pushEnabled = false
                     toast(getString(R.string.push_server_failed, msg.error ?: "?"))
                 }
             }
@@ -700,32 +714,112 @@ class MainActivity : ComponentActivity() {
         permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    /** On the first `ready` of this process (app start), and after a token rotation. */
-    private fun maybeReregisterPush() {
+    /**
+     * Each `ready`: register again when the token rotated or the keys were lost, when the last
+     * registration is [PushPolicy.REFRESH_MS] old, and — asked once per process (app start) — when
+     * the server no longer lists this device (then with a new token).
+     */
+    private fun onReadyPush() {
         if (!prefs.pushEnabled || pushInFlight) return
-        if (registeredThisProcess && !prefs.reregisterPending) return
         val relay = prefs.relayUrl
         if (PushRegistrar.unavailable(this, relay) != null) return
-        registerPush(relay!!)
+        val o = origin ?: return
+        if (listingCheckedThisProcess || !hasRaveSession()) {
+            planPush(relay!!, listed = null)
+            return
+        }
+        listingCheckedThisProcess = true
+        pushInFlight = true
+        val deviceId = prefs.deviceId
+        io.execute {
+            val listed = try {
+                fetchDeviceListed(o, deviceId)
+            } catch (_: IOException) {
+                null
+            }
+            main.post {
+                pushInFlight = false
+                if (origin == o) planPush(relay!!, listed)
+            }
+        }
     }
 
-    private fun registerPush(relay: String) {
+    /** After a token rotation or lost keys, reported by the messaging service. */
+    private fun maybeReregisterPush() {
+        if (!prefs.pushEnabled || pushInFlight || !outbound.isReady) return
+        val relay = prefs.relayUrl
+        if (PushRegistrar.unavailable(this, relay) != null) return
+        planPush(relay!!, listed = null)
+    }
+
+    private fun planPush(relay: String, listed: Boolean?) {
+        when (PushPolicy.onReady(prefs.pushEnabled, prefs.reregisterPending, prefs.pushRegisteredAt, System.currentTimeMillis(), listed)) {
+            PushPolicy.Plan.NONE -> Unit
+            PushPolicy.Plan.REGISTER -> registerPush(relay)
+            PushPolicy.Plan.NEW_TOKEN -> registerPush(relay, newToken = true)
+        }
+    }
+
+    /**
+     * Whether `GET /api/push/devices` (with the WebView's session and `X-Native-Device`) lists this
+     * device; null when the answer is not a device list (signed out, an auth proxy, an error).
+     */
+    private fun fetchDeviceListed(o: Origin, deviceId: String): Boolean? {
+        val url = o.url("/api/push/devices")
+        val conn = URL(url).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 15_000
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("X-Native-Device", deviceId)
+            CookieManager.getInstance().getCookie(url)?.let { conn.setRequestProperty("Cookie", it) }
+            if (conn.responseCode != 200) return null
+            val body = conn.inputStream.use { readLimited(it, 256 * 1024) }?.toString(Charsets.UTF_8) ?: return null
+            return PushPolicy.deviceListed(body)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun registerPush(relay: String, newToken: Boolean = false) {
         if (pushInFlight) return
         pushInFlight = true
+        lastAttemptNewToken = newToken
         val ctx = applicationContext
         io.execute {
-            val result = runCatching { PushRegistrar.register(ctx, relay) }
+            val result = runCatching { PushRegistrar.register(ctx, relay, newToken) }
             main.post {
                 pushInFlight = false
                 result.onSuccess {
-                    registeredThisProcess = true
                     outbound.send(it)
                 }.onFailure {
+                    val error = (it as? PushRegistrar.Failure)?.error
+                    if (PushPolicy.afterFailure(error, newToken) == PushPolicy.Plan.NEW_TOKEN) {
+                        // The relay says the ref is no good: a new token and ref, once.
+                        registerPush(relay, newToken = true)
+                        return@post
+                    }
                     Log.w(TAG, "Push registration failed: ${it.message}")
                     toast(getString(R.string.push_failed, it.message ?: it.javaClass.simpleName))
                 }
             }
         }
+    }
+
+    /** Push turned off in the page: no token, no registration left behind. */
+    private fun pushOff() {
+        prefs.pushEnabled = false
+        prefs.reregisterPending = false
+        prefs.pushRegisteredAt = 0L
+        val ctx = applicationContext
+        io.execute { PushRegistrar.deleteToken(ctx) }
+    }
+
+    /** The page signed out (Rave drops this device's registration): the FCM token goes too. */
+    private fun onSignedOut() {
+        prefs.pendingSignIn = null
+        if (prefs.pushEnabled || prefs.pushTokenHash != null) pushOff()
     }
 
     // ---------------------------------------------------------------- intents
@@ -752,14 +846,32 @@ class MainActivity : ComponentActivity() {
                     hash != null -> outbound.send(BridgeProtocol.open(hash))
                 }
             }
-            action == Intent.ACTION_VIEW && scheme == OAuthBounce.SCHEME -> {
-                val url = OAuthBounce.rebuild(data.toString(), o)
-                if (url == null) toast(R.string.bounce_invalid) else loadMain(url)
-            }
+            action == Intent.ACTION_VIEW && scheme == OAuthBounce.SCHEME -> onOAuthBounce(data.toString(), o)
             (action == Intent.ACTION_VIEW || action == Intent.ACTION_SENDTO) && scheme == "mailto" ->
                 sendCompose(ComposeMerge.merge(intentParts(intent)))
             action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE -> composeFromShare(intent)
         }
+    }
+
+    /**
+     * Rave's bounce of an OAuth callback: taken only for the sign-in the app opened in the Custom
+     * Tab (same `state`), once; every other deep link is ignored.
+     */
+    private fun onOAuthBounce(uri: String, o: Origin) {
+        val pending = prefs.pendingSignIn
+        if (pending == null || !OAuthBounce.isLive(pending, System.currentTimeMillis())) {
+            if (pending != null) prefs.pendingSignIn = null
+            Log.i(TAG, "OAuth bounce ignored: no sign-in pending")
+            return
+        }
+        val url = OAuthBounce.accept(uri, o, pending, System.currentTimeMillis())
+        if (url == null) {
+            Log.w(TAG, "OAuth bounce ignored: not the pending sign-in")
+            toast(R.string.bounce_invalid)
+            return
+        }
+        prefs.pendingSignIn = null
+        loadMain(url)
     }
 
     private fun intentParts(intent: Intent): IntentParts {
@@ -990,8 +1102,8 @@ class MainActivity : ComponentActivity() {
         private const val MENU_RELOAD = 1
         private const val MENU_CHANGE_SERVER = 2
 
-        /** Push registered with the relay since this process started. */
-        private var registeredThisProcess = false
+        /** The server's device list was asked (on the first `ready`) since this process started. */
+        private var listingCheckedThisProcess = false
 
         /** Best effort before the restart wipes the rest: this origin's service workers and caches. */
         private const val CLEAR_SITE_SCRIPT = """

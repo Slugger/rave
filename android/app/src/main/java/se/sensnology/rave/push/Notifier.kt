@@ -25,7 +25,6 @@ object Notifier {
     const val CHANNEL_MAIL = "mail"
     const val CHANNEL_CALENDAR = "calendar"
     const val CHANNEL_DOWNLOADS = "downloads"
-    private const val GENERIC_TAG = "rave-generic"
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
@@ -86,20 +85,6 @@ object Notifier {
             .setOnlyAlertOnce(false)
             .setContentIntent(openIntent(context, payload.hash, tag.hashCode()))
         notify(context, tag, builder)
-    }
-
-    /** When a message cannot be read (keys gone, server changed): still say something arrived. */
-    fun showGeneric(context: Context) {
-        if (AppState.activityResumed) return
-        val builder = NotificationCompat.Builder(context, CHANNEL_MAIL)
-            .setSmallIcon(R.drawable.ic_stat_mail)
-            .setContentTitle(context.getString(R.string.notification_new_mail))
-            .setContentText(context.getString(R.string.notification_open_rave))
-            .setCategory(NotificationCompat.CATEGORY_EMAIL)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(openIntent(context, "", GENERIC_TAG.hashCode()))
-        notify(context, GENERIC_TAG, builder)
     }
 
     fun notify(context: Context, tag: String, builder: NotificationCompat.Builder) {

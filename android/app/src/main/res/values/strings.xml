@@ -52,7 +52,6 @@
     <string name="channel_calendar">Calendar</string>
     <string name="channel_downloads">Downloads</string>
     <string name="notification_new_mail">New email</string>
-    <string name="notification_open_rave">Open Rave Mail to read it.</string>
     <string name="reminder_now">Now</string>
     <string name="reminder_in_minutes">In %1$d min</string>
     <string name="reminder_in_hours">In %1$s h</string>

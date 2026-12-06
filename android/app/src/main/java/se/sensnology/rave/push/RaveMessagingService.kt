@@ -10,24 +10,25 @@ import se.sensnology.rave.core.WebPushCrypto
 
 /**
  * FCM data messages from the relay: `{"t": kind, "d": base64url(aes128gcm ciphertext)}`, the same
- * encrypted payload a browser would get by Web Push. Every message posts a notification (FCM
- * deprioritises apps whose high-priority messages show nothing); unreadable ones a generic one.
+ * encrypted payload a browser would get by Web Push. Nothing in the message is trusted, and nothing
+ * is shown, until `d` opens with this device's RFC 8291 keys (the AES-GCM tags authenticate it);
+ * a message that does not open is dropped. `t` is never used.
  */
 class RaveMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
-        val data = message.data
-        val payload = decrypt(data["d"])
-        if (payload != null) {
-            Notifier.show(applicationContext, payload)
-        } else {
-            Notifier.showGeneric(applicationContext)
-        }
+        val payload = decrypt(message.data["d"]) ?: return
+        Notifier.show(applicationContext, payload)
     }
 
     private fun decrypt(d: String?): PushPayload? {
         if (d.isNullOrEmpty() || d.length > 8192) return null
         return try {
-            val keys = PushKeys(applicationContext).load() ?: return null
+            val keys = PushKeys(applicationContext).load()
+            if (keys == null) {
+                // Keys gone (Keystore wiped): the server encrypts for keys this device lacks.
+                keysLost()
+                return null
+            }
             val bytes = Base64.decode(d, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
             val plain = WebPushCrypto.decrypt(bytes, keys.privateKey, keys.publicPoint, keys.authSecret)
             PushPayload.parse(String(plain, Charsets.UTF_8))
@@ -39,12 +40,21 @@ class RaveMessagingService : FirebaseMessagingService() {
 
     /** A rotated token: the page must hand the server a new registration (done on next app start). */
     @Suppress("OVERRIDE_DEPRECATION")
-    override fun onNewToken(token: String) = tokenChanged()
+    override fun onNewToken(token: String) = tokenChanged(token)
 
     /** The same, from the newer registration API, should Firebase hand it out that way. */
-    override fun onRegistered(token: String) = tokenChanged()
+    override fun onRegistered(token: String) = tokenChanged(token)
 
-    private fun tokenChanged() {
+    private fun tokenChanged(token: String) {
+        val prefs = Prefs(applicationContext)
+        if (!prefs.pushEnabled) return
+        // The token the app itself just asked for and registered is no rotation.
+        if (prefs.pushTokenHash == PushRegistrar.tokenHash(token)) return
+        prefs.reregisterPending = true
+        PushEvents.tokenChanged?.invoke()
+    }
+
+    private fun keysLost() {
         val prefs = Prefs(applicationContext)
         if (!prefs.pushEnabled) return
         prefs.reregisterPending = true
@@ -56,7 +66,7 @@ class RaveMessagingService : FirebaseMessagingService() {
     }
 }
 
-/** A running activity listens here to re-register at once when the token rotates. */
+/** A running activity listens here to re-register at once (token rotated, keys lost). */
 object PushEvents {
     @Volatile
     var tokenChanged: (() -> Unit)? = null

@@ -140,7 +140,14 @@ the WebView's nonce cookie there, redirects to
 `se.sensnology.rave:/oauth-callback?code&state&path`. The app accepts only `path` values
 `/api/calendar/google/callback` and `/api/fetch-accounts/oauth/microsoft/callback`, forwards only
 `code`, `state`, `scope`, `error` (state plus code or error required; repeated parameters refused)
-and loads `<origin><path>?…` in the WebView, where the cookie is.
+and loads `<origin><path>?…&from_app=1` in the WebView, where the cookie is (Rave never bounces a
+callback carrying `from_app=1`, so there is no second bounce).
+
+Anyone can send that deep link, so it is taken only for a sign-in the app started: when the app
+opens an OAuth URL in the Custom Tab (one with a `state` and an https `redirect_uri` on one of the
+two callback paths) it keeps that `state` (in its preferences, as the process may die meanwhile).
+A bounce is loaded only while such a sign-in is pending (30 minutes at most), only with exactly its
+`state`, and only once; then the pending sign-in is cleared. Every other bounce is ignored.
 
 ### Push
 
@@ -156,9 +163,19 @@ FCM (`firebase-messaging` only, auto-init off, no Analytics) through the Rave re
 5. `push-registration` with a stable app-generated `device_id` (UUID) goes to the page, which
    posts it to its server and answers `push-registered`.
 
-Re-registration happens on the first `ready` after each app start and after a token rotation
-(`onNewToken` while the app is closed sets a flag handled at the next start — the server only
-learns the new ref through the page).
+Registering again (`core/PushPolicy.kt`; the server only learns a new ref through the page):
+
+- after a token rotation or when the push keys no longer open (`onNewToken` while the app is
+  closed sets a flag handled at the next `ready`; the app's own new token is recognised by its hash);
+- when the last accepted registration is 30 days old (checked at each `ready`);
+- with a **new FCM token** (`deleteToken` first) when the server no longer lists the device: on the
+  first `ready` after an app start the app asks `GET /api/push/devices` with the WebView's cookies
+  and `X-Native-Device`, and an answer without a `current` `app` device means it was dropped;
+- with a new FCM token, once, when the relay (on register) or Rave (`push-registered` error)
+  answers `invalid_ref` or `unknown_ref`.
+
+Signing out (the page's `POST /api/auth/logout`, seen in `shouldInterceptRequest`, never
+intercepted) and `push-disable` delete the FCM token and turn push off for the device.
 
 `onMessageReceived`: data `{"t": kind, "d": base64url}` → RFC 8291 `aes128gcm` decryption (own
 implementation, `core/WebPushCrypto.kt`, tested against the RFC 8291 appendix A vector, padding and
@@ -166,8 +183,8 @@ multi-record messages) → Rave's Web Push payload (`title, body, tag, hash, kin
 → a notification on channel Mail or Calendar (`kind: "reminder"`; body worded like the service
 worker's). A tap opens `MainActivity` directly with `PendingIntent.getActivity` (no trampoline) at
 the payload's hash. Mail notifications are left to the page while the activity is resumed
-(reminders and tests always show). Every message posts something: if decryption fails, a generic
-"New email".
+(reminders and tests always show). Nothing in a message is trusted or shown before `d` decrypts
+(the AES-GCM tags authenticate it); a message that does not decrypt is dropped, and `t` is unused.
 
 ### Files and downloads
 
