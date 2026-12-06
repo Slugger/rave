@@ -12,6 +12,8 @@
  * - `push-registered` `{ok, error?}`: answer to `push-registration`.
  * - `back-result` `{handled}`: answer to `back`.
  * - `can-go-back` `{value}`: whenever that changes (for predictive back).
+ * - `unread` `{count}`: the unread count (as in the tab title) whenever it
+ *   changes while the page is open; the app sets its icon badge from it.
  *
  * App → page
  * - `push-registration` `{device_id, push_ref, p256dh, auth, name}`: the page
@@ -73,6 +75,25 @@ export function postToApp(message: { type: string } & Record<string, unknown>): 
   } catch {
     // The app went away (page unloading).
   }
+}
+
+let lastUnread: number | null = null;
+
+/**
+ * Tell the app the unread count (for its icon badge): only inside the app,
+ * and only when it changed since the last report.
+ */
+export function reportUnreadToApp(count: number): void {
+  if (!isNativeApp()) return;
+  const n = Math.max(0, Math.floor(count));
+  if (n === lastUnread) return;
+  lastUnread = n;
+  postToApp({ type: "unread", count: n });
+}
+
+/** For tests: forget the last reported count. */
+export function resetUnreadReport(): void {
+  lastUnread = null;
 }
 
 const str = (v: unknown, max = 100_000): string => (typeof v === "string" ? v.slice(0, max) : "");

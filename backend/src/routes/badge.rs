@@ -112,11 +112,7 @@ fn keep_fresh(user_hash: &str) {
 }
 
 async fn unread(pool: &DbPoolManager, user_hash: &str) -> Result<u32, String> {
-    db::pool::with_user_db(pool, user_hash, |conn| {
-        db::folders::refresh_unread_counts(conn)?;
-        Ok(crate::unread_badge::total_unread(&db::folders::get_all_folders(conn)?))
-    })
-    .await
+    crate::unread_badge::count(pool, user_hash).await
 }
 
 /// `GET /api/badge`

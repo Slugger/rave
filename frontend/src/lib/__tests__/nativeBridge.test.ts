@@ -7,6 +7,8 @@ import {
   parseAppMessage,
   pendingCompose,
   postToApp,
+  reportUnreadToApp,
+  resetUnreadReport,
   savePendingCompose,
   setNativeDeviceId,
 } from "../nativeBridge";
@@ -34,6 +36,22 @@ describe("the Android app bridge", () => {
     expect(isNativeApp()).toBe(true);
     postToApp({ type: "ready" });
     expect(bridge.sent).toEqual([{ type: "ready" }]);
+  });
+
+  it("reports the unread count to the app only when it changes", () => {
+    resetUnreadReport();
+    reportUnreadToApp(3); // outside the app: nothing, and not remembered
+    bridge = installFakeBridge();
+    reportUnreadToApp(3);
+    reportUnreadToApp(3);
+    reportUnreadToApp(0);
+    reportUnreadToApp(-1);
+    reportUnreadToApp(12);
+    expect(bridge.sent).toEqual([
+      { type: "unread", count: 3 },
+      { type: "unread", count: 0 },
+      { type: "unread", count: 12 },
+    ]);
   });
 
   it("takes only messages it knows, with the fields it needs", () => {

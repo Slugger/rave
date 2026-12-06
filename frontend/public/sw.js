@@ -228,6 +228,18 @@ self.addEventListener("push", (event) => {
   }
   event.waitUntil(
     (async () => {
+      // The unread count, on mail pushes: the installed app's icon follows it
+      // (where the platform has a count badge).
+      if (typeof data.unread === "number" && data.unread >= 0) {
+        try {
+          if (data.unread > 0) await self.navigator.setAppBadge?.(data.unread);
+          else await self.navigator.clearAppBadge?.();
+        } catch {
+          // No badge here.
+        }
+      }
+      // Count-only updates are for the Android app; nothing to show.
+      if (data.kind === "badge") return;
       const reminder = data.kind === "reminder";
       const test = data.kind === "test";
       // Mail: the open Rav window shows its own toast. Calendar reminders are

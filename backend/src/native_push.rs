@@ -6,7 +6,8 @@
 //! of its own (`POST /api/push/native`). To notify it, Rave encrypts exactly
 //! the payload a browser would get (RFC 8291 `aes128gcm`, see
 //! [`crate::web_push`]), base64url-encodes it and posts it to the relay's
-//! `/v1/push/wake` with the ref and a kind (`mail`, `calendar`, `test`). The
+//! `/v1/push/wake` with the ref and a kind (`mail`, `calendar`, `test`, or
+//! `badge` for a count-only update, see [`BadgeState`]). The
 //! relay sends a data-only FCM message; the app decrypts and shows it. Google
 //! and the relay see only ciphertext of a fixed size, the kind and the timing.
 //!
@@ -231,12 +232,79 @@ fn without_url(e: reqwest::Error) -> String {
     if timeout { format!("timed out ({text})") } else { text }
 }
 
-/// The relay's kind for a payload kind (`reminder`, `test`, none = mail).
+/// The relay's kind for a payload kind (`reminder`, `test`, `badge`, none = mail).
 pub fn kind_for(payload_kind: Option<&str>) -> &'static str {
     match payload_kind {
         Some("reminder") => "calendar",
         Some("test") => "test",
+        Some("badge") => "badge",
         _ => "mail",
+    }
+}
+
+/// A badge push waits this long after the change that asked for it, so one
+/// sync cycle's events (and the mail push that may follow) come first.
+pub const BADGE_SETTLE: Duration = Duration::from_secs(5);
+/// At most one badge push per user this often.
+pub const BADGE_MIN_GAP: Duration = Duration::from_secs(30);
+/// And at most this many per user and hour (the relay allows 60 pushes per
+/// device and hour, burst 10; mail pushes need the rest).
+pub const BADGE_PER_HOUR: usize = 40;
+const HOUR: Duration = Duration::from_secs(3600);
+
+/// When a user's app devices get a badge-only push (`kind: badge`, the
+/// unread count changed without new mail): debounced, capped, and only when
+/// the count differs from the last one the devices got (by a badge or a mail
+/// push). Pure: the caller passes the time.
+#[derive(Debug, Default)]
+pub struct BadgeState {
+    /// The count the devices last got.
+    last_value: Option<u32>,
+    /// Badge pushes sent within the last hour (oldest first).
+    recent: std::collections::VecDeque<Instant>,
+    /// A badge push is scheduled.
+    pub pending: bool,
+}
+
+impl BadgeState {
+    /// When a badge push asked for at `now` may go: after the settle time,
+    /// [`BADGE_MIN_GAP`] after the last one, and once the hour has room.
+    pub fn due(&mut self, now: Instant) -> Instant {
+        while self.recent.front().is_some_and(|t| now.saturating_duration_since(*t) >= HOUR) {
+            self.recent.pop_front();
+        }
+        let mut at = now + BADGE_SETTLE;
+        if let Some(last) = self.recent.back() {
+            at = at.max(*last + BADGE_MIN_GAP);
+        }
+        if self.recent.len() >= BADGE_PER_HOUR {
+            at = at.max(self.recent[self.recent.len() - BADGE_PER_HOUR] + HOUR);
+        }
+        at
+    }
+
+    /// Whether a push at `now` would break the limits (it was scheduled
+    /// while another was being sent): schedule it again instead.
+    pub fn too_soon(&mut self, now: Instant) -> bool {
+        self.due(now); // forgets what is over an hour old
+        let gap = self.recent.back().is_some_and(|last| *last + BADGE_MIN_GAP > now);
+        let n = self.recent.len();
+        gap || (n >= BADGE_PER_HOUR && self.recent[n - BADGE_PER_HOUR] + HOUR > now)
+    }
+
+    /// Whether `value` is news to the devices.
+    pub fn wanted(&self, value: u32) -> bool {
+        self.last_value != Some(value)
+    }
+
+    /// A badge push was attempted at `now` (counts toward the limits).
+    pub fn attempted(&mut self, now: Instant) {
+        self.recent.push_back(now);
+    }
+
+    /// The devices got `value` (in a badge or a mail push).
+    pub fn delivered(&mut self, value: u32) {
+        self.last_value = Some(value);
     }
 }
 
@@ -446,7 +514,65 @@ mod tests {
         assert!(validate(&NativeDeviceRow { name: "x".repeat(101), ..ok.clone() }).is_err());
         assert_eq!(kind_for(Some("reminder")), "calendar");
         assert_eq!(kind_for(Some("test")), "test");
+        assert_eq!(kind_for(Some("badge")), "badge");
         assert_eq!(kind_for(None), "mail");
+    }
+
+    #[test]
+    fn badge_pushes_are_debounced_and_capped() {
+        let t0 = Instant::now();
+        let mut s = BadgeState::default();
+        // The first one waits only for the settle time.
+        assert_eq!(s.due(t0), t0 + BADGE_SETTLE);
+        assert!(s.wanted(3));
+        s.attempted(t0 + BADGE_SETTLE);
+        s.delivered(3);
+        assert!(!s.wanted(3), "the same count is not sent again");
+        assert!(s.wanted(2));
+        assert!(s.too_soon(t0 + Duration::from_secs(10)));
+        assert!(!s.too_soon(t0 + BADGE_SETTLE + BADGE_MIN_GAP));
+        // The next one: not within 30 s of the last.
+        let next = s.due(t0 + Duration::from_secs(6));
+        assert_eq!(next, t0 + BADGE_SETTLE + BADGE_MIN_GAP);
+        // Later than that: just the settle time.
+        let later = t0 + Duration::from_secs(120);
+        assert_eq!(s.due(later), later + BADGE_SETTLE);
+        // A mail push that carried the count counts as delivered, not as a badge push.
+        s.delivered(5);
+        assert!(!s.wanted(5));
+        assert_eq!(s.recent.len(), 1);
+    }
+
+    #[test]
+    fn badge_pushes_stay_within_the_hourly_cap() {
+        let t0 = Instant::now();
+        let mut s = BadgeState::default();
+        let mut now = t0;
+        for _ in 0..BADGE_PER_HOUR {
+            now = s.due(now);
+            s.attempted(now);
+        }
+        // 40 pushes every 30 s took 19.5 min (plus the settle time); the 41st
+        // waits until the first is an hour old.
+        let first = t0 + BADGE_SETTLE;
+        assert_eq!(s.due(now), first + HOUR);
+        // Once it is, room again, and the old ones are forgotten.
+        let much_later = first + HOUR + Duration::from_secs(1);
+        assert_eq!(s.due(much_later), much_later + BADGE_SETTLE);
+        assert_eq!(s.recent.len(), BADGE_PER_HOUR - 1);
+        // Worst case within any hour: never more than the cap.
+        let mut s = BadgeState::default();
+        let mut now = t0;
+        let mut sent = Vec::new();
+        while now < t0 + 3 * HOUR {
+            now = s.due(now);
+            s.attempted(now);
+            sent.push(now);
+        }
+        for (i, t) in sent.iter().enumerate() {
+            let within = sent[i..].iter().take_while(|u| **u < *t + HOUR).count();
+            assert!(within <= BADGE_PER_HOUR, "{within} in an hour");
+        }
     }
 
     #[test]

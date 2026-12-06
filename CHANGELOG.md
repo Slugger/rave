@@ -113,6 +113,14 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Unread count on the Android app's icon.** Mail pushes carry `unread` (the count of `/api/badge`
+  and the tab title); the app numbers its mail notification with it, so launchers show the count.
+  When the count changes without new mail (read, deleted or moved elsewhere), app devices get a
+  silent `badge` push with the new count: at most one per user every 30 s and 40 per hour, only
+  when it differs from what the devices last got, never to browsers. While the app is open the page
+  also tells it the count (bridge message `unread`). The installed PWA sets its icon badge from
+  `unread` in the push too. Needs a push relay that accepts the kind `badge`.
+
 - **Office attachment previews** (optional, `OFFICE_CONVERTER_URL`). Word, Excel, PowerPoint,
   OpenDocument (Writer, Calc, Impress) and RTF attachments open in the attachment preview: a
   [Gotenberg](https://gotenberg.dev) server turns them into PDF with LibreOffice

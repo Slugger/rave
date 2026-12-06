@@ -61,6 +61,8 @@ pub struct WebPush {
     /// When a push last reached at least one device of each user (Unix
     /// seconds, since the server started).
     last_sent: std::sync::Mutex<std::collections::HashMap<String, i64>>,
+    /// Badge-only pushes to app devices, per user.
+    badges: std::sync::Mutex<std::collections::HashMap<String, crate::native_push::BadgeState>>,
 }
 
 static GLOBAL: OnceLock<Arc<WebPush>> = OnceLock::new();
@@ -134,6 +136,10 @@ struct Payload {
     start: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     location: Option<String>,
+    /// The unread count (as `/api/badge` counts it) for the app's icon
+    /// badge: on mail pushes and `badge` pushes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unread: Option<u32>,
 }
 
 /// Where subscriptions are kept: each user's database, plus the set of users
@@ -368,6 +374,7 @@ impl std::fmt::Display for RegisterError {
 /// What came of one push to one device.
 enum Outcome {
     Sent,
+    NativeSent,
     WebGone(String),
     NativeGone(String, String),
     /// Sent to an app device that was marked gone.
@@ -408,6 +415,7 @@ impl WebPush {
             native,
             db_pool_manager,
             last_sent: std::sync::Mutex::new(std::collections::HashMap::new()),
+            badges: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -483,12 +491,17 @@ impl WebPush {
 
     /// Remove every subscription of the user (the last session signed out).
     pub async fn unsubscribe_all(&self, user_hash: &str) {
+        self.badges.lock().unwrap().remove(user_hash);
         self.store.remove_all(user_hash).await
     }
 
     /// Decide whether an event is mail to tell the user about, and if so push
     /// it to all their subscriptions in the background.
     pub fn on_event(self: &Arc<Self>, user_hash: &str, event: &MailEvent) {
+        // Anything that may change the unread count: the app's badge follows.
+        if !matches!(event, MailEvent::OutboxStateChanged { .. }) {
+            self.schedule_badge(user_hash);
+        }
         let (folder, count, sender, subject, uid) = match event {
             MailEvent::NewMail { folder, count, latest_sender, latest_subject, latest_from_name, latest_uid } => {
                 (folder.clone(), *count, latest_from_name.clone().or_else(|| latest_sender.clone()), latest_subject.clone(), *latest_uid)
@@ -533,8 +546,79 @@ impl WebPush {
             return Ok(());
         }
 
-        let payload = build_payload(&folder, count, sender.as_deref(), subject.as_deref(), uid);
+        let mut payload = build_payload(&folder, count, sender.as_deref(), subject.as_deref(), uid);
+        payload.unread = self.unread(user_hash).await;
         self.deliver(user_hash, &subs, &payload).await
+    }
+
+    async fn unread(&self, user_hash: &str) -> Option<u32> {
+        crate::unread_badge::count(&self.db_pool_manager, user_hash)
+            .await
+            .inspect_err(|e| tracing::debug!(error = %e, "Push: could not count unread mail"))
+            .ok()
+    }
+
+    /// The unread count may have changed: unless one is already waiting,
+    /// schedule a badge-only push to the user's app devices (see
+    /// [`crate::native_push::BadgeState`] for when it goes).
+    fn schedule_badge(self: &Arc<Self>, user_hash: &str) {
+        if self.native.is_none() || !self.store.has(user_hash) {
+            return;
+        }
+        let at = {
+            let mut badges = self.badges.lock().unwrap();
+            let state = badges.entry(user_hash.to_string()).or_default();
+            if state.pending {
+                return;
+            }
+            state.pending = true;
+            state.due(std::time::Instant::now())
+        };
+        let this = Arc::clone(self);
+        let user_hash = user_hash.to_string();
+        tokio::spawn(async move {
+            tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await;
+            if let Err(e) = this.push_badge(&user_hash).await {
+                tracing::warn!(error = %e, "Badge push failed");
+            }
+        });
+    }
+
+    /// Send the current unread count to the user's app devices (never to
+    /// browsers: they count for themselves), if it is not what they last got.
+    async fn push_badge(self: &Arc<Self>, user_hash: &str) -> Result<(), String> {
+        if let Some(state) = self.badges.lock().unwrap().get_mut(user_hash) {
+            // Changes from now on schedule another one.
+            state.pending = false;
+        }
+        let devices = Devices { web: Vec::new(), native: self.store.list(user_hash).await.native };
+        if devices.native.is_empty() {
+            return Ok(());
+        }
+        let enabled = db::pool::with_user_db(&self.db_pool_manager, user_hash, |conn| {
+            db::notification_preferences::get_preferences(conn).map(|p| p.enabled)
+        })
+        .await
+        .unwrap_or(true);
+        if !enabled {
+            return Ok(());
+        }
+        let Some(n) = self.unread(user_hash).await else { return Ok(()) };
+        {
+            let mut badges = self.badges.lock().unwrap();
+            let state = badges.entry(user_hash.to_string()).or_default();
+            if !state.wanted(n) {
+                return Ok(());
+            }
+            let now = std::time::Instant::now();
+            if state.too_soon(now) {
+                drop(badges);
+                self.schedule_badge(user_hash);
+                return Ok(());
+            }
+            state.attempted(now);
+        }
+        self.deliver(user_hash, &devices, &badge_payload(n)).await
     }
 
     /// Push a calendar reminder to all of a user's subscriptions (when
@@ -562,6 +646,7 @@ impl WebPush {
             kind: Some("reminder".to_string()),
             start: Some(r.start.clone()),
             location: Some(r.location.clone()).filter(|l| !l.is_empty()),
+            unread: None,
         };
         self.deliver(user_hash, &subs, &payload).await
     }
@@ -581,7 +666,9 @@ impl WebPush {
         if !enabled {
             return Ok(());
         }
-        self.deliver(user_hash, &subs, &snoozed_payload(group_id, folder, uid, subject)).await
+        let mut payload = snoozed_payload(group_id, folder, uid, subject);
+        payload.unread = self.unread(user_hash).await;
+        self.deliver(user_hash, &subs, &payload).await
     }
 
     /// A test notification to all of the user's devices (Settings → Notifications),
@@ -599,6 +686,7 @@ impl WebPush {
             kind: Some("test".to_string()),
             start: None,
             location: None,
+            unread: None,
         };
         self.deliver(user_hash, &subs, &payload).await?;
         tracing::info!(devices = subs.len(), sent = %sent.to_rfc3339(), "Test push sent");
@@ -637,9 +725,14 @@ impl WebPush {
             }
         }
         let mut sent = false;
+        let mut native_sent = false;
         for outcome in futures::future::join_all(sends).await {
             match outcome {
                 Outcome::Sent => sent = true,
+                Outcome::NativeSent => {
+                    sent = true;
+                    native_sent = true;
+                }
                 Outcome::WebGone(endpoint) => {
                     tracing::info!("Dropping expired push subscription");
                     self.unsubscribe(user_hash, &endpoint).await?;
@@ -652,6 +745,7 @@ impl WebPush {
                 }
                 Outcome::NativeBack(device_id) => {
                     sent = true;
+                    native_sent = true;
                     self.store.native_back(user_hash, &device_id).await?;
                 }
                 Outcome::Failed => {}
@@ -660,6 +754,10 @@ impl WebPush {
         if sent {
             let now = chrono::Utc::now().timestamp();
             self.last_sent.lock().unwrap().insert(user_hash.to_string(), now);
+        }
+        // The app devices now show this count: no badge push for it.
+        if native_sent && let Some(n) = payload.unread {
+            self.badges.lock().unwrap().entry(user_hash.to_string()).or_default().delivered(n);
         }
         Ok(())
     }
@@ -685,7 +783,7 @@ impl WebPush {
         };
         match relay.wake(device, kind, &data).await {
             Ok(()) if device.gone_since.is_some() => Outcome::NativeBack(device.device_id.clone()),
-            Ok(()) => Outcome::Sent,
+            Ok(()) => Outcome::NativeSent,
             Err(WakeError::Gone(code)) => {
                 tracing::debug!(code, "Native push: device gone (dropped after a day of this)");
                 Outcome::NativeGone(device.device_id.clone(), device.push_ref.clone())
@@ -788,7 +886,34 @@ fn build_payload(folder: &str, count: u32, sender: Option<&str>, subject: Option
         };
         (title, folder_label, hash)
     };
-    Payload { title, body, tag: format!("rav-{folder}"), hash, icon: None, badge: None, kind: None, start: None, location: None }
+    Payload {
+        title,
+        body,
+        tag: format!("rav-{folder}"),
+        hash,
+        icon: None,
+        badge: None,
+        kind: None,
+        start: None,
+        location: None,
+        unread: None,
+    }
+}
+
+/// A count-only push for the app's icon badge: shows nothing.
+fn badge_payload(unread: u32) -> Payload {
+    Payload {
+        title: String::new(),
+        body: String::new(),
+        tag: "rav-badge".to_string(),
+        hash: "#/mail/INBOX".to_string(),
+        icon: None,
+        badge: None,
+        kind: Some("badge".to_string()),
+        start: None,
+        location: None,
+        unread: Some(unread),
+    }
 }
 
 fn snoozed_payload(group_id: &str, folder: &str, uid: Option<u32>, subject: &str) -> Payload {
@@ -812,6 +937,7 @@ fn snoozed_payload(group_id: &str, folder: &str, uid: Option<u32>, subject: &str
         kind: None,
         start: None,
         location: None,
+        unread: None,
     }
 }
 
@@ -1153,6 +1279,87 @@ mod tests {
         push.unregister_native(USER, "dev-ok-0001").await.unwrap();
         push.unregister_native(USER, "dev-slow-001").await.unwrap();
         assert!(!push.has_subscriptions(USER));
+    }
+
+    #[test]
+    fn unread_is_in_the_payload_only_when_known() {
+        let mut p = build_payload("INBOX", 1, Some("Ann"), Some("Hi"), Some(1));
+        assert!(serde_json::to_value(&p).unwrap().get("unread").is_none());
+        p.unread = Some(7);
+        assert_eq!(serde_json::to_value(&p).unwrap()["unread"], 7);
+        let b = serde_json::to_value(badge_payload(0)).unwrap();
+        assert_eq!((b["kind"].as_str(), b["unread"].as_u64()), (Some("badge"), Some(0)));
+        assert_eq!(crate::native_push::kind_for(Some("badge")), "badge");
+    }
+
+    /// Badge pushes go to app devices only, carry the count, and are not sent
+    /// again for a count the devices already have.
+    #[tokio::test]
+    async fn badge_pushes_reach_app_devices_only() {
+        let (_tmp, dir, pool) = setup();
+        let (url, seen) = fake_relay().await;
+        // A "push service" for the browser that records any request.
+        let browser_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hits = Arc::clone(&browser_hits);
+        let app = axum::Router::new().fallback(move || {
+            hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { axum::http::StatusCode::CREATED }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let browser = format!("http://{}/push/abc", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let relay = crate::native_push::Relay::new(&url, Duration::from_secs(5)).unwrap();
+        let store = PushStore::new(&dir, Arc::clone(&pool));
+        let vapid = SecretKey::random(&mut p256::elliptic_curve::rand_core::OsRng);
+        let push = Arc::new(WebPush::with_parts(store, vapid, String::new(), reqwest::Client::new(), Some(relay), Arc::clone(&pool)));
+        let (secret, public, auth, auth_b64) = test_keys();
+        let (_, bpublic, _, bauth) = test_keys();
+        push.store.add(USER, Subscription { endpoint: browser, keys: SubscriptionKeys { p256dh: bpublic, auth: bauth } }).await.unwrap();
+        push.register_native(USER, native_device("dev-ok-0001", "okref-0123456789abcdef", &public, &auth_b64)).await.unwrap();
+        db::pool::with_user_db(&pool, USER, |c| {
+            db::folders::upsert_folder(
+                c,
+                db::folders::UpsertFolderParams {
+                    name: "INBOX",
+                    delimiter: Some("/"),
+                    parent: None,
+                    flags_csv: "",
+                    is_subscribed: true,
+                    total_count: 10,
+                    unread_count: 4,
+                    uid_validity: 1,
+                    highest_modseq: 0,
+                },
+            )
+        })
+        .await
+        .unwrap();
+
+        push.push_badge(USER).await.unwrap();
+        let bodies = seen.lock().unwrap().clone();
+        assert_eq!(bodies.len(), 1);
+        assert_eq!(bodies[0]["kind"], "badge");
+        let data = B64.decode(bodies[0]["data"].as_str().unwrap()).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&decrypt(&secret, &auth, &data)).unwrap();
+        assert_eq!((v["kind"].as_str(), v["unread"].as_u64()), (Some("badge"), Some(4)));
+        assert_eq!(browser_hits.load(std::sync::atomic::Ordering::SeqCst), 0, "browsers get no badge pushes");
+
+        // The same count again: nothing sent (the limits would not allow it yet either).
+        push.push_badge(USER).await.unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 1);
+
+        // A mail push carries the count, to browsers and apps alike, and counts as delivered.
+        let mut mail = build_payload("INBOX", 1, Some("Ann"), Some("Hi"), Some(9));
+        mail.unread = Some(5);
+        push.deliver(USER, &push.store.list(USER).await, &mail).await.unwrap();
+        assert_eq!(browser_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let bodies = seen.lock().unwrap().clone();
+        assert_eq!(bodies.len(), 2);
+        let data = B64.decode(bodies[1]["data"].as_str().unwrap()).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&decrypt(&secret, &auth, &data)).unwrap();
+        assert_eq!((v["kind"].as_str(), v["unread"].as_u64()), (None, Some(5)));
+        assert!(!push.badges.lock().unwrap()[USER].wanted(5));
     }
 
     #[test]

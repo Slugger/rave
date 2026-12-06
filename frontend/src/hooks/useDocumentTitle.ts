@@ -9,6 +9,7 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { setFaviconBadge, totalUnread } from "@/lib/unreadBadge";
 import { useTranslations } from "@/lib/i18n";
+import { reportUnreadToApp } from "@/lib/nativeBridge";
 
 /**
  * Window title: open folder and owner. Shows the unread count of all subscribed folders (except spam and trash) in the
@@ -42,5 +43,7 @@ export function useDocumentTitle() {
     };
     if (unread > 0) nav.setAppBadge?.(unread).catch(() => {});
     else nav.clearAppBadge?.().catch(() => {});
+    // The Android app badges its icon from this (only once the folders are loaded).
+    if (data) reportUnreadToApp(unread);
   }, [data, place, owner]);
 }

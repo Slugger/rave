@@ -38,16 +38,38 @@ in the app works without it.
 3. When Rave would send a Web Push (new mail, a calendar reminder, a returned snooze, the test
    notification), it encrypts exactly the same payload for the app's key (RFC 8291 `aes128gcm`, as
    for a browser), pads it to a fixed size, base64url-encodes it and posts it to the relay with the
-   ref and a kind (`mail`, `calendar`, `test`).
-4. The relay sends a data-only, high-priority FCM message to the phone; the app decrypts and shows
-   the notification. Tapping it opens the message.
+   ref and a kind (`mail`, `calendar`, `test`, `badge`).
+4. The relay sends a data-only FCM message to the phone (high priority; `badge` at normal
+   priority); the app decrypts and shows the notification. Tapping it opens the message.
+
+### The unread count on the app icon
+
+Mail pushes (new mail, a returned snooze) carry `unread`: the user's unread count as
+[`/api/badge`](badge-api.md) and the tab title count it (subscribed folders except spam and
+trash), read from the cache when the push is sent. The app numbers its mail notification with it,
+which is what Android launchers show on the icon.
+
+When the count changes **without** new mail (mail read, deleted or moved elsewhere, also from
+another client), Rave sends the user's app devices a **badge push**: kind `badge`, payload
+`{"kind":"badge","unread":N,"title":"","body":"","tag":"rav-badge","hash":"#/mail/INBOX"}`, padded
+and encrypted like any other. Any mail event (sync, flags, folder counts) asks for one; it goes
+5 s later (so one sync's events and a following mail push come first), at most once per user every
+30 s and 40 times per hour (the relay allows 60 pushes per device and hour, burst 10; mail pushes
+need the rest), with the count as it is when it goes, and only when it differs from the count the
+devices last got (by a badge or a mail push). Changes in between are folded into the next one.
+Browsers never get badge pushes (an open page sets its own badge). Not sent while notifications
+are off for the user. The app shows nothing for a badge push: it renumbers its mail notification,
+or removes it at 0 (see the app's README).
+
+While the app is open, the page also sends it the count over the bridge (`unread`, below), so
+reading mail in the app updates the icon at once.
 
 ### Privacy
 
 - **Google and the relay see only ciphertext and timing.** No sender, subject, folder or server
   address passes through them in the clear; every push is padded to the same size (3000 base64url
   characters), so its length says nothing either. They can see that a device was woken, when, and
-  the kind (`mail`, `calendar`, `test`).
+  the kind (`mail`, `calendar`, `test`, `badge`).
 - The relay sees your server's IP address when it posts a push.
 - The FCM token never reaches your server, only the sealed ref.
 - A self-hoster who wants nothing to pass through Google uses the PWA (Web Push goes through the
@@ -62,6 +84,9 @@ What Rave sends (and what a compatible relay must answer):
 ```json
 {"v": 1, "push_ref": "<from the app>", "kind": "mail", "data": "<base64url, at most 3000 characters>"}
 ```
+
+`kind` is `mail`, `calendar`, `test` or `badge`; a relay that refuses `badge` (an older one)
+answers `400 bad_request`, which Rave logs and otherwise ignores.
 
 | Answer | Meaning | What Rave does |
 |---|---|---|
@@ -158,7 +183,8 @@ redirect URIs stay the same.
 
 The page detects the app by `window.RaveNative` (injected by the app for your server's origin only)
 and exchanges JSON messages with it: `ready`, `push-enable`, `push-disable`, `push-registered`,
-`back-result`, `can-go-back` from the page; `push-registration`, `compose` (a `mailto:` link or a
+`back-result`, `can-go-back`, `unread` (`{count}`, whenever the unread count changes while the
+page is open) from the page; `push-registration`, `compose` (a `mailto:` link or a
 share, with attachments), `open` (an in-app `#/…` view, checked) and `back` from the app. Inside the
 app the page leaves out what does not apply there: the browser notification permission and Web Push
 (Settings → Notifications shows the app's devices instead) and the Linux badge help.

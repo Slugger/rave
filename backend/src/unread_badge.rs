@@ -27,6 +27,16 @@ pub fn total_unread(folders: &[CachedFolder]) -> u32 {
     folders.iter().filter(|f| counts(f)).map(|f| f.unread_count).sum()
 }
 
+/// The user's count from their cache (fresh per-folder counts first): what
+/// `/api/badge` answers and push payloads carry as `unread`.
+pub async fn count(pool: &crate::db::pool::DbPoolManager, user_hash: &str) -> Result<u32, String> {
+    crate::db::pool::with_user_db(pool, user_hash, |conn| {
+        crate::db::folders::refresh_unread_counts(conn)?;
+        Ok(total_unread(&crate::db::folders::get_all_folders(conn)?))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
