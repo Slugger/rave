@@ -206,6 +206,12 @@ pub mod codes {
     pub const FOLDER_NOT_ARCHIVABLE: &str = "FOLDER_NOT_ARCHIVABLE";
     /// There is no archive folder (and it was not to be created).
     pub const ARCHIVE_FOLDER_MISSING: &str = "ARCHIVE_FOLDER_MISSING";
+
+    // Calendar (routes/calendar.rs)
+    /// The repeat rule is refused; `detail` says why (English).
+    pub const CALENDAR_RECURRENCE_INVALID: &str = "CALENDAR_RECURRENCE_INVALID";
+    /// A Google event someone else organizes, whose guests may not change it.
+    pub const CALENDAR_NOT_ORGANIZER: &str = "CALENDAR_NOT_ORGANIZER";
 }
 
 /// Whether a mail server's reply says the mailbox is over its quota (IMAP

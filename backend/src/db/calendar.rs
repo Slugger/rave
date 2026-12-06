@@ -32,6 +32,21 @@ pub struct CalendarEvent {
     pub time_zone: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// The series this is an occurrence of: the master's id for Rave's own
+    /// calendar, Google's `recurringEventId` for a Google instance.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series_id: Option<String>,
+    /// The occurrence's original start as stored (RECURRENCE-ID), for an
+    /// occurrence of a series in Rave's own calendar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recurrence_id: Option<String>,
+    /// Someone else organizes this (Google) event and guests may not change
+    /// it: only your answer and deleting your copy are possible.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub guest_copy: bool,
+    /// Removed occurrences of a master (JSON array of stored starts).
+    #[serde(skip)]
+    pub exdates: Option<String>,
 }
 
 /// Fields for creating a new calendar event.
@@ -80,7 +95,7 @@ fn default_source() -> String {
 }
 
 /// Fields for updating an existing calendar event. All optional.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct UpdateEvent {
     pub title: Option<String>,
     pub description: Option<String>,
@@ -156,7 +171,7 @@ pub struct MeetingTemplate {
 const EVENT_SELECT_COLS: &str = "id, title, description, location, start_time, end_time, \
     all_day, recurrence_rule, attendees, organizer, status, source, source_uid, \
     source_message_uid, source_message_folder, meeting_url, color, reminder_minutes, \
-    created_at, updated_at, time_zone";
+    created_at, updated_at, time_zone, series_id, recurrence_id, exdates";
 
 fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<CalendarEvent> {
     let all_day_int: i32 = row.get(6)?;
@@ -183,6 +198,10 @@ fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<CalendarEvent> {
         created_at: row.get(18)?,
         updated_at: row.get(19)?,
         time_zone: row.get(20)?,
+        series_id: row.get(21)?,
+        recurrence_id: row.get(22)?,
+        guest_copy: false,
+        exdates: row.get(23)?,
     })
 }
 
@@ -243,7 +262,96 @@ pub fn list_events(
     for row in rows {
         events.push(row.map_err(|e| format!("Failed to read event row: {e}"))?);
     }
-    Ok(expand_recurring(events, start, end))
+    let skip = series_exceptions(conn)?;
+    let mut events = expand_recurring(events, start, end, &skip);
+    // A changed occurrence shows its series' rule, as the others do.
+    let rules: std::collections::HashMap<String, String> = events
+        .iter()
+        .filter(|e| e.series_id.is_some())
+        .filter_map(|e| e.series_id.clone())
+        .collect::<std::collections::HashSet<_>>()
+        .into_iter()
+        .filter_map(|sid| series_rule(conn, &sid).map(|r| (sid, r)))
+        .collect();
+    for e in events.iter_mut().filter(|e| e.recurrence_rule.is_none()) {
+        if let Some(rule) = e.series_id.as_ref().and_then(|sid| rules.get(sid)) {
+            e.recurrence_rule = Some(rule.clone());
+        }
+    }
+    Ok(events)
+}
+
+/// The rule of a master in Rave's own calendar.
+fn series_rule(conn: &Connection, id: &str) -> Option<String> {
+    conn.query_row("SELECT recurrence_rule FROM calendar_events WHERE id = ?1", params![id], |r| r.get(0)).ok().flatten()
+}
+
+/// Occurrences of each series that are not expanded: removed ones (the
+/// master's `exdates`) and changed ones (override rows, shown as themselves).
+/// Keyed by the master's id; the times are the original starts.
+pub(crate) fn series_exceptions(conn: &Connection) -> Result<SeriesExceptions, String> {
+    let mut out: SeriesExceptions = std::collections::HashMap::new();
+    let mut st = conn
+        .prepare(
+            "SELECT series_id, recurrence_id, NULL FROM calendar_events WHERE series_id IS NOT NULL AND recurrence_id IS NOT NULL
+             UNION ALL
+             SELECT id, NULL, exdates FROM calendar_events WHERE exdates IS NOT NULL AND exdates != '[]'",
+        )
+        .map_err(|e| format!("Failed to prepare series_exceptions: {e}"))?;
+    let rows = st
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)))
+        .map_err(|e| format!("Failed to query series exceptions: {e}"))?;
+    for row in rows {
+        let (series, rid, exdates) = row.map_err(|e| format!("Failed to read series exception: {e}"))?;
+        let times = rid.into_iter().chain(exdates.as_deref().map(parse_exdates).unwrap_or_default());
+        let set = out.entry(series).or_default();
+        set.extend(times.filter_map(|t| parse_stored_time(&t).map(|(t, _)| t)));
+    }
+    Ok(out)
+}
+
+/// Removed occurrences per master id (see [`series_exceptions`]).
+pub(crate) type SeriesExceptions = std::collections::HashMap<String, std::collections::HashSet<NaiveDateTime>>;
+
+/// A master's `exdates` column.
+pub(crate) fn parse_exdates(json: &str) -> Vec<String> {
+    serde_json::from_str(json).unwrap_or_default()
+}
+
+/// A stored time in an id: `2026-03-26T09:00:00` → `20260326T090000`.
+pub(crate) fn compact_time(stored: &str) -> String {
+    stored.chars().filter(|c| *c != '-' && *c != ':').collect()
+}
+
+/// [`compact_time`] back to the stored form.
+fn stored_from_compact(c: &str) -> Option<String> {
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    let (date, rest) = (c.get(0..8)?, c.get(8..).unwrap_or(""));
+    if !digits(date) {
+        return None;
+    }
+    let d = format!("{}-{}-{}", &date[0..4], &date[4..6], &date[6..8]);
+    let out = match rest.len() {
+        0 => d,
+        7 | 8 if rest.starts_with('T') && digits(&rest[1..7]) && (rest.len() == 7 || rest.ends_with('Z')) => {
+            format!("{d}T{}:{}:{}{}", &rest[1..3], &rest[3..5], &rest[5..7], if rest.len() == 8 { "Z" } else { "" })
+        }
+        _ => return None,
+    };
+    parse_stored_time(&out).map(|_| out)
+}
+
+/// The id of one occurrence of a series in Rave's own calendar:
+/// `<master id>_<original start, compact>` (also the id of its override row).
+pub(crate) fn occurrence_id(master: &str, rid: &str) -> String {
+    format!("{master}_{}", compact_time(rid))
+}
+
+/// An occurrence id split into the master's id and the original start as stored.
+pub(crate) fn split_occurrence_id(id: &str) -> Option<(&str, String)> {
+    let (master, rid) = id.rsplit_once('_')?;
+    (!master.is_empty()).then_some(())?;
+    Some((master, stored_from_compact(rid)?))
 }
 
 // ---------------------------------------------------------------------------
@@ -291,7 +399,7 @@ pub(crate) fn parse_stored_time(s: &str) -> Option<(NaiveDateTime, TimeForm)> {
         .map(|dt| (dt, TimeForm::Floating))
 }
 
-fn format_stored_time(dt: NaiveDateTime, form: TimeForm) -> String {
+pub(crate) fn format_stored_time(dt: NaiveDateTime, form: TimeForm) -> String {
     match form {
         TimeForm::Date => dt.format("%Y-%m-%d").to_string(),
         TimeForm::Floating => dt.format("%Y-%m-%dT%H:%M:%S").to_string(),
@@ -378,7 +486,7 @@ pub(crate) fn occurrence_starts_max(
 
 /// A floating `UNTIL=20261231T235959` read as UTC like the start (rrule refuses
 /// a floating UNTIL with a UTC start).
-fn utc_until(rule: &str) -> String {
+pub(crate) fn utc_until(rule: &str) -> String {
     rule.split(';')
         .map(|part| match part.split_once('=') {
             Some((k, v)) if k.eq_ignore_ascii_case("UNTIL") && v.len() == 15 && v.contains('T') => format!("{k}={v}Z"),
@@ -398,6 +506,7 @@ fn expand_recurring(
     events: Vec<CalendarEvent>,
     range_start: &str,
     range_end: &str,
+    skip: &SeriesExceptions,
 ) -> Vec<CalendarEvent> {
     let deadline = std::time::Instant::now() + MAX_LISTING_TIME;
     let window = parse_stored_time(range_start).zip(parse_stored_time(range_end)).map(|((lo, _), (hi, _))| (lo, hi));
@@ -408,7 +517,7 @@ fn expand_recurring(
             out.push(event);
             continue;
         }
-        match window.ok_or_else(|| ExpandError::Invalid("bad window".into())).and_then(|(lo, hi)| try_expand(&event, lo, hi, deadline)) {
+        match window.ok_or_else(|| ExpandError::Invalid("bad window".into())).and_then(|(lo, hi)| try_expand(&event, lo, hi, deadline, skip.get(&event.id))) {
             Ok(occurrences) => out.extend(occurrences),
             Err(ExpandError::Invalid(e)) => {
                 tracing::debug!(event = %event.id, error = %e, "Recurring event not expanded");
@@ -423,7 +532,13 @@ fn expand_recurring(
     out
 }
 
-fn try_expand(event: &CalendarEvent, lo: NaiveDateTime, hi: NaiveDateTime, deadline: std::time::Instant) -> Result<Vec<CalendarEvent>, ExpandError> {
+fn try_expand(
+    event: &CalendarEvent,
+    lo: NaiveDateTime,
+    hi: NaiveDateTime,
+    deadline: std::time::Instant,
+    skip: Option<&std::collections::HashSet<NaiveDateTime>>,
+) -> Result<Vec<CalendarEvent>, ExpandError> {
     let rule = event.recurrence_rule.as_deref().unwrap_or_default();
     let invalid = |what: &str| ExpandError::Invalid(format!("unreadable {what}"));
     let (start, form) = parse_stored_time(&event.start_time).ok_or_else(|| invalid("start"))?;
@@ -433,13 +548,22 @@ fn try_expand(event: &CalendarEvent, lo: NaiveDateTime, hi: NaiveDateTime, deadl
     let starts = occurrence_starts(&event.id, rule, start, form, lo - duration, hi, deadline)?;
     Ok(starts
         .into_iter()
-        .map(|s| {
-            let mut occ = event.clone();
-            occ.start_time = format_stored_time(s, form);
-            occ.end_time = format_stored_time(s + (end - start), form);
-            occ
-        })
+        .filter(|s| skip.is_none_or(|k| !k.contains(s)))
+        .map(|s| occurrence(event, s, form, end - start))
         .collect())
+}
+
+/// The occurrence of `master` starting at `s` (its original start).
+pub(crate) fn occurrence(master: &CalendarEvent, s: NaiveDateTime, form: TimeForm, duration: Duration) -> CalendarEvent {
+    let mut occ = master.clone();
+    let rid = format_stored_time(s, form);
+    occ.id = occurrence_id(&master.id, &rid);
+    occ.start_time = rid.clone();
+    occ.end_time = format_stored_time(s + duration, form);
+    occ.series_id = Some(master.id.clone());
+    occ.recurrence_id = Some(rid);
+    occ.exdates = None;
+    occ
 }
 
 /// `tz` when it is an IANA zone name chrono-tz knows.
@@ -481,8 +605,38 @@ pub fn events_with_reminders(conn: &Connection, from: i64, to: i64) -> Result<Ve
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| format!("Failed to read event row: {e}"))
 }
 
-/// Get a single event by ID.
+/// Get a single event by ID: a stored row (an event, a series' master or a
+/// changed occurrence), or an occurrence of a series by its occurrence id.
 pub fn get_event(conn: &Connection, id: &str) -> Result<Option<CalendarEvent>, String> {
+    if let Some(mut row) = get_row(conn, id)? {
+        if row.recurrence_rule.is_none()
+            && let Some(sid) = &row.series_id
+        {
+            row.recurrence_rule = series_rule(conn, sid);
+        }
+        return Ok(Some(row));
+    }
+    let Some((master_id, rid)) = split_occurrence_id(id) else { return Ok(None) };
+    let Some(master) = get_row(conn, master_id)?.filter(|m| m.recurrence_rule.is_some()) else { return Ok(None) };
+    Ok(virtual_occurrence(&master, &rid))
+}
+
+/// The occurrence of `master` originally at `rid`, when the rule has one there
+/// and it was not removed.
+pub(crate) fn virtual_occurrence(master: &CalendarEvent, rid: &str) -> Option<CalendarEvent> {
+    let (at, _) = parse_stored_time(rid)?;
+    let (start, form) = parse_stored_time(&master.start_time)?;
+    let end = parse_stored_time(&master.end_time).map_or(start, |(e, _)| e);
+    if master.exdates.as_deref().map(parse_exdates).unwrap_or_default().iter().any(|x| parse_stored_time(x).map(|(t, _)| t) == Some(at)) {
+        return None;
+    }
+    let deadline = std::time::Instant::now() + MAX_SERIES_TIME;
+    let found = occurrence_starts_max(&master.id, master.recurrence_rule.as_deref()?, start, form, (at, at), deadline, 1).ok()?;
+    found.first().map(|s| occurrence(master, *s, form, end - start))
+}
+
+/// A stored row by its id.
+pub(crate) fn get_row(conn: &Connection, id: &str) -> Result<Option<CalendarEvent>, String> {
     let sql = format!("SELECT {EVENT_SELECT_COLS} FROM calendar_events WHERE id = ?1");
     let result = conn.query_row(&sql, params![id], row_to_event);
 
@@ -572,7 +726,12 @@ pub fn update_event(
         idx += 1;
     }
     maybe_set!(color, "color");
-    maybe_set!(recurrence_rule, "recurrence_rule");
+    if let Some(ref v) = data.recurrence_rule {
+        // An empty rule: the event no longer repeats.
+        sets.push(format!("recurrence_rule = ?{idx}"));
+        values.push(Box::new(Some(v.clone()).filter(|v| !v.trim().is_empty())));
+        idx += 1;
+    }
 
     if let Some(v) = data.all_day {
         sets.push(format!("all_day = ?{idx}"));
@@ -593,7 +752,7 @@ pub fn update_event(
     }
 
     if sets.is_empty() {
-        return get_event(conn, id);
+        return get_row(conn, id);
     }
 
     sets.push("updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')".to_string());
@@ -613,7 +772,7 @@ pub fn update_event(
         return Ok(None);
     }
 
-    get_event(conn, id)
+    get_row(conn, id)
 }
 
 /// Delete an event by ID. Returns true if a row was deleted.

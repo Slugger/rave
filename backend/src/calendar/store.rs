@@ -10,7 +10,8 @@ use crate::db;
 use crate::db::calendar::TimeForm;
 
 const COLS: &str = "id, kind, ical_uid, summary, description, location, start_time, end_time, all_day, status,
-    organizer, attendees, meeting_url, color, writable, is_primary, is_owner, reminders, guests";
+    organizer, attendees, meeting_url, color, writable, is_primary, is_owner, reminders, guests,
+    recurrence, series_id, guest_copy";
 
 /// Rave's event colours (Tailwind 500 shades) and the nearest one to a calendar colour.
 pub const PALETTE: [(&str, (i32, i32, i32)); 8] = [
@@ -88,7 +89,7 @@ fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<(Option<String>, db::
             start_time,
             end_time,
             all_day,
-            recurrence_rule: None,
+            recurrence_rule: r.get(19)?,
             attendees: r.get(11)?,
             organizer: r.get(10)?,
             status: r.get(9)?,
@@ -102,6 +103,10 @@ fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<(Option<String>, db::
             time_zone: None,
             created_at: String::new(),
             updated_at: String::new(),
+            series_id: r.get(20)?,
+            recurrence_id: None,
+            guest_copy: r.get::<_, i64>(21)? != 0,
+            exdates: None,
         },
     ))
 }

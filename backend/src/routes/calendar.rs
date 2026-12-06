@@ -129,12 +129,50 @@ fn attendee_list(json: &str) -> Vec<String> {
     serde_json::from_str::<Vec<String>>(json).unwrap_or_default().into_iter().filter(|a| a.contains('@')).collect()
 }
 
-async fn google_event_response(db_pool_manager: &db::pool::DbPoolManager, user_hash: &str, id: String) -> Result<Response, AppError> {
+/// The Google event as stored after a change, or only "saved" when it is not
+/// (yet) here: a series whose instances come with the next sync.
+async fn google_event_response(db_pool_manager: &db::pool::DbPoolManager, user_hash: &str, id: Option<String>) -> Result<Response, AppError> {
+    let Some(id) = id else { return Ok(Json(serde_json::json!({ "status": "saved" })).into_response()) };
     let event = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| crate::calendar::store::get_event(conn, &id))
         .await
-        .map_err(AppError::InternalError)?
-        .ok_or_else(|| AppError::InternalError("Saved at Google but not found locally".to_string()))?;
-    Ok(Json(event).into_response())
+        .map_err(AppError::InternalError)?;
+    Ok(match event {
+        Some(e) => Json(e).into_response(),
+        None => Json(serde_json::json!({ "status": "saved" })).into_response(),
+    })
+}
+
+/// Which occurrences of a recurring event a change or deletion applies to
+/// (`?scope=this|following|all`; this when not given).
+#[derive(Deserialize, Default)]
+pub struct ScopeQuery {
+    #[serde(default)]
+    pub scope: db::calendar_series::Scope,
+}
+
+/// A repeat rule from the form, checked (`None` and `Some("")` pass).
+fn checked_rule(rule: Option<String>) -> Result<Option<String>, AppError> {
+    match rule {
+        Some(r) if !r.trim().is_empty() => db::calendar_series::validate_rule(&r).map(Some).map_err(|e| {
+            AppError::BadRequest(format!("Invalid repeat rule: {e}"))
+                .with_code(crate::error::codes::CALENDAR_RECURRENCE_INVALID)
+                .with_detail(e)
+        }),
+        other => Ok(other.map(|_| String::new())),
+    }
+}
+
+/// A Google refusal as an API error: 403 with its own code when only the
+/// organizer may change the event.
+fn google_refusal(e: String) -> AppError {
+    if e == crate::calendar::google::NOT_ORGANIZER {
+        return AppError::Status {
+            status: axum::http::StatusCode::FORBIDDEN,
+            code: crate::error::codes::CALENDAR_NOT_ORGANIZER,
+            message: e,
+        };
+    }
+    AppError::BadRequest(e)
 }
 
 pub async fn create_event(
@@ -151,6 +189,7 @@ pub async fn create_event(
     if body.end_time.trim().is_empty() {
         return Err(AppError::BadRequest("End time is required".to_string()));
     }
+    body.recurrence_rule = checked_rule(body.recurrence_rule.take())?.filter(|r| !r.is_empty());
 
     if let Some(target) = google {
         let g = crate::calendar::google::global()
@@ -164,13 +203,14 @@ pub async fn create_event(
             all_day: body.all_day,
             attendees: attendee_list(&body.attendees),
             time_zone,
+            recurrence: body.recurrence_rule.clone(),
         };
         let id = g
             .create_event(&db_pool_manager, &session.user_hash, target.account_id, &target.calendar_id, &input)
             .await
             .map_err(|e| {
                 tracing::warn!(error = %e, "Creating Google event failed");
-                AppError::BadRequest(e)
+                google_refusal(e)
             })?;
         let resp = google_event_response(&db_pool_manager, &session.user_hash, id).await?;
         return Ok((axum::http::StatusCode::CREATED, resp).into_response());
@@ -179,6 +219,7 @@ pub async fn create_event(
     // The form's times are floating, in the browser's zone: kept with the
     // event so its reminders fire at the right instant.
     body.time_zone = db::calendar::valid_time_zone(time_zone.as_deref());
+    db::calendar_series::prepare_new_rule(&mut body).map_err(AppError::BadRequest)?;
     let event = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         db::calendar::remember_time_zone(conn, body.time_zone.as_deref())?;
         db::calendar::create_event(conn, &body)
@@ -204,9 +245,11 @@ pub async fn update_event(
     Extension(session): Extension<SessionState>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<String>,
+    Query(ScopeQuery { scope }): Query<ScopeQuery>,
     Json(UpdateEventBody { event: mut body, time_zone }): Json<UpdateEventBody>,
 ) -> Result<Response, AppError> {
     refuse_read_only(&id)?;
+    body.recurrence_rule = checked_rule(body.recurrence_rule.take())?;
     if let Some((account_id, event_id)) = crate::calendar::google::parse_id(&id) {
         let g = crate::calendar::google::global()
             .ok_or_else(|| AppError::ServiceUnavailable("Google calendars are not set up".to_string()))?;
@@ -227,13 +270,14 @@ pub async fn update_event(
             all_day: body.all_day.unwrap_or(current.all_day),
             attendees: attendee_list(&body.attendees.unwrap_or(current.attendees)),
             time_zone,
+            recurrence: body.recurrence_rule,
         };
         let new_id = g
-            .update_event(&db_pool_manager, &session.user_hash, account_id, &event_id, &input)
+            .update_event(&db_pool_manager, &session.user_hash, account_id, &event_id, &input, scope)
             .await
             .map_err(|e| {
                 tracing::warn!(error = %e, "Updating Google event failed");
-                AppError::BadRequest(e)
+                google_refusal(e)
             })?;
         return google_event_response(&db_pool_manager, &session.user_hash, new_id).await;
     }
@@ -242,7 +286,7 @@ pub async fn update_event(
         let id = id.clone();
         move |conn| {
             db::calendar::remember_time_zone(conn, body.time_zone.as_deref())?;
-            db::calendar::update_event(conn, &id, &body)
+            db::calendar_series::update_scoped(conn, &id, &body, scope)
         }
     })
     .await
@@ -273,19 +317,20 @@ pub async fn delete_event(
     Extension(session): Extension<SessionState>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<String>,
+    Query(ScopeQuery { scope }): Query<ScopeQuery>,
 ) -> Result<Response, AppError> {
     refuse_read_only(&id)?;
     if let Some((account_id, event_id)) = crate::calendar::google::parse_id(&id) {
         let g = crate::calendar::google::global()
             .ok_or_else(|| AppError::ServiceUnavailable("Google calendars are not set up".to_string()))?;
-        g.delete_event(&db_pool_manager, &session.user_hash, account_id, &event_id)
+        g.delete_event(&db_pool_manager, &session.user_hash, account_id, &event_id, scope)
             .await
-            .map_err(AppError::BadRequest)?;
+            .map_err(google_refusal)?;
         return Ok(Json(serde_json::json!({ "status": "deleted" })).into_response());
     }
     let deleted = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
         let id = id.clone();
-        move |conn| db::calendar::delete_event(conn, &id)
+        move |conn| db::calendar_series::delete_scoped(conn, &id, scope)
     })
     .await
     .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;

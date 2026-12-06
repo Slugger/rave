@@ -44,6 +44,8 @@ pub struct GoogleCalendar {
     redirect_uri: String,
     cipher: Aes256Gcm,
     http: reqwest::Client,
+    /// Base of the Calendar API (a local server in tests).
+    api: String,
     /// Last sync start per user (unix seconds).
     last_sync: Mutex<HashMap<String, i64>>,
 }
@@ -70,6 +72,7 @@ pub fn init(config: &crate::config::AppConfig) -> Result<(), String> {
         redirect_uri: redirect,
         cipher: Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key)),
         http,
+        api: API.to_string(),
         last_sync: Mutex::new(HashMap::new()),
     }));
     Ok(())
@@ -344,6 +347,17 @@ struct Event {
     conference_data: Option<ConferenceData>,
     attachments: Option<Vec<EventAttachment>>,
     reminders: Option<Reminders>,
+    /// The series of an instance.
+    recurring_event_id: Option<String>,
+    original_start_time: Option<EventTime>,
+    guests_can_modify: Option<bool>,
+}
+
+impl Event {
+    /// Someone else organizes it and guests may not change it.
+    fn guest_copy(&self) -> bool {
+        self.organizer.as_ref().is_some_and(|o| o.is_self != Some(true)) && self.guests_can_modify != Some(true)
+    }
 }
 
 #[derive(Deserialize)]
@@ -651,7 +665,7 @@ impl GoogleCalendar {
         let mut entries = Vec::new();
         let mut page: Option<String> = None;
         loop {
-            let mut req = self.http.get(format!("{API}/users/me/calendarList")).bearer_auth(&token).query(&[("maxResults", "250")]);
+            let mut req = self.http.get(format!("{}/users/me/calendarList", self.api)).bearer_auth(&token).query(&[("maxResults", "250")]);
             if let Some(p) = &page {
                 req = req.query(&[("pageToken", p)]);
             }
@@ -729,7 +743,7 @@ impl GoogleCalendar {
         let mut events: Vec<Event> = Vec::new();
         let mut page: Option<String> = None;
         let next_sync = loop {
-            let url = format!("{API}/calendars/{}/events", urlencoding(calendar_id));
+            let url = format!("{}/calendars/{}/events", self.api, urlencoding(calendar_id));
             let mut req = self.http.get(&url).bearer_auth(token).query(&[("singleEvents", "true"), ("maxResults", "2500")]);
             match &sync_token {
                 Some(t) => req = req.query(&[("syncToken", t.as_str())]),
@@ -764,6 +778,12 @@ impl GoogleCalendar {
             }
         };
 
+        let touched: Vec<String> = {
+            let mut v: Vec<String> = events.iter().filter_map(|e| e.recurring_event_id.clone()).collect();
+            v.sort();
+            v.dedup();
+            v
+        };
         let cal = calendar_id.to_string();
         db::pool::with_user_db(pool, user_hash, move |conn| {
             let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
@@ -789,7 +809,12 @@ impl GoogleCalendar {
             .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())
         })
-        .await
+        .await?;
+        // The rules of the series seen (for the event view and the form).
+        if let Err(e) = self.refresh_series(pool, user_hash, account_id, token, calendar_id, touched).await {
+            tracing::warn!(calendar = %calendar_id, error = %e, "Google series rules not fetched");
+        }
+        Ok(())
     }
 }
 
@@ -806,11 +831,37 @@ pub struct EventInput {
     pub attendees: Vec<String>,
     /// IANA zone of local times, e.g. Europe/Stockholm (the browser's).
     pub time_zone: Option<String>,
+    /// The repeat rule (checked, `FREQ=...`), an UNTIL possibly date-only;
+    /// `Some("")` when editing: no longer repeats. None: does not repeat (new
+    /// events) or unchanged.
+    pub recurrence: Option<String>,
+}
+
+impl EventInput {
+    fn repeats(&self) -> bool {
+        self.recurrence.as_deref().is_some_and(|r| !r.trim().is_empty())
+    }
+
+    /// Google's `recurrence` lines for the rule: a date-only UNTIL becomes the
+    /// end of that day in the event's zone, in UTC, as Google wants it for
+    /// timed events.
+    fn recurrence_lines(&self) -> Option<Vec<String>> {
+        let rule = self.recurrence.as_deref().filter(|r| !r.trim().is_empty())?;
+        let form = if self.all_day { db::calendar::TimeForm::Date } else { db::calendar::TimeForm::Utc };
+        Some(vec![format!("RRULE:{}", db::calendar_series::localize_until(rule, form, self.time_zone.as_deref()))])
+    }
 }
 
 /// A Google start/end: a date for all-day events (the end is the day after
 /// the last day), a date-time with its zone otherwise.
+#[cfg(test)]
 fn google_time(value: &str, all_day: bool, is_end: bool, tz: Option<&str>) -> serde_json::Value {
+    google_time_in(value, all_day, is_end, tz, false)
+}
+
+/// [`google_time`]; `zoned`: always with a `timeZone` (recurring events
+/// need one, or their occurrences drift at daylight saving changes).
+fn google_time_in(value: &str, all_day: bool, is_end: bool, tz: Option<&str>, zoned: bool) -> serde_json::Value {
     if all_day {
         let date = value.get(0..10).unwrap_or(value);
         let date = if is_end {
@@ -828,7 +879,9 @@ fn google_time(value: &str, all_day: bool, is_end: bool, tz: Option<&str>) -> se
     if dt.len() == 16 {
         dt.push_str(":00");
     }
-    if has_zone {
+    if has_zone && zoned {
+        serde_json::json!({ "dateTime": dt, "timeZone": tz.unwrap_or("UTC") })
+    } else if has_zone {
         serde_json::json!({ "dateTime": dt })
     } else {
         serde_json::json!({ "dateTime": dt, "timeZone": tz.unwrap_or("UTC") })
@@ -837,14 +890,19 @@ fn google_time(value: &str, all_day: bool, is_end: bool, tz: Option<&str>) -> se
 
 fn event_body(input: &EventInput) -> serde_json::Value {
     let tz = input.time_zone.as_deref();
-    serde_json::json!({
+    let zoned = input.repeats();
+    let mut body = serde_json::json!({
         "summary": input.title,
         "description": input.description,
         "location": input.location,
-        "start": google_time(&input.start_time, input.all_day, false, tz),
-        "end": google_time(&input.end_time, input.all_day, true, tz),
+        "start": google_time_in(&input.start_time, input.all_day, false, tz, zoned),
+        "end": google_time_in(&input.end_time, input.all_day, true, tz, zoned),
         "attendees": input.attendees.iter().map(|a| serde_json::json!({ "email": a })).collect::<Vec<_>>(),
-    })
+    });
+    if let Some(lines) = input.recurrence_lines() {
+        body["recurrence"] = serde_json::json!(lines);
+    }
+    body
 }
 
 /// Guests get Google's invitation (and later updates) only when there are any.
@@ -888,87 +946,6 @@ impl GoogleCalendar {
         let id = format!("google:{account_id}:{}", ev.id);
         db::pool::with_user_db(pool, user_hash, move |conn| store_event(conn, account_id, &cal, &ev)).await?;
         Ok(id)
-    }
-
-    /// Create an event in a Google calendar. Returns its Rav id.
-    pub async fn create_event(
-        &self,
-        pool: &db::pool::DbPoolManager,
-        user_hash: &str,
-        account_id: i64,
-        calendar_id: &str,
-        input: &EventInput,
-    ) -> Result<String, String> {
-        if !writable(&Self::calendar_role(pool, user_hash, account_id, calendar_id).await?) {
-            return Err("This calendar is read-only".to_string());
-        }
-        let token = self.access_token(pool, user_hash, account_id).await?;
-        let resp = self
-            .http
-            .post(format!("{API}/calendars/{}/events", urlencoding(calendar_id)))
-            .bearer_auth(&token)
-            .query(&[("sendUpdates", send_updates(input))])
-            .json(&event_body(input))
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        let ev: Event = google_json(resp, "the event").await?;
-        self.store(pool, user_hash, account_id, calendar_id, ev).await
-    }
-
-    /// Replace a Google event's details (one instance, for a recurring event).
-    pub async fn update_event(
-        &self,
-        pool: &db::pool::DbPoolManager,
-        user_hash: &str,
-        account_id: i64,
-        event_id: &str,
-        input: &EventInput,
-    ) -> Result<String, String> {
-        let calendar_id = Self::event_calendar(pool, user_hash, account_id, event_id).await?;
-        if !writable(&Self::calendar_role(pool, user_hash, account_id, &calendar_id).await?) {
-            return Err("This calendar is read-only".to_string());
-        }
-        let token = self.access_token(pool, user_hash, account_id).await?;
-        let resp = self
-            .http
-            .patch(format!("{API}/calendars/{}/events/{}", urlencoding(&calendar_id), urlencoding(event_id)))
-            .bearer_auth(&token)
-            .query(&[("sendUpdates", send_updates(input))])
-            .json(&event_body(input))
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        let ev: Event = google_json(resp, "the change").await?;
-        self.store(pool, user_hash, account_id, &calendar_id, ev).await
-    }
-
-    /// Delete a Google event (one instance, for a recurring event).
-    pub async fn delete_event(&self, pool: &db::pool::DbPoolManager, user_hash: &str, account_id: i64, event_id: &str) -> Result<(), String> {
-        let calendar_id = Self::event_calendar(pool, user_hash, account_id, event_id).await?;
-        if !writable(&Self::calendar_role(pool, user_hash, account_id, &calendar_id).await?) {
-            return Err("This calendar is read-only".to_string());
-        }
-        let token = self.access_token(pool, user_hash, account_id).await?;
-        let resp = self
-            .http
-            .delete(format!("{API}/calendars/{}/events/{}", urlencoding(&calendar_id), urlencoding(event_id)))
-            .bearer_auth(&token)
-            .query(&[("sendUpdates", "all")])
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        // Already gone at Google is fine.
-        if !resp.status().is_success() && resp.status() != reqwest::StatusCode::GONE && resp.status() != reqwest::StatusCode::NOT_FOUND {
-            return Err(format!("Google refused the deletion: {}", resp.status()));
-        }
-        let ev = event_id.to_string();
-        db::pool::with_user_db(pool, user_hash, move |conn| {
-            conn.execute("DELETE FROM google_events WHERE account_id = ?1 AND event_id = ?2", params![account_id, ev])
-                .map_err(|e| e.to_string())?;
-            Ok(())
-        })
-        .await
     }
 }
 
@@ -1077,7 +1054,7 @@ impl GoogleCalendar {
         }
         let calendar_id = Self::event_calendar(pool, user_hash, account_id, event_id).await?;
         let token = self.access_token(pool, user_hash, account_id).await?;
-        let url = format!("{API}/calendars/{}/events/{}", urlencoding(&calendar_id), urlencoding(event_id));
+        let url = format!("{}/calendars/{}/events/{}", self.api, urlencoding(&calendar_id), urlencoding(event_id));
         // The current guest list: a patch replaces it, so send it whole with
         // only your own answer changed.
         let current: serde_json::Value = self
@@ -1129,13 +1106,27 @@ async fn google_json<T: serde::de::DeserializeOwned>(resp: reqwest::Response, wh
     if resp.status().is_success() {
         return resp.json().await.map_err(|e| e.to_string());
     }
+    Err(google_error(resp, what).await)
+}
+
+/// Shown when Google refuses a change because someone else organizes the
+/// event (the route answers 403 with `CALENDAR_NOT_ORGANIZER`).
+pub const NOT_ORGANIZER: &str = "Only the organizer can change this event";
+
+/// Google's reason for a refusal, in words; [`NOT_ORGANIZER`] when you may
+/// not change the event.
+async fn google_error(resp: reqwest::Response, what: &str) -> String {
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
-    let message = serde_json::from_str::<serde_json::Value>(&text)
-        .ok()
+    let json = serde_json::from_str::<serde_json::Value>(&text).ok();
+    let reason = json.as_ref().and_then(|v| v.pointer("/error/errors/0/reason")).and_then(|r| r.as_str()).unwrap_or("");
+    if status == reqwest::StatusCode::FORBIDDEN && matches!(reason, "forbiddenForNonOrganizer" | "forbidden" | "requiredAccessLevel") {
+        return NOT_ORGANIZER.to_string();
+    }
+    let message = json
         .and_then(|v| v.pointer("/error/message").and_then(|m| m.as_str()).map(str::to_string))
         .unwrap_or_else(|| status.to_string());
-    Err(format!("Google refused {what}: {message}"))
+    format!("Google refused {what}: {message}")
 }
 
 /// Store (or replace) one Google event in the local copy.
@@ -1149,8 +1140,9 @@ fn store_event(conn: &Connection, account_id: i64, cal: &str, e: &Event) -> Resu
     conn.execute(
         "INSERT OR REPLACE INTO google_events
          (account_id, calendar_id, event_id, ical_uid, summary, description, location, start_time, end_time,
-          all_day, status, organizer, attendees, html_link, meeting_url, conference, guests, attachments, reminders)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+          all_day, status, organizer, attendees, html_link, meeting_url, conference, guests, attachments, reminders,
+          recurring_event_id, original_start, guest_copy)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         params![
             account_id,
             cal,
@@ -1175,11 +1167,16 @@ fn store_event(conn: &Connection, account_id: i64, cal: &str, e: &Event) -> Resu
                 Some(r) if r.use_default != Some(true) => serde_json::to_string(&popup_minutes(r.overrides.as_deref().unwrap_or(&[]))).ok(),
                 _ => None,
             },
+            e.recurring_event_id,
+            e.original_start_time.as_ref().and_then(stored_time).map(|(t, _)| t),
+            e.guest_copy() as i64,
         ],
     )
     .map_err(|e| e.to_string())?;
     Ok(())
 }
+
+mod recurring;
 
 #[cfg(test)]
 mod tests {
@@ -1221,6 +1218,7 @@ mod tests {
             redirect_uri: "https://m.example/cb".into(),
             cipher: Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&[7u8; 32])),
             http: reqwest::Client::new(),
+            api: API.to_string(),
             last_sync: Mutex::new(HashMap::new()),
         };
         let state_of = |url: &str| url.split("state=").nth(1).unwrap().split('&').next().unwrap().to_string();

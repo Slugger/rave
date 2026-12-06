@@ -311,6 +311,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (78, include_str!("../../migrations/V078__tag_admin.sql")),
     (79, include_str!("../../migrations/V079__calendar_time_zone.sql")),
     (80, include_str!("../../migrations/V080__calendar_sources.sql")),
+    (81, include_str!("../../migrations/V081__recurring_events.sql")),
 ];
 
 #[cfg(test)]
