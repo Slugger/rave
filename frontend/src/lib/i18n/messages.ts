@@ -12,6 +12,15 @@ export const EN_MESSAGES: Messages = en;
  */
 const LOADERS: Record<Exclude<Locale, "en">, () => Promise<{ default: unknown }>> = {
   sv: () => import("@/messages/sv.json"),
+  da: () => import("@/messages/da.json"),
+  de: () => import("@/messages/de.json"),
+  es: () => import("@/messages/es.json"),
+  fi: () => import("@/messages/fi.json"),
+  fr: () => import("@/messages/fr.json"),
+  it: () => import("@/messages/it.json"),
+  nb: () => import("@/messages/nb.json"),
+  nl: () => import("@/messages/nl.json"),
+  pt: () => import("@/messages/pt.json"),
 };
 
 type Tree = { [key: string]: string | Tree };

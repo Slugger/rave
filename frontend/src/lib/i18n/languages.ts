@@ -9,7 +9,7 @@
  * docs/translating.md.
  */
 
-export const LOCALES = ["en", "sv"] as const;
+export const LOCALES = ["en", "sv", "da", "de", "es", "fi", "fr", "it", "nb", "nl", "pt"] as const;
 export type Locale = (typeof LOCALES)[number];
 export type LanguagePref = "auto" | Locale;
 
@@ -29,7 +29,19 @@ export interface LanguageInfo {
 export const LANGUAGES: Record<Locale, LanguageInfo> = {
   en: { name: "English", formatTag: "en-US", isoTag: "en-SE" },
   sv: { name: "Svenska", formatTag: "sv-SE", isoTag: "sv-SE" },
+  da: { name: "Dansk", formatTag: "da-DK", isoTag: "da-DK" },
+  de: { name: "Deutsch", formatTag: "de-DE", isoTag: "de-SE" },
+  es: { name: "Español", formatTag: "es-ES", isoTag: "es-SE" },
+  fi: { name: "Suomi", formatTag: "fi-FI", isoTag: "fi-SE" },
+  fr: { name: "Français", formatTag: "fr-FR", isoTag: "fr-SE" },
+  it: { name: "Italiano", formatTag: "it-IT", isoTag: "it-SE" },
+  nb: { name: "Norsk (bokmål)", formatTag: "nb-NO", isoTag: "nb-SE" },
+  nl: { name: "Nederlands", formatTag: "nl-NL", isoTag: "nl-SE" },
+  pt: { name: "Português (Brasil)", formatTag: "pt-BR", isoTag: "pt-SE" },
 };
+
+/** Browser language codes that mean one of LOCALES (Norwegian "no"/"nn" → Bokmål). */
+export const LOCALE_ALIASES: Record<string, Locale> = { no: "nb", nn: "nb" };
 
 /** localStorage copy of the setting, read before the first paint. */
 export const LANGUAGE_STORAGE_KEY = "rav-language";
@@ -49,7 +61,10 @@ export function browserLanguages(): readonly string[] {
   return navigator.language ? [navigator.language] : [];
 }
 
-const primary = (tag: string) => tag.toLowerCase().split(/[-_]/)[0];
+const primary = (tag: string) => {
+  const code = tag.toLowerCase().split(/[-_]/)[0];
+  return LOCALE_ALIASES[code] ?? code;
+};
 
 /** The first of the browser's languages that Rave has, else English. */
 export function detectLocale(languages: readonly string[] = browserLanguages()): Locale {
@@ -104,4 +119,4 @@ export function storeLanguagePref(pref: LanguagePref): void {
  * Inline script for <head>: sets <html lang> from the saved setting (or the
  * browser) before the first paint. Kept in step with resolveLocale.
  */
-export const LANGUAGE_BOOT_SCRIPT = `(function(){try{var s=${JSON.stringify(LOCALES)};var p=localStorage.getItem("${LANGUAGE_STORAGE_KEY}");var l=s.indexOf(p)>=0?p:null;if(!l){var n=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language||""];for(var i=0;i<n.length&&!l;i++){var c=String(n[i]).toLowerCase().split(/[-_]/)[0];if(s.indexOf(c)>=0)l=c;}}document.documentElement.lang=l||"${DEFAULT_LOCALE}";}catch(e){}})();`;
+export const LANGUAGE_BOOT_SCRIPT = `(function(){try{var s=${JSON.stringify(LOCALES)};var a=${JSON.stringify(LOCALE_ALIASES)};var p=localStorage.getItem("${LANGUAGE_STORAGE_KEY}");var l=s.indexOf(p)>=0?p:null;if(!l){var n=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language||""];for(var i=0;i<n.length&&!l;i++){var c=String(n[i]).toLowerCase().split(/[-_]/)[0];c=a[c]||c;if(s.indexOf(c)>=0)l=c;}}document.documentElement.lang=l||"${DEFAULT_LOCALE}";}catch(e){}})();`;

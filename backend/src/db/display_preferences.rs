@@ -10,7 +10,7 @@ pub const READER_SWIPE_ACTIONS: &[&str] = &["none", "back", "previous", "next"];
 pub const DEFAULT_READER_SWIPE_RIGHT: &str = "back";
 pub const DEFAULT_READER_SWIPE_LEFT: &str = "next";
 /// Interface languages: "auto" follows the browser (frontend lib/i18n/languages.ts).
-pub const LANGUAGES: &[&str] = &["auto", "en", "sv"];
+pub const LANGUAGES: &[&str] = &["auto", "en", "sv", "da", "de", "es", "fi", "fr", "it", "nb", "nl", "pt"];
 pub const DEFAULT_LANGUAGE: &str = "auto";
 
 #[derive(Debug, Clone, Serialize)]

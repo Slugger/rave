@@ -8,14 +8,15 @@ import type { Locale } from "@/lib/i18n/languages";
 
 type Tree = Parameters<typeof withFallback>[0];
 
-const MESSAGES: Record<Locale, Messages> = {
+/** Tests render in English or Swedish; other languages are checked by messages.test.ts. */
+const MESSAGES: Partial<Record<Locale, Messages>> = {
   en,
   sv: withFallback(en as unknown as Tree, sv as unknown as Tree) as unknown as Messages,
 };
 
 /** Switch the app's language for this test (setup.ts goes back to English after each test). */
 export function setTestLocale(locale: Locale): void {
-  resetI18nForTests(locale, MESSAGES[locale]);
+  resetI18nForTests(locale, MESSAGES[locale] ?? en);
 }
 
 /**
