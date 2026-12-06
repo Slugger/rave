@@ -1,0 +1,146 @@
+# Browser, PWA and Android app
+
+Rave is one web app. You can use it in a browser tab, install it as an app from the browser (a
+PWA, progressive web app), or use the Rave Mail app for Android, which shows the same Rave from
+your server inside a native shell. All of them can show notifications for new mail; they differ
+in what the operating system lets a web page do.
+
+## What works where
+
+✓ works · – not available · *partial* see the note. Notes marked *(not yet tested)* are what the
+platform documents, not something Rave has been tried on.
+
+| | Desktop browser tab | Installed PWA on desktop | PWA on Android | PWA on iPhone / iPad | Android app |
+|---|---|---|---|---|---|
+| **Get it** | open your server's address | Chrome, Edge or Chromium: *Install* [^install-desktop] | Chrome: *Install app* | Safari: *Add to Home Screen* | Google Play (coming soon) |
+| **Updates** | with your server | with your server [^updates] | with your server | with your server | Rave itself with your server; the app shell through Play |
+| **Notifications with Rave closed** | ✓ while the browser runs [^push-desktop] | ✓ while the browser runs [^push-desktop] | ✓ Web Push | ✓ iOS/iPadOS 16.4+, home-screen app only *(not yet tested)* | ✓ needs `NATIVE_PUSH_RELAY` on the server [^relay] |
+| **Unread count on the icon** | count in the tab title | ✓ Windows, macOS, ChromeOS; Linux with [`rave-badge`](../contrib/linux-badge/README.md) [^badge] | *partial*: a dot or count from the notification [^android-badge] | ✓ iOS/iPadOS 16.4+ *(not yet tested)* | ✓ count on launchers that show numbers, a dot on others [^android-badge] |
+| **Opens `mailto:` links** | – | ✓ Chromium 96+ [^mailto] | – | – | ✓ choose Rave Mail and *Always* |
+| **Share to Rave from other apps** | – | – (ChromeOS: ✓) [^share] | ✓ links, text and files | – | ✓ links, text and files |
+| **Attachment and PDF preview** | ✓ | ✓ | ✓ | ✓ | ✓ plus a native PDF viewer [^pdf] |
+| **Starts without network** | *partial* [^offline] | *partial* [^offline] | *partial* [^offline] | *partial* [^offline] | *partial* *(not yet tested)* [^offline] |
+| **Sign in with Google / Microsoft for connected accounts** | ✓ | ✓ | ✓ *(not yet tested)* | *unknown* [^oauth-ios] | ✓ through a Custom Tab [^oauth-app] |
+| **File downloads** | ✓ | ✓ | ✓ | *partial*: Safari's preview and share sheet *(not yet tested)* | ✓ to Downloads [^downloads] |
+| **Back button** | browser Back steps through views [^back] | Alt+← or a mouse's back button | system Back steps through views | edge swipe *(not yet tested)* | system Back closes what is open, then leaves [^back] |
+| **Passkeys** | ✓ [^passkeys] | ✓ | ✓ | ✓ *(not yet tested)* | *partial* *(not yet tested)* [^passkeys-app] |
+| **Printing a message** | ✓ | ✓ | ✓ | ✓ | – [^print] |
+| **Push passes through** | the browser maker's push service | the browser maker's push service | Google (Chrome's push service) | Apple | Google (FCM) and the push relay |
+
+Push content is always encrypted end to end between your server and the device (RFC 8291); the
+push services see only ciphertext and timing. Details for the app: [android.md](android.md#privacy).
+
+[^install-desktop]: Firefox has no PWA install on Linux or macOS. Firefox 143+ on Windows can pin
+    a site to the taskbar as a web app (*Taskbar Tabs*); Rave has not been tried that way.
+    Safari 17+ on macOS Sonoma or later: *File → Add to Dock* (not yet tested with Rave). A
+    Rave tab in Firefox still gets Web Push notifications.
+
+[^updates]: The service worker loads pages from the network first (falling back to the cached
+    copy after 3 s or when offline), so a new Rave version on the server is picked up at the next
+    start. Nothing to update on the device.
+
+[^push-desktop]: Desktop browsers deliver Web Push only while the browser process runs. Chrome
+    and Edge can keep running after the last window closes (the *Continue running background
+    apps* setting on Windows and Linux; on macOS until you quit the browser). Turn notifications
+    on in Rave under Settings → Notifications.
+
+[^relay]: The app gets push through Firebase Cloud Messaging and a push relay; your server needs
+    `NATIVE_PUSH_RELAY`. Without it everything else in the app works and the app says the server
+    does not send notifications. See [android.md](android.md).
+
+[^badge]: The installed app sets the count with the Badging API, from the open window and from
+    each mail push. Chrome ignores it on Linux; [`contrib/linux-badge`](../contrib/linux-badge/README.md)
+    shows it on Linux docks through a read-only app token and the [badge API](badge-api.md).
+
+[^android-badge]: Android has no badge API for web pages or apps: launchers draw the icon badge
+    from the app's notifications. Chrome does not support the Badging API on Android, so the PWA
+    shows whatever the launcher makes of its notifications (usually a dot). The app keeps one mail
+    notification numbered with the unread count and renumbers it as mail is read, also through
+    silent `badge` pushes; the Pixel launcher shows a dot (the number in its long-press menu),
+    One UI, ColorOS/OxygenOS and MIUI show the number. ColorOS/OxygenOS need *App icon badges*
+    turned on in the app's notification settings. With no notification showing there is no badge.
+
+[^mailto]: The manifest registers Rave for `mailto:` (`protocol_handlers`). Chrome and Edge ask
+    the first time a `mailto:` link is opened. Not supported by Chrome on Android, Firefox or
+    Safari.
+
+[^share]: Web Share Target: Rave appears in the share sheet of Chrome on Android (and ChromeOS)
+    once installed. Shared links and text open a new message; files (up to 10, 25 MB each, 50 MB
+    in all, common document, image, audio, video and archive types) become attachments. Windows,
+    macOS and Linux have no share target for PWAs in Chrome; Safari and Firefox have none at all.
+
+[^pdf]: PDFs are drawn in the page with pdf.js on every platform, since the browsers' own viewers
+    are blocked in Rave's sandboxed frame and Android's WebView cannot show PDFs. The app also
+    opens PDF attachments in its own viewer, with *Open in another app* and *Share*. Office files
+    are previewed as PDF when the server has Gotenberg (see the stack's *Office previews*).
+
+[^offline]: The service worker keeps the app shell, and Rave keeps the folder list, the first page
+    of each message list, the 40 most recently opened messages and searches in IndexedDB
+    (up to 7 days), so Rave opens at once and shows them without a network. Other mail, search and
+    sending need the server. The app's WebView uses the same service worker; when the server cannot
+    be reached at all the app may show its own error screen instead.
+
+[^oauth-ios]: The sign-in leaves Rave for the provider and comes back to Rave's callback, which
+    needs a cookie set when it started. Home-screen web apps on iOS keep their own cookies, apart
+    from Safari, and open other sites in an in-app browser; whether the callback lands where the
+    cookie is has not been tested. If it fails, add the account from Safari or a desktop: it is
+    stored on the server, so every device has it afterwards.
+
+[^oauth-app]: Google refuses sign-ins inside an app's WebView, so the app opens the provider in a
+    Custom Tab and hands the result back to its WebView. Nothing changes in the OAuth clients. See
+    [android.md](android.md#oauth-sign-ins-from-the-app).
+
+[^downloads]: The app downloads with the session's cookies into the Downloads folder (and honours
+    private CAs that the system download manager would refuse); a notification opens the file.
+
+[^back]: Rave keeps the current view (folder, message, search, settings tab) in the address, so
+    Back steps through views. In the app, Back first closes what Rave has open (a dialog, a
+    message), then leaves the app; predictive Back is supported.
+
+[^passkeys]: Passkey sign-in needs `WEBAUTHN_RP_ID` on the server
+    ([configuration.md](configuration.md)).
+
+[^passkeys-app]: The app turns WebAuthn on when the device's WebView supports it. Android only
+    lets an app use passkeys for a domain that lists the app in `/.well-known/assetlinks.json`;
+    Rave does not serve that file yet, so expect passkeys to fail in the app and sign in with your
+    password (and TOTP).
+
+[^print]: Printing does nothing in the app's WebView; print from a browser.
+
+## Installing the PWA
+
+Rave must be served over HTTPS (or opened as `localhost`) to be installable.
+
+- **Linux and Windows (Chrome, Edge, Chromium):** open Rave, then click the install icon at the
+  right end of the address bar, or open the browser menu and choose *Cast, save and share →
+  Install page as app* (Chrome) or *Apps → Install this site as an app* (Edge). Menu wording
+  varies between versions.
+- **macOS:** the same in Chrome or Edge. In Safari 17 or later (macOS Sonoma or later):
+  *File → Add to Dock*.
+- **Android:** in Chrome, open the menu (⋮) and choose *Install app* (older versions: *Add to
+  Home screen*), or accept the install prompt. Then turn notifications on in Rave under
+  Settings → Notifications.
+- **iPhone and iPad:** in Safari, tap *Share* and *Add to Home Screen*, then open Rave from the
+  home screen. Notifications and the icon badge only work in the home-screen app (iOS/iPadOS 16.4
+  or later), and you have to turn them on there, under Settings → Notifications.
+
+To remove it, uninstall it like any app (Chrome: the app window's menu → *Uninstall*; Android and
+iOS: long-press the icon).
+
+## Android app
+
+Rave Mail for Android is coming to Google Play (package `se.sensnology.rave`). It does not
+include a mail service: it connects to your Rave server.
+
+1. Install Rave Mail and open it.
+2. Enter your server's address, for example `mail.example.com`. It must use HTTPS; a private CA
+   works once its certificate is installed in Android's settings. Rave under a sub-path
+   (`BASE_PATH`) is not supported.
+3. Sign in as in the browser.
+4. Turn notifications on in Rave under Settings → Notifications and allow them when Android asks.
+   This needs `NATIVE_PUSH_RELAY` on the server: see [android.md](android.md).
+5. Open a `mailto:` link once and choose Rave Mail and *Always*.
+
+*Change server* (on the error screen, and on a long press of the app icon) signs you out and
+removes everything the app has stored. The app and the installed PWA can be used side by side;
+both get notifications. Building the app yourself: [android/README.md](../android/README.md).

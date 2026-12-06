@@ -5,8 +5,9 @@ address, sign in as usual, and use the same web app. What the app adds needs a l
 server, described here: notifications through a push relay, the bridge between the page and the
 app, and OAuth sign-ins that work from inside the app.
 
-The installed PWA keeps working as before (Web Push through the browser). The app and the PWA can
-be used side by side.
+The PWA does not need any of this: installed from Chrome on Android (or used in any browser) it gets
+notifications through Web Push, with no relay. The app and the PWA can be used side by side; what
+each can do is compared in [apps.md](apps.md).
 
 ## Notifications: `NATIVE_PUSH_RELAY`
 
@@ -72,8 +73,9 @@ reading mail in the app updates the icon at once.
   the kind (`mail`, `calendar`, `test`, `badge`).
 - The relay sees your server's IP address when it posts a push.
 - The FCM token never reaches your server, only the sealed ref.
-- A self-hoster who wants nothing to pass through Google uses the PWA (Web Push goes through the
-  browser maker's push service, also only as ciphertext) or no push.
+- A self-hoster who wants nothing to pass through the relay uses the PWA: Web Push goes from the
+  server straight to the browser maker's push service, also only as ciphertext (for Chrome,
+  including Chrome on Android, that is Google; for Firefox, Mozilla). Or no push at all.
 
 ### Relay protocol
 

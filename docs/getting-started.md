@@ -1,0 +1,69 @@
+# Getting started and running Rave
+
+You need a machine that runs Docker with the compose plugin (a NAS, a VPS, a home server), about
+2 GB of free memory, and for use from other devices a host name with HTTPS.
+
+## The stack
+
+**The stack** ([deploy/stack](../deploy/stack/README.md)): Rave, a preconfigured Dovecot that stores
+the mail, and Apache Tika for attachment search, in one Compose file.
+
+```bash
+git clone https://github.com/henrikekblad/rave.git
+cd rave/deploy/stack
+cp .env.example .env
+$EDITOR .env                          # at least RAVE_DOMAIN=mail.example.com
+docker compose up -d
+./rave-stack adduser you@example.com  # asks for a password (10+ characters)
+```
+
+Open `http://127.0.0.1:3001` on that machine and sign in. For other devices, put it behind HTTPS:
+your own reverse proxy ([reverse-proxy.md](reverse-proxy.md)), or the bundled Caddy with
+`docker compose --profile caddy up -d` (ports 80 and 443 open, DNS pointing at the host).
+
+## Your first account
+
+Settings → My account → Accounts → Add account. A Gmail
+[app password](https://myaccount.google.com/apppasswords) works straight away. *Sign in with
+Google* and Outlook.com (*Sign in with Microsoft*) need an OAuth app you register once for your
+server ([other-accounts.md](other-accounts.md)). Under *Existing mail*, choose *The last
+N days* to bring recent mail in, or for Gmail *The whole account*.
+
+## Rave alone, in front of your IMAP server
+
+```bash
+curl -O https://raw.githubusercontent.com/henrikekblad/rave/main/docker-compose.yml
+curl -o .env https://raw.githubusercontent.com/henrikekblad/rave/main/.env.example
+$EDITOR .env                          # IMAP_HOST, SMTP_HOST
+docker compose up -d
+```
+
+It answers on `http://127.0.0.1:3001`. `.env.example` sets `ENVIRONMENT=production`, whose cookies
+need HTTPS; for a quick test over plain HTTP set `ENVIRONMENT=development`. People sign in with
+their own mail login. Attachment search needs a Tika server
+([attachment-search.md](attachment-search.md)); [mail-server.md](mail-server.md)
+lists what your mail server adds (IMAP NOTIFY, ManageSieve, LMTP).
+
+## Moving in
+
+- **From Gmail:** see [Coming from Gmail](../deploy/stack/README.md#coming-from-gmails-check-mail-from-other-accounts)
+  in the stack guide: connected accounts with *Also fetch existing mail*, and imapsync for the old
+  archive. Keep Gmail's fetching on until Rave has caught up.
+- **From Roundcube:** point Rave at the same IMAP server, with `SIEVE_HOST` and
+  `SIEVE_SCRIPT=active` so the filters Rave edits are the ones you have.
+
+## Running it
+
+- **Resources:** Rave itself uses about 250 MB with a 125,000-message mailbox. Tika takes most of
+  the stack's memory (up to about 1 GB while extracting); it is optional.
+- **Backups:** `./rave-stack backup <dir>` copies all volumes consistently, or back up `DATA_DIR`
+  when Rave runs alone. A backup holds the keys that decrypt connected accounts: keep it as
+  private as the mail.
+- **Updates:** `git pull && docker compose pull && docker compose up -d` in the stack;
+  `docker compose pull && docker compose up -d` for Rave alone. Migrations run at start. Images:
+  `latest`, `sha-<commit>` per build, and version tags such as `0.3.0`.
+- **Configuration:** [configuration.md](configuration.md).
+- **Phones and desktops:** [Browser, PWA and Android app](apps.md).
+
+More: [changelog](../CHANGELOG.md) · [what Rave adds to Rav](changes.md) ·
+[Google calendars](google-calendar.md) · [roadmap](../ROADMAP.md)
