@@ -8,6 +8,9 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **Drafts without recipients are saved.** The server refused a draft with no address yet
+  ("missing destination address"), so such a draft was lost on close; it now gets an envelope of
+  its own.
 - **Back in the Android app saves the draft.** Closing compose with the back gesture went past the
   window's save-and-close and lost unsaved text; it now saves exactly as closing by hand does.
 

@@ -423,7 +423,7 @@ pub fn build_draft_rfc822(req: &SaveDraftRequest, from_email: &str, message_id: 
 
     let mut builder = lettre::Message::builder()
         .message_id(Some(message_id.to_string()))
-        .from(from_mailbox)
+        .from(from_mailbox.clone())
         .subject(&req.subject);
 
     for addr in req.to.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -440,6 +440,20 @@ pub fn build_draft_rfc822(req: &SaveDraftRequest, from_email: &str, message_id: 
         if let Ok(mailbox) = addr.parse::<Mailbox>() {
             builder = builder.bcc(mailbox);
         }
+    }
+    // A draft may have no recipients yet. lettre derives the SMTP envelope from
+    // To/Cc/Bcc and refuses to build without one; a draft is never sent from these
+    // bytes, so give it an envelope of its own (the sender) when none was parsed.
+    let has_recipient = [&req.to, &req.cc, &req.bcc]
+        .iter()
+        .flat_map(|list| list.split(','))
+        .map(str::trim)
+        .any(|a| !a.is_empty() && a.parse::<Mailbox>().is_ok());
+    if !has_recipient {
+        let sender = from_mailbox.email.clone();
+        let envelope = lettre::address::Envelope::new(Some(sender.clone()), vec![sender])
+            .map_err(|e| e.to_string())?;
+        builder = builder.envelope(envelope);
     }
     if let Some(ref irt) = req.in_reply_to {
         builder = builder.in_reply_to(irt.clone());
@@ -471,4 +485,36 @@ pub fn build_draft_rfc822(req: &SaveDraftRequest, from_email: &str, message_id: 
     };
 
     Ok(email.formatted())
+}
+
+#[cfg(test)]
+mod draft_build_tests {
+    use super::*;
+
+    fn req(to: &str) -> SaveDraftRequest {
+        serde_json::from_value(serde_json::json!({
+            "to": to, "cc": "", "bcc": "", "subject": "", "text_body": "Half a thought",
+            "html_body": "<p>Half a thought</p>", "in_reply_to": null, "references": null
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_draft_without_recipients_builds() {
+        let bytes = build_draft_rfc822(&req(""), "anna@example.com", "<x@draft>").unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("Half a thought"));
+        assert!(!text.contains("\r\nTo:"), "no To header for an empty recipient list");
+    }
+
+    #[test]
+    fn unparsable_recipients_alone_still_build() {
+        assert!(build_draft_rfc822(&req("not an address"), "anna@example.com", "<x@draft>").is_ok());
+    }
+
+    #[test]
+    fn recipients_are_kept() {
+        let bytes = build_draft_rfc822(&req("bob@example.com"), "anna@example.com", "<x@draft>").unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("To: bob@example.com"));
+    }
 }
