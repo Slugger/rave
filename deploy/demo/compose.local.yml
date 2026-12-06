@@ -1,0 +1,19 @@
+# Trying the demo on a workstation without a reverse proxy:
+#
+#   docker network create --internal rave-demo-proxy   # once
+#   DEMO_COMPOSE_EXTRA="-f compose.local.yml" ./demo.sh seed
+#
+# Publishes Rave on 127.0.0.1:${DEMO_PORT:-3011}. Docker does not publish ports
+# of containers that are only on internal networks, so this adds an ordinary
+# bridge network, which also gives Rave a way out to the internet. In
+# DEMO_MODE Rave itself opens no outside connection, but on a server use the
+# proxy network instead (compose.yml, README.md).
+services:
+  rave:
+    ports:
+      - "127.0.0.1:${DEMO_PORT:-3011}:3001"
+    networks:
+      - edge
+
+networks:
+  edge: {}

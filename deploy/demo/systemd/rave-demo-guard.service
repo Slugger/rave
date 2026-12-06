@@ -1,0 +1,10 @@
+[Unit]
+Description=Rave demo: reset early when the state or the disk is too full
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=rave-demo
+WorkingDirectory=/srv/rave/deploy/demo
+ExecStart=/srv/rave/deploy/demo/demo.sh guard

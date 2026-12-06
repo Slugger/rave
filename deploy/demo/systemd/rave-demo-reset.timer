@@ -1,0 +1,10 @@
+[Unit]
+Description=Rave demo: reset every hour
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=0
+Persistent=true
+
+[Install]
+WantedBy=timers.target

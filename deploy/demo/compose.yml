@@ -1,0 +1,141 @@
+# Rave public demo: one shared, made-up mailbox that anyone can try.
+# See README.md in this directory. Everything is local:
+#
+#   rave     DEMO_MODE=true, reached by the reverse proxy on the proxy network
+#   dovecot  the demo mailbox: IMAP for Rave, LMTP for the demo's "sent" mail
+#   tika     optional (--profile tika): attachment text for search
+#
+# No service can reach the internet: every network is internal (no gateway)
+# and no port is published. Rave is also on DEMO_PROXY_NETWORK, an internal
+# network you create and attach your reverse proxy (Traefik) to; see
+# README.md. compose.local.yml publishes a port instead, for trying it on a
+# workstation. State lives under ./state
+# (DEMO_STATE): live/ is what runs, snapshot/ what `./demo.sh reset` restores.
+
+name: ${COMPOSE_PROJECT_NAME:-rave-demo}
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  rave:
+    <<: *hardening
+    image: ${RAVE_IMAGE:-ghcr.io/henrikekblad/rave:latest}
+    depends_on:
+      dovecot:
+        condition: service_healthy
+    environment:
+      DEMO_MODE: "true"
+      DEMO_USER: ${DEMO_USER:-alex@example.com}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-demo}
+      DEMO_FRAME_ANCESTORS: ${DEMO_FRAME_ANCESTORS:-}
+      DEMO_COOKIE_SAMESITE: ${DEMO_COOKIE_SAMESITE:-strict}
+      DEMO_MAX_BODY_KB: ${DEMO_MAX_BODY_KB:-256}
+      DEMO_MAX_MESSAGE_KB: ${DEMO_MAX_MESSAGE_KB:-64}
+      DEMO_SENDS_PER_HOUR: ${DEMO_SENDS_PER_HOUR:-20}
+      DEMO_DRAFTS_PER_HOUR: ${DEMO_DRAFTS_PER_HOUR:-30}
+      DEMO_SEARCHES_PER_MINUTE: ${DEMO_SEARCHES_PER_MINUTE:-30}
+      DEMO_WRITES_PER_MINUTE: ${DEMO_WRITES_PER_MINUTE:-120}
+      IMAP_HOST: dovecot
+      IMAP_PORT: "143"
+      TLS_ENABLED: "false"
+      ALLOW_CUSTOM_MAIL_SERVERS: "false"
+      # The demo's "sent" mail to the demo domain is delivered here (the
+      # sink in Rave); nothing else is ever sent.
+      LMTP_HOST: dovecot
+      LMTP_PORT: "24"
+      TIKA_URL: ${TIKA_URL:-}
+      SERVER_SEARCH: "off"
+      # Keeps syncing (and the sink's mail arriving) between page loads.
+      BACKGROUND_WATCH: "true"
+      SESSION_PERSIST: "false"
+      SESSION_TIMEOUT_HOURS: "2"
+      ENVIRONMENT: ${RAVE_ENVIRONMENT:-production}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}
+      # Small per-user caches: there is one user.
+      DB_POOL_MAX_USERS: "20"
+      BODY_CACHE_DAYS: all
+      DATA_DIR: /data
+      RUST_LOG: ${RUST_LOG:-info,tantivy=warn,async_imap=warn}
+    volumes:
+      - ${DEMO_STATE:-./state}/live/data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    mem_limit: ${RAVE_MEMORY:-512m}
+    cpus: ${RAVE_CPUS:-1.0}
+    pids_limit: 256
+    networks:
+      - demo
+      - proxy
+    labels:
+      # Traefik (see README.md): the router, TLS and the rate limit live in
+      # your Traefik configuration or in labels added by an override file.
+      - traefik.enable=${DEMO_TRAEFIK:-false}
+      - traefik.docker.network=${DEMO_PROXY_NETWORK:-rave-demo-proxy}
+      - traefik.http.services.rave-demo.loadbalancer.server.port=3001
+
+  dovecot:
+    <<: *hardening
+    image: ${DOVECOT_IMAGE:-dovecot/dovecot:2.4.5-root}
+    command: ["sh", "/demo/start.sh"]
+    environment:
+      DEMO_USER: ${DEMO_USER:-alex@example.com}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-demo}
+    volumes:
+      - ./dovecot/dovecot.conf:/etc/dovecot/dovecot.conf:ro
+      - ./dovecot/start.sh:/demo/start.sh:ro
+      - ${DEMO_STATE:-./state}/live/vmail:/srv/vmail
+    # Dovecot writes its runtime files (sockets, the generated user list)
+    # under /run and /tmp only.
+    read_only: true
+    tmpfs:
+      - /run:size=16m
+      - /tmp:size=16m
+      - /etc/dovecot/auth:size=1m,mode=0700
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "143"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+    mem_limit: ${DOVECOT_MEMORY:-256m}
+    cpus: ${DOVECOT_CPUS:-0.5}
+    pids_limit: 128
+    networks:
+      - demo
+
+  tika:
+    <<: *hardening
+    profiles: ["tika"]
+    image: ${TIKA_IMAGE:-apache/tika:3.4.0.0}
+    command: ["-c", "/tika-config.xml"]
+    volumes:
+      - ../stack/tika/tika-config.xml:/tika-config.xml:ro
+    environment:
+      JAVA_TOOL_OPTIONS: -Xmx256m
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    mem_limit: ${TIKA_MEMORY:-1g}
+    cpus: ${TIKA_CPUS:-1.0}
+    pids_limit: 256
+    networks:
+      - demo
+
+networks:
+  # No way out: an internal network has no gateway to the internet.
+  demo:
+    internal: true
+  # Shared with the reverse proxy; create it once, internal too:
+  #   docker network create --internal rave-demo-proxy
+  proxy:
+    name: ${DEMO_PROXY_NETWORK:-rave-demo-proxy}
+    external: true

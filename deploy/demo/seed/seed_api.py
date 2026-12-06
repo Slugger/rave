@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Fill the demo's Rave data through its API, after Dovecot has the seed Maildir.
+
+    python3 seed_api.py --url http://127.0.0.1:3011 --dir OUT [--timeout 900]
+
+Signs in to the demo account (POST /api/auth/demo), keeps a WebSocket open
+so Rave syncs and indexes the mailbox, creates the contacts and calendar
+events from OUT/contacts.json and OUT/calendar.json (written by generate.py),
+gives the identity its display name, waits until the search index covers the
+mailbox, and signs out. Python standard library only; talks to Rave over
+plain HTTP on the host (Rave's published loopback port).
+"""
+
+import argparse
+import base64
+import json
+import os
+import socket
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+class Rave:
+    def __init__(self, url):
+        self.url = url.rstrip("/")
+        self.cookies = {}
+        self.account = None
+
+    def request(self, method, path, body=None, ok=(200, 201, 202, 204)):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(self.url + "/api" + path, data=data, method=method)
+        req.add_header("X-Requested-With", "XMLHttpRequest")
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        if self.cookies:
+            req.add_header("Cookie", "; ".join(f"{k}={v}" for k, v in self.cookies.items()))
+        if self.account:
+            req.add_header("X-Active-Account", self.account)
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                status, headers, raw = resp.status, resp.headers, resp.read()
+        except urllib.error.HTTPError as e:
+            status, headers, raw = e.code, e.headers, e.read()
+        for c in headers.get_all("Set-Cookie") or []:
+            name, _, rest = c.partition("=")
+            value = rest.split(";", 1)[0]
+            if value:
+                self.cookies[name.strip()] = value
+            else:
+                self.cookies.pop(name.strip(), None)
+        if status not in ok:
+            raise RuntimeError(f"{method} {path}: {status} {raw[:300]!r}")
+        return json.loads(raw) if raw else None
+
+    def websocket(self, stop):
+        """Hold /api/ws open (Rave syncs while a client is connected)."""
+        u = urllib.parse.urlsplit(self.url)
+        host, port = u.hostname, u.port or 80
+        key = base64.b64encode(os.urandom(16)).decode()
+        cookie = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
+        while not stop.is_set():
+            try:
+                s = socket.create_connection((host, port), timeout=30)
+                s.sendall(
+                    (
+                        f"GET /api/ws HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\n"
+                        f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+                        f"Origin: {self.url}\r\nCookie: {cookie}\r\n\r\n"
+                    ).encode()
+                )
+                head = s.recv(4096)
+                if b" 101 " not in head.split(b"\r\n", 1)[0]:
+                    raise RuntimeError(head[:200])
+                s.settimeout(5)
+                while not stop.is_set():
+                    try:
+                        if not s.recv(65536):
+                            break
+                    except socket.timeout:
+                        pass
+                s.close()
+            except Exception as e:  # reconnect: Rave may still be starting
+                print(f"  websocket: {e}", file=sys.stderr)
+                stop.wait(3)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--url", default="http://127.0.0.1:3011")
+    ap.add_argument("--dir", required=True, help="generate.py's output (contacts.json, calendar.json)")
+    ap.add_argument("--name", default="Alex Morgan")
+    ap.add_argument("--timeout", type=int, default=900, help="seconds to wait for the first sync")
+    ap.add_argument("--settle", type=int, default=60, help="seconds to let indexing finish after it")
+    args = ap.parse_args()
+
+    rave = Rave(args.url)
+    for _ in range(60):
+        try:
+            health = rave.request("GET", "/health")
+            break
+        except Exception:
+            time.sleep(2)
+    else:
+        sys.exit("Rave did not answer /api/health")
+    if "demo" not in health.get("capabilities", []):
+        sys.exit("Rave is not in DEMO_MODE; refusing to seed")
+
+    acc = rave.request("POST", "/auth/demo", {})
+    rave.account = acc["account"]["id"]
+    print(f"signed in as {acc['account']['email']}")
+
+    stop = threading.Event()
+    ws = threading.Thread(target=rave.websocket, args=(stop,), daemon=True)
+    ws.start()
+
+    ident = rave.request("GET", "/identities")["identities"]
+    default = next((i for i in ident if i.get("is_default")), ident[0] if ident else None)
+    if default:
+        rave.request("PUT", f"/identities/{default['id']}", {"display_name": args.name})
+
+    with open(os.path.join(args.dir, "contacts.json")) as f:
+        contacts = json.load(f)
+    for c in contacts:
+        rave.request("POST", "/contacts", c)
+    with open(os.path.join(args.dir, "calendar.json")) as f:
+        events = json.load(f)
+    for e in events:
+        rave.request("POST", "/calendar/events", e)
+    print(f"created {len(contacts)} contacts, {len(events)} events")
+
+    # Open every folder once (the list fills Rave's cache), then wait until
+    # a sync has run and the deep index (bodies) has had time to follow.
+    # Without Tika, Rave never reports the index as complete, so: the first
+    # sync, then --settle seconds.
+    folders = rave.request("GET", "/folders")
+    folders = folders.get("folders", []) if isinstance(folders, dict) else folders
+    deadline = time.time() + args.timeout
+    synced_at = None
+    while time.time() < deadline:
+        for f in folders:
+            try:
+                rave.request("GET", f"/folders/{urllib.parse.quote(str(f['id']), safe='')}/messages?limit=50")
+            except Exception as e:
+                print(f"  {f.get('name')}: {e}", file=sys.stderr)
+        status = rave.request("GET", "/status")
+        last_sync = status.get("sync", {}).get("last_sync")
+        complete = status.get("search", {}).get("index_complete")
+        print(f"  last_sync={last_sync} index_complete={complete}")
+        if complete:
+            break
+        if last_sync and synced_at is None:
+            synced_at = time.time()
+        if synced_at and time.time() - synced_at >= args.settle:
+            break
+        time.sleep(10)
+    else:
+        print("no sync before the timeout; the snapshot is taken anyway", file=sys.stderr)
+
+    stop.set()
+    rave.request("POST", "/auth/logout", {})
+    print("done")
+
+
+if __name__ == "__main__":
+    main()

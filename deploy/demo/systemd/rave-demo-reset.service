@@ -1,0 +1,11 @@
+[Unit]
+Description=Rave demo: reset to the seed snapshot
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# The user who owns the checkout and is in the docker group.
+User=rave-demo
+WorkingDirectory=/srv/rave/deploy/demo
+ExecStart=/srv/rave/deploy/demo/demo.sh reset
