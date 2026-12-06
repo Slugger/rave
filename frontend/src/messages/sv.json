@@ -2121,7 +2121,9 @@
       "folderNotArchivable": "”{detail}” är en standardmapp och kan inte arkiveras som taggar eller återställas till",
       "archiveFolderMissing": "Det finns ingen arkivmapp",
       "calendarRecurrenceInvalid": "Upprepningen godtogs inte: {detail}",
-      "calendarNotOrganizer": "Bara organisatören kan ändra händelsen."
+      "calendarNotOrganizer": "Bara organisatören kan ändra händelsen.",
+      "calendarConflict": "Händelsen ändrades någon annanstans och har laddats om. Kontrollera den och försök igen.",
+      "calendarServerFailed": "Kalenderservern tog inte emot ändringen ({detail})."
     }
   },
   "compose": {
@@ -2617,7 +2619,7 @@
     "caldav": {
       "add": "Lägg till kalenderkonto (CalDAV)",
       "dialogTitle": "Lägg till ett kalenderkonto (CalDAV)",
-      "dialogDescription": "Rave visar kontots kalendrar, tills vidare bara för läsning: ändra händelser i leverantörens egna appar. De synkas i bakgrunden.",
+      "dialogDescription": "Rave visar kontots kalendrar och synkar dem i bakgrunden. I kalendrar som servern låter dig ändra kan du också skapa, ändra och ta bort händelser.",
       "provider": "Leverantör",
       "presets": {
         "icloud": "iCloud",
@@ -2668,7 +2670,8 @@
       "events": "{count, plural, one {# händelse} other {# händelser}}",
       "showCalendar": "Visa {name} i kalendern",
       "colorOf": "Färg för {name}",
-      "readOnly": "Bara för läsning i Rave tills vidare: ändra händelser i leverantörens appar.",
+      "readOnly": "Bara för läsning: servern låter dig inte ändra den här kalendern.",
+      "readOnlyCalendar": "bara läsning",
       "from": "Från {account} · {calendar}",
       "fromAnAccount": "Från ett CalDAV-konto",
       "refreshNow": "Synka nu",

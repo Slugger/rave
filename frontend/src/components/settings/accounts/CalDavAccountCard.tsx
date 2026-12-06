@@ -220,6 +220,7 @@ export function CalDavAccountCard({ account, open, onToggle }: { account: CalDav
                   <span className={cn("size-3 shrink-0 rounded-full", getEventColorClasses(c.color).dot)} aria-hidden />
                   <span className="min-w-0 flex-1 truncate">{c.name}</span>
                 </label>
+                {!c.can_write && <span className="text-[11px] text-muted-foreground" title={t("readOnly")}>{t("readOnlyCalendar")}</span>}
                 <span className="text-[11px] text-muted-foreground">{t("events", { count: c.events })}</span>
                 <select
                   aria-label={t("colorOf", { name: c.name })}
@@ -237,7 +238,6 @@ export function CalDavAccountCard({ account, open, onToggle }: { account: CalDav
             ))}
           </ul>
         )}
-        <p className="text-xs text-muted-foreground">{t("readOnly")}</p>
         <div className="flex flex-wrap items-center gap-2">
           <Label htmlFor={`caldav-refresh-${account.id}`} className="text-xs">
             {t("refresh")}

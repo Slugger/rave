@@ -156,6 +156,39 @@ pub async fn reply_invite(
     let identity = identities.iter().find(|(e, _, _)| e.eq_ignore_ascii_case(&attendee.email));
     let name = identity.map(|(_, n, _)| n.as_str()).filter(|n| !n.is_empty());
 
+    // An invitation a CalDAV server put into one of the user's writable
+    // calendars: answered there (the user's copy shows the answer); a server
+    // that schedules tells the organizer, otherwise the reply goes by mail too.
+    let mut in_caldav = false;
+    if let Some(caldav) = crate::calendar::caldav_accounts::global() {
+        let uid = invite.uid.clone();
+        let found = db::pool::with_user_db(&services.db_pool_manager, &session.user_hash, move |conn| {
+            use rusqlite::OptionalExtension;
+            conn.query_row(
+                "SELECT 'cal:' || e.calendar_id || ':' || e.event_id FROM cal_events e
+                 JOIN cal_calendars c ON c.id = e.calendar_id JOIN cal_sources s ON s.id = c.source_id
+                 WHERE s.kind = 'caldav' AND c.writable = 1 AND lower(e.ical_uid) = lower(?1) LIMIT 1",
+                [uid],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(id) = found {
+            match caldav.respond(&session.user_hash, &id, answer.as_str(), &mine).await {
+                Ok(done) if done.scheduled => {
+                    remember_answer(&services, &session, &invite.uid, answer).await;
+                    return Ok(Json(serde_json::json!({ "status": "sent", "partstat": answer.as_str(), "via": "caldav" })).into_response());
+                }
+                Ok(_) => in_caldav = true,
+                Err(e) => tracing::warn!(error = ?e, "Answering the invitation in the CalDAV calendar failed; replying by mail"),
+            }
+        }
+    }
+
     // An invitation to a connected Google account is already in that Google
     // calendar: answer it there (as Yes/Maybe/No in the calendar does), so the
     // answer shows in Google and in Rave, and Google tells the organizer. A
@@ -231,10 +264,42 @@ pub async fn reply_invite(
 
     // Not in a synced calendar: keep the meeting in Rave's own calendar (an
     // accepted or tentative one), or take it out again when declined.
-    keep_in_local_calendar(&services, &session, &ics, &invite.uid, answer).await;
+    if !in_caldav {
+        keep_in_local_calendar(&services, &session, &ics, &invite.uid, answer).await;
+    }
     remember_answer(&services, &session, &invite.uid, answer).await;
 
     Ok(Json(serde_json::json!({ "status": "sent", "partstat": answer.as_str() })).into_response())
+}
+
+/// Mail the iMIP REPLY for `ics` (an event in a CalDAV calendar whose
+/// server does not schedule) to its organizer, as the identity `attendee`.
+pub(crate) async fn mail_reply(services: &AppServices, session: &SessionState, ics: &str, attendee: &str, answer: PartStat) -> Result<(), AppError> {
+    let invite = parse_invite(ics).ok_or_else(|| AppError::BadRequest("The event could not be read".to_string()))?;
+    let organizer = invite.organizer_email.clone().ok_or_else(|| AppError::BadRequest("The event has no organizer".to_string()))?;
+    let identities = my_addresses(services, session).await?;
+    let identity = identities.iter().find(|(e, _, _)| e.eq_ignore_ascii_case(attendee));
+    let name = identity.map(|(_, n, _)| n.as_str()).filter(|n| !n.is_empty());
+    let now = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+    let reply = build_reply(ics, attendee, name, answer, &now).map_err(AppError::BadRequest)?;
+    let who = name.unwrap_or(attendee);
+    let job = SendJob {
+        to: vec![organizer],
+        cc: vec![],
+        bcc: vec![],
+        subject: format!("{}: {}", answer.subject_prefix(), invite.summary),
+        text_body: format!("{who} has {} the invitation: {}\r\n", answer.verb(), invite.summary),
+        html_body: None,
+        in_reply_to: None,
+        references: None,
+        draft_id: None,
+        from_identity_id: identity.map(|(_, _, id)| *id),
+        pgp: None,
+        calendar: Some(reply),
+    };
+    let creds = SendCredentials { user_hash: session.user_hash.clone(), email: session.email.clone(), password: session.password.clone() };
+    perform_send(&services.config, &services.transport, &services.smtp_client, &services.imap_client, &services.db_pool_manager, &creds, job).await?;
+    Ok(())
 }
 
 async fn keep_in_local_calendar(services: &AppServices, session: &SessionState, ics: &str, uid: &str, answer: PartStat) {

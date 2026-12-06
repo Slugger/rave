@@ -2121,7 +2121,9 @@
       "folderNotArchivable": "« {detail} » est un dossier standard : il ne peut pas être archivé sous forme d’étiquettes ni servir de destination de restauration",
       "archiveFolderMissing": "Il n’y a pas de dossier d’archives",
       "calendarRecurrenceInvalid": "Les paramètres de répétition ont été refusés : {detail}",
-      "calendarNotOrganizer": "Seul l’organisateur peut modifier cet événement."
+      "calendarNotOrganizer": "Seul l’organisateur peut modifier cet événement.",
+      "calendarConflict": "L’événement a été modifié ailleurs et a été rechargé. Vérifiez-le et réessayez.",
+      "calendarServerFailed": "Le serveur d’agenda n’a pas accepté la modification ({detail})."
     }
   },
   "compose": {
@@ -2617,7 +2619,7 @@
     "caldav": {
       "add": "Add calendar account (CalDAV)",
       "dialogTitle": "Add a calendar account (CalDAV)",
-      "dialogDescription": "Rave shows the account's calendars, read-only for now: change events in the provider's own apps. It syncs them in the background.",
+      "dialogDescription": "Rave affiche les agendas du compte et les synchronise en arrière-plan. Dans les agendas que le serveur vous laisse modifier, vous pouvez aussi créer, modifier et supprimer des événements.",
       "provider": "Provider",
       "presets": {
         "icloud": "iCloud",
@@ -2668,7 +2670,8 @@
       "events": "{count, plural, one {# event} other {# events}}",
       "showCalendar": "Show {name} in the calendar",
       "colorOf": "Colour of {name}",
-      "readOnly": "Read-only in Rave for now: change events in the provider's apps.",
+      "readOnly": "Lecture seule : le serveur ne vous permet pas de modifier cet agenda.",
+      "readOnlyCalendar": "lecture seule",
       "from": "From {account} · {calendar}",
       "fromAnAccount": "From a CalDAV account",
       "refreshNow": "Sync now",

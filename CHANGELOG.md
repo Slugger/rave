@@ -8,14 +8,31 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
-- **CalDAV accounts, read-only** ([calendar.md](docs/calendar.md#caldav-accounts-nextcloud-icloud-fastmail-radicale)):
+- **CalDAV calendars are two-way** ([calendar.md](docs/calendar.md#caldav-accounts-nextcloud-icloud-fastmail-radicale)):
+  events in calendars the server lets you change (its `current-user-privilege-set`) are created,
+  edited and deleted from Rave; the event form lists those calendars next to Rave's own and
+  Google's. Edits change only the touched lines of the event as the server has it (other apps'
+  properties, guests' answers and alarms stay byte for byte), raise SEQUENCE and set
+  DTSTAMP/LAST-MODIFIED; new events carry a generated VTIMEZONE (iCloud needs one). Writes are
+  conditional (`If-Match` / `If-None-Match: *`) and never redirected; an event changed elsewhere
+  meanwhile is fetched and the change made again once, else Rave shows the server's version and
+  says so (`CALENDAR_CONFLICT`). Repeating events as for Rave's own and Google: *this occurrence*
+  as a RECURRENCE-ID exception in the same object (deleting one is an EXDATE, never the object),
+  *this and following* ends the series with UNTIL and creates a new object for the rest (taken
+  back if the old one cannot be written), *all* moves the series on its own wall clock across
+  daylight saving with its exceptions. Answering an invitation from its mail card sets your
+  PARTSTAT in the CalDAV copy; servers without `calendar-auto-schedule` also get the iMIP reply by
+  mail. Meetings organized by someone else are refused (`CALENDAR_NOT_ORGANIZER`); read-only
+  calendars and subscriptions stay read-only; not in the demo. Migration V083 (occurrence keys
+  and rules on CalDAV instances; calendars re-expanded once).
+- **CalDAV accounts** ([calendar.md](docs/calendar.md#caldav-accounts-nextcloud-icloud-fastmail-radicale)):
   Settings → Accounts → *Add calendar account (CalDAV)* with presets for iCloud, Fastmail,
   Nextcloud, Radicale/Baïkal and other servers (server URL, user name, app password; *Find server*
   from an email address without sending the password). The calendars are found first
   (`/.well-known/caldav`, principal, home set; task lists left out) and the account becomes a card
   among the connected accounts: calendars with show/hide and colour, the status in words, *Sync
   now*, a new-password form when the server refuses the stored one, remove. Events show in all
-  views marked *From ‹account› · ‹calendar›*, read-only for now. Sync every 15 minutes by default
+  views marked *From ‹account› · ‹calendar›*. Sync every 15 minutes by default
   (WebDAV sync tokens, else ctag and etag comparison; only changed events fetched; the token is
   stored together with the data), recurring events with moved and removed occurrences and time
   zones as for subscriptions. Basic over https, Digest when the server asks (Baïkal); the URL and

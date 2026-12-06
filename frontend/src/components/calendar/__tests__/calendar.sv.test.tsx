@@ -35,6 +35,7 @@ vi.mock("@/stores/useCalendarStore", () => ({
 vi.mock("@/stores/useUiStore", () => ({
   useUiStore: (selector: (s: { effectiveAnimationMode: string }) => unknown) => selector({ effectiveAnimationMode: "off" }),
 }));
+vi.mock("@/hooks/useCalDavAccounts", () => ({ useCalDavAccounts: () => ({ data: undefined }) }));
 vi.mock("@/hooks/useCalendar", () => ({
   useCalendarEvents: () => ({ data: { events: [] } }),
   useGoogleCalendars: () => ({ data: undefined }),

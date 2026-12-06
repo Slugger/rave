@@ -61,7 +61,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
   const fromSubscription = event?.source === "subscription";
   const tdav = useTranslations("calendar.caldav");
   const { data: caldav } = useCalDavAccounts();
-  const fromCalDav = event?.source === "caldav-readonly";
+  const fromCalDav = event?.source === "caldav" || event?.source === "caldav-readonly";
   const caldavFrom = fromCalDav ? caldavOrigin(caldav?.accounts, subscriptionCalendarId(event.id)) : null;
   const subscriptionName = fromSubscription
     ? subscriptions?.subscriptions.find((s) => s.calendar_id === subscriptionCalendarId(event.id))?.name
@@ -272,7 +272,7 @@ export function EventDetail({ timeFormat }: EventDetailProps) {
                 ) : fromCalDav ? (
                   <div className="space-y-0.5 text-xs text-muted-foreground" data-testid="caldav-origin">
                     <div>{caldavFrom ? tdav("from", caldavFrom) : tdav("fromAnAccount")}</div>
-                    <div>{tdav("readOnly")}</div>
+                    {event!.source === "caldav-readonly" && <div>{tdav("readOnly")}</div>}
                   </div>
                 ) : fromSubscription ? (
                   <div className="space-y-0.5 text-xs text-muted-foreground">

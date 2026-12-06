@@ -22,7 +22,7 @@ export const EVENT_COLORS = [
 
 /**
  * Events Rave cannot change: from a read-only Google calendar, a calendar
- * subscription or a CalDAV account (read-only for now; changed at their source).
+ * subscription or a CalDAV calendar the server does not let the user write to.
  */
 export function isReadOnlyEvent(ev: { source: string }): boolean {
   return ev.source === "google-readonly" || ev.source === "subscription" || ev.source === "caldav-readonly";

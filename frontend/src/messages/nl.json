@@ -2121,7 +2121,9 @@
       "folderNotArchivable": "“{detail}” is een standaardmap en kan niet als labels worden gearchiveerd of als doel voor herstel worden gebruikt",
       "archiveFolderMissing": "Er is geen archiefmap",
       "calendarRecurrenceInvalid": "De herhalingsinstellingen zijn geweigerd: {detail}",
-      "calendarNotOrganizer": "Alleen de organisator kan deze afspraak wijzigen."
+      "calendarNotOrganizer": "Alleen de organisator kan deze afspraak wijzigen.",
+      "calendarConflict": "De afspraak is elders gewijzigd en opnieuw geladen. Controleer hem en probeer het opnieuw.",
+      "calendarServerFailed": "De agendaserver heeft de wijziging niet geaccepteerd ({detail})."
     }
   },
   "compose": {
@@ -2617,7 +2619,7 @@
     "caldav": {
       "add": "Add calendar account (CalDAV)",
       "dialogTitle": "Add a calendar account (CalDAV)",
-      "dialogDescription": "Rave shows the account's calendars, read-only for now: change events in the provider's own apps. It syncs them in the background.",
+      "dialogDescription": "Rave toont de agenda's van het account en synchroniseert ze op de achtergrond. In agenda's die de server je laat wijzigen, kun je ook afspraken maken, wijzigen en verwijderen.",
       "provider": "Provider",
       "presets": {
         "icloud": "iCloud",
@@ -2668,7 +2670,8 @@
       "events": "{count, plural, one {# event} other {# events}}",
       "showCalendar": "Show {name} in the calendar",
       "colorOf": "Colour of {name}",
-      "readOnly": "Read-only in Rave for now: change events in the provider's apps.",
+      "readOnly": "Alleen-lezen: de server staat niet toe dat je deze agenda wijzigt.",
+      "readOnlyCalendar": "alleen-lezen",
       "from": "From {account} · {calendar}",
       "fromAnAccount": "From a CalDAV account",
       "refreshNow": "Sync now",

@@ -66,10 +66,11 @@ describe("CalDAV helpers", () => {
     expect(nextcloudUrl(" ")).toBe("");
   });
 
-  it("names where an event comes from, and keeps it read-only", () => {
+  it("names where an event comes from; read-only only where the server says so", () => {
     expect(caldavOrigin([account], 11)).toEqual({ account: "Home server", calendar: "Family" });
     expect(caldavOrigin([account], 99)).toBeNull();
     expect(isReadOnlyEvent({ source: "caldav-readonly" })).toBe(true);
+    expect(isReadOnlyEvent({ source: "caldav" })).toBe(false);
     expect(isReadOnlyEvent({ source: "manual" })).toBe(false);
   });
 });
@@ -86,6 +87,8 @@ describe("CalDAV account card", () => {
     expect(screen.getByText("1 event could not be read.")).toBeDefined();
     const list = screen.getByTestId("caldav-calendars");
     expect(within(list).getByText("12 events")).toBeDefined();
+    // Only the calendar the server does not let the user change is marked.
+    expect(within(list).getAllByText("read-only")).toHaveLength(1);
     fireEvent.click(within(list).getByRole("checkbox", { name: "Show Work in the calendar" }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/calendar/caldav/4/calendars/12", { visible: true }));
     fireEvent.change(within(list).getByRole("combobox", { name: "Colour of Family" }), { target: { value: "teal" } });

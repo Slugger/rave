@@ -19,9 +19,6 @@ is in the [changelog](CHANGELOG.md).
 
 ## Later
 
-- **Changing CalDAV calendars from Rave**: create, edit and delete events (one occurrence or the
-  whole series) and answer invitations in Nextcloud, iCloud, Fastmail, Radicale and Baïkal
-  calendars (they are read-only in Rave today).
 - **CardDAV** for contacts beyond Google, on the same plumbing as CalDAV.
 - **Sender trust**: show DKIM/SPF/DMARC results and warn about look-alike or external senders.
 - **Select all matching** a search or folder, not just the loaded rows.

@@ -80,6 +80,23 @@ pub struct FeedEvent {
     pub organizer: String,
     pub attendees: Vec<String>,
     pub url: Option<String>,
+    /// For an occurrence of a recurring object: its original start as
+    /// [`occurrence_key`] writes it (what RECURRENCE-ID and EXDATE name).
+    pub occurrence: Option<String>,
+    /// The series' RRULE (an occurrence of a recurring object).
+    pub rule: Option<String>,
+}
+
+/// How an occurrence is named: `D<yyyymmdd>` for a date, `T<utc>` for a UTC
+/// or zoned time (by instant, whatever zone it is written in), `F<wall>`
+/// for a floating time.
+pub fn occurrence_key(date: Option<NaiveDate>, utc: Option<NaiveDateTime>, floating: Option<NaiveDateTime>) -> Option<String> {
+    match (date, utc, floating) {
+        (Some(d), _, _) => Some(format!("D{}", d.format("%Y%m%d"))),
+        (_, Some(t), _) => Some(format!("T{}", t.format("%Y%m%dT%H%M%S"))),
+        (_, _, Some(t)) => Some(format!("F{}", t.format("%Y%m%dT%H%M%S"))),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Default)]
@@ -383,11 +400,12 @@ impl When {
     /// Identifies an occurrence: by instant for zoned and UTC times, so a
     /// RECURRENCE-ID or EXDATE written in another zone still matches.
     fn key(self) -> String {
-        match self {
-            When::Date(d) => format!("D{}", d.format("%Y%m%d")),
-            When::Utc(_) | When::Zoned(..) => format!("T{}", self.approx_utc().format("%Y%m%dT%H%M%S")),
-            When::Floating(t) => format!("F{}", t.format("%Y%m%dT%H%M%S")),
-        }
+        let k = match self {
+            When::Date(d) => occurrence_key(Some(d), None, None),
+            When::Utc(_) | When::Zoned(..) => occurrence_key(None, Some(self.approx_utc()), None),
+            When::Floating(t) => occurrence_key(None, None, Some(t)),
+        };
+        k.unwrap_or_default()
     }
 
     /// The day as written, for matching a date against a date-time.
@@ -543,6 +561,8 @@ impl Raw {
             organizer: self.organizer.clone(),
             attendees: self.attendees.clone(),
             url: self.url.clone(),
+            occurrence: (self.rrule.is_some() || !self.rdates.is_empty() || self.recurrence_id.is_some()).then(|| occurrence.key()),
+            rule: self.rrule.clone(),
         }
     }
 
@@ -642,7 +662,10 @@ impl Raw {
                         continue;
                     }
                     let mut e = o.instance(occ, o.start, o.duration);
-                    e.key = self.instance(occ, occ, 0).key;
+                    let own = self.instance(occ, occ, 0);
+                    e.key = own.key;
+                    e.occurrence = own.occurrence;
+                    e.rule = own.rule;
                     e
                 }
                 None => {

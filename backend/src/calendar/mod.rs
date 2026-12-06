@@ -4,6 +4,7 @@ pub mod dav;
 pub mod feed;
 pub mod google;
 pub mod http;
+pub mod ical_edit;
 pub mod ics;
 pub mod invite;
 pub mod reminders;

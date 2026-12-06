@@ -210,8 +210,13 @@ pub mod codes {
     // Calendar (routes/calendar.rs)
     /// The repeat rule is refused; `detail` says why (English).
     pub const CALENDAR_RECURRENCE_INVALID: &str = "CALENDAR_RECURRENCE_INVALID";
-    /// A Google event someone else organizes, whose guests may not change it.
+    /// A meeting someone else organizes (Google, CalDAV), whose guests may not change it.
     pub const CALENDAR_NOT_ORGANIZER: &str = "CALENDAR_NOT_ORGANIZER";
+    /// A CalDAV event changed on its server meanwhile; Rave has reloaded it.
+    pub const CALENDAR_CONFLICT: &str = "CALENDAR_CONFLICT";
+    /// A CalDAV server refused or failed a change; `detail` is the fetch code
+    /// (`auth`, `denied`, `connect`...).
+    pub const CALENDAR_SERVER_FAILED: &str = "CALENDAR_SERVER_FAILED";
 }
 
 /// Whether a mail server's reply says the mailbox is over its quota (IMAP

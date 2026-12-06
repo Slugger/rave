@@ -28,8 +28,9 @@ holds everything.
 - **Reminders** arrive as notifications in the browser, the installed app and the Android app, for
   Rave's own events and for Google events alike (see [Browser, PWA and Android app](apps.md)).
 - **CalDAV accounts** (Nextcloud, iCloud, Fastmail, Radicale, Baïkal and other CalDAV servers):
-  the account's calendars shown next to the others, read-only for now, kept in sync every 15
-  minutes unless you choose otherwise. See [CalDAV accounts](#caldav-accounts-nextcloud-icloud-fastmail-radicale).
+  the account's calendars shown next to the others and kept in sync every 15 minutes unless you
+  choose otherwise. Events in calendars the server lets you change are created, edited and
+  deleted from Rave too (two-way). See [CalDAV accounts](#caldav-accounts-nextcloud-icloud-fastmail-radicale).
 - **Calendar subscriptions**: a calendar at a web address (`.ics` or `webcal://`) shown read-only
   next to the others: holidays, sports fixtures, school schedules, another calendar's "secret
   address in iCal format" (Google, Outlook, Proton). Rave fetches it on a schedule (every 6 hours
@@ -77,7 +78,8 @@ Good to know:
 - A Google meeting that **someone else organizes** cannot be changed unless the organizer lets
   guests change it: Rave shows *Someone else organizes this event* and no Edit. You can still
   answer the invitation or remove it from your calendar.
-- Events of **subscribed calendars** and **CalDAV accounts** stay read-only (CalDAV: for now).
+- Events of **subscribed calendars** stay read-only, and so do CalDAV calendars the server does
+  not let you change (shared to you read-only, for example).
 
 ## Subscribing to a calendar
 
@@ -121,9 +123,13 @@ Good to know:
    server does not trust, ...).
 3. The account appears as a card among your connected accounts. Its calendars are listed with a
    checkbox to show or hide each one and a colour; task lists and other calendars without events
-   are left out. The events appear in the calendar within a few seconds, marked *From
-   ‹account› · ‹calendar›*, without Edit or Delete for now: change them in the provider's apps or
-   on its website, and Rave picks the change up at the next sync.
+   are left out; a calendar the server does not let you change is marked *read-only*. The events
+   appear in the calendar within a few seconds, marked *From ‹account› · ‹calendar›*.
+4. **New events** can go into any shown calendar you may change: pick it under *Calendar* in the
+   event form (next to Rave's own and your Google calendars). **Edit** and **Delete** work as for
+   Rave's own events, including *this occurrence*, *this and following* and *all occurrences* of a
+   repeating event. The change is on the server at once; the provider's apps show it at their next
+   sync.
 
 Per provider:
 
@@ -169,7 +175,34 @@ How it works and what to know:
   Rave does not keep trying. Enter a new app password on the card to start again.
 - Repeating events, moved and removed occurrences and time zones are read like subscriptions;
   events from a year back to two years ahead are kept and the window moves weekly. The calendars'
-  own alarms are not used (a reminder per calendar comes with write support).
+  own alarms are not used for Rave's notifications; set a reminder per calendar on the card. A
+  reminder chosen in the event form of a new event is saved as an alarm in the event, for your
+  other devices.
+
+Changing events (two-way):
+
+- **Only what you change is written.** Rave edits the event as the server has it, line by line:
+  the title, times, place, description, meeting link, repetition or guests you changed, plus the
+  revision number and modification time. Everything else (other apps' private properties, guests'
+  answers, alarms, attachments) stays exactly as it was.
+- **Repeating events**: *this occurrence* is stored in the same event as an exception (deleting
+  one occurrence excludes it; it never deletes the series); *this and following* ends the series
+  before the occurrence and starts a new one from it; *all occurrences* changes the series, and a
+  moved occurrence moves the whole series by as much on its own clock, so a 09:00 meeting stays at
+  09:00 across daylight saving. Excluded and changed occurrences move with it.
+- **Changed elsewhere meanwhile** (in the provider's app, on your phone): Rave notices before
+  writing, fetches the event again and makes your change on the new version. If it changes once
+  more, Rave shows the new version and asks you to check it and try again; nothing is overwritten.
+- New events are written in your browser's time zone with a description of the zone (some
+  servers, iCloud among them, require it).
+- **Meetings someone else organizes** cannot be changed (*Only the organizer can change this
+  event*); you can remove them from your calendar. **Answering an invitation** that your server
+  put into a calendar of yours (from the invitation mail's card) sets your answer in that event;
+  a server that handles invitations itself (Nextcloud, iCloud, Fastmail) tells the organizer, and
+  for others (Radicale, Baïkal) Rave also mails the reply. Guests you add to an event are written
+  into it; a server that handles invitations sends them, Rave does not mail them.
+- Writes go only to the account's server, like everything else: a server that answers a change
+  with a redirect is refused, not followed.
 - Removing the account removes its calendars from Rave; nothing is deleted on the server.
 - Limits: 100 calendars per account, 20 000 events per calendar, 50 MB of calendar data per
   account, events larger than 1 MB (big inline attachments) are skipped with a note, and 100 000
@@ -183,5 +216,5 @@ More calendar work is on the [roadmap](../ROADMAP.md), in this order:
 
 1. **Outlook.com and Microsoft 365** calendars through the Microsoft account you already connect
    for mail.
-2. **Changing CalDAV events from Rave**: creating, editing and deleting events (one occurrence or
-   the whole series) and answering invitations in CalDAV calendars.
+2. **Invitations from CalDAV calendars**: Rave mailing invitations and updates to guests for
+   servers that do not send them themselves, and applying updates that arrive by mail.

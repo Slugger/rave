@@ -207,7 +207,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(e) = calendar::subscriptions::init(&config, Arc::clone(&db_pool_manager)).await {
         tracing::warn!(error = %e, "Calendar subscriptions disabled");
     }
-    // CalDAV accounts (read-only), synced in the background (not in demo mode).
+    // CalDAV accounts, synced in the background (not in demo mode); writable
+    // where the server allows it.
     if let Err(e) = calendar::caldav_accounts::init(&config, Arc::clone(&db_pool_manager)).await {
         tracing::warn!(error = %e, "CalDAV accounts disabled");
     }

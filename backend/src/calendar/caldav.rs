@@ -45,7 +45,8 @@ pub struct RemoteCalendar {
     pub ctag: Option<String>,
     /// The server offered `sync-token` (sync-collection supported).
     pub sync_supported: bool,
-    /// The current user may write (for write support later).
+    /// The current user may write (`write`, `write-content` or `all` in
+    /// `current-user-privilege-set`): events can be changed from Rave.
     pub can_write: bool,
 }
 
@@ -329,6 +330,108 @@ pub async fn multiget(session: &DavSession<'_>, cal: &url::Url, wanted: &[Member
         rest = &rest[take..];
     }
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Writing (RFC 4791 5.3.2, RFC 7232): conditional PUT and DELETE, never
+// redirected
+// ---------------------------------------------------------------------------
+
+/// Largest answer to a write or a single GET kept.
+const MAX_WRITE_ANSWER_BYTES: usize = 64 * 1024;
+
+/// What a write is conditional on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Precondition<'a> {
+    /// A new object: `If-None-Match: *` (nothing may exist at the href).
+    Create,
+    /// The copy Rave has: `If-Match: <etag>`.
+    Match(&'a str),
+}
+
+/// How a write went.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Written {
+    /// Stored. With an etag the server holds exactly what was sent
+    /// (RFC 4791 5.3.4); without one it may have changed it: fetch it.
+    Done { etag: Option<String> },
+    /// 412: changed on the server since (or, for a create, already there).
+    Conflict,
+    /// 404/410: the object is not there any more.
+    Gone,
+}
+
+fn written(answer: &super::http::Answer) -> Result<Written, FetchFail> {
+    match answer.status {
+        200..=299 => {
+            let etag = answer
+                .headers
+                .get(reqwest::header::ETAG)
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|e| !e.is_empty() && e.len() <= 256 && !e.starts_with("W/"))
+                .map(str::to_string);
+            Ok(Written::Done { etag })
+        }
+        412 => Ok(Written::Conflict),
+        404 | 410 => Ok(Written::Gone),
+        // A write is never sent on to another address.
+        300..=399 => Err(FetchFail::new(codes::REDIRECTS).detail("write redirected")),
+        s => Err(status_fail_of(s, &answer.headers)),
+    }
+}
+
+/// `PUT` an iCalendar object.
+pub async fn put(session: &DavSession<'_>, url: &url::Url, body: &str, pre: Precondition<'_>) -> Result<Written, FetchFail> {
+    let mut headers = vec![("content-type", "text/calendar; charset=utf-8".to_string())];
+    match pre {
+        Precondition::Create => headers.push(("if-none-match", "*".to_string())),
+        Precondition::Match(etag) => headers.push(("if-match", etag.to_string())),
+    }
+    let req = Req { method: "PUT", url: url.clone(), depth: None, body: Some(body), max: MAX_WRITE_ANSWER_BYTES };
+    written(&session.send_with(&req, &headers).await?)
+}
+
+/// `DELETE` an object, if it is still the copy with `etag`.
+pub async fn delete(session: &DavSession<'_>, url: &url::Url, etag: &str) -> Result<Written, FetchFail> {
+    let req = Req { method: "DELETE", url: url.clone(), depth: None, body: None, max: MAX_WRITE_ANSWER_BYTES };
+    written(&session.send_with(&req, &[("if-match", etag.to_string())]).await?)
+}
+
+/// `GET` one object as the server has it now.
+pub async fn get(session: &DavSession<'_>, url: &url::Url) -> Result<Fetched, FetchFail> {
+    let req = Req { method: "GET", url: url.clone(), depth: None, body: None, max: MAX_OBJECT_BYTES };
+    let answer = match session.send_with(&req, &[("accept", "text/calendar".to_string())]).await {
+        Err(f) if f.code == codes::TOO_LARGE => return Ok(Fetched::Skipped),
+        other => other?,
+    };
+    match answer.status {
+        200 => {
+            let data = String::from_utf8(answer.body).map_err(|_| FetchFail::new(codes::NOT_CALENDAR))?;
+            if !super::feed::looks_like_calendar(&data) {
+                return Err(FetchFail::new(codes::NOT_CALENDAR));
+            }
+            let etag = answer.headers.get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()).map(|e| e.trim().to_string()).filter(|e| !e.is_empty());
+            Ok(Fetched::Object { etag, data })
+        }
+        404 | 410 => Ok(Fetched::Gone),
+        s => Err(status_fail_of(s, &answer.headers)),
+    }
+}
+
+/// Whether the server schedules for the user (RFC 6638 `calendar-auto-schedule`
+/// in the `DAV` header of the calendar): it then tells organizers and
+/// attendees itself, and Rave must not mail them too.
+pub async fn auto_schedule(session: &DavSession<'_>, cal: &url::Url) -> Result<bool, FetchFail> {
+    let req = Req { method: "OPTIONS", url: cal.clone(), depth: None, body: None, max: MAX_WRITE_ANSWER_BYTES };
+    let answer = session.send(&req).await?;
+    Ok(answer
+        .headers
+        .get_all("dav")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|v| v.trim().eq_ignore_ascii_case("calendar-auto-schedule")))
 }
 
 /// Known providers by mail domain: their CalDAV address.

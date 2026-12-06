@@ -11,7 +11,7 @@ use crate::db::calendar::TimeForm;
 
 const COLS: &str = "id, kind, ical_uid, summary, description, location, start_time, end_time, all_day, status,
     organizer, attendees, meeting_url, color, writable, is_primary, is_owner, reminders, guests,
-    recurrence, series_id, guest_copy";
+    recurrence, series_id, guest_copy, recurrence_id";
 
 /// Rave's event colours (Tailwind 500 shades) and the nearest one to a calendar colour.
 pub const PALETTE: [(&str, (i32, i32, i32)); 8] = [
@@ -63,13 +63,14 @@ pub fn shown_times(start: String, end: String, all_day: bool) -> (String, String
 }
 
 /// What the API calls an event's source: `google` (writable), `google-readonly`,
-/// `caldav-readonly` (a CalDAV account; writing comes later) or `subscription`
-/// (an ICS feed, read-only).
+/// `caldav` (a CalDAV calendar the user may write to), `caldav-readonly` or
+/// `subscription` (an ICS feed, read-only).
 fn source_name(kind: &str, writable: bool) -> &'static str {
     match (kind, writable) {
         ("google", true) => "google",
         ("google", false) => "google-readonly",
-        ("caldav", _) => "caldav-readonly",
+        ("caldav", true) => "caldav",
+        ("caldav", false) => "caldav-readonly",
         _ => "subscription",
     }
 }
@@ -106,7 +107,7 @@ fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<(Option<String>, db::
             created_at: String::new(),
             updated_at: String::new(),
             series_id: r.get(20)?,
-            recurrence_id: None,
+            recurrence_id: r.get(22)?,
             guest_copy: r.get::<_, i64>(21)? != 0,
             exdates: None,
         },

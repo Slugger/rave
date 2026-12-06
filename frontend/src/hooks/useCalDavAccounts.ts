@@ -13,11 +13,11 @@ export interface CalDavCalendar {
   visible: boolean;
   reminder_minutes: number | null;
   events: number;
-  /** The server lets you change it (editing in Rave comes later). */
+  /** The server lets you change it: its events can be created, changed and deleted in Rave. */
   can_write: boolean;
 }
 
-/** A CalDAV account (backend calendar/caldav_accounts.rs); read-only for now. */
+/** A CalDAV account (backend calendar/caldav_accounts.rs). */
 export interface CalDavAccount {
   id: number;
   name: string;

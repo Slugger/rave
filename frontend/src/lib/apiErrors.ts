@@ -106,6 +106,8 @@ export const SERVER_ERROR_KEYS = {
   ARCHIVE_FOLDER_MISSING: "archiveFolderMissing",
   CALENDAR_RECURRENCE_INVALID: "calendarRecurrenceInvalid",
   CALENDAR_NOT_ORGANIZER: "calendarNotOrganizer",
+  CALENDAR_CONFLICT: "calendarConflict",
+  CALENDAR_SERVER_FAILED: "calendarServerFailed",
 } as const;
 
 type ServerErrorCode = keyof typeof SERVER_ERROR_KEYS;

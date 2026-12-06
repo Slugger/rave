@@ -61,7 +61,8 @@ export function useUpdateEvent() {
         `/calendar/events/${id}${scope ? `?scope=${scope}` : ""}`,
         body as unknown as Record<string, unknown>,
       ),
-    onSuccess: () => {
+    // Also after a failure: a CalDAV conflict has reloaded the event.
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
       queryClient.invalidateQueries({ queryKey: ["calendar-event"] });
     },
@@ -76,7 +77,7 @@ export function useDeleteEvent() {
       typeof target === "string"
         ? apiDelete(`/calendar/events/${target}`)
         : apiDelete(`/calendar/events/${target.id}?scope=${target.scope}`),
-    onSuccess: () => {
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
       queryClient.invalidateQueries({ queryKey: ["calendar-event"] });
     },

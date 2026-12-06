@@ -36,6 +36,7 @@ vi.mock("@/stores/useUiStore", () => ({
   useUiStore: (selector: (state: typeof mockUiState) => unknown) => selector(mockUiState),
 }));
 
+vi.mock("@/hooks/useCalDavAccounts", () => ({ useCalDavAccounts: () => ({ data: undefined }) }));
 vi.mock("@/hooks/useCalendar", () => ({
   useGoogleCalendars: () => ({ data: undefined }),
   useCalendarEvent: () => ({ data: null }),

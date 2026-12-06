@@ -2121,7 +2121,9 @@
       "folderNotArchivable": "“{detail}” er en standardmappe og kan ikke arkiveres som etiketter eller gendannes til",
       "archiveFolderMissing": "Der er ingen arkivmappe",
       "calendarRecurrenceInvalid": "Gentagelsesindstillingerne blev afvist: {detail}",
-      "calendarNotOrganizer": "Kun arrangøren kan ændre denne begivenhed."
+      "calendarNotOrganizer": "Kun arrangøren kan ændre denne begivenhed.",
+      "calendarConflict": "Begivenheden blev ændret et andet sted og er genindlæst. Tjek den, og prøv igen.",
+      "calendarServerFailed": "Kalenderserveren accepterede ikke ændringen ({detail})."
     }
   },
   "compose": {
@@ -2617,7 +2619,7 @@
     "caldav": {
       "add": "Add calendar account (CalDAV)",
       "dialogTitle": "Add a calendar account (CalDAV)",
-      "dialogDescription": "Rave shows the account's calendars, read-only for now: change events in the provider's own apps. It syncs them in the background.",
+      "dialogDescription": "Rave viser kontoens kalendere og synkroniserer dem i baggrunden. I kalendere, som serveren lader dig ændre, kan du også oprette, ændre og slette begivenheder.",
       "provider": "Provider",
       "presets": {
         "icloud": "iCloud",
@@ -2668,7 +2670,8 @@
       "events": "{count, plural, one {# event} other {# events}}",
       "showCalendar": "Show {name} in the calendar",
       "colorOf": "Colour of {name}",
-      "readOnly": "Read-only in Rave for now: change events in the provider's apps.",
+      "readOnly": "Skrivebeskyttet: serveren lader dig ikke ændre denne kalender.",
+      "readOnlyCalendar": "skrivebeskyttet",
       "from": "From {account} · {calendar}",
       "fromAnAccount": "From a CalDAV account",
       "refreshNow": "Sync now",

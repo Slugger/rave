@@ -8,7 +8,7 @@ vi.mock("framer-motion", () => ({
   motion: { div: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => <div {...props}>{children}</div> },
 }));
 
-const { state, createEvent, updateEvent, editing } = vi.hoisted(() => ({
+const { state, createEvent, updateEvent, editing, caldav } = vi.hoisted(() => ({
   state: {
     showEventForm: true,
     editingEventId: null as string | null,
@@ -19,6 +19,7 @@ const { state, createEvent, updateEvent, editing } = vi.hoisted(() => ({
   createEvent: { isPending: false, mutate: vi.fn() },
   updateEvent: { isPending: false, mutate: vi.fn() },
   editing: { event: null as CalendarEvent | null },
+  caldav: { data: undefined as unknown },
 }));
 
 vi.mock("@/stores/useCalendarStore", () => ({
@@ -27,6 +28,7 @@ vi.mock("@/stores/useCalendarStore", () => ({
 vi.mock("@/stores/useUiStore", () => ({
   useUiStore: (selector: (s: { effectiveAnimationMode: string }) => unknown) => selector({ effectiveAnimationMode: "off" }),
 }));
+vi.mock("@/hooks/useCalDavAccounts", () => ({ useCalDavAccounts: () => caldav }));
 vi.mock("@/hooks/useCalendar", () => ({
   useGoogleCalendars: () => ({ data: undefined }),
   useCalendarEvent: () => ({ data: editing.event }),
@@ -72,6 +74,7 @@ describe("EventForm repeat", () => {
     updateEvent.mutate.mockClear();
     state.editingEventId = null;
     editing.event = null;
+    caldav.data = undefined;
   });
 
   it("creates a weekly event from the quick choices", () => {
@@ -147,5 +150,36 @@ describe("EventForm repeat", () => {
     submit();
     fireEvent.click(within(screen.getByTestId("recurring-scope")).getByText("Save"));
     expect(updateEvent.mutate.mock.calls[0][0]).toMatchObject({ scope: "following", recurrence_rule: "" });
+  });
+});
+
+describe("EventForm calendar choice", () => {
+  beforeEach(() => {
+    createEvent.mutate.mockClear();
+    state.editingEventId = null;
+    editing.event = null;
+    try {
+      localStorage.clear();
+    } catch {
+      // not kept
+    }
+  });
+
+  it("offers the CalDAV calendars the server lets the user change", () => {
+    const calendar = (id: number, name: string, can_write: boolean, visible = true) => ({ id, name, color: "blue", visible, reminder_minutes: null, events: 0, can_write });
+    caldav.data = {
+      available: true,
+      accounts: [{ id: 4, name: "Home server", calendars: [calendar(11, "Family", true), calendar(12, "Shared", false), calendar(13, "Hidden", true, false)] }],
+    };
+    render(<EventForm />);
+    const picker = screen.getByRole("combobox");
+    const options = within(picker).getAllByRole("option").map((o) => o.textContent);
+    expect(options).toEqual(["Rave (this server)", "Family"]);
+    fireEvent.change(picker, { target: { value: "caldav:11" } });
+    fireEvent.change(screen.getByLabelText("Event title"), { target: { value: "Dinner" } });
+    submit();
+    const body = createEvent.mutate.mock.calls[0][0];
+    expect(body.caldav).toBe(11);
+    expect(body.google).toBeUndefined();
   });
 });

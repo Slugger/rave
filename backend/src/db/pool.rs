@@ -313,6 +313,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (80, include_str!("../../migrations/V080__calendar_sources.sql")),
     (81, include_str!("../../migrations/V081__recurring_events.sql")),
     (82, include_str!("../../migrations/V082__caldav_accounts.sql")),
+    (83, include_str!("../../migrations/V083__caldav_write.sql")),
 ];
 
 #[cfg(test)]
@@ -395,6 +396,39 @@ mod tests {
         conn.execute("INSERT INTO cal_sources (kind, name, url_enc) VALUES ('caldav', 'Server', x'00')", []).unwrap();
         let next: i64 = conn.query_row("SELECT MAX(id) FROM cal_sources", [], |r| r.get(0)).unwrap();
         assert_eq!(next, 8, "ids go on after the kept ones");
+    }
+
+    /// V083 makes CalDAV calendars the server lets the user write to
+    /// writable, and has them expanded again (to learn their occurrences);
+    /// subscriptions stay read-only.
+    #[test]
+    fn caldav_write_migration_follows_the_servers_permission() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        for &(version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < 83) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {version};")).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO cal_sources (id, kind, name, url_enc) VALUES (1, 'caldav', 'Server', x'00'), (2, 'ics', 'Feed', x'00');
+             INSERT INTO cal_calendars (id, source_id, remote_id, name, can_write, expanded_at) VALUES
+                 (1, 1, 'https://dav.example.com/a/', 'A', 1, 99), (2, 1, 'https://dav.example.com/b/', 'B', 0, 99), (3, 2, '', 'Feed', 0, 99);
+             INSERT INTO cal_events (calendar_id, event_id, summary, start_time, end_time) VALUES (1, 'k1', 'Kept', '2027-01-01', '2027-01-02');",
+        )
+        .unwrap();
+        let (_, v83) = MIGRATIONS.iter().find(|(v, _)| *v == 83).unwrap();
+        conn.execute_batch(v83).unwrap();
+        let rows: Vec<(i64, i64, i64)> = conn
+            .prepare("SELECT id, writable, expanded_at FROM cal_calendars ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows, [(1, 1, 0), (2, 0, 0), (3, 0, 99)]);
+        let (id, kind, rid): (String, String, Option<String>) =
+            conn.query_row("SELECT id, kind, recurrence_id FROM remote_events", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!((id.as_str(), kind.as_str(), rid), ("cal:1:k1", "caldav", None));
     }
 
     /// V069 links what belongs to one account in databases from before it:

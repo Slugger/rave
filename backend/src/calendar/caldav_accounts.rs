@@ -1,4 +1,4 @@
-//! CalDAV accounts, read-only: the calendars of a Nextcloud, iCloud,
+//! CalDAV accounts: the calendars of a Nextcloud, iCloud,
 //! Fastmail, Radicale, Baïkal or other CalDAV server, kept in `cal_sources`
 //! (kind `caldav`) / `cal_calendars` / `cal_objects` / `cal_events` (V082)
 //! and shown through `store` like subscriptions.
@@ -24,6 +24,8 @@
 //! - Limits: [`MAX_OBJECTS_PER_CALENDAR`], [`MAX_SOURCE_BYTES`] of objects per
 //!   account, objects over 1 MB skipped, the user's event total shared with
 //!   subscriptions.
+//! - Calendars the server lets the user write to (`can_write`, also kept as
+//!   `writable`) are changed from Rave through [`edit`].
 //! - Not in demo mode (no outbound requests there).
 
 use std::collections::{HashMap, HashSet};
@@ -129,7 +131,7 @@ pub struct CalendarView {
     pub visible: bool,
     pub reminder_minutes: Option<i64>,
     pub events: i64,
-    /// The server lets you change it (editing comes later).
+    /// The server lets you change it: its events are written from Rave (`edit`).
     pub can_write: bool,
 }
 
@@ -317,7 +319,7 @@ fn insert_calendar(conn: &Connection, source: i64, cal: &RemoteCalendar, nth: us
     let color = cal.color.as_deref().map(super::store::nearest_color).unwrap_or(ROTATION[nth % ROTATION.len()]);
     conn.execute(
         "INSERT OR IGNORE INTO cal_calendars (source_id, remote_id, name, color, visible, writable, can_write, remote_color)
-         VALUES (?1, ?2, ?3, ?4, 1, 0, ?5, ?6)",
+         VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5, ?6)",
         params![source, cal.url.as_str(), cal.name, color, cal.can_write as i64, cal.color],
     )
     .map_err(|e| e.to_string())?;
@@ -480,7 +482,7 @@ fn apply_listing(conn: &Connection, source: i64, listed: &[RemoteCalendar]) -> R
             Some(cal) => {
                 have.insert(key);
                 tx.execute(
-                    "UPDATE cal_calendars SET name = ?2, can_write = ?3, remote_color = ?4 WHERE id = ?1",
+                    "UPDATE cal_calendars SET name = ?2, can_write = ?3, writable = ?3, remote_color = ?4 WHERE id = ?1",
                     params![row.id, cal.name, cal.can_write as i64, cal.color],
                 )
                 .map_err(|e| e.to_string())?;
@@ -543,8 +545,8 @@ fn insert_events(tx: &Connection, cal: i64, href: &str, events: &[feed::FeedEven
     let mut ins = tx
         .prepare_cached(
             "INSERT OR IGNORE INTO cal_events (calendar_id, event_id, ical_uid, summary, description, location, start_time, end_time,
-                 all_day, status, organizer, attendees, meeting_url, object_href)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                 all_day, status, organizer, attendees, meeting_url, object_href, recurrence_id, rrule)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         )
         .map_err(|e| e.to_string())?;
     for e in events {
@@ -563,6 +565,8 @@ fn insert_events(tx: &Connection, cal: i64, href: &str, events: &[feed::FeedEven
             serde_json::to_string(&e.attendees).unwrap_or_else(|_| "[]".into()),
             e.url,
             href,
+            e.occurrence,
+            e.rule,
         ])
         .map_err(|e| e.to_string())?;
     }
@@ -988,6 +992,11 @@ impl CalDavAccounts {
         Ok(batch)
     }
 }
+
+/// Changing events in these calendars (a child module: it uses the
+/// account's session and storage).
+#[path = "caldav_edit.rs"]
+pub mod edit;
 
 #[cfg(test)]
 #[path = "caldav_tests.rs"]

@@ -386,7 +386,10 @@ impl CalendarHttp {
             req = req.header(*k, v);
         }
         if let Some(b) = body {
-            req = req.header(reqwest::header::CONTENT_TYPE, "application/xml; charset=utf-8").body(b.to_string());
+            if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
+                req = req.header(reqwest::header::CONTENT_TYPE, "application/xml; charset=utf-8");
+            }
+            req = req.body(b.to_string());
         }
         let work = async {
             let mut resp = req.send().await.map_err(classify)?;

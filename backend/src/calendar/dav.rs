@@ -484,6 +484,13 @@ impl<'a> DavSession<'a> {
     /// caller's to read. Refused before sending when the URL is not one of
     /// the account's origins.
     pub async fn send(&self, req: &Req<'_>) -> Result<Answer, FetchFail> {
+        self.send_with(req, &[]).await
+    }
+
+    /// [`Self::send`] with more headers (`If-Match`, `Content-Type`...).
+    /// Never redirected: a write answered with a redirect is the caller's
+    /// to refuse.
+    pub async fn send_with(&self, req: &Req<'_>, extra: &[(&'static str, String)]) -> Result<Answer, FetchFail> {
         if !self.allowed(&req.url) {
             return Err(FetchFail::new(codes::CROSS_ORIGIN));
         }
@@ -493,6 +500,7 @@ impl<'a> DavSession<'a> {
             if let Some(d) = req.depth {
                 headers.push(("depth", d.to_string()));
             }
+            headers.extend(extra.iter().cloned());
             let sent_auth = self.authorization(req.method, &req.url);
             if let Some(a) = &sent_auth {
                 headers.push(("authorization", a.clone()));

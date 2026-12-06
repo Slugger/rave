@@ -2121,7 +2121,9 @@
       "folderNotArchivable": "”{detail}” on vakiokansio, eikä sitä voi arkistoida tunnisteiksi tai palauttaa siihen",
       "archiveFolderMissing": "Arkistokansiota ei ole",
       "calendarRecurrenceInvalid": "Toistoasetukset hylättiin: {detail}",
-      "calendarNotOrganizer": "Vain järjestäjä voi muuttaa tätä tapahtumaa."
+      "calendarNotOrganizer": "Vain järjestäjä voi muuttaa tätä tapahtumaa.",
+      "calendarConflict": "Tapahtumaa muutettiin muualla, ja se ladattiin uudelleen. Tarkista se ja yritä uudelleen.",
+      "calendarServerFailed": "Kalenteripalvelin ei hyväksynyt muutosta ({detail})."
     }
   },
   "compose": {
@@ -2617,7 +2619,7 @@
     "caldav": {
       "add": "Add calendar account (CalDAV)",
       "dialogTitle": "Add a calendar account (CalDAV)",
-      "dialogDescription": "Rave shows the account's calendars, read-only for now: change events in the provider's own apps. It syncs them in the background.",
+      "dialogDescription": "Rave näyttää tilin kalenterit ja synkronoi ne taustalla. Kalentereissa, joita palvelin antaa muuttaa, voit myös luoda, muuttaa ja poistaa tapahtumia.",
       "provider": "Provider",
       "presets": {
         "icloud": "iCloud",
@@ -2668,7 +2670,8 @@
       "events": "{count, plural, one {# event} other {# events}}",
       "showCalendar": "Show {name} in the calendar",
       "colorOf": "Colour of {name}",
-      "readOnly": "Read-only in Rave for now: change events in the provider's apps.",
+      "readOnly": "Vain luku: palvelin ei salli tämän kalenterin muuttamista.",
+      "readOnlyCalendar": "vain luku",
       "from": "From {account} · {calendar}",
       "fromAnAccount": "From a CalDAV account",
       "refreshNow": "Sync now",

@@ -1,4 +1,4 @@
-//! CalDAV accounts (see `crate::calendar::caldav_accounts`), read-only.
+//! CalDAV accounts (see `crate::calendar::caldav_accounts`); their events are changed through the event routes (`routes::calendar`).
 //!
 //! - `GET    /api/calendar/caldav`                       the accounts and their calendars (`available`: the feature is on)
 //! - `POST   /api/calendar/caldav`                       add: `url`, `username`, `password`, `name`, `preset`,

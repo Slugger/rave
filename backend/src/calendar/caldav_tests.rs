@@ -48,6 +48,8 @@ struct Obj {
 
 struct FakeCal {
     name: String,
+    /// The user may write (`write` privilege); PUT and DELETE refused otherwise.
+    writable: bool,
     color: Option<String>,
     comp: &'static str,
     sync: bool,
@@ -75,6 +77,16 @@ struct Fake {
     requests: Vec<(String, String, String, bool)>,
     /// Hrefs asked for by multiget.
     multiget: Vec<String>,
+    /// (method, path, If-Match, If-None-Match) of every PUT and DELETE.
+    writes: Vec<(String, String, Option<String>, Option<String>)>,
+    /// PUT answers carry no ETag (the server changed what it stored).
+    no_etag_on_put: bool,
+    /// Writes answered with a redirect to this URL.
+    redirect_writes: Option<String>,
+    /// Every conditional write refused with 412.
+    always_conflict: bool,
+    /// `calendar-auto-schedule` in the DAV header.
+    auto_schedule: bool,
 }
 
 type Shared = Arc<Mutex<Fake>>;
@@ -94,13 +106,18 @@ impl Fake {
             sync_broken: false,
             requests: Vec::new(),
             multiget: Vec::new(),
+            writes: Vec::new(),
+            no_etag_on_put: false,
+            redirect_writes: None,
+            always_conflict: false,
+            auto_schedule: false,
         }
     }
 
     fn calendar(&mut self, id: &str, name: &str, comp: &'static str, sync: bool) {
         self.cals.insert(
             id.into(),
-            FakeCal { name: name.into(), color: Some("#FF2968FF".into()), comp, sync, objects: BTreeMap::new(), ctag: 1, log: Vec::new() },
+            FakeCal { name: name.into(), writable: true, color: Some("#FF2968FF".into()), comp, sync, objects: BTreeMap::new(), ctag: 1, log: Vec::new() },
         );
     }
 
@@ -200,10 +217,11 @@ async fn handle(State(st): State<Shared>, method: Method, uri: Uri, headers: Hea
                     &format!(
                         r#"<d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>{}</d:displayname>{color}
 <c:supported-calendar-component-set><c:comp name="{}"/></c:supported-calendar-component-set><cs:getctag>ctag-{}</cs:getctag>{sync}
-<d:current-user-privilege-set><d:privilege><d:read/></d:privilege><d:privilege><d:write/></d:privilege></d:current-user-privilege-set>"#,
+<d:current-user-privilege-set><d:privilege><d:read/></d:privilege>{}</d:current-user-privilege-set>"#,
                         escape(&c.name),
                         c.comp,
-                        c.ctag
+                        c.ctag,
+                        if c.writable { "<d:privilege><d:write/></d:privilege>" } else { "" }
                     ),
                 ));
             }
@@ -211,6 +229,50 @@ async fn handle(State(st): State<Shared>, method: Method, uri: Uri, headers: Hea
                 out.push_str(&resp(f, "<d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Elsewhere</d:displayname>"));
             }
             ms(out)
+        }
+        (m, p) if p.starts_with("/calendars/alex/") && p.trim_start_matches("/calendars/alex/").trim_end_matches('/').contains('/') => {
+            let (id, name) = p.trim_start_matches("/calendars/alex/").split_once('/').unwrap();
+            let (id, name) = (id.to_string(), name.to_string());
+            let if_match = headers.get("if-match").and_then(|v| v.to_str().ok()).map(str::to_string);
+            let if_none = headers.get("if-none-match").and_then(|v| v.to_str().ok()).map(str::to_string);
+            if m == "PUT" || m == "DELETE" {
+                st.writes.push((m.to_string(), name.clone(), if_match.clone(), if_none.clone()));
+                if let Some(to) = st.redirect_writes.clone() {
+                    return (StatusCode::TEMPORARY_REDIRECT, [("location", to)]).into_response();
+                }
+            }
+            let (always_conflict, no_etag) = (st.always_conflict, st.no_etag_on_put);
+            let Some(cal) = st.cals.get(&id) else { return StatusCode::NOT_FOUND.into_response() };
+            let current = cal.objects.get(&name).map(|o| format!("\"{}\"", o.etag));
+            if (m == "PUT" || m == "DELETE") && !cal.writable {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            let precondition_ok = match (&if_match, &if_none) {
+                (Some(e), _) => !always_conflict && current.as_deref() == Some(e.as_str()),
+                (None, Some(_)) => current.is_none(),
+                (None, None) => true,
+            };
+            match m {
+                "GET" => match cal.objects.get(&name) {
+                    Some(o) => (StatusCode::OK, [("etag", format!("\"{}\"", o.etag)), ("content-type", "text/calendar".into())], o.data.clone()).into_response(),
+                    None => StatusCode::NOT_FOUND.into_response(),
+                },
+                "PUT" if !precondition_ok => StatusCode::PRECONDITION_FAILED.into_response(),
+                "PUT" => {
+                    let created = current.is_none();
+                    st.put(&id, &name, &body);
+                    let etag = format!("\"{}\"", st.cals[&id].objects[&name].etag);
+                    let status = if created { StatusCode::CREATED } else { StatusCode::NO_CONTENT };
+                    if no_etag { status.into_response() } else { (status, [("etag", etag)]).into_response() }
+                }
+                "DELETE" if current.is_none() => StatusCode::NOT_FOUND.into_response(),
+                "DELETE" if !precondition_ok => StatusCode::PRECONDITION_FAILED.into_response(),
+                "DELETE" => {
+                    st.delete(&id, &name);
+                    StatusCode::NO_CONTENT.into_response()
+                }
+                _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
+            }
         }
         (m, p) if p.starts_with("/calendars/alex/") => {
             let id = p.trim_start_matches("/calendars/alex/").trim_end_matches('/').to_string();
@@ -220,6 +282,10 @@ async fn handle(State(st): State<Shared>, method: Method, uri: Uri, headers: Hea
             let sync_broken = st.sync_broken;
             let Some(cal) = st.cals.get(&id) else { return StatusCode::NOT_FOUND.into_response() };
             let base = format!("/calendars/alex/{id}/");
+            if m == "OPTIONS" {
+                let dav = if st.auto_schedule { "1, 2, 3, calendar-access, calendar-auto-schedule" } else { "1, 2, 3, calendar-access" };
+                return (StatusCode::OK, [("dav", dav)]).into_response();
+            }
             if m == "PROPFIND" {
                 let mut out = resp(&base, &format!("<d:resourcetype><d:collection/><c:calendar/></d:resourcetype><cs:getctag>ctag-{}</cs:getctag>", cal.ctag));
                 if depth == "1" {
@@ -362,7 +428,7 @@ impl Fixture {
                 .await
                 .unwrap()
                 .into_iter()
-                .inspect(|e| assert_eq!(e.source, "caldav-readonly"))
+                .inspect(|e| assert_eq!(e.source, "caldav"))
                 .map(|e| (e.start_time, e.title))
                 .collect();
         out.sort();
@@ -606,4 +672,394 @@ fn credentials_are_checked() {
     assert_eq!(check_credentials("alex", "a\r\nb"), Err("password"));
     assert_eq!(check_refresh(Some(5)), Err("refresh_minutes"));
     assert!(check_refresh(Some(15)).is_ok());
+}
+
+// ---------------------------------------------------------------------------
+// Writing (calendar::caldav_accounts::edit)
+// ---------------------------------------------------------------------------
+
+use super::edit::{EditError, EventInput};
+use crate::db::calendar::CalendarEvent;
+use crate::db::calendar_series::Scope;
+
+/// A meeting the user organizes, with what Rave does not model: X-
+/// properties, an attendee's answer, an alarm, a folded line, a task.
+const MEETING: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Other//EN\r\nX-WR-CALNAME:Ignored\r\n\
+BEGIN:VEVENT\r\nUID:meeting@example.com\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270305T100000Z\r\nDTEND:20270305T110000Z\r\n\
+SUMMARY:Review\r\nSEQUENCE:2\r\nX-APPLE-TRAVEL-ADVISORY-BEHAVIOR:AUTOMATIC\r\nORGANIZER;CN=Alex:mailto:alex@example.com\r\n\
+ATTENDEE;CN=Sam;PARTSTAT=ACCEPTED:mailto:sam@example.com\r\n\
+X-LONG:a long custom value that the server folded somewhere along its way so t\r\n hat it spans two lines\r\n\
+BEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT10M\r\nX-WR-ALARMUID:alarm-1\r\nEND:VALARM\r\nEND:VEVENT\r\n\
+BEGIN:VTODO\r\nUID:todo@example.com\r\nSUMMARY:Another component\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+
+/// Someone else's meeting the user is invited to.
+const INVITED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Other//EN\r\nBEGIN:VEVENT\r\nUID:invited@example.org\r\n\
+DTSTAMP:20270101T000000Z\r\nDTSTART:20270306T100000Z\r\nDTEND:20270306T110000Z\r\nSUMMARY:Their meeting\r\n\
+ORGANIZER;CN=Olle:mailto:olle@example.org\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:olle@example.org\r\n\
+ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:alex@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+const STOCKHOLM: chrono_tz::Tz = chrono_tz::Europe::Stockholm;
+
+fn me() -> Vec<String> {
+    vec![LOGIN.to_string()]
+}
+
+fn input_from(e: &CalendarEvent) -> EventInput {
+    EventInput {
+        title: e.title.clone(),
+        description: e.description.clone(),
+        location: e.location.clone(),
+        start: e.start_time.clone(),
+        end: e.end_time.clone(),
+        all_day: e.all_day,
+        zone: STOCKHOLM,
+        meeting_url: None,
+        attendees: serde_json::from_str(&e.attendees).unwrap_or_default(),
+        rule: None,
+        reminder_minutes: None,
+    }
+}
+
+/// Without DTSTAMP and LAST-MODIFIED (the time of the change).
+fn stamped_out(s: &str) -> String {
+    s.split("\r\n").filter(|l| !l.starts_with("DTSTAMP:") && !l.starts_with("LAST-MODIFIED:")).collect::<Vec<_>>().join("\r\n")
+}
+
+fn object(fake: &Shared, cal: &str, name: &str) -> Option<String> {
+    fake.lock().unwrap().cals[cal].objects.get(name).map(|o| o.data.clone())
+}
+
+fn names(fake: &Shared, cal: &str) -> Vec<String> {
+    fake.lock().unwrap().cals[cal].objects.keys().cloned().collect()
+}
+
+impl Fixture {
+    async fn list(&self) -> Vec<CalendarEvent> {
+        db::pool::with_user_db(&self.pool, USER, |c| super::super::store::events_in_range(c, "2027-01-01T00:00:00", "2027-12-31T00:00:00"))
+            .await
+            .unwrap()
+    }
+
+    async fn at(&self, start: &str) -> CalendarEvent {
+        self.list().await.into_iter().find(|e| e.start_time == start).unwrap_or_else(|| panic!("no event at {start}"))
+    }
+
+    async fn update(&self, e: &CalendarEvent, input: &EventInput, scope: Scope) -> Result<Option<String>, EditError> {
+        self.svc.update_event(USER, &e.id, input, scope, &me()).await
+    }
+}
+
+/// A server with the standard calendar and the meeting, synced.
+async fn writable_setup(fake: Fake) -> (Shared, Fixture, i64) {
+    let mut fake = fake;
+    fake.put("work", "meeting.ics", MEETING);
+    let (base, fake) = serve(fake).await;
+    let f = fixture();
+    let id = f.add(&base, PASSWORD).await.unwrap();
+    f.sync(id).await.unwrap();
+    (fake, f, id)
+}
+
+#[tokio::test]
+async fn events_are_created_changed_and_deleted_with_etags() {
+    let (fake, f, id) = writable_setup(standard(Mode::Basic, true)).await;
+    let cal = f.view(id).await.calendars[0].id;
+
+    // New: a uuid href, If-None-Match, our PRODID, the zone with a VTIMEZONE.
+    let input = EventInput {
+        title: "Dentist, again".into(),
+        description: "Bring the card".into(),
+        location: "Clinic".into(),
+        start: "2027-03-10T14:00:00".into(),
+        end: "2027-03-10T15:00:00".into(),
+        all_day: false,
+        zone: STOCKHOLM,
+        meeting_url: Some("https://meet.example.com/x".into()),
+        attendees: vec![],
+        rule: None,
+        reminder_minutes: Some(15),
+    };
+    let new_id = f.svc.create_event(USER, cal, &input, &me()).await.unwrap().unwrap();
+    let (method, name, if_match, if_none) = fake.lock().unwrap().writes.last().cloned().unwrap();
+    assert_eq!((method.as_str(), if_match, if_none.as_deref()), ("PUT", None, Some("*")));
+    assert!(name.ends_with(".ics") && name.len() == 36 + 4, "{name}");
+    let body = object(&fake, "work", &name).unwrap();
+    for want in [
+        "PRODID:-//Rave//EN\r\n",
+        "BEGIN:VTIMEZONE\r\nTZID:Europe/Stockholm\r\n",
+        "DTSTART;TZID=Europe/Stockholm:20270310T140000\r\n",
+        "DTEND;TZID=Europe/Stockholm:20270310T150000\r\n",
+        "SUMMARY:Dentist\\, again\r\n",
+        "URL:https://meet.example.com/x\r\n",
+        "TRIGGER:-PT15M\r\n",
+        "SEQUENCE:0\r\n",
+    ] {
+        assert!(body.contains(want), "{want} missing in {body}");
+    }
+    assert!(body.contains(&format!("UID:{}@example.com", name.trim_end_matches(".ics"))));
+    let created = f.at("2027-03-10T13:00:00Z").await;
+    assert_eq!((created.id.as_str(), created.title.as_str(), created.source.as_str()), (new_id.as_str(), "Dentist, again", "caldav"));
+
+    // Changed: If-Match the stored etag; only the title, SEQUENCE, DTSTAMP
+    // and LAST-MODIFIED differ, the rest byte for byte.
+    let review = f.at("2027-03-05T10:00:00Z").await;
+    let mut input = input_from(&review);
+    input.title = "Review v2".into();
+    f.update(&review, &input, Scope::This).await.unwrap();
+    let (method, name, if_match, _) = fake.lock().unwrap().writes.last().cloned().unwrap();
+    assert_eq!((method.as_str(), name.as_str(), if_match.as_deref()), ("PUT", "meeting.ics", Some("\"1\"")));
+    let body = object(&fake, "work", "meeting.ics").unwrap();
+    assert_eq!(stamped_out(&body), stamped_out(&MEETING.replace("SUMMARY:Review\r\n", "SUMMARY:Review v2\r\n").replace("SEQUENCE:2", "SEQUENCE:3")));
+    assert!(body.contains("LAST-MODIFIED:") && !body.contains("DTSTAMP:20270101T000000Z"));
+    assert_eq!(f.at("2027-03-05T10:00:00Z").await.title, "Review v2");
+    // Stored with the server's new etag: the next sync fetches nothing.
+    fake.lock().unwrap().multiget.clear();
+    f.sync(id).await.unwrap();
+    assert!(fake.lock().unwrap().multiget.is_empty());
+
+    // Nothing changed: nothing written.
+    let before = fake.lock().unwrap().writes.len();
+    let review = f.at("2027-03-05T10:00:00Z").await;
+    f.update(&review, &input_from(&review), Scope::This).await.unwrap();
+    assert_eq!(fake.lock().unwrap().writes.len(), before);
+
+    // Deleted: If-Match, gone on the server and here.
+    let created = f.at("2027-03-10T13:00:00Z").await;
+    f.svc.delete_event(USER, &created.id, Scope::This, &me()).await.unwrap();
+    let (method, _, if_match, _) = fake.lock().unwrap().writes.last().cloned().unwrap();
+    assert_eq!((method.as_str(), if_match.as_deref()), ("DELETE", Some("\"1\"")));
+    assert!(!names(&fake, "work").iter().any(|n| n.len() == 40));
+    assert!(!f.list().await.iter().any(|e| e.title == "Dentist, again"));
+}
+
+#[tokio::test]
+async fn a_conflict_refetches_and_applies_the_change_again_once() {
+    let (fake, f, _) = writable_setup(standard(Mode::Basic, true)).await;
+    let review = f.at("2027-03-05T10:00:00Z").await;
+    // Changed elsewhere meanwhile.
+    fake.lock().unwrap().put("work", "meeting.ics", &MEETING.replace("SUMMARY:Review\r\n", "SUMMARY:Review\r\nDESCRIPTION:Agenda from elsewhere\r\n"));
+    let mut input = input_from(&review);
+    input.location = "Room 2".into();
+    f.update(&review, &input, Scope::This).await.unwrap();
+    let puts: Vec<_> = fake.lock().unwrap().writes.iter().map(|w| w.2.clone()).collect();
+    assert_eq!(puts, [Some("\"1\"".to_string()), Some("\"2\"".to_string())], "412 with the old etag, then the fetched one");
+    let body = object(&fake, "work", "meeting.ics").unwrap();
+    assert!(body.contains("DESCRIPTION:Agenda from elsewhere\r\n") && body.contains("LOCATION:Room 2\r\n"), "{body}");
+
+    // Refused again and again: a conflict, and the server's copy shown.
+    {
+        let mut s = fake.lock().unwrap();
+        s.put("work", "meeting.ics", &MEETING.replace("SUMMARY:Review", "SUMMARY:Renamed elsewhere"));
+        s.always_conflict = true;
+    }
+    let review = f.at("2027-03-05T10:00:00Z").await;
+    let mut input = input_from(&review);
+    input.title = "Mine".into();
+    assert_eq!(f.update(&review, &input, Scope::This).await.unwrap_err(), EditError::Conflict);
+    assert_eq!(f.at("2027-03-05T10:00:00Z").await.title, "Renamed elsewhere");
+}
+
+#[tokio::test]
+async fn writes_are_never_redirected_and_a_missing_etag_is_fetched() {
+    let (other, other_fake) = serve(standard(Mode::Basic, true)).await;
+    let mut fake = standard(Mode::Basic, true);
+    fake.redirect_writes = Some(format!("{other}/calendars/alex/work/meeting.ics"));
+    let (fake, f, _) = writable_setup(fake).await;
+    let review = f.at("2027-03-05T10:00:00Z").await;
+    let mut input = input_from(&review);
+    input.title = "Elsewhere?".into();
+    match f.update(&review, &input, Scope::This).await.unwrap_err() {
+        EditError::Server(fail) => assert_eq!(fail.code, codes::REDIRECTS),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(fake.lock().unwrap().writes.len(), 1);
+    assert!(other_fake.lock().unwrap().requests.is_empty(), "the redirect target was never contacted");
+
+    // A PUT answered without an ETag: the object is fetched for it.
+    {
+        let mut s = fake.lock().unwrap();
+        s.redirect_writes = None;
+        s.no_etag_on_put = true;
+    }
+    f.update(&review, &input, Scope::This).await.unwrap();
+    {
+        let s = fake.lock().unwrap();
+        let last_put = s.requests.iter().rposition(|r| r.0 == "PUT").unwrap();
+        assert!(s.requests[last_put..].iter().any(|r| r.0 == "GET" && r.1.ends_with("/meeting.ics")));
+    }
+    let etag = f.column("SELECT etag FROM cal_objects WHERE href LIKE '%meeting.ics' AND ?1 = ?1", 0).await;
+    assert_eq!(etag.as_deref(), Some("\"2\""));
+}
+
+#[tokio::test]
+async fn one_occurrence_is_an_override_and_its_deletion_an_exdate() {
+    let (fake, f, _) = writable_setup(standard(Mode::Basic, true)).await;
+    // 8 March: an override in the same object; the master as it was.
+    let second = f.at("2027-03-08T08:00:00Z").await;
+    assert!(second.series_id.is_some() && second.recurrence_rule.as_deref() == Some("FREQ=WEEKLY;COUNT=6"));
+    let mut input = input_from(&second);
+    input.title = "Standup (demo)".into();
+    f.update(&second, &input, Scope::This).await.unwrap();
+    let body = object(&fake, "work", "standup.ics").unwrap();
+    let master_end = STANDUP.find("END:VEVENT\r\n").unwrap() + 12;
+    assert_eq!(&body[..master_end], &STANDUP[..master_end], "the master is untouched");
+    assert!(body.contains("RECURRENCE-ID;TZID=Europe/Stockholm:20270308T090000\r\n"), "{body}");
+    assert!(body.contains("SUMMARY:Standup (demo)\r\n"));
+    assert_eq!(f.at("2027-03-08T08:00:00Z").await.title, "Standup (demo)");
+    assert_eq!(f.at("2027-03-01T08:00:00Z").await.title, "Standup");
+
+    // 29 March deleted: an EXDATE, never the object.
+    let fourth = f.at("2027-03-29T07:00:00Z").await;
+    f.svc.delete_event(USER, &fourth.id, Scope::This, &me()).await.unwrap();
+    assert_eq!(fake.lock().unwrap().writes.last().unwrap().0, "PUT");
+    let body = object(&fake, "work", "standup.ics").unwrap();
+    assert!(body.contains("EXDATE;TZID=Europe/Stockholm:20270329T090000\r\n"), "{body}");
+    assert!(!f.list().await.iter().any(|e| e.start_time == "2027-03-29T07:00:00Z"));
+
+    // The moved 22 March deleted: its override goes too.
+    let late = f.at("2027-03-22T09:30:00Z").await;
+    f.svc.delete_event(USER, &late.id, Scope::This, &me()).await.unwrap();
+    let body = object(&fake, "work", "standup.ics").unwrap();
+    assert!(!body.contains("Standup (late)") && body.contains("EXDATE;TZID=Europe/Stockholm:20270322T090000\r\n"), "{body}");
+    let mut left: Vec<(String, String)> = f.list().await.into_iter().filter(|e| e.title.starts_with("Standup")).map(|e| (e.start_time, e.title)).collect();
+    left.sort();
+    assert_eq!(left, pairs(&[("2027-03-01T08:00:00Z", "Standup"), ("2027-03-08T08:00:00Z", "Standup (demo)"), ("2027-04-05T07:00:00Z", "Standup")]));
+}
+
+#[tokio::test]
+async fn this_and_following_splits_the_series() {
+    let (fake, f, _) = writable_setup(standard(Mode::Basic, true)).await;
+    let fourth = f.at("2027-03-29T07:00:00Z").await;
+    let mut input = input_from(&fourth);
+    input.title = "Standup v2".into();
+    f.update(&fourth, &input, Scope::Following).await.unwrap();
+    let writes = fake.lock().unwrap().writes.clone();
+    assert_eq!(writes.iter().map(|w| (w.0.as_str(), w.3.is_some())).collect::<Vec<_>>(), [("PUT", true), ("PUT", false)], "new object first");
+    let old = object(&fake, "work", "standup.ics").unwrap();
+    // COUNT becomes UNTIL a second before 29 March 09:00 CEST.
+    assert!(old.contains("RRULE:FREQ=WEEKLY;UNTIL=20270329T065959Z\r\n"), "{old}");
+    let new_name = names(&fake, "work").into_iter().find(|n| n.len() == 40).unwrap();
+    let new = object(&fake, "work", &new_name).unwrap();
+    assert!(!new.contains("UID:standup@example.com") && new.contains("RRULE:FREQ=WEEKLY;COUNT=2\r\n"), "{new}");
+    assert!(new.contains("DTSTART;TZID=Europe/Stockholm:20270329T090000\r\n") && new.contains("SUMMARY:Standup v2\r\n"));
+    let mut got: Vec<(String, String)> = f.list().await.into_iter().filter(|e| e.title.starts_with("Standup")).map(|e| (e.start_time, e.title)).collect();
+    got.sort();
+    assert_eq!(
+        got,
+        pairs(&[
+            ("2027-03-01T08:00:00Z", "Standup"),
+            ("2027-03-08T08:00:00Z", "Standup"),
+            ("2027-03-22T09:30:00Z", "Standup (late)"),
+            ("2027-03-29T07:00:00Z", "Standup v2"),
+            ("2027-04-05T07:00:00Z", "Standup v2"),
+        ])
+    );
+
+    // Deleting this and the following of the new series' second: it ends before.
+    let last = f.at("2027-04-05T07:00:00Z").await;
+    f.svc.delete_event(USER, &last.id, Scope::Following, &me()).await.unwrap();
+    let new = object(&fake, "work", &new_name).unwrap();
+    assert!(new.contains("RRULE:FREQ=WEEKLY;UNTIL=20270405T065959Z\r\n"), "{new}");
+    assert!(!f.list().await.iter().any(|e| e.start_time == "2027-04-05T07:00:00Z"));
+}
+
+#[tokio::test]
+async fn all_occurrences_move_on_the_series_wall_clock_across_daylight_saving() {
+    let (fake, f, _) = writable_setup(standard(Mode::Basic, true)).await;
+    // 29 March (summer time) moved from 09:00 to 10:00: the whole series is at 10:00.
+    let fourth = f.at("2027-03-29T07:00:00Z").await;
+    let mut input = input_from(&fourth);
+    input.start = "2027-03-29T10:00:00".into();
+    input.end = "2027-03-29T10:15:00".into();
+    f.update(&fourth, &input, Scope::All).await.unwrap();
+    let body = object(&fake, "work", "standup.ics").unwrap();
+    assert!(body.contains("DTSTART;TZID=Europe/Stockholm:20270301T100000\r\n"), "{body}");
+    assert!(body.contains("EXDATE;TZID=Europe/Stockholm:20270315T100000\r\n"), "the excluded day moves too: {body}");
+    assert!(body.contains("RECURRENCE-ID;TZID=Europe/Stockholm:20270322T100000\r\n"), "the override follows: {body}");
+    assert!(body.contains("DTSTART;TZID=Europe/Stockholm:20270322T103000\r\n"), "a moved occurrence stays where it was moved");
+    let mut got: Vec<(String, String)> = f.list().await.into_iter().filter(|e| e.title.starts_with("Standup")).map(|e| (e.start_time, e.title)).collect();
+    got.sort();
+    assert_eq!(
+        got,
+        pairs(&[
+            ("2027-03-01T09:00:00Z", "Standup"),
+            ("2027-03-08T09:00:00Z", "Standup"),
+            ("2027-03-22T09:30:00Z", "Standup (late)"),
+            ("2027-03-29T08:00:00Z", "Standup"),
+            ("2027-04-05T08:00:00Z", "Standup"),
+        ])
+    );
+
+    // A new rule for all: the old exceptions go, UNTIL fitted to the zone.
+    let first = f.at("2027-03-01T09:00:00Z").await;
+    let mut input = input_from(&first);
+    input.rule = Some(crate::db::calendar_series::validate_rule("FREQ=WEEKLY;UNTIL=20270315").unwrap());
+    f.update(&first, &input, Scope::All).await.unwrap();
+    let body = object(&fake, "work", "standup.ics").unwrap();
+    assert!(body.contains("RRULE:FREQ=WEEKLY;UNTIL=20270315T225959Z\r\n"), "{body}");
+    assert!(!body.contains("EXDATE") && !body.contains("RECURRENCE-ID"), "{body}");
+    assert_eq!(f.list().await.iter().filter(|e| e.title == "Standup").count(), 3);
+}
+
+#[tokio::test]
+async fn read_only_calendars_subscriptions_and_others_meetings_are_refused() {
+    let mut fake = standard(Mode::Basic, true);
+    fake.calendar("shared", "Shared", "VEVENT", true);
+    fake.cals.get_mut("shared").unwrap().writable = false;
+    fake.put("shared", "x.ics", &single("x@example.com", "20270307T100000Z", "Not mine"));
+    fake.put("work", "invited.ics", INVITED);
+    let (fake, f, id) = writable_setup(fake).await;
+
+    let ro = f.at("2027-03-07T10:00:00Z").await;
+    assert_eq!(ro.source, "caldav-readonly");
+    let mut input = input_from(&ro);
+    input.title = "Mine now".into();
+    assert_eq!(f.update(&ro, &input, Scope::This).await.unwrap_err(), EditError::ReadOnly);
+    assert_eq!(f.svc.delete_event(USER, &ro.id, Scope::This, &me()).await.unwrap_err(), EditError::ReadOnly);
+    let shared = f.view(id).await.calendars.iter().find(|c| c.name == "Shared").unwrap().id;
+    assert_eq!(f.svc.create_event(USER, shared, &input, &me()).await.unwrap_err(), EditError::ReadOnly);
+
+    // A subscribed feed's event: read-only, nothing sent anywhere.
+    db::pool::with_user_db(&f.pool, USER, |c| {
+        c.execute_batch(
+            "INSERT INTO cal_sources (id, kind, name, url_enc) VALUES (90, 'ics', 'Feed', x'00');
+             INSERT INTO cal_calendars (id, source_id, name) VALUES (90, 90, 'Feed');
+             INSERT INTO cal_events (calendar_id, event_id, summary, start_time, end_time) VALUES (90, 'k1', 'Match', '2027-03-09T18:00:00Z', '2027-03-09T20:00:00Z');",
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .unwrap();
+    let feed = f.at("2027-03-09T18:00:00Z").await;
+    assert_eq!(feed.source, "subscription");
+    assert_eq!(f.update(&feed, &input, Scope::This).await.unwrap_err(), EditError::ReadOnly);
+    assert_eq!(f.svc.create_event(USER, 90, &input, &me()).await.unwrap_err(), EditError::NotFound);
+
+    // Someone else's meeting: not changed by a guest.
+    let theirs = f.at("2027-03-06T10:00:00Z").await;
+    let mut input = input_from(&theirs);
+    input.title = "Renamed by a guest".into();
+    assert_eq!(f.update(&theirs, &input, Scope::This).await.unwrap_err(), EditError::NotOrganizer);
+    assert!(fake.lock().unwrap().writes.is_empty(), "nothing was written");
+}
+
+#[tokio::test]
+async fn answering_an_invitation_sets_the_users_partstat() {
+    let mut fake = standard(Mode::Basic, true);
+    fake.put("work", "invited.ics", INVITED);
+    let (fake, f, _) = writable_setup(fake).await;
+    let theirs = f.at("2027-03-06T10:00:00Z").await;
+    let done = f.svc.respond(USER, &theirs.id, "ACCEPTED", &me()).await.unwrap();
+    assert!(!done.scheduled, "no calendar-auto-schedule: the caller mails the reply");
+    assert_eq!(done.attendee, LOGIN);
+    let body = object(&fake, "work", "invited.ics").unwrap();
+    assert!(body.contains("ATTENDEE;PARTSTAT=ACCEPTED;RSVP=TRUE:mailto:alex@example.com\r\n"), "{body}");
+    assert!(body.contains("ATTENDEE;PARTSTAT=ACCEPTED:mailto:olle@example.org\r\n") && !body.contains("SEQUENCE"), "{body}");
+    assert_eq!(done.ics, body);
+
+    fake.lock().unwrap().auto_schedule = true;
+    let theirs = f.at("2027-03-06T10:00:00Z").await;
+    let done = f.svc.respond(USER, &theirs.id, "DECLINED", &me()).await.unwrap();
+    assert!(done.scheduled, "the server tells the organizer");
+    assert!(object(&fake, "work", "invited.ics").unwrap().contains("PARTSTAT=DECLINED;RSVP=TRUE:mailto:alex@example.com"));
 }
