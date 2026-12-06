@@ -570,8 +570,8 @@ else
   install -m 0755 "$tmp" /usr/local/sbin/rave-admin
   rm -f "$tmp"
 fi
-# Also on the PATH of non-login shells (pct exec, cron), which may lack /usr/local/sbin.
-ln -sf /usr/local/sbin/rave-admin /usr/local/bin/rave-admin
+# Also on the PATH that `pct exec` and cron use (/sbin:/bin:/usr/sbin:/usr/bin, no /usr/local).
+ln -sf /usr/local/sbin/rave-admin /usr/sbin/rave-admin
 ok "/usr/local/sbin/rave-admin"
 
 # --- Settings files ---------------------------------------------------------------
