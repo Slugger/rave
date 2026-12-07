@@ -839,6 +839,45 @@ pub fn update_email_theme(
     Ok(())
 }
 
+/// Forgets every cached theme, so each mail's theme is detected again (by
+/// the current classifier) the next time it is opened. Returns how many.
+pub fn clear_email_themes(conn: &Connection) -> Result<usize, String> {
+    conn.execute("UPDATE messages SET email_theme = NULL WHERE email_theme IS NOT NULL", [])
+        .map_err(|e| format!("Failed to clear email themes: {e}"))
+}
+
+/// The server database key of [`reclassify_email_themes`]. Bump the version
+/// when the classifier (`email_theme::detect_email_theme`) changes enough
+/// that mail detected before should be detected again.
+pub const EMAIL_THEME_MARKER: &str = "email_theme_v2";
+
+/// Once per [`EMAIL_THEME_MARKER`] (the server database remembers): the
+/// cached theme of every user's mail is cleared, so the current classifier
+/// detects it again lazily when the mail is next opened. Returns how many
+/// themes were cleared, or `None` when it ran before. A user whose database
+/// cannot be opened is logged and skipped; the marker is set anyway, as
+/// a stale theme only affects dark-mode dimming.
+pub async fn reclassify_email_themes(
+    server_db: &crate::db::server::ServerDb,
+    db_pool_manager: &crate::db::pool::DbPoolManager,
+    data_dir: &str,
+) -> Result<Option<usize>, String> {
+    use crate::db::server;
+    if server::with_server_db(server_db, |c| server::meta(c, EMAIL_THEME_MARKER)).await?.is_some() {
+        return Ok(None);
+    }
+    let mut cleared = 0;
+    for user in crate::db::pool::users_with_db(data_dir) {
+        match crate::db::pool::with_user_db(db_pool_manager, &user, clear_email_themes).await {
+            Ok(n) => cleared += n,
+            Err(e) => tracing::warn!(error = %e, "Could not clear a user's cached email themes"),
+        }
+    }
+    let now = chrono::Utc::now().timestamp().to_string();
+    server::with_server_db(server_db, move |c| server::set_meta(c, EMAIL_THEME_MARKER, &now)).await?;
+    Ok(Some(cleared))
+}
+
 /// Cached body data including attachment metadata and raw headers.
 pub struct CachedBody {
     pub html: Option<String>,
@@ -2199,6 +2238,45 @@ mod tests {
 
         let cached = get_cached_body(&conn, "INBOX", 1).unwrap().unwrap();
         assert_eq!(cached.email_theme, Some(1));
+    }
+
+    #[tokio::test]
+    async fn reclassify_email_themes_clears_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_str().unwrap().to_string();
+        let pool = crate::db::pool::DbPoolManager::new(dir.clone(), 2, std::time::Duration::from_secs(60), 10);
+        let server_db = crate::db::server::ServerDb::open_in_memory();
+        for user in ["ab12", "cd34"] {
+            crate::auth::user_data::provision_user_data(&dir, user).unwrap();
+            crate::db::pool::with_user_db(&pool, user, |c| {
+                ensure_folder(c, "INBOX");
+                for uid in 1..=3 {
+                    insert_sample(c, "INBOX", uid, "2024-01-01T10:00:00Z");
+                }
+                cache_message_body(c, "INBOX", 1, CacheMessageBodyParams { html: Some("<p>a</p>"), email_theme: Some(1), ..Default::default() })?;
+                cache_message_body(c, "INBOX", 2, CacheMessageBodyParams { html: Some("<p>b</p>"), email_theme: Some(0), ..Default::default() })?;
+                cache_message_body(c, "INBOX", 3, CacheMessageBodyParams { html: Some("<p>c</p>"), ..Default::default() })?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+
+        assert_eq!(reclassify_email_themes(&server_db, &pool, &dir).await.unwrap(), Some(4));
+        for user in ["ab12", "cd34"] {
+            let left: i64 = crate::db::pool::with_user_db(&pool, user, |c| {
+                c.query_row("SELECT COUNT(*) FROM messages WHERE email_theme IS NOT NULL", [], |r| r.get(0)).map_err(|e| e.to_string())
+            })
+            .await
+            .unwrap();
+            assert_eq!(left, 0);
+        }
+
+        // Once: a theme detected afterwards stays.
+        crate::db::pool::with_user_db(&pool, "ab12", |c| update_email_theme(c, "INBOX", 1, 0)).await.unwrap();
+        assert_eq!(reclassify_email_themes(&server_db, &pool, &dir).await.unwrap(), None);
+        let theme = crate::db::pool::with_user_db(&pool, "ab12", |c| Ok(get_cached_body(c, "INBOX", 1)?.unwrap().email_theme)).await.unwrap();
+        assert_eq!(theme, Some(0));
     }
 
     #[test]

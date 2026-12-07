@@ -238,6 +238,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(_) => {}
         Err(e) => tracing::error!(error = %e, "Could not revoke the tokens of custom mail server directories"),
     }
+    // Once per classifier version, in the background: cached email themes are
+    // cleared, so mail is classified again by the current classifier when opened.
+    {
+        let (server_db, db_pool_manager, data_dir) = (server_db.clone(), db_pool_manager.clone(), config.data_dir.clone());
+        tokio::spawn(async move {
+            match db::messages::reclassify_email_themes(&server_db, &db_pool_manager, &data_dir).await {
+                Ok(Some(cleared)) => tracing::info!(
+                    cleared,
+                    marker = db::messages::EMAIL_THEME_MARKER,
+                    "Cached email themes cleared; mail is classified again when opened"
+                ),
+                Ok(None) => {}
+                Err(e) => tracing::error!(error = %e, "Could not clear cached email themes"),
+            }
+        });
+    }
     // Deleted users' mail is purged once their grace period is over (daily).
     if let Some(ctx) = users::deletion::PurgeCtx::new(config.clone(), server_db.clone(), db_pool_manager.clone()) {
         users::deletion::spawn(ctx);

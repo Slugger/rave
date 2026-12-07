@@ -19,6 +19,15 @@ version may change configuration or behaviour. Details of each change are in
   listeners on its document); the sandbox and the mail's CSP are unchanged and nothing runs in the
   mail.
 
+### Fixed
+
+- **Light mails with a dark footer are dimmed in dark mode again**: a white newsletter whose
+  footer has a dark background was taken as a dark mail, so dark mode didn't dim it. Repeated
+  elements of one kind (such as the newsletter's many white tables) now all count, with
+  diminishing weight, instead of once; the same color twice on one element still counts once, and
+  a body background still outweighs a few buttons. Mail classified before is classified again once,
+  the next time it is opened.
+
 ## [0.8.1] – 2026-12-07
 
 ### Upgrading

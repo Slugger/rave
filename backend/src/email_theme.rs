@@ -1,7 +1,7 @@
 use regex::Regex;
 use rusqlite::types::{FromSql, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 static HEX_COLOR_RE: LazyLock<Regex> =
@@ -33,13 +33,13 @@ static DARK_MEDIA_QUERY_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static BODY_CSS_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i)body\s*\{([^}]+)\}"#).unwrap());
+    LazyLock::new(|| Regex::new(r#"(?i)\bbody\s*\{([^}]+)\}"#).unwrap());
 
 static CLASS_CSS_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)\.[a-zA-Z][a-zA-Z0-9_-]*\s*\{([^}]+)\}"#).unwrap());
 
 static ELEM_CSS_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)(body|table|td|div)\s*(?:,\s*#\w+)?\s*\{([^}]+)\}"#).unwrap()
+    Regex::new(r#"(?i)\b(body|table|td|div)\s*(?:,\s*#\w+)?\s*\{([^}]+)\}"#).unwrap()
 });
 
 static BG_PROP_RE: LazyLock<Regex> =
@@ -146,6 +146,9 @@ impl ToSql for EmailTheme {
 /// 2. Extract background colors from body, table, td, div elements (inline styles,
 ///    style tags, bgcolor attrs). Group by luminance (light vs dark). If one group
 ///    dominates (>= 50% of total weight), return that group's classification.
+///    Repeated elements count with diminishing weight (see
+///    [`classify_by_luminance_groups`]), so fifteen white tables outweigh a
+///    dark footer of a few cells.
 /// 3. If no backgrounds found, return Transparent.
 pub fn detect_email_theme(html: &str) -> Option<EmailTheme> {
     if html.trim().is_empty() {
@@ -185,24 +188,48 @@ fn has_dark_mode_media_query(html: &str) -> bool {
 
 /// Group all extracted colors into "light" and "dark" buckets by their
 /// luminance, then check which bucket dominates.
+///
+/// Each element counts, with diminishing weight: the elements of one bucket
+/// and element kind (table, td, ...) weigh `weight × (1 + ln(count))`, so a
+/// newsletter of many white tables is not outweighed by a dark footer of a
+/// few cells, while one repeated kind cannot grow without bound. A body
+/// background is the canvas behind everything: it weighs
+/// `1 + ln(1 + other elements)`, more than any single kind of element of the
+/// other bucket, so a dark body with a few white buttons stays dark.
 fn classify_by_luminance_groups(colors: &[BackgroundColor]) -> Option<EmailTheme> {
-    let mut light_weight: f32 = 0.0;
-    let mut dark_weight: f32 = 0.0;
-    let mut total_weight: f32 = 0.0;
+    let others = colors.iter().filter(|c| !c.body).count();
+    let body_factor = 1.0 + (1.0 + others as f32).ln();
+
+    // (dark, weight in hundredths) → (sum of weights, count). Body
+    // backgrounds: the strongest per bucket (inline style and a <style>
+    // rule for the body are the same canvas).
+    let mut groups: HashMap<(bool, u32), (f32, usize)> = HashMap::new();
+    let mut body = [0.0f32; 2];
     let mut has_body_background = false;
+    let mut raw_total: f32 = 0.0;
 
     for bg in colors {
-        let luminance = calculate_luminance(&bg.color);
-        total_weight += bg.element_weight;
-        if bg.element_weight >= 1.0 {
+        let dark = calculate_luminance(&bg.color) < 0.5;
+        raw_total += bg.element_weight;
+        if bg.body {
             has_body_background = true;
-        }
-        if luminance < 0.5 {
-            dark_weight += bg.element_weight;
+            let b = &mut body[dark as usize];
+            *b = b.max(bg.element_weight);
         } else {
-            light_weight += bg.element_weight;
+            let key = (dark, (bg.element_weight * 100.0).round() as u32);
+            let g = groups.entry(key).or_insert((0.0, 0));
+            g.0 += bg.element_weight;
+            g.1 += 1;
         }
     }
+
+    let mut weight = [body[0] * body_factor, body[1] * body_factor];
+    for ((dark, _), (sum, count)) in &groups {
+        let mean = sum / *count as f32;
+        weight[*dark as usize] += mean * (1.0 + (*count as f32).ln());
+    }
+    let (light_weight, dark_weight) = (weight[0], weight[1]);
+    let total_weight = light_weight + dark_weight;
 
     if total_weight == 0.0 {
         return Some(EmailTheme::Transparent);
@@ -222,10 +249,10 @@ fn classify_by_luminance_groups(colors: &[BackgroundColor]) -> Option<EmailTheme
         }
         Some(EmailTheme::Light)
     } else if dark_coverage >= 0.5 {
-        // Guard against tiny accent elements being the only signal:
-        // if total weight is very low (only 1-2 low-weight elements like td),
-        // that's likely an accent, not a real background.
-        if total_weight <= 1.0 && colors.len() <= 2 && !has_body_background {
+        // Guard against tiny accent elements being the only signal: one or
+        // two small elements (buttons, a cell or two) without a body
+        // background are likely an accent, not a real background.
+        if raw_total <= 1.2 && colors.len() <= 2 && !has_body_background {
             Some(EmailTheme::Transparent)
         } else {
             Some(EmailTheme::Dark)
@@ -244,7 +271,7 @@ fn is_only_white_wrapper(colors: &[BackgroundColor]) -> bool {
     }
     for bg in colors {
         // If there's a body-level background, it's intentional
-        if bg.element_weight >= 1.0 {
+        if bg.body {
             return false;
         }
         // Only consider pure white as a wrapper reset
@@ -270,6 +297,11 @@ fn decode_quoted_printable(html: &str) -> String {
 struct BackgroundColor {
     color: String,
     element_weight: f32,
+    /// The body's background (inline, attribute or a `body {}` rule).
+    body: bool,
+    /// Where the element (its tag) or the `<style>` rule (its closing `}`)
+    /// is in the HTML: entries from one place are one element.
+    origin: usize,
 }
 
 fn extract_background_colors(html: &str) -> Vec<BackgroundColor> {
@@ -279,25 +311,45 @@ fn extract_background_colors(html: &str) -> Vec<BackgroundColor> {
     extract_style_tag_colors(html, &mut colors);
     extract_bgcolor_attrs(html, &mut colors);
 
-    // Deduplicate: if the same color appears on the same element from both
-    // bgcolor and style attributes, keep only the one with higher weight.
+    // Deduplicate: the same color on the same element, from both bgcolor and
+    // style attributes (or a background and background-color in one rule),
+    // counts once, with the higher weight.
     deduplicate_colors(&mut colors);
 
     colors
 }
 
-/// Remove duplicate color entries that likely come from the same element
-/// having both bgcolor="X" and style="background-color:X".
+/// Remove duplicate color entries from the same element (or `<style>`
+/// rule): bgcolor="X" and style="background-color:X" on one tag, or a rule
+/// matched as both `body {}` and an element rule. Distinct elements with the
+/// same color all stay; they are weighed in [`classify_by_luminance_groups`].
 fn deduplicate_colors(colors: &mut Vec<BackgroundColor>) {
     if colors.len() <= 1 {
         return;
     }
 
-    // Track seen (normalized_color, weight) pairs and remove exact duplicates
-    let mut seen: HashSet<String> = HashSet::new();
-    colors.retain(|bg| {
-        let key = format!("{}:{:.1}", bg.color, bg.element_weight);
-        seen.insert(key)
+    let mut best: HashMap<(usize, (u8, u8, u8)), usize> = HashMap::new();
+    let mut keep = vec![true; colors.len()];
+    for (i, bg) in colors.iter().enumerate() {
+        let key = (bg.origin, parse_color(&bg.color));
+        match best.get(&key) {
+            Some(&j) => {
+                if bg.element_weight > colors[j].element_weight {
+                    keep[j] = false;
+                    best.insert(key, i);
+                } else {
+                    keep[i] = false;
+                }
+            }
+            None => {
+                best.insert(key, i);
+            }
+        }
+    }
+    let mut i = 0;
+    colors.retain(|_| {
+        i += 1;
+        keep[i - 1]
     });
 }
 
@@ -323,6 +375,8 @@ fn extract_inline_style_colors(html: &str, colors: &mut Vec<BackgroundColor>) {
                         colors.push(BackgroundColor {
                             color: normalized,
                             element_weight: *weight * ec.alpha,
+                            body: *weight >= 1.0,
+                            origin: m.start(),
                         });
                     }
                 }
@@ -334,6 +388,7 @@ fn extract_inline_style_colors(html: &str, colors: &mut Vec<BackgroundColor>) {
 fn extract_style_tag_colors(html: &str, colors: &mut Vec<BackgroundColor>) {
     for cap in STYLE_TAG_RE.captures_iter(html) {
         let style_content = &cap[1];
+        let base = cap.get(1).map_or(0, |m| m.start());
 
         let lower = style_content.to_lowercase();
         if !lower.contains("background") {
@@ -344,7 +399,8 @@ fn extract_style_tag_colors(html: &str, colors: &mut Vec<BackgroundColor>) {
         if let Some(body_cap) = BODY_CSS_RE.captures(style_content) {
             let body_styles = &body_cap[1];
             if body_styles.to_lowercase().contains("background") {
-                extract_all_colors_from_css(body_styles, 1.0, colors);
+                let origin = base + body_cap.get(0).map_or(0, |m| m.end());
+                extract_all_colors_from_css(body_styles, 1.0, true, origin, colors);
             }
         }
 
@@ -352,7 +408,8 @@ fn extract_style_tag_colors(html: &str, colors: &mut Vec<BackgroundColor>) {
         for class_cap in CLASS_CSS_RE.captures_iter(style_content) {
             let class_styles = &class_cap[1];
             if class_styles.to_lowercase().contains("background") {
-                extract_all_colors_from_css(class_styles, 0.3, colors);
+                let origin = base + class_cap.get(0).map_or(0, |m| m.end());
+                extract_all_colors_from_css(class_styles, 0.3, false, origin, colors);
             }
         }
 
@@ -368,14 +425,21 @@ fn extract_style_tag_colors(html: &str, colors: &mut Vec<BackgroundColor>) {
                     "div" => 0.4,
                     _ => 0.3,
                 };
-                extract_all_colors_from_css(elem_styles, weight, colors);
+                let origin = base + elem_cap.get(0).map_or(0, |m| m.end());
+                extract_all_colors_from_css(elem_styles, weight, tag == "body", origin, colors);
             }
         }
     }
 }
 
 /// Extract color values only from background/background-color properties in a CSS rule body.
-fn extract_all_colors_from_css(css: &str, weight: f32, colors: &mut Vec<BackgroundColor>) {
+fn extract_all_colors_from_css(
+    css: &str,
+    weight: f32,
+    body: bool,
+    origin: usize,
+    colors: &mut Vec<BackgroundColor>,
+) {
     let lower = css.to_lowercase();
 
     // Only extract colors from background/background-color property values,
@@ -389,6 +453,8 @@ fn extract_all_colors_from_css(css: &str, weight: f32, colors: &mut Vec<Backgrou
                 colors.push(BackgroundColor {
                     color,
                     element_weight: weight,
+                    body,
+                    origin,
                 });
             }
         }
@@ -399,6 +465,8 @@ fn extract_all_colors_from_css(css: &str, weight: f32, colors: &mut Vec<Backgrou
                 colors.push(BackgroundColor {
                     color,
                     element_weight: weight,
+                    body,
+                    origin,
                 });
             }
         }
@@ -413,6 +481,8 @@ fn extract_all_colors_from_css(css: &str, weight: f32, colors: &mut Vec<Backgrou
                 colors.push(BackgroundColor {
                     color,
                     element_weight: weight * alpha,
+                    body,
+                    origin,
                 });
             }
         }
@@ -427,6 +497,8 @@ fn extract_all_colors_from_css(css: &str, weight: f32, colors: &mut Vec<Backgrou
                 colors.push(BackgroundColor {
                     color,
                     element_weight: weight * alpha,
+                    body,
+                    origin,
                 });
             }
         }
@@ -438,6 +510,8 @@ fn extract_all_colors_from_css(css: &str, weight: f32, colors: &mut Vec<Backgrou
                 colors.push(BackgroundColor {
                     color: name.to_string(),
                     element_weight: weight,
+                    body,
+                    origin,
                 });
                 break;
             }
@@ -460,6 +534,8 @@ fn extract_bgcolor_attrs(html: &str, colors: &mut Vec<BackgroundColor>) {
                         colors.push(BackgroundColor {
                             color: normalized,
                             element_weight: *weight,
+                            body: *weight >= 1.0,
+                            origin: m.start(),
                         });
                     }
                 }
@@ -908,5 +984,103 @@ mod tests {
             "rgba in style tag on body should have weight ~0.5, got {}",
             colors[0].element_weight
         );
+    }
+    /// A newsletter laid out in many white tables, with a dark footer of a
+    /// few cells and divs: light, although the dark kinds of element (td and
+    /// div) outnumber the white one (table).
+    fn white_newsletter_with_dark_footer(tables: usize) -> String {
+        let mut html = String::from("<html><body>");
+        for i in 0..tables {
+            html.push_str(&format!(
+                r#"<table width="600" style="background-color: #ffffff"><tr><td>Section {i}</td></tr></table>"#
+            ));
+        }
+        html.push_str(
+            r#"<table><tr><td style="background-color: #333333">Footer</td>
+            <td style="background-color: #333333">Links</td>
+            <td style="background-color: #333333">Unsubscribe</td></tr></table>
+            <div style="background-color: #333333">Example Corp</div>
+            <div style="background-color: #333333">1 Main Street</div></body></html>"#,
+        );
+        html
+    }
+
+    #[test]
+    fn test_many_white_tables_outweigh_dark_footer() {
+        let html = white_newsletter_with_dark_footer(15);
+        assert_eq!(detect_email_theme(&html), Some(EmailTheme::Light));
+        // Each table is one element: all fifteen are kept.
+        let whites = extract_background_colors(&html).iter().filter(|c| c.color == "#ffffff").count();
+        assert_eq!(whites, 15);
+    }
+
+    #[test]
+    fn test_dark_mail_with_white_buttons_stays_dark() {
+        let html = r##"<html><body style="background-color: #121212">
+            <table style="background-color: #1a1a1a"><tr><td>Intro</td></tr></table>
+            <table style="background-color: #1a1a1a"><tr><td>News</td></tr></table>
+            <table style="background-color: #1a1a1a"><tr>
+                <td bgcolor="#ffffff" style="background-color: #ffffff">Buy</td>
+                <td bgcolor="#ffffff" style="background-color: #ffffff">Read</td>
+                <td bgcolor="#ffffff" style="background-color: #ffffff">Share</td>
+            </tr></table>
+        </body></html>"##;
+        assert_eq!(detect_email_theme(html), Some(EmailTheme::Dark));
+    }
+
+    #[test]
+    fn test_dark_body_outweighs_one_kind_of_white_element() {
+        // A dark body (the canvas) with only white buttons: still dark.
+        let html = r##"<html><body bgcolor="#101010"><table><tr>
+            <td style="background-color: #ffffff">A</td>
+            <td style="background-color: #ffffff">B</td>
+            <td style="background-color: #ffffff">C</td>
+            <td style="background-color: #ffffff">D</td>
+        </tr></table></body></html>"##;
+        assert_eq!(detect_email_theme(html), Some(EmailTheme::Dark));
+    }
+
+    #[test]
+    fn test_many_white_wrapper_tables_are_still_transparent() {
+        let html = r#"<html><body>
+            <table style="background-color:#ffffff"><tr><td>A</td></tr></table>
+            <table style="background-color:#ffffff"><tr><td>B</td></tr></table>
+            <table style="background-color:white"><tr><td>C</td></tr></table>
+        </body></html>"#;
+        assert_eq!(detect_email_theme(html), Some(EmailTheme::Transparent));
+    }
+
+    #[test]
+    fn test_two_dark_buttons_are_an_accent() {
+        let html = r##"<html><body><table><tr>
+            <td bgcolor="#2672ec">Yes</td><td bgcolor="#2672ec">No</td>
+        </tr></table></body></html>"##;
+        assert_eq!(detect_email_theme(html), Some(EmailTheme::Transparent));
+    }
+
+    #[test]
+    fn test_same_element_counts_once() {
+        // bgcolor and style (in two spellings) on one td: one element.
+        let html = r##"<html><body><table><tr><td bgcolor="white" style="background:#FFF; background-color:#ffffff">x</td></tr></table></body></html>"##;
+        assert_eq!(extract_background_colors(html).len(), 1);
+    }
+
+    #[test]
+    fn test_style_rules_count_per_rule() {
+        // body {} is one rule (not also an element rule); tbody and .mytd are
+        // not body or td rules; two td rules are two.
+        let html = r#"<html><head><style>
+            body { background-color: #101519; }
+            tbody { background-color: #ffffff; }
+            .mytd { background-color: #ffffff; }
+            td { background-color: #202020; }
+            table td { background-color: #202020; }
+        </style></head><body>Dark</body></html>"#;
+        let colors = extract_background_colors(html);
+        assert_eq!(colors.iter().filter(|c| c.body).count(), 1);
+        assert_eq!(colors.iter().filter(|c| c.color == "#202020").count(), 2);
+        let whites: Vec<f32> = colors.iter().filter(|c| c.color == "#ffffff").map(|c| c.element_weight).collect();
+        assert_eq!(whites, vec![0.3]);
+        assert_eq!(detect_email_theme(html), Some(EmailTheme::Dark));
     }
 }
