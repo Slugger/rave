@@ -169,7 +169,11 @@ export function MessageList() {
   const isMobile = useIsMobile();
   const autoOpenMessage = useUiStore((s) => s.autoOpenMessage);
   const autoOpenedFor = useRef<string | null>(null);
-  const newestUid = messages[0]?.uid;
+  // While a new folder (or year, account, filter) loads, the list still shows the
+  // previous one's rows (keepPreviousData): wait for the new rows, or the visit is
+  // spent on a message of the folder left behind.
+  const showingPrevious = !isTagView && folderQuery.isPlaceholderData;
+  const newestUid = showingPrevious ? undefined : messages[0]?.uid;
   useEffect(() => {
     // useIsMobile is false during the first render, so ask the browser directly.
     const phone = isMobile || window.matchMedia("(max-width: 767px)").matches;
