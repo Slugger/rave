@@ -85,7 +85,8 @@ that unit with a drop-in and says so.
 | `rave-admin export anna@example.com [file]` | Her home and Rave data as `.tar.gz` (Rave is frozen for the moment its database is copied). |
 | `rave-admin restore` / `purge` | Undo, or finish now, a deletion made in the web. |
 | `rave-admin backup /backups` | Stops Rave, copies users, mail, Rave data and settings, starts it again. |
-| `rave-admin update [version]` | Installs a release (default: the latest). |
+| `rave-admin update [version]` | Installs a release (default: the latest), with its `rave-admin` and configuration changes. |
+| `rave-admin migrate` | Applies configuration changes now (`update` does it by itself). |
 | `rave-admin rollback` | Back to the version before the last update. |
 | `rave-admin status` | Services, versions, health, users, disk use. |
 | `rave-admin mailhomes --fix` | Makes existing homes group-readable (after copying mail in by hand). |
@@ -108,6 +109,31 @@ with SQLite's backup API to `/var/backups/rave/pre-update-<time>-<old>-to-<new>/
 `/opt/rave/current` at the new version (`/opt/rave/previous` at the old one) and starts it. If
 the new version does not answer `/api/health` within 90 seconds, the databases and the old
 version are put back and started. The version before the previous one is removed.
+
+Before that, it replaces itself with the `rave-admin` of the release being installed (from
+`deploy/lxc/` at the release's tag on GitHub, or `RAVE_SOURCE`; it must start with the script's
+first line, name this repository and parse with `bash -n`, else the running one carries on) and
+runs that one, so an update brings its own steps.
+
+After a successful update it applies the **configuration changes** newer releases need around
+Rave, which `install.sh` would otherwise only write on a fresh install or a re-run. Each change
+checks for what it adds and is skipped when that is there, adds only that (the rest of a
+configuration you edited stays as it is), validates the result (`doveconf -n`, `sievec`) and puts
+the old file back if it is refused, reloads the service it changed, and says what it did. Done
+changes are recorded in `/etc/rave/config-migrations` and not made again, so something you
+removed on purpose stays removed (delete its line to apply it again). `rave-admin migrate` runs
+them by hand; a failed one is tried again by the next `migrate` or `update`. So far:
+
+| Change | What it does |
+|---|---|
+| `dovecot-rave-flags` | Adds the `rave_flags` `sieve_before` block to `/etc/dovecot/dovecot.conf` (after the user's `sieve_script`; the file before is kept as `dovecot.conf.before-rave-flags-<time>`), writes and compiles `/etc/dovecot/sieve/rave-flags.sieve`, reloads Dovecot: fetched mail keeps its read, starred and answered state over LMTP. A `dovecot.conf` that `install.sh` did not write is not changed; the block to add is printed instead. |
+
+A `rave-admin` older than this cannot replace itself. Fetch the new one once, then update:
+
+```bash
+curl -fsSL -o /usr/local/sbin/rave-admin https://raw.githubusercontent.com/henrikekblad/rave/main/deploy/lxc/rave-admin
+rave-admin update
+```
 
 `rave-admin rollback` goes back to the previous version and restores the databases copied
 before that update (Rave's migrations only go forward; settings changed since the update are
@@ -158,5 +184,8 @@ a filter saved over ManageSieve; mail delivered over LMTP, filed by Sieve and li
 Tika text and OCR (Swedish) extraction; web password change; a user added in the web getting
 a group-readable home; export in the web and with `rave-admin`; backup; `deluser`; update,
 a refused tarball with a wrong checksum, rollback with the databases restored; and re-running
-`install.sh`. `proxmox-rave.sh` has a dry run: `DRY_RUN=1 bash proxmox-rave.sh` prints the
+`install.sh`. `./test.sh` (offline, no root) checks the configuration changes against a scratch
+directory: added once, nothing else in an edited `dovecot.conf` changed, the old file back when
+Dovecot refuses it, and `update` replacing `rave-admin` with the release's and running it; and
+that `install.sh` and `rave-admin` write the same block and script. `proxmox-rave.sh` has a dry run: `DRY_RUN=1 bash proxmox-rave.sh` prints the
 `pveam`/`pct` commands without a Proxmox host.

@@ -12,7 +12,9 @@
 #   rave-admin restore <login>             undo a deletion made in the web
 #   rave-admin purge [<login>]             remove a user deleted in the web now
 #   rave-admin backup <dir>                a consistent copy of mail, users and data
-#   rave-admin update [<version>]          install a release (default: the latest)
+#   rave-admin update [<version>]          install a release (default: the latest),
+#                                          with its rave-admin and configuration changes
+#   rave-admin migrate                     apply configuration changes now (update does)
 #   rave-admin rollback                    go back to the version before the update
 #   rave-admin status                      services, version, health
 #   rave-admin mailhomes [--fix]           prepare new users' mail homes
@@ -24,15 +26,20 @@
 set -euo pipefail
 
 REPO=henrikekblad/rave
-CONF_DIR=/etc/rave
+# For the tests only (deploy/lxc/test.sh): every path below this directory.
+ROOT=${RAVE_ADMIN_ROOT:-}
+CONF_DIR=$ROOT/etc/rave
 RAVE_ENV=$CONF_DIR/rave.env
 INSTALL_CONF=$CONF_DIR/install.conf
-DATA_DIR=/var/lib/rave
-MAIL_ROOT=/srv/vmail
-PASSWD=/etc/dovecot/auth/passwd
-OPT=/opt/rave
-BACKUPS=/var/backups/rave
+DATA_DIR=$ROOT/var/lib/rave
+MAIL_ROOT=$ROOT/srv/vmail
+DOVECOT_DIR=$ROOT/etc/dovecot
+PASSWD=$DOVECOT_DIR/auth/passwd
+OPT=$ROOT/opt/rave
+BACKUPS=$ROOT/var/backups/rave
 BIN=$OPT/current/bin/rav-email-server
+# The command line as given, for running the updated rave-admin (refresh_self).
+ORIG_ARGS=("$@")
 
 die() {
   echo "rave-admin: $*" >&2
@@ -45,7 +52,7 @@ usage() {
   exit "${1:-0}"
 }
 
-[[ $EUID -eq 0 ]] || die "run as root"
+[[ $EUID -eq 0 || -n $ROOT ]] || die "run as root"
 
 YES=0 PASSWORD_STDIN=0 ADMIN=0 RESTART=1 INSTALL_ONLY=0 FIX=0
 ARGS=()
@@ -605,15 +612,221 @@ prune() {
     while read -r d; do rm -rf "${BACKUPS:?}/$d"; done
 }
 
+# --- Configuration migrations ----------------------------------------------------------
+# install.sh writes the configuration around Rave (Dovecot, units...) for the
+# release it comes with; an update replaces Rave. What a newer release needs
+# in that configuration comes as a migration here: `rave-admin update` runs
+# them after a successful update, with the new release's rave-admin
+# (refresh_self), and `rave-admin migrate` runs them by hand. Each migration
+#   - checks for what it adds and does nothing when it is there already,
+#   - changes nothing else in a file the administrator may have edited,
+#   - validates the result and puts the old file back when it is refused,
+#   - returns 0 when the configuration has it (then it is recorded in
+#     $MIGRATIONS_STATE and not run again, so something removed on purpose
+#     stays removed: delete its line there to run it again), 3 when it does
+#     not apply here (nothing recorded; it is looked at again next time), and
+#     anything else when it failed.
+MIGRATIONS_STATE=$CONF_DIR/config-migrations
+MIGRATIONS=(dovecot-rave-flags)
+
+# The text install.sh writes too (in its dovecot.conf and rave-flags.sieve
+# heredocs): deploy/lxc/test.sh checks the two are the same.
+rave_flags_block() {
+  cat <<'EOF'
+# Before the user's own script: fetched mail keeps its read, starred and
+# answered state (Rave's X-Rave-Flags header; see rave-flags.sieve).
+sieve_script rave_flags {
+  type = before
+  driver = file
+  path = /etc/dovecot/sieve/rave-flags.sieve
+}
+EOF
+}
+
+rave_flags_sieve() {
+  cat <<'EOF'
+# Written by Rave (deploy/lxc: install.sh, rave-admin update); both rewrite this file.
+# Rave puts X-Rave-Flags on the fetched mail it delivers over LMTP, after
+# removing any copy a message came with.
+require "imap4flags";
+if header :contains "X-Rave-Flags" "seen" { addflag "\\Seen"; }
+if header :contains "X-Rave-Flags" "flagged" { addflag "\\Flagged"; }
+if header :contains "X-Rave-Flags" "answered" { addflag "\\Answered"; }
+EOF
+}
+
+mlog() { echo "rave-admin: config: $*"; }
+
+reload_dovecot() {
+  systemctl is-active -q dovecot 2>/dev/null || return 0
+  if systemctl reload dovecot 2>/dev/null || systemctl restart dovecot; then
+    mlog "reloaded Dovecot"
+  else
+    note "Dovecot did not reload (journalctl -u dovecot)"
+    return 1
+  fi
+}
+
+# After 0.8.0: the sieve_before script that keeps fetched mail's read, starred and
+# answered state over LMTP (X-Rave-Flags).
+migrate_dovecot_rave_flags() {
+  local conf=$DOVECOT_DIR/dovecot.conf dir=$DOVECOT_DIR/sieve
+  local script=$dir/rave-flags.sieve want stamp
+  local conf_backup="" script_backup="" script_new=0 conf_changed=0 script_changed=0
+  if [[ ! -f $conf ]]; then
+    note "config: no $conf: the flags script for fetched mail is not set up (rerun install.sh)"
+    return 3
+  fi
+  stamp=$(date +%Y%m%d-%H%M%S)
+  want=$(rave_flags_sieve)
+
+  # The script: written when missing or when it is an older one of ours; one
+  # the administrator wrote is left as it is.
+  if [[ ! -e $script ]]; then
+    script_new=1 script_changed=1
+  elif [[ $(head -n 1 "$script") == '# Written by Rave'* && $(<"$script") != "$want" ]]; then
+    script_changed=1
+    script_backup=$(mktemp "$dir/.rave-flags.sieve.XXXXXX")
+    cp -p "$script" "$script_backup"
+  fi
+  if ((script_changed)); then
+    mkdir -p "$dir"
+    printf '%s\n' "$want" >"$script.tmp"
+    chmod 0644 "$script.tmp"
+    mv -f "$script.tmp" "$script"
+    mlog "wrote $script"
+  fi
+
+  # The block in dovecot.conf: added after the user's sieve_script, nothing else touched.
+  if ! grep -Eq '^[[:space:]]*sieve_script[[:space:]]+rave_flags([[:space:]{]|$)' "$conf"; then
+    if ! grep -q 'Written by Rave' "$conf"; then
+      note "config: $conf is not the one install.sh wrote; add this to it yourself, then: doveconf -n && systemctl reload dovecot"
+      rave_flags_block | sed 's/^/    /' >&2
+      return 3
+    fi
+    conf_backup=$conf.before-rave-flags-$stamp
+    cp -p "$conf" "$conf_backup"
+    local tmp
+    tmp=$(mktemp "$DOVECOT_DIR/.dovecot.conf.XXXXXX")
+    cp -p "$conf" "$tmp"
+    BLOCK=$(rave_flags_block) awk '
+      { print }
+      !done && /^[[:space:]]*sieve_script[[:space:]]+personal[[:space:]]*\{/ { inside = 1; next }
+      inside && /^[[:space:]]*}[[:space:]]*$/ { print ENVIRON["BLOCK"]; inside = 0; done = 1 }
+      END { if (!done) { print ""; print ENVIRON["BLOCK"] } }' "$conf" >"$tmp"
+    mv -f "$tmp" "$conf"
+    conf_changed=1
+    mlog "added the rave_flags sieve_before block to $conf (the file before: $conf_backup)"
+  fi
+
+  # Compile when the script is new, changed or never compiled.
+  local failed=""
+  if ((script_changed)) || [[ ! -e ${script%.sieve}.svbin || $script -nt ${script%.sieve}.svbin ]]; then
+    if sievec -c "$conf" "$script"; then
+      mlog "compiled $script"
+      script_changed=1
+    else
+      failed="sievec does not accept $script"
+    fi
+  fi
+  if [[ -z $failed ]] && ((conf_changed || script_changed)) && ! doveconf -c "$conf" -n >/dev/null; then
+    failed="Dovecot does not accept the configuration (doveconf -n)"
+  fi
+  if [[ -n $failed ]]; then
+    note "config: $failed; putting the previous files back"
+    if ((conf_changed)); then cp -p "$conf_backup" "$conf"; fi
+    if ((script_new)); then
+      rm -f "$script" "${script%.sieve}.svbin"
+    elif [[ -n $script_backup ]]; then
+      mv -f "$script_backup" "$script"
+    fi
+    return 1
+  fi
+  [[ -n $script_backup ]] && rm -f "$script_backup"
+  if ((conf_changed || script_changed)); then
+    reload_dovecot || return 1
+    mlog "fetched mail now keeps its read, starred and answered state over LMTP"
+  fi
+  return 0
+}
+
+# Run the migrations not recorded yet. Returns 1 when one failed.
+run_config_migrations() {
+  local m rc failed=0
+  for m in "${MIGRATIONS[@]}"; do
+    [[ -f $MIGRATIONS_STATE ]] && grep -q "^$m " "$MIGRATIONS_STATE" && continue
+    rc=0
+    "migrate_${m//-/_}" || rc=$?
+    case $rc in
+      0)
+        mkdir -p "$CONF_DIR"
+        printf '%s %s %s\n' "$m" "$(date -Is)" "$(current_version)" >>"$MIGRATIONS_STATE"
+        ;;
+      3) ;;
+      *)
+        note "config: $m failed; it is tried again by rave-admin migrate and the next update"
+        failed=1
+        ;;
+    esac
+  done
+  return "$failed"
+}
+
+cmd_migrate() {
+  run_config_migrations || die "a configuration change failed (above)"
+  echo "Configuration is up to date (done: $MIGRATIONS_STATE)."
+}
+
+# Replace this script with the rave-admin of the release being installed and
+# run that one instead, so the update brings its own migrations and steps.
+# Checked like install.sh checks it: the right first line, the repository it
+# belongs to, and bash can parse it. A failed download keeps this one.
+refresh_self() {
+  local ver=$1 src self tmp
+  [[ -n ${RAVE_ADMIN_REFRESHED:-} ]] && return 0
+  self=$(readlink -f "${BASH_SOURCE[0]}")
+  src=${RAVE_SOURCE:-https://raw.githubusercontent.com/$REPO/v$ver/deploy/lxc}
+  tmp=$(mktemp "$(dirname "$self")/.rave-admin.XXXXXX")
+  if ! curl -fsSL --retry 3 -o "$tmp" "$src/rave-admin"; then
+    rm -f "$tmp"
+    note "could not download rave-admin $ver from $src; updating with this one"
+    return 0
+  fi
+  if [[ $(head -n 1 "$tmp") != '#!/usr/bin/env bash' ]] || ! grep -qx "REPO=$REPO" "$tmp" || ! bash -n "$tmp" 2>/dev/null; then
+    rm -f "$tmp"
+    note "$src/rave-admin is not the script; updating with this one"
+    return 0
+  fi
+  if cmp -s "$tmp" "$self"; then
+    rm -f "$tmp"
+    return 0
+  fi
+  chmod 0755 "$tmp"
+  mv -f "$tmp" "$self"
+  echo "Updated rave-admin to the one of Rave $ver ($self)."
+  export RAVE_ADMIN_REFRESHED=$ver
+  exec "$self" "${ORIG_ARGS[@]}"
+}
+
 cmd_update() {
   local ver=${1:-latest} cur asked
   ver=${ver#v}
   asked=$ver
-  [[ $ver == latest ]] && ver=$(latest_version)
+  if [[ $ver == latest ]]; then
+    # After refresh_self: the version the previous rave-admin found.
+    ver=${RAVE_ADMIN_REFRESHED:-}
+    [[ -n $ver ]] || ver=$(latest_version)
+  fi
   [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || die "'$ver' is not a version (1.2.3)"
   cur=$(current_version)
+  # This release's rave-admin, unless install.sh runs us (it brings its own)
+  # or the release is older than what runs.
+  if ((!INSTALL_ONLY)) && [[ -z $cur || $(printf '%s\n%s\n' "$ver" "$cur" | sort -V | tail -n 1) == "$ver" ]]; then
+    refresh_self "$ver"
+  fi
   if [[ $ver == "$cur" && -x $OPT/$cur/bin/rav-email-server ]]; then
     echo "Rave $ver is installed already."
+    ((INSTALL_ONLY)) || run_config_migrations || die "a configuration change failed (above); fix it and run: rave-admin migrate"
     return 0
   fi
   # Older than what runs: its database migrations are behind, so only on purpose.
@@ -632,6 +845,7 @@ cmd_update() {
       systemctl restart rave
       wait_healthy 90 || die "Rave $ver does not answer (journalctl -u rave)"
     fi
+    ((INSTALL_ONLY)) || run_config_migrations || die "a configuration change failed (above); fix it and run: rave-admin migrate"
     return 0
   fi
 
@@ -663,6 +877,8 @@ cmd_update() {
   fi
   prune
   echo "Updated Rave $cur → $ver. Go back with: rave-admin rollback"
+  run_config_migrations ||
+    die "Rave $ver runs, but a configuration change failed (above); fix it and run: rave-admin migrate"
 }
 
 cmd_rollback() {
@@ -726,6 +942,7 @@ case $cmd in
   purge) cmd_purge "$@" ;;
   backup) cmd_backup "$@" ;;
   update) cmd_update "$@" ;;
+  migrate) cmd_migrate ;;
   rollback) cmd_rollback ;;
   status) cmd_status ;;
   mailhomes) cmd_mailhomes ;;

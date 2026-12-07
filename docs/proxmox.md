@@ -85,6 +85,9 @@ pct exec <id> -- rave-admin update
 
 It downloads the newest release, checks its SHA-256 checksum, copies Rave's databases, switches
 to the new version and starts it, and goes back by itself if the new version does not start.
+It also brings the release's `rave-admin` and applies the configuration changes the release needs
+(for example in Dovecot's configuration), leaving the rest of a configuration you edited alone
+([details](../deploy/lxc/README.md#updating)).
 `rave-admin rollback` returns to the previous version later. Debian's packages update with
 `apt update && apt upgrade` in the container.
 

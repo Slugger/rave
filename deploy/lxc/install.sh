@@ -410,7 +410,7 @@ sieve_script personal {
   active_path = ~/.dovecot.sieve
 }
 # Before the user's own script: fetched mail keeps its read, starred and
-# answered state (Rave's X-Rave-Flags header, written below).
+# answered state (Rave's X-Rave-Flags header; see rave-flags.sieve).
 sieve_script rave_flags {
   type = before
   driver = file
@@ -435,13 +435,15 @@ service doveadm {
 EOF
 (umask 077 && printf 'doveadm_api_key = %s\n' "$DOVEADM_KEY" >/etc/dovecot/rave-secrets.conf)
 chmod 0600 /etc/dovecot/rave-secrets.conf
-# The sieve_before script (the same as the Docker stack's, dovecot/start.sh):
-# Rave puts X-Rave-Flags on the fetched mail it delivers over LMTP, after
-# removing any copy a message came with. Compiled here, as Dovecot cannot
-# write next to it while delivering.
+# The sieve_before script (the same as the Docker stack's, dovecot/start.sh).
+# Compiled here, as Dovecot cannot write next to it while delivering. The
+# block above and this script are also in rave-admin (its migration for
+# installs made before them); deploy/lxc/test.sh checks they are the same.
 mkdir -p /etc/dovecot/sieve
 cat >/etc/dovecot/sieve/rave-flags.sieve <<'SIEVE'
-# Written by Rave's install.sh (deploy/lxc); rerunning it rewrites this file.
+# Written by Rave (deploy/lxc: install.sh, rave-admin update); both rewrite this file.
+# Rave puts X-Rave-Flags on the fetched mail it delivers over LMTP, after
+# removing any copy a message came with.
 require "imap4flags";
 if header :contains "X-Rave-Flags" "seen" { addflag "\\Seen"; }
 if header :contains "X-Rave-Flags" "flagged" { addflag "\\Flagged"; }
