@@ -50,7 +50,8 @@ It answers on `http://127.0.0.1:3001`. `.env.example` sets `ENVIRONMENT=producti
 need HTTPS; for a quick test over plain HTTP set `ENVIRONMENT=development`. People sign in with
 their own mail login. Attachment search needs a Tika server
 ([attachment search](attachment-search.md)); [existing mail server](mail-server.md)
-lists what your mail server adds (IMAP NOTIFY, ManageSieve, LMTP).
+lists what your mail server adds (IMAP NOTIFY, ManageSieve, LMTP). On a Virtualmin server, run it with
+Podman: [Virtualmin](virtualmin.md).
 
 ## Moving in
 

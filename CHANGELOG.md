@@ -8,6 +8,10 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Docs: Rave with Podman on a Virtualmin server** ([docs/virtualmin.md](docs/virtualmin.md)):
+  the settings for Virtualmin's Dovecot and Postfix, a Quadlet unit (rootful and rootless),
+  Virtualmin's proxy with WebSockets, backups and `podman auto-update`. Tested on Virtualmin 8.3
+  and Debian 13.
 - **Wide HTML mails fit the reading pane**: a newsletter built with fixed-width tables (typically
   600 px) that is wider than the pane is shrunk to fit it, as Gmail and Apple Mail do, instead of
   scrolling sideways; never below 50 %, beyond which it scrolls as before. Mails that fit are left
