@@ -33,8 +33,11 @@ and settings. Do not type anything personal.</p>
   next reset at the latest).</li>
   <li><strong>Logs</strong>: failed sign-ins are logged with the address that was tried; the server's logs
   are capped at about 30 MB and the oldest entries are overwritten.</li>
+  <li><strong>Visit counts</strong>: the reverse proxy in front of the demo logs each page load (IP address,
+  time, path) for a few days, until its log rotates; from it only the number of visits and visitors per day is
+  kept.</li>
 </ul>
-<p>Nothing is shared with anyone, sold or used for advertising, and there are no analytics or
+<p>Nothing is shared with anyone, sold or used for advertising, and there are no analytics services or
 third-party resources.</p>
 
 <h2>Terms</h2>
