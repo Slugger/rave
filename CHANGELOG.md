@@ -21,6 +21,23 @@ version may change configuration or behaviour. Details of each change are in
   content is handed to agents as marked, untrusted data; per-token rate limits; badge tokens get
   no MCP access. `MCP_ENABLED` (default `true`) turns it off server-wide; the demo refuses it.
   Changing your password revokes agent tokens.
+  Tightened before release (migration V090): `send_draft` sends only drafts an agent made
+  (recorded with the draft), from the stored draft rather than the display copy, and drafts are
+  listed without their Message-ID; an invitation answer that goes by mail needs `mail.send` too,
+  counts as a send and is refused unless the organizer sent the mail; handler errors and other
+  mail-derived text reach the agent only inside the untrusted-data markers, and long results are
+  shortened before wrapping so the markers always close; `snooze` answers with a count only. The
+  call limit is taken before scope checks, rate-limited calls write one *limited* audit row a
+  minute, the log is pruned at 30 days or 50 000 rows, and sends and invitation answers are
+  logged with their recipients, subject (80 characters), Outbox id or organizer (never bodies).
+  At most 4 requests per token at once. Tokens unused for 90 days expire (shown in Settings),
+  are refused while an administrator-set password must be changed, and every tool is suspended
+  after the mail server rejects the kept login until the user signs in again; only a successful
+  mail-server tool keeps that login alive. Agents use the kept login only for the configured
+  mail server, and never create a database for a user without one. Only failed bearer attempts
+  are throttled per address (a valid token passes; badge tokens too). The `Origin` check compares
+  scheme, host and port and believes `X-Forwarded-Host` only from `TRUSTED_PROXIES`. The Claude
+  Code snippet reads the token at a hidden prompt instead of putting it on the command line.
 - Drafts keep their From identity: saving a draft writes the chosen identity as its From, and
   reopening it from Drafts picks that identity again.
 

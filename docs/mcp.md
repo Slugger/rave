@@ -21,9 +21,14 @@ only the permissions you choose, and that you can revoke at any time.
 **Claude Code**
 
 ```bash
+read -rs RAVE_MCP_TOKEN
 claude mcp add --transport http rave https://mail.example.com/api/mcp \
-  --header "Authorization: Bearer rave_…"
+  --header "Authorization: Bearer $RAVE_MCP_TOKEN"
 ```
+
+Paste the token at the first line's prompt and press Enter: it is not shown, and it stays out of
+your shell history (a token typed into the `claude mcp add` command itself would be saved there).
+Claude Code then keeps it in its own settings.
 
 **Claude Desktop** (`claude_desktop_config.json`, through `mcp-remote`):
 
@@ -52,10 +57,20 @@ Connectors on claude.ai need OAuth, which Rave does not offer yet; see the
 The token itself cannot log in to your mail server. Tools that need the mail server (reading a
 message, saving a draft, moving mail) use the login Rave already keeps for background work (push
 notifications, scheduled sending; see `BACKGROUND_WATCH` in [configuration](configuration.md)):
-the one from your last Rave session. An agent using Rave counts as a client, so that login is
-kept while you use it. If Rave holds no login (you signed out everywhere, or the server runs with
-`BACKGROUND_WATCH=false`), those tools tell the agent to ask you to sign in to Rave once;
-searching, folders, contacts and the calendar still work.
+the one from your last Rave session. An agent that uses the mail server counts as a client, so
+that login is kept while it does (only tool calls that need the mail server and succeed count;
+`ping`, searching and the calendar do not keep it alive). If Rave holds no login (you signed out
+everywhere, your session timed out, or the server runs with `BACKGROUND_WATCH=false`), those tools
+tell the agent to ask you to sign in to Rave once; searching, folders, contacts and the calendar
+still work.
+
+If the mail server **rejects** the kept login (your password was changed somewhere else), agents
+are suspended: every tool is refused, telling the agent to ask you to sign in to Rave again. Your
+tokens are not revoked; signing in to Rave with the current password lifts the suspension.
+
+Agents use only the server's configured mail server. If you sign in to Rave with a mail server of
+your own (`ALLOW_CUSTOM_MAIL_SERVERS`), the tools that need the mail server are not available to
+agents, so your password is never sent to another server.
 
 ## Scopes
 
@@ -64,9 +79,13 @@ searching, folders, contacts and the calendar still work.
 | `mail.read` | Read mail | `search_mail`, `get_message`, `get_thread`, `get_attachment_text`, `list_folders`, `list_accounts`, `lookup_contact` |
 | `mail.draft` | Write drafts | `create_draft`, `draft_reply` |
 | `mail.organize` | Organise mail | `move`, `archive`, `set_flags`, `add_tags`, `remove_tags`, `snooze` |
-| `mail.send` | Send drafts | `send_draft` |
+| `mail.send` | Send drafts | `send_draft` (only drafts an agent made); also needed for invitation answers that go by mail |
 | `calendar.read` | Read calendar | `list_events`, `find_free_time` |
 | `calendar.write` | Change calendar | `create_event`, `respond_to_invitation` |
+
+`respond_to_invitation` answers through the calendar when it can (Google, Microsoft, a CalDAV
+server that schedules): that needs only `calendar.write`. When the answer has to be mailed to the
+organizer it is a send: it needs `mail.send` as well and counts against the send limit.
 
 An agent sees only the tools its token allows. Badge tokens (Settings → Security → App tokens,
 see [badge API](badge-api.md)) are separate: they cannot use MCP, and agent tokens cannot read
@@ -95,33 +114,52 @@ UID.
   your default). The draft keeps that From when you open it in Rave.
 - **`move`**, **`archive`**, **`set_flags`** (read/unread, starred), **`add_tags`**,
   **`remove_tags`** (existing tags), **`snooze`**: at most 100 messages per call.
-- **`send_draft`**: sends a draft that is already in Drafts, as it is there. It goes through the
+- **`send_draft`**: sends a draft an agent made with `create_draft` or `draft_reply` and that is
+  still in Drafts, as it is stored there (its own text and HTML, not the copy Rave shows). **An
+  agent sends only drafts agents made; your own drafts you send yourself.** It goes through the
   Outbox and waits at least a minute (or your undo-send delay if longer), so you can still cancel
-  it there. There is no tool that sends text in one step, and none that forwards.
+  it there. There is no tool that sends text in one step, and none that forwards. Messages in
+  Drafts are shown without their Message-ID (it carries the draft's id).
 - **`list_events`** (your calendars, recurring events expanded, at most 200),
   **`find_free_time`** (free stretches within working hours, all-day events not counted as busy).
 - **`create_event`**: an event in Rave's own calendar, without attendees (so no invitations).
 - **`respond_to_invitation`**: accept, tentatively accept or decline, either an event in a
   connected calendar or an invitation mail. The organizer is told (by their calendar or by a
-  reply mail), as when you answer in Rave.
+  reply mail), as when you answer in Rave. A reply mail needs `mail.send` too (see
+  [Scopes](#scopes)), and is refused when the invitation's organizer is not the mail's From or
+  Sender (the reply would go to an address the sender chose).
 
 ## Security model
 
 - **Tokens** are `rave_<id>_<secret>` with 256 random bits, shown once and stored as SHA-256,
   limited to 10 per user (badge and agent tokens together). Revoke one in Settings → AI agents;
   it stops working at once. Changing your password in Rave revokes all agent tokens (not badge
-  tokens). An administrator disabling, resetting or deleting a user revokes all their tokens.
+  tokens). An administrator disabling, resetting or deleting a user revokes all their tokens;
+  while a user has to change a password an administrator set, their tokens are refused.
+- **Idle expiry**: an agent token unused for 90 days stops working, and Settings → AI agents
+  shows it as expired; create a new one. (Badge tokens do not expire.)
+- **Suspension**: when the mail server rejects the login Rave keeps, agents are refused until
+  you sign in to Rave again (see [The mail login](#the-mail-login)).
 - **Least privilege**: scopes per token; the default cannot send, organise or change the
   calendar.
-- **Limits**: 60 tool calls per minute and 10 sends per hour per token; wrong tokens count
-  against the per-address limit shared with the badge API (20 per 10 minutes, then 429).
-  Results are capped (rows, messages, characters).
+- **Limits**: 60 tool calls per minute per token, counted before anything else (unknown tools
+  and calls outside the token's scopes count too); 10 sends per hour per token (`send_draft` and
+  invitation answers by mail together); at most 4 requests of one token at a time (more get 429).
+  Wrong tokens count against the per-address limit shared with the badge API (20 per 10 minutes,
+  then 429); only failures are throttled, so a valid token still works from that address.
+  Results are capped (rows, messages, characters), and a long result is shortened before it is
+  wrapped, so the untrusted-data markers always close.
 - **Activity log**: every tool call (also refused ones) is logged with the token, the tool, a
   summary of its arguments (no message bodies; long values cut short), the outcome, how many
-  results and how long it took. Settings → AI agents shows the latest 100; entries are kept 30
-  days.
-- **No cookies**: the endpoint takes only the bearer token, so a web page cannot use your
-  browser session on it. Requests that carry an `Origin` header of another site are refused.
+  results and how long it took. A sent draft is logged with its recipients (addresses only), its
+  subject (cut at 80 characters) and the Outbox id; an invitation answer with the organizer's
+  address and how it went (`mail`, `google`, `caldav`, `microsoft`). Calls refused by the rate
+  limit write one *limited* entry per minute, however many there were. Settings → AI agents shows
+  the latest 100; entries are kept 30 days (at most 50 000 per user).
+- **No cookies**: the endpoint takes only the bearer token, and that is what keeps web pages
+  out: a page in your browser cannot use your Rave session on it. As a second line, a request
+  whose `Origin` is not Rave itself (scheme, host and port; `X-Forwarded-Host` and
+  `X-Forwarded-Proto` count only from a proxy in `TRUSTED_PROXIES`) is refused.
 - `MCP_ENABLED=false` turns the endpoint and agent tokens off for the whole server (see
   [configuration](configuration.md)). The public demo (`DEMO_MODE`) refuses MCP entirely.
 
@@ -136,8 +174,11 @@ text can do:
 - Results wrap that content between `<<<UNTRUSTED_DATA id=…>>>` and
   `<<<END_UNTRUSTED_DATA id=…>>>` markers with a random id per result; content that contains the
   marker text is escaped, so it cannot close the block or fake a new one.
-- The tools themselves cannot forward mail or send anything that is not already a draft, and a
-  send waits in the Outbox where you can cancel it.
+- Errors that can quote mail (a handler's reason, an attachment name, a header) are wrapped the
+  same way.
+- The tools cannot forward mail. They send only with `mail.send`: drafts an agent made, which
+  wait in the Outbox where you can cancel them, and invitation answers mailed to the organizer
+  who sent the invitation. Both count against the send limit.
 
 These reduce the risk; they do not remove it. A model can still be talked into misusing the
 tools it has. So:
