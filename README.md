@@ -44,6 +44,9 @@ author on a 125,000-message archive; expect configuration changes between minor 
   subscriptions, recurring events and invitations ([calendar](docs/calendar.md)).
 - **Feels familiar:** keyboard shortcuts as in Gmail, Outlook or Thunderbird
   ([list](docs/keyboard-shortcuts.md)), the inbox split per account, quick filters, 11 languages.
+- **AI agents (MCP):** Claude and other MCP clients can search, read, draft replies and organise
+  mail with the permissions you give each token; sending is off unless you allow it
+  ([how it works](docs/mcp.md)).
 - **Phone and desktop:** an installable PWA with push notifications, and an Android app
   ([which does what](docs/apps.md)).
 - **A Docker stack:** Rave, a preconfigured Dovecot and Apache Tika in one Compose file, or Rave
