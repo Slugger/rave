@@ -1502,6 +1502,61 @@
 
         let messages = json["messages"].as_array().unwrap();
         assert_eq!(messages.len(), 2);
+        // Synced while opening (nothing cached before): the folder's count
+        // comes along, agreeing with the one unread row.
+        assert_eq!(json["folder_unread"], 1);
+    }
+
+    /// The list brings the folder's unread count, counted from the same cache
+    /// as the rows' unread dots: mail stored without the folder list hearing
+    /// of it (its stored count still 0) shows up in both at once.
+    #[tokio::test]
+    async fn list_brings_the_folder_unread_count_of_its_rows() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let dd = data_dir.path().to_str().unwrap();
+        let config = test_config_with_imap(static_dir.path().to_str().unwrap(), dd);
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let cipher = crate::folder_cipher::FolderCipher::from_session_token(&token);
+        let inbox_id = cipher.encrypt("INBOX");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(dd, &user_hash);
+        {
+            let conn = test_open_db(dd, &user_hash);
+            crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name: "INBOX", delimiter: Some("/"), parent: None, flags_csv: "", is_subscribed: true, total_count: 3, unread_count: 0, uid_validity: 7, highest_modseq: 0 }).unwrap();
+            for (uid, flags) in [(1, "\\Seen"), (2, ""), (3, "")] {
+                crate::db::messages::upsert_message(&conn, "INBOX", uid, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "S", from_address: "a@example.com", from_name: "A", to_json: "[]", cc_json: "[]", date: "", date_epoch: i64::from(uid), flags_csv: flags, size: 1, has_attachments: false, snippet: "", reaction: None }).unwrap();
+            }
+            conn.execute("UPDATE folders SET messages_updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')", []).unwrap();
+        }
+        // The cache is fresh: no IMAP call is needed.
+        let mock = MockImapClient::new().with_error(crate::imap::error::ImapError::AuthenticationFailed);
+        let imap_client: Arc<dyn ImapClient> = Arc::new(mock);
+        let app = create_router(AppServices { config, store, imap_client, search_engine: test_search_engine(dd), db_pool_manager: test_db_pool_manager(dd), ..test_services("/tmp") });
+
+        let list = |folder_id: crate::folder_cipher::FolderId| {
+            let app = app.clone();
+            let mut req = Request::builder()
+                .uri(format!("/api/folders/{folder_id}/messages?page=0&per_page=50"))
+                .header("x-requested-with", "XMLHttpRequest");
+            for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+                req = req.header(name, value);
+            }
+            async move {
+                let response = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap()
+            }
+        };
+
+        let json = list(inbox_id).await;
+        let dots = json["messages"].as_array().unwrap().iter().filter(|m| m["unread_count"].as_u64() > Some(0)).count();
+        assert_eq!(dots, 2);
+        assert_eq!(json["folder_unread"], 2, "the count agrees with the unread rows");
+        let conn = test_open_db(dd, &user_hash);
+        assert_eq!(crate::db::folders::get_folder(&conn, "INBOX").unwrap().unwrap().unread_count, 2, "and is stored for the folder list");
     }
 
     #[tokio::test]

@@ -27,3 +27,20 @@ export function resolveFolderId(queryClient: QueryClient, name: string): FolderI
   }
   return id;
 }
+
+/**
+ * Bring the folder list's unread count for `folder` in line with a message
+ * list page just read (`folder_unread`, counted by the server from the same
+ * cache as the rows' unread dots). Mail the folder list has not heard of yet,
+ * such as mail synced while the folder was opened, otherwise showed unread
+ * rows under a folder without a count. Skipped while a mutation runs: its
+ * optimistic count is newer than the page. Leaves the cache untouched when
+ * the count already agrees.
+ */
+export function applyFolderUnread(queryClient: QueryClient, folder: string, unread: number | undefined): void {
+  if (unread === undefined || queryClient.isMutating() > 0) return;
+  queryClient.setQueryData<FoldersResponse>(["folders"], (old) => {
+    if (!old?.folders.some((f) => f.name === folder && f.unread_count !== unread)) return undefined;
+    return { ...old, folders: old.folders.map((f) => (f.name === folder ? { ...f, unread_count: unread } : f)) };
+  });
+}

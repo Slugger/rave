@@ -13,7 +13,7 @@ import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { apiGet, apiPatch, apiPost, apiDelete } from "@/lib/api";
 import { useWsStatus } from "@/lib/ws-context";
 import { useUiStore } from "@/stores/useUiStore";
-import { resolveFolderId } from "@/lib/folders";
+import { applyFolderUnread, resolveFolderId } from "@/lib/folders";
 import { useFolders } from "@/hooks/useFolders";
 import { noteOwnFlagChange } from "@/lib/ownFlagChanges";
 import type { FoldersResponse } from "@/types/folder";
@@ -52,12 +52,16 @@ export function useMessages(folder: string, scope: ListScope | number | null = n
     queryKey: messageListKey(folder, scope),
     // Conversation view off: one row per message. Read when fetching; a
     // change of the setting drops the cached lists (applyConversationView).
-    queryFn: ({ pageParam = 0 }) =>
-      apiGet<MessagesResponse>(
+    queryFn: async ({ pageParam = 0 }) => {
+      const page = await apiGet<MessagesResponse>(
         `/folders/${encodeURIComponent(resolveFolderId(queryClient, folder))}/messages?page=${pageParam}&per_page=${PER_PAGE}${
           useUiStore.getState().conversationView ? "" : "&threads=false"
         }${listScopeParams(scope)}`,
-      ),
+      );
+      // The folder's count agrees with the rows' unread dots.
+      applyFolderUnread(queryClient, folder, page.folder_unread);
+      return page;
+    },
     initialPageParam: 0,
     getNextPageParam: (lastPage) => {
       const fetched = (lastPage.page + 1) * lastPage.per_page;

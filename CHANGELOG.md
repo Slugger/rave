@@ -16,6 +16,10 @@ version may change configuration or behaviour. Details of each change are in
   flags before the user's filters run; the filters' `fileinto` and keep store them. Existing LXC
   installs get it by running `install.sh` again, the stack with the updated `dovecot/` files. Mail
   already fetched is not changed.
+- **A folder's unread count agrees with the list's unread dots**: a list that came with mail the
+  folder list had not heard of (synced while the folder was opened, with no event to refresh the
+  folder list) showed unread rows under a folder without a count. The list now brings the folder's
+  count, counted from the same cache.
 
 ## [0.8.0] – 2026-12-07
 
