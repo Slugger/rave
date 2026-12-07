@@ -456,8 +456,9 @@ pub fn count_by_year(conn: &Connection, folder: &str, tz_offset_min: i32) -> Res
     Ok(years)
 }
 
-/// Store which connected account a message came from (`messages.fetched_from`,
-/// V085): its `X-Rave-Fetched-From` value, "" for mail that arrived directly.
+/// Store which connected account a message belongs to (`messages.fetched_from`,
+/// V085): the account's name as `fetch::source` classifies it (its
+/// `X-Rave-Fetched-From` header, else its recipients), "" for direct mail.
 /// `None` (headers not fetched) leaves it unknown.
 pub fn set_fetched_from(conn: &Connection, folder: &str, uid: u32, fetched_from: Option<&str>) -> Result<(), String> {
     let Some(value) = fetched_from else {
@@ -504,19 +505,30 @@ pub fn unread_by_source(conn: &Connection, folder: &str) -> Result<(std::collect
     Ok((unread, unknown))
 }
 
+/// A message whose source the backfill looks for: its uid, cached raw
+/// headers (when the body was opened or indexed) and To/Cc columns.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnknownSource {
+    pub uid: u32,
+    pub raw_headers: Option<String>,
+    pub to_json: String,
+    pub cc_json: String,
+}
+
 /// Up to `limit` messages of `folder` below uid `before` whose source is not
-/// known yet, newest first, with their cached raw headers (when the body was
-/// opened or indexed): the source backfill's next batch.
-pub fn unknown_source_batch(conn: &Connection, folder: &str, before: u32, limit: u32) -> Result<Vec<(u32, Option<String>)>, String> {
+/// known yet, newest first: the source backfill's next batch.
+pub fn unknown_source_batch(conn: &Connection, folder: &str, before: u32, limit: u32) -> Result<Vec<UnknownSource>, String> {
     let mut stmt = conn
         .prepare_cached(
-            "SELECT uid, raw_headers FROM messages
+            "SELECT uid, raw_headers, to_addresses, cc_addresses FROM messages
              WHERE folder = ?1 AND fetched_from IS NULL AND uid < ?2
              ORDER BY uid DESC LIMIT ?3",
         )
         .map_err(|e| format!("Failed to prepare source backfill: {e}"))?;
     let rows = stmt
-        .query_map(params![folder, i64::from(before), limit], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_map(params![folder, i64::from(before), limit], |r| {
+            Ok(UnknownSource { uid: r.get(0)?, raw_headers: r.get(1)?, to_json: r.get(2)?, cc_json: r.get(3)? })
+        })
         .map_err(|e| format!("Failed to query source backfill: {e}"))?;
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| format!("Failed to read source backfill row: {e}"))
 }
@@ -1785,8 +1797,9 @@ mod tests {
         }
         conn.execute("UPDATE messages SET raw_headers = 'X-Rave-Fetched-From: Gmail' WHERE uid = 6", []).unwrap();
         let batch = unknown_source_batch(&conn, "INBOX", u32::MAX, 3).unwrap();
-        assert_eq!(batch, vec![(7, None), (6, Some("X-Rave-Fetched-From: Gmail".to_string())), (5, None)]);
-        assert_eq!(unknown_source_batch(&conn, "INBOX", 5, 10).unwrap().iter().map(|(u, _)| *u).collect::<Vec<_>>(), vec![3, 2, 1]);
+        let short: Vec<(u32, Option<String>)> = batch.iter().map(|m| (m.uid, m.raw_headers.clone())).collect();
+        assert_eq!(short, vec![(7, None), (6, Some("X-Rave-Fetched-From: Gmail".to_string())), (5, None)]);
+        assert_eq!(unknown_source_batch(&conn, "INBOX", 5, 10).unwrap().iter().map(|m| m.uid).collect::<Vec<_>>(), vec![3, 2, 1]);
         // Only unknown rows change.
         let n = set_fetched_from_batch(&conn, "INBOX", &[(7, "Gmail".into()), (4, "Other".into()), (5, String::new())]).unwrap();
         assert_eq!(n, 2);
@@ -1821,12 +1834,16 @@ mod tests {
         }
         let unknown = plan("SELECT COUNT(*) FROM messages WHERE folder = ?1 AND fetched_from IS NULL");
         assert!(unknown.iter().any(|p| p.contains("idx_messages_folder_unknown_source")), "{unknown:?}");
-        let batch = plan("SELECT uid, raw_headers FROM messages WHERE folder = ?1 AND fetched_from IS NULL AND uid < 99 ORDER BY uid DESC LIMIT 5");
+        let batch = plan("SELECT uid, raw_headers, to_addresses, cc_addresses FROM messages WHERE folder = ?1 AND fetched_from IS NULL AND uid < 99 ORDER BY uid DESC LIMIT 5");
         assert!(batch.iter().any(|p| p.contains("idx_messages_folder_unknown_source")), "{batch:?}");
         assert!(!batch.iter().any(|p| p.contains("TEMP B-TREE")), "{batch:?}");
         let source = plan("SELECT uid FROM messages WHERE folder = ?1 AND fetched_from = '' ORDER BY date_epoch DESC");
         assert!(source.iter().any(|p| p.contains("idx_messages_folder_source_date")), "{source:?}");
         assert!(!source.iter().any(|p| p.contains("TEMP B-TREE")), "{source:?}");
+        // Resetting direct mail and an account's rows (V087, account
+        // changes) finds them on the same partial index.
+        let reset = plan("UPDATE messages SET fetched_from = NULL WHERE folder = ?1 AND fetched_from = 'Work'");
+        assert!(reset.iter().any(|p| p.contains("idx_messages_folder_source_date")), "{reset:?}");
     }
 
     #[test]

@@ -938,6 +938,7 @@ mod tests {
             cc: vec![],
             reaction: None,
             fetched_from: None,
+            delivered_to: vec![],
         }]);
 
         let headers = mock

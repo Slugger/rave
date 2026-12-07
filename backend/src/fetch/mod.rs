@@ -45,6 +45,7 @@ pub mod lmtp;
 pub mod matching;
 pub mod oauth;
 pub mod remote;
+pub mod source;
 pub mod spam;
 #[cfg(test)]
 mod flow_tests;

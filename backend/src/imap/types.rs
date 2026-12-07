@@ -56,6 +56,10 @@ pub struct ImapMessageHeader {
     /// `X-Rave-Fetched-From` header), `Some("")` for mail that arrived
     /// directly, `None` when the headers were not fetched.
     pub fetched_from: Option<String>,
+    /// `Delivered-To` and `X-Original-To` addresses, top to bottom (which
+    /// connected account mail was addressed to, `fetch::source`).
+    #[serde(skip)]
+    pub delivered_to: Vec<String>,
 }
 
 /// Whether a message is PGP encrypted, signed, or both.

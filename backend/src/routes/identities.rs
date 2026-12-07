@@ -76,10 +76,15 @@ pub async fn create_identity_handler(
         if db::identities::email_taken(conn, &data.email, None)? {
             return Ok(None);
         }
-        db::identities::create_identity_with(conn, &data, account_id, &reply_to).map(Some)
+        let identity = db::identities::create_identity_with(conn, &data, account_id, &reply_to)?;
+        reclassify_for(conn, identity.id)?;
+        Ok(Some(identity))
     })
     .await
     .map_err(AppError::InternalError)?;
+    if identity.as_ref().is_some_and(|i| i.account_id.is_some()) {
+        crate::realtime::sync::restart_source_backfill(&session.user_hash);
+    }
 
     match identity {
         Some(identity) => Ok((axum::http::StatusCode::CREATED, Json(identity)).into_response()),
@@ -91,6 +96,17 @@ pub async fn create_identity_handler(
 fn email_exists() -> AppError {
     AppError::BadRequest("An identity with this address already exists".to_string())
         .with_code(crate::error::codes::IDENTITY_EMAIL_EXISTS)
+}
+
+/// An identity of a connected account got, changed or lost its address: the
+/// inbox mail classified by recipient is classified again
+/// (`fetch::source`). True when the identity belongs to an account (the
+/// caller then restarts the backfill).
+fn reclassify_for(conn: &rusqlite::Connection, identity_id: i64) -> Result<bool, String> {
+    match crate::fetch::source::identity_account(conn, identity_id)? {
+        Some(account) => crate::fetch::source::reclassify(conn, &[&account]).map(|_| true),
+        None => Ok(false),
+    }
 }
 
 /// `PUT /api/identities/:id` — update an identity.
@@ -106,10 +122,18 @@ pub async fn update_identity_handler(
         {
             return Ok(Err(()));
         }
-        db::identities::update_identity(conn, id, &data).map(Ok)
+        let identity = db::identities::update_identity(conn, id, &data)?;
+        let reset = data.email.is_some() && reclassify_for(conn, id)?;
+        Ok(Ok((identity, reset)))
     })
     .await
     .map_err(AppError::InternalError)?;
+    let identity = identity.map(|(identity, reset)| {
+        if reset {
+            crate::realtime::sync::restart_source_backfill(&session.user_hash);
+        }
+        identity
+    });
 
     match identity {
         Err(()) => Err(email_exists()),
@@ -124,11 +148,19 @@ pub async fn delete_identity_handler(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<i64>,
 ) -> Result<Response, AppError> {
-    let deleted = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-        db::identities::delete_identity(conn, id)
+    let (deleted, account) = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+        let account = crate::fetch::source::identity_account(conn, id)?;
+        let deleted = db::identities::delete_identity(conn, id)?;
+        if deleted && let Some(account) = &account {
+            crate::fetch::source::reclassify(conn, &[account])?;
+        }
+        Ok((deleted, account))
     })
     .await
     .map_err(AppError::InternalError)?;
+    if deleted && account.is_some() {
+        crate::realtime::sync::restart_source_backfill(&session.user_hash);
+    }
 
     if deleted {
         Ok(Json(serde_json::json!({ "status": "deleted" })).into_response())

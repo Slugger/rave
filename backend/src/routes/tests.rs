@@ -1449,7 +1449,7 @@
                 in_reply_to: None,
                 references: None,
                 cc: vec![],
-                reaction: None, fetched_from: None,
+                reaction: None, fetched_from: None, delivered_to: vec![],
             },
             ImapMessageHeader {
                 uid: 2,
@@ -1471,7 +1471,7 @@
                 in_reply_to: None,
                 references: None,
                 cc: vec![],
-                reaction: None, fetched_from: None,
+                reaction: None, fetched_from: None, delivered_to: vec![],
             },
         ]);
         let imap_client: Arc<dyn ImapClient> = Arc::new(mock);
@@ -1805,6 +1805,97 @@
         }
     }
 
+    /// New inbox mail addressed to a connected account (its login or one of
+    /// its identities) counts as that account's, also when it did not pass
+    /// through Rave's fetcher.
+    #[tokio::test]
+    async fn per_account_inbox_counts_mail_addressed_to_the_account() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let dd = data_dir.path().to_str().unwrap();
+        let config = test_config_with_imap(static_dir.path().to_str().unwrap(), dd);
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let inbox_id = crate::folder_cipher::FolderCipher::from_session_token(&token).encrypt("INBOX");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(dd, &user_hash);
+        let search_engine = test_search_engine(dd);
+        let work = {
+            let conn = test_open_db(dd, &user_hash);
+            crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name: "INBOX", delimiter: Some("/"), parent: None, flags_csv: "", is_subscribed: true, total_count: 6, unread_count: 5, uid_validity: 7, highest_modseq: 0 }).unwrap();
+            let fields = |name: &str, deliver_folder: Option<&str>| crate::db::fetch_accounts::AccountFields {
+                name: name.into(), host: "imap.example.com".into(), port: 993, security: "tls".into(), username: format!("{}@example.com", name.to_lowercase()),
+                auth: "password".into(), fetch_spam: false, enabled: true, apply_filters: false, cleanup_days: None, backfill_days: None,
+                local_login: "alice@example.com".into(), deliver_folder: deliver_folder.map(str::to_string),
+            };
+            let work = crate::db::fetch_accounts::insert_account(&conn, &fields("Work", None), b"x", 1).unwrap();
+            crate::db::fetch_accounts::insert_account(&conn, &fields("Lists", Some("Lists")), b"x", 1).unwrap();
+            crate::db::identities::ensure_account_identity(&conn, work, "Alias@Example.net", "").unwrap();
+            let addr = |a: &str| vec![EmailAddress { name: None, address: a.to_string() }];
+            let header = |uid: u32, seen: bool, fetched_from: Option<&str>, delivered_to: &[&str], to: &str| ImapMessageHeader {
+                uid,
+                subject: Some("S".into()),
+                from: addr("sender@example.org"),
+                to: addr(to),
+                date: None,
+                date_epoch: i64::from(uid),
+                flags: if seen { vec!["\\Seen".into()] } else { vec![] },
+                has_attachments: false,
+                size: 1,
+                message_id: Some(format!("<r{uid}@example.org>")),
+                in_reply_to: None,
+                references: None,
+                cc: vec![],
+                reaction: None,
+                fetched_from: fetched_from.map(str::to_string),
+                delivered_to: delivered_to.iter().map(|a| a.to_string()).collect(),
+            };
+            let headers = vec![
+                // Forwarded: Delivered-To names the account.
+                header(1, false, Some(""), &["alice@example.com", "work@example.com"], "someone@example.org"),
+                // To an identity of the account.
+                header(2, false, Some(""), &[], "alias@example.net"),
+                // To an account that delivers into another folder: direct here.
+                header(3, false, Some(""), &[], "lists@example.com"),
+                // Read: not in the unread counts.
+                header(4, true, Some(""), &[], "WORK@example.com"),
+                // Fetched by Rave from another account: the header wins.
+                header(5, false, Some("Old account"), &[], "work@example.com"),
+                // No header fields from the server: not known yet.
+                header(6, false, None, &[], "work@example.com"),
+            ];
+            crate::routes::messages::upsert_and_index_headers(&conn, "INBOX", &headers, &search_engine, &user_hash).unwrap();
+            conn.execute("UPDATE folders SET messages_updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')", []).unwrap();
+            work
+        };
+        let mock = MockImapClient::new().with_error(crate::imap::error::ImapError::AuthenticationFailed);
+        let imap_client: Arc<dyn ImapClient> = Arc::new(mock);
+        let app = create_router(AppServices { config, store, imap_client, search_engine, db_pool_manager: test_db_pool_manager(dd), ..test_services("/tmp") });
+        let call = |path: String| {
+            let app = app.clone();
+            let mut req = Request::builder().uri(path).header("x-requested-with", "XMLHttpRequest");
+            for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+                req = req.header(name, value);
+            }
+            async move {
+                let response = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+                let status = response.status();
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                (status, serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default())
+            }
+        };
+
+        let (status, json) = call(format!("/api/folders/{inbox_id}/sources")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["accounts"][0]["name"], "Work");
+        assert_eq!(json["accounts"][0]["unread"], 2);
+        assert_eq!(json["direct_unread"], 1);
+        assert_eq!(json["unknown"], 1);
+        let (_, json) = call(format!("/api/folders/{inbox_id}/messages?source={work}&threads=false")).await;
+        let uids: Vec<u64> = json["messages"].as_array().unwrap().iter().map(|m| m["uid"].as_u64().unwrap()).collect();
+        assert_eq!(uids, vec![4, 2, 1]);
+    }
+
     #[tokio::test]
     async fn display_preferences_carry_layout_options() {
         let t = TagTestApp::new();
@@ -1897,7 +1988,7 @@
                 in_reply_to: None,
                 references: None,
                 cc: vec![],
-                reaction: None, fetched_from: None,
+                reaction: None, fetched_from: None, delivered_to: vec![],
             }])
             .with_bodies(vec![ImapMessageBody {
                 uid: 42,
@@ -2864,7 +2955,7 @@
                 in_reply_to: None,
                 references: None,
                 cc: vec![],
-                reaction: None, fetched_from: None,
+                reaction: None, fetched_from: None, delivered_to: vec![],
             }])
             .with_bodies(vec![ImapMessageBody {
                 uid: 42,
@@ -2968,7 +3059,7 @@
                     in_reply_to: None,
                     references: None,
                     cc: vec![],
-                    reaction: None, fetched_from: None,
+                    reaction: None, fetched_from: None, delivered_to: vec![],
                 }])
                 .with_bodies(vec![ImapMessageBody {
                     uid: 42,
@@ -5423,7 +5514,7 @@
         let header = ImapMessageHeader {
             uid: 42, subject: Some("Shot".into()), from: vec![EmailAddress { name: None, address: "bob@example.com".into() }],
             to: vec![], date: Some("2024-01-01T10:00:00Z".into()), date_epoch: 0, flags: vec![], has_attachments: true,
-            size: 1_400_000, message_id: Some("<shot@example.com>".into()), in_reply_to: None, references: None, cc: vec![], reaction: None, fetched_from: None,
+            size: 1_400_000, message_id: Some("<shot@example.com>".into()), in_reply_to: None, references: None, cc: vec![], reaction: None, fetched_from: None, delivered_to: vec![],
         };
         let html = r#"<p>Look:</p><img src="cid:ii_shot">"#;
         let mock = MockImapClient::new().with_headers(vec![header]).with_bodies(vec![ImapMessageBody {

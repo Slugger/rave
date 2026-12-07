@@ -38,6 +38,15 @@ pub struct FetchAccount {
     pub deliver_folder: Option<String>,
 }
 
+impl FetchAccount {
+    /// Whether its mail is delivered into `folder` (no "deliver to folder" of
+    /// its own: the inbox, in any case): the per-account entries of a folder.
+    pub fn delivers_into(&self, folder: &str) -> bool {
+        let into = self.deliver_folder.as_deref().filter(|f| !f.is_empty()).unwrap_or("INBOX");
+        into == folder || (into.eq_ignore_ascii_case("INBOX") && folder.eq_ignore_ascii_case("INBOX"))
+    }
+}
+
 /// The settings of an account, as saved from Settings.
 #[derive(Debug, Clone)]
 pub struct AccountFields {
