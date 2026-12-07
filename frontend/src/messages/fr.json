@@ -1656,7 +1656,13 @@
     "tagTitle": "Étiquette : {name}",
     "undoFailed": "Échec de l’annulation : {error}",
     "unstar": "Ne plus suivre",
-    "noArchiveFolder": "Il n’y a pas de dossier d’archives sur ce serveur"
+    "noArchiveFolder": "Il n’y a pas de dossier d’archives sur ce serveur",
+    "quickFilters": "Filtres rapides",
+    "filterUnread": "Non lus",
+    "filterStarred": "Suivis",
+    "filterAttachments": "Pièces jointes",
+    "emptyFiltered": "Aucun message ne correspond aux filtres",
+    "clearFilters": "Effacer les filtres"
   },
   "bulk": {
     "addTag": "Ajouter une étiquette",
@@ -2013,7 +2019,10 @@
       "manage": "Gérer les étiquettes",
       "manageLink": "Gérer les étiquettes…"
     },
-    "archiveAsTags": "Archiver sous forme d’étiquettes…"
+    "archiveAsTags": "Archiver sous forme d’étiquettes…",
+    "inboxAccounts": "{folder} par compte",
+    "thisMailbox": "Cette boîte aux lettres",
+    "sourcesSorting": "Tri du courrier ancien par compte : {count} restants"
   },
   "accounts": {
     "addAccount": "Ajouter un compte",

@@ -8,6 +8,12 @@ const { mockUiState } = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/hooks/useFolderSources", () => ({
+  useListScope: () => ({ year: null, source: null, filters: [] }),
+  useListTitle: () => "List",
+  useFolderSources: () => ({ data: undefined }),
+}));
+
 vi.mock("@/stores/useUiStore", () => ({
   useUiStore: (selector: (state: typeof mockUiState) => unknown) => selector(mockUiState),
 }));

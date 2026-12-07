@@ -17,6 +17,7 @@ import {
   Settings,
   AlarmClock,
   CalendarDays,
+  AtSign,
 } from "lucide-react";
 import { useIsFetching } from "@tanstack/react-query";
 import { useFolders, useRenameFolder } from "@/hooks/useFolders";
@@ -43,6 +44,9 @@ import { snoozedFolderName } from "@/lib/snoozedFolder";
 import { findSpecialFolder } from "@/lib/swipe";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { useFolderYears } from "@/hooks/useFolderYears";
+import { useFolderSources } from "@/hooks/useFolderSources";
+import { ProviderIcon } from "@/components/settings/accounts/ProviderIcon";
+import { accountShortName, providerOf } from "@/components/settings/accounts/model";
 
 // ---------------------------------------------------------------------------
 // Public helpers (used by MessageList and other components)
@@ -347,13 +351,17 @@ function FolderItem({
   const openMenuRef = useRef<((pos: { x: number; y: number }) => void) | null>(null);
   const activeFolder = useUiStore((s) => s.activeFolder);
   const activeYear = useUiStore((s) => s.activeYear);
+  const activeSource = useUiStore((s) => s.activeSource);
   const setActiveFolder = useUiStore((s) => s.setActiveFolder);
   const clearSearch = useUiStore((s) => s.clearSearch);
   const shouldAnimate = useUiStore((s) => s.effectiveAnimationMode) !== "off";
-  // One of its years open (archive by year): that year's row is the active one.
-  const isActive = activeFolder === folder.name && activeYear === null;
-  // The folder's lists, not the archive's year counts.
-  const isFetching = useIsFetching({ queryKey: ["messages", folder.name], predicate: (q) => q.queryKey[2] !== "years" });
+  // One of its years or accounts open: that row is the active one.
+  const isActive = activeFolder === folder.name && activeYear === null && activeSource === null;
+  // The folder's lists, not the archive's year counts or the accounts' unread counts.
+  const isFetching = useIsFetching({
+    queryKey: ["messages", folder.name],
+    predicate: (q) => q.queryKey[2] !== "years" && q.queryKey[2] !== "sources",
+  });
   const moveMessage = useMoveMessage();
   const [isDragOver, setIsDragOver] = useState(false);
   const dragCounter = useRef(0);
@@ -555,6 +563,9 @@ function FolderTreeNodeItem({
   yearsFolder,
   yearsOpen,
   onToggleYears,
+  sourcesFolder,
+  sourcesOpen,
+  onToggleSources,
 }: {
   node: TreeNode;
   renamingFolder: string | null;
@@ -565,12 +576,23 @@ function FolderTreeNodeItem({
   yearsFolder: string | null;
   yearsOpen: boolean;
   onToggleYears: () => void;
+  /** The folder shown per account (the inbox, when accounts deliver into it), or null. */
+  sourcesFolder: string | null;
+  sourcesOpen: boolean;
+  onToggleSources: () => void;
 }) {
   const withYears = node.folder.name === yearsFolder;
+  const withSources = !withYears && node.folder.name === sourcesFolder;
   // The archive's years start collapsed; opening a year (a link, Back) shows them.
   const yearShown = useUiStore((s) => withYears && s.activeFolder === node.folder.name && s.activeYear !== null);
-  const isCollapsed = withYears ? !(yearsOpen || yearShown) : collapsed.has(node.folder.name);
-  const hasChildren = node.children.length > 0 || withYears;
+  // Likewise the inbox's accounts.
+  const sourceShown = useUiStore((s) => withSources && s.activeFolder === node.folder.name && s.activeSource !== null);
+  const isCollapsed = withYears
+    ? !(yearsOpen || yearShown)
+    : withSources
+      ? !(sourcesOpen || sourceShown)
+      : collapsed.has(node.folder.name);
+  const hasChildren = node.children.length > 0 || withYears || withSources;
 
   return (
     <>
@@ -580,12 +602,13 @@ function FolderTreeNodeItem({
         depth={node.depth}
         hasChildren={hasChildren}
         isCollapsed={isCollapsed}
-        onToggleCollapse={() => (withYears ? onToggleYears() : onToggle(node.folder.name))}
+        onToggleCollapse={() => (withYears ? onToggleYears() : withSources ? onToggleSources() : onToggle(node.folder.name))}
         isRenaming={renamingFolder === node.folder.name}
         onStartRename={() => setRenamingFolder(node.folder.name)}
         onEndRename={() => setRenamingFolder(null)}
       />
       {!isCollapsed && withYears && <ArchiveYears folder={node.folder.name} depth={node.depth + 1} />}
+      {!isCollapsed && withSources && <InboxSources folder={node.folder.name} depth={node.depth + 1} />}
       {!isCollapsed &&
         node.children.map((child) => (
           <FolderTreeNodeItem
@@ -598,6 +621,9 @@ function FolderTreeNodeItem({
             yearsFolder={yearsFolder}
             yearsOpen={yearsOpen}
             onToggleYears={onToggleYears}
+            sourcesFolder={sourcesFolder}
+            sourcesOpen={sourcesOpen}
+            onToggleSources={onToggleSources}
           />
         ))}
     </>
@@ -686,21 +712,106 @@ function ArchiveYears({ folder, depth }: { folder: string; depth: number }) {
 }
 
 const ARCHIVE_YEARS_OPEN_KEY = "rav-archive-years-open";
+const INBOX_ACCOUNTS_OPEN_KEY = "rav-inbox-accounts-open";
 
-function loadYearsOpen(): boolean {
+/** Whether an expander was left open on this device (collapsed by default). */
+function loadOpen(key: string): boolean {
   try {
-    return typeof window !== "undefined" && window.localStorage.getItem(ARCHIVE_YEARS_OPEN_KEY) === "1";
+    return typeof window !== "undefined" && window.localStorage.getItem(key) === "1";
   } catch {
     return false;
   }
 }
 
-function saveYearsOpen(open: boolean): void {
+function saveOpen(key: string, open: boolean): void {
   try {
-    window.localStorage.setItem(ARCHIVE_YEARS_OPEN_KEY, open ? "1" : "0");
+    window.localStorage.setItem(key, open ? "1" : "0");
   } catch {
-    // Private mode or storage disabled: the years start collapsed next time.
+    // Private mode or storage disabled: it starts collapsed next time.
   }
+}
+
+// ---------------------------------------------------------------------------
+// Per-account inbox: virtual entries under the inbox
+// ---------------------------------------------------------------------------
+
+/**
+ * The mail of the inbox by where it came from: the mailbox's own address
+ * (mail that arrived directly), then each connected account delivering into
+ * the inbox, with their unread messages. Each opens the inbox's list limited
+ * to that mail.
+ */
+function InboxSources({ folder, depth }: { folder: string; depth: number }) {
+  const t = useTranslations("folderTree");
+  const activeFolder = useUiStore((s) => s.activeFolder);
+  const activeSource = useUiStore((s) => s.activeSource);
+  const setActiveSource = useUiStore((s) => s.setActiveSource);
+  const clearSearch = useUiStore((s) => s.clearSearch);
+  const mailbox = useAuthStore((s) => s.activeAccount()?.email);
+  const { data } = useFolderSources(folder, true);
+  const indentPx = 8 + depth * 8;
+  if (!data) return null;
+
+  const rows: { key: string; label: string; unread: number; icon: React.ReactNode }[] = [
+    {
+      key: "direct",
+      label: mailbox ?? t("thisMailbox"),
+      unread: data.direct_unread,
+      icon: <AtSign className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />,
+    },
+    ...data.accounts.map((a) => ({
+      key: String(a.id),
+      label: accountShortName(a),
+      unread: a.unread,
+      icon: <ProviderIcon provider={providerOf(a, null)} className="size-3.5 border-0 bg-transparent [&_svg]:size-3.5" />,
+    })),
+  ];
+
+  return (
+    <div role="group" aria-label={t("inboxAccounts", { folder: formatFolderName(folder) })} className="flex flex-col gap-0.5">
+      {rows.map(({ key, label, unread, icon }) => {
+        const isActive = activeFolder === folder && activeSource === key;
+        return (
+          <button
+            key={key}
+            type="button"
+            data-source={key}
+            aria-label={unread > 0 ? `${label}, ${t("yearUnread", { count: unread })}` : label}
+            aria-current={isActive ? "page" : undefined}
+            onClick={() => {
+              clearSearch();
+              setActiveSource(folder, key);
+            }}
+            className={cn(
+              "flex items-center gap-2 rounded-md py-1.5 pr-3 text-sm transition-colors",
+              isActive
+                ? "bg-primary/10 font-semibold text-primary active:bg-primary/15"
+                : "text-sidebar-foreground/80 hover:bg-sidebar-foreground/10 active:bg-sidebar-foreground/15",
+            )}
+            style={{ paddingLeft: `${indentPx + 24}px` }}
+          >
+            {icon}
+            <span className="flex-1 truncate text-left">{label}</span>
+            {unread > 0 && (
+              <span className="text-[11px] font-semibold tabular-nums text-primary" aria-hidden>
+                {formatNumber(unread)}
+              </span>
+            )}
+          </button>
+        );
+      })}
+      {data.unknown > 0 && (
+        <div
+          className="flex items-center gap-1.5 py-1 pr-3 text-[11px] leading-tight text-muted-foreground"
+          style={{ paddingLeft: `${indentPx + 24}px` }}
+          role="status"
+        >
+          <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden />
+          <span>{t("sourcesSorting", { count: formatNumber(data.unknown) })}</span>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -798,10 +909,21 @@ export function FolderTree() {
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsedFolders);
   // Archive by year: on unless switched off; the years start collapsed.
   const { data: prefs } = useDisplayPreferences();
-  const [yearsOpen, setYearsOpen] = useState<boolean>(loadYearsOpen);
+  const [yearsOpen, setYearsOpen] = useState<boolean>(() => loadOpen(ARCHIVE_YEARS_OPEN_KEY));
   const toggleYearsOpen = useCallback(() => {
     setYearsOpen((open) => {
-      saveYearsOpen(!open);
+      saveOpen(ARCHIVE_YEARS_OPEN_KEY, !open);
+      return !open;
+    });
+  }, []);
+  // Per-account inbox: only when other accounts deliver into the inbox; collapsed by default.
+  const inboxName = useMemo(() => data?.folders.find((f) => f.name.toLowerCase() === "inbox")?.name ?? null, [data]);
+  const { data: inboxSources } = useFolderSources(inboxName, true);
+  const sourcesFolder = inboxSources && inboxSources.accounts.length > 0 ? inboxName : null;
+  const [sourcesOpen, setSourcesOpen] = useState<boolean>(() => loadOpen(INBOX_ACCOUNTS_OPEN_KEY));
+  const toggleSourcesOpen = useCallback(() => {
+    setSourcesOpen((open) => {
+      saveOpen(INBOX_ACCOUNTS_OPEN_KEY, !open);
       return !open;
     });
   }, []);
@@ -875,6 +997,9 @@ export function FolderTree() {
                 yearsFolder={yearsFolder}
                 yearsOpen={yearsOpen}
                 onToggleYears={toggleYearsOpen}
+                sourcesFolder={sourcesFolder}
+                sourcesOpen={sourcesOpen}
+                onToggleSources={toggleSourcesOpen}
               />
             ))}
           </div>

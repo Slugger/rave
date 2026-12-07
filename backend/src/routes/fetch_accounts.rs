@@ -647,7 +647,13 @@ pub async fn update(
     }
     let sealed = new_password.map(|p| svc.seal_secret(&session.user_hash, id, p.as_bytes()));
     let now = crate::fetch::now();
-    db::pool::with_user_db(&svc.db, &session.user_hash, move |c| db::fetch_accounts::update_account(c, id, &f, sealed.as_deref(), now))
+    // Renamed: the cached mail it delivered follows (per-account inbox).
+    let renamed = (crate::fetch::deliver::fetched_from_value(&old.name), crate::fetch::deliver::fetched_from_value(&f.name));
+    db::pool::with_user_db(&svc.db, &session.user_hash, move |c| {
+        db::fetch_accounts::update_account(c, id, &f, sealed.as_deref(), now)?;
+        db::messages::rename_fetched_from(c, &renamed.0, &renamed.1)?;
+        Ok(())
+    })
         .await
         .map_err(AppError::InternalError)?;
     svc.accounts_changed(&session.user_hash).await;

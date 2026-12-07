@@ -21,8 +21,9 @@ import type { MessagesResponse, MessageDetail, MessageHeader } from "@/types/mes
 import type { BulkMessageOpResponse } from "@/types/generated/BulkMessageOpResponse";
 import {
   folderYearsKey,
+  listScopeParams,
   messageListKey,
-  newYearTzOffset,
+  type ListScope,
   patchMessageLists,
   restoreMessageLists,
   shownListKey,
@@ -37,24 +38,25 @@ function listHolds(list: InfiniteData<MessagesResponse>, uid: number): boolean {
 }
 
 /**
- * A folder's message list, or (with `year`) the list of one year of it: the
- * archive by year, the same paged list limited to the messages of that year.
+ * A folder's message list, or the list of a part of it: one year (archive by
+ * year), one connected account's mail (per-account inbox), the quick filters;
+ * the same paged list limited to those messages, filtered by the server.
  */
-export function useMessages(folder: string, year: number | null = null) {
+export function useMessages(folder: string, scope: ListScope | number | null = null) {
   const queryClient = useQueryClient();
   const { status } = useWsStatus();
   // Folder ids come from the folder list; asking before it has loaded (right
   // after a reload) would fail and flash an error.
   const foldersLoaded = !!useFolders().data;
   return useInfiniteQuery({
-    queryKey: messageListKey(folder, year),
+    queryKey: messageListKey(folder, scope),
     // Conversation view off: one row per message. Read when fetching; a
     // change of the setting drops the cached lists (applyConversationView).
     queryFn: ({ pageParam = 0 }) =>
       apiGet<MessagesResponse>(
         `/folders/${encodeURIComponent(resolveFolderId(queryClient, folder))}/messages?page=${pageParam}&per_page=${PER_PAGE}${
           useUiStore.getState().conversationView ? "" : "&threads=false"
-        }${year === null ? "" : `&year=${year}&tz_offset=${newYearTzOffset()}`}`,
+        }${listScopeParams(scope)}`,
       ),
     initialPageParam: 0,
     getNextPageParam: (lastPage) => {

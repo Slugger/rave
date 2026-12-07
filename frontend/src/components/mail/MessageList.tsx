@@ -23,8 +23,9 @@ import { useComposeStore } from "@/stores/useComposeStore";
 import { MessageListItem } from "./MessageListItem";
 import { SnoozeSheet } from "./SnoozeSheet";
 import { useRowSwipe } from "@/hooks/useSwipeActions";
-import { formatFolderName, isDraftsFolder } from "./FolderTree";
-import { withYear } from "@/lib/messageLists";
+import { isDraftsFolder } from "./FolderTree";
+import { useListScope, useListTitle } from "@/hooks/useFolderSources";
+import { QuickFilterChips } from "@/components/mail/QuickFilterChips";
 import { BulkActionBar } from "./BulkActionBar";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -103,6 +104,10 @@ export function MessageList() {
   const tc = useTranslations("common");
   const activeFolder = useUiStore((s) => s.activeFolder);
   const activeYear = useUiStore((s) => s.activeYear);
+  const activeSource = useUiStore((s) => s.activeSource);
+  const listFilters = useUiStore((s) => s.listFilters);
+  const scope = useListScope();
+  const listTitle = useListTitle();
   const snoozedFolder = useSnoozedFolder();
   const inSnoozed = activeFolder === snoozedFolder;
   const snoozeTimes = useSnoozeTimes();
@@ -131,7 +136,7 @@ export function MessageList() {
   const clearBulkSelection = useUiStore((s) => s.clearBulkSelection);
   const shouldAnimateRows = effectiveAnimationMode !== "off";
 
-  const folderQuery = useMessages(activeFolder, activeYear);
+  const folderQuery = useMessages(activeFolder, scope);
   const tagQuery = useTagMessages(activeTagId);
   const { data: tagsData } = useTags();
 
@@ -169,7 +174,7 @@ export function MessageList() {
     // useIsMobile is false during the first render, so ask the browser directly.
     const phone = isMobile || window.matchMedia("(max-width: 767px)").matches;
     if (isTagView || phone || newestUid === undefined) return;
-    const visit = `${activeFolder}\n${activeYear ?? ""}`;
+    const visit = `${activeFolder}\n${activeYear ?? ""}\n${activeSource ?? ""}\n${listFilters.join(",")}`;
     if (autoOpenedFor.current === visit) return;
     autoOpenedFor.current = visit;
     // Not without a reading pane: the message would cover the list.
@@ -177,7 +182,7 @@ export function MessageList() {
     if (current !== null || readingPane === "off" || bulk) return;
     if (isDraftsFolder(activeFolder)) return;
     autoOpenMessage(newestUid);
-  }, [activeFolder, activeYear, newestUid, isTagView, isMobile, autoOpenMessage]);
+  }, [activeFolder, activeYear, activeSource, listFilters, newestUid, isTagView, isMobile, autoOpenMessage]);
 
   // Swipe actions on the phone's rows (Settings → Mobile).
   const { swipe, snoozeTarget, closeSnooze, pickSnooze } = useRowSwipe(isMobile, effectiveAnimationMode === "off");
@@ -311,7 +316,7 @@ export function MessageList() {
   // the scroll position of the folder before.
   useLayoutEffect(() => {
     if (parentRef.current) parentRef.current.scrollTop = 0;
-  }, [activeFolder, activeYear, activeTagId]);
+  }, [activeFolder, activeYear, activeSource, listFilters, activeTagId]);
 
   // Scroll the virtualizer to keep the keyboard-selected message visible
   // with a 3-row buffer so the user can preview upcoming messages.
@@ -469,7 +474,7 @@ export function MessageList() {
             </button>
           )}
           <h2 className="text-sm font-semibold">
-            {isTagView ? t("tagTitle", { name: activeTagName ?? "…" }) : withYear(formatFolderName(activeFolder), activeYear)}
+            {isTagView ? t("tagTitle", { name: activeTagName ?? "…" }) : listTitle}
           </h2>
         </div>
         <div className="flex items-center gap-1.5">
@@ -488,6 +493,9 @@ export function MessageList() {
           <ToggleReadingPaneButton />
         </div>
       </div>
+
+      {/* Quick filters (not on a tag's list) */}
+      {!isTagView && <QuickFilterChips />}
 
       {/* Bulk action bar */}
       <BulkActionBar />
@@ -525,9 +533,13 @@ export function MessageList() {
             <Inbox className="size-10 text-muted-foreground/40" strokeWidth={1.25} />
           )}
           <p className="text-sm font-medium text-muted-foreground">
-            {isTagView ? t("emptyTag") : t("emptyFolder")}
+            {isTagView ? t("emptyTag") : listFilters.length > 0 ? t("emptyFiltered") : t("emptyFolder")}
           </p>
-          {(isTagView || activeFolder === "INBOX") && (
+          {!isTagView && listFilters.length > 0 ? (
+            <Button variant="outline" size="sm" onClick={() => useUiStore.getState().setListFilters([])}>
+              {t("clearFilters")}
+            </Button>
+          ) : (isTagView || activeFolder === "INBOX") && (
             <button
               type="button"
               onClick={() => useComposeStore.getState().openCompose()}

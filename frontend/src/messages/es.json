@@ -1656,7 +1656,13 @@
     "tagTitle": "Etiqueta: {name}",
     "undoFailed": "No se pudo deshacer: {error}",
     "unstar": "Quitar destacado",
-    "noArchiveFolder": "No hay carpeta de archivo en este servidor"
+    "noArchiveFolder": "No hay carpeta de archivo en este servidor",
+    "quickFilters": "Filtros rápidos",
+    "filterUnread": "No leídos",
+    "filterStarred": "Destacados",
+    "filterAttachments": "Adjuntos",
+    "emptyFiltered": "Ningún mensaje coincide con los filtros",
+    "clearFilters": "Quitar filtros"
   },
   "bulk": {
     "addTag": "Añadir etiqueta",
@@ -2013,7 +2019,10 @@
       "manage": "Gestionar etiquetas",
       "manageLink": "Gestionar etiquetas…"
     },
-    "archiveAsTags": "Archivar como etiquetas…"
+    "archiveAsTags": "Archivar como etiquetas…",
+    "inboxAccounts": "{folder} por cuenta",
+    "thisMailbox": "Este buzón",
+    "sourcesSorting": "Ordenando el correo antiguo por cuenta: quedan {count}"
   },
   "accounts": {
     "addAccount": "Añadir cuenta",

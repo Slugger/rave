@@ -32,6 +32,27 @@ describe("urlState", () => {
     expect(hashToView("#/tag/t1?year=2025")?.year).toBeNull();
   });
 
+  it("round-trips an account's inbox and the quick filters", () => {
+    const views = [
+      { ...DEFAULT_VIEW, source: "3" },
+      { ...DEFAULT_VIEW, source: "direct", filters: ["unread" as const], uid: 9 },
+      { ...DEFAULT_VIEW, folder: "Archive", year: 2025, filters: ["flagged" as const, "attachments" as const] },
+    ];
+    for (const v of views) {
+      expect(hashToView(viewToHash(v))).toEqual(v);
+    }
+    expect(viewToHash(views[0])).toBe("#/mail/INBOX?source=3");
+    expect(viewToHash(views[1])).toBe("#/mail/INBOX/9?source=direct&filter=unread");
+    expect(viewToHash(views[2])).toBe("#/mail/Archive?year=2025&filter=flagged,attachments");
+    // Unknown filters are left out and the order is the chips' own.
+    expect(hashToView("#/mail/INBOX?filter=attachments,bogus,unread")?.filters).toEqual(["unread", "attachments"]);
+    // Not an account: the whole inbox.
+    expect(hashToView("#/mail/INBOX?source=x1")?.source).toBeNull();
+    expect(hashToView("#/mail/INBOX?source=0")?.source).toBeNull();
+    // A tag view has neither.
+    expect(hashToView("#/tag/t1?source=3&filter=unread")).toMatchObject({ source: null, filters: [] });
+  });
+
   it("round-trips the other views", () => {
     expect(hashToView(viewToHash({ ...DEFAULT_VIEW, viewMode: "settings", settingsTab: "filters" }))?.settingsTab).toBe("filters");
     expect(hashToView("#/contacts")?.viewMode).toBe("contacts");

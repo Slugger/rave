@@ -21,7 +21,7 @@ export interface ConnectedAccount {
   calendar: GoogleAccount | null;
 }
 
-export function providerOf(mail: FetchAccount | null, calendar: GoogleAccount | null): Provider {
+export function providerOf(mail: Pick<FetchAccount, "auth" | "host"> | null, calendar: GoogleAccount | null): Provider {
   if (mail?.auth === "google" || /(^|\.)gmail\.com$|googlemail\.com$/i.test(mail?.host ?? "")) return "google";
   if (mail?.auth === "microsoft" || /office365\.com$|outlook\.com$/i.test(mail?.host ?? "")) return "microsoft";
   if (!mail && calendar) return "google";

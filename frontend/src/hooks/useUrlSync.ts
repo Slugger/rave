@@ -9,6 +9,8 @@ function currentView(s: UiState): UrlView {
     viewMode: s.viewMode,
     folder: s.activeFolder,
     year: s.activeYear,
+    source: s.activeSource,
+    filters: s.listFilters,
     tagId: s.activeTagId,
     uid: s.selectedMessageUid,
     query: s.searchActive && s.searchQuery ? s.searchQuery : null,
@@ -41,10 +43,12 @@ function applyView(v: UrlView) {
   // Changing folder/tag clears the selection, so only do it when it differs.
   if (v.tagId) {
     if (v.tagId !== s.activeTagId) s.setActiveTag(v.tagId);
-  } else if (v.folder !== s.activeFolder || v.year !== s.activeYear || s.activeTagId) {
+  } else if (v.folder !== s.activeFolder || v.year !== s.activeYear || v.source !== s.activeSource || s.activeTagId) {
     if (v.year !== null) s.setActiveYear(v.folder, v.year);
+    else if (v.source !== null) s.setActiveSource(v.folder, v.source);
     else s.setActiveFolder(v.folder);
   }
+  if (!v.tagId && v.filters.join(",") !== useUiStore.getState().listFilters.join(",")) s.setListFilters(v.filters);
   if (v.query) {
     if (v.query !== s.searchQuery || !s.searchActive) {
       s.setSearchQuery(v.query);
@@ -96,6 +100,8 @@ export function useUrlSync() {
         before.viewMode === after.viewMode &&
         before.folder === after.folder &&
         before.year === after.year &&
+        before.source === after.source &&
+        before.filters.join(",") === after.filters.join(",") &&
         before.tagId === after.tagId &&
         before.uid === after.uid &&
         before.settingsTab === after.settingsTab &&

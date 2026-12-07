@@ -8,6 +8,23 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Inbox per account** ([features.md](docs/features.md#connected-accounts)): Inbox in the folder
+  list gets an expander (only when connected accounts deliver into the inbox) with the mailbox's
+  own address (mail that arrived directly) and each such account (short name and provider icon),
+  each with its unread count; one opens the inbox filtered to that mail. In the URL
+  (`#/mail/INBOX?source=3`, `source=direct`), so Back, reload and links work; open or closed is
+  remembered per device. Which account a message came from is its `X-Rave-Fetched-From` header,
+  now fetched with the list headers and cached (`messages.fetched_from`); mail cached before is
+  filled in by the sync worker from cached headers or the server, a bounded batch of the inbox per
+  cycle, newest first. Renaming an account carries its cached mail along. New
+  `GET /api/folders/{folder}/sources` (unread per account from the unread partial index) and
+  `source=` on the message list. Migration V085 (column and partial indexes).
+- **Quick filters** above the message list: *Unread*, *Starred*, *Attachments* chips, combinable,
+  in any folder, archive year or account's inbox; a scrolling row on phones. Filtered on the
+  server (`unread=1`, `flagged=1`, `has_attachment=1` on the list endpoint) with paging and counts
+  right, from the cached flags and the BODYSTRUCTURE attachment flag (partial indexes for Starred
+  and Attachments). In the URL (`filter=unread,flagged`); opening another folder clears them.
+  (`u` already toggles read, so there is no shortcut.)
 - **Self-signed servers for other accounts, e.g. Proton Mail Bridge** ([other-accounts.md](docs/other-accounts.md#proton-mail-bridge)):
   `TLS_CA_CERT_PATH` is now also trusted (besides the system roots, host names still checked) for
   fetching from other accounts (TLS and STARTTLS) and for identities sending through another SMTP

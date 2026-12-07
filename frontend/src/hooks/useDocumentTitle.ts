@@ -3,8 +3,7 @@
 import { useEffect } from "react";
 import { useFolders } from "@/hooks/useFolders";
 import { useIdentities } from "@/hooks/useIdentities";
-import { formatFolderName } from "@/components/mail/FolderTree";
-import { withYear } from "@/lib/messageLists";
+import { useListTitle } from "@/hooks/useFolderSources";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { setFaviconBadge, totalUnread } from "@/lib/unreadBadge";
@@ -20,8 +19,7 @@ export function useDocumentTitle() {
   const { data: identities } = useIdentities();
   const accountEmail = useAuthStore((s) => s.activeAccount()?.email);
   const viewMode = useUiStore((s) => s.viewMode);
-  const activeFolder = useUiStore((s) => s.activeFolder);
-  const activeYear = useUiStore((s) => s.activeYear);
+  const listTitle = useListTitle();
   // Also re-renders on a change of language, so the title follows it.
   const tn = useTranslations("nav");
 
@@ -29,7 +27,7 @@ export function useDocumentTitle() {
   // identity's name, else the account), as the window title of the installed app.
   const owner =
     identities?.find((i) => i.is_default)?.display_name || identities?.[0]?.display_name || accountEmail || "Rave";
-  const place = viewMode === "mail" ? withYear(formatFolderName(activeFolder), activeYear) : tn(viewMode);
+  const place = viewMode === "mail" ? listTitle : tn(viewMode);
 
   useEffect(() => {
     const unread = data ? totalUnread(data.folders) : 0;

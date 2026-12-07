@@ -1656,7 +1656,13 @@
     "tagTitle": "Marcador: {name}",
     "undoFailed": "Não foi possível desfazer: {error}",
     "unstar": "Remover estrela",
-    "noArchiveFolder": "Não há pasta de arquivo neste servidor"
+    "noArchiveFolder": "Não há pasta de arquivo neste servidor",
+    "quickFilters": "Filtros rápidos",
+    "filterUnread": "Não lidas",
+    "filterStarred": "Com estrela",
+    "filterAttachments": "Anexos",
+    "emptyFiltered": "Nenhuma mensagem corresponde aos filtros",
+    "clearFilters": "Limpar filtros"
   },
   "bulk": {
     "addTag": "Adicionar marcador",
@@ -2013,7 +2019,10 @@
       "manage": "Gerenciar marcadores",
       "manageLink": "Gerenciar marcadores…"
     },
-    "archiveAsTags": "Arquivo como marcadores…"
+    "archiveAsTags": "Arquivo como marcadores…",
+    "inboxAccounts": "{folder} por conta",
+    "thisMailbox": "Esta caixa de correio",
+    "sourcesSorting": "A ordenar o correio antigo por conta: faltam {count}"
   },
   "accounts": {
     "addAccount": "Adicionar conta",

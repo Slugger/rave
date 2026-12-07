@@ -1656,7 +1656,13 @@
     "tagTitle": "Tunniste: {name}",
     "undoFailed": "Kumoaminen epäonnistui: {error}",
     "unstar": "Poista tähti",
-    "noArchiveFolder": "Tällä palvelimella ei ole arkistokansiota"
+    "noArchiveFolder": "Tällä palvelimella ei ole arkistokansiota",
+    "quickFilters": "Pikasuodattimet",
+    "filterUnread": "Lukemattomat",
+    "filterStarred": "Tähdelliset",
+    "filterAttachments": "Liitteet",
+    "emptyFiltered": "Mikään viesti ei vastaa suodattimia",
+    "clearFilters": "Tyhjennä suodattimet"
   },
   "bulk": {
     "addTag": "Lisää tunniste",
@@ -2013,7 +2019,10 @@
       "manage": "Hallitse tunnisteita",
       "manageLink": "Hallitse tunnisteita…"
     },
-    "archiveAsTags": "Arkistoi tunnisteina…"
+    "archiveAsTags": "Arkistoi tunnisteina…",
+    "inboxAccounts": "{folder} tileittäin",
+    "thisMailbox": "Tämä postilaatikko",
+    "sourcesSorting": "Lajitellaan vanhempia viestejä tileittäin: {count} jäljellä"
   },
   "accounts": {
     "addAccount": "Lisää tili",

@@ -1656,7 +1656,13 @@
     "tagTitle": "Label: {name}",
     "undoFailed": "Ongedaan maken mislukt: {error}",
     "unstar": "Ster verwijderen",
-    "noArchiveFolder": "Er is geen archiefmap op deze server"
+    "noArchiveFolder": "Er is geen archiefmap op deze server",
+    "quickFilters": "Snelfilters",
+    "filterUnread": "Ongelezen",
+    "filterStarred": "Met ster",
+    "filterAttachments": "Bijlagen",
+    "emptyFiltered": "Geen berichten voldoen aan de filters",
+    "clearFilters": "Filters wissen"
   },
   "bulk": {
     "addTag": "Label toevoegen",
@@ -2013,7 +2019,10 @@
       "manage": "Labels beheren",
       "manageLink": "Labels beheren…"
     },
-    "archiveAsTags": "Archiveren als labels…"
+    "archiveAsTags": "Archiveren als labels…",
+    "inboxAccounts": "{folder} per account",
+    "thisMailbox": "Deze mailbox",
+    "sourcesSorting": "Oudere mail wordt per account gesorteerd: nog {count}"
   },
   "accounts": {
     "addAccount": "Account toevoegen",

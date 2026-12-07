@@ -156,6 +156,11 @@ pub(crate) async fn run_sync(ctx: SyncCtx<'_>) -> Result<(), String> {
         event_bus.publish(user_hash, MailEvent::FolderUpdated { folder: None }).await;
     }
 
+    // ── Which account inbox mail came from, for mail cached before V085 ─
+    if backfill_sources(ctx).await {
+        event_bus.publish(user_hash, MailEvent::FolderUpdated { folder: Some("INBOX".to_string()) }).await;
+    }
+
     // ── Deep index phase: fetch & index bodies if enabled ────────────
     let tika = crate::search::tika::global().map(|t| t.as_ref());
     match index_message_bodies(user_hash, creds, imap_client, search_engine, db_pool_manager, tika).await {
@@ -428,6 +433,79 @@ async fn backfill_snippets(user_hash: &str, db_pool_manager: &db::pool::DbPoolMa
         tracing::info!(updated, "List previews filled in");
     }
     Ok(updated > 0)
+}
+
+/// How far each user's source backfill has got in the inbox (the lowest uid
+/// done). In memory: after a restart it starts over from the top, which only
+/// rereads messages whose source is still unknown.
+static SOURCE_BACKFILL: std::sync::LazyLock<std::sync::Mutex<HashMap<String, u32>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Inbox messages the source backfill looks at per cycle.
+const SOURCE_BACKFILL_PER_CYCLE: u32 = 2000;
+
+/// Fill in which connected account inbox mail cached before V085 came from
+/// (`messages.fetched_from`): from the cached raw headers where the body was
+/// opened, else from the server (the small header fetch the sync uses), a
+/// bounded batch per cycle, newest first, so a large inbox is done over a few
+/// cycles without holding up the sync. True when any source was stored.
+async fn backfill_sources(ctx: SyncCtx<'_>) -> bool {
+    let SyncCtx { user_hash, creds, imap_client, db_pool_manager, .. } = ctx;
+    const FOLDER: &str = "INBOX";
+    let before = SOURCE_BACKFILL.lock().map_or(u32::MAX, |m| m.get(user_hash).copied().unwrap_or(u32::MAX));
+    if before == 0 {
+        return false;
+    }
+    let batch = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+        db::messages::unknown_source_batch(conn, FOLDER, before, SOURCE_BACKFILL_PER_CYCLE)
+    })
+    .await
+    .unwrap_or_default();
+    let Some(lowest) = batch.iter().map(|(uid, _)| *uid).min() else {
+        if let Ok(mut m) = SOURCE_BACKFILL.lock() {
+            m.insert(user_hash.to_string(), 0);
+        }
+        return false;
+    };
+
+    let mut sources: Vec<(u32, String)> = Vec::with_capacity(batch.len());
+    let mut remote: Vec<u32> = Vec::new();
+    for (uid, raw) in batch {
+        match raw {
+            Some(raw) if !raw.is_empty() => sources.push((uid, crate::fetch::deliver::fetched_from_in(raw.as_bytes()))),
+            _ => remote.push(uid),
+        }
+    }
+    remote.sort_unstable();
+    let mut consecutive_failures = 0u32;
+    // The next batch: below this one.
+    let mut next_before = lowest;
+    for chunk in remote.rchunks(BACKFILL_CHUNK) {
+        let (headers, gave_up) = fetch_headers_resilient(imap_client, creds, FOLDER, chunk, &mut consecutive_failures).await;
+        // A header without the field list (an odd server) counts as direct
+        // mail rather than being asked for again every cycle.
+        sources.extend(headers.into_iter().map(|h| (h.uid, h.fetched_from.unwrap_or_default())));
+        if gave_up {
+            // The server is not answering: this chunk again next cycle.
+            next_before = chunk[chunk.len() - 1].saturating_add(1);
+            break;
+        }
+    }
+    if let Ok(mut m) = SOURCE_BACKFILL.lock() {
+        m.insert(user_hash.to_string(), next_before);
+    }
+    if sources.is_empty() {
+        return false;
+    }
+    let stored = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+        db::messages::set_fetched_from_batch(conn, FOLDER, &sources)
+    })
+    .await
+    .unwrap_or(0);
+    if stored > 0 {
+        tracing::info!(stored, "Inbox mail sources filled in");
+    }
+    stored > 0
 }
 
 /// What fetching and indexing a body (or its attachments) needs.
@@ -761,6 +839,7 @@ fn upsert_headers(conn: &rusqlite::Connection, folder_name: &str, headers: &[Ima
         if db::messages::upsert_message(conn, folder_name, header.uid, UpsertMessageParams { message_id: header.message_id.as_deref(), in_reply_to: header.in_reply_to.as_deref(), references_header: header.references.as_deref(), subject, from_address, from_name, to_json: &to_json, cc_json: &cc_json, date, date_epoch: header.date_epoch, flags_csv: &flags_csv, size: header.size, has_attachments: header.has_attachments, snippet: "", reaction: header.reaction.as_deref() }).is_err() {
             continue;
         }
+        let _ = db::messages::set_fetched_from(conn, folder_name, header.uid, header.fetched_from.as_deref());
 
         let _ = db::contacts::populate_known_addresses(conn, from_address, from_name, &to_json, &cc_json, header.date_epoch, direction);
     }
@@ -1407,6 +1486,7 @@ mod tests {
             references: None,
             cc: vec![],
             reaction: None,
+            fetched_from: None,
         }
     }
 
@@ -1471,6 +1551,51 @@ mod tests {
         assert_eq!(inbox_flags, "urgent");
         // The folder that refuses keywords keeps its tag locally.
         assert_eq!(local, [("Archive".to_string(), 7)]);
+    }
+
+    #[tokio::test]
+    async fn source_backfill_reads_cached_headers_then_the_server() {
+        let data_dir = TempDir::new().unwrap();
+        // Its own user: the backfill's progress is kept per user in memory.
+        let user_hash = crate::auth::user_data::hash_email("sources-backfill@example.com");
+        crate::auth::user_data::provision_user_data(data_dir.path().to_str().unwrap(), &user_hash).unwrap();
+        let db_pool_manager = test_db_pool_manager(data_dir.path());
+        db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| {
+            db::folders::upsert_folder(conn, UpsertFolderParams { name: "INBOX", delimiter: None, parent: None, flags_csv: "", is_subscribed: true, total_count: 5, unread_count: 5, uid_validity: 1, highest_modseq: 0 })?;
+            for uid in 1..=5u32 {
+                db::messages::upsert_message(conn, "INBOX", uid, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "Old", from_address: "carol@example.com", from_name: "Carol", to_json: "[]", cc_json: "[]", date: "", date_epoch: i64::from(uid), flags_csv: "", size: 1, has_attachments: false, snippet: "", reaction: None })?;
+            }
+            db::messages::set_fetched_from(conn, "INBOX", 4, Some("Known"))?;
+            // Opened before: its headers are cached (below Dovecot's own).
+            conn.execute("UPDATE messages SET raw_headers = 'Return-Path: <a@example.com>\r\nX-Rave-Fetched-From: Gmail\r\nFrom: a@example.com\r\n' WHERE uid = 5", [])
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        // The server: 3 came from Work, 2 directly, 1 without the field list.
+        let mock = Arc::new(MockImapClient::new().with_headers(vec![
+            ImapMessageHeader { fetched_from: Some("Work".into()), ..new_header(3, "Old", "Carol") },
+            ImapMessageHeader { fetched_from: Some(String::new()), ..new_header(2, "Old", "Carol") },
+            new_header(1, "Old", "Carol"),
+        ]));
+        let creds = test_creds();
+        let event_bus = EventBus::new();
+        let search_engine = crate::search::engine::SearchEngine::new(data_dir.path().to_path_buf());
+        let ctx = SyncCtx { user_hash: &user_hash, creds: &creds, imap_client: mock.as_ref(), event_bus: &event_bus, search_engine: &search_engine, db_pool_manager: &db_pool_manager };
+        assert!(backfill_sources(ctx).await);
+        // Done: nothing is asked again.
+        assert!(!backfill_sources(ctx).await);
+
+        let sources: Vec<(u32, Option<String>)> = db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| {
+            let mut stmt = conn.prepare("SELECT uid, fetched_from FROM messages ORDER BY uid").map_err(|e| e.to_string())?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap();
+        let s = |v: &str| Some(v.to_string());
+        assert_eq!(sources, vec![(1, s("")), (2, s("")), (3, s("Work")), (4, s("Known")), (5, s("Gmail"))]);
     }
 
     #[test]

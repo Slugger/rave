@@ -23,4 +23,14 @@ year: number | null,
  * Minutes east of UTC at New Year in the user's time zone (the browser's
  * `-new Date(year, 0, 1).getTimezoneOffset()`); 0 when left out.
  */
-tz_offset: number | null, };
+tz_offset: number | null, 
+/**
+ * Only the mail of one connected account (its id), or `direct` for mail
+ * that arrived in this mailbox itself (the per-account inbox).
+ */
+source: string | null, 
+/**
+ * Quick filters (`1`/`true`): only unread, starred (flagged) or messages
+ * with attachments; they combine with each other, `year` and `source`.
+ */
+unread: boolean, flagged: boolean, has_attachment: boolean, };

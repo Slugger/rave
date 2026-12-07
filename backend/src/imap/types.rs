@@ -52,6 +52,10 @@ pub struct ImapMessageHeader {
     pub cc: Vec<EmailAddress>,
     /// Reaction emoji if this is an Outlook/Exchange reaction notification.
     pub reaction: Option<String>,
+    /// The connected account a fetched message came from (its
+    /// `X-Rave-Fetched-From` header), `Some("")` for mail that arrived
+    /// directly, `None` when the headers were not fetched.
+    pub fetched_from: Option<String>,
 }
 
 /// Whether a message is PGP encrypted, signed, or both.

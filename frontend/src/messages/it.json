@@ -1656,7 +1656,13 @@
     "tagTitle": "Etichetta: {name}",
     "undoFailed": "Impossibile annullare: {error}",
     "unstar": "Rimuovi stella",
-    "noArchiveFolder": "Su questo server non c'è una cartella Archivio"
+    "noArchiveFolder": "Su questo server non c'è una cartella Archivio",
+    "quickFilters": "Filtri rapidi",
+    "filterUnread": "Da leggere",
+    "filterStarred": "Speciali",
+    "filterAttachments": "Allegati",
+    "emptyFiltered": "Nessun messaggio corrisponde ai filtri",
+    "clearFilters": "Cancella filtri"
   },
   "bulk": {
     "addTag": "Aggiungi etichetta",
@@ -2013,7 +2019,10 @@
       "manage": "Gestisci etichette",
       "manageLink": "Gestisci etichette…"
     },
-    "archiveAsTags": "Archivia come etichette…"
+    "archiveAsTags": "Archivia come etichette…",
+    "inboxAccounts": "{folder} per account",
+    "thisMailbox": "Questa casella",
+    "sourcesSorting": "Ordinamento della posta meno recente per account: {count} rimanenti"
   },
   "accounts": {
     "addAccount": "Aggiungi account",

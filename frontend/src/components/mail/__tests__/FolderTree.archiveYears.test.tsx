@@ -134,7 +134,7 @@ describe("FolderTree: archive by year", () => {
 
   it("says when the counts are not complete yet", async () => {
     const incomplete = { ...YEARS, cached_count: 3916, total_count: 40000, complete: false };
-    mockApiGet.mockImplementation((path: string) => Promise.resolve(path.includes("/years") ? incomplete : prefs));
+    mockApiGet.mockImplementation((path: string) => path.endsWith("/sources") ? new Promise(() => {}) : Promise.resolve(path.includes("/years") ? incomplete : prefs));
     renderTree();
     fireEvent.click(screen.getByRole("button", { name: "Expand folder" }));
     expect((await screen.findByRole("status")).textContent).toBe("Still syncing: 3,916 of 40,000 messages counted");
@@ -145,7 +145,7 @@ describe("FolderTree: archive by year", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand folder" }));
     await screen.findByRole("group");
     const after = { ...YEARS, years: [{ year: 2026, count: 813, unread: 4 }, YEARS.years[1]] };
-    mockApiGet.mockImplementation((path: string) => Promise.resolve(path.includes("/years") ? after : prefs));
+    mockApiGet.mockImplementation((path: string) => path.endsWith("/sources") ? new Promise(() => {}) : Promise.resolve(path.includes("/years") ? after : prefs));
     await act(() => queryClient.invalidateQueries({ queryKey: ["messages", "Saved"] }));
     await waitFor(() => expect(screen.getByRole("button", { name: /^2026,/ }).getAttribute("aria-label")).toBe("2026, 813 messages, 4 unread"));
   });

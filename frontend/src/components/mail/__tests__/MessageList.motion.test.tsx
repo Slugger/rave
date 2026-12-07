@@ -49,6 +49,8 @@ vi.mock("framer-motion", async () => {
 const { mockUiState, mockUseMessages } = vi.hoisted(() => ({
   mockUiState: {
     activeFolder: "INBOX",
+    activeSource: null as string | null,
+    listFilters: [] as string[],
     activeTagId: null as string | null,
     density: "comfortable" as "compact" | "comfortable",
     selectedMessageUid: 1 as number | null,
@@ -84,6 +86,12 @@ vi.mock("@tanstack/react-virtual", () => ({
       getTotalSize: () => count * size,
     };
   },
+}));
+
+vi.mock("@/hooks/useFolderSources", () => ({
+  useListScope: () => ({ year: null, source: null, filters: [] }),
+  useListTitle: () => "List",
+  useFolderSources: () => ({ data: undefined }),
 }));
 
 vi.mock("@/stores/useUiStore", () => {

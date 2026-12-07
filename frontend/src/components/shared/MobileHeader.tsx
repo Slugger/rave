@@ -14,7 +14,7 @@ import { useReplyToOpenMessage } from "@/hooks/useReplyToOpenMessage";
 import { useSwipeActions } from "@/hooks/useSwipeActions";
 import { usePrintMessage } from "@/hooks/usePrintMessage";
 import { formatFolderName } from "@/components/mail/FolderTree";
-import { withYear } from "@/lib/messageLists";
+import { useListScope, useListTitle } from "@/hooks/useFolderSources";
 import {
   buildForwardSubject,
   buildForwardBody,
@@ -34,11 +34,12 @@ function ListHeader() {
   const tn = useTranslations("nav");
   const { goBack } = useMobileNav();
   const activeFolder = useUiStore((s) => s.activeFolder);
-  const activeYear = useUiStore((s) => s.activeYear);
+  const scope = useListScope();
+  const title = useListTitle();
   const searchOpen = useUiStore((s) => s.mobileSearchOpen || s.searchActive);
   const setSearchOpen = useUiStore((s) => s.setMobileSearchOpen);
   const clearSearch = useUiStore((s) => s.clearSearch);
-  const { data } = useFolderMessages(activeFolder, activeYear);
+  const { data } = useFolderMessages(activeFolder, scope);
   const total = data?.pages[0]?.total_count;
 
   const buttonClass =
@@ -66,7 +67,7 @@ function ListHeader() {
         <Menu className="size-6" />
       </button>
       <span className="min-w-0 flex-1 truncate text-base font-semibold">
-        {withYear(formatFolderName(activeFolder), activeYear)}
+        {title}
         {total !== undefined && (
           <span className="ml-2 text-xs font-normal text-muted-foreground">{total}</span>
         )}

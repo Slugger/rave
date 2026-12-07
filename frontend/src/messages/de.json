@@ -1656,7 +1656,13 @@
     "tagTitle": "Tag: {name}",
     "undoFailed": "Rückgängig machen fehlgeschlagen: {error}",
     "unstar": "Markierung entfernen",
-    "noArchiveFolder": "Auf diesem Server gibt es keinen Archivordner"
+    "noArchiveFolder": "Auf diesem Server gibt es keinen Archivordner",
+    "quickFilters": "Schnellfilter",
+    "filterUnread": "Ungelesen",
+    "filterStarred": "Markiert",
+    "filterAttachments": "Anhänge",
+    "emptyFiltered": "Keine Nachrichten entsprechen den Filtern",
+    "clearFilters": "Filter löschen"
   },
   "bulk": {
     "addTag": "Tag hinzufügen",
@@ -2013,7 +2019,10 @@
       "manage": "Tags verwalten",
       "manageLink": "Tags verwalten…"
     },
-    "archiveAsTags": "Als Tags archivieren…"
+    "archiveAsTags": "Als Tags archivieren…",
+    "inboxAccounts": "{folder} nach Konto",
+    "thisMailbox": "Dieses Postfach",
+    "sourcesSorting": "Ältere E-Mails werden nach Konto sortiert: {count} übrig"
   },
   "accounts": {
     "addAccount": "Konto hinzufügen",

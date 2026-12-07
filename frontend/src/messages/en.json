@@ -1656,7 +1656,13 @@
     "tagTitle": "Tag: {name}",
     "undoFailed": "Undo failed: {error}",
     "unstar": "Unstar",
-    "noArchiveFolder": "There is no archive folder on this server"
+    "noArchiveFolder": "There is no archive folder on this server",
+    "quickFilters": "Quick filters",
+    "filterUnread": "Unread",
+    "filterStarred": "Starred",
+    "filterAttachments": "Attachments",
+    "emptyFiltered": "No messages match the filters",
+    "clearFilters": "Clear filters"
   },
   "bulk": {
     "addTag": "Add tag",
@@ -2013,7 +2019,10 @@
       "manage": "Manage tags",
       "manageLink": "Manage tags…"
     },
-    "archiveAsTags": "Archive as tags…"
+    "archiveAsTags": "Archive as tags…",
+    "inboxAccounts": "{folder} by account",
+    "thisMailbox": "This mailbox",
+    "sourcesSorting": "Sorting older mail by account: {count} left"
   },
   "accounts": {
     "addAccount": "Add account",

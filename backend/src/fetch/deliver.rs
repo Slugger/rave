@@ -73,12 +73,38 @@ pub struct Target<'a> {
 
 /// The header line added at the top: printable ASCII only, no line breaks.
 pub fn fetched_from_header(account_name: &str) -> Vec<u8> {
+    format!("X-Rave-Fetched-From: {}\r\n", fetched_from_value(account_name)).into_bytes()
+}
+
+/// An account's name as `X-Rave-Fetched-From` carries it (and the message
+/// cache stores it, `messages.fetched_from`): printable ASCII only, other
+/// characters as '?', at most 200 characters, trimmed.
+pub fn fetched_from_value(account_name: &str) -> String {
     let name: String = account_name
         .chars()
         .map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' })
         .take(200)
         .collect();
-    format!("X-Rave-Fetched-From: {}\r\n", name.trim()).into_bytes()
+    name.trim().to_string()
+}
+
+/// The `X-Rave-Fetched-From` value in a header block (the first one), or ""
+/// when it has none: the message arrived directly. Only the header section
+/// is read.
+pub fn fetched_from_in(headers: &[u8]) -> String {
+    let text = String::from_utf8_lossy(headers);
+    for line in text.split('\n') {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("X-Rave-Fetched-From")
+        {
+            return fetched_from_value(value);
+        }
+    }
+    String::new()
 }
 
 /// The envelope sender for LMTP: the message's Return-Path, else empty.
@@ -196,6 +222,17 @@ mod tests {
     fn header_is_one_clean_line() {
         assert_eq!(fetched_from_header("Gmail\r\nBcc: x"), b"X-Rave-Fetched-From: Gmail??Bcc: x\r\n".to_vec());
         assert_eq!(fetched_from_header("Jobb åäö"), b"X-Rave-Fetched-From: Jobb ???\r\n".to_vec());
+    }
+
+    #[test]
+    fn fetched_from_is_read_back_from_the_headers() {
+        // Below Dovecot's own headers (LMTP), any case.
+        let raw = b"Return-Path: <a@example.com>\r\nDelivered-To: me@example.org\r\nx-rave-fetched-from:  Work mail \r\nFrom: a@example.com\r\n\r\nX-Rave-Fetched-From: Body\r\n";
+        assert_eq!(fetched_from_in(raw), "Work mail");
+        assert_eq!(fetched_from_in(&fetched_from_header("Jobb åäö")), "Jobb ???");
+        // Not in the header section: arrived directly.
+        assert_eq!(fetched_from_in(b"From: a@example.com\r\n\r\nX-Rave-Fetched-From: Body\r\n"), "");
+        assert_eq!(fetched_from_in(b""), "");
     }
 
     #[test]

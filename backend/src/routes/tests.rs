@@ -1443,7 +1443,7 @@
                 in_reply_to: None,
                 references: None,
                 cc: vec![],
-                reaction: None,
+                reaction: None, fetched_from: None,
             },
             ImapMessageHeader {
                 uid: 2,
@@ -1465,7 +1465,7 @@
                 in_reply_to: None,
                 references: None,
                 cc: vec![],
-                reaction: None,
+                reaction: None, fetched_from: None,
             },
         ]);
         let imap_client: Arc<dyn ImapClient> = Arc::new(mock);
@@ -1701,6 +1701,105 @@
     }
 
     #[tokio::test]
+    async fn per_account_inbox_and_quick_filters() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let dd = data_dir.path().to_str().unwrap();
+        let config = test_config_with_imap(static_dir.path().to_str().unwrap(), dd);
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let inbox_id = crate::folder_cipher::FolderCipher::from_session_token(&token).encrypt("INBOX");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(dd, &user_hash);
+        let (work, elsewhere) = {
+            let conn = test_open_db(dd, &user_hash);
+            crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name: "INBOX", delimiter: Some("/"), parent: None, flags_csv: "", is_subscribed: true, total_count: 9, unread_count: 5, uid_validity: 7, highest_modseq: 0 }).unwrap();
+            let fields = |name: &str, deliver_folder: Option<&str>| crate::db::fetch_accounts::AccountFields {
+                name: name.into(), host: "imap.example.com".into(), port: 993, security: "tls".into(), username: format!("{}@example.com", name.to_lowercase()),
+                auth: "password".into(), fetch_spam: false, enabled: true, apply_filters: false, cleanup_days: None, backfill_days: None,
+                local_login: "alice@example.com".into(), deliver_folder: deliver_folder.map(str::to_string),
+            };
+            let work = crate::db::fetch_accounts::insert_account(&conn, &fields("Work", None), b"x", 1).unwrap();
+            let elsewhere = crate::db::fetch_accounts::insert_account(&conn, &fields("Lists", Some("Lists")), b"x", 1).unwrap();
+            let msg = |uid: u32, flags: &str, attach: bool, source: Option<&str>| {
+                let id = format!("<q{uid}@example.com>");
+                crate::db::messages::upsert_message(&conn, "INBOX", uid, UpsertMessageParams { message_id: Some(&id), in_reply_to: None, references_header: None, subject: "S", from_address: "a@example.com", from_name: "A", to_json: "[]", cc_json: "[]", date: "", date_epoch: i64::from(uid) * 1000, flags_csv: flags, size: 1, has_attachments: attach, snippet: "", reaction: None }).unwrap();
+                crate::db::messages::set_fetched_from(&conn, "INBOX", uid, source).unwrap();
+            };
+            // From Work: 1-4 (2 and 4 unread, 3 starred with an attachment).
+            msg(1, "\\Seen", false, Some("Work"));
+            msg(2, "", false, Some("Work"));
+            msg(3, "\\Seen,\\Flagged", true, Some("Work"));
+            msg(4, "", true, Some("Work"));
+            // Direct: 5-8 (5, 6 and 8 unread, 8 starred).
+            msg(5, "", false, Some(""));
+            msg(6, "", true, Some(""));
+            msg(7, "\\Seen", false, Some(""));
+            msg(8, "\\Flagged", false, Some(""));
+            // Not known yet.
+            msg(9, "\\Seen", false, None);
+            conn.execute("UPDATE folders SET messages_updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')", []).unwrap();
+            (work, elsewhere)
+        };
+        let mock = MockImapClient::new().with_error(crate::imap::error::ImapError::AuthenticationFailed);
+        let imap_client: Arc<dyn ImapClient> = Arc::new(mock);
+        let app = create_router(AppServices { config, store, imap_client, search_engine: test_search_engine(dd), db_pool_manager: test_db_pool_manager(dd), ..test_services("/tmp") });
+        let call = |path: String| {
+            let app = app.clone();
+            let mut req = Request::builder().uri(path).header("x-requested-with", "XMLHttpRequest");
+            for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+                req = req.header(name, value);
+            }
+            async move {
+                let response = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+                let status = response.status();
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                (status, serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default())
+            }
+        };
+        let uids = |json: &serde_json::Value| -> Vec<u64> { json["messages"].as_array().unwrap().iter().map(|m| m["uid"].as_u64().unwrap()).collect() };
+
+        // The accounts delivering into the inbox (not the one with its own folder).
+        let (status, json) = call(format!("/api/folders/{inbox_id}/sources")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["accounts"], serde_json::json!([{ "id": work, "name": "Work", "username": "work@example.com", "auth": "password", "host": "imap.example.com", "unread": 2 }]));
+        assert_eq!(json["direct_unread"], 3);
+        assert_eq!(json["unknown"], 1);
+
+        // One account's inbox, and the direct mail, paged.
+        let (status, json) = call(format!("/api/folders/{inbox_id}/messages?source={work}&per_page=3")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!((json["total_count"].as_u64(), uids(&json)), (Some(4), vec![4, 3, 2]));
+        let (_, json) = call(format!("/api/folders/{inbox_id}/messages?source={work}&per_page=3&page=1")).await;
+        assert_eq!(uids(&json), vec![1]);
+        let (_, json) = call(format!("/api/folders/{inbox_id}/messages?source=direct&threads=false")).await;
+        assert_eq!((json["total_count"].as_u64(), uids(&json)), (Some(4), vec![8, 7, 6, 5]));
+
+        // Quick filters, alone, together, and with an account.
+        let (_, json) = call(format!("/api/folders/{inbox_id}/messages?unread=1&per_page=2&page=1")).await;
+        assert_eq!((json["total_count"].as_u64(), uids(&json)), (Some(5), vec![5, 4]));
+        let (_, json) = call(format!("/api/folders/{inbox_id}/messages?flagged=1")).await;
+        assert_eq!(uids(&json), vec![8, 3]);
+        let (_, json) = call(format!("/api/folders/{inbox_id}/messages?has_attachment=true")).await;
+        assert_eq!(uids(&json), vec![6, 4, 3]);
+        let (_, json) = call(format!("/api/folders/{inbox_id}/messages?unread=1&has_attachment=1")).await;
+        assert_eq!(uids(&json), vec![6, 4]);
+        let (_, json) = call(format!("/api/folders/{inbox_id}/messages?source=direct&unread=1&flagged=1")).await;
+        assert_eq!((json["total_count"].as_u64(), uids(&json)), (Some(1), vec![8]));
+        let (_, json) = call(format!("/api/folders/{inbox_id}/messages?unread=0")).await;
+        assert_eq!(json["total_count"], 9);
+
+        // An account that does not exist; bad values.
+        let (status, _) = call(format!("/api/folders/{inbox_id}/messages?source=999")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let _ = elsewhere;
+        for query in ["source=abc", "source=-1", "unread=yes", "flagged=2"] {
+            let (status, _) = call(format!("/api/folders/{inbox_id}/messages?{query}")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+        }
+    }
+
+    #[tokio::test]
     async fn display_preferences_carry_layout_options() {
         let t = TagTestApp::new();
         let (status, prefs) = t.call("GET", "/api/settings/display", None).await;
@@ -1778,7 +1877,7 @@
                 in_reply_to: None,
                 references: None,
                 cc: vec![],
-                reaction: None,
+                reaction: None, fetched_from: None,
             }])
             .with_bodies(vec![ImapMessageBody {
                 uid: 42,
@@ -2745,7 +2844,7 @@
                 in_reply_to: None,
                 references: None,
                 cc: vec![],
-                reaction: None,
+                reaction: None, fetched_from: None,
             }])
             .with_bodies(vec![ImapMessageBody {
                 uid: 42,
@@ -2849,7 +2948,7 @@
                     in_reply_to: None,
                     references: None,
                     cc: vec![],
-                    reaction: None,
+                    reaction: None, fetched_from: None,
                 }])
                 .with_bodies(vec![ImapMessageBody {
                     uid: 42,
@@ -5304,7 +5403,7 @@
         let header = ImapMessageHeader {
             uid: 42, subject: Some("Shot".into()), from: vec![EmailAddress { name: None, address: "bob@example.com".into() }],
             to: vec![], date: Some("2024-01-01T10:00:00Z".into()), date_epoch: 0, flags: vec![], has_attachments: true,
-            size: 1_400_000, message_id: Some("<shot@example.com>".into()), in_reply_to: None, references: None, cc: vec![], reaction: None,
+            size: 1_400_000, message_id: Some("<shot@example.com>".into()), in_reply_to: None, references: None, cc: vec![], reaction: None, fetched_from: None,
         };
         let html = r#"<p>Look:</p><img src="cid:ii_shot">"#;
         let mock = MockImapClient::new().with_headers(vec![header]).with_bodies(vec![ImapMessageBody {

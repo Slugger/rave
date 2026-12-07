@@ -1656,7 +1656,13 @@
     "tagTitle": "Etikett: {name}",
     "undoFailed": "Det gick inte att ångra: {error}",
     "unstar": "Ta bort stjärna",
-    "noArchiveFolder": "Servern har ingen arkivmapp"
+    "noArchiveFolder": "Servern har ingen arkivmapp",
+    "quickFilters": "Snabbfilter",
+    "filterUnread": "Olästa",
+    "filterStarred": "Stjärnmärkta",
+    "filterAttachments": "Bilagor",
+    "emptyFiltered": "Inga meddelanden matchar filtren",
+    "clearFilters": "Rensa filter"
   },
   "bulk": {
     "addTag": "Lägg till etikett",
@@ -2013,7 +2019,10 @@
       "manage": "Hantera taggar",
       "manageLink": "Hantera taggar…"
     },
-    "archiveAsTags": "Arkivera som taggar…"
+    "archiveAsTags": "Arkivera som taggar…",
+    "inboxAccounts": "{folder} per konto",
+    "thisMailbox": "Den här brevlådan",
+    "sourcesSorting": "Sorterar äldre post per konto: {count} kvar"
   },
   "accounts": {
     "addAccount": "Lägg till konto",

@@ -273,6 +273,77 @@ impl DateRange {
     }
 }
 
+/// Which of a folder's messages a list shows: a date range (archive by year),
+/// one account's mail (`source`, the cached `fetched_from`: an account's
+/// header name, or "" for mail that arrived directly) and the quick filters.
+/// `ListFilter::default()` is the whole folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListFilter {
+    pub range: DateRange,
+    pub source: Option<String>,
+    pub unread: bool,
+    pub flagged: bool,
+    pub has_attachments: bool,
+}
+
+impl Default for ListFilter {
+    fn default() -> Self {
+        ListFilter { range: DateRange::ALL, source: None, unread: false, flagged: false, has_attachments: false }
+    }
+}
+
+impl From<DateRange> for ListFilter {
+    fn from(range: DateRange) -> Self {
+        ListFilter { range, ..Default::default() }
+    }
+}
+
+impl ListFilter {
+    /// Whether this is the whole folder.
+    pub fn is_all(&self) -> bool {
+        *self == ListFilter::default()
+    }
+
+    /// The conditions after `folder = ?`, starting with " AND ", and their
+    /// values in order. Spelled like the partial indexes of V074/V085 so
+    /// SQLite can use them.
+    fn sql(&self) -> (String, Vec<rusqlite::types::Value>) {
+        use rusqlite::types::Value;
+        let mut sql = String::new();
+        let mut args = Vec::new();
+        // No date terms for the whole folder: with them SQLite prefers the
+        // date index over the quick filters' partial ones.
+        if self.range != DateRange::ALL {
+            sql.push_str(" AND date_epoch >= ? AND date_epoch < ?");
+            args.extend([Value::from(self.range.after), Value::from(self.range.before)]);
+        }
+        if let Some(source) = &self.source {
+            sql.push_str(" AND fetched_from = ?");
+            args.push(Value::from(source.clone()));
+        }
+        if self.unread {
+            sql.push_str(" AND flags NOT LIKE '%\\Seen%'");
+        }
+        if self.flagged {
+            sql.push_str(" AND flags LIKE '%\\Flagged%'");
+        }
+        if self.has_attachments {
+            sql.push_str(" AND has_attachments = 1");
+        }
+        (sql, args)
+    }
+
+    /// `folder` followed by this filter's values: the parameters of a query
+    /// that starts `WHERE folder = ?` followed by `sql()`.
+    fn args(&self, folder: &str) -> (String, Vec<rusqlite::types::Value>) {
+        let (sql, rest) = self.sql();
+        let mut args = Vec::with_capacity(rest.len() + 1);
+        args.push(rusqlite::types::Value::from(folder.to_string()));
+        args.extend(rest);
+        (sql, args)
+    }
+}
+
 /// Return a page of messages for a folder, ordered by date descending (the
 /// list with conversation view off). `page` is 0-indexed.
 #[cfg(test)]
@@ -285,31 +356,31 @@ pub fn get_messages(
     get_messages_in(conn, folder, DateRange::ALL, page, per_page)
 }
 
-/// `get_messages` limited to messages dated within `range`.
+/// `get_messages` limited to the messages `filter` lets through.
 pub fn get_messages_in(
     conn: &Connection,
     folder: &str,
-    range: DateRange,
+    filter: impl Into<ListFilter>,
     page: u32,
     per_page: u32,
 ) -> Result<Vec<CachedMessage>, String> {
-    let offset = page * per_page;
+    let (cond, mut args) = filter.into().args(folder);
+    args.push(rusqlite::types::Value::from(i64::from(per_page)));
+    args.push(rusqlite::types::Value::from(i64::from(page) * i64::from(per_page)));
     let sql = format!(
         "SELECT {MSG_SELECT_COLS}
          FROM messages
-         WHERE folder = ?1 AND date_epoch >= ?4 AND date_epoch < ?5
+         WHERE folder = ?{cond}
          ORDER BY date_epoch DESC, uid DESC
-         LIMIT ?2 OFFSET ?3"
+         LIMIT ? OFFSET ?"
     );
 
     let mut stmt = conn
-        .prepare(&sql)
+        .prepare_cached(&sql)
         .map_err(|e| format!("Failed to prepare get_messages: {e}"))?;
 
     let rows = stmt
-        .query_map(params![folder, per_page, offset, range.after, range.before], |row| {
-            row_to_cached_message(row)
-        })
+        .query_map(rusqlite::params_from_iter(args), row_to_cached_message)
         .map_err(|e| format!("Failed to query messages: {e}"))?;
 
     let mut messages = Vec::new();
@@ -329,11 +400,12 @@ pub fn count_messages(conn: &Connection, folder: &str) -> Result<u32, String> {
     .map_err(|e| format!("Failed to count messages: {e}"))
 }
 
-/// The number of cached messages of a folder dated within `range`.
-pub fn count_messages_in(conn: &Connection, folder: &str, range: DateRange) -> Result<u32, String> {
+/// The number of cached messages of a folder that `filter` lets through.
+pub fn count_messages_in(conn: &Connection, folder: &str, filter: impl Into<ListFilter>) -> Result<u32, String> {
+    let (cond, args) = filter.into().args(folder);
     conn.query_row(
-        "SELECT COUNT(*) FROM messages WHERE folder = ?1 AND date_epoch >= ?2 AND date_epoch < ?3",
-        params![folder, range.after, range.before],
+        &format!("SELECT COUNT(*) FROM messages WHERE folder = ?{cond}"),
+        rusqlite::params_from_iter(args),
         |row| row.get(0),
     )
     .map_err(|e| format!("Failed to count messages: {e}"))
@@ -384,6 +456,101 @@ pub fn count_by_year(conn: &Connection, folder: &str, tz_offset_min: i32) -> Res
     Ok(years)
 }
 
+/// Store which connected account a message came from (`messages.fetched_from`,
+/// V085): its `X-Rave-Fetched-From` value, "" for mail that arrived directly.
+/// `None` (headers not fetched) leaves it unknown.
+pub fn set_fetched_from(conn: &Connection, folder: &str, uid: u32, fetched_from: Option<&str>) -> Result<(), String> {
+    let Some(value) = fetched_from else {
+        return Ok(());
+    };
+    conn.execute(
+        "UPDATE messages SET fetched_from = ?1 WHERE folder = ?2 AND uid = ?3",
+        params![value, folder, uid],
+    )
+    .map_err(|e| format!("Failed to set message source: {e}"))?;
+    Ok(())
+}
+
+/// Unread messages of a folder per source (`fetched_from`), and how many of
+/// its messages have no known source yet (cached before V085, still being
+/// filled in). Both from indexes: the unread ones from V074's partial index
+/// of unread messages (one row lookup each; the inbox's unread mail, not all
+/// of it), the unknown ones from idx_messages_folder_unknown_source.
+pub fn unread_by_source(conn: &Connection, folder: &str) -> Result<(std::collections::HashMap<String, u32>, u32), String> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT fetched_from, COUNT(*) FROM messages INDEXED BY idx_messages_folder_unread_date
+             WHERE folder = ?1 AND flags NOT LIKE '%\\Seen%'
+             GROUP BY fetched_from",
+        )
+        .map_err(|e| format!("Failed to prepare source counts: {e}"))?;
+    let rows = stmt
+        .query_map(params![folder], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, u32>(1)?)))
+        .map_err(|e| format!("Failed to query source counts: {e}"))?;
+    let mut unread = std::collections::HashMap::new();
+    for row in rows {
+        let (source, n) = row.map_err(|e| format!("Failed to read source count row: {e}"))?;
+        if let Some(source) = source {
+            unread.insert(source, n);
+        }
+    }
+    let unknown = conn
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE folder = ?1 AND fetched_from IS NULL",
+            params![folder],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("Failed to count unknown sources: {e}"))?;
+    Ok((unread, unknown))
+}
+
+/// Up to `limit` messages of `folder` below uid `before` whose source is not
+/// known yet, newest first, with their cached raw headers (when the body was
+/// opened or indexed): the source backfill's next batch.
+pub fn unknown_source_batch(conn: &Connection, folder: &str, before: u32, limit: u32) -> Result<Vec<(u32, Option<String>)>, String> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT uid, raw_headers FROM messages
+             WHERE folder = ?1 AND fetched_from IS NULL AND uid < ?2
+             ORDER BY uid DESC LIMIT ?3",
+        )
+        .map_err(|e| format!("Failed to prepare source backfill: {e}"))?;
+    let rows = stmt
+        .query_map(params![folder, i64::from(before), limit], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| format!("Failed to query source backfill: {e}"))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| format!("Failed to read source backfill row: {e}"))
+}
+
+/// Store the sources the backfill found, in one transaction. Only rows still
+/// unknown change (a sync may have stored the source meanwhile). Returns how
+/// many changed.
+pub fn set_fetched_from_batch(conn: &Connection, folder: &str, sources: &[(u32, String)]) -> Result<usize, String> {
+    let tx = conn.unchecked_transaction().map_err(|e| format!("Failed to begin: {e}"))?;
+    let mut changed = 0;
+    {
+        let mut stmt = tx
+            .prepare_cached("UPDATE messages SET fetched_from = ?1 WHERE folder = ?2 AND uid = ?3 AND fetched_from IS NULL")
+            .map_err(|e| format!("Failed to prepare source update: {e}"))?;
+        for (uid, source) in sources {
+            changed += stmt
+                .execute(params![source, folder, uid])
+                .map_err(|e| format!("Failed to set message source: {e}"))?;
+        }
+    }
+    tx.commit().map_err(|e| format!("Failed to commit sources: {e}"))?;
+    Ok(changed)
+}
+
+/// An account renamed: its cached messages follow (their header keeps the
+/// old name; the cache is what the inbox's account entries count).
+pub fn rename_fetched_from(conn: &Connection, old: &str, new: &str) -> Result<usize, String> {
+    if old == new || old.is_empty() {
+        return Ok(0);
+    }
+    conn.execute("UPDATE messages SET fetched_from = ?1 WHERE fetched_from = ?2", params![new, old])
+        .map_err(|e| format!("Failed to rename message source: {e}"))
+}
+
 /// A row returned by the threaded list query: the latest message in each thread
 /// plus per-thread aggregates.
 #[derive(Debug, Clone)]
@@ -429,16 +596,18 @@ pub fn get_threaded_messages(
     get_threaded_messages_in(conn, folder, DateRange::ALL, page, per_page)
 }
 
-/// `get_threaded_messages` limited to messages dated within `range`: threads
-/// are made of their messages in the range, so a conversation that spans New
-/// Year shows in both years with the messages of each.
+/// `get_threaded_messages` limited to the messages `filter` lets through:
+/// threads are made of those messages, so a conversation that spans New Year
+/// shows in both years with the messages of each, and the Unread filter shows
+/// a conversation's unread messages.
 pub fn get_threaded_messages_in(
     conn: &Connection,
     folder: &str,
-    range: DateRange,
+    filter: impl Into<ListFilter>,
     page: u32,
     per_page: u32,
 ) -> Result<Vec<ThreadedMessage>, String> {
+    let (cond, filter_args) = filter.into().args(folder);
     let offset = page as usize * per_page as usize;
     let wanted = offset + per_page as usize;
     if per_page == 0 {
@@ -451,12 +620,12 @@ pub fn get_threaded_messages_in(
         let mut stmt = conn
             .prepare_cached(&format!(
                 "SELECT uid, {THREAD_KEY} FROM messages
-                 WHERE folder = ?1 AND date_epoch >= ?2 AND date_epoch < ?3
+                 WHERE folder = ?{cond}
                  ORDER BY date_epoch DESC, uid DESC"
             ))
             .map_err(|e| format!("Failed to prepare get_threaded_messages: {e}"))?;
         let mut rows = stmt
-            .query(params![folder, range.after, range.before])
+            .query(rusqlite::params_from_iter(filter_args.iter()))
             .map_err(|e| format!("Failed to query threaded messages: {e}"))?;
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         while threads.len() < wanted {
@@ -484,17 +653,14 @@ pub fn get_threaded_messages_in(
                 "SELECT {THREAD_KEY}, COUNT(*),
                         SUM(CASE WHEN flags NOT LIKE '%\\Seen%' THEN 1 ELSE 0 END)
                  FROM messages
-                 WHERE folder = ? AND date_epoch >= ? AND date_epoch < ? AND {THREAD_KEY} IN ({placeholders})
+                 WHERE folder = ?{cond} AND {THREAD_KEY} IN ({placeholders})
                  GROUP BY {THREAD_KEY}"
             ))
             .map_err(|e| format!("Failed to prepare thread counts: {e}"))?;
-        let args = [
-            rusqlite::types::Value::from(folder.to_string()),
-            rusqlite::types::Value::from(range.after),
-            rusqlite::types::Value::from(range.before),
-        ]
-        .into_iter()
-        .chain(chunk.iter().map(|(_, k)| rusqlite::types::Value::from(k.clone())));
+        let args = filter_args
+            .iter()
+            .cloned()
+            .chain(chunk.iter().map(|(_, k)| rusqlite::types::Value::from(k.clone())));
         let rows = stmt
             .query_map(rusqlite::params_from_iter(args), |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))
             .map_err(|e| format!("Failed to query thread counts: {e}"))?;
@@ -539,12 +705,16 @@ pub fn count_threads(conn: &Connection, folder: &str) -> Result<u32, String> {
     count_threads_in(conn, folder, DateRange::ALL)
 }
 
-/// The number of distinct threads among a folder's messages dated within `range`.
-pub fn count_threads_in(conn: &Connection, folder: &str, range: DateRange) -> Result<u32, String> {
+/// The number of distinct threads among the messages of a folder that
+/// `filter` lets through.
+pub fn count_threads_in(conn: &Connection, folder: &str, filter: impl Into<ListFilter>) -> Result<u32, String> {
+    let (cond, args) = filter.into().args(folder);
     conn.query_row(
-        "SELECT COUNT(DISTINCT COALESCE(thread_id, CAST(uid AS TEXT)))
-         FROM messages WHERE folder = ?1 AND date_epoch >= ?2 AND date_epoch < ?3",
-        params![folder, range.after, range.before],
+        &format!(
+            "SELECT COUNT(DISTINCT COALESCE(thread_id, CAST(uid AS TEXT)))
+             FROM messages WHERE folder = ?{cond}"
+        ),
+        rusqlite::params_from_iter(args),
         |row| row.get(0),
     )
     .map_err(|e| format!("Failed to count threads: {e}"))
@@ -1535,6 +1705,128 @@ mod tests {
         assert_eq!((y2025[0].msg.uid, y2025[0].thread_count, y2025[0].unread_count), (3, 2, 1));
         let y2024 = get_threaded_messages_in(&conn, "Archive", DateRange::year(2024, 0).unwrap(), 0, 10).unwrap();
         assert_eq!((y2024[0].msg.uid, y2024[0].thread_count, y2024[0].unread_count), (1, 1, 0));
+    }
+
+    /// A message with a source (None: not known yet), flags and an attachment.
+    fn insert_src(conn: &Connection, uid: u32, epoch: i64, source: Option<&str>, flags: &str, attach: bool) {
+        let mid = format!("<s{uid}@example.com>");
+        upsert_message(conn, "INBOX", uid, UpsertMessageParams { message_id: Some(&mid), in_reply_to: None, references_header: None, subject: "S", from_address: "a@example.com", from_name: "", to_json: "[]", cc_json: "[]", date: "", date_epoch: epoch, flags_csv: flags, size: 1, has_attachments: attach, snippet: "", reaction: None })
+            .unwrap();
+        set_fetched_from(conn, "INBOX", uid, source).unwrap();
+    }
+
+    #[test]
+    fn quick_filters_and_sources_page_and_count_together() {
+        let conn = open_test_db();
+        ensure_folder(&conn, "INBOX");
+        // 60 messages: every 2nd unread, every 3rd starred, every 5th with an
+        // attachment; uids 1..=30 from "Work", 31..=50 direct, 51..=60 unknown.
+        for uid in 1..=60u32 {
+            let mut flags = Vec::new();
+            if uid % 2 == 1 {
+                flags.push("\\Seen");
+            }
+            if uid % 3 == 0 {
+                flags.push("\\Flagged");
+            }
+            let source = match uid {
+                1..=30 => Some("Work"),
+                31..=50 => Some(""),
+                _ => None,
+            };
+            insert_src(&conn, uid, i64::from(uid) * 100, source, &flags.join(","), uid % 5 == 0);
+        }
+        let expect = |f: &dyn Fn(u32) -> bool| -> Vec<u32> { (1..=60u32).rev().filter(|u| f(*u)).collect() };
+        let cases: Vec<(ListFilter, Vec<u32>)> = vec![
+            (ListFilter { unread: true, ..Default::default() }, expect(&|u| u % 2 == 0)),
+            (ListFilter { flagged: true, ..Default::default() }, expect(&|u| u % 3 == 0)),
+            (ListFilter { has_attachments: true, ..Default::default() }, expect(&|u| u % 5 == 0)),
+            (ListFilter { unread: true, flagged: true, ..Default::default() }, expect(&|u| u % 6 == 0)),
+            (ListFilter { source: Some("Work".into()), ..Default::default() }, expect(&|u| u <= 30)),
+            (ListFilter { source: Some(String::new()), unread: true, ..Default::default() }, expect(&|u| (31..=50).contains(&u) && u % 2 == 0)),
+            (ListFilter { source: Some("Other".into()), ..Default::default() }, vec![]),
+            (ListFilter { range: DateRange { after: 1000, before: 2000 }, has_attachments: true, ..Default::default() }, vec![15, 10]),
+        ];
+        for (filter, uids) in cases {
+            assert_eq!(count_messages_in(&conn, "INBOX", filter.clone()).unwrap() as usize, uids.len(), "{filter:?}");
+            assert_eq!(count_threads_in(&conn, "INBOX", filter.clone()).unwrap() as usize, uids.len(), "{filter:?}");
+            // Pages of 4, threaded and flat, give the same uids in order.
+            let mut threaded = Vec::new();
+            let mut flat = Vec::new();
+            for page in 0..=(uids.len() as u32 / 4) {
+                threaded.extend(get_threaded_messages_in(&conn, "INBOX", filter.clone(), page, 4).unwrap().iter().map(|t| t.msg.uid));
+                flat.extend(get_messages_in(&conn, "INBOX", filter.clone(), page, 4).unwrap().iter().map(|m| m.uid));
+            }
+            assert_eq!(threaded, uids, "{filter:?}");
+            assert_eq!(flat, uids, "{filter:?}");
+        }
+        assert!(ListFilter::default().is_all());
+        assert!(!ListFilter { unread: true, ..Default::default() }.is_all());
+
+        // Unread per source; the unknown ones are counted apart.
+        let (unread, unknown) = unread_by_source(&conn, "INBOX").unwrap();
+        assert_eq!(unread.get("Work"), Some(&15));
+        assert_eq!(unread.get(""), Some(&10));
+        assert_eq!(unread.len(), 2);
+        assert_eq!(unknown, 10);
+
+        // A renamed account takes its mail along.
+        assert_eq!(rename_fetched_from(&conn, "Work", "Job").unwrap(), 30);
+        assert_eq!(count_messages_in(&conn, "INBOX", ListFilter { source: Some("Job".into()), ..Default::default() }).unwrap(), 30);
+        assert_eq!(rename_fetched_from(&conn, "", "Job").unwrap(), 0);
+    }
+
+    #[test]
+    fn source_backfill_batches_go_newest_first_and_keep_known_sources() {
+        let conn = open_test_db();
+        ensure_folder(&conn, "INBOX");
+        for uid in 1..=7u32 {
+            insert_src(&conn, uid, i64::from(uid), if uid == 4 { Some("Known") } else { None }, "", false);
+        }
+        conn.execute("UPDATE messages SET raw_headers = 'X-Rave-Fetched-From: Gmail' WHERE uid = 6", []).unwrap();
+        let batch = unknown_source_batch(&conn, "INBOX", u32::MAX, 3).unwrap();
+        assert_eq!(batch, vec![(7, None), (6, Some("X-Rave-Fetched-From: Gmail".to_string())), (5, None)]);
+        assert_eq!(unknown_source_batch(&conn, "INBOX", 5, 10).unwrap().iter().map(|(u, _)| *u).collect::<Vec<_>>(), vec![3, 2, 1]);
+        // Only unknown rows change.
+        let n = set_fetched_from_batch(&conn, "INBOX", &[(7, "Gmail".into()), (4, "Other".into()), (5, String::new())]).unwrap();
+        assert_eq!(n, 2);
+        let (unread, unknown) = unread_by_source(&conn, "INBOX").unwrap();
+        assert_eq!((unread.get("Gmail"), unread.get("Known"), unread.get(""), unknown), (Some(&1), Some(&1), Some(&1), 4));
+        // `None` (headers not fetched) leaves a source alone.
+        set_fetched_from(&conn, "INBOX", 7, None).unwrap();
+        assert_eq!(unread_by_source(&conn, "INBOX").unwrap().0.get("Gmail"), Some(&1));
+    }
+
+    #[test]
+    fn source_and_filter_queries_use_their_indexes() {
+        let conn = open_test_db();
+        let plan = |sql: &str| -> Vec<String> {
+            conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap()
+                .query_map(params!["INBOX"], |r| r.get::<_, String>(3))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        let unread = plan("SELECT fetched_from, COUNT(*) FROM messages INDEXED BY idx_messages_folder_unread_date WHERE folder = ?1 AND flags NOT LIKE '%\\Seen%' GROUP BY fetched_from");
+        assert!(unread.iter().any(|p| p.contains("idx_messages_folder_unread_date")), "{unread:?}");
+        // Starred and Attachments walk their partial indexes newest first
+        // (Unread walks the folder by date: on a page it stops early).
+        for (term, index) in [
+            ("flags LIKE '%\\Flagged%'", "idx_messages_folder_flagged_date"),
+            ("has_attachments = 1", "idx_messages_folder_attachments_date"),
+        ] {
+            let p = plan(&format!("SELECT uid FROM messages WHERE folder = ?1 AND {term} ORDER BY date_epoch DESC, uid DESC"));
+            assert!(p.iter().any(|p| p.contains(index)), "{term}: {p:?}");
+        }
+        let unknown = plan("SELECT COUNT(*) FROM messages WHERE folder = ?1 AND fetched_from IS NULL");
+        assert!(unknown.iter().any(|p| p.contains("idx_messages_folder_unknown_source")), "{unknown:?}");
+        let batch = plan("SELECT uid, raw_headers FROM messages WHERE folder = ?1 AND fetched_from IS NULL AND uid < 99 ORDER BY uid DESC LIMIT 5");
+        assert!(batch.iter().any(|p| p.contains("idx_messages_folder_unknown_source")), "{batch:?}");
+        assert!(!batch.iter().any(|p| p.contains("TEMP B-TREE")), "{batch:?}");
+        let source = plan("SELECT uid FROM messages WHERE folder = ?1 AND fetched_from = '' ORDER BY date_epoch DESC");
+        assert!(source.iter().any(|p| p.contains("idx_messages_folder_source_date")), "{source:?}");
+        assert!(!source.iter().any(|p| p.contains("TEMP B-TREE")), "{source:?}");
     }
 
     #[test]

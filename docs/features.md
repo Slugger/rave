@@ -36,6 +36,9 @@ More in [other accounts](other-accounts.md).
   is reported back to the account the message came from.
 - Fetched mail goes through your Sieve filters (in the stack, or with `LMTP_HOST`), or into a
   folder per account.
+- The inbox per account: under Inbox in the folder list, your mailbox's own address and each
+  account that delivers into the inbox, with their unread counts; each opens the inbox showing
+  only that account's mail.
 - Each address sends through its own account's SMTP server, or one you choose.
 - Import a whole Gmail account once: All Mail with labels as tags, in the background within
   Gmail's daily limit, with an estimate first, progress on the card, Stop and Resume.
@@ -72,7 +75,11 @@ More in [attachment search](attachment-search.md).
   [Gotenberg](../deploy/stack/README.md#office-previews) (optional, `OFFICE_CONVERTER_URL`).
 - Print a message from the toolbar, also on phones and in the Android app (Android's print
   service, or *Save as PDF*).
-- Stars, snooze, undo, keyboard shortcuts, a dark theme, and several accounts side by side.
+- Quick filters above the message list: *Unread*, *Starred* and *Attachments*, alone or together,
+  in any folder, year of the archive or account's inbox.
+- Stars, snooze, undo, keyboard shortcuts, and several accounts side by side.
+- Light and dark themes in seven colour palettes (Rave, Nordic, Forest, Ocean, Rosé, Graphite and
+  High contrast), or a custom one from your own accent colour and a warm, neutral or cool tone.
 
 <p align="center">
   <img src="screenshots/desktop-thread.webp" alt="A conversation of five messages shown as a tree above the open message" width="49%">

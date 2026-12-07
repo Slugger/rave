@@ -10,6 +10,7 @@ import {
   useMessage,
 } from "@/hooks/useMessages";
 import { useSearch } from "@/hooks/useSearch";
+import { useListScope } from "@/hooks/useFolderSources";
 import {
   isValidCommittedSearch,
   normalizeSearchQuery,
@@ -52,7 +53,7 @@ function focusSettingsSearch() {
 
 export function useKeyboardShortcuts() {
   const activeFolder = useUiStore((s) => s.activeFolder);
-  const activeYear = useUiStore((s) => s.activeYear);
+  const scope = useListScope();
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
   const selectMessage = useUiStore((s) => s.selectMessage);
   const setActiveFolder = useUiStore((s) => s.setActiveFolder);
@@ -66,7 +67,7 @@ export function useKeyboardShortcuts() {
   const updateFlags = useUpdateFlags();
   const moveMessage = useMoveMessage();
   const deleteMessage = useDeleteMessage();
-  const { data } = useMessages(activeFolder, activeYear);
+  const { data } = useMessages(activeFolder, scope);
   const { data: messageData } = useMessage(activeFolder, selectedMessageUid ?? 0);
   const replyIdentity = useReplyIdentity();
 

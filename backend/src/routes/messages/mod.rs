@@ -132,6 +132,8 @@ pub async fn list_messages(
     } = services;
     let folder = cipher_for(&session).decrypt(&folder_id)?;
     let range = query.date_range()?;
+    let source = query.list_source()?;
+    let quick = (query.unread, query.flagged, query.has_attachment);
     let mut syncing = false;
 
     // Check the cache and, if the folder isn't fresh, gather what we need to
@@ -317,14 +319,23 @@ pub async fn list_messages(
     let PageResult { threaded, total_count, tags_map } = {
         let folder = folder.clone();
         db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+            let source = match source {
+                None => None,
+                Some(ListSource::Direct) => Some(String::new()),
+                Some(ListSource::Account(id)) => match db::fetch_accounts::get_account(conn, id)? {
+                    Some(a) => Some(crate::fetch::deliver::fetched_from_value(&a.name)),
+                    None => return Ok(None),
+                },
+            };
+            let filter = db::messages::ListFilter { range, source, unread: quick.0, flagged: quick.1, has_attachments: quick.2 };
             let (threaded, total_count) = if query.threads {
-                let threaded = db::messages::get_threaded_messages_in(conn, &folder, range, query.page, query.per_page)?;
-                let total_count = db::messages::count_threads_in(conn, &folder, range)?;
+                let threaded = db::messages::get_threaded_messages_in(conn, &folder, filter.clone(), query.page, query.per_page)?;
+                let total_count = db::messages::count_threads_in(conn, &folder, filter.clone())?;
 
                 // For Drafts, keep total_count in sync with thread count so the folder
                 // badge matches the list (raw IMAP EXISTS inflates it when phantom
-                // copies exist). Not from one year's list.
-                if range == db::messages::DateRange::ALL
+                // copies exist). Not from one year's or a filtered list.
+                if filter.is_all()
                     && let Ok(Some(f)) = db::folders::get_folder(conn, &folder)
                     && f.flags.contains("\\Drafts") {
                         let _ = db::folders::set_folder_total_count(conn, &folder, total_count);
@@ -332,11 +343,11 @@ pub async fn list_messages(
                 (threaded, total_count)
             } else {
                 // Conversation view off: every message on its own row.
-                let threaded = db::messages::get_messages_in(conn, &folder, range, query.page, query.per_page)?
+                let threaded = db::messages::get_messages_in(conn, &folder, filter.clone(), query.page, query.per_page)?
                     .into_iter()
                     .map(db::messages::ThreadedMessage::single)
                     .collect();
-                (threaded, db::messages::count_messages_in(conn, &folder, range)?)
+                (threaded, db::messages::count_messages_in(conn, &folder, filter)?)
             };
 
             // Batch-fetch tags for all messages in this page.
@@ -344,10 +355,12 @@ pub async fn list_messages(
                 threaded.iter().map(|t| (t.msg.uid, t.msg.folder.as_str(), t.msg.flags.as_str())).collect();
             let tags_map = db::tags::get_tags_for_messages(conn, &message_refs).unwrap_or_default();
 
-            Ok(PageResult { threaded, total_count, tags_map })
+            Ok(Some(PageResult { threaded, total_count, tags_map }))
         })
         .await
         .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?
+        // An account that is not (or no longer) connected.
+        .ok_or_else(|| AppError::NotFound("No such account".to_string()))?
     };
 
     tracing::info!(
@@ -434,6 +447,42 @@ pub async fn list_folder_years(
     Ok(Json(response).into_response())
 }
 
+/// `GET /api/folders/:folder/sources`
+///
+/// Per-account inbox: the connected accounts whose mail is delivered into the
+/// folder (no "deliver to folder" of their own, or this one), each with its
+/// unread messages there, and the unread mail that arrived directly. From the
+/// cache's `fetched_from` (V085), on indexes.
+pub async fn list_folder_sources(
+    Extension(session): Extension<SessionState>,
+    services: super::AppServices,
+    Path(folder_id): Path<FolderId>,
+) -> Result<Response, AppError> {
+    let folder = cipher_for(&session).decrypt(&folder_id)?;
+    let response = db::pool::with_user_db(&services.db_pool_manager, &session.user_hash, move |conn| {
+        let (unread, unknown) = db::messages::unread_by_source(conn, &folder)?;
+        let accounts = db::fetch_accounts::list_accounts(conn)?
+            .into_iter()
+            .filter(|a| {
+                let into = a.deliver_folder.as_deref().filter(|f| !f.is_empty()).unwrap_or("INBOX");
+                into == folder || (into.eq_ignore_ascii_case("INBOX") && folder.eq_ignore_ascii_case("INBOX"))
+            })
+            .map(|a| SourceAccount {
+                unread: unread.get(&crate::fetch::deliver::fetched_from_value(&a.name)).copied().unwrap_or(0),
+                id: a.id,
+                name: a.name,
+                username: a.username,
+                auth: a.auth,
+                host: a.host,
+            })
+            .collect();
+        Ok(FolderSourcesResponse { accounts, direct_unread: unread.get("").copied().unwrap_or(0), unknown })
+    })
+    .await
+    .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
+    Ok(Json(response).into_response())
+}
+
 // ---------------------------------------------------------------------------
 // Helpers for eager loading
 // ---------------------------------------------------------------------------
@@ -461,6 +510,7 @@ pub(crate) fn upsert_and_index_headers(
 
         db::messages::upsert_message(conn, folder, header.uid, UpsertMessageParams { message_id: header.message_id.as_deref(), in_reply_to: header.in_reply_to.as_deref(), references_header: header.references.as_deref(), subject, from_address, from_name, to_json: &to_json, cc_json: &cc_json, date, date_epoch: header.date_epoch, flags_csv: &flags_csv, size: header.size, has_attachments: header.has_attachments, snippet: "", reaction: header.reaction.as_deref() })
         .map_err(|e| format!("Database error: {e}"))?;
+        db::messages::set_fetched_from(conn, folder, header.uid, header.fetched_from.as_deref())?;
 
         // Populate denormalized known_addresses table.
         db::contacts::populate_known_addresses(conn, from_address, from_name, &to_json, &cc_json, header.date_epoch, direction)

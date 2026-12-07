@@ -1656,7 +1656,13 @@
     "tagTitle": "Etiket: {name}",
     "undoFailed": "Kunne ikke fortryde: {error}",
     "unstar": "Fjern stjerne",
-    "noArchiveFolder": "Der er ingen arkivmappe på denne server"
+    "noArchiveFolder": "Der er ingen arkivmappe på denne server",
+    "quickFilters": "Hurtigfiltre",
+    "filterUnread": "Ulæste",
+    "filterStarred": "Stjernemarkeret",
+    "filterAttachments": "Vedhæftede filer",
+    "emptyFiltered": "Ingen beskeder matcher filtrene",
+    "clearFilters": "Ryd filtre"
   },
   "bulk": {
     "addTag": "Tilføj etiket",
@@ -2013,7 +2019,10 @@
       "manage": "Administrer etiketter",
       "manageLink": "Administrer etiketter…"
     },
-    "archiveAsTags": "Arkivér som etiketter…"
+    "archiveAsTags": "Arkivér som etiketter…",
+    "inboxAccounts": "{folder} pr. konto",
+    "thisMailbox": "Denne postkasse",
+    "sourcesSorting": "Sorterer ældre post efter konto: {count} tilbage"
   },
   "accounts": {
     "addAccount": "Tilføj konto",

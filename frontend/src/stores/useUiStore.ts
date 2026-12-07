@@ -3,6 +3,7 @@
 import { create, type UseBoundStore, type StoreApi } from "zustand";
 
 import type { AnimationMode } from "@/lib/motion/config";
+import { QUICK_FILTERS, type QuickFilter } from "@/lib/quickFilters";
 
 const STORAGE_KEY = "rav-ui-settings";
 
@@ -82,6 +83,10 @@ export interface UiState {
   activeFolder: string;
   /** The year of the archive shown (archive by year), or null for the whole folder. */
   activeYear: number | null;
+  /** One connected account's mail shown (its id, or "direct" for mail that arrived in the mailbox itself), or null. */
+  activeSource: string | null;
+  /** Quick filters on the list (Unread, Starred, Attachments), in QUICK_FILTERS order. */
+  listFilters: QuickFilter[];
   selectedMessageUid: number | null;
   /** The selected message was opened automatically (newest on folder open), not by the user. */
   selectedAutoOpened: boolean;
@@ -130,6 +135,11 @@ export interface UiState {
   setActiveFolder: (folder: string) => void;
   /** Open one year of a folder (null: the whole folder). */
   setActiveYear: (folder: string, year: number | null) => void;
+  /** Open one connected account's mail in a folder (null: the whole folder). */
+  setActiveSource: (folder: string, source: string | null) => void;
+  /** Switch a quick filter on or off. */
+  toggleListFilter: (filter: QuickFilter) => void;
+  setListFilters: (filters: readonly QuickFilter[]) => void;
   selectMessage: (uid: number | null) => void;
   /** Show a message without the user picking it; it is not marked read until they do. */
   autoOpenMessage: (uid: number) => void;
@@ -172,6 +182,8 @@ const initial = loadSettings();
 export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set) => ({
   activeFolder: "INBOX",
   activeYear: null,
+  activeSource: null,
+  listFilters: [],
   selectedMessageUid: null,
   selectedAutoOpened: false,
   sidebarWidth: initial.sidebarWidth,
@@ -206,11 +218,21 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   readingShowHeaders: false,
 
   setActiveTag: (tagId) =>
-    set({ activeTagId: tagId, activeYear: null, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
+    set({ activeTagId: tagId, activeYear: null, activeSource: null, listFilters: [], selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
   setActiveFolder: (folder) =>
-    set({ activeFolder: folder, activeYear: null, activeTagId: null, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
+    set({ activeFolder: folder, activeYear: null, activeSource: null, listFilters: [], activeTagId: null, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
   setActiveYear: (folder, year) =>
-    set({ activeFolder: folder, activeYear: year, activeTagId: null, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
+    set({ activeFolder: folder, activeYear: year, activeSource: null, listFilters: [], activeTagId: null, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
+  setActiveSource: (folder, source) =>
+    set({ activeFolder: folder, activeYear: null, activeSource: source, listFilters: [], activeTagId: null, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
+  toggleListFilter: (filter) =>
+    set((s) => {
+      const on = s.listFilters.includes(filter);
+      const next = QUICK_FILTERS.filter((f) => (f === filter ? !on : s.listFilters.includes(f)));
+      return { listFilters: next, selectedMessageUids: [], bulkSelectMode: false };
+    }),
+  setListFilters: (filters) =>
+    set({ listFilters: QUICK_FILTERS.filter((f) => filters.includes(f)), selectedMessageUids: [], bulkSelectMode: false }),
   selectMessage: (uid) => set({ selectedMessageUid: uid, selectedAutoOpened: false, mobilePanelView: uid !== null ? "reading" : "list", readingShowHeaders: false }),
   autoOpenMessage: (uid) => set({ selectedMessageUid: uid, selectedAutoOpened: true, readingShowHeaders: false }),
   setSidebarWidth: (width) => {

@@ -1,22 +1,61 @@
 /**
  * Query keys of a folder's message lists. A folder has its whole list
  * (["messages", folder]) and, for the archive shown by year, one list per year
- * (["messages", folder, "year", 2025]) and the year counts
- * (["messages", folder, "years"]). Everything under ["messages", folder]
+ * (["messages", folder, "year", 2025]), lists of a part of it (one account's
+ * mail, quick filters: ["messages", folder, "view", ...]), the year counts
+ * (["messages", folder, "years"]) and the per-account unread counts
+ * (["messages", folder, "sources"]). Everything under ["messages", folder]
  * refetches when the folder changes (a move, a delete, a WebSocket event), so
  * the year counts follow mail moved into or out of the archive.
  */
 
 import type { InfiniteData, QueryClient, QueryKey } from "@tanstack/react-query";
 
+import { QUICK_FILTERS, type QuickFilter } from "@/lib/quickFilters";
 import { useUiStore } from "@/stores/useUiStore";
 import type { MessagesResponse } from "@/types/message";
 
 export type MessageListData = InfiniteData<MessagesResponse>;
 
-/** The list of `folder`, or of one year of it. */
-export function messageListKey(folder: string, year: number | null = null): QueryKey {
-  return year === null ? ["messages", folder] : ["messages", folder, "year", year];
+export { QUICK_FILTERS, type QuickFilter } from "@/lib/quickFilters";
+
+/**
+ * Which part of a folder a list shows: one year (archive by year), one
+ * connected account's mail (`source`: an account id, or "direct" for mail
+ * that arrived in the mailbox itself; the per-account inbox) and the quick
+ * filters. A bare year (or null) is the same as `{ year }`.
+ */
+export interface ListScope {
+  year?: number | null;
+  source?: string | null;
+  filters?: readonly QuickFilter[];
+}
+
+function scopeOf(scope: ListScope | number | null | undefined): { year: number | null; source: string | null; filters: QuickFilter[] } {
+  if (scope === null || scope === undefined || typeof scope === "number") return { year: scope ?? null, source: null, filters: [] };
+  const filters = QUICK_FILTERS.filter((f) => scope.filters?.includes(f));
+  return { year: scope.year ?? null, source: scope.source ?? null, filters };
+}
+
+/**
+ * The list of `folder`, of one year of it, or of another part of it
+ * (["messages", folder, "view", "<year>|<source>|<filters>"]).
+ */
+export function messageListKey(folder: string, scope: ListScope | number | null = null): QueryKey {
+  const { year, source, filters } = scopeOf(scope);
+  if (source === null && filters.length === 0) {
+    return year === null ? ["messages", folder] : ["messages", folder, "year", year];
+  }
+  return ["messages", folder, "view", `${year ?? ""}|${source ?? ""}|${filters.join(",")}`];
+}
+
+/** The query parameters of a list's part of the folder ("" for all of it), each starting with "&". */
+export function listScopeParams(scope: ListScope | number | null = null): string {
+  const { year, source, filters } = scopeOf(scope);
+  let q = year === null ? "" : `&year=${year}&tz_offset=${newYearTzOffset()}`;
+  if (source !== null) q += `&source=${encodeURIComponent(source)}`;
+  for (const f of filters) q += f === "attachments" ? "&has_attachment=1" : `&${f}=1`;
+  return q;
 }
 
 /** The year counts of `folder` (archive by year). */
@@ -24,17 +63,29 @@ export function folderYearsKey(folder: string): QueryKey {
   return ["messages", folder, "years"];
 }
 
-/** The list of `folder` on screen: the year shown when that is the open folder. */
-export function shownListKey(folder: string): QueryKey {
-  const { activeFolder, activeYear } = useUiStore.getState();
-  return messageListKey(folder, activeFolder === folder ? activeYear : null);
+/** The connected accounts delivering into `folder`, with their unread counts (per-account inbox). */
+export function folderSourcesKey(folder: string): QueryKey {
+  return ["messages", folder, "sources"];
 }
 
-/** The message lists of `folder` (whole and per year), not its year counts. */
+/** The part of the open folder shown (year, account, quick filters). */
+export function shownScope(): ListScope {
+  const { activeYear, activeSource, listFilters } = useUiStore.getState();
+  return { year: activeYear, source: activeSource, filters: listFilters };
+}
+
+/** The list of `folder` on screen: the part shown when that is the open folder. */
+export function shownListKey(folder: string): QueryKey {
+  const { activeFolder } = useUiStore.getState();
+  return messageListKey(folder, activeFolder === folder ? shownScope() : null);
+}
+
+/** The message lists of `folder` (whole, per year, filtered), not its counts. */
 export function messageListsFilter(folder: string) {
   return {
     queryKey: ["messages", folder],
-    predicate: (q: { queryKey: QueryKey }) => q.queryKey[2] === undefined || q.queryKey[2] === "year",
+    predicate: (q: { queryKey: QueryKey }) =>
+      q.queryKey[2] === undefined || q.queryKey[2] === "year" || q.queryKey[2] === "view",
   };
 }
 

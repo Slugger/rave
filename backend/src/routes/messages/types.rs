@@ -36,6 +36,35 @@ pub(crate) struct ListMessagesQuery {
     /// `-new Date(year, 0, 1).getTimezoneOffset()`); 0 when left out.
     #[serde(default)]
     pub(crate) tz_offset: Option<i32>,
+    /// Only the mail of one connected account (its id), or `direct` for mail
+    /// that arrived in this mailbox itself (the per-account inbox).
+    #[serde(default)]
+    pub(crate) source: Option<String>,
+    /// Quick filters (`1`/`true`): only unread, starred (flagged) or messages
+    /// with attachments; they combine with each other, `year` and `source`.
+    #[serde(default, deserialize_with = "query_flag")]
+    pub(crate) unread: bool,
+    #[serde(default, deserialize_with = "query_flag")]
+    pub(crate) flagged: bool,
+    #[serde(default, deserialize_with = "query_flag")]
+    pub(crate) has_attachment: bool,
+}
+
+/// A query switch: `1`/`true` on, `0`/`false`/empty off.
+fn query_flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let s = String::deserialize(d)?;
+    match s.as_str() {
+        "1" | "true" => Ok(true),
+        "" | "0" | "false" => Ok(false),
+        _ => Err(serde::de::Error::custom("expected 1 or 0")),
+    }
+}
+
+/// `source=` of a message list: one connected account, or direct mail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListSource {
+    Account(i64),
+    Direct,
 }
 
 /// Earliest and latest year `year=` accepts (1970 holds mail without a date).
@@ -66,6 +95,49 @@ impl ListMessagesQuery {
         }
         DateRange::year(year, tz).ok_or_else(|| crate::error::AppError::BadRequest("invalid year".to_string()))
     }
+    /// The `source` asked for, or a 400 for a value that is neither an
+    /// account id nor `direct`.
+    pub(crate) fn list_source(&self) -> Result<Option<ListSource>, crate::error::AppError> {
+        match self.source.as_deref() {
+            None | Some("") => Ok(None),
+            Some("direct") => Ok(Some(ListSource::Direct)),
+            Some(id) => id
+                .parse::<i64>()
+                .ok()
+                .filter(|id| *id > 0)
+                .map(|id| Some(ListSource::Account(id)))
+                .ok_or_else(|| crate::error::AppError::BadRequest("source must be an account id or direct".to_string())),
+        }
+    }
+}
+
+/// Response for `GET /api/folders/:folder/sources`: the connected accounts
+/// whose mail is delivered into the folder, each with its unread messages
+/// there, and the unread mail that arrived directly (per-account inbox).
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+pub(crate) struct FolderSourcesResponse {
+    pub(crate) accounts: Vec<SourceAccount>,
+    /// Unread messages that arrived in this mailbox itself.
+    pub(crate) direct_unread: u32,
+    /// Cached messages whose account is not known yet (cached before Rave
+    /// recorded it; the sync worker fills them in, and the counts follow).
+    pub(crate) unknown: u32,
+}
+
+/// One connected account delivering into the folder.
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+pub(crate) struct SourceAccount {
+    pub(crate) id: i64,
+    pub(crate) name: String,
+    pub(crate) username: String,
+    /// "password", "google" or "microsoft".
+    pub(crate) auth: String,
+    pub(crate) host: String,
+    pub(crate) unread: u32,
 }
 
 /// Query parameters for `GET /api/folders/:folder/years`.

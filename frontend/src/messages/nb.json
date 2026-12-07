@@ -1656,7 +1656,13 @@
     "tagTitle": "Etikett: {name}",
     "undoFailed": "Kunne ikke angre: {error}",
     "unstar": "Fjern stjerne",
-    "noArchiveFolder": "Det finnes ingen arkivmappe på denne serveren"
+    "noArchiveFolder": "Det finnes ingen arkivmappe på denne serveren",
+    "quickFilters": "Hurtigfiltre",
+    "filterUnread": "Uleste",
+    "filterStarred": "Stjernemerket",
+    "filterAttachments": "Vedlegg",
+    "emptyFiltered": "Ingen meldinger samsvarer med filtrene",
+    "clearFilters": "Fjern filtre"
   },
   "bulk": {
     "addTag": "Legg til etikett",
@@ -2013,7 +2019,10 @@
       "manage": "Administrer etiketter",
       "manageLink": "Administrer etiketter …"
     },
-    "archiveAsTags": "Arkiver som etiketter …"
+    "archiveAsTags": "Arkiver som etiketter …",
+    "inboxAccounts": "{folder} per konto",
+    "thisMailbox": "Denne postkassen",
+    "sourcesSorting": "Sorterer eldre e-post etter konto: {count} igjen"
   },
   "accounts": {
     "addAccount": "Legg til konto",
