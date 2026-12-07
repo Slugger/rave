@@ -99,8 +99,8 @@ podman run -d --name rave --init --network host \
 curl http://127.0.0.1:3001/api/health
 ```
 
-`--init` matters: without it, Rave runs as PID 1, ignores `SIGTERM`, and every stop waits 10
-seconds and is then killed.
+From 0.8.2 Rave stops cleanly on `SIGTERM` by itself; `--init` is only needed with older images
+(they ignored the signal, so every stop waited 10 seconds and was then killed). It does no harm.
 
 To start it at boot, remove the test container (`podman rm -f rave`) and create
 `/etc/containers/systemd/rave.container`:
@@ -119,8 +119,11 @@ RunInit=true
 Volume=rave-data:/data
 Volume=/etc/rave/mail-ca.pem:/etc/rave/mail-ca.pem:ro
 EnvironmentFile=/etc/rave/rave.env
-HealthCmd=curl -fsS http://127.0.0.1:3001/api/health
-HealthInterval=60s
+HealthCmd=/app/rav-email-server healthcheck
+HealthInterval=30s
+HealthTimeout=3s
+HealthStartPeriod=5s
+HealthRetries=3
 AutoUpdate=registry
 
 [Service]
@@ -137,8 +140,9 @@ systemctl start rave
 ```
 
 Quadlet generates `rave.service` from the file, so there is no `systemctl enable`: the
-`[Install]` section starts it at boot. The image has no health check of its own under Podman,
-which is why `HealthCmd` is set.
+`[Install]` section starts it at boot. The published image is in OCI format, which carries no
+health check, so Podman needs `HealthCmd`. The `healthcheck` command is in images from 0.8.2 on;
+for older ones use `HealthCmd=curl -fsS http://127.0.0.1:3001/api/health`.
 
 ### Rootless
 
