@@ -244,6 +244,51 @@ describe("Accounts", () => {
     expect(within(o).getByRole("button", { name: "Sign in" })).toBeDefined();
   });
 
+  it("renames an account on its card; another account's name is refused, empty names it after its address (#5)", async () => {
+    api.put.mockResolvedValue({});
+    renderIt();
+    const g = await card("Gmail");
+    fireEvent.click(within(g).getByRole("button", { name: "Rename Gmail" }));
+    const panel = within(g).getByTestId("rename-panel");
+    const field = within(panel).getByLabelText("Account name") as HTMLInputElement;
+    expect(field.value).toBe("Gmail");
+
+    // Work's name: two accounts would look alike.
+    fireEvent.change(field, { target: { value: "work" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
+    expect(within(panel).getByRole("alert").textContent).toBe("Another account already goes by this name");
+    expect(api.put).not.toHaveBeenCalled();
+
+    // The address as the name is kept as typed.
+    fireEvent.change(field, { target: { value: "anna@gmail.com" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith("/fetch-accounts/1", expect.objectContaining({ name: "anna@gmail.com", host: "imap.gmail.com", username: "anna@gmail.com" })),
+    );
+    expect(toast.success).toHaveBeenCalledWith("Renamed to anna@gmail.com");
+    await waitFor(() => expect(within(g).queryByTestId("rename-panel")).toBeNull());
+
+    // Cleared: the server names it after its address.
+    fireEvent.click(within(g).getByRole("button", { name: "Rename Gmail" }));
+    fireEvent.change(within(g).getByLabelText("Account name"), { target: { value: "  " } });
+    fireEvent.click(within(g).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.put).toHaveBeenLastCalledWith("/fetch-accounts/1", expect.objectContaining({ name: "" })));
+  });
+
+  it("labels two Gmail accounts by their addresses, on the cards and under Receives in (#5)", async () => {
+    accounts = [gmail, { ...gmail, id: 3, username: "anna.family@gmail.com" }];
+    calendars = [];
+    renderIt();
+    expect(await screen.findByRole("article", { name: "anna@gmail.com" })).toBeDefined();
+    expect(await screen.findByRole("article", { name: "anna.family@gmail.com" })).toBeDefined();
+    expect(screen.queryByRole("article", { name: "Gmail" })).toBeNull();
+    const row = screen.getAllByTestId("overview-row").find((r) => r.textContent?.includes("Anna <anna@gmail.com>") || r.textContent?.startsWith("anna@gmail.com"))!;
+    expect(within(row).getByTestId("route-chip").textContent).toBe("via anna@gmail.com");
+    fireEvent.click(screen.getByRole("button", { name: /Add address/ }));
+    const receives = within(screen.getByTestId("identity-form")).getByLabelText("Receives in") as HTMLSelectElement;
+    expect(Array.from(receives.options).map((o) => o.textContent)).toEqual(["Mailbox", "anna@gmail.com", "anna.family@gmail.com"]);
+  });
+
   it("switches receiving and sending, and sends through the account's own server", async () => {
     api.put.mockResolvedValue({});
     renderIt();

@@ -13,6 +13,7 @@ export type Provider = "google" | "microsoft" | "generic";
  */
 export interface ConnectedAccount {
   key: string;
+  /** Its label (`accountLabels`): its name, its address when another account has the same name. */
   name: string;
   email: string;
   provider: Provider;
@@ -34,6 +35,7 @@ export function connectedAccounts(
   identities: Identity[],
   calendars: GoogleAccount[],
 ): ConnectedAccount[] {
+  const labelOf = accountLabels(mail);
   const out: ConnectedAccount[] = mail.map((m) => {
     const calendar =
       calendars.find((c) => c.fetch_account_id === m.id) ??
@@ -41,7 +43,7 @@ export function connectedAccounts(
       null;
     return {
       key: `mail-${m.id}`,
-      name: m.name,
+      name: labelOf(m),
       email: m.username,
       provider: providerOf(m, calendar),
       mail: m,
@@ -163,17 +165,59 @@ export type Route =
   | { kind: "custom"; host: string; username: string; name: string };
 
 /**
- * A short name for a connected account in tables and chips: the name the user
- * gave it, else "Gmail" / "Outlook" for those providers, else the address's
- * domain (a Google Workspace account shows as "example.com").
+ * A provider's short name for an address: "Gmail" / "Outlook" for those,
+ * else the address's domain (a Google Workspace account shows as
+ * "example.com").
  */
-export function accountShortName(a: { name: string; username: string; auth?: string; host?: string }): string {
-  const name = a.name.trim();
-  if (name && name.toLowerCase() !== a.username.toLowerCase()) return name;
-  const domain = (a.username.split("@")[1] ?? "").toLowerCase();
+export function providerShortName(username: string): string {
+  const domain = (username.split("@")[1] ?? "").toLowerCase();
   if (/^(gmail|googlemail)\.com$/.test(domain)) return "Gmail";
   if (/^(outlook|hotmail|live|msn)\.[a-z.]+$/.test(domain)) return "Outlook";
-  return domain || name || a.username;
+  return domain || username;
+}
+
+/**
+ * The name a connected account goes by: the name the user gave it, kept as
+ * typed (also when it is the address itself), else the provider's short name.
+ * Where accounts are listed side by side, use `accountLabels` instead, which
+ * never gives two of them the same label.
+ */
+export function accountShortName(a: { name: string; username: string }): string {
+  return a.name.trim() || providerShortName(a.username);
+}
+
+/**
+ * Labels for accounts listed side by side (the inbox's per-account entries,
+ * the "Receives in" column, account cards): each one's `accountShortName`,
+ * except that a label two of them share (two accounts both named "Gmail")
+ * becomes the account's address for each of them. `labelOf` gives the label
+ * of any account in the list (by id when it has one, else by its login).
+ */
+export function accountLabels<T extends { id?: number; name: string; username: string }>(accounts: readonly T[]): (a: T) => string {
+  const counts = new Map<string, number>();
+  for (const a of accounts) {
+    const key = accountShortName(a).toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return (a) => {
+    const short = accountShortName(a);
+    return (counts.get(short.toLowerCase()) ?? 0) > 1 ? a.username : short;
+  };
+}
+
+/** A label with the address beside it ("Work (anna@work.example)"), or just the address when that is the label. */
+export function withAddress(label: string, address: string): string {
+  return label.toLowerCase() === address.toLowerCase() ? address : `${label} (${address})`;
+}
+
+/**
+ * A name another account already goes by (case-insensitive), so a new or
+ * renamed account would be indistinguishable from it. An empty name is
+ * never taken (the server names the account after its address).
+ */
+export function nameTaken(name: string, others: readonly { name: string; username: string }[]): boolean {
+  const n = name.trim().toLowerCase();
+  return n !== "" && others.some((o) => accountShortName(o).toLowerCase() === n || o.username.toLowerCase() === n);
 }
 
 export function routeOf(identity: Identity, mail: FetchAccount[], smtpDefault: boolean): Route {
@@ -183,7 +227,7 @@ export function routeOf(identity: Identity, mail: FetchAccount[], smtpDefault: b
     const account = mail.find((a) => a.id === s.account_id);
     // Sending through an account that is gone fails: as good as no route.
     if (!account) return { kind: "none" };
-    return { kind: "account", accountId: account.id, name: accountShortName(account) };
+    return { kind: "account", accountId: account.id, name: accountLabels(mail)(account) };
   }
   return { kind: "custom", host: s.host, username: s.username, name: smtpServerName(s.host) };
 }

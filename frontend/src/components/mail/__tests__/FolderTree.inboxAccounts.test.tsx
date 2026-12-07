@@ -45,7 +45,7 @@ import { FolderTree } from "../FolderTree";
 
 const SOURCES: FolderSourcesResponse = {
   accounts: [
-    { id: 3, name: "personal@gmail.com", username: "personal@gmail.com", auth: "google", host: "imap.gmail.com", unread: 4 },
+    { id: 3, name: "Gmail", username: "personal@gmail.com", auth: "google", host: "imap.gmail.com", unread: 4 },
     { id: 5, name: "", username: "me@work.example", auth: "password", host: "mail.work.example", unread: 0 },
   ],
   direct_unread: 12,
@@ -106,6 +106,30 @@ describe("FolderTree: per-account inbox", () => {
     fireEvent.click(screen.getByRole("button", { name: "Collapse folder" }));
     expect(screen.queryByRole("group")).toBeNull();
     expect(window.localStorage.getItem("rav-inbox-accounts-open")).toBe("0");
+  });
+
+  it("never shows two accounts alike: two Gmail accounts by their addresses, a given name as typed (#5)", async () => {
+    window.localStorage.setItem("rav-inbox-accounts-open", "1");
+    sources = {
+      ...SOURCES,
+      accounts: [
+        { id: 3, name: "Gmail", username: "personal@gmail.com", auth: "google", host: "imap.gmail.com", unread: 0 },
+        { id: 4, name: "Gmail", username: "family@gmail.com", auth: "google", host: "imap.gmail.com", unread: 0 },
+        { id: 5, name: "me@work.example", username: "me@work.example", auth: "password", host: "mail.work.example", unread: 0 },
+        { id: 6, name: "Club", username: "me@club.example", auth: "password", host: "mail.club.example", unread: 0 },
+      ],
+    };
+    renderTree();
+    const group = await screen.findByRole("group", { name: "Inbox by account" });
+    const rows = within(group).getAllByRole("button");
+    expect(rows.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "personal@gmail.com",
+      "family@gmail.com",
+      "me@work.example",
+      "Club",
+      "Other, 12 unread",
+    ]);
+    expect(rows[3].getAttribute("title")).toBe("Club (me@club.example)");
   });
 
   it("starts open when it was left open", async () => {

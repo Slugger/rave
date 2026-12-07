@@ -5,6 +5,7 @@ import { Check, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
+  useFetchAccounts,
   useOAuthStart,
   useSaveFetchAccount,
   useTestFetchAccount,
@@ -15,7 +16,7 @@ import {
 import { errorMessage } from "@/lib/apiErrors";
 import { useTranslations } from "@/lib/i18n";
 import { fieldLabelClass, inputClass, selectClass } from "../SettingsUi";
-import { accountInput, type AccountsContext } from "./model";
+import { accountInput, nameTaken, type AccountsContext } from "./model";
 
 export const PROVIDER_NAME: Record<string, string> = { google: "Google", microsoft: "Microsoft" };
 export const DEFAULT_PORT: Record<FetchSecurity, number> = { tls: 993, starttls: 143, plain: 143 };
@@ -126,7 +127,13 @@ export function SignInForm({ account, ctx, onDone }: { account: FetchAccount; ct
           }),
     });
 
-  const submit = () =>
+  const others = (useFetchAccounts({ poll: false }).data?.accounts ?? []).filter((a) => a.id !== account.id);
+
+  const submit = () => {
+    if (nameTaken(name, others)) {
+      setError(ta("nameTaken"));
+      return;
+    }
     save.mutate(
       { id: account.id, input: input() },
       {
@@ -137,6 +144,7 @@ export function SignInForm({ account, ctx, onDone }: { account: FetchAccount; ct
         onError: (e) => setError(errorMessage(e)),
       },
     );
+  };
 
   return (
     <div className="space-y-4" data-testid="sign-in-form">

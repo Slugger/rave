@@ -4,7 +4,7 @@ import { useState } from "react";
 import { ArrowRight, Check, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { useAutoconfig, useOAuthStart, useSaveFetchAccount, type AutoconfigResult } from "@/hooks/useFetchAccounts";
+import { useAutoconfig, useFetchAccounts, useOAuthStart, useSaveFetchAccount, type AutoconfigResult } from "@/hooks/useFetchAccounts";
 import { useConnectGoogle } from "@/hooks/useGoogleCalendars";
 import { errorMessage } from "@/lib/apiErrors";
 import { useTranslations } from "@/lib/i18n";
@@ -13,7 +13,7 @@ import { DeliverFolderPicker } from "./DeliverFolder";
 import { ExistingMailChoice, type ExistingMail } from "./ExistingMailChoice";
 import { ProviderIcon } from "./ProviderIcon";
 import { DEFAULT_PORT, PROVIDER_NAME, ServerFields, type ServerState } from "./SignInForm";
-import type { AccountsContext, Provider } from "./model";
+import { nameTaken, type AccountsContext, type Provider } from "./model";
 
 const FOUND_VIA = {
   ispdb: "foundViaIspdb",
@@ -30,12 +30,16 @@ const APP_PASSWORD_HINT = {
 
 const SUGGESTED_NAME: Record<string, string> = { google: "Gmail", microsoft: "Outlook", icloud: "iCloud", yahoo: "Yahoo" };
 
-/** A name for the account from its address: the provider, else the domain's first part. */
-function suggestedName(email: string, provider: string | null): string {
-  if (provider && SUGGESTED_NAME[provider]) return SUGGESTED_NAME[provider];
+/**
+ * A name for the account from its address: the provider, else the domain's
+ * first part; the address itself when another account already goes by that
+ * (a second Gmail account), so no two look alike.
+ */
+export function suggestedName(email: string, provider: string | null, others: readonly { name: string; username: string }[] = []): string {
   const domain = email.split("@")[1] ?? "";
   const first = domain.split(".")[0] ?? "";
-  return first ? first.charAt(0).toUpperCase() + first.slice(1) : email;
+  const name = provider && SUGGESTED_NAME[provider] ? SUGGESTED_NAME[provider] : first ? first.charAt(0).toUpperCase() + first.slice(1) : email;
+  return nameTaken(name, others) ? email : name;
 }
 
 /**
@@ -68,6 +72,7 @@ export function AddAccountForm({ ctx, onDone }: { ctx: AccountsContext; onDone: 
   const save = useSaveFetchAccount();
   const oauthStart = useOAuthStart();
   const connectGoogle = useConnectGoogle();
+  const others = useFetchAccounts({ enabled: ctx.fetchEnabled, poll: false }).data?.accounts ?? [];
 
   const provider = found?.provider ?? null;
   const oauthProvider = provider && ctx.oauth.includes(provider) ? provider : null;
@@ -91,7 +96,7 @@ export function AddAccountForm({ ctx, onDone }: { ctx: AccountsContext; onDone: 
     autoconfig.mutate(address, {
       onSuccess: (r) => {
         setFound(r);
-        setName(suggestedName(address, r.provider));
+        setName(suggestedName(address, r.provider, others));
         const s = r.server;
         setServer((old) => ({
           ...old,
@@ -103,7 +108,7 @@ export function AddAccountForm({ ctx, onDone }: { ctx: AccountsContext; onDone: 
       onError: () => {
         // No lookup (or no answer): enter the server by hand.
         setFound({ server: null, provider: null, hint: null });
-        setName(suggestedName(address, null));
+        setName(suggestedName(address, null, others));
         setServer((old) => ({ ...old, username: address }));
         setStep("details");
       },
@@ -123,8 +128,16 @@ export function AddAccountForm({ ctx, onDone }: { ctx: AccountsContext; onDone: 
     sender_name: senderName.trim(),
   });
 
+  /** The name is free (no other account goes by it); else says so. */
+  const nameFree = () => {
+    if (!mailWanted || !nameTaken(name, others)) return true;
+    setError(t("nameTaken"));
+    return false;
+  };
+
   const addWithPassword = () => {
     setError(null);
+    if (!nameFree()) return;
     save.mutate(
       {
         input: {
@@ -157,6 +170,7 @@ export function AddAccountForm({ ctx, onDone }: { ctx: AccountsContext; onDone: 
       connectGoogle.mutate(email.trim(), { onError: (e) => setError(errorMessage(e)) });
       return;
     }
+    if (!nameFree()) return;
     oauthStart.mutate(
       { provider: oauthProvider!, options: { ...options(), calendar: wantsCalendar, login_hint: email.trim() } },
       { onError: (e) => setError(errorMessage(e)) },

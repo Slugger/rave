@@ -11,6 +11,7 @@ import { errorMessage } from "@/lib/apiErrors";
 import { useTranslations } from "@/lib/i18n";
 import type { Identity, IdentitySmtpInput, IdentitySmtpMode } from "@/types/identity";
 import { fieldLabelClass, inputClass, selectClass } from "./SettingsUi";
+import { withAddress } from "./accounts/model";
 
 type Security = "tls" | "starttls";
 const PORT: Record<Security, number> = { tls: 465, starttls: 587 };
@@ -132,7 +133,7 @@ export function SendThroughForm({ identity, onDone, excludeAccount }: { identity
             </option>
             {accounts.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.name} ({a.username})
+                {withAddress(a.name, a.username)}
               </option>
             ))}
           </select>

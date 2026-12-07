@@ -46,7 +46,7 @@ import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { useFolderYears } from "@/hooks/useFolderYears";
 import { useFolderSources } from "@/hooks/useFolderSources";
 import { ProviderIcon } from "@/components/settings/accounts/ProviderIcon";
-import { accountShortName, providerOf } from "@/components/settings/accounts/model";
+import { accountLabels, providerOf, withAddress } from "@/components/settings/accounts/model";
 
 // ---------------------------------------------------------------------------
 // Public helpers (used by MessageList and other components)
@@ -768,14 +768,16 @@ function InboxSources({ folder, depth }: { folder: string; depth: number }) {
   const { data } = useFolderSources(folder, true);
   const indentPx = 8 + depth * 8;
   if (!data) return null;
+  const labelOf = accountLabels(data.accounts);
 
   // Each connected account, then "Other": the mailbox's own mail that came
   // through no connected account (its address in the tooltip).
   const rows: { key: string; label: string; title: string; unread: number; icon: React.ReactNode }[] = [
     ...data.accounts.map((a) => ({
       key: String(a.id),
-      label: accountShortName(a),
-      title: accountShortName(a),
+      label: labelOf(a),
+      // The address in the tooltip when the label is a name.
+      title: withAddress(labelOf(a), a.username),
       unread: a.unread,
       icon: <ProviderIcon provider={providerOf(a, null)} className="size-3.5 border-0 bg-transparent [&_svg]:size-3.5" />,
     })),

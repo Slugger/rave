@@ -25,6 +25,15 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **Accounts keep the name you give them, and two never look alike**
+  ([#5](https://github.com/henrikekblad/rave/issues/5)): an account named after its own address
+  was shown as "Gmail" (or "Outlook", or its domain), so two Gmail accounts were both "Gmail" under
+  Inbox, in the list title, under "Receives in" and on the account cards. The name is now shown as
+  typed, and where accounts are listed side by side, accounts that would share a label (two both
+  named "Gmail") show their addresses instead. A second Gmail account is suggested its address as
+  its name, and a name another account already goes by is refused. Accounts can be renamed with the
+  new pencil button on their card in Settings → Accounts; an empty name names the account after its
+  address.
 - **Light mails with a dark footer are dimmed in dark mode again**: a white newsletter whose
   footer has a dark background was taken as a dark mail, so dark mode didn't dim it. Repeated
   elements of one kind (such as the newsletter's many white tables) now all count, with

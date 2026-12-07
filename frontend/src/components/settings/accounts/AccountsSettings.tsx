@@ -22,7 +22,7 @@ import { CalDavAccountCard } from "./CalDavAccountCard";
 import { CalDavDialog } from "./CalDavDialog";
 import { CalendarSubscriptions } from "./CalendarSubscriptions";
 import { MailboxCard } from "./MailboxCard";
-import { accountShortName, connectedAccounts, MAILBOX_KEY, outgoingServers, ownerKey, type AccountsContext } from "./model";
+import { connectedAccounts, withAddress, MAILBOX_KEY, outgoingServers, ownerKey, type AccountsContext } from "./model";
 import { OutgoingServerCard } from "./OutgoingServerCard";
 import { useCardsOpen } from "./useCardsOpen";
 
@@ -173,8 +173,8 @@ export function AccountsSettings() {
         ? t("receivesMailbox")
         : owner.mail
           ? owner.mail.enabled
-            ? accountShortName(owner.mail)
-            : t("receivesOff", { name: accountShortName(owner.mail) })
+            ? owner.name
+            : t("receivesOff", { name: owner.name })
           : null,
       fetched: !owner || !!owner.mail?.enabled,
       fixedEmail: owner != null && identity.email.toLowerCase() === owner.email.toLowerCase(),
@@ -182,7 +182,7 @@ export function AccountsSettings() {
   });
   const receiveOptions = [
     { id: null, label: t("receivesMailbox") },
-    ...accounts.flatMap((a) => (a.mail ? [{ id: a.mail.id, label: `${accountShortName(a.mail)} (${a.email})` }] : [])),
+    ...accounts.flatMap((a) => (a.mail ? [{ id: a.mail.id, label: withAddress(a.name, a.email) }] : [])),
   ];
   // The default address first, then as listed.
   rows.sort((a, b) => Number(b.identity.is_default) - Number(a.identity.is_default));

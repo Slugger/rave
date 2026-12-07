@@ -10,7 +10,7 @@ import { useFolders } from "@/hooks/useFolders";
 import { useUiStore } from "@/stores/useUiStore";
 import { useTranslations } from "@/lib/i18n";
 import { formatFolderName } from "@/components/mail/FolderTree";
-import { accountShortName } from "@/components/settings/accounts/model";
+import { accountLabels } from "@/components/settings/accounts/model";
 import type { FolderSourcesResponse } from "@/types/generated/FolderSourcesResponse";
 
 /** How often the counts are asked for again while older mail's accounts are still being filled in. */
@@ -42,11 +42,15 @@ export function useListScope(): ListScope {
   return useMemo(() => ({ year, source, filters }), [year, source, filters]);
 }
 
-/** A source's name: the account's short name (Gmail, Outlook, a domain), or `other` ("Other") for the mailbox's own mail. */
+/**
+ * A source's name as the inbox's per-account entries show it (the account's
+ * name, its address when another account goes by the same name), or `other`
+ * ("Other") for the mailbox's own mail.
+ */
 export function sourceLabel(source: string, data: FolderSourcesResponse | undefined, other: string): string | null {
   if (source === "direct") return other;
   const account = data?.accounts.find((a) => String(a.id) === source);
-  return account ? accountShortName(account) : null;
+  return data && account ? accountLabels(data.accounts)(account) : null;
 }
 
 /** The open folder's title with the year or account shown: "Archive · 2025", "Inbox · Gmail". */

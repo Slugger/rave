@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ComponentType, type ReactNode } from "react";
-import { CalendarDays, Contact, Download, KeyRound, Loader2, Lock, Mail, RefreshCw, Send, Trash2, UserRound } from "lucide-react";
+import { CalendarDays, Check, Contact, Download, KeyRound, Loader2, Lock, Mail, Pencil, RefreshCw, Send, Trash2, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -9,6 +9,7 @@ import { DemoLocked, useDemo } from "@/components/shared/DemoLocked";
 import {
   useAutoconfig,
   useDeleteFetchAccount,
+  useFetchAccounts,
   useFetchNow,
   useSaveFetchAccount,
   useSetSend,
@@ -30,7 +31,7 @@ import { ApiRequestError } from "@/lib/apiErrors";
 import type { Identity } from "@/types/identity";
 import { IdentityRow } from "../Identities";
 import { SendThroughForm } from "../SendThrough";
-import { CheckRow, StatusBadge } from "../SettingsUi";
+import { CheckRow, fieldLabelClass, inputClass, StatusBadge } from "../SettingsUi";
 import { formatAgo } from "../format";
 import { CleanupPanel, SUGGESTED_DAYS } from "./CleanupPanel";
 import { DeliverFolderPicker } from "./DeliverFolder";
@@ -40,7 +41,7 @@ import { ImportPanel, importPercent } from "./ImportPanel";
 import { ProviderIcon } from "./ProviderIcon";
 import { AddressSummary } from "./AddressSummary";
 import { CardShell, ServiceChip } from "./CardShell";
-import { accountInput, routedThrough, routesThrough, sendsThrough, smtpServerName, type AccountsContext, type ConnectedAccount } from "./model";
+import { accountInput, nameTaken, routedThrough, routesThrough, sendsThrough, smtpServerName, type AccountsContext, type ConnectedAccount } from "./model";
 
 /** One service of an account: icon, name, what it does, its switch; settings below when on. */
 function ServiceRow({
@@ -661,6 +662,89 @@ function CalendarService({ account, ctx }: { account: ConnectedAccount; ctx: Acc
   );
 }
 
+/**
+ * Renaming an account: the name the inbox's per-account entries and the
+ * account lists show, kept as typed (also the address itself). Empty names
+ * it after its address. Another account's name is refused, so no two look
+ * alike.
+ */
+function RenamePanel({ mail, onDone }: { mail: FetchAccount; onDone: () => void }) {
+  const t = useTranslations("settings.accounts");
+  const tc = useTranslations("common");
+  const others = (useFetchAccounts({ poll: false }).data?.accounts ?? []).filter((a) => a.id !== mail.id);
+  const save = useSaveFetchAccount();
+  const [name, setName] = useState(mail.name);
+  const [error, setError] = useState<string | null>(null);
+  const id = `account-rename-${mail.id}`;
+
+  const submit = () => {
+    const trimmed = name.trim();
+    if (nameTaken(trimmed, others)) {
+      setError(t("nameTaken"));
+      return;
+    }
+    if (trimmed === mail.name) {
+      onDone();
+      return;
+    }
+    setError(null);
+    save.mutate(
+      { id: mail.id, input: accountInput(mail, { name: trimmed }) },
+      {
+        onSuccess: () => {
+          toast.success(t("renamed", { name: trimmed || mail.username }));
+          onDone();
+        },
+        onError: (e) => setError(errorMessage(e)),
+      },
+    );
+  };
+
+  return (
+    <form
+      className="space-y-3 border-t border-border p-4"
+      data-testid="rename-panel"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <div>
+        <label htmlFor={id} className={fieldLabelClass}>{t("accountName")}</label>
+        <input
+          id={id}
+          value={name}
+          maxLength={100}
+          onChange={(e) => {
+            setName(e.target.value);
+            setError(null);
+          }}
+          className={inputClass}
+          placeholder={mail.username}
+          aria-describedby={`${id}-hint`}
+          aria-invalid={error ? true : undefined}
+          autoFocus
+        />
+        <p id={`${id}-hint`} className="mt-1 text-xs text-muted-foreground">{t("renameHint")}</p>
+      </div>
+      {error && (
+        <p className="text-sm text-destructive" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="submit" disabled={save.isPending}>
+          {save.isPending ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
+          {tc("save")}
+        </Button>
+        <Button type="button" variant="ghost" onClick={onDone}>
+          {tc("cancel")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 /** Removing an account: what happens to its identity and calendar and to addresses sending through it; local mail stays. */
 function RemovePanel({ account, ctx, onCancel }: { account: ConnectedAccount; ctx: AccountsContext; onCancel: () => void }) {
   const t = useTranslations("settings.accounts");
@@ -775,7 +859,8 @@ export function AccountCard({
   const t = useTranslations("settings.accounts");
   const to = useTranslations("settings.otherAccounts");
   const td = useTranslations("demo");
-  const [panel, setPanel] = useState<"remove" | "signin" | null>(null);
+  const tc = useTranslations("common");
+  const [panel, setPanel] = useState<"remove" | "signin" | "rename" | null>(null);
   const demo = useDemo();
   const mail = account.mail;
   const failing = accountProblem(account) != null;
@@ -828,6 +913,11 @@ export function AccountCard({
         ) : (
           <>
             {mail && (
+              <Button type="button" size="icon" variant="ghost" aria-label={t("renameAccount", { name: account.name })} title={tc("rename")} onClick={() => setPanel(panel === "rename" ? null : "rename")}>
+                <Pencil className="size-4" />
+              </Button>
+            )}
+            {mail && (
               <Button type="button" size="icon" variant="ghost" aria-label={t("signInSettings", { name: account.name })} title={t("signInSettingsShort")} onClick={() => setPanel(panel === "signin" ? null : "signin")}>
                 <KeyRound className="size-4" />
               </Button>
@@ -840,6 +930,7 @@ export function AccountCard({
       }
       panel={
         <>
+          {panel === "rename" && mail && <RenamePanel mail={mail} onDone={() => setPanel(null)} />}
           {panel === "signin" && mail && (
             <div className="border-t border-border p-4">
               <SignInForm account={mail} ctx={ctx} onDone={() => setPanel(null)} />
