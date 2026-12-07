@@ -39,6 +39,10 @@ version may change configuration or behaviour. Details of each change are in
   away, and a page that connects just after a sync is told to reload its lists; before, such mail
   appeared only at the next sync round, about 30 seconds later. A reconnecting page also syncs at
   once instead of after a round.
+- **`TLS_CA_CERT_PATH` reads a whole bundle**: only the first certificate of the PEM file was
+  trusted, so a server signed by the second (an intermediate and its root in one file) failed. All
+  certificates are trusted now (main mail server, other accounts, identity SMTP, ManageSieve), and
+  the log says how many were loaded.
 - **Accounts keep the name you give them, and two never look alike**
   ([#5](https://github.com/henrikekblad/rave/issues/5)): an account named after its own address
   was shown as "Gmail" (or "Outlook", or its domain), so two Gmail accounts were both "Gmail" under

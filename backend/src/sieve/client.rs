@@ -71,9 +71,9 @@ impl SieveConn {
             let mut builder = native_tls::TlsConnector::builder();
             if let Some(path) = &target.ca_cert_path
                 && let Ok(pem) = std::fs::read(path)
-                && let Ok(cert) = native_tls::Certificate::from_pem(&pem)
+                && let Ok(ca) = crate::extra_ca::ExtraCa::from_pem(&pem)
             {
-                builder.add_root_certificate(cert);
+                ca.add_to(&mut builder);
             }
             let connector: async_native_tls::TlsConnector = builder.into();
             let tls = connector
