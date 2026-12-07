@@ -6,6 +6,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.8.2] – 2026-12-07
+
 ### Added
 
 - **Docs: Rave with Podman on a Virtualmin server** ([docs/virtualmin.md](docs/virtualmin.md)):
@@ -25,6 +27,10 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **Remote images behind strict CDNs load through the image proxy**: some CDNs (Akamai, e.g. in
+  front of community.oracle.com) refused the proxy's request with 403. It now speaks HTTP/2 and sends
+  the `Sec-Fetch-*` headers a browser sends for an image of another site (still no cookies or
+  Referer). An image that failed is tried again after an hour instead of a day.
 - **`docker stop` / `podman stop` no longer take 10 seconds**: the server runs as PID 1 in the
   image and ignored SIGTERM, so every stop waited for the SIGKILL. It now shuts down on SIGTERM and
   SIGINT: no new connections, WebSockets closed ("going away", the page reconnects), requests,
@@ -68,6 +74,12 @@ version may change configuration or behaviour. Details of each change are in
   diminishing weight, instead of once; the same color twice on one element still counts once, and
   a body background still outweighs a few buttons. Mail classified before is classified again once,
   the next time it is opened.
+
+### Thanks
+
+- [@simonaplin](https://github.com/simonaplin) for #5 (two Gmail accounts both called "Gmail").
+- The Virtualmin community for asking for a container setup, which led to the Podman guide and
+  the shutdown, health check and live-update fixes.
 
 ## [0.8.1] – 2026-12-07
 
