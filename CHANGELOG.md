@@ -6,6 +6,24 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **AI agents (MCP)** ([mcp.md](docs/mcp.md)): a built-in Model Context Protocol server at
+  `/api/mcp` (Streamable HTTP, stateless) for Claude Desktop, Claude Code and other MCP clients.
+  Settings → AI agents makes agent tokens with scopes (`mail.read`, `mail.draft`,
+  `mail.organize`, `mail.send`, `calendar.read`, `calendar.write`; reading, drafting and the
+  calendar ticked by default, sending not), shows the endpoint, setup snippets and an activity log
+  of every tool call (kept 30 days, no message bodies; migration V088). Tools: search mail with
+  the web's query syntax, read messages, threads and extracted attachment text, list folders,
+  addresses and contacts, create drafts and reply drafts (From picked as the web's Reply does),
+  move, archive, flag, tag and snooze, send an existing draft through the Outbox (it waits at
+  least a minute), list events, find free time, create events and answer invitations. Mail
+  content is handed to agents as marked, untrusted data; per-token rate limits; badge tokens get
+  no MCP access. `MCP_ENABLED` (default `true`) turns it off server-wide; the demo refuses it.
+  Changing your password revokes agent tokens.
+- Drafts keep their From identity: saving a draft writes the chosen identity as its From, and
+  reopening it from Drafts picks that identity again.
+
 ## [0.7.0] – 2026-12-07
 
 ### Added

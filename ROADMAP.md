@@ -25,6 +25,9 @@ is in the [changelog](CHANGELOG.md).
 - **Export** a message or thread as `.eml`/mbox; forward as attachment.
 - **Offline reading** beyond the cached recent mail: a chosen folder kept on the device.
 - **Large attachments as links**.
+- **AI agents (MCP), next steps**: OAuth 2.1 so claude.ai connectors can use Rave's MCP server;
+  a filter tool limited to filing and tagging (no forwarding); attachments and HTML in agent
+  drafts; events with attendees and in connected calendars.
 
 ## Maybe
 

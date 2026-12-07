@@ -55,6 +55,7 @@ The essentials:
 | `IMAGE_PREFETCH_DAYS` | `14` | Prefetch images of messages newer than this when they are synced. |
 | `SESSION_PERSIST` | `false` | Keep sessions across restarts (encrypted under `DATA_DIR/sessions`). |
 | `BACKGROUND_WATCH` | `true` | Watch mail for push and the vacation responder while no Rave window is open. Keeps the IMAP login encrypted under `DATA_DIR`; `false` never stores it. |
+| `MCP_ENABLED` | `true` | The MCP endpoint for AI agents (`/api/mcp`, see [docs/mcp.md](mcp.md)). Nothing is reachable until a user creates an agent token with scopes in Settings → AI agents. `false` turns the endpoint, the activity log and agent tokens off server-wide (existing agent tokens are refused, and can still be revoked). Always off with `DEMO_MODE`. Tools that read or change mail on the server use the login kept for `BACKGROUND_WATCH`. |
 | `PUSH_SUBJECT` | project URL | Contact sent to push services with each push (a `mailto:` or `https:` URL). |
 | `NATIVE_PUSH_RELAY` | none | Push relay for the Android app, e.g. `https://push.rave.example` (placeholder; the public relay's address comes with the app). Rave sends it the same encrypted payloads as Web Push, padded to one size; the relay and Google see only ciphertext and timing. Empty or `off`: no push to the app. Must be `https://` (plain `http://` only to localhost); redirects are not followed. See [docs/android.md](android.md). |
 | `GOOGLE_CLIENT_ID` | none | OAuth client for Google calendars (all three `GOOGLE_*` must be set). |
