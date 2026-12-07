@@ -2153,7 +2153,9 @@
     "archiveAsTags": "Arkivér som etiketter…",
     "inboxAccounts": "{folder} pr. konto",
     "thisMailbox": "Denne postkasse",
-    "sourcesSorting": "Sorterer ældre post efter konto: {count} tilbage"
+    "sourcesSorting": "Sorterer ældre post efter konto: {count} tilbage",
+    "otherMail": "Andet",
+    "otherMailTitle": "Mail til {address}, der ikke kom via en tilknyttet konto"
   },
   "accounts": {
     "addAccount": "Tilføj konto",

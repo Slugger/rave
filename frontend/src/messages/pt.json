@@ -2153,7 +2153,9 @@
     "archiveAsTags": "Arquivo como marcadores…",
     "inboxAccounts": "{folder} por conta",
     "thisMailbox": "Esta caixa de correio",
-    "sourcesSorting": "A ordenar o correio antigo por conta: faltam {count}"
+    "sourcesSorting": "A ordenar o correio antigo por conta: faltam {count}",
+    "otherMail": "Outros",
+    "otherMailTitle": "E-mails para {address} que não vieram por uma conta conectada"
   },
   "accounts": {
     "addAccount": "Adicionar conta",

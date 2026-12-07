@@ -2153,7 +2153,9 @@
     "archiveAsTags": "Als Tags archivieren…",
     "inboxAccounts": "{folder} nach Konto",
     "thisMailbox": "Dieses Postfach",
-    "sourcesSorting": "Ältere E-Mails werden nach Konto sortiert: {count} übrig"
+    "sourcesSorting": "Ältere E-Mails werden nach Konto sortiert: {count} übrig",
+    "otherMail": "Sonstige",
+    "otherMailTitle": "E-Mails an {address}, die nicht über ein verbundenes Konto kamen"
   },
   "accounts": {
     "addAccount": "Konto hinzufügen",

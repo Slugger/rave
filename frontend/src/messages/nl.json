@@ -2153,7 +2153,9 @@
     "archiveAsTags": "Archiveren als labels…",
     "inboxAccounts": "{folder} per account",
     "thisMailbox": "Deze mailbox",
-    "sourcesSorting": "Oudere mail wordt per account gesorteerd: nog {count}"
+    "sourcesSorting": "Oudere mail wordt per account gesorteerd: nog {count}",
+    "otherMail": "Overig",
+    "otherMailTitle": "Mail aan {address} die niet via een gekoppeld account binnenkwam"
   },
   "accounts": {
     "addAccount": "Account toevoegen",

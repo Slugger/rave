@@ -2153,7 +2153,9 @@
     "archiveAsTags": "Archivia come etichette…",
     "inboxAccounts": "{folder} per account",
     "thisMailbox": "Questa casella",
-    "sourcesSorting": "Ordinamento della posta meno recente per account: {count} rimanenti"
+    "sourcesSorting": "Ordinamento della posta meno recente per account: {count} rimanenti",
+    "otherMail": "Altro",
+    "otherMailTitle": "Posta per {address} non arrivata tramite un account collegato"
   },
   "accounts": {
     "addAccount": "Aggiungi account",

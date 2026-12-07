@@ -2153,7 +2153,9 @@
     "archiveAsTags": "Archive as tags…",
     "inboxAccounts": "{folder} by account",
     "thisMailbox": "This mailbox",
-    "sourcesSorting": "Sorting older mail by account: {count} left"
+    "sourcesSorting": "Sorting older mail by account: {count} left",
+    "otherMail": "Other",
+    "otherMailTitle": "Mail to {address} that did not come through a connected account"
   },
   "accounts": {
     "addAccount": "Add account",

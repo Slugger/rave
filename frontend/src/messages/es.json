@@ -2153,7 +2153,9 @@
     "archiveAsTags": "Archivar como etiquetas…",
     "inboxAccounts": "{folder} por cuenta",
     "thisMailbox": "Este buzón",
-    "sourcesSorting": "Ordenando el correo antiguo por cuenta: quedan {count}"
+    "sourcesSorting": "Ordenando el correo antiguo por cuenta: quedan {count}",
+    "otherMail": "Otros",
+    "otherMailTitle": "Correo a {address} que no llegó por una cuenta conectada"
   },
   "accounts": {
     "addAccount": "Añadir cuenta",

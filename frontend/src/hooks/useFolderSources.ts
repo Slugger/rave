@@ -8,7 +8,7 @@ import { resolveFolderId } from "@/lib/folders";
 import { folderSourcesKey, withYear, type ListScope } from "@/lib/messageLists";
 import { useFolders } from "@/hooks/useFolders";
 import { useUiStore } from "@/stores/useUiStore";
-import { useAuthStore } from "@/stores/useAuthStore";
+import { useTranslations } from "@/lib/i18n";
 import { formatFolderName } from "@/components/mail/FolderTree";
 import { accountShortName } from "@/components/settings/accounts/model";
 import type { FolderSourcesResponse } from "@/types/generated/FolderSourcesResponse";
@@ -42,9 +42,9 @@ export function useListScope(): ListScope {
   return useMemo(() => ({ year, source, filters }), [year, source, filters]);
 }
 
-/** A source's name: the account's short name (Gmail, Outlook, a domain), or the mailbox's own address for direct mail. */
-export function sourceLabel(source: string, data: FolderSourcesResponse | undefined, mailbox: string | undefined): string | null {
-  if (source === "direct") return mailbox ?? null;
+/** A source's name: the account's short name (Gmail, Outlook, a domain), or `other` ("Other") for the mailbox's own mail. */
+export function sourceLabel(source: string, data: FolderSourcesResponse | undefined, other: string): string | null {
+  if (source === "direct") return other;
   const account = data?.accounts.find((a) => String(a.id) === source);
   return account ? accountShortName(account) : null;
 }
@@ -54,9 +54,9 @@ export function useListTitle(): string {
   const folder = useUiStore((s) => s.activeFolder);
   const year = useUiStore((s) => s.activeYear);
   const source = useUiStore((s) => s.activeSource);
-  const mailbox = useAuthStore((s) => s.activeAccount()?.email);
+  const t = useTranslations("folderTree");
   const { data } = useFolderSources(folder, source !== null);
   const title = withYear(formatFolderName(folder), year);
-  const label = source === null ? null : sourceLabel(source, data, mailbox);
+  const label = source === null ? null : sourceLabel(source, data, t("otherMail"));
   return label ? `${title} · ${label}` : title;
 }

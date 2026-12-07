@@ -2153,7 +2153,9 @@
     "archiveAsTags": "Arkivera som taggar…",
     "inboxAccounts": "{folder} per konto",
     "thisMailbox": "Den här brevlådan",
-    "sourcesSorting": "Sorterar äldre post per konto: {count} kvar"
+    "sourcesSorting": "Sorterar äldre post per konto: {count} kvar",
+    "otherMail": "Övrigt",
+    "otherMailTitle": "E-post till {address} som inte kom via ett anslutet konto"
   },
   "accounts": {
     "addAccount": "Lägg till konto",

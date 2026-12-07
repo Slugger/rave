@@ -2153,7 +2153,9 @@
     "archiveAsTags": "Arkistoi tunnisteina…",
     "inboxAccounts": "{folder} tileittäin",
     "thisMailbox": "Tämä postilaatikko",
-    "sourcesSorting": "Lajitellaan vanhempia viestejä tileittäin: {count} jäljellä"
+    "sourcesSorting": "Lajitellaan vanhempia viestejä tileittäin: {count} jäljellä",
+    "otherMail": "Muut",
+    "otherMailTitle": "Postia osoitteeseen {address}, joka ei tullut yhdistetyn tilin kautta"
   },
   "accounts": {
     "addAccount": "Lisää tili",

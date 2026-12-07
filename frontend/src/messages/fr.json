@@ -2153,7 +2153,9 @@
     "archiveAsTags": "Archiver sous forme d’étiquettes…",
     "inboxAccounts": "{folder} par compte",
     "thisMailbox": "Cette boîte aux lettres",
-    "sourcesSorting": "Tri du courrier ancien par compte : {count} restants"
+    "sourcesSorting": "Tri du courrier ancien par compte : {count} restants",
+    "otherMail": "Autres",
+    "otherMailTitle": "Courrier adressé à {address} qui n’est pas arrivé par un compte connecté"
   },
   "accounts": {
     "addAccount": "Ajouter un compte",
