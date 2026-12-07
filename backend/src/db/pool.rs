@@ -317,6 +317,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (84, include_str!("../../migrations/V084__graph_calendars.sql")),
     (85, include_str!("../../migrations/V085__message_source_and_quick_filters.sql")),
     (86, include_str!("../../migrations/V086__keyboard_shortcuts.sql")),
+    (87, include_str!("../../migrations/V087__inbox_source_by_recipient.sql")),
 ];
 
 #[cfg(test)]
@@ -399,6 +400,30 @@ mod tests {
         conn.execute("INSERT INTO cal_sources (kind, name, url_enc) VALUES ('caldav', 'Server', x'00')", []).unwrap();
         let next: i64 = conn.query_row("SELECT MAX(id) FROM cal_sources", [], |r| r.get(0)).unwrap();
         assert_eq!(next, 8, "ids go on after the kept ones");
+    }
+
+    /// V087 makes the inbox's direct mail unknown again (for the backfill to
+    /// classify by recipient); accounts' rows and other folders stay.
+    #[test]
+    fn inbox_source_migration_resets_direct_inbox_mail() {
+        let conn = Connection::open_in_memory().unwrap();
+        for &(version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < 87) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {version};")).unwrap();
+        }
+        conn.execute_batch("INSERT INTO folders (name) VALUES ('INBOX'), ('Lists');").unwrap();
+        for (folder, uid, source) in [("INBOX", 1, Some("")), ("INBOX", 2, Some("Work")), ("INBOX", 3, None), ("Lists", 4, Some(""))] {
+            conn.execute(
+                "INSERT INTO messages (folder, uid, subject, from_address, from_name, to_addresses, cc_addresses, date, flags, fetched_from) VALUES (?1, ?2, '', '', '', '[]', '[]', '', '', ?3)",
+                rusqlite::params![folder, uid, source],
+            )
+            .unwrap();
+        }
+        let (_, v87) = MIGRATIONS.iter().find(|(v, _)| *v == 87).unwrap();
+        conn.execute_batch(v87).unwrap();
+        let mut stmt = conn.prepare("SELECT uid, fetched_from FROM messages ORDER BY uid").unwrap();
+        let rows: Vec<(u32, Option<String>)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+        assert_eq!(rows, vec![(1, None), (2, Some("Work".into())), (3, None), (4, Some(String::new()))]);
     }
 
     /// V083 makes CalDAV calendars the server lets the user write to

@@ -1,0 +1,14 @@
+-- Per-account inbox by recipient: mail addressed to a connected account
+-- counts as that account's even when it did not pass through Rave's fetcher
+-- (forwarded, or delivered by an external fetcher), see fetch/source.rs.
+--
+-- Inbox mail stored as direct ('') is classified again: the sync worker's
+-- source backfill fills NULL back in (a batch per cycle, newest first, on
+-- idx_messages_folder_unknown_source from V085). Rows naming an account keep
+-- it. Only the inbox: the backfill covers the inbox alone, so other folders
+-- keep what they have (new mail there is classified by recipient as it
+-- arrives).
+--
+-- Served by V085's partial idx_messages_folder_source_date
+-- (`fetched_from = ''` implies NOT NULL).
+UPDATE messages SET fetched_from = NULL WHERE folder = 'INBOX' AND fetched_from = '';

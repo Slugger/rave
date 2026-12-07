@@ -429,14 +429,20 @@ pub async fn link_new_account(
     sender_name: &str,
 ) -> Result<Option<i64>, String> {
     let (id, email, name) = (account.id, account.username.clone(), sender_name.trim().chars().take(100).collect::<String>());
-    db::pool::with_user_db(dbm, user_hash, move |c| {
+    let account_name = account.name.clone();
+    let identity = db::pool::with_user_db(dbm, user_hash, move |c| {
         db::fetch_accounts::link_calendars(c)?;
+        // Inbox mail addressed to it may be among the direct mail
+        // (per-account inbox): classified again.
+        crate::fetch::source::reclassify(c, &[&account_name])?;
         if !email.contains('@') {
             return Ok(None);
         }
         db::identities::ensure_account_identity(c, id, &email, &name).map(Some)
     })
-    .await
+    .await?;
+    crate::realtime::sync::restart_source_backfill(user_hash);
+    Ok(identity)
 }
 
 /// The SMTP settings for sending as `account`: its provider's server, else
@@ -649,13 +655,23 @@ pub async fn update(
     let now = crate::fetch::now();
     // Renamed: the cached mail it delivered follows (per-account inbox).
     let renamed = (crate::fetch::deliver::fetched_from_value(&old.name), crate::fetch::deliver::fetched_from_value(&f.name));
+    // A new address or folder: the mail classified by its recipients is
+    // classified again (after the rename, under the new name).
+    let readdressed = !f.username.eq_ignore_ascii_case(&old.username)
+        || f.deliver_folder.as_deref().filter(|d| !d.is_empty()) != old.deliver_folder.as_deref().filter(|d| !d.is_empty());
     db::pool::with_user_db(&svc.db, &session.user_hash, move |c| {
         db::fetch_accounts::update_account(c, id, &f, sealed.as_deref(), now)?;
         db::messages::rename_fetched_from(c, &renamed.0, &renamed.1)?;
+        if readdressed {
+            crate::fetch::source::reclassify(c, &[&renamed.1])?;
+        }
         Ok(())
     })
         .await
         .map_err(AppError::InternalError)?;
+    if readdressed {
+        crate::realtime::sync::restart_source_backfill(&session.user_hash);
+    }
     svc.accounts_changed(&session.user_hash).await;
     let account = svc.load(&session.user_hash, id).await?;
     let since = start_of_today();
@@ -755,7 +771,7 @@ pub async fn remove(
         Some("disconnect") => true,
         Some(_) => return Err(invalid("calendar")),
     };
-    svc.load(&session.user_hash, id).await?;
+    let gone = svc.load(&session.user_hash, id).await?.name;
     if disconnect {
         let calendars = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| {
             let mut st = c.prepare("SELECT id FROM google_accounts WHERE fetch_account_id = ?1").map_err(|e| e.to_string())?;
@@ -781,13 +797,21 @@ pub async fn remove(
             .collect();
         // A Microsoft calendar borrows the account's sign-in: it goes too.
         crate::calendar::graph_accounts::delete_for_account(c, id)?;
-        Ok((db::fetch_accounts::delete_account_with(c, id, identities)?, unrouted))
+        let deleted = db::fetch_accounts::delete_account_with(c, id, identities)?;
+        // Its inbox mail is classified again: what Rave fetched keeps the
+        // account through its header, the rest becomes direct mail (or
+        // another account's).
+        if deleted {
+            crate::fetch::source::reclassify(c, &[&gone])?;
+        }
+        Ok((deleted, unrouted))
     })
     .await
     .map_err(AppError::InternalError)?;
     if !deleted {
         return Err(AppError::NotFound("No such account".into()));
     }
+    crate::realtime::sync::restart_source_backfill(&session.user_hash);
     svc.accounts_changed(&session.user_hash).await;
     Ok(Json(serde_json::json!({ "deleted": true, "unrouted": unrouted })).into_response())
 }

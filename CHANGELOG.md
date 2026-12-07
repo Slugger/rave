@@ -6,6 +6,19 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Fixed
+
+- **Inbox per account** also counts mail addressed to the account that arrived some other way,
+  e.g. forwarding or an external fetcher. A message without Rave's `X-Rave-Fetched-From` header
+  belongs to the connected account whose address (its login, or an identity linked to it) is in
+  `Delivered-To` / `X-Original-To` (top to bottom), else the first matching To, then Cc, address;
+  case-insensitive, and Gmail addresses also without dots and `+suffix`. Only accounts that deliver
+  into that folder count. New mail is classified as it arrives; migration V087 makes the inbox's
+  direct mail unknown again so the sync worker's backfill classifies it anew (2000 per cycle, now
+  also asking the server for `Delivered-To` and `X-Original-To`). Adding or removing an account, or
+  changing its address, folder or an identity's address, does the same for the direct mail and
+  that account's mail.
+
 ## [0.7.0] – 2026-12-07
 
 ### Added

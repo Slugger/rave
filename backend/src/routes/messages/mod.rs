@@ -463,10 +463,7 @@ pub async fn list_folder_sources(
         let (unread, unknown) = db::messages::unread_by_source(conn, &folder)?;
         let accounts = db::fetch_accounts::list_accounts(conn)?
             .into_iter()
-            .filter(|a| {
-                let into = a.deliver_folder.as_deref().filter(|f| !f.is_empty()).unwrap_or("INBOX");
-                into == folder || (into.eq_ignore_ascii_case("INBOX") && folder.eq_ignore_ascii_case("INBOX"))
-            })
+            .filter(|a| a.delivers_into(&folder))
             .map(|a| SourceAccount {
                 unread: unread.get(&crate::fetch::deliver::fetched_from_value(&a.name)).copied().unwrap_or(0),
                 id: a.id,
@@ -499,6 +496,8 @@ pub(crate) fn upsert_and_index_headers(
     let direction = db::folders::mail_direction(conn, folder);
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| format!("Database error: {e}"))?;
+    // Which connected account each message belongs to (`fetch::source`).
+    let sources = crate::fetch::source::SourceMatcher::load(conn, folder).unwrap_or_default();
     for header in headers {
         let from_address = header.from.first().map(|a| a.address.as_str()).unwrap_or("");
         let from_name = header.from.first().and_then(|a| a.name.as_deref()).unwrap_or("");
@@ -510,7 +509,8 @@ pub(crate) fn upsert_and_index_headers(
 
         db::messages::upsert_message(conn, folder, header.uid, UpsertMessageParams { message_id: header.message_id.as_deref(), in_reply_to: header.in_reply_to.as_deref(), references_header: header.references.as_deref(), subject, from_address, from_name, to_json: &to_json, cc_json: &cc_json, date, date_epoch: header.date_epoch, flags_csv: &flags_csv, size: header.size, has_attachments: header.has_attachments, snippet: "", reaction: header.reaction.as_deref() })
         .map_err(|e| format!("Database error: {e}"))?;
-        db::messages::set_fetched_from(conn, folder, header.uid, header.fetched_from.as_deref())?;
+        let source = crate::fetch::source::SourceFacts::from_header(header).map(|f| sources.classify(&f));
+        db::messages::set_fetched_from(conn, folder, header.uid, source.as_deref())?;
 
         // Populate denormalized known_addresses table.
         db::contacts::populate_known_addresses(conn, from_address, from_name, &to_json, &cc_json, header.date_epoch, direction)

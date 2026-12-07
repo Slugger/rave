@@ -24,7 +24,7 @@ pub(crate) use super::connection::connect;
 pub(crate) const HEADER_FETCH_ITEMS: &str =
     "(UID ENVELOPE INTERNALDATE FLAGS BODYSTRUCTURE RFC822.SIZE BODY.PEEK[HEADER.FIELDS \
      (Message-ID In-Reply-To References Content-Class x-ms-exchange-generated-message-class \
-     X-Rave-Fetched-From)])";
+     X-Rave-Fetched-From Delivered-To X-Original-To)])";
 
 /// Fallback for `HEADER_FETCH_ITEMS` without BODYSTRUCTURE. Some messages have
 /// a BODYSTRUCTURE the IMAP parser rejects (e.g. raw 8-bit bytes in an
@@ -33,7 +33,7 @@ pub(crate) const HEADER_FETCH_ITEMS: &str =
 pub(crate) const HEADER_FETCH_ITEMS_BASIC: &str =
     "(UID ENVELOPE INTERNALDATE FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS \
      (Message-ID In-Reply-To References Content-Class x-ms-exchange-generated-message-class \
-     X-Rave-Fetched-From)])";
+     X-Rave-Fetched-From Delivered-To X-Original-To)])";
 
 #[cfg(test)]
 #[path = "mock.rs"]
@@ -709,6 +709,7 @@ impl RealImapClient {
                     cc,
                     reaction,
                     fetched_from: raw_header_bytes.map(crate::fetch::deliver::fetched_from_in),
+                    delivered_to: raw_header_bytes.map(crate::fetch::source::envelope_recipients_in).unwrap_or_default(),
                 });
             }
             headers
