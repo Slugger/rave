@@ -5,10 +5,12 @@ const { mockUiState, mockSearchData, mockMessages, updateFlags } = vi.hoisted(()
   mockUiState: {
     activeFolder: "INBOX",
     selectedMessageUid: null as number | null,
+    listCursorUid: null as number | null,
     searchActive: false,
     searchQuery: "",
     searchSortOrder: "date_desc" as const,
     selectMessage: vi.fn(),
+    closeMessage: vi.fn(),
     setActiveFolder: vi.fn(),
     setSearchActive: vi.fn(),
     clearSearch: vi.fn(),
@@ -169,7 +171,7 @@ describe("useKeyboardShortcuts", () => {
     mockUiState.selectedMessageUid = 7;
     mockUiState.searchActive = true;
     mockUiState.searchQuery = "world";
-    mockUiState.selectMessage.mockClear();
+    mockUiState.closeMessage.mockClear();
     mockUiState.clearSearch.mockClear();
 
     renderHook(() => useKeyboardShortcuts());
@@ -177,7 +179,7 @@ describe("useKeyboardShortcuts", () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     });
 
-    expect(mockUiState.selectMessage).toHaveBeenCalledWith(null);
+    expect(mockUiState.closeMessage).toHaveBeenCalled();
     expect(mockUiState.clearSearch).not.toHaveBeenCalled();
 
     mockUiState.readingPane = "right";
@@ -192,6 +194,7 @@ describe("useKeyboardShortcuts", () => {
     mockUiState.searchActive = true;
     mockUiState.searchQuery = "world";
     mockUiState.selectMessage.mockClear();
+    mockUiState.closeMessage.mockClear();
     mockUiState.clearSearch.mockClear();
 
     renderHook(() => useKeyboardShortcuts());
@@ -201,6 +204,7 @@ describe("useKeyboardShortcuts", () => {
 
     expect(mockUiState.clearSearch).toHaveBeenCalled();
     expect(mockUiState.selectMessage).not.toHaveBeenCalled();
+    expect(mockUiState.closeMessage).not.toHaveBeenCalled();
 
     mockUiState.selectedMessageUid = null;
     mockUiState.searchActive = false;
@@ -224,8 +228,9 @@ describe("useKeyboardShortcuts", () => {
 
     it("u goes back to the list (it no longer toggles read)", () => {
       renderHook(() => useKeyboardShortcuts());
+      mockUiState.closeMessage.mockClear();
       press("u");
-      expect(mockUiState.selectMessage).toHaveBeenCalledWith(null);
+      expect(mockUiState.closeMessage).toHaveBeenCalled();
       expect(updateFlags).not.toHaveBeenCalled();
     });
 

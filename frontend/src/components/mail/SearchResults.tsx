@@ -188,6 +188,7 @@ export function SearchResults() {
   const selectMessage = useUiStore((s) => s.selectMessage);
   const activeFolder = useUiStore((s) => s.activeFolder);
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
+  const listCursorUid = useUiStore((s) => s.listCursorUid);
   const searchSortOrder = useUiStore((s) => s.searchSortOrder);
   const setSearchSortOrder = useUiStore((s) => s.setSearchSortOrder);
   const setSearchResultCount = useUiStore((s) => s.setSearchResultCount);
@@ -407,6 +408,11 @@ export function SearchResults() {
                       initial={itemTransition.initial}
                       animate={itemTransition.animate}
                       exit={itemTransition.exit}
+                      className={
+                        activeFolder === result.folder_name && listCursorUid === result.uid
+                          ? "ring-2 ring-inset ring-primary/50"
+                          : undefined
+                      }
                     >
                       <SearchResultRow
                         result={result}
