@@ -159,6 +159,8 @@ const READS_REFUSED: &[&str] = &[
     "tokens",
     "badge",
     "img",
+    // Sender images are looked up on other servers.
+    "avatars",
     "link",
     "identities/smtp",
 ];

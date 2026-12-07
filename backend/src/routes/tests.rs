@@ -40,6 +40,7 @@
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
+            avatars_enabled: false,
             csp_enabled: true,
             session_persist: false,
             background_watch: true,
@@ -134,6 +135,7 @@
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
+            avatars_enabled: false,
             csp_enabled: true,
             session_persist: false,
             background_watch: true,
@@ -228,6 +230,7 @@
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
+            avatars_enabled: false,
             csp_enabled: true,
             session_persist: false,
             background_watch: true,
@@ -439,6 +442,7 @@
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
+            avatars_enabled: false,
             csp_enabled: true,
             session_persist: false,
             background_watch: true,
@@ -533,6 +537,7 @@
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
+            avatars_enabled: false,
             csp_enabled: true,
             session_persist: false,
             background_watch: true,
@@ -5450,6 +5455,66 @@
     }
 
     #[tokio::test]
+    async fn sender_images_need_a_session_and_follow_the_sources_chosen() {
+        use crate::avatars::tests::{FakeNet, LOGO};
+        let t = TagTestApp::new();
+
+        // Without a session: nothing.
+        let unauthenticated = t
+            .app
+            .clone()
+            .oneshot(Request::builder().uri("/api/avatars?emails=news@shop.example").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+
+        // AVATARS_ENABLED=false: every address answers null.
+        let (status, body) = t.call("GET", "/api/avatars?emails=news@shop.example", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body["avatars"]["news@shop.example"].is_null());
+
+        let net = FakeNet::default()
+            .txt("_dmarc.shop.example", &["v=DMARC1; p=reject"])
+            .txt("default._bimi.shop.example", &["v=BIMI1; l=https://cdn.shop.example/logo.svg"])
+            .http("https://cdn.shop.example/logo.svg", LOGO.as_bytes(), "image/svg+xml");
+        crate::avatars::install_for_this_thread(crate::avatars::tests::service(t.data_dir.path().to_str().unwrap(), net));
+
+        let (status, body) = t.call("GET", "/api/avatars?emails=news@shop.example,not-an-address,bo@gmail.com", None).await;
+        assert_eq!(status, StatusCode::OK);
+        let path = body["avatars"]["news@shop.example"].as_str().expect("BIMI logo found").to_string();
+        assert!(path.starts_with("/avatars/img/") && path.contains("?v="), "{path}");
+        assert!(body["avatars"]["not-an-address"].is_null());
+        assert!(body["avatars"]["bo@gmail.com"].is_null());
+
+        // The image: only its own type, nosniff and sandboxed.
+        let mut req = Request::builder().uri(format!("/api{path}"));
+        for (name, value) in &t.auth {
+            req = req.header(*name, value);
+        }
+        let res = t.app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let h = res.headers().clone();
+        assert_eq!(h["content-type"], "image/svg+xml");
+        assert_eq!(h["x-content-type-options"], "nosniff");
+        assert!(h["content-security-policy"].to_str().unwrap().contains("sandbox"));
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        assert!(bytes.starts_with(b"<svg xmlns="));
+        let (status, _) = t.call("GET", "/api/avatars/img/..%2F..%2Fetc", None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // With BIMI switched off nothing is looked up there.
+        let (status, _) = t.call("PUT", "/api/settings/display", Some(serde_json::json!({ "sender_images": "contacts" }))).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, body) = t.call("GET", "/api/avatars?emails=news@shop.example", None).await;
+        assert!(body["avatars"]["news@shop.example"].is_null());
+
+        // Too many at once.
+        let many = (0..51).map(|i| format!("a{i}@example.com")).collect::<Vec<_>>().join(",");
+        let (status, _) = t.call("GET", &format!("/api/avatars?emails={many}"), None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
     async fn tags_are_stored_as_imap_keywords() {
         let t = TagTestApp::new();
         let (status, created) = t.call("POST", "/api/tags", Some(serde_json::json!({ "name": "Kund A" }))).await;
@@ -8234,6 +8299,8 @@ exit 0
                 ("GET", "/api/calendar/google/callback"),
                 ("GET", "/api/pgp/wkd?email=a@example.com"),
                 ("GET", "/api/img/u/1/s/x"),
+                ("GET", "/api/avatars?emails=a@example.com"),
+                ("GET", "/api/avatars/img/0123"),
                 ("POST", "/api/messages/INBOX/1/unsubscribe"),
                 // The account itself
                 ("POST", "/api/auth/password"),

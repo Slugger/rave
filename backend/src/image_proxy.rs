@@ -206,6 +206,15 @@ impl ImageProxy {
         }
     }
 
+    /// The user's directory for sender images, inside the image cache (so it
+    /// is pruned with it and removed with the user). None for a deleted user.
+    pub fn avatar_dir(&self, user_hash: &str) -> Option<PathBuf> {
+        if !is_safe_user_hash(user_hash) || self.gate.is_deleted(user_hash) {
+            return None;
+        }
+        Some(self.data_dir.join(user_hash).join("imgcache").join("avatars"))
+    }
+
     fn cache_paths(&self, user_hash: &str, url: &str) -> (PathBuf, PathBuf, PathBuf) {
         let digest = Sha256::digest(url.as_bytes());
         let key: String = digest.iter().map(|b| format!("{b:02x}")).collect();
@@ -214,6 +223,13 @@ impl ImageProxy {
     }
 
     async fn fetch(&self, url: &str) -> Result<(Vec<u8>, String), FetchError> {
+        self.fetch_capped(url, MAX_BYTES).await
+    }
+
+    /// Fetch an image of at most `max_bytes` past the cache, with the same
+    /// guards as every proxied image (public addresses only, image types,
+    /// no cookies or Referer). Used for sender images (`crate::avatars`).
+    pub async fn fetch_capped(&self, url: &str, max_bytes: usize) -> Result<(Vec<u8>, String), FetchError> {
         let mut current = url::Url::parse(url).map_err(|e| FetchError::NotAllowed(e.to_string()))?;
         for _ in 0..=MAX_REDIRECTS {
             check_target(&current)?;
@@ -260,14 +276,14 @@ impl ImageProxy {
             if !ct.starts_with("image/") && !generic {
                 return Err(FetchError::NotAllowed(format!("not an image: {ct}")));
             }
-            if resp.content_length().is_some_and(|n| n as usize > MAX_BYTES) {
+            if resp.content_length().is_some_and(|n| n as usize > max_bytes) {
                 return Err(FetchError::NotAllowed("too large".into()));
             }
 
             let mut resp = resp;
             let mut bytes = Vec::new();
             while let Some(chunk) = resp.chunk().await.map_err(|e| FetchError::Failed(e.to_string()))? {
-                if bytes.len() + chunk.len() > MAX_BYTES {
+                if bytes.len() + chunk.len() > max_bytes {
                     return Err(FetchError::NotAllowed("too large".into()));
                 }
                 bytes.extend_from_slice(&chunk);
@@ -509,7 +525,7 @@ fn rewrite_html_with(html: &str, proxy: impl Fn(&str) -> String) -> Rewritten {
 
 /// The image type of `bytes` by their signature (raster formats only; SVG is
 /// never guessed: it is a document that can carry script).
-fn sniff_image_type(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn sniff_image_type(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {

@@ -194,6 +194,7 @@ mod tests {
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
+            avatars_enabled: false,
             csp_enabled: true,
             session_persist: false,
             background_watch: true,
