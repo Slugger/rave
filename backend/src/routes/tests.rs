@@ -6654,6 +6654,64 @@
             assert_eq!(err["error"]["code"], "IDENTITY_SMTP_ACCOUNT_MISSING");
         }
 
+        /// An address added to a connected account that sends goes out through it too.
+        #[tokio::test]
+        async fn a_new_account_address_sends_like_the_account() {
+            let s = setup(MockSmtpClient::new(), true);
+            let gmail = account(&s, "imap.gmail.com", "password").await;
+            let other = account(&s, "imap.example.org", "password").await;
+            let add = |email: &str, account: i64| format!(r#"{{"email":"{email}","display_name":"Henrik","account_id":{account}}}"#);
+            let (status, own) = call(s.app.clone(), "POST", "/api/identities", a(&s), &add("henrik@example.org", gmail)).await;
+            assert_eq!(status, StatusCode::CREATED, "{own}");
+            let body = format!(r#"{{"mode":"account","account_id":{gmail},"host":"smtp.gmail.com","port":465,"security":"tls"}}"#);
+            let (status, _) = call(s.app.clone(), "PUT", &format!("/api/identities/{}/smtp", own["id"]), a(&s), &body).await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, alias) = call(s.app.clone(), "POST", "/api/identities", a(&s), &add("henrik.alias@example.org", gmail)).await;
+            assert_eq!(status, StatusCode::CREATED, "{alias}");
+            // An account that does not send: the new address gets no route.
+            let (status, plain) = call(s.app.clone(), "POST", "/api/identities", a(&s), &add("h@example.net", other)).await;
+            assert_eq!(status, StatusCode::CREATED, "{plain}");
+            let (_, list) = call(s.app.clone(), "GET", "/api/identities", a(&s), "").await;
+            let find = |id: &serde_json::Value| list["identities"].as_array().unwrap().iter().find(|i| i["id"] == *id).unwrap().clone();
+            let routed = find(&alias["id"]);
+            assert_eq!(routed["account_id"].as_i64(), Some(gmail));
+            assert_eq!((routed["smtp"]["mode"].as_str(), routed["smtp"]["account_id"].as_i64()), (Some("account"), Some(gmail)));
+            assert_eq!(routed["smtp"]["host"].as_str(), Some("smtp.gmail.com"));
+            assert!(find(&plain["id"])["smtp"].is_null());
+        }
+
+        /// An address moves between the mailbox and connected accounts; an account's own address stays.
+        #[tokio::test]
+        async fn an_address_moves_to_where_its_mail_arrives() {
+            let s = setup(MockSmtpClient::new(), true);
+            let gmail = account(&s, "imap.gmail.com", "password").await;
+            let add = |email: &str, account: i64| format!(r#"{{"email":"{email}","display_name":"Henrik","account_id":{account}}}"#);
+            let (_, own) = call(s.app.clone(), "POST", "/api/identities", a(&s), &add("henrik@example.org", gmail)).await;
+            let body = format!(r#"{{"mode":"account","account_id":{gmail},"host":"smtp.gmail.com","port":465,"security":"tls"}}"#);
+            let (status, _) = call(s.app.clone(), "PUT", &format!("/api/identities/{}/smtp", own["id"]), a(&s), &body).await;
+            assert_eq!(status, StatusCode::OK);
+            // A mailbox address moved to the sending account: it lives there and sends through it.
+            let alias = identity(&s, "henrik.alias@example.org").await;
+            let (status, moved) = call(s.app.clone(), "PUT", &format!("/api/identities/{alias}"), a(&s), &format!(r#"{{"account_id":{gmail}}}"#)).await;
+            assert_eq!(status, StatusCode::OK, "{moved}");
+            assert_eq!(moved["account_id"].as_i64(), Some(gmail));
+            let (_, list) = call(s.app.clone(), "GET", "/api/identities", a(&s), "").await;
+            let row = list["identities"].as_array().unwrap().iter().find(|i| i["id"] == alias).unwrap().clone();
+            assert_eq!(row["smtp"]["account_id"].as_i64(), Some(gmail));
+            // Other fields without account_id leave it where it is.
+            let (_, kept) = call(s.app.clone(), "PUT", &format!("/api/identities/{alias}"), a(&s), r#"{"display_name":"H"}"#).await;
+            assert_eq!(kept["account_id"].as_i64(), Some(gmail));
+            // Back to the mailbox (null); its route stays as it was.
+            let (status, back) = call(s.app.clone(), "PUT", &format!("/api/identities/{alias}"), a(&s), r#"{"account_id":null}"#).await;
+            assert_eq!(status, StatusCode::OK, "{back}");
+            assert!(back["account_id"].is_null());
+            // The account's own address and unknown accounts are refused.
+            let (status, _) = call(s.app.clone(), "PUT", &format!("/api/identities/{}", own["id"]), a(&s), r#"{"account_id":null}"#).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            let (status, _) = call(s.app.clone(), "PUT", &format!("/api/identities/{alias}"), a(&s), &format!(r#"{{"account_id":{}}}"#, gmail + 99)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+
         async fn account(s: &Setup, host: &str, auth: &str) -> i64 {
             let user = crate::auth::user_data::hash_email("bob@family.example");
             let svc = service(Arc::clone(&s.pool), s.remote.clone(), None);

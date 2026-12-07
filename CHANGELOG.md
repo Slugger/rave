@@ -6,6 +6,16 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Several addresses per connected account** ([other-accounts.md](docs/other-accounts.md)):
+  addresses are added in one place, the Addresses overview on top of Accounts, whose form asks
+  where the mail arrives (*Receives in*: the mailbox or a connected account); editing an address
+  can move it too (`PUT /api/identities/{id}` takes `account_id`; an account's own address stays).
+  The Mailbox card's *Add address* shows only while there is no overview. An address of an account
+  whose *Send* is on goes out through it like the account's own address, unless it has a route of
+  its own.
+
 ### Fixed
 
 - **Fetched mail keeps its read state with LMTP** ([other-accounts.md](docs/other-accounts.md)):
