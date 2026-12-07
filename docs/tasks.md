@@ -1,0 +1,116 @@
+# Tasks
+
+Rave has a **Tasks** view next to Mail, Contacts and Calendar: to-do lists of Rave's own, the
+task lists of your calendar & contacts accounts (CalDAV: Nextcloud, Radicale, Baïkal, Fastmail,
+iCloud...) and your Google Tasks, in one place. Tasks with a due date show in the calendar too.
+
+## What a task has
+
+- A **title** and **notes**.
+- A **due date**, all day or at a time (with the time zone it was set in).
+- A **priority**: high, medium or low (iCalendar `PRIORITY` 1, 5 and 9; other values are read as
+  the nearest of the three).
+- **Done**, and when it was done.
+- **Subtasks**: a task can be made a subtask of another in the same list. The view shows one
+  level; deeper ones from other apps are kept as they are and shown under their nearest shown
+  parent.
+- A **reminder**, some time before the due time (for an all-day task: on the day, or the day
+  before, at 09:00). It comes as the calendar's reminders do: a notification in the browser, the
+  installed app and the Android app; tapping it opens the task.
+- The **mail it was made from**, with *Open email* (found again by its Message-ID if it was moved
+  since).
+
+## Making a task from an email
+
+In the reading pane, **Make task** (in the action bar; on a phone in the *…* menu), or the
+keyboard shortcut **Shift+T** (all three shortcut sets: Gmail's own key for it, and free in the
+Outlook and Thunderbird sets). A small form opens with the subject as the title: choose the
+list and a due date and save. The task links back to the mail.
+
+## Lists
+
+- **Rave's own lists** (a list called *Tasks* is always there): kept in Rave only. Add, rename,
+  recolour and delete them in the Tasks view.
+- **CalDAV task lists**: open the account's card in Settings → Accounts and turn on **Sync tasks**
+  (or tick *Tasks* when adding the account). Rave looks under the account's calendar home for
+  collections whose `supported-calendar-component-set` includes `VTODO`: Nextcloud's *Tasks*
+  app lists, Radicale's and Baïkal's task lists, iCloud's Reminders lists (older ones, as iCloud
+  serves them over CalDAV), Fastmail's. A collection that holds events and tasks (Nextcloud's
+  *Personal*, Radicale's default) is a calendar and a task list. A collection that does not say
+  what it holds is not taken as a task list. Each list has its own switch on the card.
+- **Google Tasks**: on the Google account (Settings → Accounts), turn on **Sync tasks**. Google
+  asks you once to allow Rave to see and change your tasks (*Approve access at Google*); your
+  calendar access stays as it is. See [Google calendars](google-calendar.md) for the server's
+  side.
+
+Creating new CalDAV or Google task lists from Rave is not there yet: make them in the server's
+own app, and they appear at the next sync.
+
+## Both ways
+
+Changes made in Rave are written to the server at once; changes made elsewhere come in with the
+account's sync (every 15 minutes by default, or *Sync now*), and when you open the Tasks view
+for Google.
+
+- **Only what you changed** is written. Everything else in a task (categories, other apps' own
+  fields, alarms you did not change, the parts of a repeating task) stays exactly as it was.
+- **Changed elsewhere meanwhile**: Rave reads the task again. When the other change was to other
+  fields (someone added notes while you renamed it), your change is made on top of theirs. When
+  you both changed the same field, nothing is written: you see their version and are asked to
+  check and try again.
+- **A repeating task** (`RRULE`) shows as one task with its first due date; ticking it off marks
+  the whole series done. Its repetition stays on the server as it was.
+- **Read-only lists** (a list shared with you to read) are shown but cannot be changed.
+- **The link to the mail** is stored in the task as `X-RAVE-MESSAGE` (the Message-ID, with the
+  folder and UID as parameters), which other apps keep or ignore. If another app drops it, Rave
+  keeps the link it had.
+
+### What Google Tasks can hold
+
+Google Tasks keeps a title, notes, a due **date** (no time of day), done, and subtasks. It has no
+priority and no reminders. So for Google lists Rave offers no priority, time or reminder (the
+form hides them, and the API refuses them); a task moved into a Google list loses them. The link
+to the mail is kept in Rave only.
+
+## When a list goes away: tasks are kept
+
+Tasks never just vanish from Rave because their source went away:
+
+- **A list deleted on the server** (no longer listed, or answering 404/410), **a list switched
+  off**, **Sync tasks switched off**, or **the account removed**: its tasks stay in Rave as a
+  list of Rave's own named "*list* (from *account*)", fully editable. Nothing is deleted on the
+  server.
+- Switching off and removing the account ask once: **Keep the tasks in Rave** (the default) or
+  **Remove them from Rave** (they stay on the server).
+- A server that cannot be reached, or that answers with an empty list of lists, changes nothing.
+- Turned on again, the list is synced afresh: the kept copy stays as it is, next to it.
+
+(Contacts work differently for now: an address book switched off leaves Rave.)
+
+## Limits
+
+20 000 tasks per list, 50 MB of tasks per account, 1 MB per task; titles up to 1 000 characters,
+notes up to 50 000; 100 task lists per account and 100 lists of Rave's own.
+
+## In the demo
+
+The demo has Rave's own lists (with a few example tasks); CalDAV and Google lists are not
+available there.
+
+## For agents (MCP)
+
+`list_tasks`, `create_task` (also from a message), `complete_task` and `update_task`, with the
+scopes `tasks.read` and `tasks.write`. See [AI agents](mcp.md).
+
+## API
+
+| | |
+|---|---|
+| `GET /api/tasks/lists` | the lists shown |
+| `POST /api/tasks/lists`, `PUT`/`DELETE /api/tasks/lists/{id}` | Rave's own lists |
+| `GET /api/tasks?list_id=&status=open\|completed\|all&due_from=&due_to=` | tasks |
+| `POST /api/tasks`, `PATCH`/`DELETE /api/tasks/{id}` | create (`mail: {folder_id, uid}` to make it from a mail), change only the fields given (`list_id` moves it), delete |
+| `GET /api/tasks/{id}/mail` | where its mail is now |
+| `PUT /api/calendar/caldav/{id}/tasks`, `PUT /api/calendar/caldav/{id}/task-lists/{list}` | `{enabled, keep}` |
+| `PUT /api/tasks/google/{account}`, `PUT /api/tasks/google/{account}/lists/{list}` | `{enabled, keep}` |
+| `DELETE /api/calendar/caldav/{id}?tasks=remove`, `DELETE /api/calendar/google/accounts/{id}?tasks=remove` | remove the account and its tasks from Rave (default: keep them) |

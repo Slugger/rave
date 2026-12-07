@@ -263,9 +263,28 @@ Limits: 50 address books per account, 20 000 cards per address book, 50 MB of ca
 **Contacts only.** Leave *Calendars* unchecked when adding (or turn **Sync calendars (CalDAV)**
 off on the card later) to use only the account's address books: its calendars are not looked
 for, synced or kept (turning them off removes their events from Rave; nothing changes on the
-server), and a server with address books but no calendars can be added too. Calendars or contacts
-stay on; to stop both, remove the account. With calendars off, a failure of the contacts sync is
+server), and a server with address books but no calendars can be added too. Calendars, contacts or tasks
+stay on; to stop them all, remove the account. With calendars off, a failure of the contacts sync is
 the account's (the card turns red and retries less often).
+
+### Tasks (VTODO)
+
+The same account can bring its **task lists** into Rave's [Tasks](tasks.md) view, both ways:
+turn on **Sync tasks** on the account's card (or tick *Tasks* when adding it). Rave takes the
+calendar collections whose `supported-calendar-component-set` includes `VTODO` (a collection with
+events and tasks is both a calendar and a task list). Each list has its own switch. Tasks sync
+with the account's calendars (a `calendar-query` for VTODOs, only those whose etag changed are
+fetched); changes are written at once with `If-Match`, only the fields you changed, and a clash
+on the same field is shown as a conflict instead of overwriting either side.
+
+Unlike contacts, tasks never leave Rave silently: a list switched off, deleted on the server, or
+the account removed or its Tasks switched off keeps its tasks as a list of Rave's own ("*list*
+(from *account*)") unless you choose to remove them from Rave. Nothing is deleted on the server.
+A server that cannot be reached removes nothing. See [tasks](tasks.md#when-a-list-goes-away-tasks-are-kept).
+
+Limits: 100 task lists per account, 20 000 tasks per list, 50 MB of tasks per account.
+
+With Tasks on, *Calendars*, *Contacts* and *Tasks* can each be off as long as one stays on.
 
 ## Outlook.com and Microsoft 365 calendars
 

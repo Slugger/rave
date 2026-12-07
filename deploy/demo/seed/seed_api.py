@@ -14,6 +14,7 @@ plain HTTP on the host (Rave's published loopback port).
 
 import argparse
 import base64
+import datetime
 import json
 import os
 import socket
@@ -110,6 +111,23 @@ def name_tags(rave, out_dir):
     print(f"named {done} of {len(wanted)} tags")
 
 
+def seed_tasks(rave):
+    """A few example tasks in Rave's own default list, due around today."""
+    lists = rave.request("GET", "/tasks/lists")["lists"]
+    home = lists[0]["id"]
+    work = rave.request("POST", "/tasks/lists", {"name": "Work", "color": "green"})["id"]
+    day = lambda n: (datetime.date.today() + datetime.timedelta(days=n)).isoformat()
+    report = rave.request("POST", "/tasks", {"list_id": work, "title": "Quarterly report", "notes": "Figures from the budget mail; ask finance for Q3.", "due": day(3), "due_all_day": True, "priority": 1})
+    for title in ("Collect the figures", "Draft the summary"):
+        rave.request("POST", "/tasks", {"list_id": work, "title": title, "parent_id": report["id"]})
+    rave.request("POST", "/tasks", {"list_id": work, "title": "Book the meeting room", "due": day(1) + "T10:00", "due_all_day": False, "due_zone": "Europe/Stockholm", "reminder_minutes": 15})
+    rave.request("POST", "/tasks", {"list_id": home, "title": "Renew the library card", "due": day(-1), "due_all_day": True})
+    rave.request("POST", "/tasks", {"list_id": home, "title": "Buy a birthday present", "due": day(6), "due_all_day": True, "priority": 5})
+    done = rave.request("POST", "/tasks", {"list_id": home, "title": "Water the plants"})
+    rave.request("PATCH", f"/tasks/{done['id']}", {"completed": True})
+    print("created example tasks")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default="http://127.0.0.1:3011")
@@ -155,6 +173,7 @@ def main():
     for e in events:
         rave.request("POST", "/calendar/events", e)
     print(f"created {len(contacts)} contacts, {len(events)} events")
+    seed_tasks(rave)
 
     # Open every folder once (the list fills Rave's cache), then wait until
     # a sync has run and the deep index (bodies) has had time to follow.

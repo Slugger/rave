@@ -47,6 +47,21 @@ version may change configuration or behaviour. Details of each change are in
 - Contacts synced by an earlier version are read again from their stored vCards at the next sync
   (nothing is fetched), so kinds, photos, birthdays and postal addresses are filled in; migration
   V101.
+- **Tasks** ([tasks.md](docs/tasks.md)): a Tasks view of its own next to Mail, Contacts and
+  Calendar (a phone layout, and a bottom tab you can add): lists of Rave's own, the task lists
+  (VTODO) of calendar & contacts accounts (*Sync tasks* on the account's card, a switch per list)
+  and Google Tasks (*Sync tasks* on the Google account; Google is asked for the Tasks scope only
+  then), both ways. Title, notes, due date or time, priority, subtasks (`RELATED-TO`), done, and
+  reminders through the calendar's notifications (web push, the Android app). Only the fields you
+  change are written, with `If-Match`; a change made elsewhere meanwhile to other fields is kept,
+  one to the same field is shown as a conflict. **Make task** from an email (the reading pane's
+  action bar, the phone's *…* menu, Shift+T in every shortcut set) with a link back to the mail
+  (`X-RAVE-MESSAGE`) and *Open email*. Tasks with a due date show in the calendar with a checkbox.
+  Tasks are never lost when their source goes away: a list switched off or deleted on the server,
+  an account removed or its Tasks switched off keeps them in Rave as a list of its own unless you
+  choose to remove them from Rave (nothing is deleted on the server). MCP tools `list_tasks`,
+  `create_task`, `complete_task`, `update_task` with the scopes `tasks.read` and `tasks.write`.
+  `/api/tasks`; migration V102.
 
 ### Changed
 

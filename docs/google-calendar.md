@@ -19,5 +19,10 @@ Google requires each installation to have its own OAuth client:
    GOOGLE_REDIRECT_URI=https://<your host>/api/calendar/google/callback
    ```
 
+**Google Tasks** (the [Tasks](tasks.md) view) uses the same client: enable the **Google Tasks
+API** in the project too and add the scope `.../auth/tasks` to the consent screen. Rave asks
+for it only when a user turns on *Sync tasks* for a Google account (an incremental grant: the
+calendar access stays as it is, and accounts connected before keep working without it).
+
 Google Workspace accounts may need the admin to trust the client under Security → API controls.
 Refresh tokens are stored encrypted in the user's database.

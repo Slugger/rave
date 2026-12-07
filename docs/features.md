@@ -129,6 +129,17 @@ More in [calendar](calendar.md).
   <img src="screenshots/desktop-calendar-week.webp" alt="The calendar's week view with the week's events" width="100%">
 </p>
 
+### Tasks
+
+More in [tasks](tasks.md).
+
+- A Tasks view of its own: lists of Rave's own, the task lists (VTODO) of your CalDAV accounts and
+  your Google Tasks, both ways.
+- Title, notes, due date or time, priority, subtasks and reminders; tasks with a due date show in
+  the calendar, where they can be ticked off.
+- *Make task* from an email (Shift+T), with a link back to the mail.
+- Tasks are never lost when a list or account goes away: they stay in Rave as a list of its own.
+
 ### Phone and desktop
 
 More in [browser, PWA and app](apps.md).

@@ -82,6 +82,10 @@ agents, so your password is never sent to another server.
 | `mail.send` | Send drafts | `send_draft` (only drafts an agent made); also needed for invitation answers that go by mail |
 | `calendar.read` | Read calendar | `list_events`, `find_free_time` |
 | `calendar.write` | Change calendar | `create_event`, `respond_to_invitation` |
+| `tasks.read` | Read tasks | `list_tasks` |
+| `tasks.write` | Change tasks | `create_task`, `complete_task`, `update_task` |
+
+New tokens have `tasks.read` ticked and `tasks.write` not, as for the calendar.
 
 `respond_to_invitation` answers through the calendar when it can (Google, Microsoft, a CalDAV
 server that schedules): that needs only `calendar.write`. When the answer has to be mailed to the
@@ -138,6 +142,16 @@ UID.
   reply mail), as when you answer in Rave. A reply mail needs `mail.send` too (see
   [Scopes](#scopes)), and is refused when the invitation's organizer is not the mail's From or
   Sender (the reply would go to an address the sender chose).
+
+- **`list_tasks`**: the task lists (Rave's own, CalDAV, Google Tasks) and their tasks, open
+  ones by default (`status`, `list_id`, `due_from`, `due_to` to filter), at most 200. Task text
+  can come from other apps and other people (a shared list, a task made from a mail), so it is
+  wrapped as untrusted data like mail.
+- **`create_task`**: a task in a list (default: Rave's own default list), optionally made from a
+  message (`folder`, `uid`): its subject is the title unless one is given, and the task links
+  back to the mail. Due as a date, or a local time in `time_zone`.
+- **`complete_task`**, **`update_task`**: only the fields given are changed, on the task's server
+  too; a clash with a change made elsewhere is refused as a conflict.
 
 ## Security model
 

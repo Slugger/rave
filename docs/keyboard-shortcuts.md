@@ -59,6 +59,7 @@ The keys of [Gmail's list](https://support.google.com/mail/answer/6594), for wha
 | `v` | Move to folder (opens the menu; arrow keys and Enter pick) |
 | `l` | Tags (opens the tag menu) |
 | `b` | Snooze |
+| Shift+T | Make a task from the message ([tasks](tasks.md)) |
 
 ### Selection
 
@@ -85,7 +86,8 @@ The keys of [Gmail's list](https://support.google.com/mail/answer/6594), for wha
 
 Press the second key of a pair within 1.5 seconds.
 
-Not in Rave, so not in the set: mute (`m`), importance (`+`, `-`), chat and Tasks, the toolbar and
+Not in Rave, so not in the set: mute (`m`), importance (`+`, `-`), chat, going to Tasks
+(`g k` is the Calendar; Tasks is in the rail and the command palette), the toolbar and
 "more actions" keys (`,`, `.`), compose in a new tab (`d`), reply or forward in a new window
 (Shift+R, Shift+A, Shift+F), next/previous page (`g n`, `g p`) and labels by name (`g l`).
 
@@ -96,7 +98,8 @@ Outlook", Outlook set), for what Rave has: `n` new message, `r` or Ctrl+R reply,
 Ctrl+Shift+R reply all, Shift+F or Ctrl+Shift+F forward, Ctrl+Enter send, ↓ or Ctrl+. next, ↑ or
 Ctrl+, previous, Enter open, Esc back to the list, Alt+Q search, `e` archive, Delete delete,
 Ctrl+Z undo, Insert flag (star), `q` or Ctrl+Q read, `u` or Ctrl+U unread, Ctrl+Shift+V move to
-folder, Ctrl+A select all, Ctrl+Alt+1 / 2 / 4 Mail / Calendar / People.
+folder, Ctrl+A select all, Ctrl+Alt+1 / 2 / 4 Mail / Calendar / People, and Shift+T make a task
+from the message (Outlook's own Ctrl+Shift+K opens the browser console in Firefox).
 
 Ctrl+N is left out (the browser opens a new window and does not let a page have it), so New
 message is `n` only.
@@ -106,7 +109,9 @@ message is `n` only.
 Thunderbird's keys, for what Rave has: Ctrl+M write, Ctrl+R reply, Ctrl+Shift+R reply all, Ctrl+L
 forward, Ctrl+Enter send, `f` or ↓ next message, `b` or ↑ previous, Enter open, Esc back to the
 list, Ctrl+Shift+K or Ctrl+K search, `a` archive, Delete delete, `j` junk, Ctrl+Z undo, `s` star,
-`m` read/unread, Ctrl+A select all, Ctrl+Shift+B address book (Contacts).
+`m` read/unread, Ctrl+A select all, Ctrl+Shift+B address book (Contacts), and Shift+T make a task
+from the message (Thunderbird has no key for that; its Ctrl+D for a new task bookmarks the page
+in a browser).
 
 Ctrl+N is left out (the browser keeps it), so Write is Ctrl+M, Thunderbird's other key for it.
 Ctrl+Shift+C (calendar) is left out: it opens the browser's developer tools. Ctrl+R, Ctrl+Shift+R
