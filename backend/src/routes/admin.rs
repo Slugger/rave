@@ -4,12 +4,13 @@
 //!
 //! Every route checks RAVE_ADMINS again (never kept in the session), and,
 //! with RAVE_ADMIN_REQUIRE_2FA (the default), that the administrator has
-//! two-step verification: TOTP or a passkey. That includes `reauth`: it is
+//! two-step verification: TOTP or a passkey (for two-step verification or
+//! passwordless sign-in). That includes `reauth`: it is
 //! only a step towards the other routes, which would refuse anyway, and
 //! answering it would let a taken-over session test the administrator's
 //! password for nothing in return. All but `reauth` need the administrator's
-//! password (and two-step code, when enrolled) entered within the last ten
-//! minutes. Each change is written to
+//! password (and a second factor, when enrolled: the TOTP code or a
+//! second-factor passkey) entered within the last ten minutes. Each change is written to
 //! the administrators' log; one-time passwords appear only in the response.
 //!
 //! Export and deletion reach the user's mail through Dovecot's doveadm API
@@ -169,14 +170,13 @@ pub async fn admin_guard(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-/// TOTP enrolled or a passkey registered (RAVE_ADMIN_REQUIRE_2FA). Read now,
-/// on every admin request, so turning it off takes effect at once.
+/// TOTP enrolled or a passkey registered, second-factor or passwordless
+/// (RAVE_ADMIN_REQUIRE_2FA). Read now, on every admin request, so turning it
+/// off takes effect at once.
 async fn has_second_factor(db_pool_manager: &Arc<db::pool::DbPoolManager>, user_hash: &str) -> bool {
-    db::pool::with_user_db(db_pool_manager, user_hash, |conn| {
-        Ok(db::mfa::is_totp_enrolled(conn).unwrap_or(false) || db::mfa::has_passkeys(conn).unwrap_or(false))
-    })
-    .await
-    .unwrap_or(false)
+    db::pool::with_user_db(db_pool_manager, user_hash, |conn| Ok(db::mfa::has_two_step(conn).unwrap_or(false)))
+        .await
+        .unwrap_or(false)
 }
 
 /// After `admin_guard`: the password was entered again within [`REAUTH_TTL`].
@@ -195,13 +195,19 @@ pub async fn require_recent_auth(req: Request, next: Next) -> Response {
 pub struct ReauthRequest {
     pub password: String,
     pub totp_code: Option<String>,
+    /// A second-factor passkey's answer to `POST /api/mfa/second-factor/challenge`.
+    #[serde(default)]
+    pub passkey_assertion: Option<crate::routes::mfa::SecondFactorAssertion>,
 }
 
 enum TotpCheck {
     NotEnrolled,
     Missing,
+    /// Only second-factor passkeys are enrolled and no answer was sent.
+    PasskeyMissing,
     LockedOut,
     Ready { secret: String, code: String },
+    Passkey(crate::routes::mfa::SecondFactorAssertion),
 }
 
 /// `POST /api/admin/reauth`: the administrator's current password, checked
@@ -217,12 +223,21 @@ pub async fn reauth(
     }
     let (db_pool_manager, mfa_crypto) = (services.db_pool_manager.clone(), services.mfa_crypto.clone());
     let code = body.totp_code.clone().filter(|c| !c.trim().is_empty());
+    let assertion = body.passkey_assertion.clone();
     let check = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-        if !db::mfa::is_totp_enrolled(conn).unwrap_or(false) {
+        let totp_enrolled = db::mfa::is_totp_enrolled(conn).unwrap_or(false);
+        let has_keys = db::mfa::count_second_factor_keys(conn).unwrap_or(0) > 0;
+        if !totp_enrolled && !has_keys {
             return Ok(TotpCheck::NotEnrolled);
         }
         if totp::is_locked_out(conn).unwrap_or(false) {
             return Ok(TotpCheck::LockedOut);
+        }
+        if let Some(assertion) = assertion.filter(|_| has_keys) {
+            return Ok(TotpCheck::Passkey(assertion));
+        }
+        if !totp_enrolled {
+            return Ok(TotpCheck::PasskeyMissing);
         }
         Ok(match (code, crate::routes::auth::load_totp_secret(conn, &mfa_crypto)) {
             (None, _) => TotpCheck::Missing,
@@ -236,11 +251,28 @@ pub async fn reauth(
         TotpCheck::Missing => {
             return json_error(StatusCode::BAD_REQUEST, codes::TOTP_REQUIRED, "Enter the code from your authenticator app");
         }
+        TotpCheck::PasskeyMissing => {
+            return json_error(StatusCode::BAD_REQUEST, codes::PASSKEY_REQUIRED, "Confirm with your passkey");
+        }
         TotpCheck::LockedOut => {
             return json_error(StatusCode::FORBIDDEN, "INVALID_CODE", "The code is not valid");
         }
         _ => {}
     }
+
+    // A passkey's challenge is used up before the password is checked.
+    let (check, passkey) = match check {
+        TotpCheck::Passkey(assertion) => (
+            TotpCheck::NotEnrolled,
+            Some(crate::routes::mfa::check_second_factor(
+                &services.passkey_service,
+                &session.user_hash,
+                crate::mfa::second_factor::Purpose::Reauth,
+                assertion,
+            )),
+        ),
+        other => (other, None),
+    };
 
     match crate::routes::auth::verify_password(&session, &services.transport, &body.password).await {
         AuthResult::Success => {}
@@ -250,6 +282,14 @@ pub async fn reauth(
         }
         AuthResult::ServerUnreachable(e) => {
             return json_error(StatusCode::SERVICE_UNAVAILABLE, e.code(), &e.to_string());
+        }
+    }
+
+    if let Some(verified) = passkey {
+        let ok = crate::routes::mfa::settle_second_factor(&db_pool_manager, &session.user_hash, verified).await;
+        if !matches!(ok, Ok(true)) {
+            tracing::warn!(admin = %session.email, "Admin re-authentication: passkey not accepted");
+            return json_error(StatusCode::FORBIDDEN, "INVALID_CODE", "The code is not valid");
         }
     }
 
@@ -298,8 +338,9 @@ pub struct AdminUser {
     purge_at: Option<i64>,
     /// Bytes of Rave's own data (database, search index, cached bodies).
     data_bytes: Option<u64>,
-    /// Two-step verification enrolled; `None` when it could not be read.
-    totp: Option<bool>,
+    /// Two-step verification (TOTP, a second-factor or a passwordless
+    /// passkey) enrolled; `None` when it could not be read.
+    two_step: Option<bool>,
 }
 
 fn helper_timeout(config: &AppConfig) -> Duration {
@@ -325,7 +366,8 @@ pub(crate) async fn directory(config: &AppConfig, input: serde_json::Value) -> R
     password_change::run_request(command, &input, helper_timeout(config)).await
 }
 
-/// Size of the user's data directory, and whether TOTP is enrolled, read
+/// Size of the user's data directory, and whether two-step verification is
+/// enrolled (`db::mfa::has_two_step`), read
 /// from their database opened read-only (no pool, no migration, nothing
 /// created). `None` where it cannot be read.
 fn user_stats(data_dir: &str, user_hash: &str) -> (Option<u64>, Option<bool>) {
@@ -334,16 +376,16 @@ fn user_stats(data_dir: &str, user_hash: &str) -> (Option<u64>, Option<bool>) {
         return (None, None);
     }
     let size = dir_size(&dir);
-    let totp = rusqlite::Connection::open_with_flags(
+    let two_step = rusqlite::Connection::open_with_flags(
         dir.join("db.sqlite"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .ok()
     .and_then(|c| {
         let _ = c.busy_timeout(Duration::from_millis(500));
-        db::mfa::is_totp_enrolled(&c).ok()
+        db::mfa::has_two_step(&c).ok()
     });
-    (Some(size), totp)
+    (Some(size), two_step)
 }
 
 fn dir_size(dir: &std::path::Path) -> u64 {
@@ -395,7 +437,7 @@ pub async fn list_users(services: AppServices) -> Response {
                 let row = rows.get(&login);
                 let hash = row.map(|r| r.user_hash.clone()).unwrap_or_else(|| config.user_hash(&login));
                 // A directory being deleted is not opened.
-                let (data_bytes, totp) = if gate.is_deleted(&hash) { (None, None) } else { user_stats(&data_dir, &hash) };
+                let (data_bytes, two_step) = if gate.is_deleted(&hash) { (None, None) } else { user_stats(&data_dir, &hash) };
                 AdminUser {
                     is_admin: config.is_admin(&login),
                     disabled: u.disabled || row.is_some_and(|r| r.disabled_at.is_some()),
@@ -407,7 +449,7 @@ pub async fn list_users(services: AppServices) -> Response {
                     deletion_pending_at: row.and_then(|r| r.deletion_pending_at),
                     purge_at: row.and_then(|r| r.deletion_pending_at).map(|at| deletion::purge_at(&config, at)),
                     data_bytes,
-                    totp,
+                    two_step,
                     login,
                 }
             })
@@ -576,6 +618,63 @@ pub async fn reset_password(
     log_action(&services, &session.email, "reset_password", &login).await;
     tracing::info!(admin = %session.email, user = %login, "Administrator reset a password");
     one_time_response(StatusCode::OK, &login, &password)
+}
+
+/// `POST /api/admin/users/{login}/reset-two-step`: remove the user's
+/// two-step verification (TOTP, second-factor and passwordless passkeys,
+/// passkey-only mode) when they lost their authenticator, so they can sign
+/// in with their password and enrol again. Their sessions are kept. A user
+/// who never signed in has nothing to reset (no data directory is made).
+pub async fn reset_two_step(
+    Extension(session): Extension<SessionState>,
+    Extension(state): Extension<Arc<AdminState>>,
+    services: AppServices,
+    Path(login): Path<String>,
+) -> Response {
+    let login = match clean_login(&login) {
+        Ok(l) => l,
+        Err(r) => return *r,
+    };
+    if let Err(r) = check_target(&services.config, &session, &login) {
+        return *r;
+    }
+    if !state.take(&session.email) {
+        return rate_limited();
+    }
+    let gate = services.db_pool_manager.gate().clone();
+    let mut removed = db::mfa::TwoStepReset::default();
+    for hash in user_hashes(&services, &login).await {
+        if gate.is_deleted(&hash) || !std::path::Path::new(&services.config.data_dir).join(&hash).is_dir() {
+            continue;
+        }
+        match db::pool::with_user_db(&services.db_pool_manager, &hash, db::mfa::reset_two_step).await {
+            Ok(r) => {
+                removed.totp |= r.totp;
+                removed.second_factor_keys += r.second_factor_keys;
+                removed.passkeys += r.passkeys;
+            }
+            Err(e) => {
+                tracing::error!(error = %e, user = %login, "Could not reset two-step verification");
+                return json_error(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "An internal error occurred");
+            }
+        }
+    }
+    let detail = format!(
+        "totp={} second_factor_passkeys={} passkeys={}",
+        removed.totp, removed.second_factor_keys, removed.passkeys
+    );
+    log_action_detail(&services, &session.email, "reset_two_step", &login, Some(detail)).await;
+    tracing::info!(admin = %session.email, user = %login, "Administrator reset two-step verification");
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "status": "reset",
+            "totp": removed.totp,
+            "secondFactorPasskeys": removed.second_factor_keys,
+            "passkeys": removed.passkeys,
+        })),
+    )
+        .into_response()
 }
 
 /// `POST /api/admin/users/{login}/disable`: no sign-in, signed out

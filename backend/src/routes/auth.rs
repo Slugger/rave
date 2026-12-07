@@ -33,8 +33,13 @@ pub struct LoginRequest {
     pub smtp_port: Option<u16>,
     pub smtp_tls: Option<bool>,
     pub browser_id: Option<String>,
-    /// 6-digit TOTP code. Required when TOTP is enrolled for this account.
+    /// 6-digit TOTP code. Required when TOTP is enrolled for this account
+    /// (unless a second-factor passkey answers instead).
     pub totp_code: Option<String>,
+    /// A second-factor passkey's answer to the challenge of the
+    /// `mfa_required` response (`routes::mfa::SecondFactorAssertion`).
+    #[serde(default)]
+    pub passkey_assertion: Option<crate::routes::mfa::SecondFactorAssertion>,
 }
 
 impl LoginRequest {
@@ -200,22 +205,25 @@ fn extract_session_cookies(headers: &axum::http::HeaderMap) -> Vec<(String, Stri
 /// `POST /api/auth/login`
 ///
 /// Validates the user's credentials against the configured IMAP server.
-/// When TOTP is enrolled for the account, the request must also include
-/// `totp_code`; otherwise returns `{"mfa_required": true}` without
-/// attempting IMAP authentication (so the response does not confirm
-/// whether the password is correct).
+/// With two-step verification (TOTP, second-factor passkeys or both) the
+/// request must also carry `totp_code` or `passkey_assertion`; without one
+/// the answer is `{"mfa_required": true, "mfa_type", "mfa_methods",
+/// "passkey"?}` (the passkey challenge when one is enrolled), given before
+/// IMAP is tried so it does not confirm whether the password is correct.
 ///
 /// On success, creates a session, provisions the user's data directory,
 /// and returns session cookies.
-/// Outcome of the pre-IMAP TOTP gate check in `login`.
+/// Outcome of the pre-IMAP two-step gate check in `login`.
 enum MfaGate {
     /// No MFA to enforce (unenrolled, or the user directory doesn't exist yet) - proceed with the normal flow.
     Skip,
     PasskeyOnly,
-    NeedsCode,
+    /// Two-step verification is on and no answer the account can use was sent.
+    NeedsFactor { totp: bool, keys: Vec<(String, String)> },
     LockedOut,
     SecretMissing,
     Ready { secret: String, code: String },
+    Passkey(crate::routes::mfa::SecondFactorAssertion),
 }
 
 pub async fn login(
@@ -265,6 +273,7 @@ pub async fn login(
         db::pool::with_user_db(&db_pool_manager, &user_hash, {
             let mfa_crypto = mfa_crypto.clone();
             let totp_code = body.totp_code.clone();
+            let assertion = body.passkey_assertion.clone();
             move |conn| {
                 // Passkey-only accounts cannot log in with a password.
                 if db::mfa::get_mfa_settings(conn)
@@ -274,12 +283,22 @@ pub async fn login(
                     return Ok(MfaGate::PasskeyOnly);
                 }
 
-                if !db::mfa::is_totp_enrolled(conn).unwrap_or(false) {
+                let totp_enrolled = db::mfa::is_totp_enrolled(conn).unwrap_or(false);
+                let keys = db::mfa::list_second_factor_keys_full(conn).unwrap_or_default();
+                if !totp_enrolled && keys.is_empty() {
                     return Ok(MfaGate::Skip);
                 }
 
-                let Some(code) = totp_code else {
-                    return Ok(MfaGate::NeedsCode);
+                if let Some(assertion) = assertion.filter(|_| !keys.is_empty()) {
+                    // Lockout check first to prevent brute-force.
+                    if totp::is_locked_out(conn).unwrap_or(false) {
+                        return Ok(MfaGate::LockedOut);
+                    }
+                    return Ok(MfaGate::Passkey(assertion));
+                }
+
+                let Some(code) = totp_code.filter(|_| totp_enrolled) else {
+                    return Ok(MfaGate::NeedsFactor { totp: totp_enrolled, keys });
                 };
 
                 // Lockout check first to prevent brute-force.
@@ -308,15 +327,37 @@ pub async fn login(
             log_failed_login(client_ip, &body.email, "totp_locked_out");
             return unauthorized_response();
         }
-        MfaGate::NeedsCode => {
-            // Tell the client to show the TOTP field and re-submit.
-            return (
-                StatusCode::OK,
-                [("content-type", "application/json")],
-                serde_json::json!({ "mfa_required": true, "mfa_type": "totp" })
-                    .to_string(),
-            )
-                .into_response();
+        MfaGate::NeedsFactor { totp, keys } => {
+            // Tell the client to ask for a second factor and re-submit: the
+            // passkey (with its challenge) when one is enrolled, else TOTP.
+            let keys = crate::mfa::second_factor::keys_from_rows(&keys);
+            let challenge = if keys.is_empty() {
+                None
+            } else {
+                crate::routes::mfa::sign_in_challenge(&services.passkey_service, &user_hash, &keys)
+            };
+            let mut methods = Vec::new();
+            if challenge.is_some() {
+                methods.push("passkey");
+            }
+            if totp {
+                methods.push("totp");
+            }
+            let Some(&first) = methods.first() else {
+                // Only passkeys, and they cannot be asked for now (WebAuthn
+                // not configured, or too many ceremonies waiting).
+                tracing::error!(email = %body.email, "Second-factor passkeys enrolled but no challenge could be made");
+                return json_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "SERVICE_UNAVAILABLE",
+                    "Two-step verification with a passkey is not available right now",
+                );
+            };
+            let mut answer = serde_json::json!({ "mfa_required": true, "mfa_type": first, "mfa_methods": methods });
+            if let Some(challenge) = challenge {
+                answer["passkey"] = challenge;
+            }
+            return (StatusCode::OK, [("content-type", "application/json")], answer.to_string()).into_response();
         }
         MfaGate::SecretMissing => {
             tracing::error!(email = %body.email, "TOTP enrolled but secret missing");
@@ -385,6 +426,56 @@ pub async fn login(
                     return internal_error_response();
                 }
             }
+        }
+        MfaGate::Passkey(assertion) => {
+            // The answer first (its challenge is used up whatever follows),
+            // then the password; a failure of either counts towards the
+            // lockout and gets the same answer.
+            let verified = crate::routes::mfa::check_second_factor(
+                &services.passkey_service,
+                &user_hash,
+                crate::mfa::second_factor::Purpose::SignIn,
+                assertion,
+            );
+            let server = match EffectiveServerConfig::build(&body, &config) {
+                Ok(s) => s,
+                Err((status, msg)) => return server_config_error(status, msg),
+            };
+            if verified.is_some() {
+                let imap_result = imap_auth::validate_imap_credentials(
+                    &server.imap_host,
+                    transport.imap_connect_host_for(&server.imap_host),
+                    server.imap_port,
+                    server.imap_tls,
+                    &body.email,
+                    &body.password,
+                    &transport.imap_connector,
+                )
+                .await;
+                match imap_result {
+                    AuthResult::Success => {}
+                    AuthResult::ServerUnreachable(e) => return server_unreachable(e),
+                    AuthResult::InvalidCredentials => {
+                        let _ = db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| {
+                            db::mfa::increment_lockout(conn, totp::MAX_FAILURES, totp::LOCKOUT_SECONDS)
+                        })
+                        .await;
+                        log_failed_login(client_ip, &body.email, "invalid_credentials");
+                        return unauthorized_response();
+                    }
+                }
+            }
+            return match crate::routes::mfa::settle_second_factor(&db_pool_manager, &user_hash, verified).await {
+                Ok(true) => create_login_session(body, server, &services, &client).await,
+                Ok(false) => {
+                    log_failed_login(client_ip, &body.email, "invalid_passkey");
+                    unauthorized_response()
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "Second-factor passkey verification error");
+                    internal_error_response()
+                }
+            };
         }
         MfaGate::Skip => {}
     }
@@ -480,6 +571,11 @@ fn internal_error_response() -> Response {
         .to_string(),
     )
         .into_response()
+}
+
+/// The mail server could not be reached to check the password (503).
+fn server_unreachable(e: crate::error::ConnectError) -> Response {
+    json_error(StatusCode::SERVICE_UNAVAILABLE, e.code(), &e.to_string())
 }
 
 fn server_config_error(status: StatusCode, msg: String) -> Response {
@@ -1303,6 +1399,7 @@ mod tests {
             smtp_tls: overrides.map(|(_, _, t)| t),
             browser_id: None,
             totp_code: None,
+            passkey_assertion: None,
         }
     }
 

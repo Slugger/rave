@@ -155,6 +155,7 @@ const READS_REFUSED: &[&str] = &[
     "calendar/caldav",
     "pgp/wkd",
     "mfa/passkeys",
+    "mfa/second-factor",
     "tokens",
     "badge",
     "img",
@@ -630,6 +631,7 @@ pub async fn demo_login(
         smtp_tls: None,
         browser_id,
         totp_code: None,
+        passkey_assertion: None,
     };
     crate::routes::auth::login(services, client, axum::Json(request)).await
 }
@@ -883,6 +885,8 @@ mod tests {
         assert_eq!(write_class(&Method::POST, &seg("auth/sessions/sign-out-others")), None);
         assert_eq!(write_class(&Method::POST, &seg("something/new")), None);
         assert!(read_refused(&seg("auth/sessions")));
+        assert!(read_refused(&seg("mfa/second-factor/keys")));
+        assert_eq!(write_class(&Method::POST, &seg("mfa/second-factor/register/begin")), None);
         assert!(!read_refused(&seg("auth/session")));
         assert!(read_refused(&seg("fetch-accounts/autoconfig")));
         assert!(read_refused(&seg("fetch-accounts/3/import")));

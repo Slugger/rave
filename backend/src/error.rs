@@ -105,6 +105,8 @@ pub mod codes {
     pub const ADMIN_2FA_REQUIRED: &str = "ADMIN_2FA_REQUIRED";
     /// Re-authentication needs the two-step verification code.
     pub const TOTP_REQUIRED: &str = "TOTP_REQUIRED";
+    /// Re-authentication needs the second-factor passkey (no TOTP enrolled).
+    pub const PASSKEY_REQUIRED: &str = "PASSKEY_REQUIRED";
     /// An administrator cannot do this to themselves or another administrator.
     pub const ADMIN_PROTECTED: &str = "ADMIN_PROTECTED";
     /// The login exists already in the user directory.

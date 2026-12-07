@@ -15,6 +15,7 @@ use crate::config::AppConfig;
 use crate::db;
 use crate::mfa::crypto::MfaCrypto;
 use crate::mfa::passkey::{self, PasskeyService};
+use crate::mfa::second_factor::{self, Purpose, SecondFactorError};
 use crate::mfa::totp;
 
 // ---------------------------------------------------------------------------
@@ -32,11 +33,12 @@ pub async fn status(
         let passkey_only = db::mfa::get_mfa_settings(conn)
             .map(|s| s.passkey_only)
             .unwrap_or(false);
-        Ok((totp_enabled, passkey_count, passkey_only))
+        let second_factor_count = db::mfa::count_second_factor_keys(conn).unwrap_or(0);
+        Ok((totp_enabled, passkey_count, passkey_only, second_factor_count))
     })
     .await;
 
-    let (totp_enabled, passkey_count, passkey_only) = match result {
+    let (totp_enabled, passkey_count, passkey_only, second_factor_count) = match result {
         Ok(v) => v,
         Err(e) => {
             tracing::error!(error = %e, "mfa/status: failed to open user DB");
@@ -51,6 +53,7 @@ pub async fn status(
             "totp_enabled": totp_enabled,
             "passkey_count": passkey_count,
             "passkey_only": passkey_only,
+            "second_factor_count": second_factor_count,
         })
         .to_string(),
     )
@@ -911,8 +914,310 @@ pub async fn passkey_only_set(
 }
 
 // ---------------------------------------------------------------------------
+// Second-factor passkeys (mfa/second_factor.rs): after the password, no PRF
+// ---------------------------------------------------------------------------
+
+/// Longest name of a second-factor passkey, in characters.
+const KEY_NAME_MAX: usize = 64;
+
+/// The user's second-factor keys, deserialized.
+async fn load_second_factor_keys(
+    db_pool_manager: &Arc<db::pool::DbPoolManager>,
+    user_hash: &str,
+) -> Result<Vec<webauthn_rs::prelude::SecurityKey>, String> {
+    let rows = db::pool::with_user_db(db_pool_manager, user_hash, db::mfa::list_second_factor_keys_full).await?;
+    Ok(second_factor::keys_from_rows(&rows))
+}
+
+fn second_factor_error(e: SecondFactorError, what: &str) -> Response {
+    match e {
+        SecondFactorError::NotConfigured => service_unavailable("Passkeys are not configured on this server"),
+        SecondFactorError::Busy => service_unavailable("Too many passkey requests; try again in a few minutes"),
+        SecondFactorError::Expired => bad_request("The passkey request expired; try again"),
+        SecondFactorError::AlreadyEnrolled => already_enrolled(),
+        SecondFactorError::Invalid(msg) => {
+            tracing::warn!(error = %msg, "{what}");
+            bad_request("The passkey could not be verified")
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SecondFactorRegisterBeginRequest {
+    #[serde(default)]
+    pub name: String,
+}
+
+/// `POST /api/mfa/second-factor/register/begin`
+pub async fn second_factor_register_begin(
+    Extension(session): Extension<SessionState>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    Extension(pk_svc): Extension<Arc<PasskeyService>>,
+    Json(body): Json<SecondFactorRegisterBeginRequest>,
+) -> Response {
+    if pk_svc.webauthn.is_none() {
+        return service_unavailable("Passkeys are not configured on this server");
+    }
+    let existing = match load_second_factor_keys(&db_pool_manager, &session.user_hash).await {
+        Ok(k) => k,
+        Err(e) => {
+            tracing::error!(error = %e, "second-factor/register/begin: DB error");
+            return internal_error();
+        }
+    };
+    let name: String = body.name.trim().chars().take(KEY_NAME_MAX).collect();
+    let name = if name.is_empty() { "Passkey".to_string() } else { name };
+    match pk_svc.begin_second_factor_registration(&session.user_hash, &session.email, name, &existing) {
+        Ok((nonce, options)) => (
+            StatusCode::OK,
+            [("content-type", "application/json")],
+            serde_json::json!({ "nonce": nonce, "options": options }).to_string(),
+        )
+            .into_response(),
+        Err(e) => second_factor_error(e, "second-factor/register/begin"),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SecondFactorRegisterCompleteRequest {
+    pub nonce: String,
+    pub credential: serde_json::Value,
+}
+
+/// `POST /api/mfa/second-factor/register/complete`
+pub async fn second_factor_register_complete(
+    Extension(session): Extension<SessionState>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    Extension(pk_svc): Extension<Arc<PasskeyService>>,
+    Json(body): Json<SecondFactorRegisterCompleteRequest>,
+) -> Response {
+    let (key, name) = match pk_svc.finish_second_factor_registration(&body.nonce, &session.user_hash, body.credential) {
+        Ok(t) => t,
+        Err(e) => return second_factor_error(e, "second-factor/register/complete: finish failed"),
+    };
+    let cred_id = second_factor::key_cred_id(&key);
+    let json = match second_factor::serialize_key(&key) {
+        Ok(j) => j,
+        Err(e) => {
+            tracing::error!(error = %e, "second-factor/register/complete: serialize failed");
+            return internal_error();
+        }
+    };
+    let result = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
+        let (cred_id, name) = (cred_id.clone(), name.clone());
+        move |conn| {
+            // The same authenticator as a passwordless passkey of this user
+            // is refused too: one credential, one role.
+            if db::mfa::get_passkey(conn, &cred_id)?.is_some() {
+                return Err("UNIQUE constraint: passwordless passkey".to_string());
+            }
+            db::mfa::insert_second_factor_key(conn, &cred_id, &json, &name)
+        }
+    })
+    .await;
+    match result {
+        Ok(()) => (
+            StatusCode::CREATED,
+            [("content-type", "application/json")],
+            serde_json::json!({ "id": cred_id, "name": name }).to_string(),
+        )
+            .into_response(),
+        Err(e) if e.contains("UNIQUE constraint") => already_enrolled(),
+        Err(e) => {
+            tracing::error!(error = %e, "second-factor/register/complete: DB insert failed");
+            internal_error()
+        }
+    }
+}
+
+/// `GET /api/mfa/second-factor/keys`
+pub async fn second_factor_list(
+    Extension(session): Extension<SessionState>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+) -> Response {
+    let infos = match db::pool::with_user_db(&db_pool_manager, &session.user_hash, db::mfa::list_second_factor_keys_info).await {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!(error = %e, "second-factor/list: DB error");
+            return internal_error();
+        }
+    };
+    let keys: Vec<serde_json::Value> = infos
+        .into_iter()
+        .map(|k| {
+            serde_json::json!({
+                "id": k.credential_id,
+                "name": k.name,
+                "created_at": k.created_at,
+                "last_used_at": k.last_used_at,
+            })
+        })
+        .collect();
+    (StatusCode::OK, [("content-type", "application/json")], serde_json::json!({ "keys": keys }).to_string()).into_response()
+}
+
+/// `DELETE /api/mfa/second-factor/keys/{id}`
+pub async fn second_factor_delete(
+    Extension(session): Extension<SessionState>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    Path(cred_id): Path<String>,
+) -> Response {
+    match db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+        db::mfa::delete_second_factor_key(conn, &cred_id)
+    })
+    .await
+    {
+        Ok(true) => (StatusCode::OK, [("content-type", "application/json")], serde_json::json!({ "deleted": true }).to_string())
+            .into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            [("content-type", "application/json")],
+            serde_json::json!({
+                "error": { "code": "NOT_FOUND", "message": "Passkey not found.", "status": 404 }
+            })
+            .to_string(),
+        )
+            .into_response(),
+        Err(e) => {
+            tracing::error!(error = %e, "second-factor/delete: DB error");
+            internal_error()
+        }
+    }
+}
+
+/// `POST /api/mfa/second-factor/challenge`: a challenge for the signed-in
+/// user's second-factor passkeys, for an administrator's re-authentication
+/// (`routes/admin.rs`). 404 when they have none.
+pub async fn second_factor_challenge(
+    Extension(session): Extension<SessionState>,
+    Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    Extension(pk_svc): Extension<Arc<PasskeyService>>,
+) -> Response {
+    if pk_svc.webauthn.is_none() {
+        return service_unavailable("Passkeys are not configured on this server");
+    }
+    let keys = match load_second_factor_keys(&db_pool_manager, &session.user_hash).await {
+        Ok(k) => k,
+        Err(e) => {
+            tracing::error!(error = %e, "second-factor/challenge: DB error");
+            return internal_error();
+        }
+    };
+    if keys.is_empty() {
+        return (
+            StatusCode::NOT_FOUND,
+            [("content-type", "application/json")],
+            serde_json::json!({
+                "error": { "code": "NOT_FOUND", "message": "No passkey for two-step verification.", "status": 404 }
+            })
+            .to_string(),
+        )
+            .into_response();
+    }
+    match pk_svc.begin_second_factor_authentication(&session.user_hash, Purpose::Reauth, &keys) {
+        Ok((nonce, options)) => (
+            StatusCode::OK,
+            [("content-type", "application/json")],
+            serde_json::json!({ "nonce": nonce, "options": options }).to_string(),
+        )
+            .into_response(),
+        Err(e) => second_factor_error(e, "second-factor/challenge"),
+    }
+}
+
+/// A passkey's answer to a second-factor challenge, as sent with a sign-in
+/// or re-authentication.
+#[derive(Clone, Deserialize)]
+pub struct SecondFactorAssertion {
+    pub nonce: String,
+    pub credential: serde_json::Value,
+}
+
+/// A challenge for sign-in: before the password is checked (as the TOTP
+/// prompt is), bound to the data directory read for this login.
+pub(crate) fn sign_in_challenge(
+    pk_svc: &PasskeyService,
+    user_hash: &str,
+    keys: &[webauthn_rs::prelude::SecurityKey],
+) -> Option<serde_json::Value> {
+    match pk_svc.begin_second_factor_authentication(user_hash, Purpose::SignIn, keys) {
+        Ok((nonce, options)) => Some(serde_json::json!({ "nonce": nonce, "options": options })),
+        Err(e) => {
+            tracing::warn!(error = %e, "login: no second-factor passkey challenge");
+            None
+        }
+    }
+}
+
+/// Check a second-factor passkey answer to a challenge made for the user of
+/// `user_hash` and `purpose`. The ceremony is used up whatever the outcome;
+/// nothing is stored: [`settle_second_factor`] does that once the password
+/// was checked too.
+pub(crate) fn check_second_factor(
+    pk_svc: &PasskeyService,
+    user_hash: &str,
+    purpose: Purpose,
+    assertion: SecondFactorAssertion,
+) -> Option<webauthn_rs::prelude::AuthenticationResult> {
+    match pk_svc.finish_second_factor_authentication(&assertion.nonce, user_hash, purpose, assertion.credential) {
+        Ok(r) => Some(r),
+        Err(e) => {
+            tracing::warn!(error = %e, "second-factor passkey not accepted");
+            None
+        }
+    }
+}
+
+/// The outcome of [`check_second_factor`] in the user's database: a key
+/// that is still enrolled gets its sign count and last use stored and the
+/// lockout counter is reset (`Ok(true)`); otherwise (no result, or the key
+/// was removed since the challenge was made) the counter goes up as for a
+/// wrong TOTP code (`Ok(false)`). The caller checks the lockout first.
+pub(crate) async fn settle_second_factor(
+    db_pool_manager: &Arc<db::pool::DbPoolManager>,
+    user_hash: &str,
+    verified: Option<webauthn_rs::prelude::AuthenticationResult>,
+) -> Result<bool, String> {
+    db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+        let key = verified.and_then(|auth| {
+            let cred_id = URL_SAFE_NO_PAD.encode(auth.cred_id().as_ref());
+            match db::mfa::get_second_factor_key(conn, &cred_id) {
+                Ok(Some(json)) => Some((auth, cred_id, json)),
+                _ => None,
+            }
+        });
+        let Some((auth, cred_id, json)) = key else {
+            db::mfa::increment_lockout(conn, totp::MAX_FAILURES, totp::LOCKOUT_SECONDS)?;
+            return Ok(false);
+        };
+        let mut key = second_factor::deserialize_key(&json)?;
+        key.update_credential(&auth);
+        db::mfa::record_second_factor_key_use(conn, &cred_id, &second_factor::serialize_key(&key)?)?;
+        db::mfa::reset_lockout(conn)?;
+        Ok(true)
+    })
+    .await
+}
+
+// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+fn already_enrolled() -> Response {
+    (
+        StatusCode::CONFLICT,
+        [("content-type", "application/json")],
+        serde_json::json!({
+            "error": {
+                "code": "ALREADY_ENROLLED",
+                "message": "This passkey is already enrolled.",
+                "status": 409
+            }
+        })
+        .to_string(),
+    )
+        .into_response()
+}
 
 fn internal_error() -> Response {
     (

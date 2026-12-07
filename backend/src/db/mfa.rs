@@ -343,6 +343,140 @@ pub fn delete_all_passkeys(conn: &Connection) -> Result<usize, String> {
 }
 
 // ---------------------------------------------------------------------------
+// Second-factor passkeys (V092): asked for after the password, no PRF
+// ---------------------------------------------------------------------------
+
+/// A second-factor passkey as the settings list shows it.
+pub struct SecondFactorKeyInfo {
+    pub credential_id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+}
+
+/// Enrol a second-factor passkey (`passkey_json` is the serialized SecurityKey).
+pub fn insert_second_factor_key(
+    conn: &Connection,
+    credential_id: &str,
+    passkey_json: &str,
+    name: &str,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO mfa_second_factor_keys (credential_id, passkey_json, name) VALUES (?1, ?2, ?3)",
+        rusqlite::params![credential_id, passkey_json, name],
+    )
+    .map_err(|e| format!("DB error inserting second-factor passkey: {e}"))?;
+    Ok(())
+}
+
+/// Every second-factor passkey as `(credential_id, passkey_json)`, for a ceremony.
+pub fn list_second_factor_keys_full(conn: &Connection) -> Result<Vec<(String, String)>, String> {
+    let mut stmt = conn
+        .prepare("SELECT credential_id, passkey_json FROM mfa_second_factor_keys ORDER BY created_at ASC, rowid ASC")
+        .map_err(|e| format!("DB error preparing second-factor passkey list: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|e| format!("DB error listing second-factor passkeys: {e}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("DB error collecting second-factor passkeys: {e}"))?;
+    Ok(rows)
+}
+
+/// The settings list.
+pub fn list_second_factor_keys_info(conn: &Connection) -> Result<Vec<SecondFactorKeyInfo>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT credential_id, name, created_at, last_used_at FROM mfa_second_factor_keys
+             ORDER BY created_at ASC, rowid ASC",
+        )
+        .map_err(|e| format!("DB error preparing second-factor passkey info: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(SecondFactorKeyInfo {
+                credential_id: row.get(0)?,
+                name: row.get(1)?,
+                created_at: row.get(2)?,
+                last_used_at: row.get(3)?,
+            })
+        })
+        .map_err(|e| format!("DB error listing second-factor passkey info: {e}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("DB error collecting second-factor passkey info: {e}"))?;
+    Ok(rows)
+}
+
+/// The stored SecurityKey JSON of one second-factor passkey.
+pub fn get_second_factor_key(conn: &Connection, credential_id: &str) -> Result<Option<String>, String> {
+    match conn.query_row(
+        "SELECT passkey_json FROM mfa_second_factor_keys WHERE credential_id = ?1",
+        rusqlite::params![credential_id],
+        |row| row.get(0),
+    ) {
+        Ok(json) => Ok(Some(json)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(format!("DB error fetching second-factor passkey: {e}")),
+    }
+}
+
+/// After a sign-in with it: the updated SecurityKey (sign count) and when.
+pub fn record_second_factor_key_use(conn: &Connection, credential_id: &str, passkey_json: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE mfa_second_factor_keys SET passkey_json = ?1, last_used_at = unixepoch() WHERE credential_id = ?2",
+        rusqlite::params![passkey_json, credential_id],
+    )
+    .map_err(|e| format!("DB error updating second-factor passkey: {e}"))?;
+    Ok(())
+}
+
+/// How many second-factor passkeys are enrolled.
+pub fn count_second_factor_keys(conn: &Connection) -> Result<usize, String> {
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM mfa_second_factor_keys", [], |row| row.get(0))
+        .map_err(|e| format!("DB error counting second-factor passkeys: {e}"))?;
+    Ok(count as usize)
+}
+
+/// Remove one. Returns `true` if a row was deleted.
+pub fn delete_second_factor_key(conn: &Connection, credential_id: &str) -> Result<bool, String> {
+    let n = conn
+        .execute(
+            "DELETE FROM mfa_second_factor_keys WHERE credential_id = ?1",
+            rusqlite::params![credential_id],
+        )
+        .map_err(|e| format!("DB error deleting second-factor passkey: {e}"))?;
+    Ok(n > 0)
+}
+
+/// Whether the account has any two-step verification: TOTP, a second-factor
+/// passkey or a passwordless passkey (the latter is itself two factors:
+/// the device and its PIN or biometric).
+pub fn has_two_step(conn: &Connection) -> Result<bool, String> {
+    Ok(is_totp_enrolled(conn)? || count_second_factor_keys(conn)? > 0 || has_passkeys(conn)?)
+}
+
+/// What an administrator's reset removed.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct TwoStepReset {
+    pub totp: bool,
+    pub second_factor_keys: usize,
+    pub passkeys: usize,
+}
+
+/// An administrator's reset of two-step verification: TOTP (with its replay
+/// and lockout state), every second-factor and passwordless passkey, and
+/// passkey-only mode, so the user can sign in with their password alone.
+pub fn reset_two_step(conn: &Connection) -> Result<TwoStepReset, String> {
+    let totp = is_totp_enrolled(conn)?;
+    let second_factor_keys = conn
+        .execute("DELETE FROM mfa_second_factor_keys", [])
+        .map_err(|e| format!("DB error deleting second-factor passkeys: {e}"))?;
+    let passkeys = delete_all_passkeys(conn)?;
+    delete_totp(conn)?;
+    set_passkey_only(conn, false)?;
+    Ok(TwoStepReset { totp, second_factor_keys, passkeys })
+}
+
+// ---------------------------------------------------------------------------
 // MFA settings
 // ---------------------------------------------------------------------------
 
@@ -473,6 +607,57 @@ mod tests {
         let conn = open_test_db();
         insert_test_passkey(&conn, "cred-exists", "Exists");
         assert!(has_passkeys(&conn).unwrap());
+    }
+
+    #[test]
+    fn second_factor_keys_are_kept_apart_from_passwordless_passkeys() {
+        let conn = open_test_db();
+        insert_test_passkey(&conn, "cred-prf", "Laptop");
+        insert_second_factor_key(&conn, "cred-2fa", r#"{"sk":1}"#, "Bitwarden").unwrap();
+        insert_second_factor_key(&conn, "cred-2fb", r#"{"sk":2}"#, "YubiKey").unwrap();
+
+        assert_eq!(list_passkeys_info(&conn).unwrap().len(), 1);
+        assert_eq!(count_second_factor_keys(&conn).unwrap(), 2);
+        let info = list_second_factor_keys_info(&conn).unwrap();
+        assert_eq!(
+            info.iter().map(|i| (i.credential_id.as_str(), i.name.as_str())).collect::<Vec<_>>(),
+            [("cred-2fa", "Bitwarden"), ("cred-2fb", "YubiKey")]
+        );
+        assert!(info[0].last_used_at.is_none());
+
+        // A password change removes the passwordless ones only.
+        assert_eq!(delete_all_passkeys(&conn).unwrap(), 1);
+        assert_eq!(count_second_factor_keys(&conn).unwrap(), 2);
+
+        record_second_factor_key_use(&conn, "cred-2fa", r#"{"sk":3}"#).unwrap();
+        assert_eq!(get_second_factor_key(&conn, "cred-2fa").unwrap().as_deref(), Some(r#"{"sk":3}"#));
+        assert!(list_second_factor_keys_info(&conn).unwrap()[0].last_used_at.is_some());
+        assert_eq!(list_second_factor_keys_full(&conn).unwrap().len(), 2);
+
+        assert!(delete_second_factor_key(&conn, "cred-2fb").unwrap());
+        assert!(!delete_second_factor_key(&conn, "cred-2fb").unwrap());
+        assert!(get_second_factor_key(&conn, "cred-2fb").unwrap().is_none());
+        assert!(insert_second_factor_key(&conn, "cred-2fa", "{}", "Again").is_err(), "credential ids are unique");
+    }
+
+    #[test]
+    fn two_step_counts_every_kind_and_reset_removes_them() {
+        let conn = open_test_db();
+        assert!(!has_two_step(&conn).unwrap());
+        insert_second_factor_key(&conn, "cred-2fa", "{}", "Key").unwrap();
+        assert!(has_two_step(&conn).unwrap());
+
+        upsert_totp_secret(&conn, &[1u8; 32], &[2u8; 12]).unwrap();
+        insert_test_passkey(&conn, "cred-prf", "Laptop");
+        set_passkey_only(&conn, true).unwrap();
+        increment_lockout(&conn, 1, 900).unwrap();
+
+        let removed = reset_two_step(&conn).unwrap();
+        assert_eq!(removed, TwoStepReset { totp: true, second_factor_keys: 1, passkeys: 1 });
+        assert!(!has_two_step(&conn).unwrap());
+        assert!(!get_mfa_settings(&conn).unwrap().passkey_only);
+        assert!(!check_lockout(&conn, 0).unwrap());
+        assert_eq!(reset_two_step(&conn).unwrap(), TwoStepReset::default());
     }
 
     #[test]

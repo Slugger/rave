@@ -8,8 +8,10 @@ use crate::db::mfa as db;
 const TOTP_DIGITS: usize = 6;
 const TOTP_STEP: u64 = 30;
 const TOTP_SKEW: u8 = 1;
-const MAX_FAILURES: i64 = 5;
-const LOCKOUT_SECONDS: i64 = 900; // 15 minutes
+/// Wrong codes (or second-factor passkey answers) before the lockout.
+pub const MAX_FAILURES: i64 = 5;
+/// How long the lockout lasts.
+pub const LOCKOUT_SECONDS: i64 = 900; // 15 minutes
 
 /// Generates a new random TOTP secret and returns its base32 representation.
 pub fn generate_secret() -> Result<String, String> {

@@ -1,0 +1,300 @@
+//! Passkeys as a second factor: asked for after the password, as TOTP is.
+//!
+//! Passwordless passkeys (`passkey.rs`) need the PRF extension, whose output
+//! unwraps the IMAP password; many password managers and some browsers do not
+//! return it. A second-factor passkey only proves possession of the
+//! credential, so it needs no PRF and works with any authenticator. They are
+//! webauthn-rs `SecurityKey`s (user verification *preferred*), kept in their
+//! own table (`mfa_second_factor_keys`, V092).
+//!
+//! Every pending ceremony is bound to the user's data directory (and, for
+//! authentication, to what it is for), expires after [`CEREMONY_TTL`] and is
+//! used once: `finish_*` removes it whatever the outcome.
+
+use std::time::{Duration, Instant};
+
+use dashmap::DashMap;
+use webauthn_rs::prelude::{
+    AuthenticationResult, CredentialID, PublicKeyCredential, RegisterPublicKeyCredential, SecurityKey,
+    SecurityKeyAuthentication, SecurityKeyRegistration, WebauthnError,
+};
+
+use super::passkey::PasskeyService;
+
+/// How long a challenge may be answered.
+pub const CEREMONY_TTL: Duration = Duration::from_secs(300);
+
+/// Most ceremonies waiting at once (each map). Challenges for sign-in are
+/// handed out before the password is checked (rate-limited per IP), so the
+/// maps are bounded too.
+pub const MAX_PENDING: usize = 10_000;
+
+/// What an authentication challenge is for: one made for signing in cannot
+/// be used for an administrator's re-authentication, nor the other way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    SignIn,
+    Reauth,
+}
+
+pub struct PendingRegistration {
+    state: SecurityKeyRegistration,
+    /// The user's keys at the start, excluded from this registration.
+    excluded: Vec<CredentialID>,
+    user_hash: String,
+    name: String,
+    created_at: Instant,
+}
+
+pub struct PendingAuthentication {
+    state: SecurityKeyAuthentication,
+    user_hash: String,
+    purpose: Purpose,
+    created_at: Instant,
+}
+
+/// The pending second-factor ceremonies (kept in [`PasskeyService`]).
+#[derive(Default)]
+pub struct SecondFactorCeremonies {
+    reg: DashMap<String, PendingRegistration>,
+    auth: DashMap<String, PendingAuthentication>,
+}
+
+impl SecondFactorCeremonies {
+    pub fn purge_stale(&self) {
+        self.reg.retain(|_, v| v.created_at.elapsed() < CEREMONY_TTL);
+        self.auth.retain(|_, v| v.created_at.elapsed() < CEREMONY_TTL);
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SecondFactorError {
+    /// WEBAUTHN_RP_ID / WEBAUTHN_RP_ORIGIN are not set.
+    NotConfigured,
+    /// Too many ceremonies waiting.
+    Busy,
+    /// Unknown, used or expired nonce, or one made for another user or purpose.
+    Expired,
+    /// The authenticator is enrolled already (it was in the excluded list).
+    AlreadyEnrolled,
+    /// The credential did not verify.
+    Invalid(String),
+}
+
+impl std::fmt::Display for SecondFactorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotConfigured => write!(f, "passkeys are not configured"),
+            Self::Busy => write!(f, "too many passkey ceremonies waiting"),
+            Self::Expired => write!(f, "ceremony expired or nonce invalid"),
+            Self::AlreadyEnrolled => write!(f, "this passkey is enrolled already"),
+            Self::Invalid(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+/// Options for the browser that suit a passkey from anywhere: no
+/// `hints: ["security-key"]` (Chrome would offer only a USB key, not a
+/// password manager or the device's own passkeys) and no `credProtect`
+/// (a security key without a PIN could not use a credential that requires
+/// user verification; second-factor verification is *preferred*, not
+/// required, as the password is the other factor).
+fn open_to_any_authenticator(options: &mut serde_json::Value) {
+    if let Some(pk) = options.get_mut("publicKey").and_then(|v| v.as_object_mut()) {
+        pk.remove("hints");
+        if let Some(ext) = pk.get_mut("extensions").and_then(|v| v.as_object_mut()) {
+            ext.retain(|k, _| k == "credProps");
+        }
+    }
+}
+
+fn credential_ids(keys: &[SecurityKey]) -> Vec<CredentialID> {
+    keys.iter().map(|k| k.cred_id().clone()).collect()
+}
+
+impl PasskeyService {
+    fn webauthn_or_err(&self) -> Result<&webauthn_rs::prelude::Webauthn, SecondFactorError> {
+        self.webauthn.as_ref().ok_or(SecondFactorError::NotConfigured)
+    }
+
+    /// Begin enrolling a second-factor passkey for the user of `user_hash`.
+    /// `existing` are the user's second-factor keys (excluded, so the same
+    /// authenticator is not added twice). Returns `(nonce, creation options)`.
+    pub fn begin_second_factor_registration(
+        &self,
+        user_hash: &str,
+        email: &str,
+        name: String,
+        existing: &[SecurityKey],
+    ) -> Result<(String, serde_json::Value), SecondFactorError> {
+        let wbn = self.webauthn_or_err()?;
+        let sf = &self.second_factor;
+        if sf.reg.len() >= MAX_PENDING {
+            sf.purge_stale();
+            if sf.reg.len() >= MAX_PENDING {
+                return Err(SecondFactorError::Busy);
+            }
+        }
+        let exclude = credential_ids(existing);
+        let (ccr, state) = wbn
+            .start_securitykey_registration(
+                uuid::Uuid::new_v4(),
+                email,
+                email,
+                (!exclude.is_empty()).then(|| exclude.clone()),
+                None,
+                None,
+            )
+            .map_err(|e| SecondFactorError::Invalid(format!("start_securitykey_registration: {e}")))?;
+        let mut options =
+            serde_json::to_value(&ccr).map_err(|e| SecondFactorError::Invalid(format!("serialize options: {e}")))?;
+        open_to_any_authenticator(&mut options);
+        let nonce = Self::generate_nonce();
+        sf.reg.insert(
+            nonce.clone(),
+            PendingRegistration { state, excluded: exclude, user_hash: user_hash.to_string(), name, created_at: Instant::now() },
+        );
+        Ok((nonce, options))
+    }
+
+    /// Finish enrolling: the new key and the name given at the start.
+    pub fn finish_second_factor_registration(
+        &self,
+        nonce: &str,
+        user_hash: &str,
+        credential: serde_json::Value,
+    ) -> Result<(SecurityKey, String), SecondFactorError> {
+        let wbn = self.webauthn_or_err()?;
+        let (_, pending) = self.second_factor.reg.remove(nonce).ok_or(SecondFactorError::Expired)?;
+        if pending.user_hash != user_hash || pending.created_at.elapsed() >= CEREMONY_TTL {
+            return Err(SecondFactorError::Expired);
+        }
+        let reg: RegisterPublicKeyCredential = serde_json::from_value(credential)
+            .map_err(|e| SecondFactorError::Invalid(format!("invalid credential JSON: {e}")))?;
+        // An excluded key is refused by webauthn-rs (0.5.5 reports it as
+        // CredentialAlteredAlgFromRequest); say so plainly.
+        let enrolled_already = pending.excluded.iter().any(|id| id.as_slice() == reg.raw_id.as_slice());
+        let key = wbn.finish_securitykey_registration(&reg, &pending.state).map_err(|e| match e {
+            _ if enrolled_already => SecondFactorError::AlreadyEnrolled,
+            WebauthnError::CredentialExcludedFromRequest | WebauthnError::CredentialAlreadyExists => {
+                SecondFactorError::AlreadyEnrolled
+            }
+            e => SecondFactorError::Invalid(format!("finish_securitykey_registration: {e}")),
+        })?;
+        Ok((key, pending.name))
+    }
+
+    /// Begin a second-factor check for the user of `user_hash` with their
+    /// enrolled `keys` (not empty). Returns `(nonce, request options)`.
+    pub fn begin_second_factor_authentication(
+        &self,
+        user_hash: &str,
+        purpose: Purpose,
+        keys: &[SecurityKey],
+    ) -> Result<(String, serde_json::Value), SecondFactorError> {
+        let wbn = self.webauthn_or_err()?;
+        let sf = &self.second_factor;
+        if sf.auth.len() >= MAX_PENDING {
+            sf.purge_stale();
+            if sf.auth.len() >= MAX_PENDING {
+                return Err(SecondFactorError::Busy);
+            }
+        }
+        let (rcr, state) = wbn
+            .start_securitykey_authentication(keys)
+            .map_err(|e| SecondFactorError::Invalid(format!("start_securitykey_authentication: {e}")))?;
+        let mut options =
+            serde_json::to_value(&rcr).map_err(|e| SecondFactorError::Invalid(format!("serialize options: {e}")))?;
+        open_to_any_authenticator(&mut options);
+        let nonce = Self::generate_nonce();
+        sf.auth.insert(
+            nonce.clone(),
+            PendingAuthentication { state, user_hash: user_hash.to_string(), purpose, created_at: Instant::now() },
+        );
+        Ok((nonce, options))
+    }
+
+    /// Check the browser's answer to a challenge from
+    /// [`begin_second_factor_authentication`](Self::begin_second_factor_authentication)
+    /// made for the same user and purpose. The nonce is used up either way.
+    pub fn finish_second_factor_authentication(
+        &self,
+        nonce: &str,
+        user_hash: &str,
+        purpose: Purpose,
+        credential: serde_json::Value,
+    ) -> Result<AuthenticationResult, SecondFactorError> {
+        let wbn = self.webauthn_or_err()?;
+        let (_, pending) = self.second_factor.auth.remove(nonce).ok_or(SecondFactorError::Expired)?;
+        if pending.user_hash != user_hash || pending.purpose != purpose || pending.created_at.elapsed() >= CEREMONY_TTL {
+            return Err(SecondFactorError::Expired);
+        }
+        let cred: PublicKeyCredential = serde_json::from_value(credential)
+            .map_err(|e| SecondFactorError::Invalid(format!("invalid credential JSON: {e}")))?;
+        wbn.finish_securitykey_authentication(&cred, &pending.state)
+            .map_err(|e| SecondFactorError::Invalid(format!("finish_securitykey_authentication: {e}")))
+    }
+}
+
+/// Serialize a second-factor key for the database.
+pub fn serialize_key(key: &SecurityKey) -> Result<String, String> {
+    serde_json::to_string(key).map_err(|e| format!("Failed to serialize security key: {e}"))
+}
+
+/// Read a second-factor key from the database.
+pub fn deserialize_key(json: &str) -> Result<SecurityKey, String> {
+    serde_json::from_str(json).map_err(|e| format!("Failed to deserialize security key: {e}"))
+}
+
+/// The base64url credential id of a second-factor key.
+pub fn key_cred_id(key: &SecurityKey) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.cred_id().as_ref())
+}
+
+/// The user's second-factor keys from `(credential_id, json)` rows; rows
+/// that do not deserialize are logged and skipped.
+pub fn keys_from_rows(rows: &[(String, String)]) -> Vec<SecurityKey> {
+    rows.iter()
+        .filter_map(|(id, json)| match deserialize_key(json) {
+            Ok(k) => Some(k),
+            Err(e) => {
+                tracing::error!(error = %e, credential_id = %id, "second-factor passkey does not deserialize, skipped");
+                None
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_are_opened_to_password_managers() {
+        let mut options = serde_json::json!({
+            "publicKey": {
+                "challenge": "abc",
+                "hints": ["security-key"],
+                "userVerification": "preferred",
+                "extensions": {
+                    "credentialProtectionPolicy": "userVerificationRequired",
+                    "enforceCredentialProtectionPolicy": false,
+                    "uvm": true,
+                    "credProps": true
+                }
+            }
+        });
+        open_to_any_authenticator(&mut options);
+        assert_eq!(
+            options,
+            serde_json::json!({
+                "publicKey": {
+                    "challenge": "abc",
+                    "userVerification": "preferred",
+                    "extensions": { "credProps": true }
+                }
+            })
+        );
+    }
+}

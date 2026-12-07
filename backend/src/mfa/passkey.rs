@@ -44,6 +44,8 @@ pub struct PasskeyService {
     pub webauthn: Option<Webauthn>,
     pub pending_reg: DashMap<String, PendingRegistration>,
     pub pending_auth: DashMap<String, PendingAuthentication>,
+    /// Passkeys as a second factor after the password (`second_factor.rs`).
+    pub second_factor: super::second_factor::SecondFactorCeremonies,
 }
 
 impl PasskeyService {
@@ -65,10 +67,11 @@ impl PasskeyService {
             webauthn,
             pending_reg: DashMap::new(),
             pending_auth: DashMap::new(),
+            second_factor: Default::default(),
         })
     }
 
-    fn generate_nonce() -> String {
+    pub(crate) fn generate_nonce() -> String {
         let mut bytes = [0u8; 24];
         rand::rng().fill_bytes(&mut bytes);
         URL_SAFE_NO_PAD.encode(bytes)
@@ -85,6 +88,7 @@ impl PasskeyService {
         let cutoff = Instant::now() - CEREMONY_TTL;
         self.pending_reg.retain(|_, v| v.created_at > cutoff);
         self.pending_auth.retain(|_, v| v.created_at > cutoff);
+        self.second_factor.purge_stale();
     }
 
     /// Begin passkey registration ceremony.
