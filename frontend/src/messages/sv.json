@@ -2717,7 +2717,17 @@
     "signInFailed": "Kunde inte öppna demon. Försök igen om en stund.",
     "retry": "Försök igen",
     "refused": "Finns inte i demon",
-    "limit": "Demons gräns är nådd. Försök igen senare."
+    "limit": "Demons gräns är nådd. Försök igen senare.",
+    "lockedServers": "Finns inte i demon: den kan inte ansluta till andra servrar",
+    "lockedUploads": "Finns inte i demon: uppladdningar är avstängda",
+    "lockedSecurity": "Finns inte i demon: kontots säkerhetsinställningar är avstängda",
+    "lockedSignIn": "Finns inte i demon: inloggning i andra brevlådor är avstängd",
+    "lockedJobs": "Finns inte i demon: jobb över många meddelanden är avstängda",
+    "accountsIntro": "I din egen Rave lägger du till Gmail, Outlook och andra konton här; demon kan inte ansluta till andra servrar.",
+    "tabOff": "Det här är avstängt i demon.",
+    "tabSignin": "Här ser du brevlådorna som är inloggade i Rave i den här webbläsaren, loggar in i en till och loggar ut.",
+    "tabSecurity": "Här byter du lösenord och hanterar tvåstegsinloggning, nycklar, inloggade enheter och applösenord.",
+    "tabNotifications": "Här väljer du vilka mappar som aviserar om ny e-post, ställer in tysta timmar och slår på pushnotiser."
   },
   "archiveTags": {
     "title": "Arkivera ”{folder}” som taggar",

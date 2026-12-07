@@ -2717,7 +2717,17 @@
     "signInFailed": "No se pudo abrir la demo. Inténtalo de nuevo en un momento.",
     "retry": "Reintentar",
     "refused": "No disponible en la demo",
-    "limit": "Se alcanzó el límite de la demo. Inténtalo más tarde."
+    "limit": "Se alcanzó el límite de la demo. Inténtalo más tarde.",
+    "lockedServers": "No disponible en la demo: no puede conectarse a otros servidores",
+    "lockedUploads": "No disponible en la demo: las subidas están desactivadas",
+    "lockedSecurity": "No disponible en la demo: los ajustes de seguridad de la cuenta están desactivados",
+    "lockedSignIn": "No disponible en la demo: iniciar sesión en otros buzones está desactivado",
+    "lockedJobs": "No disponible en la demo: las tareas sobre muchos mensajes están desactivadas",
+    "accountsIntro": "En tu propio Rave añades aquí Gmail, Outlook y otras cuentas; la demo no puede conectarse a otros servidores.",
+    "tabOff": "Esto está desactivado en la demo.",
+    "tabSignin": "Aquí ves los buzones con sesión iniciada en Rave en este navegador, inicias sesión en otro y cierras sesión.",
+    "tabSecurity": "Aquí cambias tu contraseña y gestionas el inicio de sesión en dos pasos, las llaves de acceso, los dispositivos conectados y las contraseñas de aplicación.",
+    "tabNotifications": "Aquí eliges qué carpetas avisan del correo nuevo, fijas las horas de silencio y activas las notificaciones push."
   },
   "archiveTags": {
     "title": "Archivar «{folder}» como etiquetas",

@@ -2717,7 +2717,17 @@
     "signInFailed": "Die Demo konnte nicht geöffnet werden. Versuch es gleich noch einmal.",
     "retry": "Erneut versuchen",
     "refused": "In der Demo nicht verfügbar",
-    "limit": "Demo-Limit erreicht. Versuch es später erneut."
+    "limit": "Demo-Limit erreicht. Versuch es später erneut.",
+    "lockedServers": "In der Demo nicht verfügbar: Sie kann keine Verbindung zu anderen Servern herstellen",
+    "lockedUploads": "In der Demo nicht verfügbar: Uploads sind deaktiviert",
+    "lockedSecurity": "In der Demo nicht verfügbar: Sicherheitseinstellungen des Kontos sind deaktiviert",
+    "lockedSignIn": "In der Demo nicht verfügbar: Die Anmeldung bei anderen Postfächern ist deaktiviert",
+    "lockedJobs": "In der Demo nicht verfügbar: Aufträge über viele Nachrichten sind deaktiviert",
+    "accountsIntro": "In deinem eigenen Rave fügst du hier Gmail, Outlook und andere Konten hinzu; die Demo kann keine Verbindung zu anderen Servern herstellen.",
+    "tabOff": "In der Demo ist das deaktiviert.",
+    "tabSignin": "Hier siehst du die Postfächer, die in diesem Browser bei Rave angemeldet sind, meldest dich bei einem weiteren an und ab.",
+    "tabSecurity": "Hier änderst du dein Passwort und verwaltest Zwei-Faktor-Anmeldung, Passkeys, angemeldete Geräte und App-Passwörter.",
+    "tabNotifications": "Hier wählst du, welche Ordner neue E-Mails melden, legst Ruhezeiten fest und schaltest Push-Benachrichtigungen ein."
   },
   "archiveTags": {
     "title": "„{folder}“ als Tags archivieren",

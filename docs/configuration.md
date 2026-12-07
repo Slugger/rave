@@ -170,7 +170,8 @@ With the switch on:
 
 - **Signing in**: the start page signs in to `DEMO_USER` by itself (`POST /api/auth/demo`, rate
   limited like the login), so `https://demo.example.com/` (or `/demo`) opens the mailbox. The
-  web shows a slim banner saying it is a demo and hides what the demo refuses. Signing in with a
+  web shows a slim banner saying it is a demo and shows what the demo refuses disabled, with a
+  short note on why (the server still refuses it). Signing in with a
   password (`POST /api/auth/login`) is refused, a browser id the server does not know is
   replaced, and at most `DEMO_MAX_SESSIONS` sessions are kept.
 - **Bounded**: besides the body caps and the per-client and overall limits, every text value in

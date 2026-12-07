@@ -7,6 +7,7 @@ import { MailOpen, Pencil, Tags, Trash2 } from "lucide-react";
 import { useDeleteFolder, useMarkAllRead } from "@/hooks/useFolders";
 import { useLongPress } from "@/hooks/useLongPress";
 import { useServerCapability } from "@/hooks/usePgp";
+import { DemoLockedMenuItem } from "@/components/shared/DemoLocked";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
@@ -66,7 +67,8 @@ export function FolderContextMenu({
   const deleteFolder = useDeleteFolder();
   const openArchiveAsTags = useArchiveTagsStore((s) => s.open);
   const markAllRead = useMarkAllRead();
-  // The public demo refuses archiving as tags (a job over many messages).
+  // The public demo refuses archiving as tags (a job over many messages):
+  // shown disabled with why.
   const demo = useServerCapability("demo", false);
 
   const isSystem = isSystemFolder(folderName);
@@ -203,6 +205,11 @@ export function FolderContextMenu({
             <Pencil className="size-3.5" />
             {tc("rename")}
           </button>
+          )}
+          {demo && canArchiveAsTags(folderName) && (
+            <DemoLockedMenuItem reason="lockedJobs" icon={<Tags className="size-3.5" />}>
+              {t("archiveAsTags")}
+            </DemoLockedMenuItem>
           )}
           {!demo && canArchiveAsTags(folderName) && (
           <button

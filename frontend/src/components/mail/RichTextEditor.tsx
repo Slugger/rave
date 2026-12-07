@@ -22,6 +22,7 @@ import {
   FileText,
 } from "lucide-react";
 import dynamic from "next/dynamic";
+import { DemoLocked, LOCKED_CLASS } from "@/components/shared/DemoLocked";
 import { cn } from "@/lib/utils";
 import { ImageSizeDialog } from "./ImageSizeDialog";
 import { TemplateMenu } from "./TemplateMenu";
@@ -67,6 +68,8 @@ interface RichTextEditorProps {
   content: string;
   onChange: (html: string) => void;
   onImageUpload?: (file: File) => Promise<string | null>;
+  /** The public demo: no uploads, so Insert image is shown disabled with why. */
+  imageUploadLocked?: boolean;
   placeholder?: string;
   className?: string;
   compact?: boolean;
@@ -114,6 +117,7 @@ export function RichTextEditor({
   content,
   onChange,
   onImageUpload,
+  imageUploadLocked = false,
   placeholder,
   className,
   compact = false,
@@ -354,13 +358,28 @@ export function RichTextEditor({
           <LinkIcon className="size-4" />
         </ToolbarButton>
 
-        {onImageUpload && (
+        {onImageUpload ? (
           <ToolbarButton
             onClick={() => imageInputRef.current?.click()}
             title={t("insertImage")}
           >
             <ImageIcon className="size-4" />
           </ToolbarButton>
+        ) : (
+          imageUploadLocked && (
+            <DemoLocked reason="lockedUploads" note="popover" align="start">
+              {(locked) => (
+                <button
+                  type="button"
+                  aria-label={t("insertImage")}
+                  className={cn("rounded p-1.5 text-muted-foreground", LOCKED_CLASS)}
+                  {...locked}
+                >
+                  <ImageIcon className="size-4" />
+                </button>
+              )}
+            </DemoLocked>
+          )
         )}
 
         <span ref={emojiAnchorRef} className="inline-flex">

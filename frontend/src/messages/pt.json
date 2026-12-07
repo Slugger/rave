@@ -2717,7 +2717,17 @@
     "signInFailed": "Não foi possível abrir a demonstração. Tente novamente em instantes.",
     "retry": "Tentar novamente",
     "refused": "Não disponível na demonstração",
-    "limit": "Limite da demonstração atingido. Tente novamente mais tarde."
+    "limit": "Limite da demonstração atingido. Tente novamente mais tarde.",
+    "lockedServers": "Não disponível na demonstração: ela não pode se conectar a outros servidores",
+    "lockedUploads": "Não disponível na demonstração: os envios de arquivos estão desativados",
+    "lockedSecurity": "Não disponível na demonstração: as configurações de segurança da conta estão desativadas",
+    "lockedSignIn": "Não disponível na demonstração: entrar em outras caixas de correio está desativado",
+    "lockedJobs": "Não disponível na demonstração: tarefas sobre muitas mensagens estão desativadas",
+    "accountsIntro": "No seu próprio Rave, você adiciona aqui o Gmail, o Outlook e outras contas; a demonstração não pode se conectar a outros servidores.",
+    "tabOff": "Isto está desativado na demonstração.",
+    "tabSignin": "Aqui você vê as caixas de correio conectadas ao Rave neste navegador, entra em outra e sai.",
+    "tabSecurity": "Aqui você altera sua senha e gerencia o login em duas etapas, as passkeys, os dispositivos conectados e as senhas de app.",
+    "tabNotifications": "Aqui você escolhe quais pastas avisam sobre novos e-mails, define horários de silêncio e ativa as notificações push."
   },
   "archiveTags": {
     "title": "Arquivar “{folder}” como marcadores",

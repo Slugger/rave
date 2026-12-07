@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { ArrowDownWideNarrow, ChevronRight, FolderInput, Loader2, MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
+import { DemoLocked, DemoLockedMenuItem, LOCKED_CLASS } from "@/components/shared/DemoLocked";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { ArchiveAsTagsDialog } from "@/components/mail/ArchiveAsTagsDialog";
@@ -53,7 +54,8 @@ type RowAction = { kind: "rename" | "color" | "merge"; id: string } | null;
  * shown: the keyword on the server stays), recolour, merge, restore as a
  * folder, delete; archive a folder as tags; and the background jobs. The
  * public demo (capability `demo`) refuses the jobs over many messages (merge,
- * restore as a folder, archive as tags, resume), so they are not offered there.
+ * restore as a folder, archive as tags, resume): they are shown disabled with
+ * why (a failed job cannot exist there, so Resume is simply left out).
  */
 export function TagsSettings() {
   const t = useTranslations("settings.tags");
@@ -132,7 +134,7 @@ export function TagsSettings() {
         )}
       </SettingsSection>
 
-      {!demo && <ArchiveFolderSection />}
+      <ArchiveFolderSection demo={demo} />
       {!demo && <ArchiveAsTagsDialog />}
     </SettingsPage>
   );
@@ -273,7 +275,9 @@ function RowMenu({
       <button role="menuitem" className={item} onClick={run(() => setAction({ kind: "color", id: tag.id }))}>
         {t("changeColor")}
       </button>
-      {!demo && (
+      {demo ? (
+        <DemoLockedMenuItem role="menuitem" reason="lockedJobs">{t("mergeInto")}</DemoLockedMenuItem>
+      ) : (
         <button role="menuitem" className={item} disabled={tags.length < 2} onClick={run(() => setAction({ kind: "merge", id: tag.id }))}>
           {t("mergeInto")}
         </button>
@@ -291,7 +295,9 @@ function RowMenu({
             ? t("showBranch", { count: below.length })
             : t("showInSidebarItem")}
       </button>
-      {!demo && (
+      {demo ? (
+        <DemoLockedMenuItem role="menuitem" reason="lockedJobs">{t("restoreAsFolder")}</DemoLockedMenuItem>
+      ) : (
         <button
           role="menuitem"
           className={item}
@@ -508,7 +514,7 @@ function JobRow({ job, demo }: { job: TagJob; demo: boolean }) {
 // Archive a folder as tags
 // ---------------------------------------------------------------------------
 
-function ArchiveFolderSection() {
+function ArchiveFolderSection({ demo }: { demo: boolean }) {
   const t = useTranslations("settings.tags");
   const { data } = useFolders();
   const open = useArchiveTagsStore((s) => s.open);
@@ -535,10 +541,21 @@ function ArchiveFolderSection() {
                 </option>
               ))}
             </select>
-            <Button size="sm" onClick={() => chosen && open(chosen)}>
-              <FolderInput className="size-3.5" />
-              {t("archiveButton")}
-            </Button>
+            {demo ? (
+              <DemoLocked reason="lockedJobs" align="start">
+                {(locked) => (
+                  <Button size="sm" className={LOCKED_CLASS} {...locked}>
+                    <FolderInput className="size-3.5" />
+                    {t("archiveButton")}
+                  </Button>
+                )}
+              </DemoLocked>
+            ) : (
+              <Button size="sm" onClick={() => chosen && open(chosen)}>
+                <FolderInput className="size-3.5" />
+                {t("archiveButton")}
+              </Button>
+            )}
           </>
         )}
       </div>

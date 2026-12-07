@@ -152,7 +152,7 @@ describe("Settings → Tags", () => {
     expect(cancel).toHaveBeenCalledWith("j1");
   });
 
-  it("does not offer the jobs the public demo refuses", () => {
+  it("shows the jobs the public demo refuses disabled, with why", () => {
     demo.current = true;
     jobs.current = [
       {
@@ -163,11 +163,19 @@ describe("Settings → Tags", () => {
     render(<TagsSettings />);
     const row = screen.getAllByTestId("tag-row").find((r) => r.textContent?.startsWith("Receipts"))!;
     fireEvent.click(within(row).getByRole("button", { name: "More actions" }));
-    const items = screen.getAllByRole("menuitem").map((m) => m.textContent);
-    expect(items).toContain("Rename");
-    expect(items).not.toContain("Merge into…");
-    expect(items).not.toContain("Restore as folder…");
-    expect(screen.queryByRole("button", { name: "Archive as tags…" })).toBeNull();
+    const merge = screen.getAllByRole("menuitem").find((m) => m.textContent?.startsWith("Merge into…"))!;
+    expect(merge.getAttribute("aria-disabled")).toBe("true");
+    expect(document.getElementById(merge.getAttribute("aria-describedby")!)?.textContent).toContain("Not available in the demo");
+    fireEvent.click(merge);
+    // Nothing happens: no merge form, the menu stays open.
+    expect(merge.isConnected).toBe(true);
+    const restoreItem = screen.getAllByRole("menuitem").find((m) => m.textContent?.startsWith("Restore as folder…"))!;
+    expect(restoreItem.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(restoreItem);
+    expect(restore).not.toHaveBeenCalled();
+    const archive = screen.getByRole("button", { name: "Archive as tags…" });
+    expect(archive.getAttribute("aria-disabled")).toBe("true");
+    expect(archive.getAttribute("aria-describedby")).toBeTruthy();
     const job = screen.getByTestId("tag-job");
     expect(within(job).queryByRole("button", { name: "Resume" })).toBeNull();
     expect(within(job).getByRole("button", { name: "Dismiss" })).toBeTruthy();

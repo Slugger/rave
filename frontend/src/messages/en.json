@@ -2717,7 +2717,17 @@
     "signInFailed": "Could not open the demo. Try again in a moment.",
     "retry": "Try again",
     "refused": "Not available in the demo",
-    "limit": "Demo limit reached. Try again later."
+    "limit": "Demo limit reached. Try again later.",
+    "lockedServers": "Not available in the demo: it can't connect to other servers",
+    "lockedUploads": "Not available in the demo: uploads are turned off",
+    "lockedSecurity": "Not available in the demo: account security settings are turned off",
+    "lockedSignIn": "Not available in the demo: signing in to other mailboxes is turned off",
+    "lockedJobs": "Not available in the demo: jobs over many messages are turned off",
+    "accountsIntro": "In your own Rave you add Gmail, Outlook and other accounts here; the demo can't connect to other servers.",
+    "tabOff": "This is turned off in the demo.",
+    "tabSignin": "Here you see the mailboxes signed in to Rave in this browser, sign in to another one and sign out.",
+    "tabSecurity": "Here you change your password and manage two-step sign-in, passkeys, signed-in devices and app passwords.",
+    "tabNotifications": "Here you choose which folders notify you of new mail, set quiet hours and turn on push notifications."
   },
   "archiveTags": {
     "title": "Archive “{folder}” as tags",

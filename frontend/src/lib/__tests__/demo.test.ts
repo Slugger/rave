@@ -13,17 +13,13 @@ describe("public demo (DEMO_MODE)", () => {
     expect(localizeApiError({ code: "DEMO_LIMIT", message: "x" })).toBe("Demons gräns är nådd. Försök igen senare.");
   });
 
-  it("hides the sign-in, security and notification tabs", () => {
-    const demo = (r: SettingsRequirement) => r !== "notDemo" && r !== "pgp" && r !== "admin";
+  it("lists the sign-in, security and notification tabs (they explain themselves there)", () => {
+    const demo = (r: SettingsRequirement) => r !== "pgp" && r !== "admin" && r !== "fetch_accounts";
     const tabs = availableGroups(demo).flatMap((g) => g.tabs.map((t) => t.id));
-    expect(tabs).not.toContain("signin");
-    expect(tabs).not.toContain("security");
-    expect(tabs).not.toContain("notifications");
-    expect(tabs).toContain("filters");
-    expect(availableGroups(() => true).flatMap((g) => g.tabs.map((t) => t.id))).toContain("security");
-    expect(searchSettings("passkey", demo)).toEqual([]);
-    // Archiving a folder as tags is refused in the demo; the tag list is not.
-    expect(searchSettings("archive tags", demo).map((e) => e.key)).not.toContain("archiveAsTags");
-    expect(searchSettings("archive tags").map((e) => e.key)).toContain("archiveAsTags");
+    expect(tabs).toContain("signin");
+    expect(tabs).toContain("security");
+    expect(tabs).toContain("notifications");
+    // Archiving a folder as tags is found too: the section shows it disabled.
+    expect(searchSettings("archive tags", demo).map((e) => e.key)).toContain("archiveAsTags");
   });
 });

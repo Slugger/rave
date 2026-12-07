@@ -88,6 +88,21 @@ version may change configuration or behaviour. Details of each change are in
   blocks and picture placeholders. Still vector only and a few KB each. Print proofs and photo
   shoots now name one of the studio's clients instead of the vendor itself.
 
+### Changed
+
+- **The public demo shows what it refuses instead of hiding it**: Add account on Settings →
+  Accounts, Add calendar account (CalDAV) and Add subscription, Attach files and Insert image in
+  compose, vCard import, signing in to another mailbox in the account switcher, and the tag jobs
+  (merge, restore as a folder, archive a folder as tags, also in the folder menu) are drawn
+  disabled with a short note on why ("Not available in the demo: it can't connect to other
+  servers" / "uploads are turned off" / ...). The note sits under the control where there is room,
+  otherwise it shows on hover, keyboard focus or a tap; locked controls are `aria-disabled` with the
+  note as their description and never do what they normally do. The Sign-in, Security and
+  Notifications tabs are listed again but hold one card saying what the tab is for and that the
+  demo turns it off, without drawing their controls. Accounts starts with a line saying that your
+  own Rave adds Gmail, Outlook and other accounts there. The server refuses the same things as
+  before; outside the demo nothing changes.
+
 ### Fixed
 
 - **Calendar is a tab on phones by default.** Until Settings › Mobile is changed, the bottom bar shows

@@ -2,6 +2,7 @@
 
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useUiStore } from "@/stores/useUiStore";
+import { DemoLockedMenuItem } from "@/components/shared/DemoLocked";
 import { cn } from "@/lib/utils";
 import { Plus, ChevronRight, LogOut, X, Check } from "lucide-react";
 import { useState, useEffect, useRef, useMemo } from "react";
@@ -19,7 +20,8 @@ import { useTranslations } from "@/lib/i18n";
 import { useServerCapability } from "@/hooks/usePgp";
 
 export function AccountSwitcher() {
-  // The public demo has one shared account: no signing in to others.
+  // The public demo has one shared account: signing in to others is shown
+  // disabled with why.
   const demo = useServerCapability("demo", false);
   const t = useTranslations("accounts");
   const accounts = useAuthStore((s) => s.accounts);
@@ -246,6 +248,19 @@ export function AccountSwitcher() {
               </div>
 
               <div className="border-t border-border">
+                {demo && (
+                  <DemoLockedMenuItem
+                    reason="lockedSignIn"
+                    icon={
+                      <div className="size-8 rounded-full bg-muted flex items-center justify-center shrink-0">
+                        <Plus className="size-4" />
+                      </div>
+                    }
+                    className="gap-3 py-2.5 text-muted-foreground"
+                  >
+                    <span className="font-medium">{t("addAccount")}</span>
+                  </DemoLockedMenuItem>
+                )}
                 {!demo && <button
                   type="button"
                   onClick={() => {

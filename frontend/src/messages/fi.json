@@ -2717,7 +2717,17 @@
     "signInFailed": "Demon avaaminen epäonnistui. Yritä hetken kuluttua uudelleen.",
     "retry": "Yritä uudelleen",
     "refused": "Ei käytettävissä demossa",
-    "limit": "Demon raja täynnä. Yritä myöhemmin uudelleen."
+    "limit": "Demon raja täynnä. Yritä myöhemmin uudelleen.",
+    "lockedServers": "Ei käytettävissä demossa: se ei voi yhdistää muihin palvelimiin",
+    "lockedUploads": "Ei käytettävissä demossa: lataukset on poistettu käytöstä",
+    "lockedSecurity": "Ei käytettävissä demossa: tilin suojausasetukset on poistettu käytöstä",
+    "lockedSignIn": "Ei käytettävissä demossa: kirjautuminen muihin postilaatikoihin on poistettu käytöstä",
+    "lockedJobs": "Ei käytettävissä demossa: monen viestin työt on poistettu käytöstä",
+    "accountsIntro": "Omassa Ravessasi lisäät täällä Gmailin, Outlookin ja muita tilejä; demo ei voi yhdistää muihin palvelimiin.",
+    "tabOff": "Tämä on poistettu käytöstä demossa.",
+    "tabSignin": "Täällä näet postilaatikot, jotka ovat kirjautuneina Raveen tässä selaimessa, kirjaudut toiseen ja kirjaudut ulos.",
+    "tabSecurity": "Täällä vaihdat salasanasi ja hallitset kaksivaiheista kirjautumista, pääsyavaimia, kirjautuneita laitteita ja sovellussalasanoja.",
+    "tabNotifications": "Täällä valitset, mistä kansioista tulee ilmoitus uudesta postista, asetat hiljaiset tunnit ja otat push-ilmoitukset käyttöön."
   },
   "archiveTags": {
     "title": "Arkistoi ”{folder}” tunnisteina",

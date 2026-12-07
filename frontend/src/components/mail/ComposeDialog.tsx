@@ -66,6 +66,7 @@ import {
 import { needsAttachmentReminder } from "@/lib/attachmentReminder";
 import { formatSendTime } from "@/lib/sendLater";
 import { RecipientInput } from "./ComposeDialog/RecipientInput";
+import { DemoLocked, LOCKED_CLASS } from "@/components/shared/DemoLocked";
 import dynamic from "next/dynamic";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { translate, useTranslations } from "@/lib/i18n";
@@ -165,7 +166,8 @@ export function ComposeDialog() {
   const enqueueMutation = useEnqueueOutbox();
   const cancelMutation = useCancelOutbox();
   const pgpCapable = useServerCapability("pgp");
-  // The public demo refuses uploads: no attach button, no inline images.
+  // The public demo refuses uploads: attach and inline images are shown
+  // disabled with why (a drop still reaches the server, which says no).
   const demo = useServerCapability("demo", false);
   const { data: pgpKeys } = usePgpKeys();
   const hasPgpKeys = pgpCapable && (pgpKeys?.length ?? 0) > 0;
@@ -1317,6 +1319,7 @@ export function ComposeDialog() {
                   content={body}
                   onChange={(html) => setField("body", html)}
                   onImageUpload={demo ? undefined : handleImageUpload}
+                  imageUploadLocked={demo}
                   placeholder={t("bodyPlaceholder")}
                   className="flex-1 overflow-auto"
                   templates={{ to, subject, onSubject: (s) => setField("subject", s) }}
@@ -1426,7 +1429,20 @@ export function ComposeDialog() {
                   onPick={(at) => handleSend(at)}
                 />
                 </div>
-                {!demo && (
+                {demo ? (
+                <DemoLocked reason="lockedUploads" note="popover" side="top" align="start">
+                  {(locked) => (
+                    <button
+                      type="button"
+                      aria-label={t("attachFiles")}
+                      className={cn("rounded-lg p-2 text-muted-foreground", LOCKED_CLASS)}
+                      {...locked}
+                    >
+                      <Paperclip className="size-4" />
+                    </button>
+                  )}
+                </DemoLocked>
+                ) : (
                 <button
                   onClick={handleAttachFiles}
                   disabled={uploadMutation.isPending}

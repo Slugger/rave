@@ -38,8 +38,7 @@ export type SettingsTabId =
  * "admin" also needs the signed-in account to be an administrator.
  */
 /** "browser": not in the Android app (it has settings of its own there). */
-/** "notDemo": not in the public demo (DEMO_MODE refuses what the tab is for). */
-export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts" | "identity_smtp" | "admin" | "browser" | "notDemo";
+export type SettingsRequirement = "pgp" | "password_change" | "fetch_accounts" | "identity_smtp" | "admin" | "browser";
 
 export type SettingsGroupId = "myAccount" | "general" | "mail" | "calendar" | "server" | "admin" | "help";
 
@@ -65,8 +64,8 @@ const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
     id: "myAccount",
     tabs: [
       { id: "accounts" },
-      { id: "signin", requires: "notDemo" },
-      { id: "security", requires: "notDemo" },
+      { id: "signin" },
+      { id: "security" },
       { id: "pgp", requires: "pgp" },
     ],
   },
@@ -78,7 +77,7 @@ const GROUPS: { id: SettingsGroupId; tabs: TabDef[] }[] = [
       { id: "composing" },
       { id: "mobile" },
       { id: "search" },
-      { id: "notifications", requires: "notDemo" },
+      { id: "notifications" },
     ],
   },
   {
@@ -220,7 +219,7 @@ export const SETTINGS_INDEX: IndexDef[] = [
   { tab: "templates", id: "setting-templates", key: "templates" },
   { tab: "tags", id: "setting-tags", key: "tags" },
   { tab: "tags", id: "setting-tags", key: "tagsSidebar" },
-  { tab: "tags", id: "setting-archive-as-tags", key: "archiveAsTags", requires: "notDemo" },
+  { tab: "tags", id: "setting-archive-as-tags", key: "archiveAsTags" },
   { tab: "filters", id: "setting-filters", key: "filters" },
   { tab: "vacation", id: "setting-vacation", key: "vacation" },
   // Calendar

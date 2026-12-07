@@ -2717,7 +2717,17 @@
     "signInFailed": "Impossible d’ouvrir la démo. Réessayez dans un instant.",
     "retry": "Réessayer",
     "refused": "Non disponible dans la démo",
-    "limit": "Limite de la démo atteinte. Réessayez plus tard."
+    "limit": "Limite de la démo atteinte. Réessayez plus tard.",
+    "lockedServers": "Non disponible dans la démo : elle ne peut pas se connecter à d'autres serveurs",
+    "lockedUploads": "Non disponible dans la démo : les envois de fichiers sont désactivés",
+    "lockedSecurity": "Non disponible dans la démo : les réglages de sécurité du compte sont désactivés",
+    "lockedSignIn": "Non disponible dans la démo : la connexion à d'autres boîtes est désactivée",
+    "lockedJobs": "Non disponible dans la démo : les tâches sur de nombreux messages sont désactivées",
+    "accountsIntro": "Dans votre propre Rave, vous ajoutez ici Gmail, Outlook et d'autres comptes ; la démo ne peut pas se connecter à d'autres serveurs.",
+    "tabOff": "C'est désactivé dans la démo.",
+    "tabSignin": "Ici, vous voyez les boîtes connectées à Rave dans ce navigateur, vous vous connectez à une autre et vous vous déconnectez.",
+    "tabSecurity": "Ici, vous changez votre mot de passe et gérez la connexion en deux étapes, les passkeys, les appareils connectés et les mots de passe d'application.",
+    "tabNotifications": "Ici, vous choisissez les dossiers qui signalent les nouveaux e-mails, réglez les heures calmes et activez les notifications push."
   },
   "archiveTags": {
     "title": "Archiver « {folder} » sous forme d’étiquettes",

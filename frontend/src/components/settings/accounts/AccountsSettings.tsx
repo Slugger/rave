@@ -10,6 +10,7 @@ import { useFetchAccounts } from "@/hooks/useFetchAccounts";
 import { useGoogleCalendars } from "@/hooks/useGoogleCalendars";
 import { useIdentities } from "@/hooks/useIdentities";
 import { useServerCapability } from "@/hooks/usePgp";
+import { DemoLocked, LOCKED_CLASS, useDemo } from "@/components/shared/DemoLocked";
 import { translate, useTranslations } from "@/lib/i18n";
 import { useSettingsTarget } from "@/lib/settingsTarget";
 import { formatDate } from "../format";
@@ -72,6 +73,10 @@ export function AccountsSettings() {
   const fetchEnabled = useServerCapability("fetch_accounts", false);
   const identitySmtp = useServerCapability("identity_smtp", false);
   const smtpDefault = useServerCapability("smtp_default", true);
+  // The public demo cannot connect to other servers: the add buttons are
+  // shown disabled with why, and a line on top says what this page is for.
+  const demo = useDemo();
+  const td = useTranslations("demo");
   const fetch = useFetchAccounts({ enabled: fetchEnabled });
   const identities = useIdentities();
   const google = useGoogleCalendars();
@@ -172,15 +177,32 @@ export function AccountsSettings() {
       title={t("title")}
       description={t("description")}
       actions={
-        canAdd &&
-        !adding && (
-          <Button type="button" onClick={() => setAdding(true)}>
-            <Plus className="size-4" />
-            {t("addAccount")}
-          </Button>
+        canAdd ? (
+          !adding && (
+            <Button type="button" onClick={() => setAdding(true)}>
+              <Plus className="size-4" />
+              {t("addAccount")}
+            </Button>
+          )
+        ) : (
+          demo && (
+            <DemoLocked reason="lockedServers">
+              {(locked) => (
+                <Button type="button" className={LOCKED_CLASS} {...locked}>
+                  <Plus className="size-4" />
+                  {t("addAccount")}
+                </Button>
+              )}
+            </DemoLocked>
+          )
         )
       }
     >
+      {demo && (
+        <p role="note" data-testid="demo-accounts-intro" className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+          {td("accountsIntro")}
+        </p>
+      )}
       {exportNotice.exportedAt != null && (
         <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
           <Download className="size-4 shrink-0 text-amber-700 dark:text-amber-400" />
@@ -214,11 +236,22 @@ export function AccountsSettings() {
         title={t("connected")}
         card={false}
         actions={
-          caldav.data?.available && (
+          caldav.data?.available ? (
             <Button variant="outline" size="sm" onClick={openCalDav}>
               <CalendarPlus className="size-4" />
               {t("addCalDav")}
             </Button>
+          ) : (
+            demo && (
+              <DemoLocked reason="lockedServers">
+                {(locked) => (
+                  <Button variant="outline" size="sm" className={LOCKED_CLASS} {...locked}>
+                    <CalendarPlus className="size-4" />
+                    {t("addCalDav")}
+                  </Button>
+                )}
+              </DemoLocked>
+            )
           )
         }
       >

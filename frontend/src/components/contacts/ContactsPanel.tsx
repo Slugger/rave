@@ -16,6 +16,7 @@ import {
   Star,
 } from "lucide-react";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { DemoLocked, LOCKED_CLASS } from "@/components/shared/DemoLocked";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/Chip";
 import { apiDownload } from "@/lib/api";
@@ -160,7 +161,7 @@ export function ContactsPanel() {
     [updateGroup, editingGroup],
   );
 
-  // The public demo refuses imports.
+  // The public demo refuses imports: the button is shown disabled with why.
   const demo = useServerCapability("demo", false);
   const handleImport = useCallback(() => {
     fileInputRef.current?.click();
@@ -202,7 +203,15 @@ export function ContactsPanel() {
             <h1 className="text-base font-semibold text-foreground">{t("title")}</h1>
           </div>
           <div className="flex items-center gap-1">
-            {!demo && (
+            {demo ? (
+              <DemoLocked reason="lockedUploads" note="popover" align="start">
+                {(locked) => (
+                  <Button variant="ghost" size="icon-sm" aria-label={t("importVcf")} className={LOCKED_CLASS} {...locked}>
+                    <Upload className="size-4" />
+                  </Button>
+                )}
+              </DemoLocked>
+            ) : (
               <Button
                 variant="ghost"
                 size="icon-sm"

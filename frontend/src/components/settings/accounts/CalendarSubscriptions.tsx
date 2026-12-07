@@ -5,6 +5,7 @@ import { AlertTriangle, CalendarSync, Loader2, Pencil, Plus, RefreshCw, Trash2 }
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { DemoLocked, LOCKED_CLASS, useDemo } from "@/components/shared/DemoLocked";
 import { getEventColorClasses } from "@/components/calendar/calendarUtils";
 import {
   useCalendarSubscriptions,
@@ -157,12 +158,37 @@ function Row({ s }: { s: CalendarSubscription }) {
  * own heading (they are not accounts, and people have many): colour, name,
  * host, how many events, when updated or what went wrong, a visibility
  * switch, refresh now, edit and remove. Hidden where the server does not
- * fetch them (the demo).
+ * fetch them; in the demo shown with a disabled Add.
  */
 export function CalendarSubscriptions() {
   const t = useTranslations("calendar.subscriptions");
   const { data, isLoading } = useCalendarSubscriptions();
   const openNew = useSubscriptionDialog((d) => d.openNew);
+  const demo = useDemo();
+  // The demo does not fetch subscriptions: the heading and a disabled Add
+  // with why, so visitors see that Rave has them.
+  if (demo) {
+    return (
+      <SettingsSection
+        id="setting-calendar-subscriptions"
+        title={t("title")}
+        description={t("description")}
+        card={false}
+        actions={
+          <DemoLocked reason="lockedServers">
+            {(locked) => (
+              <Button variant="outline" size="sm" className={LOCKED_CLASS} {...locked}>
+                <Plus className="size-4" />
+                {t("add")}
+              </Button>
+            )}
+          </DemoLocked>
+        }
+      >
+        {null}
+      </SettingsSection>
+    );
+  }
   if (isLoading || !data?.available) return null;
   return (
     <SettingsSection

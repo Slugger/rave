@@ -81,6 +81,7 @@ let oauth: string[] = [];
 let graph: { available: boolean; accounts: unknown[] } = { available: false, accounts: [] };
 let capabilities: string[] = [];
 let exportedAt: number | null = null;
+let googleConfigured = true;
 
 function renderIt(locale: "en" | "sv" = "en") {
   return renderWithIntl(
@@ -118,13 +119,14 @@ describe("Accounts", () => {
     graph = { available: false, accounts: [] };
     capabilities = ["fetch_accounts", "identity_smtp", "smtp_default"];
     exportedAt = null;
+    googleConfigured = true;
     window.history.replaceState(null, "", "/mail#/settings/accounts");
     api.get.mockImplementation(async (path: string) => {
       if (path === "/health") return { status: "ok", capabilities };
       if (path === "/account/export-notice") return { exportedAt };
       if (path === "/fetch-accounts") return { accounts, lmtp: true, allow_plain: false, oauth };
       if (path === "/identities") return { identities };
-      if (path === "/calendar/google") return { configured: true, accounts: calendars };
+      if (path === "/calendar/google") return { configured: googleConfigured, accounts: calendars };
       if (path === "/calendar/microsoft") return graph;
       if (path.startsWith("/fetch-accounts/autoconfig")) {
         const email = decodeURIComponent(path.split("email=")[1]);
@@ -302,6 +304,37 @@ describe("Accounts", () => {
     renderIt();
     const d = await card("Work");
     expect(within(d).getByTestId("delivery-hint").textContent).toMatch(/Your filters \(Sieve\) decide/);
+  });
+
+  it("shows Add account and the calendar add buttons disabled in the public demo, with why", async () => {
+    capabilities = ["demo", "smtp_default"];
+    googleConfigured = false;
+    accounts = [];
+    calendars = [];
+    renderIt();
+    expect((await screen.findByTestId("demo-accounts-intro")).textContent).toBe(
+      "In your own Rave you add Gmail, Outlook and other accounts here; the demo can't connect to other servers.",
+    );
+    const add = screen.getByRole("button", { name: /Add account/ });
+    expect(add.getAttribute("aria-disabled")).toBe("true");
+    const note = document.getElementById(add.getAttribute("aria-describedby")!);
+    expect(note?.textContent).toBe("Not available in the demo: it can't connect to other servers");
+    expect(note?.className).not.toContain("sr-only");
+    fireEvent.click(add);
+    expect(screen.queryByLabelText("Email address")).toBeNull();
+    for (const name of [/CalDAV/, /Add subscription/]) {
+      const b = screen.getAllByRole("button", { name }).find((el) => el.hasAttribute("data-demo-locked"));
+      expect(b?.getAttribute("aria-disabled")).toBe("true");
+    }
+    expect(api.get).not.toHaveBeenCalledWith("/fetch-accounts");
+  });
+
+  it("has no demo notes outside the demo", async () => {
+    renderIt();
+    await card("Gmail");
+    expect(screen.queryByTestId("demo-accounts-intro")).toBeNull();
+    expect(document.querySelector("[data-demo-locked]")).toBeNull();
+    expect(screen.getByRole("button", { name: /Add account/ }).hasAttribute("aria-disabled")).toBe(false);
   });
 
   it("adds an account: address, services, one sign-in", async () => {

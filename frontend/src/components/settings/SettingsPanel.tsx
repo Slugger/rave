@@ -38,6 +38,7 @@ import { UsersSettings } from "./admin/UsersSettings";
 import { AboutSettings } from "./AboutSettings";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { isNativeApp } from "@/lib/nativeBridge";
+import { DemoTabNotice } from "@/components/shared/DemoLocked";
 
 const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
   appearance: () => <AppearanceSettings />,
@@ -61,6 +62,13 @@ const TAB_CONTENT: Record<SettingsTabId, () => ReactNode> = {
 };
 
 /**
+ * Tabs the public demo turns off (the server refuses what they are for): the
+ * tab is listed, but shows one card saying what it is for instead of its
+ * controls, so nothing in it can be used.
+ */
+const DEMO_OFF_TABS = { signin: "tabSignin", security: "tabSecurity", notifications: "tabNotifications" } as const;
+
+/**
  * Settings: a grouped sidebar with search beside the open tab. On phones the
  * groups are a page of their own (#/settings) and each tab opens as a subpage
  * (#/settings/<tab>) with a back arrow.
@@ -77,6 +85,7 @@ export function SettingsPanel() {
   const identitySmtp = useServerCapability("identity_smtp", false);
   const adminCapable = useServerCapability("admin", false);
   const demo = useServerCapability("demo", false);
+  const td = useTranslations("demo");
   const isAdmin = useAuthStore((s) => s.accounts.find((a) => a.id === s.activeAccountId)?.isAdmin ?? false);
   const has = (r: SettingsRequirement) =>
     r === "pgp"
@@ -89,9 +98,7 @@ export function SettingsPanel() {
             ? adminCapable && isAdmin
             : r === "browser"
               ? !isNativeApp()
-              : r === "notDemo"
-                ? !demo
-                : passwordChange;
+              : passwordChange;
 
   const tabs = availableGroups(has).flatMap((g) => g.tabs);
   // "" (or a tab this server does not offer): the phone shows the list of tabs,
@@ -171,7 +178,14 @@ export function SettingsPanel() {
                 animate="animate"
                 exit="exit"
               >
-                {TAB_CONTENT[shownTab]()}
+                {demo && shownTab in DEMO_OFF_TABS ? (
+                  <DemoTabNotice
+                    title={settingsTab(shownTab)?.label ?? ""}
+                    what={td(DEMO_OFF_TABS[shownTab as keyof typeof DEMO_OFF_TABS])}
+                  />
+                ) : (
+                  TAB_CONTENT[shownTab]()
+                )}
               </AnimatedDiv>
             </AnimatePresence>
           </div>

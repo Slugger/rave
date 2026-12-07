@@ -2717,7 +2717,17 @@
     "signInFailed": "Kunne ikke åbne demoen. Prøv igen om lidt.",
     "retry": "Prøv igen",
     "refused": "Ikke tilgængeligt i demoen",
-    "limit": "Demoens grænse er nået. Prøv igen senere."
+    "limit": "Demoens grænse er nået. Prøv igen senere.",
+    "lockedServers": "Ikke tilgængeligt i demoen: den kan ikke forbinde til andre servere",
+    "lockedUploads": "Ikke tilgængeligt i demoen: upload er slået fra",
+    "lockedSecurity": "Ikke tilgængeligt i demoen: kontoens sikkerhedsindstillinger er slået fra",
+    "lockedSignIn": "Ikke tilgængeligt i demoen: login i andre postkasser er slået fra",
+    "lockedJobs": "Ikke tilgængeligt i demoen: job over mange beskeder er slået fra",
+    "accountsIntro": "I din egen Rave tilføjer du Gmail, Outlook og andre konti her; demoen kan ikke forbinde til andre servere.",
+    "tabOff": "Dette er slået fra i demoen.",
+    "tabSignin": "Her ser du de postkasser, der er logget ind i Rave i denne browser, logger ind i en anden og logger ud.",
+    "tabSecurity": "Her skifter du adgangskode og administrerer totrinslogin, adgangsnøgler, loggede enheder og app-adgangskoder.",
+    "tabNotifications": "Her vælger du, hvilke mapper der giver besked om ny post, indstiller stille timer og slår push-notifikationer til."
   },
   "archiveTags": {
     "title": "Arkivér “{folder}” som etiketter",
