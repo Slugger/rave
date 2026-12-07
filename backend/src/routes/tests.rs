@@ -104,6 +104,7 @@
             body_cache_vacuum_hours: "2-5".into(),
             demo: Default::default(),
             identity_smtp_enabled: true,
+            mcp_enabled: true,
         })
     }
 
@@ -194,6 +195,7 @@
             body_cache_vacuum_hours: "2-5".into(),
             demo: Default::default(),
             identity_smtp_enabled: true,
+            mcp_enabled: true,
         })
     }
 
@@ -284,6 +286,7 @@
             body_cache_vacuum_hours: "2-5".into(),
             demo: Default::default(),
             identity_smtp_enabled: true,
+            mcp_enabled: true,
         })
     }
 
@@ -488,6 +491,7 @@
             body_cache_vacuum_hours: "2-5".into(),
             demo: Default::default(),
             identity_smtp_enabled: true,
+            mcp_enabled: true,
         }).expect("test PasskeyService with WebAuthn"))
     }
 
@@ -578,6 +582,7 @@
             body_cache_vacuum_hours: "2-5".into(),
             demo: Default::default(),
             identity_smtp_enabled: true,
+            mcp_enabled: true,
         }).expect("test PasskeyService"))
     }
 
@@ -626,6 +631,7 @@
             fetch: None,
             admin: Default::default(),
             office_preview: None,
+            mcp: Default::default(),
         }
     }
 
@@ -8154,3 +8160,4 @@ exit 0
         }
     }
 
+mod mcp;

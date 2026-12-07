@@ -1176,6 +1176,14 @@ pub async fn change_password(
         watch.update_password(&session.user_hash, &body.new_password).await;
     }
     outbox_worker_manager.update_password(&session.user_hash, &body.new_password);
+    // MCP tokens read mail: a new password cuts AI agents off too (badge
+    // tokens, which only read the unread count, stay; see routes::app_tokens).
+    let hash = session.user_hash.clone();
+    match db::server::with_server_db(&server_db, move |c| db::app_tokens::revoke_user_mcp(c, &hash)).await {
+        Ok(ids) if !ids.is_empty() => tracing::info!(tokens = ids.len(), "Password changed: MCP tokens revoked"),
+        Ok(_) => {}
+        Err(e) => tracing::error!(error = %e, "Password changed: could not revoke MCP tokens"),
+    }
     idle_manager
         .restart_with_credentials(
             &session.user_hash,

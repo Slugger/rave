@@ -1,15 +1,18 @@
 //! Settings → Security → App tokens (session auth + CSRF):
 //!
 //! - `GET /api/tokens`: the signed-in user's tokens (never a secret).
-//! - `POST /api/tokens` `{name, scope?}`: make one; the token is in this
-//!   response only (`Cache-Control: no-store`).
+//! - `POST /api/tokens` `{name, scope?}`: make a badge token, or
+//!   `{name, scopes: [...]}` an MCP token for AI agents (`crate::mcp`; scopes
+//!   from `app_tokens::MCP_SCOPES`, refused when `MCP_ENABLED` is off). The
+//!   token is in this response only (`Cache-Control: no-store`).
 //! - `DELETE /api/tokens/{id}`: revoke one; an open badge stream with it ends.
 //!
 //! Tokens are also revoked when an administrator disables the user, resets
 //! their password or deletes their data (`users::shutdown`). Not when the
-//! user changes their own password: a token reads only the unread count, is
-//! listed and revoked on the same page, and a password change would otherwise
-//! silently break the badge script on every desktop.
+//! user changes their own password: a badge token reads only the unread
+//! count, is listed and revoked on the same page, and a password change would
+//! otherwise silently break the badge script on every desktop. MCP tokens do
+//! read mail, so a password change revokes those (`routes::auth`).
 
 use std::sync::Arc;
 
@@ -45,11 +48,15 @@ pub struct CreateTokenRequest {
     pub name: String,
     #[serde(default)]
     pub scope: Option<String>,
+    /// MCP scopes: makes an MCP token instead of a badge token.
+    #[serde(default)]
+    pub scopes: Option<Vec<String>>,
 }
 
 pub async fn create_token(
     Extension(session): Extension<SessionState>,
     Extension(server_db): Extension<Arc<ServerDb>>,
+    Extension(config): Extension<Arc<crate::config::AppConfig>>,
     Json(req): Json<CreateTokenRequest>,
 ) -> Result<Response, AppError> {
     let name = req.name.trim().to_string();
@@ -59,10 +66,24 @@ pub async fn create_token(
     if name.chars().count() > MAX_NAME_CHARS || name.chars().any(char::is_control) {
         return Err(AppError::BadRequest("The name is too long".into()).with_code(codes::NAME_TOO_LONG));
     }
-    let scope = req.scope.unwrap_or_else(|| app_tokens::SCOPE_UNREAD.to_string());
-    if scope != app_tokens::SCOPE_UNREAD {
-        return Err(AppError::BadRequest(format!("Unknown scope; only {} is offered", app_tokens::SCOPE_UNREAD)));
-    }
+    let scope = match req.scopes {
+        Some(scopes) => {
+            if !config.mcp_enabled {
+                return Err(AppError::NotFound("AI agents (MCP) are turned off on this server".into()).with_code(codes::MCP_DISABLED));
+            }
+            if req.scope.is_some() {
+                return Err(AppError::BadRequest("Give either scope or scopes".into()));
+            }
+            app_tokens::mcp_scope_list(&scopes).map_err(AppError::BadRequest)?
+        }
+        None => {
+            let scope = req.scope.unwrap_or_else(|| app_tokens::SCOPE_UNREAD.to_string());
+            if scope != app_tokens::SCOPE_UNREAD {
+                return Err(AppError::BadRequest(format!("Unknown scope; only {} is offered", app_tokens::SCOPE_UNREAD)));
+            }
+            scope
+        }
+    };
 
     let minted = app_tokens::mint();
     let now = chrono::Utc::now().timestamp();

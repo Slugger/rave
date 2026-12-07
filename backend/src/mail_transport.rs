@@ -161,6 +161,7 @@ mod tests {
             body_cache_vacuum_hours: "2-5".into(),
             demo: Default::default(),
             identity_smtp_enabled: true,
+            mcp_enabled: true,
         }
     }
 

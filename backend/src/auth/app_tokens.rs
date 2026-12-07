@@ -16,8 +16,39 @@ use sha2::{Digest, Sha256};
 use tokio::sync::broadcast;
 
 pub const PREFIX: &str = "rave_";
-/// The only scope so far: read the unread count.
+/// Badge tokens: read the unread count (`/api/badge`), nothing else.
 pub const SCOPE_UNREAD: &str = "unread:read";
+
+/// MCP tokens (`/api/mcp`, see `crate::mcp`): what an AI agent may do. A
+/// token has either [`SCOPE_UNREAD`] alone or one or more of these, never
+/// both, so a badge token never reaches MCP and an MCP token never the badge.
+pub const SCOPE_MAIL_READ: &str = "mail.read";
+pub const SCOPE_MAIL_DRAFT: &str = "mail.draft";
+pub const SCOPE_MAIL_ORGANIZE: &str = "mail.organize";
+pub const SCOPE_MAIL_SEND: &str = "mail.send";
+pub const SCOPE_CALENDAR_READ: &str = "calendar.read";
+pub const SCOPE_CALENDAR_WRITE: &str = "calendar.write";
+pub const MCP_SCOPES: &[&str] =
+    &[SCOPE_MAIL_READ, SCOPE_MAIL_DRAFT, SCOPE_MAIL_ORGANIZE, SCOPE_MAIL_SEND, SCOPE_CALENDAR_READ, SCOPE_CALENDAR_WRITE];
+
+/// Whether a token's scope list makes it an MCP token.
+pub fn is_mcp(scope: &str) -> bool {
+    scope.split_whitespace().any(|s| MCP_SCOPES.contains(&s))
+}
+
+/// The stored scope list of a new MCP token: the requested MCP scopes in
+/// canonical order, without duplicates. Err for an empty list or an unknown
+/// (or badge) scope.
+pub fn mcp_scope_list(requested: &[String]) -> Result<String, String> {
+    if let Some(bad) = requested.iter().find(|s| !MCP_SCOPES.contains(&s.as_str())) {
+        return Err(format!("Unknown scope: {bad}"));
+    }
+    let list: Vec<&str> = MCP_SCOPES.iter().copied().filter(|s| requested.iter().any(|r| r == s)).collect();
+    if list.is_empty() {
+        return Err("Choose at least one scope".to_string());
+    }
+    Ok(list.join(" "))
+}
 /// Tokens one user may have.
 pub const MAX_PER_USER: u32 = 10;
 
@@ -123,6 +154,63 @@ impl AppTokenState {
     }
 }
 
+/// A bearer token that checked out: genuine, not revoked, its user open.
+#[derive(Debug, Clone)]
+pub struct VerifiedToken {
+    pub id: String,
+    pub name: String,
+    pub user_hash: String,
+    pub login: String,
+    pub scope: String,
+}
+
+/// Why a bearer request was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BearerRefusal {
+    /// Too many failures from this address: 429.
+    RateLimited,
+    /// No token, a wrong or revoked one, or its user is shut down or disabled: 401.
+    Invalid,
+}
+
+/// Check `Authorization: Bearer rave_…` (the badge API and MCP share this):
+/// the token exists and its secret matches, its user may still be read.
+/// Guesses count against the address's failure limiter; the scope is the
+/// caller's to check.
+pub async fn verify_bearer(
+    headers: &axum::http::HeaderMap,
+    ip: IpAddr,
+    state: &AppTokenState,
+    server_db: &std::sync::Arc<crate::db::server::ServerDb>,
+    pool: &crate::db::pool::DbPoolManager,
+) -> Result<VerifiedToken, BearerRefusal> {
+    if state.limiter.blocked(ip) {
+        return Err(BearerRefusal::RateLimited);
+    }
+    let presented = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .and_then(parse)
+        .map(|(id, secret)| (id.to_string(), hash_secret(secret)));
+    let Some((id, hash)) = presented else {
+        state.limiter.fail(ip);
+        return Err(BearerRefusal::Invalid);
+    };
+    let stored = crate::db::server::with_server_db(server_db, move |c| crate::db::app_tokens::find(c, &id)).await.ok().flatten();
+    let Some(stored) = stored.filter(|t| same_hash(&t.secret_sha256, &hash)) else {
+        state.limiter.fail(ip);
+        tracing::debug!(%ip, "App token refused");
+        return Err(BearerRefusal::Invalid);
+    };
+    // Shut down or disabled: genuine, but no longer good (not a guess, not counted).
+    if pool.gate().is_closed(&stored.user_hash) || pool.flags().is_disabled(&stored.login) {
+        return Err(BearerRefusal::Invalid);
+    }
+    Ok(VerifiedToken { id: stored.id, name: stored.name, user_hash: stored.user_hash, login: stored.login, scope: stored.scope })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,6 +242,16 @@ mod tests {
         assert!(!has_scope("unread:readx", SCOPE_UNREAD));
         assert!(!same_hash("abcd", "abce"));
         assert!(!same_hash("abcd", "abc"));
+    }
+
+    #[test]
+    fn mcp_scopes_are_kept_apart_from_the_badge_scope() {
+        assert!(!is_mcp(SCOPE_UNREAD));
+        assert!(is_mcp("mail.read calendar.read"));
+        assert_eq!(mcp_scope_list(&["calendar.read".into(), "mail.read".into(), "mail.read".into()]).unwrap(), "mail.read calendar.read");
+        assert!(mcp_scope_list(&[]).is_err());
+        assert!(mcp_scope_list(&[SCOPE_UNREAD.into()]).is_err(), "a badge scope never joins MCP scopes");
+        assert!(mcp_scope_list(&["mail.read".into(), "mail.everything".into()]).is_err());
     }
 
     #[test]

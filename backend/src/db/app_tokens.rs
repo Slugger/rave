@@ -19,6 +19,7 @@ pub struct AppToken {
 #[derive(Debug, Clone)]
 pub struct StoredToken {
     pub id: String,
+    pub name: String,
     pub user_hash: String,
     pub login: String,
     pub scope: String,
@@ -71,9 +72,18 @@ pub fn list(conn: &Connection, user_hash: &str) -> Result<Vec<AppToken>, String>
 
 pub fn find(conn: &Connection, id: &str) -> Result<Option<StoredToken>, String> {
     conn.query_row(
-        "SELECT id, user_hash, login, scope, secret_sha256 FROM app_tokens WHERE id = ?1",
+        "SELECT id, name, user_hash, login, scope, secret_sha256 FROM app_tokens WHERE id = ?1",
         [id],
-        |r| Ok(StoredToken { id: r.get(0)?, user_hash: r.get(1)?, login: r.get(2)?, scope: r.get(3)?, secret_sha256: r.get(4)? }),
+        |r| {
+            Ok(StoredToken {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                user_hash: r.get(2)?,
+                login: r.get(3)?,
+                scope: r.get(4)?,
+                secret_sha256: r.get(5)?,
+            })
+        },
     )
     .optional()
     .map_err(sql)
@@ -95,6 +105,24 @@ pub fn revoke(conn: &Connection, user_hash: &str, id: &str) -> Result<bool, Stri
 /// or deleted). Returns how many.
 pub fn revoke_user(conn: &Connection, user_hash: &str) -> Result<usize, String> {
     conn.execute("DELETE FROM app_tokens WHERE user_hash = ?1", [user_hash]).map_err(sql)
+}
+
+/// Revoke the user's MCP tokens (they read mail), keeping badge tokens:
+/// after the user changes their password in Rave. Returns how many.
+pub fn revoke_user_mcp(conn: &Connection, user_hash: &str) -> Result<Vec<String>, String> {
+    let ids: Vec<(String, String)> = {
+        let mut stmt = conn.prepare("SELECT id, scope FROM app_tokens WHERE user_hash = ?1").map_err(sql)?;
+        let rows = stmt.query_map([user_hash], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
+        rows.collect::<Result<_, _>>().map_err(sql)?
+    };
+    let mut revoked = Vec::new();
+    for (id, scope) in ids {
+        if crate::auth::app_tokens::is_mcp(&scope) {
+            conn.execute("DELETE FROM app_tokens WHERE id = ?1", [&id]).map_err(sql)?;
+            revoked.push(id);
+        }
+    }
+    Ok(revoked)
 }
 
 /// Note a use, coarsely: only when the last noted one is `every` seconds old,
@@ -150,6 +178,23 @@ mod tests {
             assert_eq!(revoke_user(c, "aa11")?, 1);
             assert!(list(c, "aa11")?.is_empty());
             assert!(exists(c, "t4")?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_password_change_revokes_mcp_tokens_only() {
+        let db = ServerDb::open_in_memory();
+        with_server_db(&db, |c| {
+            assert!(create(c, &new("badge", "aa11", 10), 10)?);
+            assert!(create(c, &NewToken { scope: "mail.read calendar.read", ..new("agent", "aa11", 20) }, 10)?);
+            assert!(create(c, &NewToken { scope: "mail.read", ..new("other", "bb22", 20) }, 10)?);
+            assert_eq!(revoke_user_mcp(c, "aa11")?, ["agent"]);
+            assert!(exists(c, "badge")? && exists(c, "other")?);
+            assert!(!exists(c, "agent")?);
+            assert_eq!(find(c, "badge")?.unwrap().name, "Laptop");
             Ok(())
         })
         .await

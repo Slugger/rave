@@ -337,6 +337,13 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub identity_smtp_enabled: bool,
 
+    /// `MCP_ENABLED`: the MCP endpoint for AI agents (`/api/mcp`, see
+    /// `crate::mcp`). Nothing is reachable until a user creates a token with
+    /// scopes; false turns the endpoint and those tokens off server-wide.
+    /// Always off in DEMO_MODE.
+    #[serde(default = "default_true")]
+    pub mcp_enabled: bool,
+
     /// Microsoft OAuth app (Azure app registration) for "Sign in with
     /// Microsoft" in Other accounts (Outlook.com / Hotmail / Microsoft 365
     /// IMAP). All three must be set; see docs/other-accounts.md.
@@ -573,6 +580,8 @@ impl AppConfig {
         self.allow_custom_mail_servers = false;
         self.fetch_accounts_enabled = false;
         self.identity_smtp_enabled = false;
+        // No agents reading the shared demo mailbox (see crate::mcp).
+        self.mcp_enabled = false;
         self.image_proxy_enabled = false;
         self.link_proxy_enabled = false;
         self.pgp_enabled = false;

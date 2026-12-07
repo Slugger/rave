@@ -33,6 +33,7 @@ mod secret_box;
 mod snippet;
 mod unsubscribe;
 mod users;
+mod mcp;
 mod snooze;
 mod unread_badge;
 mod native_push;
@@ -358,6 +359,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         fetch: fetch_service,
         admin: Default::default(),
         office_preview,
+        mcp: Default::default(),
     });
 
     // Bind to the configured host and port.

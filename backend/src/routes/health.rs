@@ -89,6 +89,11 @@ pub fn capabilities(config: &AppConfig, fetch: bool, office_preview: bool) -> Ve
         capabilities.push("calendar_subscriptions");
         capabilities.push("calendar_caldav");
     }
+    // AI agents (MCP). In the demo the server refuses it, and the web shows
+    // the section locked rather than hidden.
+    if config.mcp_enabled || config.demo.mode {
+        capabilities.push("mcp");
+    }
     // DEMO_MODE: the web shows the demo banner, signs in by itself and
     // shows what the demo refuses disabled, with a note on why.
     if config.demo.mode {
@@ -228,6 +233,7 @@ mod tests {
             body_cache_vacuum_hours: "2-5".into(),
             demo: Default::default(),
             identity_smtp_enabled: true,
+            mcp_enabled: true,
         });
         let store = Arc::new(SessionStore::new(Duration::from_secs(3600)));
         let transport = Arc::new(crate::mail_transport::MailTransport {
@@ -294,6 +300,7 @@ mod tests {
             fetch: None,
             admin: Default::default(),
             office_preview: None,
+            mcp: Default::default(),
         });
 
         let response = app
@@ -318,12 +325,18 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_slice(&body).expect("body should be valid JSON");
         assert_eq!(json["status"], "ok");
-        assert_eq!(json["capabilities"], serde_json::json!(["pgp", "identity_smtp", "calendar_subscriptions", "calendar_caldav"]));
+        assert_eq!(json["capabilities"], serde_json::json!(["pgp", "identity_smtp", "calendar_subscriptions", "calendar_caldav", "mcp"]));
         // Not in the demo: subscriptions fetch from other servers.
         let mut demo = (*config).clone();
         demo.demo.mode = true;
         assert!(!super::capabilities(&demo, false, false).contains(&"calendar_subscriptions"));
         assert!(!super::capabilities(&demo, false, false).contains(&"calendar_caldav"));
+        // MCP: told when on; in the demo too (its section shows locked there).
+        demo.mcp_enabled = false;
+        assert!(super::capabilities(&demo, false, false).contains(&"mcp"));
+        let mut off = (*config).clone();
+        off.mcp_enabled = false;
+        assert!(!super::capabilities(&off, false, false).contains(&"mcp"));
 
         // With SMTP_HOST, addresses without a route of their own can send.
         let mut with_smtp = (*config).clone();

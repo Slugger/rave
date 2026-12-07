@@ -62,39 +62,23 @@ async fn authenticate(
     server_db: &Arc<ServerDb>,
     pool: &DbPoolManager,
 ) -> Result<TokenUser, Box<Response>> {
-    if state.limiter.blocked(ip) {
-        return Err(Box::new(json_error(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED", "Too many failed attempts; wait a few minutes")));
-    }
-    let presented = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim)
-        .and_then(app_tokens::parse)
-        .map(|(id, secret)| (id.to_string(), app_tokens::hash_secret(secret)));
-    let Some((id, hash)) = presented else {
-        state.limiter.fail(ip);
-        return Err(Box::new(unauthorized()));
+    let token = match app_tokens::verify_bearer(headers, ip, state, server_db, pool).await {
+        Ok(t) => t,
+        Err(app_tokens::BearerRefusal::RateLimited) => {
+            return Err(Box::new(json_error(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED", "Too many failed attempts; wait a few minutes")));
+        }
+        Err(app_tokens::BearerRefusal::Invalid) => return Err(Box::new(unauthorized())),
     };
-    let stored = with_server_db(server_db, move |c| db::app_tokens::find(c, &id)).await.ok().flatten();
-    let Some(stored) = stored.filter(|t| app_tokens::same_hash(&t.secret_sha256, &hash)) else {
-        state.limiter.fail(ip);
-        tracing::debug!(%ip, "App token refused");
-        return Err(Box::new(unauthorized()));
-    };
-    // A genuine token, but not for this (not a guess, so not counted).
-    if !app_tokens::has_scope(&stored.scope, app_tokens::SCOPE_UNREAD) {
+    // A genuine token, but not for this (an MCP token; not a guess, so not counted).
+    if !app_tokens::has_scope(&token.scope, app_tokens::SCOPE_UNREAD) {
         return Err(Box::new(unauthorized()));
     }
-    let user = TokenUser { id: stored.id, user_hash: stored.user_hash, login: stored.login };
-    if !user_open(pool, &user) {
-        return Err(Box::new(unauthorized()));
-    }
+    let user = TokenUser { id: token.id, user_hash: token.user_hash, login: token.login };
     touch(server_db, &user.id).await;
     Ok(user)
 }
 
-async fn touch(server_db: &Arc<ServerDb>, id: &str) {
+pub(crate) async fn touch(server_db: &Arc<ServerDb>, id: &str) {
     let (id, now) = (id.to_string(), chrono::Utc::now().timestamp());
     if let Err(e) = with_server_db(server_db, move |c| db::app_tokens::touch(c, &id, now, TOUCH_EVERY)).await {
         tracing::debug!(error = %e, "Could not note the app token's use");
@@ -317,6 +301,7 @@ mod tests {
             .layer(Extension(ctx.db_pool_manager.clone()))
             .layer(Extension(ctx.server_db.clone()))
             .layer(Extension(ctx.event_bus.clone()))
+            .layer(Extension(Arc::new(figment::Figment::new().extract::<crate::config::AppConfig>().unwrap())))
             .layer(Extension(state.clone()));
 
         let session = sign_in(&env);

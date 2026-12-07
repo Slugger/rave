@@ -83,6 +83,11 @@ pub struct SaveDraftRequest {
     pub html_body: Option<String>,
     pub in_reply_to: Option<String>,
     pub references: Option<String>,
+    /// The identity the draft is from (its From header); absent: the login.
+    /// Kept in the draft so whoever opens it later (the web, or an AI agent's
+    /// `send_draft`, see `crate::mcp`) sends it from the same address.
+    #[serde(default)]
+    pub from_identity_id: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -166,6 +171,8 @@ pub async fn save_draft_handler(
 struct DraftPreState {
     existing_uid: Option<u32>,
     drafts_folder: String,
+    /// The From mailbox (`Name <address>`), from `from_identity_id` or the login.
+    from: String,
 }
 
 async fn save_draft_locked(
@@ -179,9 +186,15 @@ async fn save_draft_locked(
         return Err(AppError::InternalError("IMAP not configured".to_string()));
     };
 
-    let DraftPreState { existing_uid, drafts_folder } = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
+    let identity_id = req.from_identity_id;
+    let login = session.email.clone();
+    let DraftPreState { existing_uid, drafts_folder, from } = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
         let uuid = uuid.clone();
         move |conn| {
+            let from = match identity_id {
+                None => Some(login),
+                Some(id) => db::identities::get_identity(conn, id)?.map(|i| draft_from(&i.display_name, &i.email)),
+            };
             let existing_uid = db::drafts::get_staging(conn, &uuid)
                 .ok()
                 .flatten()
@@ -190,11 +203,12 @@ async fn save_draft_locked(
                 .ok()
                 .flatten()
                 .unwrap_or_else(|| "Drafts".to_string());
-            Ok(DraftPreState { existing_uid, drafts_folder })
+            Ok(from.map(|from| DraftPreState { existing_uid, drafts_folder, from }))
         }
     })
     .await
-    .map_err(AppError::InternalError)?;
+    .map_err(AppError::InternalError)?
+    .ok_or_else(|| AppError::BadRequest("No such identity".to_string()))?;
 
     let imap_creds = ImapCredentials {
         host: imap_host.to_string(),
@@ -208,7 +222,7 @@ async fn save_draft_locked(
     // server: removing first lost the last good draft whenever the append failed
     // (over quota, a dropped connection), while the client was told "saved".
     let message_id = format!("<{}@draft>", uuid);
-    let bytes = build_draft_rfc822(&req, &session.email, &message_id)
+    let bytes = build_draft_rfc822(&req, &from, &message_id)
         .map_err(|e| AppError::BadRequest(format!("Could not build the draft: {e}")))?;
     let appended = imap_client
         .append_message(&imap_creds, &drafts_folder, &bytes, &["\\Draft", "\\Seen"], Some(&message_id))
@@ -414,6 +428,19 @@ async fn delete_draft_locked(
 /// `message_id` is set as the `Message-ID` header so the UID can be retrieved
 /// after APPEND via UID SEARCH, and so the UUID can be recovered when the
 /// draft is reopened from the IMAP Drafts folder.
+/// An identity as a draft's From (`Name <address>`, quoted as needed);
+/// the bare address when the name is empty or the address does not parse
+/// (`build_draft_rfc822` then refuses it).
+fn draft_from(name: &str, email: &str) -> String {
+    match email.trim().parse::<lettre::Address>() {
+        Ok(addr) => {
+            let name = name.trim();
+            lettre::message::Mailbox::new((!name.is_empty()).then(|| name.to_string()), addr).to_string()
+        }
+        Err(_) => email.to_string(),
+    }
+}
+
 pub fn build_draft_rfc822(req: &SaveDraftRequest, from_email: &str, message_id: &str) -> Result<Vec<u8>, String> {
     use lettre::message::{header::ContentType, Mailbox, MultiPart, SinglePart};
 
@@ -516,5 +543,13 @@ mod draft_build_tests {
     fn recipients_are_kept() {
         let bytes = build_draft_rfc822(&req("bob@example.com"), "anna@example.com", "<x@draft>").unwrap();
         assert!(String::from_utf8_lossy(&bytes).contains("To: bob@example.com"));
+    }
+
+    #[test]
+    fn an_identity_is_the_from_with_its_name() {
+        let from = draft_from("Anna Example", "anna@example.com");
+        let bytes = build_draft_rfc822(&req("bob@example.com"), &from, "<x@draft>").unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("From: \"Anna Example\" <anna@example.com>"), "{from}");
+        assert_eq!(draft_from("", "anna@example.com"), "anna@example.com");
     }
 }

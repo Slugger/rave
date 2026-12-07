@@ -206,6 +206,8 @@ pub mod codes {
     pub const FOLDER_NOT_ARCHIVABLE: &str = "FOLDER_NOT_ARCHIVABLE";
     /// There is no archive folder (and it was not to be created).
     pub const ARCHIVE_FOLDER_MISSING: &str = "ARCHIVE_FOLDER_MISSING";
+    /// AI agents (MCP) are turned off on this server (`MCP_ENABLED=false`).
+    pub const MCP_DISABLED: &str = "MCP_DISABLED";
 
     // Calendar (routes/calendar.rs)
     /// The repeat rule is refused; `detail` says why (English).

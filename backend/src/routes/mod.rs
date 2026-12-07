@@ -191,6 +191,7 @@ impl KeyExtractor for RealIpKeyExtractor {
 /// Add new services here rather than adding more parameters to `create_router`.
 /// Tests build an `AppServices` with `test_services(...)` and override only
 /// the fields they care about using struct update syntax.
+#[derive(Clone)]
 pub struct AppServices {
     pub config: Arc<AppConfig>,
     pub transport: Arc<MailTransport>,
@@ -216,6 +217,8 @@ pub struct AppServices {
     pub admin: Arc<admin::AdminState>,
     /// Office attachment previews; `None` without OFFICE_CONVERTER_URL.
     pub office_preview: Option<Arc<crate::office_preview::OfficePreview>>,
+    /// AI agents (MCP): where the mail login comes from, per-token limits.
+    pub mcp: Arc<crate::mcp::McpState>,
 }
 
 /// Lets handlers take a single `AppServices` param instead of one `Extension<Arc<X>>`
@@ -266,6 +269,7 @@ where
             fetch: ext!(Option<Arc<crate::fetch::FetchService>>),
             admin: ext!(Arc<admin::AdminState>),
             office_preview: ext!(Option<Arc<crate::office_preview::OfficePreview>>),
+            mcp: ext!(Arc<crate::mcp::McpState>),
         })
     }
 }
@@ -292,6 +296,7 @@ pub fn create_router(svc: AppServices) -> Router {
         fetch,
         admin,
         office_preview,
+        mcp,
     } = svc;
     let key_extractor = RealIpKeyExtractor {
         trusted: parse_trusted_proxies(&config.trusted_proxies),
@@ -702,6 +707,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/mfa/settings/passkey-only", put(mfa::passkey_only_set))
         .route("/tokens", get(app_tokens::list_tokens).post(app_tokens::create_token))
         .route("/tokens/{id}", delete(app_tokens::revoke_token))
+        .route("/mcp/audit", get(crate::mcp::audit_log))
         .layer(middleware::from_fn(auth_guard))
         .layer(middleware::from_fn(csrf_protection));
 
@@ -733,6 +739,9 @@ pub fn create_router(svc: AppServices) -> Router {
         // App token (Bearer) instead of a session: no cookies, so no CSRF.
         .route("/badge", get(badge::get_badge))
         .route("/badge/stream", get(badge::badge_stream))
+        // AI agents (MCP, Streamable HTTP): an app token with MCP scopes; no
+        // cookies, so no CSRF. See crate::mcp.
+        .route("/mcp", post(crate::mcp::post).get(crate::mcp::other_method).delete(crate::mcp::other_method))
         .nest("/auth", auth_router)
         .nest("/admin", admin_router)
         .merge(ws_route)
@@ -799,6 +808,7 @@ pub fn create_router(svc: AppServices) -> Router {
         .layer(Extension(fetch))
         .layer(Extension(admin))
         .layer(Extension(office_preview))
+        .layer(Extension(mcp))
         .layer(Extension(Arc::new(crate::auth::app_tokens::AppTokenState::default())))
         .layer(Extension(config.clone()))
         .layer(compression_layer())
