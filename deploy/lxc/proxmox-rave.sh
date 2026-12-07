@@ -57,6 +57,29 @@ die() {
   exit 1
 }
 
+# Every step's own output goes to a log on the host; a failing step names
+# itself and shows the end of that log instead of just stopping.
+LOG=${RAVE_LXC_LOG:-/tmp/rave-lxc-$(date +%Y%m%d-%H%M%S).log}
+STEP="starting"
+on_error() {
+  local code=$1 line=$2 cmd=$3
+  trap - ERR
+  msg_error "Failed while: $STEP (exit $code, line $line)"
+  [[ $cmd == *'"$@"'* ]] || printf '     command: %s\n' "$cmd" >&2
+  if [[ -s $LOG ]]; then
+    printf '     last lines of %s:\n' "$LOG" >&2
+    tail -n 25 "$LOG" | sed 's/^/       /' >&2
+  fi
+  if [[ -n ${CTID:-} ]] && pct status "$CTID" >/dev/null 2>&1; then
+    printf '     The container is kept for a look: pct enter %s (remove it: pct stop %s; pct destroy %s)\n' \
+      "$CTID" "$CTID" "$CTID" >&2
+  fi
+  printf '     Please attach this output and %s to an issue: https://github.com/henrikekblad/rave/issues\n' "$LOG" >&2
+  exit "$code"
+}
+trap 'on_error $? $LINENO "$BASH_COMMAND"' ERR
+set -E
+
 DRY_RUN=${DRY_RUN:-0}
 INTERACTIVE=1
 [[ -t 0 && ${NONINTERACTIVE:-0} != 1 ]] || INTERACTIVE=0
@@ -69,6 +92,15 @@ run() {
     printf '\n'
   else
     "$@"
+  fi
+}
+# runlog <command...>: like run, with the command's output in $LOG.
+runlog() {
+  if [[ $DRY_RUN == 1 ]]; then
+    run "$@"
+  else
+    printf '\n$ %s\n' "$*" >>"$LOG"
+    "$@" >>"$LOG" 2>&1
   fi
 }
 
@@ -267,15 +299,23 @@ else
 fi
 msg_ok "Network is up"
 
-msg_info "Preparing the container"
-run pct exec "$CTID" -- bash -c 'export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8; apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null'
+msg_info "Preparing the container (log: $LOG)"
+STEP="installing curl in the container (apt-get)"
+runlog pct exec "$CTID" -- bash -c 'export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8; apt-get update && apt-get install -y curl ca-certificates'
 run pct exec "$CTID" -- install -d -m 0700 /root/rave-lxc
 if [[ $LOCAL_INSTALLER == 1 ]]; then
+  STEP="copying the installer into the container"
   run pct push "$CTID" "$HERE/install.sh" /root/rave-lxc/install.sh --perms 0755
   run pct push "$CTID" "$HERE/rave-admin" /root/rave-lxc/rave-admin --perms 0755
 else
-  run pct exec "$CTID" -- curl -fsSL -o /root/rave-lxc/install.sh "$RAW/$RAVE_INSTALL_REF/deploy/lxc/install.sh"
-  run pct exec "$CTID" -- curl -fsSL -o /root/rave-lxc/rave-admin "$RAW/$RAVE_INSTALL_REF/deploy/lxc/rave-admin"
+  STEP="reaching raw.githubusercontent.com over HTTPS from the container (DNS, IPv6 route, proxy?)"
+  runlog pct exec "$CTID" -- curl -sS -I --max-time 30 https://raw.githubusercontent.com/
+  for f in install.sh rave-admin; do
+    STEP="downloading $f from $RAW/$RAVE_INSTALL_REF/deploy/lxc/$f"
+    runlog pct exec "$CTID" -- curl -fsSL --retry 3 --max-time 120 -o "/root/rave-lxc/$f" "$RAW/$RAVE_INSTALL_REF/deploy/lxc/$f"
+    run pct exec "$CTID" -- test -s "/root/rave-lxc/$f"
+    run pct exec "$CTID" -- chmod 0755 "/root/rave-lxc/$f"
+  done
 fi
 msg_ok "Installer in /root/rave-lxc"
 
@@ -298,6 +338,7 @@ fi
 run pct push "$CTID" "$envfile" /root/rave-lxc/install.env --perms 0600
 
 msg_info "Installing Rave (packages, Dovecot, Tika, Rave): a few minutes"
+STEP="running the installer inside the container (its output is above)"
 run pct exec "$CTID" -- bash -c 'export LC_ALL=C.UTF-8; set -a; . /root/rave-lxc/install.env; set +a; rm -f /root/rave-lxc/install.env; bash /root/rave-lxc/install.sh'
 # `pct exec` has no /usr/local on its PATH; installers from 0.6.0 did not link rave-admin there.
 run pct exec "$CTID" -- ln -sf /usr/local/sbin/rave-admin /usr/sbin/rave-admin
