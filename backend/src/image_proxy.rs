@@ -221,6 +221,12 @@ impl ImageProxy {
                 .client
                 .get(current.clone())
                 .header(reqwest::header::ACCEPT, "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8")
+                // What a browser sends for an image of another site. Some CDNs
+                // (e.g. Akamai in front of community.oracle.com) refuse an image
+                // request without them (403). No cookies or Referer are sent.
+                .header("Sec-Fetch-Dest", "image")
+                .header("Sec-Fetch-Mode", "no-cors")
+                .header("Sec-Fetch-Site", "cross-site")
                 .send()
                 .await
                 .map_err(|e| FetchError::Failed(e.to_string()))?;
