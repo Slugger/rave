@@ -6,6 +6,27 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.8.1] – 2026-12-07
+
+### Upgrading
+
+- **Docker stack:** stacks on 0.8.0 or older don't have `./rave-stack update` yet. Get the new
+  script once, then let it do the rest (it also works in a git checkout):
+  `curl -fsSLO https://raw.githubusercontent.com/henrikekblad/rave/main/deploy/stack/rave-stack && chmod +x rave-stack && ./rave-stack update`.
+  It updates the stack's files (keeping your own edits, with the release's version beside them as
+  `.new`), adds the Dovecot script that keeps fetched mail's read state, never touches `.env`, pulls
+  the images and restarts what changed. From now on `./rave-stack update` is all it takes.
+- **Proxmox / LXC:** installs on 0.8.0 or older need the new `rave-admin` once:
+  `curl -fsSL -o /usr/local/sbin/rave-admin https://raw.githubusercontent.com/henrikekblad/rave/main/deploy/lxc/rave-admin && rave-admin update`.
+  It applies the Dovecot and Caddy changes itself; later updates refresh `rave-admin` on their own.
+- **Behind a reverse proxy:** Rave now reads the client's address from the right of
+  `X-Forwarded-For`. A proxy that sends only `X-Real-IP` needs `CLIENT_IP_HEADER=X-Real-IP`; set
+  `TRUSTED_PROXIES` to your proxy's address rather than whole private ranges.
+- **`ALLOW_CUSTOM_MAIL_SERVERS` is now `false` by default.** Installs that let users sign in to their
+  own mail servers must set it again; see Security below.
+- Database migrations run by themselves. Saved sessions count as signed in with the password
+  only, so administrators with `RAVE_ADMIN_REQUIRE_2FA` confirm their second factor once.
+
 ### Added
 
 - **Passkeys for two-step verification** ([features.md](docs/features.md#two-step-verification-and-passkeys)):
@@ -48,6 +69,18 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **Escape keeps your place**: cancelling a search, or going back from an open message, leaves the
+  message selected and in view, and j/k go on from it (it jumped to the top of the list).
+- **No "new mail" notice for a delete**: deleting or moving a message out of a folder you get
+  notices for showed "(no subject)" with the folder's name at the bottom of the window.
+- **Inbox per account**: the mailbox's own mail is listed as *Other*, after the accounts (its address
+  in the tooltip); the chevron folds the Inbox and the Archive even while one of their entries is
+  open.
+- **A message without a To header** (sent as Bcc) shows "undisclosed recipients" instead of an
+  empty *To:*.
+- **The conversation list no longer jolts the window**: scrolling it to the open message scrolled
+  the page's panes too when the list had nothing to scroll.
+- **Settings → Reading**: the quick filter checkboxes sit under their switch, not crossed by a line.
 - **Fetched mail keeps its read state with LMTP** ([other-accounts.md](docs/other-accounts.md)):
   mail delivered over LMTP (the Docker stack's and the LXC install's default) arrived unread and
   unstarred even when it was read, starred or answered at the source. Rave now puts the flags in an
