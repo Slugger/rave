@@ -11,8 +11,10 @@ import { RouteChip, useRouting } from "./RouteChip";
 
 export interface OverviewRow {
   identity: Identity;
-  /** Where its mail arrives: "Mailbox", an account's name, or null (not fetched here). */
+  /** Where its mail arrives: "Mailbox", an account's name (marked when it is switched off), or null (no account). */
   receivesIn: string | null;
+  /** Whether its mail is fetched here (false for a switched-off account); true when left out. */
+  fetched?: boolean;
   /** A connected account's own address: shown, not edited. */
   fixedEmail?: boolean;
 }
@@ -47,7 +49,7 @@ export function AccountsOverview({ rows }: { rows: OverviewRow[] }) {
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
-          {rows.map(({ identity: i, receivesIn, fixedEmail }) => {
+          {rows.map(({ identity: i, receivesIn, fetched = true, fixedEmail }) => {
             const signature = signaturePreview(i.signature_html, 5);
             const receives = receivesIn ?? t("receivesNone");
             return (
@@ -72,7 +74,7 @@ export function AccountsOverview({ rows }: { rows: OverviewRow[] }) {
                         .join(" · ")}
                     </div>
                   </td>
-                  <td className="break-words px-3 py-2 text-muted-foreground max-md:hidden" title={receivesIn ? undefined : t("receivesNoneTitle")}>
+                  <td className="break-words px-3 py-2 text-muted-foreground max-md:hidden" title={receivesIn && fetched ? undefined : t("receivesNoneTitle")}>
                     {receives}
                   </td>
                   <td className="min-w-0 px-3 py-2">
