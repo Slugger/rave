@@ -11,7 +11,7 @@ use crate::auth::session::SessionState;
 use crate::config::AppConfig;
 use crate::db;
 use crate::error::AppError;
-use crate::imap::client::{ImapClient, ImapCredentials};
+use crate::imap::client::ImapClient;
 use crate::realtime::events::{EventBus, MailEvent};
 
 use super::draft_paths;
@@ -181,10 +181,10 @@ async fn save_draft_locked(
     uuid: String,
     req: SaveDraftRequest,
 ) -> Result<Response, AppError> {
-    let AppServices { config, imap_client, event_bus, db_pool_manager, search_engine, .. } = services;
-    let Some(imap_host) = config.imap_host.as_deref() else {
+    let AppServices { imap_client, event_bus, db_pool_manager, search_engine, .. } = services;
+    if session.imap_host.is_empty() {
         return Err(AppError::InternalError("IMAP not configured".to_string()));
-    };
+    }
 
     let identity_id = req.from_identity_id;
     let login = session.email.clone();
@@ -210,13 +210,7 @@ async fn save_draft_locked(
     .map_err(AppError::InternalError)?
     .ok_or_else(|| AppError::BadRequest("No such identity".to_string()))?;
 
-    let imap_creds = ImapCredentials {
-        host: imap_host.to_string(),
-        port: config.imap_port,
-        tls: config.tls_enabled,
-        email: session.email.clone(),
-        password: session.password.clone(),
-    };
+    let imap_creds = session.imap_creds();
 
     // Write the new copy first and remove older ones only once it is on the
     // server: removing first lost the last good draft whenever the append failed
@@ -356,14 +350,8 @@ async fn delete_draft_locked(
 
     // Expunge from IMAP: the UID we stored plus every copy carrying this
     // draft's Message-ID (the stored UID can be missing or stale).
-    if let Some(imap_host) = config.imap_host.as_deref() {
-        let imap_creds = ImapCredentials {
-            host: imap_host.to_string(),
-            port: config.imap_port,
-            tls: config.tls_enabled,
-            email: session.email.clone(),
-            password: session.password.clone(),
-        };
+    {
+        let imap_creds = session.imap_creds();
         let drafts_folder = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
             Ok(db::folders::find_folder_by_attribute(conn, "\\Drafts")
                 .ok()

@@ -330,7 +330,7 @@ pub async fn login(
             };
             let imap_result = imap_auth::validate_imap_credentials(
                 &server.imap_host,
-                &transport.imap_connect_host,
+                transport.imap_connect_host_for(&server.imap_host),
                 server.imap_port,
                 server.imap_tls,
                 &body.email,
@@ -396,7 +396,7 @@ pub async fn login(
 
     let result = imap_auth::validate_imap_credentials(
         &server.imap_host,
-        &transport.imap_connect_host,
+        transport.imap_connect_host_for(&server.imap_host),
         server.imap_port,
         server.imap_tls,
         &body.email,
@@ -682,7 +682,7 @@ pub async fn get_session(
     // restarted worker needs a live session to pick them back up).
     if !db_pool_manager.flags().must_change(&session.email) {
         outbox_worker_manager
-            .ensure_worker(session.user_hash.clone(), session.email.clone(), session.password.clone())
+            .ensure_worker(crate::routes::send::SendCredentials::for_session(&session))
             .notify_one();
     }
 
@@ -1036,7 +1036,7 @@ pub(crate) async fn verify_password(
 ) -> AuthResult {
     imap_auth::validate_imap_credentials(
         &session.imap_host,
-        &transport.imap_connect_host,
+        transport.imap_connect_host_for(&session.imap_host),
         session.imap_port,
         session.imap_tls,
         &session.email,

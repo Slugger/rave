@@ -5,11 +5,10 @@ use axum::{Extension, Json};
 use serde::Serialize;
 
 use crate::auth::session::SessionState;
-use crate::config::AppConfig;
 use crate::db;
 use crate::error::AppError;
 use crate::folder_cipher::FolderId;
-use crate::imap::client::{ImapClient, ImapCredentials};
+use crate::imap::client::ImapClient;
 use crate::routes::messages::types::MessageSummary;
 
 /// How many recent messages to embed per folder in the list response.
@@ -64,7 +63,6 @@ fn default_true() -> bool {
 
 pub async fn list_folders(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     axum::extract::Query(query): axum::extract::Query<ListFoldersQuery>,
@@ -78,18 +76,7 @@ pub async fn list_folders(
     .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
 
     if !cache_fresh {
-        let imap_host = config
-            .imap_host
-            .as_deref()
-            .ok_or_else(|| AppError::ServiceUnavailable("Mail server not configured".to_string()))?;
-
-        let creds = ImapCredentials {
-            host: imap_host.to_string(),
-            port: config.imap_port,
-            tls: config.tls_enabled,
-            email: session.email.clone(),
-            password: session.password.clone(),
-        };
+        let creds = session.imap_creds();
 
         // Fetch folders from IMAP server.
         let imap_folders = imap_client

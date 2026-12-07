@@ -4,13 +4,13 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 
-use crate::auth::session::SessionState;
+use crate::auth::session::{ServerEndpoint, SessionState};
 use crate::config::AppConfig;
 use crate::db;
 use crate::error::AppError;
 use crate::imap::client::{ImapClient, ImapCredentials};
 use crate::mail_transport::MailTransport;
-use crate::smtp::client::{AttachmentData, SendableMessage, SmtpClient, SmtpCredentials};
+use crate::smtp::client::{AttachmentData, SendableMessage, SmtpClient};
 use crate::smtp::types::{PgpMode, PgpSendParams};
 
 use super::draft_paths;
@@ -24,6 +24,40 @@ pub(crate) struct SendCredentials {
     pub user_hash: String,
     pub email: String,
     pub password: String,
+    /// The IMAP server this login signed in to (the Sent copy goes there).
+    pub imap: ServerEndpoint,
+    /// The SMTP server it signed in with, when known (a session; a login
+    /// kept for background work has none). Used when `imap` is not the
+    /// configured server; see [`MailTransport::smtp_login`].
+    pub smtp: Option<ServerEndpoint>,
+}
+
+impl SendCredentials {
+    /// The session's login, on the servers it signed in with.
+    pub fn for_session(session: &SessionState) -> Self {
+        SendCredentials {
+            user_hash: session.user_hash.clone(),
+            email: session.email.clone(),
+            password: session.password.clone(),
+            imap: session.imap_endpoint(),
+            smtp: Some(session.smtp_endpoint()),
+        }
+    }
+
+    /// A kept IMAP login (background work): its SMTP server is not known.
+    pub fn for_login(user_hash: &str, creds: &ImapCredentials) -> Self {
+        SendCredentials {
+            user_hash: user_hash.to_string(),
+            email: creds.email.clone(),
+            password: creds.password.clone(),
+            imap: ServerEndpoint::of_imap(creds),
+            smtp: None,
+        }
+    }
+
+    fn imap_login(&self) -> ImapCredentials {
+        self.imap.imap_login(&self.email, &self.password)
+    }
 }
 
 /// Fully-resolved send job, shared by the immediate-send handler and the
@@ -97,23 +131,10 @@ pub(crate) async fn perform_send(
     .await?;
     let smtp_creds = match identity_creds {
         Some(c) => c,
-        None => {
-            let smtp_host = config
-                .smtp_host
-                .as_deref()
-                .ok_or_else(|| AppError::ServiceUnavailable("SMTP server not configured".to_string()))?;
-            SmtpCredentials {
-                host: smtp_host.to_string(),
-                connect_host: transport.smtp_connect_host.clone(),
-                port: config.smtp_port,
-                tls: config.tls_enabled,
-                email: creds.email.clone(),
-                password: creds.password.clone(),
-                tls_params: transport.smtp_tls_params.clone(),
-                starttls: None,
-                xoauth2: false,
-            }
-        }
+        // Never the configured server for a login to another one.
+        None => transport
+            .smtp_login(config, &creds.imap, creds.smtp.as_ref(), &creds.email, &creds.password)
+            .ok_or_else(|| AppError::ServiceUnavailable("SMTP server not configured".to_string()))?,
     };
 
     // Resolve the From address: use identity if specified, else session email.
@@ -190,14 +211,8 @@ pub(crate) async fn perform_send(
 
     // Best-effort: append a copy to the Sent folder via IMAP.
     // Don't fail the send if this fails.
-    if let Some(imap_host) = config.imap_host.as_deref() {
-        let imap_creds = ImapCredentials {
-            host: imap_host.to_string(),
-            port: config.imap_port,
-            tls: config.tls_enabled,
-            email: creds.email.clone(),
-            password: creds.password.clone(),
-        };
+    {
+        let imap_creds = creds.imap_login();
 
         match build_rfc822_bytes(&message, &message_id) {
             Err(e) => {
@@ -362,11 +377,7 @@ pub async fn send_message_handler(
         }
     }
 
-    let creds = SendCredentials {
-        user_hash: session.user_hash.clone(),
-        email: session.email.clone(),
-        password: session.password.clone(),
-    };
+    let creds = SendCredentials::for_session(&session);
     let job = SendJob {
         to: req.to,
         cc: req.cc,
@@ -536,16 +547,9 @@ async fn cleanup_draft(
     };
 
     // Expunge the IMAP Drafts copy before deleting the staging record.
-    if let Some(imap_host) = config.imap_host.as_deref()
-        && let Some(uid) = imap_uid
+    if let Some(uid) = imap_uid
         {
-            let imap_creds = ImapCredentials {
-                host: imap_host.to_string(),
-                port: config.imap_port,
-                tls: config.tls_enabled,
-                email: creds.email.clone(),
-                password: creds.password.clone(),
-            };
+            let imap_creds = creds.imap_login();
             if let Err(e) = imap_client.expunge_message(&imap_creds, &drafts_folder, uid).await {
                 tracing::warn!(error = %e, uid = uid, "Failed to expunge draft from IMAP after send");
             }

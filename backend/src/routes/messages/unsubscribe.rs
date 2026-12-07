@@ -55,7 +55,7 @@ pub async fn unsubscribe(
     let raw = match raw.filter(|r| !r.is_empty()) {
         Some(r) => r,
         None => {
-            let creds = build_creds(&session, &services.config)?;
+            let creds = build_creds(&session);
             services
                 .imap_client
                 .fetch_body(&creds, &folder, uid)
@@ -103,11 +103,7 @@ pub async fn unsubscribe(
         pgp: None,
         calendar: None,
     };
-    let creds = SendCredentials {
-        user_hash: session.user_hash.clone(),
-        email: session.email.clone(),
-        password: session.password.clone(),
-    };
+    let creds = SendCredentials::for_session(&session);
     perform_send(
         &services.config,
         &services.transport,

@@ -755,14 +755,7 @@ async fn find_invitation(
         .await
         .unwrap_or_default()
     };
-    let imap_host = services.config.imap_host.clone()?;
-    let creds = crate::imap::client::ImapCredentials {
-        host: imap_host,
-        port: services.config.imap_port,
-        tls: services.config.tls_enabled,
-        email: session.email.clone(),
-        password: session.password.clone(),
-    };
+    let creds = session.imap_creds();
     for (folder, uid) in candidates {
         let Ok(body) = services.imap_client.fetch_body(&creds, &folder, uid).await else { continue };
         let Some(found) = crate::calendar::invite::invite_uid(&body) else { continue };

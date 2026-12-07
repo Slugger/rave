@@ -6,7 +6,6 @@ use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::session::SessionState;
-use crate::config::AppConfig;
 use crate::db;
 use crate::error::{codes, imap_error_code, AppError};
 use crate::imap::error::ImapError;
@@ -99,22 +98,8 @@ fn validate_folder_name(name: &str) -> Result<(), AppError> {
 }
 
 /// Build IMAP credentials from the session and app configuration.
-fn build_creds(
-    session: &SessionState,
-    config: &AppConfig,
-) -> Result<ImapCredentials, AppError> {
-    let imap_host = config
-        .imap_host
-        .as_deref()
-        .ok_or_else(|| AppError::ServiceUnavailable("Mail server not configured".to_string()))?;
-
-    Ok(ImapCredentials {
-        host: imap_host.to_string(),
-        port: config.imap_port,
-        tls: config.tls_enabled,
-        email: session.email.clone(),
-        password: session.password.clone(),
-    })
+fn build_creds(session: &SessionState) -> ImapCredentials {
+    session.imap_creds()
 }
 
 // ---------------------------------------------------------------------------
@@ -124,14 +109,13 @@ fn build_creds(
 /// `POST /api/folders` -- create a new IMAP folder.
 pub async fn create_folder(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Json(body): Json<CreateFolderRequest>,
 ) -> Result<Response, AppError> {
     validate_folder_name(&body.name)?;
 
-    let creds = build_creds(&session, &config)?;
+    let creds = build_creds(&session);
 
     // Create the folder on the IMAP server (also subscribes).
     imap_client
@@ -152,7 +136,6 @@ pub async fn create_folder(
 /// `PATCH /api/folders/:folder_id` -- rename an existing folder.
 pub async fn rename_folder(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(folder_id): Path<FolderId>,
@@ -169,7 +152,7 @@ pub async fn rename_folder(
 
     validate_folder_name(&body.new_name)?;
 
-    let creds = build_creds(&session, &config)?;
+    let creds = build_creds(&session);
 
     imap_client
         .rename_folder(&creds, &name, &body.new_name)
@@ -189,7 +172,6 @@ pub async fn rename_folder(
 /// `DELETE /api/folders/:folder_id` -- delete a folder.
 pub async fn delete_folder(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(folder_id): Path<FolderId>,
@@ -203,7 +185,7 @@ pub async fn delete_folder(
         .with_code(codes::FOLDER_SYSTEM));
     }
 
-    let creds = build_creds(&session, &config)?;
+    let creds = build_creds(&session);
 
     imap_client
         .delete_folder(&creds, &name)
@@ -225,13 +207,12 @@ pub async fn delete_folder(
 /// `PATCH /api/folders/:folder_id/subscribe` -- toggle folder subscription.
 pub async fn subscribe_folder(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Path(folder_id): Path<FolderId>,
     Json(body): Json<SubscribeRequest>,
 ) -> Result<Response, AppError> {
     let name = crate::folder_cipher::FolderCipher::new(&session.folder_key).decrypt(&folder_id)?;
-    let creds = build_creds(&session, &config)?;
+    let creds = build_creds(&session);
 
     imap_client
         .subscribe_folder(&creds, &name, body.subscribed)

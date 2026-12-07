@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::auth::session::SessionState;
-use crate::config::AppConfig;
 use crate::db;
 use crate::db::tags::{MessageTag, Tag};
 use crate::error::AppError;
@@ -399,12 +398,11 @@ pub(crate) async fn remove_keyword_everywhere(
 /// retries). Until it is done the keyword does not come back as a tag.
 pub async fn delete_tag_handler(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {
-    let creds = crate::routes::messages::build_creds(&session, &config)?;
+    let creds = crate::routes::messages::build_creds(&session);
     let keyword = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
         let id = id.clone();
         move |conn| db::tags::start_tag_removal(conn, &id)
@@ -434,7 +432,6 @@ pub async fn delete_tag_handler(
 /// `POST /api/tags/{id}/messages`
 pub async fn tag_message_handler(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<String>,
@@ -442,7 +439,7 @@ pub async fn tag_message_handler(
 ) -> Result<Response, AppError> {
     let folder = crate::folder_cipher::FolderCipher::new(&session.folder_key).decrypt(&body.message_folder)?;
     let tag = load_tag(&db_pool_manager, &session.user_hash, &id).await?;
-    let creds = crate::routes::messages::build_creds(&session, &config)?;
+    let creds = crate::routes::messages::build_creds(&session);
     let ctx = TagCtx { imap_client: imap_client.as_ref(), creds: &creds, db_pool_manager: &db_pool_manager, user_hash: &session.user_hash };
     let local_only = tag_messages(ctx, &tag, vec![(body.message_uid, folder)], true).await?;
 
@@ -452,14 +449,13 @@ pub async fn tag_message_handler(
 /// `DELETE /api/tags/{id}/messages/{folder}/{uid}`
 pub async fn untag_message_handler(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path((id, folder_id, uid)): Path<(String, FolderId, u32)>,
 ) -> Result<Response, AppError> {
     let folder = crate::folder_cipher::FolderCipher::new(&session.folder_key).decrypt(&folder_id)?;
     let tag = load_tag(&db_pool_manager, &session.user_hash, &id).await?;
-    let creds = crate::routes::messages::build_creds(&session, &config)?;
+    let creds = crate::routes::messages::build_creds(&session);
     let ctx = TagCtx { imap_client: imap_client.as_ref(), creds: &creds, db_pool_manager: &db_pool_manager, user_hash: &session.user_hash };
     tag_messages(ctx, &tag, vec![(uid, folder)], false).await?;
 
@@ -469,7 +465,6 @@ pub async fn untag_message_handler(
 /// `POST /api/tags/{id}/messages/bulk`
 pub async fn bulk_tag_handler(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<String>,
@@ -482,7 +477,7 @@ pub async fn bulk_tag_handler(
     }
     let count = decrypted.len();
     let tag = load_tag(&db_pool_manager, &session.user_hash, &id).await?;
-    let creds = crate::routes::messages::build_creds(&session, &config)?;
+    let creds = crate::routes::messages::build_creds(&session);
     let ctx = TagCtx { imap_client: imap_client.as_ref(), creds: &creds, db_pool_manager: &db_pool_manager, user_hash: &session.user_hash };
     let local_only = tag_messages(ctx, &tag, decrypted, true).await?;
 

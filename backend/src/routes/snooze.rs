@@ -12,7 +12,6 @@ use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::session::SessionState;
-use crate::config::AppConfig;
 use crate::db;
 use crate::db::snooze::Snooze;
 use crate::error::AppError;
@@ -121,7 +120,6 @@ fn new_folder_name(folders: &[db::folders::CachedFolder]) -> String {
 /// `POST /api/snooze`
 pub async fn snooze_messages(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Extension(search_engine): Extension<Arc<SearchEngine>>,
@@ -134,7 +132,7 @@ pub async fn snooze_messages(
         return Err(AppError::BadRequest("Nothing to snooze".to_string()));
     }
     let folder = FolderCipher::new(&session.folder_key).decrypt(&body.folder_id)?;
-    let creds = build_creds(&session, &config)?;
+    let creds = build_creds(&session);
 
     // Each conversation's messages in the folder, and the Snoozed folder.
     let (threads, snoozed, folders) = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
@@ -273,14 +271,13 @@ pub async fn snooze_messages(
 /// `POST /api/snooze/unsnooze`
 pub async fn unsnooze_messages(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Extension(search_engine): Extension<Arc<SearchEngine>>,
     Extension(event_bus): Extension<Arc<EventBus>>,
     Json(body): Json<UnsnoozeRequest>,
 ) -> Result<Response, AppError> {
-    let creds = build_creds(&session, &config)?;
+    let creds = build_creds(&session);
     let (snoozed_folder, message_ids) = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         let Some(folder) = snooze::find_folder(conn) else {
             return Ok((None, Vec::new()));

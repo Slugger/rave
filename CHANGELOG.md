@@ -68,6 +68,21 @@ version may change configuration or behaviour. Details of each change are in
   changing its address, folder or an identity's address, does the same for the direct mail and
   that account's mail.
 
+### Security
+
+- **A session on its own mail server keeps its password there.** With
+  `ALLOW_CUSTOM_MAIL_SERVERS`, a user who signed in to their own IMAP server had most web requests
+  (folders, messages, flags, tags, snooze, quota, drafts, the Sent copy) built with the configured
+  `IMAP_HOST`, port and TLS and that user's password, and sending used the configured `SMTP_HOST`.
+  Every request now connects to the IMAP server, port and TLS setting the session signed in with;
+  sending uses the configured SMTP server only for sessions on the configured IMAP server, else
+  the session's own SMTP server. `IMAP_CONNECT_HOST` / `SMTP_CONNECT_HOST` (and the pre-built SMTP
+  TLS settings) now apply only to connections to the configured host: before, signing in to a
+  custom server also made its TCP connection to the configured server's address. ManageSieve
+  (`SIEVE_HOST`) is used only for sessions on the configured server. Background work for a custom
+  server's login (vacation replies, forwarding filters, scheduled mail sent while no session is
+  signed in) does not fall back to the configured SMTP server, as that login has none known.
+
 ## [0.7.0] – 2026-12-07
 
 ### Added

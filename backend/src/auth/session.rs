@@ -35,15 +35,31 @@ pub struct AccountSession {
     pub imap_port: u16,
     pub imap_tls: bool,
     pub smtp_host: String,
-    #[allow(dead_code)]
     pub smtp_port: u16,
-    #[allow(dead_code)]
     pub smtp_tls: bool,
     pub last_accessed: Instant,
     pub timeout_override: Option<Duration>,
     /// AES-256-GCM key derived from the session token via HMAC-SHA256.
     /// Used to encrypt/decrypt IMAP folder names in API responses and requests.
     pub folder_key: [u8; 32],
+}
+
+impl AccountSession {
+    /// The IMAP server this session signed in to.
+    pub fn imap_endpoint(&self) -> ServerEndpoint {
+        ServerEndpoint { host: self.imap_host.clone(), port: self.imap_port, tls: self.imap_tls }
+    }
+
+    /// The SMTP server this session signed in with.
+    pub fn smtp_endpoint(&self) -> ServerEndpoint {
+        ServerEndpoint { host: self.smtp_host.clone(), port: self.smtp_port, tls: self.smtp_tls }
+    }
+
+    /// The session's IMAP login: always the server it signed in to, never
+    /// the configured default, so its password goes nowhere else.
+    pub fn imap_creds(&self) -> crate::imap::client::ImapCredentials {
+        self.imap_endpoint().imap_login(&self.email, &self.password)
+    }
 }
 
 /// Derives a 32-byte folder cipher key from the session token using HMAC-SHA256.

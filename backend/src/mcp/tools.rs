@@ -1097,7 +1097,6 @@ async fn bulk_move(ctx: &ToolCtx, from: &str, to: &str, uids: Vec<u32>) -> Resul
     answer(
         routes::messages::bulk_move_messages(
             Extension(ctx.session.clone()),
-            Extension(s.config.clone()),
             Extension(s.imap_client.clone()),
             Extension(s.db_pool_manager.clone()),
             Extension(s.search_engine.clone()),
@@ -1157,7 +1156,6 @@ async fn set_flags(ctx: &ToolCtx, a: FlagArgs) -> Result<ToolOutput, ToolError> 
         answer(
             routes::messages::bulk_update_flags(
                 Extension(ctx.session.clone()),
-                Extension(s.config.clone()),
                 Extension(s.imap_client.clone()),
                 Extension(s.db_pool_manager.clone()),
                 Path(fid(ctx, &a.folder)),
@@ -1202,7 +1200,6 @@ async fn tags(ctx: &ToolCtx, a: TagArgs, add: bool) -> Result<ToolOutput, ToolEr
             answer(
                 routes::tags::bulk_tag_handler(
                     Extension(ctx.session.clone()),
-                    Extension(s.config.clone()),
                     Extension(s.imap_client.clone()),
                     Extension(s.db_pool_manager.clone()),
                     Path(id),
@@ -1216,7 +1213,6 @@ async fn tags(ctx: &ToolCtx, a: TagArgs, add: bool) -> Result<ToolOutput, ToolEr
                 answer(
                     routes::tags::untag_message_handler(
                         Extension(ctx.session.clone()),
-                        Extension(s.config.clone()),
                         Extension(s.imap_client.clone()),
                         Extension(s.db_pool_manager.clone()),
                         Path((id.clone(), fid(ctx, &a.folder), *uid)),
@@ -1247,7 +1243,6 @@ async fn snooze(ctx: &ToolCtx, a: SnoozeArgs) -> Result<ToolOutput, ToolError> {
     answer(
         routes::snooze::snooze_messages(
             Extension(ctx.session.clone()),
-            Extension(s.config.clone()),
             Extension(s.imap_client.clone()),
             Extension(s.db_pool_manager.clone()),
             Extension(s.search_engine.clone()),
@@ -1293,7 +1288,10 @@ the user sends their own drafts from Rave."
     // ...and the bodies exactly as the draft holds them: not the copy made
     // for display (remote images through the image proxy, cid: images
     // pointed at Rave, an invitation's buttons left out).
-    let creds = routes::messages::build_creds(&ctx.session, &ctx.services.config).map_err(|_| ToolError::from("The mail server is not configured"))?;
+    if ctx.session.imap_host.is_empty() {
+        return Err(ToolError::from("The mail server is not configured"));
+    }
+    let creds = routes::messages::build_creds(&ctx.session);
     let stored = ctx
         .services
         .imap_client

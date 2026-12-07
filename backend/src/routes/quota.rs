@@ -6,10 +6,9 @@ use axum::{Extension, Json};
 use serde::Serialize;
 
 use crate::auth::session::SessionState;
-use crate::config::AppConfig;
 use crate::db;
 use crate::error::AppError;
-use crate::imap::client::{ImapClient, ImapCredentials};
+use crate::imap::client::ImapClient;
 
 #[derive(Serialize, Clone)]
 struct QuotaResponse {
@@ -26,22 +25,10 @@ struct QuotaResponse {
 /// summing RFC822.SIZE across all folders via IMAP FETCH (with a 90s timeout).
 pub async fn get_quota(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
 ) -> Result<Response, AppError> {
-    let imap_host = config
-        .imap_host
-        .as_deref()
-        .ok_or_else(|| AppError::ServiceUnavailable("Mail server not configured".to_string()))?;
-
-    let creds = ImapCredentials {
-        host: imap_host.to_string(),
-        port: config.imap_port,
-        tls: config.tls_enabled,
-        email: session.email.clone(),
-        password: session.password.clone(),
-    };
+    let creds = session.imap_creds();
 
     if let Some(cached) = QUOTA_CACHE.get(&session.user_hash)
         && cached.0 > Instant::now()

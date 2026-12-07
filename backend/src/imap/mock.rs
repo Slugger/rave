@@ -55,6 +55,8 @@ pub struct MockImapClient {
     pub body_fetches: Mutex<Vec<(String, u32)>>,
     /// `append_import` of a message containing one of these refuses it.
     refused_appends: Mutex<Vec<String>>,
+    /// The login of every call, for checks of which server a password goes to.
+    pub logins: Mutex<Vec<ImapCredentials>>,
     /// `append_import` gives no APPENDUID (a server without UIDPLUS).
     no_appenduid: Mutex<bool>,
     /// A small stateful mailbox (see [`MockImapClient::with_mailbox`]):
@@ -102,6 +104,7 @@ impl MockImapClient {
             created_folders: Mutex::new(Vec::new()),
             body_fetches: Mutex::new(Vec::new()),
             refused_appends: Mutex::new(Vec::new()),
+            logins: Mutex::new(Vec::new()),
             no_appenduid: Mutex::new(false),
             mailboxes: Mutex::new(None),
             failing_store_uids: Mutex::new(std::collections::HashSet::new()),
@@ -113,6 +116,10 @@ impl MockImapClient {
 
     /// Work on a stateful mailbox: these folders with `count` messages each
     /// (UIDs 1..=count, flags `\Seen`).
+    fn note_login(&self, creds: &ImapCredentials) {
+        self.logins.lock().unwrap().push(creds.clone());
+    }
+
     pub fn with_mailbox(self, folders: &[(&str, u32)]) -> Self {
         let mut boxes = Mailboxes::new();
         for (name, count) in folders {
@@ -282,19 +289,21 @@ fn clone_error(err: &ImapError) -> ImapError {
 impl ImapClient for MockImapClient {
     async fn search_text(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         folders: &[String],
         _words: &[String],
         _per_folder: usize,
     ) -> Result<Vec<(String, u32)>, ImapError> {
+        self.note_login(creds);
         *self.text_searches.lock().unwrap() += 1;
         Ok(self.search_hits.lock().unwrap().iter().filter(|(f, _)| folders.contains(f)).cloned().collect())
     }
 
     async fn list_folders(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
     ) -> Result<Vec<ImapFolder>, ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -314,9 +323,10 @@ impl ImapClient for MockImapClient {
 
     async fn folder_status(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
     ) -> Result<FolderStatus, ImapError> {
+        self.note_login(creds);
         {
             let fail = self.should_fail.lock().unwrap();
             if let Some(ref err) = *fail {
@@ -342,10 +352,11 @@ impl ImapClient for MockImapClient {
 
     async fn fetch_headers(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
         uid_range: &str,
     ) -> Result<Vec<ImapMessageHeader>, ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -357,10 +368,11 @@ impl ImapClient for MockImapClient {
 
     async fn fetch_headers_basic(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
         uid_range: &str,
     ) -> Result<Vec<ImapMessageHeader>, ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -376,10 +388,11 @@ impl ImapClient for MockImapClient {
 
     async fn fetch_body(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
         uid: u32,
     ) -> Result<ImapMessageBody, ImapError> {
+        self.note_login(creds);
         self.body_fetches.lock().unwrap().push((_folder.to_string(), uid));
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
@@ -397,11 +410,12 @@ impl ImapClient for MockImapClient {
 
     async fn add_flags(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
         _uid: u32,
         _flags: &[&str],
     ) -> Result<(), ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -410,11 +424,12 @@ impl ImapClient for MockImapClient {
 
     async fn remove_flags(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
         _uid: u32,
         _flags: &[&str],
     ) -> Result<(), ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -423,11 +438,12 @@ impl ImapClient for MockImapClient {
 
     async fn set_flags(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
         _uid: u32,
         _flags: &[&str],
     ) -> Result<(), ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -436,11 +452,12 @@ impl ImapClient for MockImapClient {
 
     async fn move_message(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _from_folder: &str,
         uid: u32,
         _to_folder: &str,
     ) -> Result<Option<u32>, ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -449,20 +466,22 @@ impl ImapClient for MockImapClient {
 
     async fn find_uid_by_message_id(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
         _message_id: &str,
     ) -> Result<Option<u32>, ImapError> {
+        self.note_login(creds);
         *self.message_id_searches.lock().unwrap() += 1;
         Ok(*self.message_id_uid.lock().unwrap())
     }
 
     async fn expunge_message(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
         _uid: u32,
     ) -> Result<(), ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -471,11 +490,12 @@ impl ImapClient for MockImapClient {
 
     async fn add_flags_bulk(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
         _uids: &[u32],
         _flags: &[&str],
     ) -> Result<(), ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -484,11 +504,12 @@ impl ImapClient for MockImapClient {
 
     async fn remove_flags_bulk(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
         _uids: &[u32],
         _flags: &[&str],
     ) -> Result<(), ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -497,12 +518,13 @@ impl ImapClient for MockImapClient {
 
     async fn store_keywords(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         folder: &str,
         uids: &[u32],
         keywords: &[&str],
         add: bool,
     ) -> Result<bool, ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -547,10 +569,11 @@ impl ImapClient for MockImapClient {
 
     async fn search_keyword(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         folder: &str,
         keyword: &str,
     ) -> Result<Vec<u32>, ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -569,11 +592,12 @@ impl ImapClient for MockImapClient {
 
     async fn move_message_bulk(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         from_folder: &str,
         uids: &[u32],
         to_folder: &str,
     ) -> Result<Vec<(u32, u32)>, ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -604,10 +628,11 @@ impl ImapClient for MockImapClient {
 
     async fn expunge_message_bulk(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
         _uids: &[u32],
     ) -> Result<(), ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -616,12 +641,13 @@ impl ImapClient for MockImapClient {
 
     async fn append_message(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         folder: &str,
         message_bytes: &[u8],
         _flags: &[&str],
         message_id: Option<&str>,
     ) -> Result<Option<u32>, ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -642,22 +668,24 @@ impl ImapClient for MockImapClient {
 
     async fn find_uids_by_message_id(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         folder: &str,
         message_id: &str,
     ) -> Result<Vec<u32>, ImapError> {
+        self.note_login(creds);
         let found = self.server_message_ids.lock().unwrap().iter().any(|(f, m)| f == folder && m == message_id);
         Ok(if found { vec![1] } else { vec![] })
     }
 
     async fn append_dated(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         folder: &str,
         message_bytes: &[u8],
         flags: &[&str],
         date: Option<&str>,
     ) -> Result<(), ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -681,6 +709,7 @@ impl ImapClient for MockImapClient {
         flags: &[&str],
         date: Option<&str>,
     ) -> Result<Option<u32>, ImapError> {
+        self.note_login(creds);
         if self.refused_appends.lock().unwrap().iter().any(|m| message_bytes.windows(m.len()).any(|w| w == m.as_bytes())) {
             return Err(ImapError::ProtocolError("NO Message refused".into()));
         }
@@ -694,7 +723,8 @@ impl ImapClient for MockImapClient {
         Ok(Some(uid))
     }
 
-    async fn permanent_flags(&self, _creds: &ImapCredentials, folder: &str) -> Result<Vec<String>, ImapError> {
+    async fn permanent_flags(&self, creds: &ImapCredentials, folder: &str) -> Result<Vec<String>, ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -702,7 +732,8 @@ impl ImapClient for MockImapClient {
         Ok(if keywordless { vec!["\\Seen".into(), "\\Flagged".into()] } else { vec!["\\Seen".into(), "\\*".into()] })
     }
 
-    async fn find_uids_by_header(&self, _creds: &ImapCredentials, folder: &str, name: &str, value: &str) -> Result<Vec<u32>, ImapError> {
+    async fn find_uids_by_header(&self, creds: &ImapCredentials, folder: &str, name: &str, value: &str) -> Result<Vec<u32>, ImapError> {
+        self.note_login(creds);
         let line = format!("{name}: {value}\r\n");
         let found = self
             .appended_dated
@@ -715,9 +746,10 @@ impl ImapClient for MockImapClient {
 
     async fn create_folder(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         folder_name: &str,
     ) -> Result<(), ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -731,10 +763,11 @@ impl ImapClient for MockImapClient {
 
     async fn rename_folder(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _from: &str,
         _to: &str,
     ) -> Result<(), ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -743,9 +776,10 @@ impl ImapClient for MockImapClient {
 
     async fn delete_folder(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         folder_name: &str,
     ) -> Result<(), ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -758,10 +792,11 @@ impl ImapClient for MockImapClient {
 
     async fn subscribe_folder(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder_name: &str,
         _subscribe: bool,
     ) -> Result<(), ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -770,9 +805,10 @@ impl ImapClient for MockImapClient {
 
     async fn fetch_uids_and_flags(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         folder: &str,
     ) -> Result<Vec<(u32, Vec<String>)>, ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -786,9 +822,10 @@ impl ImapClient for MockImapClient {
 
     async fn folder_status_extended(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
     ) -> Result<FolderStatusExtended, ImapError> {
+        self.note_login(creds);
         {
             let fail = self.should_fail.lock().unwrap();
             if let Some(ref err) = *fail {
@@ -816,10 +853,11 @@ impl ImapClient for MockImapClient {
 
     async fn fetch_changed_flags(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
         _since_modseq: u64,
     ) -> Result<(Vec<(u32, Vec<String>)>, u64), ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -831,8 +869,9 @@ impl ImapClient for MockImapClient {
 
     async fn get_quota(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
     ) -> Result<Option<MailboxQuota>, ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -841,9 +880,10 @@ impl ImapClient for MockImapClient {
 
     async fn fetch_folder_size(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
     ) -> Result<u64, ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -852,9 +892,10 @@ impl ImapClient for MockImapClient {
 
     async fn mark_all_read(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
     ) -> Result<(), ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -863,10 +904,11 @@ impl ImapClient for MockImapClient {
 
     async fn fetch_raw_bytes(
         &self,
-        _creds: &ImapCredentials,
+        creds: &ImapCredentials,
         _folder: &str,
         _uid: u32,
     ) -> Result<Vec<u8>, ImapError> {
+        self.note_login(creds);
         if let Some(ref err) = *self.should_fail.lock().unwrap() {
             return Err(clone_error(err));
         }
@@ -1078,6 +1120,8 @@ mod tests {
             imap_connect_host: "127.0.0.1".to_string(),
             smtp_connect_host: "127.0.0.1".to_string(),
             smtp_tls_params: None,
+            imap_host: Some("imap.example.com".to_string()),
+            smtp_host: None,
         }));
         let creds = test_creds();
 
@@ -1260,6 +1304,8 @@ mod tests {
             imap_connect_host: "127.0.0.1".to_string(),
             smtp_connect_host: "127.0.0.1".to_string(),
             smtp_tls_params: None,
+            imap_host: None,
+            smtp_host: None,
         }));
         let folders = client.list_folders(&creds).await.unwrap();
         assert!(!folders.is_empty(), "expected at least one folder");
@@ -1279,6 +1325,8 @@ mod tests {
             imap_connect_host: "127.0.0.1".to_string(),
             smtp_connect_host: "127.0.0.1".to_string(),
             smtp_tls_params: None,
+            imap_host: None,
+            smtp_host: None,
         }));
         let headers = client
             .fetch_headers(&creds, "INBOX", "1:5")
@@ -1299,6 +1347,8 @@ mod tests {
             imap_connect_host: "127.0.0.1".to_string(),
             smtp_connect_host: "127.0.0.1".to_string(),
             smtp_tls_params: None,
+            imap_host: None,
+            smtp_host: None,
         }));
 
         // First fetch headers to find a UID.

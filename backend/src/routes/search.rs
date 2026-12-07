@@ -693,17 +693,15 @@ pub async fn search_messages(
             .collect(),
         };
         let started = std::time::Instant::now();
-        let hits = match crate::routes::messages::build_creds(&session, &config) {
-            Ok(creds) => tokio::time::timeout(
-                crate::imap::client::SEARCH_TEXT_BUDGET + std::time::Duration::from_secs(4),
-                imap_client.search_text(&creds, &folders, &words, 100),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or_default(),
-            Err(_) => Vec::new(),
-        };
+        let creds = crate::routes::messages::build_creds(&session);
+        let hits = tokio::time::timeout(
+            crate::imap::client::SEARCH_TEXT_BUDGET + std::time::Duration::from_secs(4),
+            imap_client.search_text(&creds, &folders, &words, 100),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
         // A server without full-text indexes scans every message: after one slow
         // search, leave the server out for a while (each pause in typing searches).
         if started.elapsed() >= SLOW_SERVER_SEARCH {

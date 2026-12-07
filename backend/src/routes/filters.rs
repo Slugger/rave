@@ -139,8 +139,9 @@ fn push_sieve_async(config: &Arc<AppConfig>, session: &SessionState, rules: Vec<
     let config = Arc::clone(config);
     let email = session.email.clone();
     let password = session.password.clone();
+    let imap = session.imap_endpoint();
     tokio::spawn(async move {
-        crate::sieve::push_filters(&config, &email, &password, &rules).await;
+        crate::sieve::push_filters(&config, &imap, &email, &password, &rules).await;
     });
 }
 
@@ -163,7 +164,7 @@ pub struct UpdateBody {
 }
 
 async fn open_script(config: &AppConfig, session: &SessionState) -> Result<ServerScript, AppError> {
-    ServerScript::open(config, &session.email, &session.password)
+    ServerScript::open(config, &session.imap_endpoint(), &session.email, &session.password)
         .await
         .map_err(|e| {
             AppError::ServiceUnavailable(format!("Could not read the Sieve script: {e}"))
@@ -498,30 +499,15 @@ pub async fn apply_filters_handler(
     .await
     .map_err(|e| AppError::InternalError(format!("Failed to list messages: {e}")))?;
 
-    let creds = ImapCredentials {
-        host: session.imap_host.clone(),
-        port: session.imap_port,
-        tls: session.imap_tls,
-        email: session.email.clone(),
-        password: session.password.clone(),
-    };
+    let creds = session.imap_creds();
 
-    let smtp_host = config.smtp_host.as_deref().unwrap_or_default().to_string();
-    let smtp_creds_opt: Option<SmtpCredentials> = if smtp_host.is_empty() {
-        None
-    } else {
-        Some(SmtpCredentials {
-            host: smtp_host.clone(),
-            connect_host: transport.smtp_connect_host.clone(),
-            port: config.smtp_port,
-            tls: config.tls_enabled,
-            email: session.email.clone(),
-            password: session.password.clone(),
-            tls_params: transport.smtp_tls_params.clone(),
-            starttls: None,
-            xoauth2: false,
-        })
-    };
+    let smtp_creds_opt: Option<SmtpCredentials> = transport.smtp_login(
+        &config,
+        &session.imap_endpoint(),
+        Some(&session.smtp_endpoint()),
+        &session.email,
+        &session.password,
+    );
 
     let server_rules: Option<Vec<FilterRule>> = if server_mode(&config) {
         let s = open_script(&config, &session).await?;

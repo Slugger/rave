@@ -6,6 +6,7 @@ pub use generator::is_sieve_capable;
 
 use std::sync::Arc;
 
+use crate::auth::session::ServerEndpoint;
 use crate::config::AppConfig;
 use crate::db::filters::FilterRule;
 
@@ -21,6 +22,13 @@ fn target(config: &AppConfig) -> Option<SieveTarget> {
     })
 }
 
+/// The ManageSieve server for a login to `imap`: SIEVE_HOST belongs to the
+/// configured mail server, so a login for another server (ALLOW_CUSTOM_MAIL_SERVERS)
+/// gets none and its password is never sent there.
+fn target_for(config: &AppConfig, imap: &ServerEndpoint) -> Option<SieveTarget> {
+    target(config).filter(|_| crate::mail_transport::is_configured_imap(config, imap))
+}
+
 /// Whether filters live in a server-side Sieve script (SIEVE_HOST + SIEVE_SCRIPT)
 /// instead of Rav's database.
 pub fn server_mode(config: &AppConfig) -> bool {
@@ -29,11 +37,11 @@ pub fn server_mode(config: &AppConfig) -> bool {
 
 /// Push all rules to ManageSieve if sieve_host is configured. Best-effort: logs on failure.
 /// (Database mode only; in server mode the script itself is edited.)
-pub async fn push_filters(config: &Arc<AppConfig>, email: &str, password: &str, rules: &[FilterRule]) {
+pub async fn push_filters(config: &Arc<AppConfig>, imap: &ServerEndpoint, email: &str, password: &str, rules: &[FilterRule]) {
     if server_mode(config) {
         return;
     }
-    let Some(target) = target(config) else { return };
+    let Some(target) = target_for(config, imap) else { return };
     let script = generator::generate_sieve_script(rules);
     if let Err(e) = client::push_script(&target, email, password, "rav-filters", &script).await {
         tracing::warn!(error = %e, "ManageSieve push failed - filters will apply via IDLE only");
@@ -60,8 +68,9 @@ pub struct ServerScript {
 impl ServerScript {
     /// Read the configured script. SIEVE_SCRIPT is a script name, or "active" for
     /// whichever script is active (falling back to "rav-filters" when none is).
-    pub async fn open(config: &AppConfig, email: &str, password: &str) -> Result<Self, String> {
-        let target = target(config).ok_or("ManageSieve is not configured")?;
+    pub async fn open(config: &AppConfig, imap: &ServerEndpoint, email: &str, password: &str) -> Result<Self, String> {
+        target(config).ok_or("ManageSieve is not configured")?;
+        let target = target_for(config, imap).ok_or("ManageSieve is only available for the configured mail server")?;
         let wanted = config.sieve_script.clone().ok_or("SIEVE_SCRIPT is not set")?;
         let lock = EDIT_LOCKS.entry(email.to_lowercase()).or_default().clone();
         let editing = lock.lock_owned().await;
@@ -94,5 +103,23 @@ impl ServerScript {
 
     pub async fn close(self) {
         self.conn.logout().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managesieve_is_only_for_logins_to_the_configured_server() {
+        let config: AppConfig = figment::Figment::new()
+            .merge(("imap_host", "imap.example.com"))
+            .merge(("sieve_host", "imap.example.com"))
+            .extract()
+            .unwrap();
+        let ep = |host: &str, port: u16| ServerEndpoint { host: host.into(), port, tls: true };
+        assert!(target_for(&config, &ep("imap.example.com", 993)).is_some());
+        assert!(target_for(&config, &ep("imap.own.example", 993)).is_none());
+        assert!(target_for(&config, &ep("imap.example.com", 143)).is_none());
     }
 }

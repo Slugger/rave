@@ -466,7 +466,7 @@ impl BackgroundWatch {
             return;
         };
         self.outbox_worker_manager
-            .ensure_worker(user_hash.to_string(), creds.email, creds.password)
+            .ensure_worker(crate::routes::send::SendCredentials::for_login(user_hash, &creds))
             .notify_one();
     }
 

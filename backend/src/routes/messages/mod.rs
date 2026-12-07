@@ -26,19 +26,8 @@ use crate::search::engine::{IndexableMessage, SearchEngine};
 // Helper: build IMAP credentials from session + config
 // ---------------------------------------------------------------------------
 
-pub(crate) fn build_creds(session: &SessionState, config: &AppConfig) -> Result<ImapCredentials, AppError> {
-    let imap_host = config
-        .imap_host
-        .as_deref()
-        .ok_or_else(|| AppError::ServiceUnavailable("Mail server not configured".to_string()))?;
-
-    Ok(ImapCredentials {
-        host: imap_host.to_string(),
-        port: config.imap_port,
-        tls: config.tls_enabled,
-        email: session.email.clone(),
-        password: session.password.clone(),
-    })
+pub(crate) fn build_creds(session: &SessionState) -> ImapCredentials {
+    session.imap_creds()
 }
 
 // ---------------------------------------------------------------------------
@@ -123,7 +112,6 @@ pub async fn list_messages(
     Query(query): Query<ListMessagesQuery>,
 ) -> Result<Response, AppError> {
     let super::AppServices {
-        config,
         imap_client,
         search_engine,
         sync_worker_manager,
@@ -187,12 +175,12 @@ pub async fn list_messages(
         && initial.cached_uid_validity != 0
         && !initial.folder_invalidated;
     if serve_cached {
-        let creds = build_creds(&session, &config)?;
+        let creds = build_creds(&session);
         sync_worker_manager
             .ensure_worker(session.user_hash.clone(), creds)
             .notify_one();
     } else if !initial.folder_fresh {
-        let creds = build_creds(&session, &config)?;
+        let creds = build_creds(&session);
 
         // Do a lightweight IMAP SELECT to get folder status.
         let status = imap_client
@@ -441,7 +429,7 @@ pub async fn list_folder_years(
     .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
 
     if !response.complete {
-        let creds = build_creds(&session, &services.config)?;
+        let creds = build_creds(&session);
         services.sync_worker_manager.ensure_worker(session.user_hash.clone(), creds).notify_one();
     }
     Ok(Json(response).into_response())
@@ -662,7 +650,7 @@ pub async fn get_message(
     Path((folder_id, uid)): Path<(FolderId, u32)>,
 ) -> Result<Response, AppError> {
     let folder = cipher_for(&session).decrypt(&folder_id)?;
-    let creds = build_creds(&session, &config)?;
+    let creds = build_creds(&session);
 
     // Check SQLite cache first. If it's usable, resolve fully here (sync-only,
     // no IMAP round-trip needed).
@@ -990,7 +978,6 @@ pub async fn get_message(
 /// Updates message flags on the IMAP server and in the SQLite cache.
 pub async fn update_flags(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path((folder_id, uid)): Path<(FolderId, u32)>,
@@ -999,7 +986,7 @@ pub async fn update_flags(
     let folder = cipher_for(&session).decrypt(&folder_id)?;
     validate_flags(&body.flags)?;
 
-    let creds = build_creds(&session, &config)?;
+    let creds = build_creds(&session);
 
     // Convert flags to &str slices for the IMAP client.
     let flag_refs: Vec<&str> = body.flags.iter().map(|s| s.as_str()).collect();
@@ -1062,7 +1049,6 @@ pub async fn update_flags(
 /// transaction, instead of one request per message.
 pub async fn bulk_update_flags(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(folder_id): Path<FolderId>,
@@ -1075,7 +1061,7 @@ pub async fn bulk_update_flags(
         return Ok(Json(BulkMessageOpResponse { failed_uids: vec![] }).into_response());
     }
 
-    let creds = build_creds(&session, &config)?;
+    let creds = build_creds(&session);
     let flag_refs: Vec<&str> = body.flags.iter().map(|s| s.as_str()).collect();
 
     // IMAP UID commands silently skip UIDs that don't exist in the mailbox,
@@ -1181,7 +1167,6 @@ pub(crate) async fn remove_from_search_index(
 /// removes it from the source folder in SQLite cache and search index.
 pub async fn move_message_handler(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Extension(search_engine): Extension<Arc<SearchEngine>>,
@@ -1190,7 +1175,7 @@ pub async fn move_message_handler(
     let cipher = cipher_for(&session);
     let from_folder = cipher.decrypt(&body.from_folder)?;
     let to_folder = cipher.decrypt(&body.to_folder)?;
-    let creds = build_creds(&session, &config)?;
+    let creds = build_creds(&session);
 
     // The client needs the message's new UID in the destination to undo the
     // move. Servers without UIDPLUS do not report it: then the Message-ID
@@ -1260,7 +1245,6 @@ pub async fn move_message_handler(
 /// and one DB transaction, instead of one request per message.
 pub async fn bulk_move_messages(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Extension(search_engine): Extension<Arc<SearchEngine>>,
@@ -1274,7 +1258,7 @@ pub async fn bulk_move_messages(
         return Ok(Json(BulkMessageOpResponse { failed_uids: vec![] }).into_response());
     }
 
-    let creds = build_creds(&session, &config)?;
+    let creds = build_creds(&session);
 
     // Move on IMAP server. IMAP UID commands silently skip UIDs that don't
     // exist in the mailbox, so it's safe to send the full (possibly-bogus)
@@ -1417,14 +1401,13 @@ fn attachment_content_type(content_type: &str, filename: Option<&str>, data: &[u
 /// the attachment is not there.
 pub(crate) async fn fetch_attachment(
     session: &SessionState,
-    config: &AppConfig,
     imap_client: &Arc<dyn ImapClient>,
     folder_id: &FolderId,
     uid: u32,
     attachment_id: &str,
 ) -> Result<(usize, crate::imap::client::ImapAttachment), AppError> {
     let folder = cipher_for(session).decrypt(folder_id)?;
-    let creds = build_creds(session, config)?;
+    let creds = build_creds(session);
 
     // Parse the attachment index.
     let index: usize = attachment_id
@@ -1461,11 +1444,10 @@ pub(crate) async fn fetch_attachment(
 /// Downloads an attachment by its index from the message.
 pub async fn download_attachment(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Path((folder_id, uid, attachment_id)): Path<(FolderId, u32, String)>,
 ) -> Result<Response, AppError> {
-    let (index, attachment) = fetch_attachment(&session, &config, &imap_client, &folder_id, uid, &attachment_id).await?;
+    let (index, attachment) = fetch_attachment(&session, &imap_client, &folder_id, uid, &attachment_id).await?;
 
     // Build the response with appropriate headers.
     let raw_filename = attachment
@@ -1501,14 +1483,13 @@ pub async fn download_attachment(
 /// search index.
 pub async fn delete_message_handler(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Extension(search_engine): Extension<Arc<SearchEngine>>,
     Path((folder_id, uid)): Path<(FolderId, u32)>,
 ) -> Result<Response, AppError> {
     let folder = cipher_for(&session).decrypt(&folder_id)?;
-    let creds = build_creds(&session, &config)?;
+    let creds = build_creds(&session);
 
     // Expunge on IMAP server.
     imap_client
@@ -1541,7 +1522,6 @@ pub async fn delete_message_handler(
 /// per message.
 pub async fn bulk_delete_messages(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Extension(search_engine): Extension<Arc<SearchEngine>>,
@@ -1554,7 +1534,7 @@ pub async fn bulk_delete_messages(
         return Ok(Json(BulkMessageOpResponse { failed_uids: vec![] }).into_response());
     }
 
-    let creds = build_creds(&session, &config)?;
+    let creds = build_creds(&session);
 
     // Expunge on IMAP server. IMAP UID commands silently skip UIDs that
     // don't exist in the mailbox, so it's safe to send the full
@@ -1600,13 +1580,12 @@ pub async fn bulk_delete_messages(
 /// then updates the SQLite cache and refreshes the unread count.
 pub async fn mark_all_read(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(folder_id): Path<FolderId>,
 ) -> Result<Response, AppError> {
     let folder = cipher_for(&session).decrypt(&folder_id)?;
-    let creds = build_creds(&session, &config)?;
+    let creds = build_creds(&session);
 
     imap_client
         .mark_all_read(&creds, &folder)

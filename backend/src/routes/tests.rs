@@ -290,13 +290,16 @@
         })
     }
 
-    /// Helper: create a default MailTransport with system CA roots and no connect-host overrides.
+    /// Helper: a MailTransport with system CA roots whose connect address,
+    /// 127.0.0.1, stands in for the test configs' imap.example.com and smtp.example.com.
     fn test_transport() -> Arc<crate::mail_transport::MailTransport> {
         Arc::new(crate::mail_transport::MailTransport {
             imap_connector: async_native_tls::TlsConnector::new(),
             imap_connect_host: "127.0.0.1".to_string(),
             smtp_connect_host: "127.0.0.1".to_string(),
             smtp_tls_params: None,
+            imap_host: Some("imap.example.com".to_string()),
+            smtp_host: Some("smtp.example.com".to_string()),
         })
     }
 
@@ -8353,3 +8356,5 @@ exit 0
     }
 
 mod mcp;
+
+mod custom_server;

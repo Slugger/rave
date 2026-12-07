@@ -22,9 +22,9 @@ The essentials:
 | `HOST`                       | `0.0.0.0`     | HTTP server bind address                                                       |
 | `PORT`                       | `3001`        | HTTP server port                                                               |
 | `IMAP_PORT`                  | `993`         | IMAP server port                                                               |
-| `IMAP_CONNECT_HOST`          | `IMAP_HOST`   | TCP address for IMAP connections; set to `127.0.0.1` on hosts with hairpin NAT |
+| `IMAP_CONNECT_HOST`          | `IMAP_HOST`   | TCP address for IMAP connections to `IMAP_HOST` (not to custom servers); set to `127.0.0.1` on hosts with hairpin NAT |
 | `SMTP_PORT`                  | `587`         | SMTP server port                                                               |
-| `SMTP_CONNECT_HOST`          | `SMTP_HOST`   | TCP address for SMTP connections, same rationale as `IMAP_CONNECT_HOST`        |
+| `SMTP_CONNECT_HOST`          | `SMTP_HOST`   | TCP address for SMTP connections to `SMTP_HOST`, same rationale as `IMAP_CONNECT_HOST` |
 | `TLS_ENABLED`                | `true`        | Enable TLS for mail connections                                                |
 | `TLS_CA_CERT_PATH`           | none          | PEM certificate to trust in-process, for self-signed mail server certs. Trusted in addition to the system roots (host names still checked) for the main mail server, other accounts (fetch IMAP) and identities sending through another SMTP server, e.g. a local Proton Mail Bridge (see [docs/other-accounts.md](other-accounts.md#proton-mail-bridge)) |
 | `ALLOW_CUSTOM_MAIL_SERVERS`  | `true`        | If `false`, users cannot override `IMAP_HOST`/`SMTP_HOST` from the UI          |

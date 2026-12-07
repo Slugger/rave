@@ -81,7 +81,7 @@ async fn load_with_headers(
     uid: u32,
 ) -> Result<(String, Invite, String), AppError> {
     let folder = cipher_for(session).decrypt(folder_id)?;
-    let creds = build_creds(session, &services.config)?;
+    let creds = build_creds(session);
     let body = services
         .imap_client
         .fetch_body(&creds, &folder, uid)
@@ -313,11 +313,7 @@ pub async fn reply_invite(
         pgp: None,
         calendar: Some(reply),
     };
-    let creds = SendCredentials {
-        user_hash: session.user_hash.clone(),
-        email: session.email.clone(),
-        password: session.password.clone(),
-    };
+    let creds = SendCredentials::for_session(&session);
     perform_send(
         &services.config,
         &services.transport,
@@ -375,7 +371,7 @@ pub(crate) async fn mail_reply(
         pgp: None,
         calendar: Some(reply),
     };
-    let creds = SendCredentials { user_hash: session.user_hash.clone(), email: session.email.clone(), password: session.password.clone() };
+    let creds = SendCredentials::for_session(session);
     perform_send(&services.config, &services.transport, &services.smtp_client, &services.imap_client, &services.db_pool_manager, &creds, job).await?;
     Ok(organizer)
 }

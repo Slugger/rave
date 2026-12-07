@@ -9,7 +9,6 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 use crate::auth::session::SessionState;
-use crate::config::AppConfig;
 use crate::error::AppError;
 use crate::folder_cipher::FolderId;
 use crate::imap::client::ImapClient;
@@ -28,7 +27,6 @@ fn busy(code: StatusCode, message: &str, retry_after: &'static str) -> Response 
 
 pub async fn preview_pdf(
     Extension(session): Extension<SessionState>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Extension(imap_client): Extension<Arc<dyn ImapClient>>,
     Extension(db_pool_manager): Extension<Arc<crate::db::pool::DbPoolManager>>,
     Extension(converter): Extension<Option<Arc<OfficePreview>>>,
@@ -41,7 +39,7 @@ pub async fn preview_pdf(
     let Some(_slot) = converter.begin(&session.user_hash) else {
         return Ok(busy(StatusCode::TOO_MANY_REQUESTS, "Other previews are still being converted", "5"));
     };
-    let (index, attachment) = super::fetch_attachment(&session, &config, &imap_client, &folder_id, uid, &attachment_id).await?;
+    let (index, attachment) = super::fetch_attachment(&session, &imap_client, &folder_id, uid, &attachment_id).await?;
 
     let Some(ext) = office_extension(&attachment.content_type, attachment.filename.as_deref()) else {
         return Err(status(StatusCode::UNSUPPORTED_MEDIA_TYPE, "PREVIEW_UNSUPPORTED_TYPE", "Not an office document"));

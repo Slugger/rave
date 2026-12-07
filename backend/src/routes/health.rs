@@ -241,6 +241,8 @@ mod tests {
             imap_connect_host: "127.0.0.1".to_string(),
             smtp_connect_host: "127.0.0.1".to_string(),
             smtp_tls_params: None,
+            imap_host: None,
+            smtp_host: None,
         });
         let passkey_service = Arc::new(
             PasskeyService::from_config(&config).expect("test passkey_service"),

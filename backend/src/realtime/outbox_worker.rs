@@ -103,7 +103,8 @@ impl OutboxWorkerManager {
     /// running, the credentials passed here are ignored (the running
     /// worker keeps whatever it was spawned with) — call this again after
     /// login to guarantee a worker with fresh credentials exists.
-    pub fn ensure_worker(&self, user_hash: String, email: String, password: String) -> Arc<Notify> {
+    pub fn ensure_worker(&self, login: SendCredentials) -> Arc<Notify> {
+        let user_hash = login.user_hash.clone();
         use dashmap::mapref::entry::Entry;
 
         // Holds this shard's lock for the whole check-then-spawn, so two
@@ -119,9 +120,8 @@ impl OutboxWorkerManager {
                 tracing::debug!(user_hash = %user_hash, "Outbox worker: spawning new worker");
                 let bell = Arc::new(Notify::new());
 
-                let worker_user_hash = user_hash.clone();
                 let worker_bell = bell.clone();
-                let creds = Arc::new(RwLock::new(SendCredentials { user_hash: worker_user_hash, email, password }));
+                let creds = Arc::new(RwLock::new(login));
                 let worker_creds = creds.clone();
                 let deps = OutboxDeps {
                     config: self.config.clone(),
@@ -354,6 +354,7 @@ mod identity_transport_tests {
         let dir = tmp.path().to_str().unwrap().to_string();
         crate::auth::user_data::provision_user_data(&dir, USER).unwrap();
         let config: AppConfig = figment::Figment::new()
+            .merge(("imap_host", "imap.local"))
             .merge(("smtp_host", "smtp.local"))
             .merge(("data_dir", dir.clone()))
             // No DNS in tests.
@@ -370,6 +371,8 @@ mod identity_transport_tests {
                 imap_connect_host: "127.0.0.1".into(),
                 smtp_connect_host: "127.0.0.1".into(),
                 smtp_tls_params: None,
+                imap_host: None,
+                smtp_host: None,
             }),
             event_bus: Arc::new(EventBus::new()),
             db_pool_manager: Arc::new(db::pool::DbPoolManager::new(dir, 2, std::time::Duration::from_secs(60), 10)),
@@ -427,7 +430,13 @@ mod identity_transport_tests {
     }
 
     fn creds() -> SendCredentials {
-        SendCredentials { user_hash: USER.into(), email: "bob@family.example".into(), password: "own".into() }
+        SendCredentials {
+            user_hash: USER.into(),
+            email: "bob@family.example".into(),
+            password: "own".into(),
+            imap: crate::auth::session::ServerEndpoint { host: "imap.local".into(), port: 993, tls: true },
+            smtp: None,
+        }
     }
 
     #[tokio::test]

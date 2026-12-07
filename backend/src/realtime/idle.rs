@@ -4,11 +4,12 @@ use std::sync::Arc;
 use dashmap::DashMap;
 use tokio::task::JoinHandle;
 
+use crate::auth::session::ServerEndpoint;
 use crate::config::AppConfig;
 use crate::imap::client::{ImapClient, ImapCredentials};
 use crate::mail_transport::MailTransport;
 use crate::realtime::events::{EventBus, MailEvent};
-use crate::smtp::client::{SmtpClient, SmtpCredentials, SendableMessage};
+use crate::smtp::client::{SmtpClient, SendableMessage};
 use crate::{db, imap};
 
 /// Manages long-lived IMAP IDLE connections, one per (user, folder) pair.
@@ -275,7 +276,7 @@ async fn run_idle_session(
 ) -> Result<(), String> {
     use imap::client::connect;
 
-    let mut session = connect(creds, &transport.imap_connect_host, &transport.imap_connector)
+    let mut session = connect(creds, transport.imap_connect_host_for(&creds.host), &transport.imap_connector)
         .await
         .map_err(|e| match e {
             crate::imap::error::ImapError::AuthenticationFailed => AUTH_FAILED.to_string(),
@@ -500,19 +501,10 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
                     None
                 }
             };
-            let smtp_host = config.smtp_host.as_deref().unwrap_or_default();
+            // The configured SMTP server only for a login to the configured
+            // IMAP server (the SMTP server of another one is not known here).
             let smtp_creds = own.or_else(|| {
-                (!smtp_host.is_empty()).then(|| SmtpCredentials {
-                    host: smtp_host.to_string(),
-                    connect_host: transport.smtp_connect_host.clone(),
-                    port: config.smtp_port,
-                    tls: config.tls_enabled,
-                    email: creds.email.clone(),
-                    password: creds.password.clone(),
-                    tls_params: transport.smtp_tls_params.clone(),
-                    starttls: None,
-                    xoauth2: false,
-                })
+                transport.smtp_login(config, &ServerEndpoint::of_imap(creds), None, &creds.email, &creds.password)
             });
             if let Some(smtp_creds) = smtp_creds {
                 for msg in &new_messages {
@@ -574,7 +566,9 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
     // NewMail notification below since they're no longer there to see.
     let mut removed_uids: HashSet<u32> = HashSet::new();
 
-    let sieve_active = config.sieve_host.is_some();
+    // The server's Sieve filters only mail of the configured server.
+    let sieve_active = config.sieve_host.is_some()
+        && crate::mail_transport::is_configured_imap(config, &ServerEndpoint::of_imap(creds));
 
     // With a server-side script as the source of truth the server filters new mail;
     // applying rules here too would act on it twice.
@@ -698,21 +692,16 @@ pub(crate) async fn process_new_messages(ctx: MessageProcessingCtx<'_>, max_uid_
                     }
                     "forward" => {
                         if let Some(ref forward_to) = action.action_value {
-                            let smtp_host = config.smtp_host.as_deref().unwrap_or_default();
-                            if !smtp_host.is_empty()
+                            let smtp_creds = transport.smtp_login(
+                                config,
+                                &ServerEndpoint::of_imap(creds),
+                                None,
+                                &creds.email,
+                                &creds.password,
+                            );
+                            if let Some(smtp_creds) = smtp_creds
                                 && forward_guard.allows(db_pool_manager, imap_client.as_ref(), creds, msg.uid, &msg.from_address).await
                             {
-                                let smtp_creds = SmtpCredentials {
-                                    host: smtp_host.to_string(),
-                                    connect_host: transport.smtp_connect_host.clone(),
-                                    port: config.smtp_port,
-                                    tls: config.tls_enabled,
-                                    email: creds.email.clone(),
-                                    password: creds.password.clone(),
-                                    tls_params: transport.smtp_tls_params.clone(),
-                                    starttls: None,
-                                    xoauth2: false,
-                                };
                                 let fwd = crate::routes::filters::forward_message(&creds.email, forward_to, msg);
                                 if let Err(e) = smtp_client.send_message(&smtp_creds, &fwd).await {
                                     tracing::warn!(error = %e, uid = msg.uid, to = %forward_to, "filter forward failed");

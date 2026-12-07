@@ -165,7 +165,7 @@ pub async fn enqueue_handler(
     );
 
     outbox_worker_manager
-        .ensure_worker(session.user_hash.clone(), session.email.clone(), session.password.clone())
+        .ensure_worker(crate::routes::send::SendCredentials::for_session(&session))
         .notify_one();
 
     event_bus
@@ -271,7 +271,7 @@ pub async fn retry_handler(
     }
 
     outbox_worker_manager
-        .ensure_worker(session.user_hash.clone(), session.email.clone(), session.password.clone())
+        .ensure_worker(crate::routes::send::SendCredentials::for_session(&session))
         .notify_one();
 
     event_bus
@@ -305,7 +305,7 @@ pub async fn send_now_handler(
     }
 
     outbox_worker_manager
-        .ensure_worker(session.user_hash.clone(), session.email.clone(), session.password.clone())
+        .ensure_worker(crate::routes::send::SendCredentials::for_session(&session))
         .notify_one();
 
     event_bus

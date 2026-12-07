@@ -155,7 +155,7 @@ pub struct ArchiveBody {
 
 /// The Sieve script on the server (server-side Sieve mode).
 async fn open_script(config: &AppConfig, session: &SessionState) -> Result<crate::sieve::ServerScript, AppError> {
-    crate::sieve::ServerScript::open(config, &session.email, &session.password).await.map_err(|e| {
+    crate::sieve::ServerScript::open(config, &session.imap_endpoint(), &session.email, &session.password).await.map_err(|e| {
         AppError::ServiceUnavailable(format!("Could not read the Sieve script: {e}"))
             .with_code(codes::SIEVE_UNAVAILABLE)
             .with_detail(e)
@@ -180,7 +180,7 @@ fn not_archivable(folder: &str) -> AppError {
 fn job_ctx(services: &AppServices, session: &SessionState) -> Result<JobCtx, AppError> {
     Ok(JobCtx {
         imap: services.imap_client.clone(),
-        creds: crate::routes::messages::build_creds(session, &services.config)?,
+        creds: crate::routes::messages::build_creds(session),
         db: services.db_pool_manager.clone(),
         user_hash: session.user_hash.clone(),
         events: Some(services.event_bus.clone()),
@@ -490,8 +490,8 @@ async fn rewrite_filters(
     .map_err(db_err)?;
     if changed > 0 && config.sieve_host.is_some() {
         // Rave's rules are also pushed to ManageSieve (as the filter routes do).
-        let (config, email, password) = (Arc::clone(config), session.email.clone(), session.password.clone());
-        tokio::spawn(async move { crate::sieve::push_filters(&config, &email, &password, &rules).await });
+        let (config, email, password, imap) = (Arc::clone(config), session.email.clone(), session.password.clone(), session.imap_endpoint());
+        tokio::spawn(async move { crate::sieve::push_filters(&config, &imap, &email, &password, &rules).await });
     }
     Ok(changed)
 }
