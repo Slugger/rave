@@ -163,7 +163,19 @@
       "lightEmailsShow": "As designed",
       "lightEmailsInvert": "Make dark",
       "emailDim": "Dim level",
-      "emailDimDescription": "How bright light mail is shown, on this device (screens differ)."
+      "emailDimDescription": "How bright light mail is shown, on this device (screens differ).",
+      "senderImagesSection": "Senders",
+      "senderImages": "Sender images",
+      "senderImagesDescription": "Pictures beside senders, from the first source that has one. This server fetches and keeps them; your browser never contacts anyone else.",
+      "senderImagesContacts": "Photos of your contacts",
+      "senderImagesBimi": "Brand logos (BIMI), only for domains that block forged mail",
+      "senderImagesGravatar": "Gravatar and Libravatar",
+      "senderImagesFavicon": "Website icons of company domains",
+      "senderImagesServerOff": "This server looks up no images, so only your contacts' photos are shown.",
+      "listAvatars": "Show sender circles in the message list",
+      "listAvatarsDescription": "The sender's image or a coloured letter at the start of each row.",
+      "listAvatarsPhone": "On phones",
+      "listAvatarsWide": "On wider screens"
     },
     "composing": {
       "title": "Composing",
@@ -1289,6 +1301,16 @@
         "label": "Passkeys for two-step verification",
         "description": "Confirm each sign-in with a passkey as a second step",
         "keywords": "2fa, two-factor, two-step, mfa, webauthn, fido, bitwarden, 1password, security key, yubikey"
+      },
+      "senderImages": {
+        "label": "Sender images",
+        "description": "Contact photos, brand logos, Gravatar and website icons beside senders",
+        "keywords": "avatar, avatars, sender image, profile picture, photo, logo, BIMI, Gravatar, Libravatar, favicon, icon"
+      },
+      "listAvatars": {
+        "label": "Show sender circles in the message list",
+        "description": "On phones and on wider screens",
+        "keywords": "avatar, circle, initials, letter, sender picture, message list"
       }
     },
     "mailbox": {

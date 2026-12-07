@@ -68,6 +68,7 @@ vi.mock("../ThreadView", () => ({
 
 vi.mock("../InviteCard", () => ({ InviteCard: () => null }));
 
+vi.mock("@/hooks/useSenderImage", () => ({ useSenderImage: () => undefined }));
 vi.mock("@/hooks/useDisplayPreferences", () => ({ useDisplayPreferences: () => ({ data: {} }) }));
 vi.mock("../ReadingPane/index", () => ({
   AddressChip: ({ address }: { address: string }) => <span>{address}</span>,

@@ -83,6 +83,14 @@ export function PreferencesLoader() {
     if (markReadDelay !== undefined) useUiStore.getState().setMarkReadDelay(markReadDelay);
   }, [markReadDelay]);
 
+  // Sender circles in the message list (phones on, wider layouts off by default).
+  const listAvatarsPhone = data?.list_avatars_phone;
+  const listAvatarsWide = data?.list_avatars_wide;
+  useEffect(() => {
+    if (listAvatarsPhone === undefined && listAvatarsWide === undefined) return;
+    useUiStore.getState().setListAvatars(listAvatarsPhone !== false, listAvatarsWide === true);
+  }, [listAvatarsPhone, listAvatarsWide]);
+
   // The keyboard shortcut set follows the account to every device.
   const shortcutPreset = data?.keyboard_shortcuts;
   useEffect(() => {

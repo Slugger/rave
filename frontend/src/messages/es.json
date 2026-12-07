@@ -163,7 +163,19 @@
       "lightEmailsShow": "Tal como se diseñó",
       "lightEmailsInvert": "Oscurecer",
       "emailDim": "Nivel de atenuación",
-      "emailDimDescription": "Con qué brillo se muestran los correos claros en este dispositivo (cada pantalla es distinta)."
+      "emailDimDescription": "Con qué brillo se muestran los correos claros en este dispositivo (cada pantalla es distinta).",
+      "senderImagesSection": "Remitentes",
+      "senderImages": "Imágenes de remitentes",
+      "senderImagesDescription": "Imágenes junto a los remitentes, de la primera fuente que tenga una. Este servidor las descarga y las guarda; tu navegador nunca contacta a nadie más.",
+      "senderImagesContacts": "Fotos de tus contactos",
+      "senderImagesBimi": "Logotipos de marca (BIMI), solo para dominios que bloquean el correo falsificado",
+      "senderImagesGravatar": "Gravatar y Libravatar",
+      "senderImagesFavicon": "Iconos web de dominios de empresa",
+      "senderImagesServerOff": "Este servidor no busca imágenes, así que solo se muestran las fotos de tus contactos.",
+      "listAvatars": "Mostrar círculos de remitente en la lista de mensajes",
+      "listAvatarsDescription": "La imagen del remitente o una letra de color al principio de cada fila.",
+      "listAvatarsPhone": "En móviles",
+      "listAvatarsWide": "En pantallas más anchas"
     },
     "composing": {
       "title": "Redacción",
@@ -1289,6 +1301,16 @@
         "label": "Llaves de acceso para la verificación en dos pasos",
         "description": "Confirma los inicios de sesión con una llave de acceso después de tu contraseña",
         "keywords": "2fa, dos factores, dos pasos, mfa, webauthn, fido, bitwarden, 1password, llave de seguridad, llave física, yubikey, passkey"
+      },
+      "senderImages": {
+        "label": "Imágenes de remitentes",
+        "description": "Fotos de contactos, logotipos de marca, Gravatar e iconos web junto a los remitentes",
+        "keywords": "avatar, avatares, imagen del remitente, foto de perfil, foto, logotipo, BIMI, Gravatar, Libravatar, favicon, icono"
+      },
+      "listAvatars": {
+        "label": "Mostrar círculos de remitente en la lista de mensajes",
+        "description": "En móviles y en pantallas más anchas",
+        "keywords": "avatar, círculo, iniciales, letra, imagen del remitente, lista de mensajes"
       }
     },
     "mailbox": {

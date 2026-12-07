@@ -163,7 +163,19 @@
       "lightEmailsShow": "Som designet",
       "lightEmailsInvert": "Gør mørk",
       "emailDim": "Dæmpningsniveau",
-      "emailDimDescription": "Hvor lyst lyse mails vises på denne enhed (skærme er forskellige)."
+      "emailDimDescription": "Hvor lyst lyse mails vises på denne enhed (skærme er forskellige).",
+      "senderImagesSection": "Afsendere",
+      "senderImages": "Afsenderbilleder",
+      "senderImagesDescription": "Billeder ved siden af afsendere, fra den første kilde, der har et. Denne server henter og gemmer dem; din browser kontakter aldrig andre.",
+      "senderImagesContacts": "Billeder af dine kontakter",
+      "senderImagesBimi": "Varemærkelogoer (BIMI), kun for domæner, der stopper forfalsket mail",
+      "senderImagesGravatar": "Gravatar og Libravatar",
+      "senderImagesFavicon": "Webstedsikoner for firmadomæner",
+      "senderImagesServerOff": "Denne server henter ingen billeder, så kun dine kontakters billeder vises.",
+      "listAvatars": "Vis afsendercirkler i beskedlisten",
+      "listAvatarsDescription": "Afsenderens billede eller et farvet bogstav først i hver række.",
+      "listAvatarsPhone": "På telefoner",
+      "listAvatarsWide": "På bredere skærme"
     },
     "composing": {
       "title": "Skrivning",
@@ -1289,6 +1301,16 @@
         "label": "Adgangsnøgler til totrinsbekræftelse",
         "description": "Bekræft login med en adgangsnøgle efter din adgangskode",
         "keywords": "2fa, to-faktor, totrins, mfa, webauthn, fido, bitwarden, 1password, hardwarenøgle, sikkerhedsnøgle, yubikey, passkey"
+      },
+      "senderImages": {
+        "label": "Afsenderbilleder",
+        "description": "Kontaktbilleder, varemærkelogoer, Gravatar og webstedsikoner ved afsendere",
+        "keywords": "avatar, avatarer, afsenderbillede, profilbillede, foto, logo, BIMI, Gravatar, Libravatar, favicon, ikon"
+      },
+      "listAvatars": {
+        "label": "Vis afsendercirkler i beskedlisten",
+        "description": "På telefoner og bredere skærme",
+        "keywords": "avatar, cirkel, initialer, bogstav, afsenderbillede, beskedliste"
       }
     },
     "mailbox": {

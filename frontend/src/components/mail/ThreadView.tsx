@@ -11,6 +11,7 @@ import type { ThreadMessage } from "@/types/message";
 import { useIdentities } from "@/hooks/useIdentities";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { formatFolderName } from "./FolderTree";
+import { SenderAvatar } from "./SenderAvatar";
 
 interface ThreadViewProps {
   thread: ThreadMessage[];
@@ -242,16 +243,25 @@ export function ThreadView({ thread, currentUid, currentFolder }: ThreadViewProp
                   style={{ left: `${8 + Math.min(depth, MAX_DEPTH) * 16}px` }}
                 />
               )}
-              {/* Avatar */}
-              <div
-                className={cn(
-                  "flex shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-white",
-                  isExpanded ? "size-8" : "size-6",
-                  isMine ? "bg-primary" : color,
-                )}
-              >
-                {initials}
-              </div>
+              {/* Avatar (your own messages: your colour, no image) */}
+              {isMine ? (
+                <div
+                  className={cn(
+                    "flex shrink-0 items-center justify-center rounded-full bg-primary text-[11px] font-semibold text-white",
+                    isExpanded ? "size-8" : "size-6",
+                  )}
+                >
+                  {initials}
+                </div>
+              ) : (
+                <SenderAvatar
+                  name={msg.from_name}
+                  address={msg.from_address}
+                  initials={initials}
+                  colorClassName={color}
+                  className={cn("text-[11px] font-semibold", isExpanded ? "size-8" : "size-6")}
+                />
+              )}
 
               {/* Content */}
               <div className="min-w-0 flex-1">

@@ -12,6 +12,7 @@ export type ServerCapability =
   | 'calendar_subscriptions'
   | 'calendar_caldav'
   | 'mcp'
+  | 'avatars'
   | 'demo';
 
 /** Response shape of `GET /api/health`. */

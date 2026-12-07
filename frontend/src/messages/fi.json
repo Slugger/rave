@@ -163,7 +163,19 @@
       "lightEmailsShow": "Sellaisenaan",
       "lightEmailsInvert": "Muuta tummaksi",
       "emailDim": "Himmennyksen taso",
-      "emailDimDescription": "Kuinka kirkkaana vaalea posti näytetään tällä laitteella (näytöt eroavat toisistaan)."
+      "emailDimDescription": "Kuinka kirkkaana vaalea posti näytetään tällä laitteella (näytöt eroavat toisistaan).",
+      "senderImagesSection": "Lähettäjät",
+      "senderImages": "Lähettäjien kuvat",
+      "senderImagesDescription": "Kuvat lähettäjien vieressä ensimmäisestä lähteestä, jossa sellainen on. Tämä palvelin hakee ja säilyttää ne; selaimesi ei koskaan ota yhteyttä muualle.",
+      "senderImagesContacts": "Yhteystietojesi kuvat",
+      "senderImagesBimi": "Brändilogot (BIMI), vain verkkotunnuksille, jotka torjuvat väärennetyt viestit",
+      "senderImagesGravatar": "Gravatar ja Libravatar",
+      "senderImagesFavicon": "Yritysten verkkotunnusten sivustokuvakkeet",
+      "senderImagesServerOff": "Tämä palvelin ei hae kuvia, joten vain yhteystietojesi kuvat näytetään.",
+      "listAvatars": "Näytä lähettäjäpallot viestiluettelossa",
+      "listAvatarsDescription": "Lähettäjän kuva tai värillinen kirjain jokaisen rivin alussa.",
+      "listAvatarsPhone": "Puhelimissa",
+      "listAvatarsWide": "Leveämmillä näytöillä"
     },
     "composing": {
       "title": "Kirjoittaminen",
@@ -1289,6 +1301,16 @@
         "label": "Pääsyavaimet kaksivaiheiseen vahvistukseen",
         "description": "Vahvista kirjautumiset pääsyavaimella salasanan jälkeen",
         "keywords": "2fa, kaksivaiheinen, kaksivaiheinen todennus, mfa, webauthn, fido, bitwarden, 1password, laiteavain, turva-avain, yubikey, passkey"
+      },
+      "senderImages": {
+        "label": "Lähettäjien kuvat",
+        "description": "Yhteystietojen kuvat, brändilogot, Gravatar ja sivustokuvakkeet lähettäjien vieressä",
+        "keywords": "avatar, avatarit, lähettäjän kuva, profiilikuva, kuva, logo, BIMI, Gravatar, Libravatar, favicon, kuvake"
+      },
+      "listAvatars": {
+        "label": "Näytä lähettäjäpallot viestiluettelossa",
+        "description": "Puhelimissa ja leveämmillä näytöillä",
+        "keywords": "avatar, pallo, ympyrä, nimikirjaimet, kirjain, lähettäjän kuva, viestiluettelo"
       }
     },
     "mailbox": {

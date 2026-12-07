@@ -163,7 +163,19 @@
       "lightEmailsShow": "Tels quels",
       "lightEmailsInvert": "Rendre sombre",
       "emailDim": "Niveau d’assombrissement",
-      "emailDimDescription": "Luminosité des e-mails clairs, sur cet appareil (les écrans diffèrent)."
+      "emailDimDescription": "Luminosité des e-mails clairs, sur cet appareil (les écrans diffèrent).",
+      "senderImagesSection": "Expéditeurs",
+      "senderImages": "Images des expéditeurs",
+      "senderImagesDescription": "Des images à côté des expéditeurs, de la première source qui en a une. Ce serveur les récupère et les conserve ; votre navigateur ne contacte jamais personne d'autre.",
+      "senderImagesContacts": "Photos de vos contacts",
+      "senderImagesBimi": "Logos de marque (BIMI), uniquement pour les domaines qui bloquent les e-mails falsifiés",
+      "senderImagesGravatar": "Gravatar et Libravatar",
+      "senderImagesFavicon": "Icônes des sites des domaines d'entreprise",
+      "senderImagesServerOff": "Ce serveur ne recherche aucune image : seules les photos de vos contacts sont affichées.",
+      "listAvatars": "Afficher les pastilles des expéditeurs dans la liste des messages",
+      "listAvatarsDescription": "L'image de l'expéditeur ou une lettre colorée au début de chaque ligne.",
+      "listAvatarsPhone": "Sur les téléphones",
+      "listAvatarsWide": "Sur les écrans plus larges"
     },
     "composing": {
       "title": "Rédaction",
@@ -1289,6 +1301,16 @@
         "label": "Clés d’accès pour la validation en deux étapes",
         "description": "Confirmer les connexions avec une clé d’accès après votre mot de passe",
         "keywords": "2fa, deux facteurs, deux étapes, mfa, webauthn, fido, bitwarden, 1password, clé de sécurité, clé matérielle, yubikey, passkey"
+      },
+      "senderImages": {
+        "label": "Images des expéditeurs",
+        "description": "Photos des contacts, logos de marque, Gravatar et icônes de sites à côté des expéditeurs",
+        "keywords": "avatar, avatars, image de l'expéditeur, photo de profil, photo, logo, BIMI, Gravatar, Libravatar, favicon, icône"
+      },
+      "listAvatars": {
+        "label": "Afficher les pastilles des expéditeurs dans la liste des messages",
+        "description": "Sur les téléphones et les écrans plus larges",
+        "keywords": "avatar, pastille, cercle, initiales, lettre, image de l'expéditeur, liste des messages"
       }
     },
     "mailbox": {

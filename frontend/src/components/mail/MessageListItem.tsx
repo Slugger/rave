@@ -11,6 +11,7 @@ import type { AnimationMode } from "@/lib/motion/config";
 import { TagDots } from "./TagDots";
 import type { MessageHeader } from "@/types/message";
 import { avatarColor, avatarInitial } from "@/lib/avatar";
+import { SenderAvatar, SenderImageFill } from "./SenderAvatar";
 import { formatSnoozeTime } from "@/lib/snooze";
 import { formatSendTime } from "@/lib/sendLater";
 import { effectiveSwipeAction, type RowSwipe, type SwipeAction } from "@/lib/swipe";
@@ -36,6 +37,9 @@ interface MessageListItemProps {
   scheduledFor?: Date;
   /** Phone layout: swiping the row right or left (off in bulk selection). */
   swipe?: RowSwipe;
+  /** The sender's image or letter circle at the start of the row
+   *  (Settings → Reading: on phones by default, off in wider layouts). */
+  showAvatar?: boolean;
 }
 
 const formatDate = (dateStr: string) => formatListDate(dateStr);
@@ -55,6 +59,7 @@ export const MessageListItem = memo(function MessageListItem({
   snoozedUntil,
   scheduledFor,
   swipe,
+  showAvatar = mobile,
 }: MessageListItemProps) {
   // Also re-renders this memoized row when the language changes.
   const t = useTranslations("mailList");
@@ -221,6 +226,10 @@ export const MessageListItem = memo(function MessageListItem({
           )}
         </button>
 
+        {showAvatar && (
+          <SenderAvatar name={message.from_name} address={message.from_address} className="size-6 text-[11px]" />
+        )}
+
         {/* Sender */}
         <span className={cn("w-32 shrink-0 truncate font-normal", isFlagged ? "text-primary" : "text-muted-foreground")}>{sender}</span>
 
@@ -291,22 +300,64 @@ export const MessageListItem = memo(function MessageListItem({
           isSelected && "bg-primary/10",
         )}
       >
-        {/* Avatar: tap to select for bulk actions */}
-        <button
-          type="button"
-          aria-label={isBulkSelected ? t("deselect") : t("select")}
-          onClick={(e) => { e.stopPropagation(); onBulkToggle(message.uid); }}
-          className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-full text-base font-medium text-white"
-          style={{ backgroundColor: isBulkSelected ? "var(--primary)" : avatarColor(message.from_address || sender) }}
-        >
-          {isBulkSelected ? (
-            <svg className="size-5" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M2.5 6l2.5 2.5 4.5-5" />
-            </svg>
-          ) : (
-            avatarInitial(message.from_name, message.from_address)
-          )}
-        </button>
+        {/* Avatar: tap to select for bulk actions (without circles, a small box does that) */}
+        {showAvatar ? (
+          // Selecting flips the circle around its Y axis to the check on its back
+          // (CSS 3D, no layout change; instant with animations off or reduced motion).
+          <button
+            type="button"
+            aria-label={isBulkSelected ? t("deselect") : t("select")}
+            aria-pressed={isBulkSelected}
+            onClick={(e) => { e.stopPropagation(); onBulkToggle(message.uid); }}
+            className="relative mt-0.5 size-10 shrink-0 rounded-full [perspective:400px]"
+          >
+            <span
+              data-testid="avatar-flipper"
+              data-flipped={isBulkSelected ? "true" : "false"}
+              className={cn(
+                "relative block size-full rounded-full [transform-style:preserve-3d]",
+                effectiveAnimationMode !== "off" && "transition-transform duration-[250ms] ease-out motion-reduce:transition-none",
+                isBulkSelected && "[transform:rotateY(180deg)]",
+              )}
+            >
+              <span
+                className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-full text-base font-medium text-white [backface-visibility:hidden]"
+                style={{ backgroundColor: avatarColor(message.from_address || sender) }}
+              >
+                {avatarInitial(message.from_name, message.from_address)}
+                <SenderImageFill address={message.from_address} />
+              </span>
+              <span
+                data-testid="avatar-check"
+                className="absolute inset-0 flex items-center justify-center rounded-full bg-primary text-primary-foreground [backface-visibility:hidden] [transform:rotateY(180deg)]"
+              >
+                <svg className="size-5" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M2.5 6l2.5 2.5 4.5-5" />
+                </svg>
+              </span>
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-label={isBulkSelected ? t("deselect") : t("select")}
+            onClick={(e) => { e.stopPropagation(); onBulkToggle(message.uid); }}
+            className="-ml-1 flex size-7 shrink-0 items-center justify-center"
+          >
+            <span
+              className={cn(
+                "flex size-4 items-center justify-center rounded border transition-colors",
+                isBulkSelected ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40",
+              )}
+            >
+              {isBulkSelected && (
+                <svg className="size-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M2.5 6l2.5 2.5 4.5-5" />
+                </svg>
+              )}
+            </span>
+          </button>
+        )}
 
         <div className="min-w-0 flex-1">
           {/* Sender, attachment, unread dot, date */}
@@ -385,13 +436,18 @@ export const MessageListItem = memo(function MessageListItem({
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
       className={cn(
-        "flex h-16 cursor-pointer flex-col justify-center border-b border-border px-3 py-1.5 outline-none transition-colors",
+        "flex h-16 cursor-pointer border-b border-border px-3 py-1.5 outline-none transition-colors",
+        showAvatar ? "flex-row items-center gap-3" : "flex-col justify-center",
         !suppressHover && "hover:bg-accent active:bg-accent/70",
         isUnread ? "bg-background" : "bg-transparent",
         isSelected && "bg-primary/10 hover:bg-primary/10 active:bg-primary/15",
         isDragging && "opacity-50",
       )}
     >
+      {showAvatar && (
+        <SenderAvatar name={message.from_name} address={message.from_address} className="size-9 text-sm" />
+      )}
+      <div className={cn(showAvatar && "min-w-0 flex-1")}>
       {/* Top row: sender + date + star */}
       <div className="flex items-center gap-2 pl-6">
         {/* Sender name */}
@@ -487,6 +543,7 @@ export const MessageListItem = memo(function MessageListItem({
         {message.has_attachments && (
           <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
         )}
+      </div>
       </div>
     </div>
   );

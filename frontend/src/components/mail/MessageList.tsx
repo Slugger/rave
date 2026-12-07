@@ -1,5 +1,6 @@
 "use client";
 
+import { showListAvatars } from "@/lib/senderImages";
 import { recallDraft } from "@/lib/recentDrafts";
 import { useRef, useCallback, useEffect, useMemo, useState, useLayoutEffect } from "react";
 import { toast } from "sonner";
@@ -168,6 +169,9 @@ export function MessageList() {
   // leave the list), and not in Drafts (a draft opens in the composer). The message
   // stays unread until the user picks it.
   const isMobile = useIsMobile();
+  const listAvatarsPhone = useUiStore((s) => s.listAvatarsPhone);
+  const listAvatarsWide = useUiStore((s) => s.listAvatarsWide);
+  const showAvatars = showListAvatars({ list_avatars_phone: listAvatarsPhone, list_avatars_wide: listAvatarsWide }, isMobile);
   const autoOpenMessage = useUiStore((s) => s.autoOpenMessage);
   const autoOpenedFor = useRef<string | null>(null);
   // While a new folder (or year, account, filter) loads, the list still shows the
@@ -657,6 +661,7 @@ export function MessageList() {
                       suppressHover={keyboardNav}
                       effectiveAnimationMode={effectiveAnimationMode}
                       swipe={swipe}
+                      showAvatar={showAvatars}
                     />
                   </AnimatedDiv>
                 );

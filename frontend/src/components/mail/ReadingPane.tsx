@@ -1,5 +1,6 @@
 "use client";
 
+import { SenderAvatar } from "./SenderAvatar";
 import { LinkifiedText } from "@/components/mail/LinkifiedText";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import type { LightEmailsDark } from "./EmailRenderer";
@@ -502,6 +503,7 @@ export function ReadingPane() {
 
         {headerMode === "summary" ? (
           <div className="flex items-center gap-1 text-sm text-foreground">
+            <SenderAvatar name={data.from_name} address={data.from_address} className="mr-1 size-6 text-[11px]" />
             <div className="min-w-0 flex-1 truncate">
               <span className="md:inline hidden">{t("headers.fromPrefix")} </span>
               <AddressChip
@@ -516,6 +518,7 @@ export function ReadingPane() {
         ) : (
           <>
             <div className="flex items-center gap-1 text-sm text-foreground">
+              <SenderAvatar name={data.from_name} address={data.from_address} className="mr-1 size-8 text-sm" />
               <div className="min-w-0 flex-1">
                 <span className="font-medium text-muted-foreground">{t("headers.from")} </span>
                 <AddressChip

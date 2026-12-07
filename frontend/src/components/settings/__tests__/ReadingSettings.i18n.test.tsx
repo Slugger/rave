@@ -14,6 +14,7 @@ vi.mock("@/hooks/useDisplayPreferences", () => ({
   }),
   useUpdateDisplayPreferences: () => ({ mutate: updatePrefs }),
 }));
+vi.mock("@/hooks/usePgp", () => ({ useServerCapability: (cap: string) => cap === "avatars" }));
 vi.mock("@/hooks/useLayoutPrefs", () => ({
   useLayoutPrefs: () => ({ setReadingPane: vi.fn(), setConversationView: vi.fn(), setMarkReadDelay: vi.fn() }),
 }));
