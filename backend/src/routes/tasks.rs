@@ -1,0 +1,388 @@
+//! Tasks (see `crate::tasks`, docs/tasks.md).
+//!
+//! - `GET    /api/tasks/lists`                       the lists shown (a default list of Rave's own always exists)
+//! - `POST   /api/tasks/lists`                       a list of Rave's own: `name`, `color`
+//! - `PUT    /api/tasks/lists/{id}`                  `name` (Rave's own lists), `color`
+//! - `DELETE /api/tasks/lists/{id}`                  a list of Rave's own and its tasks
+//! - `GET    /api/tasks?list_id=&status=&due_from=&due_to=`  tasks (`status`: open, completed or all)
+//! - `POST   /api/tasks`                             create: `list_id`, `title`, `notes`, `due`, `due_all_day`,
+//!   `due_zone`, `priority`, `parent_id`, `reminder_minutes`, `mail: {folder_id, uid}` (the mail it is made from)
+//! - `PATCH  /api/tasks/{id}`                        change the fields given (`null` clears `due`, `parent_id`,
+//!   `reminder_minutes`); `list_id` moves it
+//! - `DELETE /api/tasks/{id}`
+//! - `GET    /api/tasks/{id}/mail`                   where the mail it was made from is now (`folder`, `uid`)
+//! - `PUT    /api/tasks/google/{account}`            Google Tasks on or off: `enabled`, `keep`
+//! - `PUT    /api/tasks/google/{account}/lists/{list}` one Google list on or off: `enabled`, `keep`
+//!
+//! CalDAV task lists are switched on the account (`routes::calendar_caldav`).
+
+use std::sync::Arc;
+
+use axum::extract::{Path, Query};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use serde::{Deserialize, Deserializer};
+
+use crate::auth::session::SessionState;
+use crate::db;
+use crate::error::AppError;
+use crate::folder_cipher::{FolderCipher, FolderId};
+use crate::tasks::store::{self, Filter};
+use crate::tasks::vtodo::{DueInput, MailLink, Patch};
+use crate::tasks::{self as tasks, TaskError};
+
+pub mod codes {
+    pub const CONFLICT: &str = "TASK_CONFLICT";
+    pub const READ_ONLY: &str = "TASK_READ_ONLY";
+    pub const GONE: &str = "TASK_GONE";
+    pub const MAIL_GONE: &str = "TASK_MAIL_GONE";
+    pub const LIST_REMOTE: &str = "TASK_LIST_REMOTE";
+    pub const UNAVAILABLE: &str = "TASKS_UNAVAILABLE";
+    pub const NEEDS_SCOPE: &str = "TASKS_NEEDS_SCOPE";
+    pub const LIMIT: &str = "TASK_LIMIT";
+    pub const SERVER: &str = "TASK_SERVER";
+    pub const DISCOVERY: &str = "TASKS_DISCOVERY";
+}
+
+pub fn task_error(e: TaskError) -> AppError {
+    match e {
+        TaskError::NotFound => AppError::NotFound("No such task or list".to_string()),
+        TaskError::ReadOnly => AppError::Status { status: StatusCode::FORBIDDEN, code: codes::READ_ONLY, message: "This list is read-only".to_string() },
+        TaskError::Conflict { .. } => AppError::Status {
+            status: StatusCode::CONFLICT,
+            code: codes::CONFLICT,
+            message: "The task was changed elsewhere meanwhile; its current version is shown".to_string(),
+        },
+        TaskError::Gone => AppError::Status { status: StatusCode::GONE, code: codes::GONE, message: "The task is no longer on the server".to_string() },
+        TaskError::Invalid(m) => AppError::BadRequest(m).with_code(crate::error::codes::INVALID_SETTING),
+        TaskError::Unavailable => AppError::ServiceUnavailable("This kind of task list is not available on this server".to_string()).with_code(codes::UNAVAILABLE),
+        TaskError::NeedsScope => AppError::Status {
+            status: StatusCode::FORBIDDEN,
+            code: codes::NEEDS_SCOPE,
+            message: "Approve Google Tasks for this account at Google first".to_string(),
+        },
+        TaskError::Limit => AppError::Status { status: StatusCode::FORBIDDEN, code: codes::LIMIT, message: "Too many tasks".to_string() },
+        TaskError::Server(f) => AppError::Status { status: StatusCode::BAD_GATEWAY, code: codes::SERVER, message: "The task server refused this".to_string() }
+            .with_detail(f.code),
+        TaskError::Google(e) => {
+            tracing::warn!(error = %e, "Google Tasks failed");
+            AppError::Status { status: StatusCode::BAD_GATEWAY, code: codes::SERVER, message: "Google refused this".to_string() }
+        }
+        TaskError::Internal(e) => AppError::InternalError(e),
+    }
+}
+
+fn db_err(e: String) -> AppError {
+    AppError::InternalError(format!("Database error: {e}"))
+}
+
+fn double_option<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
+}
+
+fn invalid(field: &str) -> AppError {
+    AppError::BadRequest(format!("Invalid {field}")).with_code(crate::error::codes::INVALID_SETTING).with_detail(field.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Lists
+// ---------------------------------------------------------------------------
+
+/// Fetch Google's changes in the background (at most once a minute).
+fn google_soon(pool: &Arc<db::pool::DbPoolManager>, user: &str) {
+    if let Some(g) = crate::calendar::google::global() {
+        g.sync_soon(Arc::clone(pool), user);
+    }
+}
+
+pub async fn lists(Extension(session): Extension<SessionState>, Extension(pool): Extension<Arc<db::pool::DbPoolManager>>) -> Result<Response, AppError> {
+    let lists = db::pool::with_user_db(&pool, &session.user_hash, store::lists).await.map_err(db_err)?;
+    google_soon(&pool, &session.user_hash);
+    Ok(Json(serde_json::json!({ "lists": lists })).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct ListBody {
+    name: Option<String>,
+    color: Option<String>,
+}
+
+pub async fn create_list(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Json(b): Json<ListBody>,
+) -> Result<Response, AppError> {
+    let name = b.name.as_deref().and_then(store::clean_list_name).ok_or_else(|| invalid("name"))?;
+    let color = b.color.unwrap_or_else(|| "blue".to_string());
+    store::check_color(&color).map_err(invalid)?;
+    let made = db::pool::with_user_db(&pool, &session.user_hash, move |c| {
+        let Some(id) = store::create_local_list(c, &name, &color)? else { return Ok(None) };
+        store::list(c, id)
+    })
+    .await
+    .map_err(db_err)?;
+    let list = made.ok_or_else(|| task_error(TaskError::Limit))?;
+    Ok((StatusCode::CREATED, Json(list)).into_response())
+}
+
+pub async fn update_list(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Path(id): Path<i64>,
+    Json(b): Json<ListBody>,
+) -> Result<Response, AppError> {
+    let name = match b.name.as_deref() {
+        Some(n) => Some(store::clean_list_name(n).ok_or_else(|| invalid("name"))?),
+        None => None,
+    };
+    if let Some(c) = &b.color {
+        store::check_color(c).map_err(invalid)?;
+    }
+    let list = db::pool::with_user_db(&pool, &session.user_hash, move |c| {
+        if !store::update_list(c, id, name.as_deref(), b.color.as_deref())? {
+            return Ok(None);
+        }
+        store::list(c, id)
+    })
+    .await
+    .map_err(db_err)?
+    .ok_or_else(|| task_error(TaskError::NotFound))?;
+    Ok(Json(list).into_response())
+}
+
+pub async fn delete_list(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Path(id): Path<i64>,
+) -> Result<Response, AppError> {
+    let (kind, deleted) = db::pool::with_user_db(&pool, &session.user_hash, move |c| {
+        let kind = store::list_kind(c, id)?;
+        let deleted = store::delete_local_list(c, id)?;
+        Ok((kind, deleted))
+    })
+    .await
+    .map_err(db_err)?;
+    match (kind.as_deref(), deleted) {
+        (None, _) => Err(task_error(TaskError::NotFound)),
+        (Some("local"), true) => Ok(Json(serde_json::json!({ "status": "deleted" })).into_response()),
+        _ => Err(AppError::BadRequest("A synced list is switched off on its account instead".to_string()).with_code(codes::LIST_REMOTE)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tasks
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize, Default)]
+pub struct TasksQuery {
+    pub list_id: Option<i64>,
+    pub status: Option<String>,
+    pub due_from: Option<String>,
+    pub due_to: Option<String>,
+}
+
+fn check_day(d: &Option<String>, field: &'static str) -> Result<(), AppError> {
+    match d {
+        Some(v) if chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d").is_err() => Err(invalid(field)),
+        _ => Ok(()),
+    }
+}
+
+pub async fn list_tasks(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Query(q): Query<TasksQuery>,
+) -> Result<Response, AppError> {
+    check_day(&q.due_from, "due_from")?;
+    check_day(&q.due_to, "due_to")?;
+    if q.status.as_deref().is_some_and(|s| !matches!(s, "open" | "completed" | "all")) {
+        return Err(invalid("status"));
+    }
+    let f = Filter { list_id: q.list_id, status: q.status, due_from: q.due_from, due_to: q.due_to, limit: None };
+    let tasks = db::pool::with_user_db(&pool, &session.user_hash, move |c| store::tasks(c, &f)).await.map_err(db_err)?;
+    Ok(Json(serde_json::json!({ "tasks": tasks })).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct MailRef {
+    pub folder_id: FolderId,
+    pub uid: u32,
+}
+
+#[derive(Deserialize, Default)]
+pub struct TaskBody {
+    pub list_id: Option<i64>,
+    pub title: Option<String>,
+    pub notes: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub due: Option<Option<String>>,
+    pub due_all_day: Option<bool>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub due_zone: Option<Option<String>>,
+    pub priority: Option<i64>,
+    pub completed: Option<bool>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub parent_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub reminder_minutes: Option<Option<i64>>,
+    pub mail: Option<MailRef>,
+}
+
+/// The patch a body asks for (the parent by its Rave id, the mail by its
+/// folder id: both looked up).
+async fn patch_of(pool: &db::pool::DbPoolManager, session: &SessionState, b: &TaskBody, list: Option<i64>) -> Result<Patch, AppError> {
+    let mut p = Patch { title: b.title.clone(), notes: b.notes.clone(), priority: b.priority, completed: b.completed, ..Patch::default() };
+    if let Some(due) = &b.due {
+        p.due = Some(due.as_ref().filter(|d| !d.trim().is_empty()).map(|d| DueInput {
+            value: d.trim().to_string(),
+            all_day: b.due_all_day.unwrap_or(d.trim().len() == 10),
+            zone: b.due_zone.clone().flatten(),
+        }));
+    }
+    p.reminder_minutes = b.reminder_minutes;
+    if let Some(parent) = &b.parent_id {
+        p.parent_uid = Some(match parent {
+            None => None,
+            Some(pid) => {
+                let pid = pid.clone();
+                let found = db::pool::with_user_db(pool, &session.user_hash, move |c| store::stored(c, &pid)).await.map_err(db_err)?;
+                match found {
+                    Some(s) if list.is_none_or(|l| l == s.list_id) => Some(s.uid),
+                    _ => return Err(invalid("parent_id")),
+                }
+            }
+        });
+    }
+    if let Some(m) = &b.mail {
+        let folder = FolderCipher::new(&session.folder_key).decrypt(&m.folder_id)?;
+        let uid = m.uid;
+        let f = folder.clone();
+        let msg = db::pool::with_user_db(pool, &session.user_hash, move |c| db::messages::get_single_message(c, &f, uid)).await.map_err(db_err)?;
+        let message_id = msg.and_then(|m| m.message_id).map(|m| crate::calendar::ics::clip_chars(m.trim(), 998)).filter(|m| !m.is_empty());
+        p.mail = Some(Some(MailLink { message_id, folder: Some(folder), uid: Some(uid) }));
+    }
+    p.check().map_err(invalid)?;
+    Ok(p)
+}
+
+pub async fn create_task(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Json(b): Json<TaskBody>,
+) -> Result<Response, AppError> {
+    let list = match b.list_id {
+        Some(l) => l,
+        None => db::pool::with_user_db(&pool, &session.user_hash, store::ensure_default_list).await.map_err(db_err)?,
+    };
+    let patch = patch_of(&pool, &session, &b, Some(list)).await?;
+    if patch.title.as_deref().is_none_or(|t| t.trim().is_empty()) {
+        return Err(invalid("title"));
+    }
+    let task = tasks::create(&pool, &session.user_hash, list, &patch).await.map_err(task_error)?;
+    Ok((StatusCode::CREATED, Json(task)).into_response())
+}
+
+pub async fn update_task(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Path(id): Path<String>,
+    Json(b): Json<TaskBody>,
+) -> Result<Response, AppError> {
+    if b.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
+        return Err(invalid("title"));
+    }
+    let current_list = {
+        let id = id.clone();
+        db::pool::with_user_db(&pool, &session.user_hash, move |c| store::stored(c, &id)).await.map_err(db_err)?.map(|s| s.list_id)
+    };
+    let current_list = current_list.ok_or_else(|| task_error(TaskError::NotFound))?;
+    let patch = patch_of(&pool, &session, &b, Some(b.list_id.unwrap_or(current_list))).await?;
+    let task = match b.list_id {
+        Some(to) if to != current_list => tasks::move_to(&pool, &session.user_hash, &id, to, &patch).await,
+        _ => tasks::update(&pool, &session.user_hash, &id, &patch).await,
+    }
+    .map_err(task_error)?;
+    Ok(Json(task).into_response())
+}
+
+pub async fn delete_task(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    tasks::delete(&pool, &session.user_hash, &id).await.map_err(task_error)?;
+    Ok(Json(serde_json::json!({ "status": "deleted" })).into_response())
+}
+
+pub async fn task_mail(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    let found = db::pool::with_user_db(&pool, &session.user_hash, move |c| {
+        let Some(t) = store::task(c, &id)? else { return Ok(None) };
+        Ok(Some(tasks::find_mail(c, &t)?))
+    })
+    .await
+    .map_err(db_err)?
+    .ok_or_else(|| task_error(TaskError::NotFound))?;
+    match found {
+        Some((folder, uid)) => {
+            let folder_id = FolderCipher::new(&session.folder_key).encrypt(&folder);
+            Ok(Json(serde_json::json!({ "folder": folder, "folder_id": folder_id, "uid": uid })).into_response())
+        }
+        None => Err(AppError::NotFound("The email is no longer there".to_string()).with_code(codes::MAIL_GONE)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Google
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct SwitchBody {
+    pub enabled: bool,
+    /// Switching off: keep the tasks in Rave as a list of its own (default).
+    #[serde(default = "yes")]
+    pub keep: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn google() -> Result<crate::tasks::google::GoogleTasks<'static>, AppError> {
+    crate::calendar::google::global()
+        .map(|g| crate::tasks::google::GoogleTasks::new(g))
+        .ok_or_else(|| AppError::ServiceUnavailable("Google is not set up on this server".to_string()).with_code(codes::UNAVAILABLE))
+}
+
+async fn google_view(pool: &db::pool::DbPoolManager, user: &str, account: i64) -> Result<crate::tasks::google::GoogleTasksView, AppError> {
+    db::pool::with_user_db(pool, user, move |c| crate::tasks::google::view(c, account)).await.map_err(db_err)
+}
+
+pub async fn set_google(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Path(account): Path<i64>,
+    Json(b): Json<SwitchBody>,
+) -> Result<Response, AppError> {
+    let needs_scope = google()?.set_enabled(&pool, &session.user_hash, account, b.enabled, b.keep).await.map_err(task_error)?;
+    let view = google_view(&pool, &session.user_hash, account).await?;
+    Ok(Json(serde_json::json!({ "tasks": view, "needs_scope": needs_scope })).into_response())
+}
+
+pub async fn set_google_list(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Path((account, list)): Path<(i64, i64)>,
+    Json(b): Json<SwitchBody>,
+) -> Result<Response, AppError> {
+    let found = google()?.set_list(&pool, &session.user_hash, account, list, b.enabled, b.keep).await.map_err(task_error)?;
+    if !found {
+        return Err(task_error(TaskError::NotFound));
+    }
+    let view = google_view(&pool, &session.user_hash, account).await?;
+    Ok(Json(serde_json::json!({ "tasks": view, "needs_scope": view.status.as_deref() == Some("needs_scope") })).into_response())
+}

@@ -235,6 +235,60 @@ impl Component {
         self.value("UID").map(str::trim)
     }
 
+    /// Remove every sub-component of this kind (the VALARMs of a task whose
+    /// reminder the user changed).
+    pub fn remove_subs(&mut self, kind: &str) {
+        let mut out = Vec::with_capacity(self.lines.len());
+        let mut skipping = 0usize;
+        for (i, l) in self.lines.iter().enumerate() {
+            let inner = i > 0 && i + 1 < self.lines.len();
+            let name = l.name();
+            if inner && skipping == 0 && name == "BEGIN" && l.value().trim().eq_ignore_ascii_case(kind) {
+                skipping = 1;
+                continue;
+            }
+            if skipping > 0 {
+                match name.as_str() {
+                    "BEGIN" => skipping += 1,
+                    "END" => skipping -= 1,
+                    _ => {}
+                }
+                continue;
+            }
+            out.push(l.clone());
+        }
+        self.lines = out;
+    }
+
+    /// The sub-components of this kind, each as unfolded lines (BEGIN and END included).
+    pub fn subs(&self, kind: &str) -> Vec<Vec<String>> {
+        let mut out = Vec::new();
+        let mut cur: Option<(Vec<String>, usize)> = None;
+        for (i, l) in self.lines.iter().enumerate() {
+            if i == 0 || i + 1 == self.lines.len() {
+                continue;
+            }
+            let name = l.name();
+            match &mut cur {
+                None if name == "BEGIN" && l.value().trim().eq_ignore_ascii_case(kind) => cur = Some((vec![l.text.clone()], 1)),
+                None => {}
+                Some((lines, depth)) => {
+                    lines.push(l.text.clone());
+                    match name.as_str() {
+                        "BEGIN" => *depth += 1,
+                        "END" => *depth -= 1,
+                        _ => {}
+                    }
+                    if *depth == 0 {
+                        out.push(std::mem::take(lines));
+                        cur = None;
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// The component as unfolded lines (for a copy).
     pub fn texts(&self) -> Vec<String> {
         self.lines.iter().map(|l| l.text.clone()).collect()

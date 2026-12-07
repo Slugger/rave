@@ -119,6 +119,7 @@ pub fn due_local_reminders(conn: &Connection, from: i64, to: i64) -> Result<Vec<
 pub fn due_reminders(conn: &Connection, from: i64, to: i64) -> Result<Vec<DueReminder>, String> {
     let mut all = due_local_reminders(conn, from, to)?;
     all.extend(crate::calendar::store::due_reminders(conn, from, to)?);
+    all.extend(crate::tasks::store::due_reminders(conn, from, to)?);
     let mut seen = HashSet::new();
     all.retain(|r| match &r.ical_uid {
         Some(uid) => seen.insert(format!("{uid}|{}|{}", r.start, r.minutes_before)),

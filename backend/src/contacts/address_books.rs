@@ -586,7 +586,7 @@ impl CalDavAccounts {
     pub async fn set_contacts(self: &Arc<Self>, user: &str, id: i64, on: bool) -> Result<(), EnableError> {
         let row = db::pool::with_user_db(&self.pool, user, move |c| load(c, id)).await.map_err(EnableError::Internal)?.ok_or(EnableError::NotFound)?;
         if !on {
-            if !row.calendars {
+            if !row.calendars && !row.tasks {
                 return Err(EnableError::LastService);
             }
             let found = db::pool::with_user_db(&self.pool, user, move |c| disable(c, id)).await.map_err(EnableError::Internal)?;
@@ -619,7 +619,7 @@ impl CalDavAccounts {
         let _ = db::pool::with_user_db(&self.pool, user, move |c| record_contacts(c, id, now, fail.as_ref())).await;
         match result {
             // Contacts alone: their failure is the account's.
-            Err(f) if f.code == codes::AUTH || !row.calendars => Err(f),
+            Err(f) if f.code == codes::AUTH || (!row.calendars && !row.tasks) => Err(f),
             _ => Ok(()),
         }
     }

@@ -39,6 +39,7 @@ mod users;
 mod mcp;
 mod shutdown;
 mod snooze;
+mod tasks;
 mod unread_badge;
 mod native_push;
 mod web_push;

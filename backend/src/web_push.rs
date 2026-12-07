@@ -933,7 +933,11 @@ fn reminder_payload(r: &crate::calendar::reminders::DueReminder, sound: bool) ->
         title: clip_chars(&r.title, REMINDER_TEXT_CHARS),
         body: if r.minutes_before == 0 { "Now".to_string() } else { format!("In {} min", r.minutes_before) },
         tag: format!("rav-cal-{}-{}-{}", r.id, r.start, r.minutes_before),
-        hash: "#/calendar".to_string(),
+        // A task's reminder opens the task (`task:<list>:<task>`), an event's the calendar.
+        hash: match r.id.strip_prefix("task:").and_then(|t| t.split_once(':')) {
+            Some((list, task)) => format!("#/tasks/{list}/{task}"),
+            None => "#/calendar".to_string(),
+        },
         icon: Some("/icon-calendar-192.png".to_string()),
         badge: Some("/icon-badge-calendar.png".to_string()),
         kind: Some("reminder".to_string()),

@@ -198,6 +198,8 @@ pub mod codes {
     pub const NO_CALDAV: &str = "no_caldav";
     /// CardDAV: the account's server has no address books.
     pub const NO_CARDDAV: &str = "no_carddav";
+    /// The account has no task lists (no calendar collection that holds VTODOs).
+    pub const NO_TASKS: &str = "no_tasks";
     /// CalDAV: the server pointed at another host than the account's.
     pub const CROSS_ORIGIN: &str = "cross_origin";
     /// CalDAV: an answer that is not the XML it should be.

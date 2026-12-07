@@ -5,7 +5,7 @@
 //! - `GET  /api/calendar/google/callback`        where Google returns the browser (no session header)
 //! - `PUT  /api/calendar/google/calendars`       show or hide a calendar
 //! - `POST /api/calendar/google/sync`            sync now
-//! - `DELETE /api/calendar/google/accounts/{id}` disconnect an account
+//! - `DELETE /api/calendar/google/accounts/{id}?tasks=keep|remove` disconnect an account (its task lists kept in Rave by default)
 
 use std::sync::Arc;
 
@@ -42,6 +42,8 @@ pub struct ConnectQuery {
     hint: Option<String>,
     /// `1`: started in the Android app (see `super::oauth_bounce`).
     app: Option<String>,
+    /// `1`: also ask for Google Tasks (`crate::tasks::google`).
+    tasks: Option<String>,
 }
 
 pub async fn connect(
@@ -52,7 +54,13 @@ pub async fn connect(
     let nonce = crate::auth::session::SessionStore::generate_token();
     // PKCE (S256): the verifier stays in the HttpOnly cookie, next to the nonce.
     let (verifier, challenge) = crate::fetch::oauth::pkce_pair();
-    let url = service()?.auth_url(&session.user_hash, &nonce, &challenge, q.hint.as_deref(), matches!(q.app.as_deref(), Some("1" | "true")));
+    let (app, tasks) = (matches!(q.app.as_deref(), Some("1" | "true")), matches!(q.tasks.as_deref(), Some("1" | "true")));
+    let svc = service()?;
+    let url = if tasks {
+        svc.auth_url_with(&session.user_hash, &nonce, &challenge, q.hint.as_deref(), app, true)
+    } else {
+        svc.auth_url(&session.user_hash, &nonce, &challenge, q.hint.as_deref(), app)
+    };
     // Lax, so it comes back with Google's top-level redirect to the callback.
     let secure = if config.environment != "development" { " Secure;" } else { "" };
     let base = config.base_path.clone().unwrap_or_default();
@@ -178,11 +186,24 @@ pub async fn sync_now(
     Ok(Json(serde_json::json!({ "status": "ok" })).into_response())
 }
 
+#[derive(Deserialize)]
+pub struct DisconnectQuery {
+    /// "keep" (default): its task lists stay in Rave as lists of its own;
+    /// "remove": forgotten in Rave (they stay at Google).
+    tasks: Option<String>,
+}
+
 pub async fn disconnect(
     Extension(session): Extension<SessionState>,
     Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<i64>,
+    Query(q): Query<DisconnectQuery>,
 ) -> Result<Response, AppError> {
-    service()?.disconnect(&pool, &session.user_hash, id).await.map_err(AppError::InternalError)?;
+    let keep = match q.tasks.as_deref() {
+        None | Some("keep") => true,
+        Some("remove") => false,
+        Some(_) => return Err(AppError::BadRequest("Invalid tasks".to_string())),
+    };
+    service()?.disconnect_keeping_tasks(&pool, &session.user_hash, id, 0, keep).await.map_err(AppError::InternalError)?;
     Ok(Json(serde_json::json!({ "status": "ok" })).into_response())
 }

@@ -8515,6 +8515,8 @@ exit 0
 
 mod mcp;
 
+mod tasks;
+
 mod custom_server;
 
 mod second_factor;

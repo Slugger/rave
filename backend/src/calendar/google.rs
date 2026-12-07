@@ -31,6 +31,10 @@ const SCOPE: &str = "openid email https://www.googleapis.com/auth/calendar";
 /// The calendar scope alone, added to a mail sign-in that also turns the
 /// calendar on (one Google sign-in for both, see `adopt`).
 pub const CALENDAR_SCOPE: &str = "https://www.googleapis.com/auth/calendar";
+/// Google Tasks (`crate::tasks::google`), asked for incrementally when the
+/// user turns Tasks on for an account (`include_granted_scopes`: the new
+/// grant holds the calendar too, so existing tokens keep working).
+pub const TASKS_SCOPE: &str = "https://www.googleapis.com/auth/tasks";
 /// An OAuth `state` is valid this long (the user logs in at Google meanwhile).
 pub const STATE_TTL_SECS: i64 = 15 * 60;
 /// Calendars are refreshed at most this often per user (on demand).
@@ -117,13 +121,19 @@ impl GoogleCalendar {
     /// `app`: started in the Android app, so a callback without the cookie is
     /// bounced to the app (see `crate::routes::oauth_bounce`).
     pub fn auth_url(&self, user_hash: &str, nonce: &str, challenge: &str, login_hint: Option<&str>, app: bool) -> String {
+        self.auth_url_with(user_hash, nonce, challenge, login_hint, app, false)
+    }
+
+    /// [`Self::auth_url`], also asking for Google Tasks when `tasks`.
+    pub fn auth_url_with(&self, user_hash: &str, nonce: &str, challenge: &str, login_hint: Option<&str>, app: bool, tasks: bool) -> String {
         let app = if app { "|app" } else { "" };
+        let scope = if tasks { format!("{SCOPE} {TASKS_SCOPE}") } else { SCOPE.to_string() };
         let state = B64.encode(self.seal(format!("{user_hash}|{}|{nonce}{app}", now() + STATE_TTL_SECS).as_bytes()));
         let mut q = vec![
             ("client_id", self.client_id.as_str()),
             ("redirect_uri", self.redirect_uri.as_str()),
             ("response_type", "code"),
-            ("scope", SCOPE),
+            ("scope", scope.as_str()),
             ("access_type", "offline"),
             // Always ask, so Google hands out a refresh token again on reconnect.
             ("prompt", "consent select_account"),
@@ -164,6 +174,25 @@ impl GoogleCalendar {
     pub fn redirect_uri(&self) -> &str {
         &self.redirect_uri
     }
+
+    /// The HTTP client (also for Google Tasks).
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    /// A service against a local server (tests of other modules).
+    #[cfg(test)]
+    pub(crate) fn for_tests(api: &str) -> GoogleCalendar {
+        GoogleCalendar {
+            client_id: "id".into(),
+            client_secret: "secret".into(),
+            redirect_uri: "https://rave.example/cb".into(),
+            cipher: Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&[7u8; 32])),
+            http: reqwest::Client::new(),
+            api: api.to_string(),
+            last_sync: Mutex::new(HashMap::new()),
+        }
+    }
 }
 
 fn urlencoding(s: &str) -> String {
@@ -188,6 +217,9 @@ struct TokenResponse {
     expires_in: i64,
     refresh_token: Option<String>,
     id_token: Option<String>,
+    /// The scopes the grant holds (space-separated).
+    #[serde(default)]
+    scope: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -403,6 +435,10 @@ pub struct AccountView {
     /// The connected account (Settings → Accounts) this calendar connection belongs to.
     pub fetch_account_id: Option<i64>,
     pub calendars: Vec<CalendarView>,
+    /// The grant holds Google Tasks.
+    pub tasks_scope: bool,
+    /// Its task lists (`crate::tasks::google`).
+    pub tasks: crate::tasks::google::GoogleTasksView,
 }
 
 #[derive(Serialize)]
@@ -417,13 +453,23 @@ pub struct CalendarView {
 
 pub fn list_accounts(conn: &Connection) -> Result<Vec<AccountView>, String> {
     let mut accounts: Vec<AccountView> = conn
-        .prepare("SELECT id, email, fetch_account_id FROM google_accounts ORDER BY id")
+        .prepare("SELECT id, email, fetch_account_id, scopes FROM google_accounts ORDER BY id")
         .and_then(|mut st| {
-            st.query_map([], |r| Ok(AccountView { id: r.get(0)?, email: r.get(1)?, fetch_account_id: r.get(2)?, calendars: Vec::new() }))?
-                .collect()
+            st.query_map([], |r| {
+                Ok(AccountView {
+                    id: r.get(0)?,
+                    email: r.get(1)?,
+                    fetch_account_id: r.get(2)?,
+                    calendars: Vec::new(),
+                    tasks_scope: crate::tasks::google::has_tasks_scope(r.get::<_, Option<String>>(3)?.as_deref()),
+                    tasks: Default::default(),
+                })
+            })?
+            .collect()
         })
         .map_err(|e| e.to_string())?;
     for a in &mut accounts {
+        a.tasks = crate::tasks::google::view(conn, a.id)?;
         a.calendars = conn
             .prepare(
                 "SELECT calendar_id, summary, color, access_role, is_primary, selected FROM google_calendars
@@ -494,9 +540,10 @@ impl GoogleCalendar {
         let email2 = email.clone();
         db::pool::with_user_db(pool, user_hash, move |conn| {
             conn.execute(
-                "INSERT INTO google_accounts (email, refresh_token_enc, access_token, access_expires) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(email) DO UPDATE SET refresh_token_enc = ?2, access_token = ?3, access_expires = ?4",
-                params![email2, sealed, tokens.access_token, expires],
+                "INSERT INTO google_accounts (email, refresh_token_enc, access_token, access_expires, scopes) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(email) DO UPDATE SET refresh_token_enc = ?2, access_token = ?3, access_expires = ?4,
+                     scopes = COALESCE(?5, scopes)",
+                params![email2, sealed, tokens.access_token, expires, tokens.scope],
             )
             .map_err(|e| e.to_string())?;
             db::fetch_accounts::link_calendars(conn)
@@ -534,9 +581,11 @@ impl GoogleCalendar {
         .await
     }
 
-    /// Forget an account (and ask Google to drop Rav's access).
-    pub async fn disconnect(&self, pool: &db::pool::DbPoolManager, user_hash: &str, account_id: i64) -> Result<(), String> {
-        self.disconnect_for_removal(pool, user_hash, account_id, 0).await
+    /// Forget an account (and ask Google to drop Rave's access), its task lists kept in Rave as lists of its own
+    /// (`keep_tasks`) or forgotten in Rave (they stay at Google).
+    pub async fn disconnect_keeping_tasks(&self, pool: &db::pool::DbPoolManager, user_hash: &str, account_id: i64, removing: i64, keep_tasks: bool) -> Result<(), String> {
+        db::pool::with_user_db(pool, user_hash, move |conn| crate::tasks::google::release(conn, account_id, keep_tasks)).await?;
+        self.disconnect_for_removal(pool, user_hash, account_id, removing).await
     }
 
     /// Disconnect while the connected account `removing` (0: none) is being
@@ -565,6 +614,8 @@ impl GoogleCalendar {
                 )
                 .map_err(|e| e.to_string())?;
             let sealed = sealed.filter(|_| !mail_uses_grant);
+            // Task lists not released before (a plain disconnect): kept in Rave.
+            crate::tasks::google::release(conn, account_id, true)?;
             conn.execute("DELETE FROM google_events WHERE account_id = ?1", [account_id]).map_err(|e| e.to_string())?;
             conn.execute("DELETE FROM google_calendars WHERE account_id = ?1", [account_id]).map_err(|e| e.to_string())?;
             conn.execute("DELETE FROM google_accounts WHERE id = ?1", [account_id]).map_err(|e| e.to_string())?;
@@ -578,7 +629,7 @@ impl GoogleCalendar {
     }
 
     /// A valid access token for an account, renewed if it has expired.
-    async fn access_token(&self, pool: &db::pool::DbPoolManager, user_hash: &str, account_id: i64) -> Result<String, String> {
+    pub(crate) async fn access_token(&self, pool: &db::pool::DbPoolManager, user_hash: &str, account_id: i64) -> Result<String, String> {
         let (sealed, access, expires): (Vec<u8>, Option<String>, i64) = db::pool::with_user_db(pool, user_hash, move |conn| {
             conn.query_row(
                 "SELECT refresh_token_enc, access_token, access_expires FROM google_accounts WHERE id = ?1",
@@ -613,8 +664,8 @@ impl GoogleCalendar {
         let expires = now() + tokens.expires_in - 60;
         db::pool::with_user_db(pool, user_hash, move |conn| {
             conn.execute(
-                "UPDATE google_accounts SET access_token = ?2, access_expires = ?3 WHERE id = ?1",
-                params![account_id, tokens.access_token, expires],
+                "UPDATE google_accounts SET access_token = ?2, access_expires = ?3, scopes = COALESCE(?4, scopes) WHERE id = ?1",
+                params![account_id, tokens.access_token, expires, tokens.scope],
             )
             .map_err(|e| e.to_string())?;
             Ok(())
@@ -653,6 +704,9 @@ impl GoogleCalendar {
         for account_id in accounts {
             if let Err(e) = self.sync_account(pool, user_hash, account_id).await {
                 tracing::warn!(account_id, error = %e, "Google account sync failed");
+            }
+            if let Err(e) = crate::tasks::google::GoogleTasks::new(self).sync_account(pool, user_hash, account_id).await {
+                tracing::warn!(account_id, error = %e, "Google Tasks sync failed");
             }
         }
         Ok(())

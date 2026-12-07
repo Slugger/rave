@@ -1,0 +1,398 @@
+//! Tasks: lists of Rave's own, CalDAV task lists (VTODO) of calendar &
+//! contacts accounts, and Google Tasks lists, in one view (docs/tasks.md).
+//!
+//! - [`vtodo`]: reading and writing VTODOs line by line.
+//! - [`store`]: the database (`task_lists`, `tasks`, V102), detaching.
+//! - [`caldav`], [`google`]: the two kinds of synced lists.
+//! - This module: creating, changing, moving and deleting a task in
+//!   whichever kind of list it is, and the three-way merge used when a
+//!   server changed a task since Rave read it.
+//!
+//! Every task keeps its iCalendar object, so a task moves between kinds of
+//! lists, and a synced list that goes away carries on as a list of Rave's own.
+
+pub mod caldav;
+pub mod google;
+pub mod store;
+pub mod vtodo;
+
+use std::fmt;
+
+use crate::calendar::http::FetchFail;
+use crate::db;
+use store::{ListTarget, RemoteRef, Stored, TaskView};
+use vtodo::{Patch, Todo};
+
+/// Why a task was not written.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TaskError {
+    NotFound,
+    /// A list the server does not let the user write to.
+    ReadOnly,
+    /// Changed on the server meanwhile, in a field the user changed too. The
+    /// server's copy, when fetched, is stored by the caller.
+    Conflict { fresh: Option<(RemoteRef, String)> },
+    /// Gone on the server (removed here too).
+    Gone,
+    Invalid(String),
+    /// CalDAV or Google is not set up on this server (or in demo mode).
+    Unavailable,
+    /// The Google grant lacks the Tasks scope.
+    NeedsScope,
+    /// Too many tasks in the list, or too much for the account.
+    Limit,
+    /// The CalDAV server failed or refused.
+    Server(FetchFail),
+    /// Google failed or refused.
+    Google(String),
+    Internal(String),
+}
+
+impl fmt::Display for TaskError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TaskError::Server(x) => write!(f, "{}", x.code),
+            TaskError::Google(e) | TaskError::Internal(e) | TaskError::Invalid(e) => write!(f, "{e}"),
+            other => write!(f, "{other:?}"),
+        }
+    }
+}
+
+impl From<FetchFail> for TaskError {
+    fn from(f: FetchFail) -> Self {
+        TaskError::Server(f)
+    }
+}
+
+impl From<crate::calendar::caldav_accounts::edit::EditError> for TaskError {
+    fn from(e: crate::calendar::caldav_accounts::edit::EditError) -> Self {
+        use crate::calendar::caldav_accounts::edit::EditError as E;
+        match e {
+            E::NotFound => TaskError::NotFound,
+            E::ReadOnly | E::NotOrganizer => TaskError::ReadOnly,
+            E::Conflict => TaskError::Conflict { fresh: None },
+            E::Invalid(s) => TaskError::Invalid(s),
+            E::Server(f) => TaskError::Server(f),
+            E::Internal(s) => TaskError::Internal(s),
+        }
+    }
+}
+
+impl From<vtodo::ApplyError> for TaskError {
+    fn from(e: vtodo::ApplyError) -> Self {
+        match e {
+            vtodo::ApplyError::Unreadable => TaskError::Invalid("The task's iCalendar object cannot be read".into()),
+            vtodo::ApplyError::Invalid(f) => TaskError::Invalid(format!("Invalid {f}")),
+            vtodo::ApplyError::TooLarge => TaskError::Limit,
+        }
+    }
+}
+
+/// The user's change applied to a server's newer copy, when the server
+/// changed none of the fields the user changed (base: the copy the user
+/// saw; fresh: the server's). `None`: both changed a field: a conflict.
+pub fn three_way(base: &Todo, fresh: &Todo, patch: &Patch) -> Option<Patch> {
+    let clash = |changed_by_server: bool, same_as_wanted: bool| changed_by_server && !same_as_wanted;
+    if let Some(t) = &patch.title
+        && clash(base.title != fresh.title, fresh.title == t.trim())
+    {
+        return None;
+    }
+    if let Some(n) = &patch.notes
+        && clash(base.notes != fresh.notes, fresh.notes == n.trim())
+    {
+        return None;
+    }
+    if let Some(p) = patch.priority
+        && clash(base.priority != fresh.priority, fresh.priority == p)
+    {
+        return None;
+    }
+    if let Some(c) = patch.completed
+        && clash(base.completed != fresh.completed, fresh.completed == c)
+    {
+        return None;
+    }
+    if patch.due.is_some() && base.due != fresh.due {
+        return None;
+    }
+    if let Some(p) = &patch.parent_uid
+        && clash(base.parent_uid != fresh.parent_uid, fresh.parent_uid == *p)
+    {
+        return None;
+    }
+    if patch.reminder_minutes.is_some() && (base.reminder_minutes != fresh.reminder_minutes || base.reminder_at != fresh.reminder_at) {
+        return None;
+    }
+    Some(patch.clone())
+}
+
+fn internal(e: String) -> TaskError {
+    TaskError::Internal(e)
+}
+
+async fn zone(pool: &db::pool::DbPoolManager, user: &str) -> chrono_tz::Tz {
+    db::pool::with_user_db(pool, user, |c| Ok(vtodo::zone_or_utc(db::calendar::saved_time_zone(c).as_deref()))).await.unwrap_or(chrono_tz::UTC)
+}
+
+/// The services synced lists are written through (none in demo mode, or
+/// when not set up).
+pub struct Backends<'a> {
+    pub caldav: Option<&'a crate::calendar::caldav_accounts::CalDavAccounts>,
+    pub google: Option<google::GoogleTasks<'a>>,
+}
+
+impl Backends<'static> {
+    pub fn global() -> Self {
+        Backends {
+            caldav: crate::calendar::caldav_accounts::global().map(|a| a.as_ref()),
+            google: crate::calendar::google::global().map(|g| google::GoogleTasks::new(g)),
+        }
+    }
+}
+
+impl Backends<'_> {
+    fn caldav(&self) -> Result<&crate::calendar::caldav_accounts::CalDavAccounts, TaskError> {
+        self.caldav.ok_or(TaskError::Unavailable)
+    }
+
+    fn google(&self) -> Result<&google::GoogleTasks<'_>, TaskError> {
+        self.google.as_ref().ok_or(TaskError::Unavailable)
+    }
+}
+
+async fn view(pool: &db::pool::DbPoolManager, user: &str, id: String) -> Result<TaskView, TaskError> {
+    db::pool::with_user_db(pool, user, move |c| store::task(c, &id)).await.map_err(internal)?.ok_or(TaskError::NotFound)
+}
+
+/// Store a task after a write: under `id` (Rave's own) or by its href (synced).
+/// A task as written: where it is, its object, what was read from it, its sort key.
+struct Kept {
+    at: RemoteRef,
+    raw: String,
+    todo: Todo,
+    position: String,
+}
+
+fn kept(at: RemoteRef, raw: String, todo: Todo, position: String) -> Kept {
+    Kept { at, raw, todo, position }
+}
+
+async fn keep(pool: &db::pool::DbPoolManager, user: &str, list: i64, id: Option<String>, k: Kept) -> Result<String, TaskError> {
+    let Kept { at, raw, todo, position } = k;
+    db::pool::with_user_db(pool, user, move |c| match id {
+        Some(id) => store::put_task(c, &id, list, &at, &raw, &todo, &position).map(|_| id),
+        None => {
+            let tx = c.unchecked_transaction().map_err(store::sql)?;
+            let id = store::put_remote(&tx, list, &at, &raw, &todo, &position)?;
+            store::check_limits(&tx, list, "local", None)?;
+            tx.commit().map_err(store::sql)?;
+            Ok(id)
+        }
+    })
+    .await
+    .map_err(|e| if e == crate::calendar::http::codes::TOO_MANY_EVENTS { TaskError::Limit } else { TaskError::Internal(e) })
+}
+
+/// Write a new object into a list. Returns the task's Rave id.
+async fn write_new(b: &Backends<'_>, pool: &db::pool::DbPoolManager, user: &str, list: &ListTarget, raw: String, z: chrono_tz::Tz) -> Result<String, TaskError> {
+    if !list.can_write {
+        return Err(TaskError::ReadOnly);
+    }
+    if !list.enabled {
+        return Err(TaskError::NotFound);
+    }
+    let todo = vtodo::parse(&raw, z).ok_or(TaskError::Invalid("unreadable".into()))?;
+    match list.kind.as_str() {
+        "local" => {
+            let list_id = list.id;
+            let n: i64 = db::pool::with_user_db(pool, user, move |c| c.query_row("SELECT COUNT(*) FROM tasks WHERE list_id = ?1", [list_id], |r| r.get(0)).map_err(store::sql))
+                .await
+                .map_err(internal)?;
+            if n >= store::MAX_TASKS_PER_LIST {
+                return Err(TaskError::Limit);
+            }
+            keep(pool, user, list.id, Some(uuid::Uuid::new_v4().to_string()), kept(RemoteRef::default(), raw, todo, String::new())).await
+        }
+        "caldav" => {
+            let (at, stored) = b.caldav()?.put_new_task(user, list, &raw).await?;
+            let todo = vtodo::parse(&stored, z).ok_or(TaskError::Invalid("unreadable".into()))?;
+            keep(pool, user, list.id, None, kept(at, stored, todo, String::new())).await
+        }
+        "google" => {
+            let account = list.source_id.ok_or(TaskError::NotFound)?;
+            let remote = list.remote.clone().ok_or(TaskError::NotFound)?;
+            let (at, stored, read, position) = b.google()?.create(pool, user, account, &remote, &todo).await?;
+            keep(pool, user, list.id, None, kept(at, stored, read, position)).await
+        }
+        _ => Err(TaskError::NotFound),
+    }
+}
+
+async fn list_target(pool: &db::pool::DbPoolManager, user: &str, list: i64) -> Result<ListTarget, TaskError> {
+    db::pool::with_user_db(pool, user, move |c| store::list_target(c, list)).await.map_err(internal)?.ok_or(TaskError::NotFound)
+}
+
+/// Create a task in a list from the fields of `patch`.
+pub async fn create(pool: &db::pool::DbPoolManager, user: &str, list: i64, patch: &Patch) -> Result<TaskView, TaskError> {
+    create_with(&Backends::global(), pool, user, list, patch).await
+}
+
+pub async fn create_with(b: &Backends<'_>, pool: &db::pool::DbPoolManager, user: &str, list: i64, patch: &Patch) -> Result<TaskView, TaskError> {
+    patch.check().map_err(|f| TaskError::Invalid(format!("Invalid {f}")))?;
+    let target = list_target(pool, user, list).await?;
+    if target.kind == "google" && (patch.priority.is_some_and(|p| p != 0) || matches!(patch.reminder_minutes, Some(Some(_)))) {
+        return Err(TaskError::Invalid("Google Tasks has no priority or reminders".into()));
+    }
+    let z = zone(pool, user).await;
+    let raw = vtodo::new_object(&uuid::Uuid::new_v4().to_string(), patch, chrono::Utc::now())?;
+    let id = write_new(b, pool, user, &target, raw, z).await?;
+    view(pool, user, id).await
+}
+
+async fn stored(pool: &db::pool::DbPoolManager, user: &str, id: &str) -> Result<Stored, TaskError> {
+    let id = id.to_string();
+    db::pool::with_user_db(pool, user, move |c| store::stored(c, &id)).await.map_err(internal)?.ok_or(TaskError::NotFound)
+}
+
+/// Remove a task from Rave (after the server said it is gone).
+async fn forget(pool: &db::pool::DbPoolManager, user: &str, id: &str) -> Result<(), TaskError> {
+    let id = id.to_string();
+    db::pool::with_user_db(pool, user, move |c| store::remove_task(c, &id).map(|_| ())).await.map_err(internal)
+}
+
+/// Change a task (only what `patch` names), wherever it is.
+pub async fn update(pool: &db::pool::DbPoolManager, user: &str, id: &str, patch: &Patch) -> Result<TaskView, TaskError> {
+    update_with(&Backends::global(), pool, user, id, patch).await
+}
+
+pub async fn update_with(b: &Backends<'_>, pool: &db::pool::DbPoolManager, user: &str, id: &str, patch: &Patch) -> Result<TaskView, TaskError> {
+    patch.check().map_err(|f| TaskError::Invalid(format!("Invalid {f}")))?;
+    let s = stored(pool, user, id).await?;
+    if !s.can_write {
+        return Err(TaskError::ReadOnly);
+    }
+    if patch.is_empty() {
+        return view(pool, user, s.id).await;
+    }
+    let z = zone(pool, user).await;
+    let result = match s.kind.as_str() {
+        "local" => {
+            let raw = vtodo::apply(&s.raw, patch, chrono::Utc::now())?;
+            let todo = vtodo::parse(&raw, z).ok_or(TaskError::Invalid("unreadable".into()))?;
+            keep(pool, user, s.list_id, Some(s.id.clone()), kept(RemoteRef::default(), raw, todo, String::new())).await.map(|_| ())
+        }
+        "caldav" => match b.caldav()?.update_task(user, &s, patch, z).await {
+            Ok((at, raw)) => {
+                let todo = vtodo::parse(&raw, z).ok_or(TaskError::Invalid("unreadable".into()))?;
+                keep(pool, user, s.list_id, None, kept(at, raw, todo, String::new())).await.map(|_| ())
+            }
+            Err(e) => Err(e),
+        },
+        "google" => {
+            if patch.priority.is_some_and(|p| p != 0) || matches!(patch.reminder_minutes, Some(Some(_))) {
+                return Err(TaskError::Invalid("Google Tasks has no priority or reminders".into()));
+            }
+            match b.google()?.update(pool, user, &s, patch).await {
+                Ok((at, raw, todo, position)) => keep(pool, user, s.list_id, None, kept(at, raw, todo, position)).await.map(|_| ()),
+                Err(e) => Err(e),
+            }
+        }
+        _ => Err(TaskError::NotFound),
+    };
+    match result {
+        Ok(()) => view(pool, user, s.id).await,
+        Err(TaskError::Conflict { fresh: Some((at, raw)) }) => {
+            // The server's copy is what the user sees next.
+            if let Some(todo) = vtodo::parse(&raw, z) {
+                keep(pool, user, s.list_id, None, kept(at, raw, todo, String::new())).await?;
+            }
+            Err(TaskError::Conflict { fresh: None })
+        }
+        Err(TaskError::Gone) => {
+            forget(pool, user, &s.id).await?;
+            Err(TaskError::Gone)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Delete a task (on its server too).
+pub async fn delete(pool: &db::pool::DbPoolManager, user: &str, id: &str) -> Result<(), TaskError> {
+    delete_with(&Backends::global(), pool, user, id).await
+}
+
+pub async fn delete_with(b: &Backends<'_>, pool: &db::pool::DbPoolManager, user: &str, id: &str) -> Result<(), TaskError> {
+    let s = stored(pool, user, id).await?;
+    if !s.can_write {
+        return Err(TaskError::ReadOnly);
+    }
+    match s.kind.as_str() {
+        "local" => {}
+        "caldav" => match b.caldav()?.delete_task(user, &s).await {
+            Ok(()) | Err(TaskError::Gone) => {}
+            Err(e) => return Err(e),
+        },
+        "google" => match b.google()?.delete(pool, user, &s).await {
+            Ok(()) | Err(TaskError::Gone) => {}
+            Err(e) => return Err(e),
+        },
+        _ => return Err(TaskError::NotFound),
+    }
+    forget(pool, user, &s.id).await
+}
+
+/// Move a task to another list (with the change in `patch`): written there
+/// first, then removed where it was; when that fails, the new copy is
+/// removed again. Returns the task in its new list (a new Rave id).
+pub async fn move_to(pool: &db::pool::DbPoolManager, user: &str, id: &str, to: i64, patch: &Patch) -> Result<TaskView, TaskError> {
+    move_with(&Backends::global(), pool, user, id, to, patch).await
+}
+
+pub async fn move_with(b: &Backends<'_>, pool: &db::pool::DbPoolManager, user: &str, id: &str, to: i64, patch: &Patch) -> Result<TaskView, TaskError> {
+    patch.check().map_err(|f| TaskError::Invalid(format!("Invalid {f}")))?;
+    let s = stored(pool, user, id).await?;
+    if s.list_id == to {
+        return update_with(b, pool, user, id, patch).await;
+    }
+    if !s.can_write {
+        return Err(TaskError::ReadOnly);
+    }
+    let target = list_target(pool, user, to).await?;
+    let z = zone(pool, user).await;
+    // The parent link stays behind (the parent is in the other list).
+    let mut p = patch.clone();
+    p.parent_uid = Some(None);
+    if target.kind == "google" {
+        p.priority = Some(0);
+        p.reminder_minutes = Some(None);
+    }
+    let raw = vtodo::apply(&s.raw, &p, chrono::Utc::now())?;
+    let new_id = write_new(b, pool, user, &target, raw, z).await?;
+    if let Err(e) = delete_with(b, pool, user, &s.id).await {
+        let _ = delete_with(b, pool, user, &new_id).await;
+        return Err(e);
+    }
+    view(pool, user, new_id).await
+}
+
+/// Where the mail a task was made from is now: by its Message-ID (it may
+/// have moved since), else the folder and UID it was in.
+pub fn find_mail(conn: &rusqlite::Connection, task: &TaskView) -> Result<Option<(String, u32)>, String> {
+    let Some(m) = &task.mail else { return Ok(None) };
+    if let (Some(folder), Some(uid)) = (&m.folder, m.uid) {
+        let there = db::messages::get_single_message(conn, folder, uid)?;
+        let same = there.as_ref().is_some_and(|msg| m.message_id.is_none() || msg.message_id.as_deref().map(str::trim) == m.message_id.as_deref().map(str::trim));
+        if same {
+            return Ok(Some((folder.clone(), uid)));
+        }
+    }
+    match &m.message_id {
+        Some(id) if !id.is_empty() => db::messages::find_by_message_id(conn, id),
+        _ => Ok(None),
+    }
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

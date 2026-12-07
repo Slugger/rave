@@ -5,7 +5,10 @@
 //!   `refresh_minutes`; the calendars are found first, nothing is saved if that fails
 //! - `POST   /api/calendar/caldav/probe`                 `email` → where its server may be (`url`, `how`), found without credentials
 //! - `PUT    /api/calendar/caldav/{id}`                  `name`, `refresh_minutes`, or a new `password` (with `username`)
-//! - `DELETE /api/calendar/caldav/{id}`                  remove (nothing changes on the server)
+//! - `DELETE /api/calendar/caldav/{id}?tasks=keep|remove` remove (nothing changes on the server; its tasks
+//!   stay in Rave as lists of its own unless `tasks=remove`)
+//! - `PUT    /api/calendar/caldav/{id}/tasks`            Tasks on or off: `enabled`, `keep`
+//! - `PUT    /api/calendar/caldav/{id}/task-lists/{list}` one task list on or off: `enabled`, `keep`
 //! - `POST   /api/calendar/caldav/{id}/refresh`          sync now (at most once a minute)
 //! - `PUT    /api/calendar/caldav/{id}/calendars/{cal}`  `visible`, `color`, `reminder_minutes`
 //!
@@ -58,6 +61,9 @@ pub struct AddBody {
     calendars: bool,
     #[serde(default)]
     contacts: bool,
+    /// Also sync its task lists (switched on after the account is added).
+    #[serde(default)]
+    tasks: bool,
 }
 
 fn yes() -> bool {
@@ -145,6 +151,12 @@ pub async fn create(
         AddError::Limit => AppError::Status { status: StatusCode::FORBIDDEN, code: api_codes::LIMIT, message: "Too many calendar sources".to_string() },
         AddError::Internal(e) => AppError::InternalError(e),
     })?;
+    if body.tasks {
+        // An account without task lists is added all the same, Tasks off.
+        if let Err(e) = svc.set_tasks(&user, id, true, true).await {
+            tracing::debug!(account = id, error = ?e, "Tasks not turned on for a new account");
+        }
+    }
     svc.user_changed(&user).await;
     let resp = view(&pool, svc, &user, id).await?;
     Ok((StatusCode::CREATED, resp).into_response())
@@ -210,13 +222,26 @@ pub async fn update_calendar(
     view(&pool, svc, &session.user_hash, id).await
 }
 
+#[derive(Deserialize)]
+pub struct RemoveQuery {
+    /// "keep" (default): its task lists stay in Rave as lists of its own;
+    /// "remove": forgotten in Rave (they stay on the server).
+    tasks: Option<String>,
+}
+
 pub async fn remove(
     Extension(session): Extension<SessionState>,
     Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<i64>,
+    axum::extract::Query(q): axum::extract::Query<RemoveQuery>,
 ) -> Result<Response, AppError> {
     service()?;
-    let deleted = db::pool::with_user_db(&pool, &session.user_hash, move |c| accounts::delete(c, id)).await.map_err(AppError::InternalError)?;
+    let keep = match q.tasks.as_deref() {
+        None | Some("keep") => true,
+        Some("remove") => false,
+        Some(_) => return Err(invalid("tasks")),
+    };
+    let deleted = db::pool::with_user_db(&pool, &session.user_hash, move |c| accounts::delete_keeping_tasks(c, id, keep)).await.map_err(AppError::InternalError)?;
     if !deleted {
         return Err(not_found());
     }
@@ -246,6 +271,10 @@ pub async fn refresh(
 #[derive(Deserialize)]
 pub struct SwitchBody {
     pub enabled: bool,
+    /// Tasks and task lists switched off: keep their tasks in Rave as lists
+    /// of its own (default) or forget them in Rave.
+    #[serde(default = "yes")]
+    pub keep: bool,
 }
 
 fn switch_refusal(e: crate::calendar::caldav_accounts::contacts::EnableError) -> AppError {
@@ -319,6 +348,46 @@ pub async fn set_calendars(
             .with_detail(f.code),
         other => switch_refusal(other),
     })?;
+    svc.user_changed(&user).await;
+    view(&pool, svc, &user, id).await
+}
+
+/// `PUT /api/calendar/caldav/{id}/tasks {enabled, keep}`: the account's task
+/// lists on (found first; an error when there are none) or off (kept in Rave
+/// as lists of its own unless `keep` is false; nothing changed on the server).
+pub async fn set_tasks(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Path(id): Path<i64>,
+    Json(body): Json<SwitchBody>,
+) -> Result<Response, AppError> {
+    use crate::calendar::caldav_accounts::contacts::EnableError;
+    let svc = service()?;
+    let user = session.user_hash.clone();
+    svc.set_tasks(&user, id, body.enabled, body.keep).await.map_err(|e| match e {
+        EnableError::Discovery(f) => AppError::BadRequest("No task lists were found for this account".to_string())
+            .with_code(crate::routes::tasks::codes::DISCOVERY)
+            .with_detail(f.code),
+        other => switch_refusal(other),
+    })?;
+    svc.user_changed(&user).await;
+    view(&pool, svc, &user, id).await
+}
+
+/// `PUT /api/calendar/caldav/{id}/task-lists/{list} {enabled, keep}`: one
+/// task list on (synced now) or off (kept in Rave unless `keep` is false).
+pub async fn set_task_list(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Path((id, list)): Path<(i64, i64)>,
+    Json(body): Json<SwitchBody>,
+) -> Result<Response, AppError> {
+    let svc = service()?;
+    let user = session.user_hash.clone();
+    let found = svc.set_task_list(&user, id, list, body.enabled, body.keep).await.map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
+    if !found {
+        return Err(AppError::NotFound("No such task list".to_string()));
+    }
     svc.user_changed(&user).await;
     view(&pool, svc, &user, id).await
 }

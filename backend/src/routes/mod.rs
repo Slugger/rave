@@ -37,6 +37,7 @@ pub mod search;
 pub mod pgp;
 pub mod push;
 pub mod google_calendar;
+pub mod tasks;
 pub mod send;
 pub mod share_target;
 pub mod sessions;
@@ -813,6 +814,15 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/calendar/caldav/{id}/contacts", put(calendar_caldav::set_contacts))
         .route("/calendar/caldav/{id}/books/{book}", put(calendar_caldav::set_book))
         .route("/calendar/caldav/{id}/calendars", put(calendar_caldav::set_calendars))
+        .route("/calendar/caldav/{id}/tasks", put(calendar_caldav::set_tasks))
+        .route("/calendar/caldav/{id}/task-lists/{list}", put(calendar_caldav::set_task_list))
+        .route("/tasks", get(tasks::list_tasks).post(tasks::create_task))
+        .route("/tasks/lists", get(tasks::lists).post(tasks::create_list))
+        .route("/tasks/lists/{id}", put(tasks::update_list).delete(tasks::delete_list))
+        .route("/tasks/google/{account}", put(tasks::set_google))
+        .route("/tasks/google/{account}/lists/{list}", put(tasks::set_google_list))
+        .route("/tasks/{id}", patch(tasks::update_task).delete(tasks::delete_task))
+        .route("/tasks/{id}/mail", get(tasks::task_mail))
         .route("/calendar/caldav/{id}/calendars/{cal}", put(calendar_caldav::update_calendar))
         .route("/calendar/microsoft", get(calendar_graph::list))
         .route("/calendar/microsoft/{id}", delete(calendar_graph::remove))

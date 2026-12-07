@@ -758,6 +758,10 @@ pub struct RemoveQuery {
     /// "disconnect": it is disconnected too.
     #[serde(default)]
     pub calendar: Option<String>,
+    /// With `calendar=disconnect`: "keep" (default) keeps its Google task
+    /// lists in Rave as lists of its own, "remove" forgets them in Rave.
+    #[serde(default)]
+    pub tasks: Option<String>,
 }
 
 /// `DELETE /api/fetch-accounts/{id}`: the ledger goes with it; mail already
@@ -780,6 +784,11 @@ pub async fn remove(
         Some("disconnect") => true,
         Some(_) => return Err(invalid("calendar")),
     };
+    let keep_tasks = match q.tasks.as_deref() {
+        None | Some("keep") => true,
+        Some("remove") => false,
+        Some(_) => return Err(invalid("tasks")),
+    };
     let gone = svc.load(&session.user_hash, id).await?.name;
     if disconnect {
         let calendars = db::pool::with_user_db(&svc.db, &session.user_hash, move |c| {
@@ -792,7 +801,7 @@ pub async fn remove(
         if let Some(g) = crate::calendar::google::global() {
             for cal in calendars {
                 // The mail sign-in goes too, so the grant may be revoked.
-                g.disconnect_for_removal(&pool, &session.user_hash, cal, id).await.map_err(AppError::InternalError)?;
+                g.disconnect_keeping_tasks(&pool, &session.user_hash, cal, id, keep_tasks).await.map_err(AppError::InternalError)?;
             }
         }
     }

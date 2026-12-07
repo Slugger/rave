@@ -18,9 +18,9 @@ use super::*;
 use crate::dav::{auth_params, digest_header, escape, DigestChallenge};
 use crate::calendar::http::{CalendarHttp, PrivateHosts};
 
-const USER: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-const LOGIN: &str = "alex@example.com";
-const PASSWORD: &str = "app-password-1";
+pub(crate) const USER: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+pub(crate) const LOGIN: &str = "alex@example.com";
+pub(crate) const PASSWORD: &str = "app-password-1";
 
 /// Weekly on Mondays at 09:00 Stockholm time across the spring change; 15
 /// March excluded, 22 March moved to 10:30.
@@ -35,64 +35,66 @@ fn single(uid: &str, start: &str, summary: &str) -> String {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Mode {
+pub(crate) enum Mode {
     Basic,
     Digest,
 }
 
-struct Obj {
-    etag: u64,
-    data: String,
-    mod_tok: u64,
+pub(crate) struct Obj {
+    pub(crate) etag: u64,
+    pub(crate) data: String,
+    pub(crate) mod_tok: u64,
 }
 
-struct FakeCal {
-    name: String,
+pub(crate) struct FakeCal {
+    pub(crate) name: String,
     /// The user may write (`write` privilege); PUT and DELETE refused otherwise.
-    writable: bool,
-    color: Option<String>,
-    comp: &'static str,
-    sync: bool,
-    objects: BTreeMap<String, Obj>,
-    ctag: u64,
+    pub(crate) writable: bool,
+    pub(crate) color: Option<String>,
+    pub(crate) comp: &'static str,
+    pub(crate) sync: bool,
+    pub(crate) objects: BTreeMap<String, Obj>,
+    pub(crate) ctag: u64,
     /// (token, object name) of every change, deletions included.
-    log: Vec<(u64, String)>,
+    pub(crate) log: Vec<(u64, String)>,
 }
 
-struct Fake {
-    pass: String,
-    mode: Mode,
-    cals: BTreeMap<String, FakeCal>,
-    token: u64,
+pub(crate) struct Fake {
+    pub(crate) pass: String,
+    pub(crate) mode: Mode,
+    pub(crate) cals: BTreeMap<String, FakeCal>,
+    pub(crate) token: u64,
     /// Tokens below this are unknown (403).
-    forget_before: u64,
+    pub(crate) forget_before: u64,
     /// At most this many members per sync-collection answer.
-    page: Option<usize>,
-    well_known_to: Option<String>,
-    home_href: Option<String>,
-    foreign_href: Option<String>,
+    pub(crate) page: Option<usize>,
+    pub(crate) well_known_to: Option<String>,
+    pub(crate) home_href: Option<String>,
+    pub(crate) foreign_href: Option<String>,
     /// sync-token offered, the report refused (501).
-    sync_broken: bool,
+    pub(crate) sync_broken: bool,
     /// (method, path, depth, had credentials)
-    requests: Vec<(String, String, String, bool)>,
+    pub(crate) requests: Vec<(String, String, String, bool)>,
     /// Hrefs asked for by multiget.
-    multiget: Vec<String>,
+    pub(crate) multiget: Vec<String>,
     /// (method, path, If-Match, If-None-Match) of every PUT and DELETE.
-    writes: Vec<(String, String, Option<String>, Option<String>)>,
+    pub(crate) writes: Vec<(String, String, Option<String>, Option<String>)>,
     /// PUT answers carry no ETag (the server changed what it stored).
-    no_etag_on_put: bool,
+    pub(crate) no_etag_on_put: bool,
     /// Writes answered with a redirect to this URL.
-    redirect_writes: Option<String>,
+    pub(crate) redirect_writes: Option<String>,
     /// Every conditional write refused with 412.
-    always_conflict: bool,
+    pub(crate) always_conflict: bool,
     /// `calendar-auto-schedule` in the DAV header.
-    auto_schedule: bool,
+    pub(crate) auto_schedule: bool,
+    /// Every request answered 503 (the server is down for a while).
+    pub(crate) down: bool,
 }
 
-type Shared = Arc<Mutex<Fake>>;
+pub(crate) type Shared = Arc<Mutex<Fake>>;
 
 impl Fake {
-    fn new(mode: Mode) -> Self {
+    pub(crate) fn new(mode: Mode) -> Self {
         Fake {
             pass: PASSWORD.into(),
             mode,
@@ -111,17 +113,18 @@ impl Fake {
             redirect_writes: None,
             always_conflict: false,
             auto_schedule: false,
+            down: false,
         }
     }
 
-    fn calendar(&mut self, id: &str, name: &str, comp: &'static str, sync: bool) {
+    pub(crate) fn calendar(&mut self, id: &str, name: &str, comp: &'static str, sync: bool) {
         self.cals.insert(
             id.into(),
             FakeCal { name: name.into(), writable: true, color: Some("#FF2968FF".into()), comp, sync, objects: BTreeMap::new(), ctag: 1, log: Vec::new() },
         );
     }
 
-    fn put(&mut self, cal: &str, name: &str, data: &str) {
+    pub(crate) fn put(&mut self, cal: &str, name: &str, data: &str) {
         self.token += 1;
         let tok = self.token;
         let c = self.cals.get_mut(cal).unwrap();
@@ -131,7 +134,7 @@ impl Fake {
         c.log.push((tok, name.into()));
     }
 
-    fn delete(&mut self, cal: &str, name: &str) {
+    pub(crate) fn delete(&mut self, cal: &str, name: &str) {
         self.token += 1;
         let tok = self.token;
         let c = self.cals.get_mut(cal).unwrap();
@@ -186,6 +189,9 @@ async fn handle(State(st): State<Shared>, method: Method, uri: Uri, headers: Hea
     let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).map(str::to_string);
     let depth = headers.get("depth").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     st.requests.push((method.to_string(), uri.path().to_string(), depth.clone(), auth.is_some()));
+    if st.down {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     let path = uri.path().to_string();
     if path == "/.well-known/caldav" {
         let to = st.well_known_to.clone().unwrap_or_else(|| "/dav/".into());
@@ -345,6 +351,14 @@ async fn handle(State(st): State<Shared>, method: Method, uri: Uri, headers: Hea
                 out.push_str(&format!("<d:sync-token>{}</d:sync-token>", token_url(new_token)));
                 return ms(out);
             }
+            if m == "REPORT" && body.contains("calendar-query") {
+                // The members holding a VTODO (the only filter Rave sends).
+                let mut out = String::new();
+                for (name, o) in cal.objects.iter().filter(|(_, o)| o.data.contains("BEGIN:VTODO")) {
+                    out.push_str(&resp(&format!("{base}{name}"), &format!("<d:getetag>\"{}\"</d:getetag>", o.etag)));
+                }
+                return ms(out);
+            }
             if m == "REPORT" && body.contains("calendar-multiget") {
                 let mut out = String::new();
                 let mut asked = Vec::new();
@@ -371,7 +385,7 @@ async fn handle(State(st): State<Shared>, method: Method, uri: Uri, headers: Hea
     }
 }
 
-async fn serve(fake: Fake) -> (String, Shared) {
+pub(crate) async fn serve(fake: Fake) -> (String, Shared) {
     let shared: Shared = Arc::new(Mutex::new(fake));
     let app = axum::Router::new().fallback(handle).with_state(Arc::clone(&shared));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -382,13 +396,13 @@ async fn serve(fake: Fake) -> (String, Shared) {
     (format!("http://{addr}"), shared)
 }
 
-struct Fixture {
-    _tmp: tempfile::TempDir,
-    pool: Arc<db::pool::DbPoolManager>,
-    svc: Arc<CalDavAccounts>,
+pub(crate) struct Fixture {
+    pub(crate) _tmp: tempfile::TempDir,
+    pub(crate) pool: Arc<db::pool::DbPoolManager>,
+    pub(crate) svc: Arc<CalDavAccounts>,
 }
 
-fn fixture() -> Fixture {
+pub(crate) fn fixture() -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_string_lossy().to_string();
     crate::auth::user_data::provision_user_data(&dir, USER).unwrap();
@@ -399,7 +413,7 @@ fn fixture() -> Fixture {
 }
 
 impl Fixture {
-    async fn add(&self, url: &str, password: &str) -> Result<i64, AddError> {
+    pub(crate) async fn add(&self, url: &str, password: &str) -> Result<i64, AddError> {
         let input = AddInput {
             url: url.into(),
             username: LOGIN.into(),
@@ -413,14 +427,14 @@ impl Fixture {
         self.svc.add(USER, input).await
     }
 
-    async fn sync(&self, id: i64) -> Result<(), String> {
+    pub(crate) async fn sync(&self, id: i64) -> Result<(), String> {
         assert!(self.svc.claim(USER, id));
         let r = self.svc.sync_claimed(USER, id).await;
         self.svc.release(USER, id);
         r
     }
 
-    async fn view(&self, id: i64) -> AccountView {
+    pub(crate) async fn view(&self, id: i64) -> AccountView {
         db::pool::with_user_db(&self.pool, USER, move |c| get(c, id)).await.unwrap().unwrap()
     }
 
@@ -442,7 +456,7 @@ impl Fixture {
     }
 }
 
-fn standard(mode: Mode, sync: bool) -> Fake {
+pub(crate) fn standard(mode: Mode, sync: bool) -> Fake {
     let mut f = Fake::new(mode);
     f.calendar("work", "Work", "VEVENT", sync);
     f.calendar("tasks", "Tasks", "VTODO", sync);

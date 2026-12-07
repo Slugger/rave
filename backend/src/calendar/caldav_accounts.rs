@@ -165,6 +165,8 @@ pub struct AccountView {
     pub calendars: Vec<CalendarView>,
     /// The account's address books (`contacts`): the switch, how the last sync went.
     pub contacts: contacts::ContactsView,
+    /// The account's task lists (`crate::tasks::caldav`).
+    pub tasks: crate::tasks::caldav::TasksView,
 }
 
 /// What a user can change on an account.
@@ -257,6 +259,7 @@ fn row_to_view(r: &rusqlite::Row<'_>) -> rusqlite::Result<AccountView> {
         calendars_enabled: r.get::<_, i64>(13)? != 0,
         calendars: Vec::new(),
         contacts: contacts::ContactsView::default(),
+        tasks: crate::tasks::caldav::TasksView::default(),
     })
 }
 
@@ -267,6 +270,7 @@ pub fn list(conn: &Connection) -> Result<Vec<AccountView>, String> {
     for a in &mut out {
         a.calendars = calendars_of(conn, a.id)?;
         a.contacts = contacts::view(conn, a.id)?;
+        a.tasks = crate::tasks::caldav::view(conn, a.id)?;
     }
     Ok(out)
 }
@@ -277,6 +281,7 @@ pub fn get(conn: &Connection, id: i64) -> Result<Option<AccountView>, String> {
     };
     a.calendars = calendars_of(conn, id)?;
     a.contacts = contacts::view(conn, id)?;
+    a.tasks = crate::tasks::caldav::view(conn, id)?;
     Ok(Some(a))
 }
 
@@ -440,11 +445,19 @@ fn enable_calendars(conn: &Connection, id: i64, home: &str, origins: &[String], 
     tx.commit().map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
 pub fn delete(conn: &Connection, id: i64) -> Result<bool, String> {
-    if get(conn, id)?.is_none() {
+    delete_keeping_tasks(conn, id, true)
+}
+
+/// Remove an account; its tasks stay in Rave as lists of its own (`keep_tasks`)
+/// or are forgotten in Rave. Nothing changes on the server.
+pub fn delete_keeping_tasks(conn: &Connection, id: i64, keep_tasks: bool) -> Result<bool, String> {
+    let Some(account) = get(conn, id)? else {
         return Ok(false);
-    }
+    };
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    crate::tasks::store::release_source(&tx, "caldav", id, keep_tasks, &account.name)?;
     contacts::remove_books(&tx, id)?;
     remove_calendars(&tx, id)?;
     tx.execute("DELETE FROM cal_sources WHERE id = ?1", [id]).map_err(|e| e.to_string())?;
@@ -469,6 +482,8 @@ pub(crate) struct Row {
     pub(crate) contacts: bool,
     /// Where its address books live (found when Contacts was turned on).
     pub(crate) card_home: Option<String>,
+    /// The Tasks switch is on (its VTODO lists are synced, `crate::tasks::caldav`).
+    pub(crate) tasks: bool,
     pub(crate) preset: Option<String>,
 }
 
@@ -476,7 +491,7 @@ pub(crate) fn load(conn: &Connection, id: i64) -> Result<Option<Row>, String> {
     let row = conn
         .query_row(
             "SELECT url_enc, secret_enc, COALESCE(login, ''), COALESCE(home_url, ''), COALESCE(origins, '[]'), auth_scheme, refresh_minutes, failures,
-                    contacts, card_home_url, preset, calendars
+                    contacts, card_home_url, preset, calendars, tasks
              FROM cal_sources WHERE id = ?1 AND kind = 'caldav'",
             [id],
             |r| {
@@ -494,6 +509,7 @@ pub(crate) fn load(conn: &Connection, id: i64) -> Result<Option<Row>, String> {
                     card_home: r.get(9)?,
                     preset: r.get(10)?,
                     calendars: r.get::<_, i64>(11)? != 0,
+                    tasks: r.get::<_, i64>(12)? != 0,
                 })
             },
         )
@@ -825,7 +841,7 @@ impl CalDavAccounts {
         use contacts::EnableError;
         let row = db::pool::with_user_db(&self.pool, user, move |c| load(c, id)).await.map_err(EnableError::Internal)?.ok_or(EnableError::NotFound)?;
         if !on {
-            if !row.contacts {
+            if !row.contacts && !row.tasks {
                 return Err(EnableError::LastService);
             }
             return db::pool::with_user_db(&self.pool, user, move |c| disable_calendars(c, id)).await.map_err(EnableError::Internal);
@@ -974,7 +990,7 @@ impl CalDavAccounts {
         let password = row.secret_enc.as_deref().and_then(|s| self.secrets.open(&password_aad(user, id), s)).map(|(p, _)| p);
         let url_ok = self.secrets.open(&url_aad(user, id), &row.url_enc).is_some();
         let home = url::Url::parse(&row.home).ok();
-        let (Some(password), true, true) = (password, url_ok, home.is_some() || !row.calendars) else {
+        let (Some(password), true, true) = (password, url_ok, home.is_some() || (!row.calendars && !row.tasks)) else {
             let fail = FetchFail::new(codes::AUTH).detail("unreadable");
             self.failed(user, id, &row, &fail).await;
             return Err(fail.to_string());
@@ -1002,6 +1018,9 @@ impl CalDavAccounts {
         }
         if row.contacts {
             self.sync_contacts(user, id, row, session).await?;
+        }
+        if let (true, Some(home)) = (row.tasks, home) {
+            self.sync_tasks(user, id, row, session, home).await?;
         }
         warnings.sort();
         warnings.dedup();
@@ -1150,4 +1169,4 @@ pub use crate::contacts::address_books as contacts;
 
 #[cfg(test)]
 #[path = "caldav_tests.rs"]
-mod tests;
+pub(crate) mod tests;

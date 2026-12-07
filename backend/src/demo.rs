@@ -123,6 +123,12 @@ const WRITES: &[(Method, &str, Class)] = &[
     (Method::PUT, "settings/display", Class::Write),
     (Method::PUT, "settings/notifications", Class::Write),
     (Method::PUT, "settings/vacation", Class::Write),
+    (Method::POST, "tasks", Class::Write),
+    (Method::PATCH, "tasks/*", Class::Write),
+    (Method::DELETE, "tasks/*", Class::Write),
+    (Method::POST, "tasks/lists", Class::Write),
+    (Method::PUT, "tasks/lists/*", Class::Write),
+    (Method::DELETE, "tasks/lists/*", Class::Write),
     (Method::POST, "calendar/events", Class::Write),
     (Method::PUT, "calendar/events/*", Class::Write),
     (Method::DELETE, "calendar/events/*", Class::Write),
@@ -179,6 +185,8 @@ const ROW_CAPS: &[(Method, &str, &str, i64)] = &[
     (Method::POST, "contacts", "contacts", 200),
     (Method::POST, "tags", "tags", 50),
     (Method::POST, "calendar/events", "calendar_events", 150),
+    (Method::POST, "tasks", "tasks", 300),
+    (Method::POST, "tasks/lists", "task_lists", 20),
     (Method::POST, "filters", "filter_rules", 20),
     (Method::POST, "contact-groups", "contact_groups", 20),
     (Method::POST, "contact-groups/*/members", "contact_group_members", 300),
@@ -900,6 +908,16 @@ mod tests {
         assert_eq!(write_class(&Method::PUT, &seg("calendar/caldav/1/calendars/2")), None);
         assert!(read_refused(&seg("calendar/caldav")));
         assert!(!read_refused(&seg("folders")));
+        // Tasks of Rave's own work in the demo; CalDAV and Google task lists do not.
+        assert_eq!(write_class(&Method::POST, &seg("tasks")), Some(Class::Write));
+        assert_eq!(write_class(&Method::PATCH, &seg("tasks/abc")), Some(Class::Write));
+        assert_eq!(write_class(&Method::DELETE, &seg("tasks/abc")), Some(Class::Write));
+        assert_eq!(write_class(&Method::POST, &seg("tasks/lists")), Some(Class::Write));
+        assert!(!read_refused(&seg("tasks")) && !read_refused(&seg("tasks/lists")) && !read_refused(&seg("tasks/abc/mail")));
+        assert_eq!(write_class(&Method::PUT, &seg("calendar/caldav/1/tasks")), None);
+        assert_eq!(write_class(&Method::PUT, &seg("calendar/caldav/1/task-lists/2")), None);
+        assert_eq!(write_class(&Method::PUT, &seg("tasks/google/1")), None);
+        assert_eq!(write_class(&Method::PUT, &seg("tasks/google/1/lists/2")), None);
     }
 
     #[test]

@@ -28,8 +28,18 @@ pub const SCOPE_MAIL_ORGANIZE: &str = "mail.organize";
 pub const SCOPE_MAIL_SEND: &str = "mail.send";
 pub const SCOPE_CALENDAR_READ: &str = "calendar.read";
 pub const SCOPE_CALENDAR_WRITE: &str = "calendar.write";
-pub const MCP_SCOPES: &[&str] =
-    &[SCOPE_MAIL_READ, SCOPE_MAIL_DRAFT, SCOPE_MAIL_ORGANIZE, SCOPE_MAIL_SEND, SCOPE_CALENDAR_READ, SCOPE_CALENDAR_WRITE];
+pub const SCOPE_TASKS_READ: &str = "tasks.read";
+pub const SCOPE_TASKS_WRITE: &str = "tasks.write";
+pub const MCP_SCOPES: &[&str] = &[
+    SCOPE_MAIL_READ,
+    SCOPE_MAIL_DRAFT,
+    SCOPE_MAIL_ORGANIZE,
+    SCOPE_MAIL_SEND,
+    SCOPE_CALENDAR_READ,
+    SCOPE_CALENDAR_WRITE,
+    SCOPE_TASKS_READ,
+    SCOPE_TASKS_WRITE,
+];
 
 /// Whether a token's scope list makes it an MCP token.
 pub fn is_mcp(scope: &str) -> bool {

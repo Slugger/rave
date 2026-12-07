@@ -1,0 +1,297 @@
+//! CalDAV task lists end to end against the CalDAV accounts' fake server
+//! (`calendar::caldav_accounts::tests`): the Tasks switch, sync, writes with
+//! If-Match and If-None-Match, the three-way merge on a 412, conflicts, and
+//! detaching lists that go away.
+
+use super::*;
+use crate::calendar::caldav_accounts::tests::{fixture, serve, standard, Fake, Fixture, Mode, USER};
+use crate::tasks::{create_with, delete_with, move_with, update_with, Backends};
+
+fn todo(uid: &str, summary: &str, extra: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Other//Tasks//EN\r\nBEGIN:VTODO\r\nUID:{uid}\r\nDTSTAMP:20270101T000000Z\r\nSUMMARY:{summary}\r\n{extra}END:VTODO\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+/// The standard fake (a Work calendar and a Tasks list) with a second task
+/// list and two tasks.
+fn with_tasks() -> Fake {
+    let mut f = standard(Mode::Basic, true);
+    f.calendar("chores", "Chores", "VTODO", false);
+    f.put("tasks", "milk.ics", &todo("milk@example.com", "Buy milk", "X-OTHER-APP:keep me\r\nCATEGORIES:Shop\r\nDUE;VALUE=DATE:20270310\r\n"));
+    f.put("chores", "dishes.ics", &todo("dishes@example.com", "Dishes", ""));
+    f
+}
+
+fn backends(f: &Fixture) -> Backends<'_> {
+    Backends { caldav: Some(f.svc.as_ref()), google: None }
+}
+
+async fn on(f: &Fixture, base: &str) -> i64 {
+    let id = f.add(base, crate::calendar::caldav_accounts::tests::PASSWORD).await.unwrap();
+    f.svc.set_tasks(USER, id, true, true).await.unwrap();
+    f.sync(id).await.unwrap();
+    id
+}
+
+async fn all(f: &Fixture) -> Vec<store::TaskView> {
+    db::pool::with_user_db(&f.pool, USER, |c| store::tasks(c, &store::Filter::default())).await.unwrap()
+}
+
+async fn lists(f: &Fixture) -> Vec<store::ListView> {
+    db::pool::with_user_db(&f.pool, USER, store::lists).await.unwrap()
+}
+
+fn titled<'a>(tasks: &'a [store::TaskView], title: &str) -> &'a store::TaskView {
+    tasks.iter().find(|t| t.title == title).unwrap_or_else(|| panic!("{title} in {tasks:?}"))
+}
+
+#[tokio::test]
+async fn the_tasks_switch_finds_vtodo_lists_and_syncs_them() {
+    let (base, _fake) = serve(with_tasks()).await;
+    let f = fixture();
+    let id = on(&f, &base).await;
+    let v = f.view(id).await;
+    assert!(v.tasks.enabled);
+    assert_eq!(v.tasks.status.as_deref(), Some("ok"));
+    let mut names: Vec<(&str, bool, i64)> = v.tasks.lists.iter().map(|l| (l.name.as_str(), l.enabled, l.tasks)).collect();
+    names.sort();
+    assert_eq!(names, [("Chores", true, 1), ("Tasks", true, 1)]);
+    // The event calendar is not a task list, and the task lists are not calendars.
+    assert_eq!(v.calendars.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Work"]);
+
+    let ls = lists(&f).await;
+    assert!(ls.iter().any(|l| l.kind == "caldav" && l.account.as_deref() == Some("Work server") && l.features.priority));
+    let tasks = all(&f).await;
+    let milk = titled(&tasks, "Buy milk");
+    assert_eq!((milk.due.as_deref(), milk.due_all_day), (Some("2027-03-10"), true));
+}
+
+#[tokio::test]
+async fn an_account_without_task_lists_says_so() {
+    let mut fake = Fake::new(Mode::Basic);
+    fake.calendar("work", "Work", "VEVENT", true);
+    let (base, _fake) = serve(fake).await;
+    let f = fixture();
+    let id = f.add(&base, crate::calendar::caldav_accounts::tests::PASSWORD).await.unwrap();
+    match f.svc.set_tasks(USER, id, true, true).await {
+        Err(crate::calendar::caldav_accounts::contacts::EnableError::Discovery(fail)) => assert_eq!(fail.code, codes::NO_TASKS),
+        other => panic!("{other:?}"),
+    }
+    assert!(!f.view(id).await.tasks.enabled);
+}
+
+#[tokio::test]
+async fn writes_go_to_the_server_with_preconditions_and_keep_what_others_wrote() {
+    let (base, fake) = serve(with_tasks()).await;
+    let f = fixture();
+    let _id = on(&f, &base).await;
+    let b = backends(&f);
+    let milk = titled(&all(&f).await, "Buy milk").clone();
+
+    // A change: If-Match, only SUMMARY touched.
+    let t = update_with(&b, &f.pool, USER, &milk.id, &Patch { title: Some("Buy oat milk".into()), ..Patch::default() }).await.unwrap();
+    assert_eq!(t.title, "Buy oat milk");
+    {
+        let st = fake.lock().unwrap();
+        let data = &st.cals["tasks"].objects["milk.ics"].data;
+        assert!(data.contains("SUMMARY:Buy oat milk") && data.contains("X-OTHER-APP:keep me") && data.contains("CATEGORIES:Shop"), "{data}");
+        let w = st.writes.last().unwrap();
+        assert_eq!((w.0.as_str(), w.2.as_deref()), ("PUT", Some("\"1\"")));
+    }
+
+    // Ticked off.
+    let t = update_with(&b, &f.pool, USER, &milk.id, &Patch { completed: Some(true), ..Patch::default() }).await.unwrap();
+    assert!(t.completed && t.completed_at.is_some());
+    assert!(fake.lock().unwrap().cals["tasks"].objects["milk.ics"].data.contains("STATUS:COMPLETED"));
+
+    // A new task: If-None-Match: *, a subtask of milk.
+    let list = milk.list_id;
+    let p = Patch { title: Some("Ask the neighbours".into()), parent_uid: Some(Some(milk.uid.clone())), ..Patch::default() };
+    let child = create_with(&b, &f.pool, USER, list, &p).await.unwrap();
+    assert_eq!(child.parent_id.as_deref(), Some(milk.id.as_str()));
+    {
+        let st = fake.lock().unwrap();
+        let w = st.writes.last().unwrap();
+        assert_eq!((w.0.as_str(), w.3.as_deref()), ("PUT", Some("*")));
+        assert!(st.cals["tasks"].objects.values().any(|o| o.data.contains("RELATED-TO;RELTYPE=PARENT:milk@example.com")));
+    }
+
+    // Deleted there too.
+    delete_with(&b, &f.pool, USER, &child.id).await.unwrap();
+    assert_eq!(fake.lock().unwrap().cals["tasks"].objects.len(), 1);
+    assert!(all(&f).await.iter().all(|t| t.id != child.id));
+}
+
+#[tokio::test]
+async fn a_412_applies_only_the_users_fields_or_is_a_conflict() {
+    let (base, fake) = serve(with_tasks()).await;
+    let f = fixture();
+    let _id = on(&f, &base).await;
+    let b = backends(&f);
+    let milk = titled(&all(&f).await, "Buy milk").clone();
+
+    // Someone adds notes and a priority on the server; Rave does not know yet.
+    fake.lock().unwrap().put("tasks", "milk.ics", &todo("milk@example.com", "Buy milk", "X-OTHER-APP:keep me\r\nDESCRIPTION:From the corner shop\r\nPRIORITY:1\r\nDUE;VALUE=DATE:20270310\r\n"));
+    // The user changes the title: 412, the server's copy read, only the title applied.
+    let t = update_with(&b, &f.pool, USER, &milk.id, &Patch { title: Some("Buy milk and bread".into()), ..Patch::default() }).await.unwrap();
+    assert_eq!((t.title.as_str(), t.notes.as_str(), t.priority), ("Buy milk and bread", "From the corner shop", 1), "the server's fields kept");
+    let data = fake.lock().unwrap().cals["tasks"].objects["milk.ics"].data.clone();
+    assert!(data.contains("DESCRIPTION:From the corner shop") && data.contains("PRIORITY:1") && data.contains("SUMMARY:Buy milk and bread"));
+
+    // Both change the title: a conflict; the server's copy is what Rave shows.
+    fake.lock().unwrap().put("tasks", "milk.ics", &todo("milk@example.com", "Buy soy milk", ""));
+    let r = update_with(&b, &f.pool, USER, &milk.id, &Patch { title: Some("Buy goat milk".into()), ..Patch::default() }).await;
+    assert_eq!(r.unwrap_err(), TaskError::Conflict { fresh: None });
+    assert_eq!(titled(&all(&f).await, "Buy soy milk").id, milk.id);
+    assert!(fake.lock().unwrap().cals["tasks"].objects["milk.ics"].data.contains("SUMMARY:Buy soy milk"), "nothing overwritten");
+
+    // The server's copy gone meanwhile: gone in Rave too.
+    fake.lock().unwrap().delete("tasks", "milk.ics");
+    let r = update_with(&b, &f.pool, USER, &milk.id, &Patch { notes: Some("x".into()), ..Patch::default() }).await;
+    assert_eq!(r.unwrap_err(), TaskError::Gone);
+    assert!(all(&f).await.iter().all(|t| t.id != milk.id));
+}
+
+#[tokio::test]
+async fn read_only_lists_refuse_writes() {
+    let mut fake = with_tasks();
+    fake.cals.get_mut("chores").unwrap().writable = false;
+    let (base, fake) = serve(fake).await;
+    let f = fixture();
+    let _id = on(&f, &base).await;
+    let dishes = titled(&all(&f).await, "Dishes").clone();
+    assert!(!dishes.can_write);
+    let r = update_with(&backends(&f), &f.pool, USER, &dishes.id, &Patch { completed: Some(true), ..Patch::default() }).await;
+    assert_eq!(r.unwrap_err(), TaskError::ReadOnly);
+    assert!(fake.lock().unwrap().writes.is_empty());
+}
+
+#[tokio::test]
+async fn a_list_the_server_drops_is_kept_as_a_list_of_raves_own() {
+    let (base, fake) = serve(with_tasks()).await;
+    let f = fixture();
+    let id = on(&f, &base).await;
+    fake.lock().unwrap().cals.remove("chores");
+    f.sync(id).await.unwrap();
+    let ls = lists(&f).await;
+    let kept = ls.iter().find(|l| l.name == "Chores (from Work server)").expect("detached list");
+    assert!(kept.detached && kept.kind == "local" && kept.can_write);
+    let dishes = titled(&all(&f).await, "Dishes").clone();
+    assert_eq!(dishes.list_id, kept.id);
+    // It is Rave's own now: edited here, nothing sent.
+    let writes = fake.lock().unwrap().writes.len();
+    let t = update_with(&backends(&f), &f.pool, USER, &dishes.id, &Patch { completed: Some(true), ..Patch::default() }).await.unwrap();
+    assert!(t.completed);
+    assert_eq!(fake.lock().unwrap().writes.len(), writes);
+    assert!(!f.view(id).await.tasks.lists.iter().any(|l| l.name == "Chores"));
+}
+
+#[tokio::test]
+async fn a_server_that_is_down_or_lists_nothing_removes_nothing() {
+    let (base, fake) = serve(with_tasks()).await;
+    let f = fixture();
+    let id = on(&f, &base).await;
+    let before = all(&f).await.len();
+    fake.lock().unwrap().down = true;
+    assert!(f.sync(id).await.is_err());
+    assert_eq!(all(&f).await.len(), before);
+    fake.lock().unwrap().down = false;
+    // An empty listing while lists are known: taken as a glitch.
+    let saved: Vec<_> = {
+        let mut st = fake.lock().unwrap();
+        let keys: Vec<String> = st.cals.iter().filter(|(_, c)| c.comp == "VTODO").map(|(k, _)| k.clone()).collect();
+        keys.into_iter().map(|k| (k.clone(), st.cals.remove(&k).unwrap())).collect()
+    };
+    f.sync(id).await.unwrap();
+    assert_eq!(all(&f).await.len(), before);
+    assert!(lists(&f).await.iter().all(|l| !l.detached));
+    fake.lock().unwrap().cals.extend(saved);
+}
+
+#[tokio::test]
+async fn switching_off_keeps_the_tasks_unless_asked_and_never_touches_the_server() {
+    let (base, fake) = serve(with_tasks()).await;
+    let f = fixture();
+    let id = on(&f, &base).await;
+    let chores = f.view(id).await.tasks.lists.iter().find(|l| l.name == "Chores").unwrap().id;
+
+    // One list off, kept.
+    f.svc.set_task_list(USER, id, chores, false, true).await.unwrap();
+    let v = f.view(id).await;
+    assert!(v.tasks.lists.iter().any(|l| l.id == chores && !l.enabled && l.tasks == 0), "listed, off, empty");
+    assert!(lists(&f).await.iter().any(|l| l.name == "Chores (from Work server)"));
+    assert!(titled(&all(&f).await, "Dishes").can_write);
+    // On again: synced afresh (the kept copy stays as it is).
+    f.svc.set_task_list(USER, id, chores, true, true).await.unwrap();
+    f.sync(id).await.unwrap();
+    assert_eq!(all(&f).await.iter().filter(|t| t.title == "Dishes").count(), 2);
+
+    // Tasks off, removed from Rave: gone here, still on the server.
+    f.svc.set_tasks(USER, id, false, false).await.unwrap();
+    let left: Vec<String> = all(&f).await.into_iter().map(|t| t.title).collect();
+    assert_eq!(left, ["Dishes"], "only the copy kept before");
+    assert!(!f.view(id).await.tasks.enabled);
+    let st = fake.lock().unwrap();
+    assert!(st.writes.is_empty(), "nothing deleted on the server: {:?}", st.writes);
+    assert_eq!(st.cals["tasks"].objects.len() + st.cals["chores"].objects.len(), 2);
+}
+
+#[tokio::test]
+async fn removing_the_account_keeps_its_tasks_by_default() {
+    for keep in [true, false] {
+        let (base, fake) = serve(with_tasks()).await;
+        let f = fixture();
+        let id = on(&f, &base).await;
+        db::pool::with_user_db(&f.pool, USER, move |c| crate::calendar::caldav_accounts::delete_keeping_tasks(c, id, keep)).await.unwrap();
+        let names: Vec<String> = lists(&f).await.into_iter().filter(|l| l.detached).map(|l| l.name).collect();
+        if keep {
+            assert_eq!(names.len(), 2, "{names:?}");
+            assert_eq!(all(&f).await.len(), 2);
+        } else {
+            assert!(names.is_empty());
+            assert!(all(&f).await.is_empty());
+        }
+        assert!(fake.lock().unwrap().writes.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn the_mail_link_survives_a_client_that_drops_it() {
+    let (base, fake) = serve(with_tasks()).await;
+    let f = fixture();
+    let id = on(&f, &base).await;
+    let list = lists(&f).await.into_iter().find(|l| l.name == "Tasks" && l.kind == "caldav").unwrap().id;
+    let p = Patch {
+        title: Some("Answer the offer".into()),
+        mail: Some(Some(vtodo::MailLink { message_id: Some("<offer@example.com>".into()), folder: Some("INBOX".into()), uid: Some(7) })),
+        ..Patch::default()
+    };
+    let t = create_with(&backends(&f), &f.pool, USER, list, &p).await.unwrap();
+    // Another app rewrites the task without Rave's property (and with an empty description).
+    let name = {
+        let st = fake.lock().unwrap();
+        st.cals["tasks"].objects.iter().find(|(_, o)| o.data.contains("X-RAVE-MESSAGE")).unwrap().0.clone()
+    };
+    let uid = t.uid.clone();
+    fake.lock().unwrap().put("tasks", &name, &todo(&uid, "Answer the offer today", "DESCRIPTION:\r\n"));
+    f.sync(id).await.unwrap();
+    let t = titled(&all(&f).await, "Answer the offer today").clone();
+    let m = t.mail.expect("kept");
+    assert_eq!((m.message_id.as_deref(), m.folder.as_deref(), m.uid), (Some("<offer@example.com>"), Some("INBOX"), Some(7)));
+}
+
+#[tokio::test]
+async fn a_task_moves_between_a_local_list_and_a_caldav_list() {
+    let (base, fake) = serve(with_tasks()).await;
+    let f = fixture();
+    let _id = on(&f, &base).await;
+    let b = backends(&f);
+    let local = db::pool::with_user_db(&f.pool, USER, store::ensure_default_list).await.unwrap();
+    let t = create_with(&b, &f.pool, USER, local, &Patch { title: Some("Book the venue".into()), priority: Some(1), ..Patch::default() }).await.unwrap();
+    let chores = lists(&f).await.into_iter().find(|l| l.name == "Chores").unwrap().id;
+    let moved = move_with(&b, &f.pool, USER, &t.id, chores, &Patch::default()).await.unwrap();
+    assert_eq!((moved.list_id, moved.priority), (chores, 1));
+    assert!(fake.lock().unwrap().cals["chores"].objects.values().any(|o| o.data.contains("SUMMARY:Book the venue")));
+    assert!(all(&f).await.iter().all(|x| x.id != t.id), "the local copy is gone");
+}
