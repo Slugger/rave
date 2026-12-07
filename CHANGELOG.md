@@ -297,6 +297,12 @@ The fixes:
   login again; when two-step verification had been reset meanwhile, that made a session the page
   ignored. The page now takes it as the completed sign-in.
 
+### Thanks
+
+- [@meiser79](https://github.com/meiser79) for the first contribution: several addresses per connected account (#3).
+- [@ruhanirabin](https://github.com/ruhanirabin) for testing the Proxmox installer and reporting what went wrong (#2): the installer's error reporting, fetched mail's read state over LMTP and passkeys as a second factor all came from it.
+- Everyone on Reddit who tried the demo and said what was missing, among them the Gmail-style keyboard shortcuts and Proton Mail Bridge as a connected account.
+
 ## [0.8.0] – 2026-12-07
 
 ### Added
