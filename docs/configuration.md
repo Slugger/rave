@@ -184,7 +184,7 @@ The guarantee holds when either is true:
   LXC install have one);
 - the **mail server accepts one spelling** of each user apart from case.
   `LOGIN_REQUIRE_ADDRESS=true` covers the common case of a bare name for an
-  address; other aliases (`erik.ekblad@` for `erik@`) are the mail server's
+  address; other aliases (`erik.lind@` for `erik@`) are the mail server's
   configuration to avoid.
 
 Removing a user removes every data directory of the login (`rav-email-server
