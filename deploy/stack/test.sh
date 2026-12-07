@@ -253,12 +253,16 @@ sleep 3
 provider_mail anna-ext@provider.test "Your invoice 42" inv42
 provider_mail anna-ext@provider.test "Hello anna" hello-anna
 provider_mail bob-ext@provider.test "Hello bob" hello-bob
+# Read at the provider already: it must arrive read here (X-Rave-Flags + sieve_before).
+dc exec -T provider doveadm flags add -u bob-ext@provider.test '\Seen' mailbox INBOX all >/dev/null 2>&1
 for u in anna bob; do
   api "$u" -X POST "$API/fetch-accounts/$(jq -r .id "$TMP/acct-$u.json")/fetch" >/dev/null || true
 done
 check "fetch + LMTP: anna's mail delivered" wait_for 90 mailbox_has anna@example.test INBOX 1
 check "fetch + LMTP + Sieve: the invoice filed into Bills" wait_for 60 mailbox_has anna@example.test Bills 1
 check "fetch + LMTP: bob's mail delivered" wait_for 60 mailbox_has bob@example.test INBOX 1
+check "fetch + LMTP: mail read at the provider arrives read" bash -c "docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot doveadm fetch -u bob@example.test flags mailbox INBOX | grep -q Seen"
+check "fetch + LMTP: unread mail stays unread" bash -c "! docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot doveadm fetch -u anna@example.test flags mailbox INBOX | grep -q Seen"
 check "Sieve imap4flags: the invoice is flagged" bash -c "docker compose --progress quiet --project-directory '$STACK_DIR' exec -T dovecot doveadm fetch -u anna@example.test flags mailbox Bills | grep -q Flagged"
 check "Rave shows anna her mail" wait_for 30 bash -c "$(declare -f api folder_id subjects); $(declare -p ACCOUNT TMP API); subjects anna INBOX | grep -qx 'Hello anna'"
 check "Rave shows anna the filed invoice, starred" wait_for 30 bash -c "$(declare -f api folder_id flags_of); $(declare -p ACCOUNT TMP API); [[ \$(flags_of anna Bills 'Your invoice 42') == *Flagged* ]]"

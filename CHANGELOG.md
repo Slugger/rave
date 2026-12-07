@@ -6,6 +6,17 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Fixed
+
+- **Fetched mail keeps its read state with LMTP** ([other-accounts.md](docs/other-accounts.md)):
+  mail delivered over LMTP (the Docker stack's and the LXC install's default) arrived unread and
+  unstarred even when it was read, starred or answered at the source. Rave now puts the flags in an
+  `X-Rave-Flags` header (removing any copy the message came with, so a sender cannot mark their
+  own mail read), and a `sieve_before` script the stack and the LXC install set up turns it into
+  flags before the user's filters run; the filters' `fileinto` and keep store them. Existing LXC
+  installs get it by running `install.sh` again, the stack with the updated `dovecot/` files. Mail
+  already fetched is not changed.
+
 ## [0.8.0] – 2026-12-07
 
 ### Added

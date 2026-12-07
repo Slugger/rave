@@ -409,6 +409,13 @@ sieve_script personal {
   path = ~/sieve
   active_path = ~/.dovecot.sieve
 }
+# Before the user's own script: fetched mail keeps its read, starred and
+# answered state (Rave's X-Rave-Flags header, written below).
+sieve_script rave_flags {
+  type = before
+  driver = file
+  path = /etc/dovecot/sieve/rave-flags.sieve
+}
 # No outgoing mail server: Sieve cannot send (Rave has its own vacation responder).
 sieve_extensions {
   vacation = no
@@ -428,6 +435,19 @@ service doveadm {
 EOF
 (umask 077 && printf 'doveadm_api_key = %s\n' "$DOVEADM_KEY" >/etc/dovecot/rave-secrets.conf)
 chmod 0600 /etc/dovecot/rave-secrets.conf
+# The sieve_before script (the same as the Docker stack's, dovecot/start.sh):
+# Rave puts X-Rave-Flags on the fetched mail it delivers over LMTP, after
+# removing any copy a message came with. Compiled here, as Dovecot cannot
+# write next to it while delivering.
+mkdir -p /etc/dovecot/sieve
+cat >/etc/dovecot/sieve/rave-flags.sieve <<'SIEVE'
+# Written by Rave's install.sh (deploy/lxc); rerunning it rewrites this file.
+require "imap4flags";
+if header :contains "X-Rave-Flags" "seen" { addflag "\\Seen"; }
+if header :contains "X-Rave-Flags" "flagged" { addflag "\\Flagged"; }
+if header :contains "X-Rave-Flags" "answered" { addflag "\\Answered"; }
+SIEVE
+sievec /etc/dovecot/sieve/rave-flags.sieve || die "Dovecot does not accept the flags script (/etc/dovecot/sieve/rave-flags.sieve)"
 doveconf -n >/dev/null || die "Dovecot does not accept the configuration (doveconf -n)"
 systemctl enable -q dovecot
 systemctl restart dovecot

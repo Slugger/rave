@@ -97,4 +97,19 @@ if [ "$(stat -c %u /srv/vmail)" = 0 ]; then
   chmod 0750 /srv/vmail
 fi
 
+# The sieve_before script that keeps fetched mail's read, starred and
+# answered state (dovecot.conf, "Sieve and ManageSieve"; the same script as
+# deploy/lxc/install.sh's). Compiled here: Dovecot cannot write next to it
+# while delivering.
+mkdir -p /etc/dovecot/sieve
+cat > /etc/dovecot/sieve/rave-flags.sieve <<'SIEVE'
+# Written by start.sh. Rave puts X-Rave-Flags on the fetched mail it
+# delivers over LMTP (and removes any copy a message came with).
+require "imap4flags";
+if header :contains "X-Rave-Flags" "seen" { addflag "\\Seen"; }
+if header :contains "X-Rave-Flags" "flagged" { addflag "\\Flagged"; }
+if header :contains "X-Rave-Flags" "answered" { addflag "\\Answered"; }
+SIEVE
+/dovecot/bin/sievec /etc/dovecot/sieve/rave-flags.sieve || fail "the flags script (rave-flags.sieve) does not compile"
+
 exec /dovecot/sbin/dovecot -F
