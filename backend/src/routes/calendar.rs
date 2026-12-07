@@ -790,6 +790,7 @@ pub struct RespondBody {
 pub async fn respond(
     Extension(session): Extension<SessionState>,
     services: crate::routes::AppServices,
+    gate: Option<Extension<crate::routes::messages::invite::MailGate>>,
     Path(id): Path<String>,
     Json(body): Json<RespondBody>,
 ) -> Result<Response, AppError> {
@@ -806,13 +807,14 @@ pub async fn respond(
         };
         let me = my_addresses(&services.db_pool_manager, &session).await;
         let done = caldav_service()?.respond(&session.user_hash, &id, answer.as_str(), &me).await.map_err(caldav_refusal)?;
-        let via = if done.scheduled {
-            "caldav"
+        let (via, organizer) = if done.scheduled {
+            ("caldav", None)
         } else {
-            crate::routes::messages::invite::mail_reply(&services, &session, &done.ics, &done.attendee, answer).await?;
-            "mail"
+            let gate = gate.as_ref().map(|Extension(g)| g);
+            let organizer = crate::routes::messages::invite::mail_reply(&services, &session, &done.ics, &done.attendee, answer, gate).await?;
+            ("mail", Some(organizer))
         };
-        return Ok(Json(serde_json::json!({ "status": "ok", "response": body.response, "via": via })).into_response());
+        return Ok(Json(serde_json::json!({ "status": "ok", "response": body.response, "via": via, "organizer": organizer })).into_response());
     }
     let (account_id, event_id) =
         crate::calendar::google::parse_id(&id).ok_or_else(|| AppError::BadRequest("Only Google and CalDAV events can be answered here".to_string()))?;
@@ -821,5 +823,5 @@ pub async fn respond(
     g.respond(&services.db_pool_manager, &session.user_hash, account_id, &event_id, &body.response)
         .await
         .map_err(AppError::BadRequest)?;
-    Ok(Json(serde_json::json!({ "status": "ok", "response": body.response })).into_response())
+    Ok(Json(serde_json::json!({ "status": "ok", "response": body.response, "via": "google" })).into_response())
 }

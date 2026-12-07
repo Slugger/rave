@@ -13,6 +13,9 @@ pub struct AppToken {
     pub scope: String,
     pub created_at: i64,
     pub last_used_at: Option<i64>,
+    /// An agent (MCP) token unused for 90 days: it no longer works
+    /// (`crate::auth::app_tokens::idle_expired`).
+    pub expired: bool,
 }
 
 /// What a bearer request needs to check a token.
@@ -24,6 +27,8 @@ pub struct StoredToken {
     pub login: String,
     pub scope: String,
     pub secret_sha256: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
 }
 
 pub struct NewToken<'a> {
@@ -56,6 +61,7 @@ pub fn create(conn: &Connection, t: &NewToken, max: u32) -> Result<bool, String>
 
 /// The user's tokens, newest first.
 pub fn list(conn: &Connection, user_hash: &str) -> Result<Vec<AppToken>, String> {
+    let now = chrono::Utc::now().timestamp();
     let mut stmt = conn
         .prepare(
             "SELECT id, name, scope, created_at, last_used_at FROM app_tokens
@@ -64,7 +70,9 @@ pub fn list(conn: &Connection, user_hash: &str) -> Result<Vec<AppToken>, String>
         .map_err(sql)?;
     let rows = stmt
         .query_map([user_hash], |r| {
-            Ok(AppToken { id: r.get(0)?, name: r.get(1)?, scope: r.get(2)?, created_at: r.get(3)?, last_used_at: r.get(4)? })
+            let (scope, created_at, last_used_at): (String, i64, Option<i64>) = (r.get(2)?, r.get(3)?, r.get(4)?);
+            let expired = crate::auth::app_tokens::idle_expired(&scope, created_at, last_used_at, now);
+            Ok(AppToken { id: r.get(0)?, name: r.get(1)?, scope, created_at, last_used_at, expired })
         })
         .map_err(sql)?;
     rows.collect::<Result<_, _>>().map_err(sql)
@@ -72,7 +80,7 @@ pub fn list(conn: &Connection, user_hash: &str) -> Result<Vec<AppToken>, String>
 
 pub fn find(conn: &Connection, id: &str) -> Result<Option<StoredToken>, String> {
     conn.query_row(
-        "SELECT id, name, user_hash, login, scope, secret_sha256 FROM app_tokens WHERE id = ?1",
+        "SELECT id, name, user_hash, login, scope, secret_sha256, created_at, last_used_at FROM app_tokens WHERE id = ?1",
         [id],
         |r| {
             Ok(StoredToken {
@@ -82,6 +90,8 @@ pub fn find(conn: &Connection, id: &str) -> Result<Option<StoredToken>, String> 
                 login: r.get(3)?,
                 scope: r.get(4)?,
                 secret_sha256: r.get(5)?,
+                created_at: r.get(6)?,
+                last_used_at: r.get(7)?,
             })
         },
     )
@@ -195,6 +205,27 @@ mod tests {
             assert!(exists(c, "badge")? && exists(c, "other")?);
             assert!(!exists(c, "agent")?);
             assert_eq!(find(c, "badge")?.unwrap().name, "Laptop");
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn agent_tokens_unused_for_ninety_days_list_as_expired() {
+        let db = ServerDb::open_in_memory();
+        let now = chrono::Utc::now().timestamp();
+        let old = now - crate::auth::app_tokens::MCP_IDLE_EXPIRY_SECS - 60;
+        with_server_db(&db, move |c| {
+            assert!(create(c, &NewToken { scope: "mail.read", ..new("stale", "aa11", old) }, 10)?);
+            assert!(create(c, &NewToken { scope: "mail.read", ..new("used", "aa11", old) }, 10)?);
+            assert!(create(c, &new("badge", "aa11", old), 10)?);
+            touch(c, "used", now - 3600, 300)?;
+            let tokens = list(c, "aa11")?;
+            let expired = |id: &str| tokens.iter().find(|t| t.id == id).unwrap().expired;
+            assert!(expired("stale"));
+            assert!(!expired("used"), "used recently");
+            assert!(!expired("badge"), "badge tokens do not expire");
             Ok(())
         })
         .await

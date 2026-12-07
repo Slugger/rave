@@ -52,6 +52,16 @@ pub fn mcp_scope_list(requested: &[String]) -> Result<String, String> {
 /// Tokens one user may have.
 pub const MAX_PER_USER: u32 = 10;
 
+/// An agent (MCP) token unused this long stops working (seconds; 90 days).
+/// Badge tokens do not expire: they read only the unread count.
+pub const MCP_IDLE_EXPIRY_SECS: i64 = 90 * 24 * 3600;
+
+/// Whether a token has expired for lack of use: an MCP token whose last use
+/// (or creation, if never used) is more than [`MCP_IDLE_EXPIRY_SECS`] ago.
+pub fn idle_expired(scope: &str, created_at: i64, last_used_at: Option<i64>, now: i64) -> bool {
+    is_mcp(scope) && last_used_at.unwrap_or(created_at).max(created_at) < now - MCP_IDLE_EXPIRY_SECS
+}
+
 /// A new token: its id, the whole token (shown once) and the secret's hash.
 pub struct Minted {
     pub id: String,
@@ -91,9 +101,11 @@ pub fn has_scope(scope: &str, wanted: &str) -> bool {
 }
 
 /// Failed bearer authentications per client address: after `max` within
-/// `window`, the address is refused (429) until the window has passed, without
-/// looking the token up. Guessing a 256-bit secret is hopeless anyway; this
-/// keeps a misconfigured or hostile client from hammering the database.
+/// `window`, further failures from the address get 429 instead of 401 until
+/// the window has passed. Only failures are throttled: a genuine token still
+/// works from a blocked address, so guesses from someone sharing it (a NAT, a
+/// proxy) cannot lock the token's owner out. Guessing a 256-bit secret is
+/// hopeless anyway; this tells a misconfigured client to back off.
 pub struct FailureLimiter {
     max: u32,
     window: Duration,
@@ -169,14 +181,18 @@ pub struct VerifiedToken {
 pub enum BearerRefusal {
     /// Too many failures from this address: 429.
     RateLimited,
-    /// No token, a wrong or revoked one, or its user is shut down or disabled: 401.
+    /// No token, a wrong or revoked one, or its user is shut down, disabled
+    /// or has to change their password first: 401.
     Invalid,
+    /// An agent token unused for [`MCP_IDLE_EXPIRY_SECS`]: 401 (the user makes a new one).
+    Expired,
 }
 
 /// Check `Authorization: Bearer rave_…` (the badge API and MCP share this):
 /// the token exists and its secret matches, its user may still be read.
-/// Guesses count against the address's failure limiter; the scope is the
-/// caller's to check.
+/// Failures count against the address's failure limiter, and once it is
+/// blocked they are answered 429; a genuine token passes regardless. The
+/// scope is the caller's to check.
 pub async fn verify_bearer(
     headers: &axum::http::HeaderMap,
     ip: IpAddr,
@@ -184,9 +200,13 @@ pub async fn verify_bearer(
     server_db: &std::sync::Arc<crate::db::server::ServerDb>,
     pool: &crate::db::pool::DbPoolManager,
 ) -> Result<VerifiedToken, BearerRefusal> {
-    if state.limiter.blocked(ip) {
-        return Err(BearerRefusal::RateLimited);
-    }
+    let refuse = || {
+        if state.limiter.blocked(ip) {
+            return BearerRefusal::RateLimited;
+        }
+        state.limiter.fail(ip);
+        BearerRefusal::Invalid
+    };
     let presented = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -195,18 +215,21 @@ pub async fn verify_bearer(
         .and_then(parse)
         .map(|(id, secret)| (id.to_string(), hash_secret(secret)));
     let Some((id, hash)) = presented else {
-        state.limiter.fail(ip);
-        return Err(BearerRefusal::Invalid);
+        return Err(refuse());
     };
     let stored = crate::db::server::with_server_db(server_db, move |c| crate::db::app_tokens::find(c, &id)).await.ok().flatten();
     let Some(stored) = stored.filter(|t| same_hash(&t.secret_sha256, &hash)) else {
-        state.limiter.fail(ip);
         tracing::debug!(%ip, "App token refused");
-        return Err(BearerRefusal::Invalid);
+        return Err(refuse());
     };
-    // Shut down or disabled: genuine, but no longer good (not a guess, not counted).
-    if pool.gate().is_closed(&stored.user_hash) || pool.flags().is_disabled(&stored.login) {
+    // Genuine, but no longer good (not a guess, not counted): the user is
+    // shut down or disabled, or an administrator set a new password the user
+    // has to replace first.
+    if pool.gate().is_closed(&stored.user_hash) || pool.flags().is_disabled(&stored.login) || pool.flags().must_change(&stored.login) {
         return Err(BearerRefusal::Invalid);
+    }
+    if idle_expired(&stored.scope, stored.created_at, stored.last_used_at, chrono::Utc::now().timestamp()) {
+        return Err(BearerRefusal::Expired);
     }
     Ok(VerifiedToken { id: stored.id, name: stored.name, user_hash: stored.user_hash, login: stored.login, scope: stored.scope })
 }
@@ -268,5 +291,16 @@ mod tests {
         l.fail(a);
         std::thread::sleep(Duration::from_millis(5));
         assert!(!l.blocked(a), "the window passed");
+    }
+
+    #[test]
+    fn only_agent_tokens_expire_when_idle() {
+        let now = 1_000_000_000;
+        let old = now - MCP_IDLE_EXPIRY_SECS - 1;
+        assert!(idle_expired("mail.read", old, None, now), "never used");
+        assert!(idle_expired("mail.read", old - 10, Some(old), now));
+        assert!(!idle_expired("mail.read", old, Some(now - 10), now), "used lately");
+        assert!(!idle_expired("mail.read", now - 10, None, now), "new");
+        assert!(!idle_expired(SCOPE_UNREAD, old, None, now), "badge tokens never expire");
     }
 }

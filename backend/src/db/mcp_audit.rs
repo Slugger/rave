@@ -1,13 +1,17 @@
 //! The AI agents' audit log (table `mcp_audit`, V088): one row per MCP tool
-//! call, shown in Settings → AI agents. See `crate::mcp`.
+//! call, shown in Settings → AI agents; and the suspension of agents after
+//! the mail server rejected the kept login (`mcp_suspension`, V090). See
+//! `crate::mcp`.
 
 use rusqlite::{Connection, params};
 use serde::Serialize;
 
 /// Rows are kept this long (seconds).
 pub const KEEP_SECS: i64 = 30 * 24 * 3600;
-/// And at most this many, newest kept.
-pub const MAX_ROWS: i64 = 5000;
+/// And at most this many, newest kept: far more than the rate limits let a
+/// token write in [`KEEP_SECS`] (rate-limited calls write one row a minute),
+/// so a flood of calls cannot push older rows out early.
+pub const MAX_ROWS: i64 = 50_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AuditEntry {
@@ -18,11 +22,14 @@ pub struct AuditEntry {
     pub token_name: String,
     pub tool: String,
     pub args_summary: String,
-    /// "ok" or "error".
+    /// "ok", "error" or "limited" (calls refused by the rate limit: one
+    /// row per token and minute, however many there were).
     pub outcome: String,
     pub result_count: Option<i64>,
     pub error: Option<String>,
     pub duration_ms: i64,
+    /// What a send or an invitation answer went to (JSON; never a body).
+    pub detail: Option<String>,
 }
 
 /// What a tool call adds (the id is the database's).
@@ -32,10 +39,11 @@ pub struct NewEntry<'a> {
     pub token_name: &'a str,
     pub tool: &'a str,
     pub args_summary: &'a str,
-    pub ok: bool,
+    pub outcome: &'a str,
     pub result_count: Option<i64>,
     pub error: Option<&'a str>,
     pub duration_ms: i64,
+    pub detail: Option<&'a str>,
 }
 
 fn sql(e: rusqlite::Error) -> String {
@@ -45,18 +53,19 @@ fn sql(e: rusqlite::Error) -> String {
 /// Record a call, and drop rows past [`KEEP_SECS`] or [`MAX_ROWS`].
 pub fn record(conn: &Connection, e: &NewEntry) -> Result<(), String> {
     conn.execute(
-        "INSERT INTO mcp_audit (at, token_id, token_name, tool, args_summary, outcome, result_count, error, duration_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO mcp_audit (at, token_id, token_name, tool, args_summary, outcome, result_count, error, duration_ms, detail)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             e.at,
             e.token_id,
             e.token_name,
             e.tool,
             e.args_summary,
-            if e.ok { "ok" } else { "error" },
+            e.outcome,
             e.result_count,
             e.error,
-            e.duration_ms
+            e.duration_ms,
+            e.detail
         ],
     )
     .map_err(sql)?;
@@ -73,7 +82,7 @@ pub fn record(conn: &Connection, e: &NewEntry) -> Result<(), String> {
 pub fn recent(conn: &Connection, limit: u32) -> Result<Vec<AuditEntry>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, at, token_id, token_name, tool, args_summary, outcome, result_count, error, duration_ms
+            "SELECT id, at, token_id, token_name, tool, args_summary, outcome, result_count, error, duration_ms, detail
              FROM mcp_audit ORDER BY id DESC LIMIT ?1",
         )
         .map_err(sql)?;
@@ -90,10 +99,28 @@ pub fn recent(conn: &Connection, limit: u32) -> Result<Vec<AuditEntry>, String> 
                 result_count: r.get(7)?,
                 error: r.get(8)?,
                 duration_ms: r.get(9)?,
+                detail: r.get(10)?,
             })
         })
         .map_err(sql)?;
     rows.collect::<Result<_, _>>().map_err(sql)
+}
+
+/// Agents are suspended for the user from `now` (the mail server rejected
+/// the kept login), until [`clear_suspension`].
+pub fn suspend(conn: &Connection, now: i64) -> Result<(), String> {
+    conn.execute("INSERT OR IGNORE INTO mcp_suspension (id, since) VALUES (1, ?1)", [now]).map(|_| ()).map_err(sql)
+}
+
+/// The user signed in to Rave again: agents work again.
+pub fn clear_suspension(conn: &Connection) -> Result<(), String> {
+    conn.execute("DELETE FROM mcp_suspension", []).map(|_| ()).map_err(sql)
+}
+
+/// Since when agents are suspended, if they are.
+pub fn suspended_since(conn: &Connection) -> Result<Option<i64>, String> {
+    use rusqlite::OptionalExtension;
+    conn.query_row("SELECT since FROM mcp_suspension WHERE id = 1", [], |r| r.get(0)).optional().map_err(sql)
 }
 
 #[cfg(test)]
@@ -113,10 +140,11 @@ mod tests {
             token_name: "Laptop",
             tool,
             args_summary: "{}",
-            ok: true,
+            outcome: "ok",
             result_count: Some(3),
             error: None,
             duration_ms: 12,
+            detail: None,
         }
     }
 
@@ -126,12 +154,38 @@ mod tests {
         let now = 2_000_000_000;
         record(&conn, &entry(now - KEEP_SECS - 10, "old")).unwrap();
         record(&conn, &entry(now - 60, "search_mail")).unwrap();
-        record(&conn, &NewEntry { ok: false, error: Some("boom"), result_count: None, ..entry(now, "get_message") }).unwrap();
+        record(&conn, &NewEntry { outcome: "error", error: Some("boom"), result_count: None, ..entry(now, "get_message") }).unwrap();
         let rows = recent(&conn, 10).unwrap();
         assert_eq!(rows.iter().map(|r| r.tool.as_str()).collect::<Vec<_>>(), ["get_message", "search_mail"]);
         assert_eq!(rows[0].outcome, "error");
         assert_eq!(rows[0].error.as_deref(), Some("boom"));
         assert_eq!(rows[1].result_count, Some(3));
         assert_eq!(recent(&conn, 1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_row_cap_keeps_the_newest() {
+        let conn = db();
+        let now = 2_000_000_000;
+        conn.execute_batch("BEGIN").unwrap();
+        for i in 0..MAX_ROWS + 5 {
+            record(&conn, &entry(now - 1000 + (i % 1000), "list_folders")).unwrap();
+        }
+        conn.execute_batch("COMMIT").unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM mcp_audit", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, MAX_ROWS);
+        let min: i64 = conn.query_row("SELECT MIN(id) FROM mcp_audit", [], |r| r.get(0)).unwrap();
+        assert_eq!(min, 6, "the oldest rows went");
+    }
+
+    #[test]
+    fn suspension_until_cleared() {
+        let conn = db();
+        assert_eq!(suspended_since(&conn).unwrap(), None);
+        suspend(&conn, 100).unwrap();
+        suspend(&conn, 200).unwrap();
+        assert_eq!(suspended_since(&conn).unwrap(), Some(100), "the first rejection counts");
+        clear_suspension(&conn).unwrap();
+        assert_eq!(suspended_since(&conn).unwrap(), None);
     }
 }

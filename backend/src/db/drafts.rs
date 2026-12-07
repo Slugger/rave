@@ -81,6 +81,23 @@ pub fn find_by_reply_message_id(conn: &Connection, reply_message_id: &str) -> Re
     }
 }
 
+/// Note the AI agent token (`crate::mcp`) that created the draft: only such
+/// drafts can be sent by an agent's `send_draft`.
+pub fn set_mcp_token(conn: &Connection, uuid: &str, token_id: &str) -> Result<(), String> {
+    conn.execute("UPDATE draft_staging SET mcp_token_id = ?2 WHERE uuid = ?1", params![uuid, token_id])
+        .map(|_| ())
+        .map_err(|e| format!("Failed to mark the draft as an agent's: {e}"))
+}
+
+/// The agent token that created the draft (None: made in Rave, or unknown).
+pub fn mcp_token_of(conn: &Connection, uuid: &str) -> Result<Option<String>, String> {
+    use rusqlite::OptionalExtension;
+    conn.query_row("SELECT mcp_token_id FROM draft_staging WHERE uuid = ?1", params![uuid], |r| r.get::<_, Option<String>>(0))
+        .optional()
+        .map(Option::flatten)
+        .map_err(|e| format!("Failed to read draft_staging: {e}"))
+}
+
 /// Delete a staging record. Cascades to draft_attachments.
 pub fn delete_staging(conn: &Connection, uuid: &str) -> Result<bool, String> {
     let n = conn

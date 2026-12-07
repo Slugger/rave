@@ -67,7 +67,7 @@ async fn authenticate(
         Err(app_tokens::BearerRefusal::RateLimited) => {
             return Err(Box::new(json_error(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED", "Too many failed attempts; wait a few minutes")));
         }
-        Err(app_tokens::BearerRefusal::Invalid) => return Err(Box::new(unauthorized())),
+        Err(app_tokens::BearerRefusal::Invalid | app_tokens::BearerRefusal::Expired) => return Err(Box::new(unauthorized())),
     };
     // A genuine token, but not for this (an MCP token; not a guess, so not counted).
     if !app_tokens::has_scope(&token.scope, app_tokens::SCOPE_UNREAD) {
@@ -497,8 +497,11 @@ mod tests {
             assert_eq!(app.badge("rave_00_guess").await.0, StatusCode::UNAUTHORIZED);
         }
         assert_eq!(app.badge("rave_00_guess").await.0, StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(app.badge(&token).await.0, StatusCode::TOO_MANY_REQUESTS, "refused before any lookup");
         assert!(app.state.limiter.blocked("127.0.0.1".parse().unwrap()));
+        // Only failures are throttled: a genuine token from the same address
+        // still works (someone else's guesses cannot lock its owner out).
+        assert_eq!(app.badge(&token).await.0, StatusCode::OK, "a valid token passes");
+        assert_eq!(app.badge("rave_00_guess").await.0, StatusCode::TOO_MANY_REQUESTS, "guesses stay refused");
     }
 
     #[tokio::test]

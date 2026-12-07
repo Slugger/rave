@@ -14,11 +14,15 @@
 //!   tools the token's scopes allow; calling another is a tool error.
 //! - The tools run the web app's own route handlers (`tools.rs`) as a
 //!   session made for the request: the token's login with the password the
-//!   background watch keeps (`BackgroundWatch::creds`). Without one, tools
-//!   that need the mail server say so; index and calendar tools still work.
+//!   background watch keeps (`BackgroundWatch::creds`), and only when that
+//!   login is for the configured mail server. Without one, tools that need
+//!   the mail server say so; index and calendar tools still work. When the
+//!   mail server rejected the kept login, every tool is refused until the
+//!   user signs in to Rave again ([`suspend_user`]).
 //! - Every tool call is written to the user's audit log (`db::mcp_audit`),
-//!   limited per token (calls per minute, sends per hour), and mail content
-//!   in results is wrapped as untrusted data.
+//!   limited per token (calls per minute, taken before anything else; sends
+//!   per hour; requests in flight), and mail content in results and in
+//!   handler errors is wrapped as untrusted data.
 //! - Off with `MCP_ENABLED=false` (404) and always in DEMO_MODE (403).
 
 pub mod free_time;
@@ -40,7 +44,7 @@ use crate::auth::app_tokens::{self, AppTokenState, BearerRefusal, VerifiedToken}
 use crate::auth::session::SessionState;
 use crate::imap::client::ImapCredentials;
 use crate::routes::auth::json_error;
-use crate::routes::{AppServices, ClientIp};
+use crate::routes::{AppServices, ClientIp, FromTrustedProxy};
 
 /// The protocol version answered unless the client asks for another one we know.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -57,20 +61,50 @@ pub type CredsSource = Arc<dyn Fn(&str) -> Option<ImapCredentials> + Send + Sync
 #[derive(Debug, Clone, Copy)]
 pub struct McpLimits {
     pub calls_per_minute: usize,
+    /// Sends: `send_draft`, and invitation answers that go by mail.
     pub sends_per_hour: usize,
+    /// Requests of one token being handled at the same time.
+    pub concurrent: usize,
 }
 
 impl Default for McpLimits {
     fn default() -> Self {
-        Self { calls_per_minute: 60, sends_per_hour: 10 }
+        Self { calls_per_minute: 60, sends_per_hour: 10, concurrent: 4 }
     }
 }
+
+/// The window of the call limit.
+const CALL_WINDOW: Duration = Duration::from_secs(60);
+/// The window of the send limit.
+const SEND_WINDOW: Duration = Duration::from_secs(3600);
 
 /// Shared by the MCP routes (an `Extension`, in `AppServices`).
 pub struct McpState {
     creds: CredsSource,
     pub limits: McpLimits,
     windows: Mutex<HashMap<(String, &'static str), VecDeque<Instant>>>,
+    /// When a token's last "limited" audit row was written: one per window.
+    limited_logged: Mutex<HashMap<String, Instant>>,
+    /// Requests of each token in flight.
+    in_flight: Mutex<HashMap<String, usize>>,
+}
+
+/// A request in flight for a token (see [`McpState::enter`]).
+pub struct InFlight {
+    state: Arc<McpState>,
+    token: String,
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        let mut map = self.state.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = map.get_mut(&self.token) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                map.remove(&self.token);
+            }
+        }
+    }
 }
 
 impl Default for McpState {
@@ -81,7 +115,49 @@ impl Default for McpState {
 
 impl McpState {
     pub fn new(creds: CredsSource) -> Self {
-        Self { creds, limits: McpLimits::default(), windows: Mutex::new(HashMap::new()) }
+        Self {
+            creds,
+            limits: McpLimits::default(),
+            windows: Mutex::new(HashMap::new()),
+            limited_logged: Mutex::new(HashMap::new()),
+            in_flight: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Start a request for `token`: None when `limits.concurrent` of its
+    /// requests are being handled already. The slot is freed when the guard
+    /// is dropped.
+    pub fn enter(self: &Arc<Self>, token: &str) -> Option<InFlight> {
+        let mut map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        let n = map.entry(token.to_string()).or_insert(0);
+        if *n >= self.limits.concurrent.max(1) {
+            return None;
+        }
+        *n += 1;
+        Some(InFlight { state: Arc::clone(self), token: token.to_string() })
+    }
+
+    /// Whether a rate-limited call of `token` gets an audit row: the first
+    /// one in each call window, so a flood writes one row a minute.
+    fn log_limited(&self, token: &str) -> bool {
+        let now = Instant::now();
+        let mut map = self.limited_logged.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() > 10_000 {
+            map.retain(|_, t| now.duration_since(*t) < CALL_WINDOW);
+        }
+        match map.get(token) {
+            Some(t) if now.duration_since(*t) < CALL_WINDOW => false,
+            _ => {
+                map.insert(token.to_string(), now);
+                true
+            }
+        }
+    }
+
+    /// Count a send of `token` (`send_draft`, an invitation answered by mail).
+    pub(crate) fn take_send(&self, token: &str) -> Result<(), String> {
+        self.take(token, "send", self.limits.sends_per_hour, SEND_WINDOW)
+            .map_err(|wait| format!("Send limit for this token reached; try again in {} s.", wait.as_secs().max(1)))
     }
 
     #[cfg(test)]
@@ -138,22 +214,33 @@ fn closed(services: &AppServices) -> Option<Response> {
     None
 }
 
-/// A browser page on another site must not reach the endpoint (DNS
-/// rebinding): an `Origin` whose host is not the request's `Host` is refused.
-/// MCP clients send no Origin.
-fn foreign_origin(headers: &HeaderMap) -> bool {
+/// A web page of another site must not drive the endpoint from a browser:
+/// a request whose `Origin` is not this server is refused (MCP clients send
+/// no Origin). This is a second line only: the endpoint takes nothing but a
+/// bearer token (no cookies), and that is what keeps other sites out. The
+/// server's own scheme, host and port come from `Host`, or from
+/// `X-Forwarded-Host` / `X-Forwarded-Proto` when `forwarded_trusted` (the
+/// peer is in `TRUSTED_PROXIES`); a missing port is the scheme's default.
+fn foreign_origin(headers: &HeaderMap, forwarded_trusted: bool) -> bool {
     let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else { return false };
-    let host = headers
-        .get("x-forwarded-host")
-        .or_else(|| headers.get(header::HOST))
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let origin_host = url::Url::parse(origin).ok().map(|u| match (u.host_str(), u.port()) {
-        (Some(h), Some(p)) => format!("{h}:{p}"),
-        (Some(h), None) => h.to_string(),
-        _ => String::new(),
-    });
-    origin_host.is_none_or(|o| !o.eq_ignore_ascii_case(host))
+    let Ok(origin) = url::Url::parse(origin.trim()) else { return true };
+    let Some(origin_host) = origin.host_str() else { return true };
+    let first = |name: &str| {
+        headers.get(name).and_then(|v| v.to_str().ok()).and_then(|v| v.split(',').next()).map(str::trim).filter(|v| !v.is_empty())
+    };
+    let forwarded = |name: &str| if forwarded_trusted { first(name) } else { None };
+    let Some(host) = forwarded("x-forwarded-host").or_else(|| first(header::HOST.as_str())) else { return true };
+    // Without a forwarded scheme, the request's own is not known here: take
+    // the Origin's, so only host and port decide.
+    let scheme = forwarded("x-forwarded-proto").map(str::to_ascii_lowercase).unwrap_or_else(|| origin.scheme().to_string());
+    if !matches!(scheme.as_str(), "http" | "https") || host.contains(['/', '@', '?', '#']) {
+        return true;
+    }
+    let Ok(server) = url::Url::parse(&format!("{scheme}://{host}")) else { return true };
+    let same = origin.scheme() == server.scheme()
+        && server.host_str().is_some_and(|h| h.eq_ignore_ascii_case(origin_host))
+        && origin.port_or_known_default() == server.port_or_known_default();
+    !same
 }
 
 /// `GET` / `DELETE /api/mcp`: no server-initiated stream, no sessions.
@@ -178,6 +265,7 @@ fn rpc_error(status: StatusCode, id: &Value, code: i64, message: &str) -> Respon
 pub async fn post(
     headers: HeaderMap,
     ClientIp(ip): ClientIp,
+    FromTrustedProxy(forwarded_trusted): FromTrustedProxy,
     Extension(token_state): Extension<Arc<AppTokenState>>,
     services: AppServices,
     body: Bytes,
@@ -185,7 +273,7 @@ pub async fn post(
     if let Some(resp) = closed(&services) {
         return resp;
     }
-    if foreign_origin(&headers) {
+    if foreign_origin(&headers, forwarded_trusted) {
         return json_error(StatusCode::FORBIDDEN, "FORBIDDEN", "Requests from web pages on other sites are refused");
     }
     if let Some(v) = headers.get("mcp-protocol-version").and_then(|v| v.to_str().ok())
@@ -199,11 +287,28 @@ pub async fn post(
             return json_error(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED", "Too many failed attempts; wait a few minutes");
         }
         Err(BearerRefusal::Invalid) => return unauthorized(false),
+        Err(BearerRefusal::Expired) => {
+            let mut resp = json_error(
+                StatusCode::UNAUTHORIZED,
+                "TOKEN_EXPIRED",
+                "This agent token expired after 90 days without use; the user can create a new one in Rave under Settings → AI agents",
+            );
+            resp.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(r#"Bearer realm="rave", error="invalid_token""#));
+            return resp;
+        }
     };
     // A badge token is genuine but does not reach MCP (not a guess: not counted).
     if !app_tokens::is_mcp(&token.scope) {
         return unauthorized(true);
     }
+    // Never create a database for a user directory that is not there (a
+    // token outliving its user's data): opening one would make an empty one.
+    if !services.db_pool_manager.has_user_db(&token.user_hash) {
+        return json_error(StatusCode::FORBIDDEN, "NO_USER_DATA", "Rave has no data for this user; ask the user to sign in to Rave once");
+    }
+    let Some(_in_flight) = services.mcp.enter(&token.id) else {
+        return json_error(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED", "Too many requests at once for this token; wait for the others to finish");
+    };
     crate::routes::badge::touch(&services.server_db, &token.id).await;
     if body.len() > MAX_BODY {
         return rpc_error(StatusCode::PAYLOAD_TOO_LARGE, &Value::Null, -32600, "Request too large");
@@ -225,11 +330,6 @@ pub async fn post(
         return StatusCode::ACCEPTED.into_response();
     };
     let params = obj.get("params").cloned().unwrap_or(Value::Null);
-
-    // The agent counts as a client: the kept login is not dropped while it works.
-    if let Some(watch) = crate::realtime::background::global() {
-        watch.touch(&token.user_hash).await;
-    }
 
     match method {
         "initialize" => {
@@ -261,6 +361,19 @@ pub async fn post(
     }
 }
 
+/// The mail server rejected the user's kept login (`BackgroundWatch::login_rejected`):
+/// AI agents are refused every tool until the user signs in to Rave again
+/// (`routes::sessions::record_sign_in` lifts it). Their tokens stay.
+pub async fn suspend_user(pool: &crate::db::pool::DbPoolManager, user_hash: &str) {
+    if !pool.has_user_db(user_hash) {
+        return;
+    }
+    let now = chrono::Utc::now().timestamp();
+    if let Err(e) = crate::db::pool::with_user_db(pool, user_hash, move |c| crate::db::mcp_audit::suspend(c, now)).await {
+        tracing::warn!(error = %e, "MCP: could not suspend the user's agents");
+    }
+}
+
 #[cfg(test)]
 pub fn tool_count() -> usize {
     tools::TOOLS.len()
@@ -272,19 +385,51 @@ pub fn send_delay_secs() -> i64 {
 }
 
 /// What a tool hands back.
+#[derive(Default)]
 pub struct ToolOutput {
     pub text: String,
     /// Rows or messages it returned or acted on, for the audit log.
     pub count: Option<i64>,
+    /// For the audit log: what a send or an invitation answer went to.
+    pub detail: Option<Value>,
 }
 
-/// A tool's refusal or failure, shown to the agent (`isError`).
+/// A tool's refusal or failure, shown to the agent (`isError`): `message`
+/// is Rave's own text; `data`, when there is some, may hold what mail
+/// content or a handler said, and is shown wrapped as untrusted data.
 #[derive(Debug)]
-pub struct ToolError(pub String);
+pub struct ToolError {
+    pub message: String,
+    pub data: Option<Value>,
+}
+
+impl ToolError {
+    /// An error that quotes something not written by Rave (a handler's
+    /// message, a name from mail).
+    pub fn quoting(message: impl Into<String>, data: Value) -> Self {
+        ToolError { message: message.into(), data: Some(data) }
+    }
+
+    /// The text the agent gets.
+    pub fn text(&self) -> String {
+        match &self.data {
+            Some(d) => tools::untrusted(&self.message, d),
+            None => self.message.clone(),
+        }
+    }
+
+    /// The text for the audit log.
+    fn audit_text(&self) -> String {
+        match &self.data {
+            Some(d) => format!("{} {}", self.message, d),
+            None => self.message.clone(),
+        }
+    }
+}
 
 impl<T: Into<String>> From<T> for ToolError {
     fn from(s: T) -> Self {
-        ToolError(s.into())
+        ToolError { message: s.into(), data: None }
     }
 }
 
@@ -292,6 +437,30 @@ impl<T: Into<String>> From<T> for ToolError {
 pub struct ToolCtx {
     pub services: AppServices,
     pub session: SessionState,
+    pub token: VerifiedToken,
+}
+
+/// The kept mail login, as far as agents may use it.
+enum KeptLogin {
+    Usable(ImapCredentials),
+    None,
+    /// A login for another mail server than the configured one (custom mail
+    /// servers, `ALLOW_CUSTOM_MAIL_SERVERS`): the route handlers agents run
+    /// talk to the configured server, so its password must not go there.
+    OtherServer,
+}
+
+/// The kept login `creds`, given the configured IMAP server (host, port, TLS).
+fn kept_login(creds: Option<ImapCredentials>, server: (Option<&str>, u16, bool)) -> KeptLogin {
+    let (host, port, tls) = server;
+    match creds {
+        None => KeptLogin::None,
+        Some(c) if host.is_some_and(|h| h.trim().eq_ignore_ascii_case(c.host.trim())) && c.port == port && c.tls == tls =>
+        {
+            KeptLogin::Usable(c)
+        }
+        Some(_) => KeptLogin::OtherServer,
+    }
 }
 
 fn session_for(token: &VerifiedToken, creds: Option<&ImapCredentials>, config: &crate::config::AppConfig) -> SessionState {
@@ -302,9 +471,11 @@ fn session_for(token: &VerifiedToken, creds: Option<&ImapCredentials>, config: &
         email: creds.map_or_else(|| token.login.clone(), |c| c.email.clone()),
         password: creds.map(|c| c.password.clone()).unwrap_or_default(),
         user_hash: token.user_hash.clone(),
-        imap_host: creds.map_or_else(|| config.imap_host.clone().unwrap_or_default(), |c| c.host.clone()),
-        imap_port: creds.map_or(config.imap_port, |c| c.port),
-        imap_tls: creds.map_or(config.tls_enabled, |c| c.tls),
+        // The configured server: a kept login is only used when it is for it
+        // (`kept_login`), and the handlers connect there anyway.
+        imap_host: config.imap_host.clone().unwrap_or_default(),
+        imap_port: config.imap_port,
+        imap_tls: config.tls_enabled,
         smtp_host: config.smtp_host.clone().unwrap_or_default(),
         smtp_port: config.smtp_port,
         smtp_tls: config.tls_enabled,
@@ -347,20 +518,30 @@ pub fn summarize_args(args: &Value) -> String {
     cut(&walk(args, None, 0).to_string(), 1000)
 }
 
-async fn audit(services: &AppServices, token: &VerifiedToken, tool: &str, args: &Value, outcome: &Result<ToolOutput, ToolError>, started: Instant) {
+struct AuditRow<'a> {
+    tool: &'a str,
+    args: &'a Value,
+    outcome: &'static str,
+    count: Option<i64>,
+    error: Option<String>,
+    detail: Option<String>,
+}
+
+async fn audit(services: &AppServices, token: &VerifiedToken, row: AuditRow<'_>, started: Instant) {
     let entry = (
         chrono::Utc::now().timestamp(),
         token.id.clone(),
         token.name.clone(),
-        cut(tool, 64),
-        summarize_args(args),
-        outcome.is_ok(),
-        outcome.as_ref().ok().and_then(|o| o.count),
-        outcome.as_ref().err().map(|e| cut(&e.0, 300)),
+        cut(row.tool, 64),
+        summarize_args(row.args),
+        row.outcome,
+        row.count,
+        row.error.map(|e| cut(&e, 300)),
         i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
+        row.detail.map(|d| cut(&d, 2000)),
     );
     let result = crate::db::pool::with_user_db(&services.db_pool_manager, &token.user_hash, move |conn| {
-        let (at, token_id, token_name, tool, args_summary, ok, result_count, error, duration_ms) = entry;
+        let (at, token_id, token_name, tool, args_summary, outcome, result_count, error, duration_ms, detail) = entry;
         crate::db::mcp_audit::record(
             conn,
             &crate::db::mcp_audit::NewEntry {
@@ -369,10 +550,11 @@ async fn audit(services: &AppServices, token: &VerifiedToken, tool: &str, args: 
                 token_name: &token_name,
                 tool: &tool,
                 args_summary: &args_summary,
-                ok,
+                outcome,
                 result_count,
                 error: error.as_deref(),
                 duration_ms,
+                detail: detail.as_deref(),
             },
         )
     })
@@ -382,54 +564,94 @@ async fn audit(services: &AppServices, token: &VerifiedToken, tool: &str, args: 
     }
 }
 
-/// Run a tool for the token: scope, rate limits, audit. `None` for an unknown tool.
+/// Whether agents are suspended for the user (see [`suspend_user`]).
+async fn suspended(services: &AppServices, user_hash: &str) -> bool {
+    crate::db::pool::with_user_db(&services.db_pool_manager, user_hash, crate::db::mcp_audit::suspended_since)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "MCP: could not read the suspension");
+            None
+        })
+        .is_some()
+}
+
+const SUSPENDED: &str = "The mail server rejected the mail login Rave kept for this user (their password was probably changed \
+elsewhere), so AI agents are suspended. Ask the user to sign in to Rave in a browser with their current password; the agent \
+token then works again.";
+
+const NO_LOGIN: &str = "Rave holds no mail login for this user right now (they have not had Rave open recently, or the server \
+does not keep logins). Ask the user to sign in to Rave in a browser once, then try again.";
+
+const OTHER_SERVER: &str = "The user signs in to Rave with a mail server of their own, not this Rave server's configured one; \
+AI agents can only use the configured mail server, so this tool is not available.";
+
+/// Run a tool for the token: the call limit (before anything else, so
+/// unknown tools and missing scopes count too), the tool's scope, the
+/// suspension, the send limit, the mail login; and the audit log. `None`
+/// for an unknown tool.
 async fn call(services: &AppServices, token: &VerifiedToken, name: &str, args: Value) -> Option<Value> {
     let started = Instant::now();
+    let state = &services.mcp;
+    if let Err(wait) = state.take(&token.id, "call", state.limits.calls_per_minute, CALL_WINDOW) {
+        let message = format!("Rate limit for this token reached; try again in {} s.", wait.as_secs().max(1));
+        // One row per window, however many calls are refused in it.
+        if state.log_limited(&token.id) {
+            let error = Some(format!("{message} Further refused calls in this minute are not logged."));
+            audit(services, token, AuditRow { tool: name, args: &args, outcome: "limited", count: None, error, detail: None }, started).await;
+        }
+        return Some(json!({ "content": [{ "type": "text", "text": message }], "isError": true }));
+    }
     let def = tools::find(name);
     let outcome = match def {
-        None => Err(ToolError(format!("Unknown tool: {}", cut(name, 64)))),
-        Some(def) if !app_tokens::has_scope(&token.scope, def.scope) => Err(ToolError(format!(
-            "This token does not have the scope {}. The user can create a token with it in Rave under Settings → AI agents.",
-            def.scope
-        ))),
-        Some(def) => {
-            let state = &services.mcp;
-            let limited = state
-                .take(&token.id, "call", state.limits.calls_per_minute, Duration::from_secs(60))
-                .and_then(|()| {
-                    if def.name == "send_draft" {
-                        state.take(&token.id, "send", state.limits.sends_per_hour, Duration::from_secs(3600))
-                    } else {
-                        Ok(())
-                    }
-                });
-            match limited {
-                Err(wait) => Err(ToolError(format!("Rate limit for this token reached; try again in {} s.", wait.as_secs().max(1)))),
-                Ok(()) => {
-                    let creds = (state.creds)(&token.user_hash);
-                    if def.needs_login && creds.is_none() {
-                        Err(ToolError(
-                            "Rave holds no mail login for this user right now (they have not had Rave open recently, or the server \
-                             does not keep logins). Ask the user to sign in to Rave in a browser once, then try again."
-                                .into(),
-                        ))
-                    } else {
-                        let ctx = ToolCtx {
-                            services: services.clone(),
-                            session: session_for(token, creds.as_ref(), &services.config),
-                        };
-                        tools::run(def, &ctx, &args).await
-                    }
-                }
-            }
-        }
+        None => Err(ToolError::from(format!("Unknown tool: {}", cut(name, 64)))),
+        Some(def) => run_checked(services, token, def, &args).await,
     };
-    audit(services, token, name, &args, &outcome, started).await;
+    let row = match &outcome {
+        Ok(out) => AuditRow { tool: name, args: &args, outcome: "ok", count: out.count, error: None, detail: out.detail.as_ref().map(Value::to_string) },
+        Err(e) => AuditRow { tool: name, args: &args, outcome: "error", count: None, error: Some(e.audit_text()), detail: None },
+    };
+    audit(services, token, row, started).await;
     def?;
     Some(match outcome {
         Ok(out) => json!({ "content": [{ "type": "text", "text": tools::cap_text(out.text) }], "isError": false }),
-        Err(e) => json!({ "content": [{ "type": "text", "text": e.0 }], "isError": true }),
+        Err(e) => json!({ "content": [{ "type": "text", "text": tools::cap_text(e.text()) }], "isError": true }),
     })
+}
+
+async fn run_checked(services: &AppServices, token: &VerifiedToken, def: &'static tools::ToolDef, args: &Value) -> Result<ToolOutput, ToolError> {
+    if !app_tokens::has_scope(&token.scope, def.scope) {
+        return Err(format!(
+            "This token does not have the scope {}. The user can create a token with it in Rave under Settings → AI agents.",
+            def.scope
+        )
+        .into());
+    }
+    if suspended(services, &token.user_hash).await {
+        return Err(SUSPENDED.into());
+    }
+    let state = &services.mcp;
+    if def.name == "send_draft" {
+        state.take_send(&token.id)?;
+    }
+    let config = &services.config;
+    let login = match kept_login((state.creds)(&token.user_hash), (config.imap_host.as_deref(), config.imap_port, config.tls_enabled)) {
+        KeptLogin::Usable(c) => Some(c),
+        KeptLogin::None if def.needs_login => return Err(NO_LOGIN.into()),
+        KeptLogin::OtherServer if def.needs_login => return Err(OTHER_SERVER.into()),
+        KeptLogin::None | KeptLogin::OtherServer => None,
+    };
+    let ctx = ToolCtx { services: services.clone(), session: session_for(token, login.as_ref(), &services.config), token: token.clone() };
+    let outcome = tools::run(def, &ctx, args).await;
+    // The agent counts as a client while it uses the mail login: the kept
+    // login is not dropped as unused. Pings and index-only tools do not
+    // keep the password alive.
+    if outcome.is_ok()
+        && def.needs_login
+        && let Some(watch) = crate::realtime::background::global()
+    {
+        watch.touch(&token.user_hash).await;
+    }
+    outcome
 }
 
 /// `GET /api/mcp/audit?limit=N` (session): the latest tool calls, for Settings → AI agents.
@@ -486,13 +708,84 @@ mod unit_tests {
     #[test]
     fn origins_of_other_sites_are_refused() {
         let mut h = HeaderMap::new();
-        assert!(!foreign_origin(&h), "no Origin: an MCP client");
+        assert!(!foreign_origin(&h, false), "no Origin: an MCP client");
         h.insert(header::HOST, HeaderValue::from_static("mail.example.com"));
         h.insert(header::ORIGIN, HeaderValue::from_static("https://mail.example.com"));
-        assert!(!foreign_origin(&h));
+        assert!(!foreign_origin(&h, false));
         h.insert(header::ORIGIN, HeaderValue::from_static("https://evil.example"));
-        assert!(foreign_origin(&h));
+        assert!(foreign_origin(&h, false));
         h.insert(header::ORIGIN, HeaderValue::from_static("null"));
-        assert!(foreign_origin(&h));
+        assert!(foreign_origin(&h, false));
+        // A prefix of the host is not the host.
+        h.insert(header::ORIGIN, HeaderValue::from_static("https://mail.example.com.evil.example"));
+        assert!(foreign_origin(&h, false));
+    }
+
+    #[test]
+    fn origin_ports_compare_with_their_defaults() {
+        let check = |origin: &'static str, host: &'static str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, HeaderValue::from_static(host));
+            h.insert(header::ORIGIN, HeaderValue::from_static(origin));
+            !foreign_origin(&h, false)
+        };
+        assert!(check("https://mail.example.com", "mail.example.com:443"), "443 is https's default");
+        assert!(check("https://mail.example.com:443", "mail.example.com"));
+        assert!(check("http://mail.example.com:8080", "mail.example.com:8080"));
+        assert!(check("https://MAIL.example.com", "mail.example.com"));
+        assert!(!check("https://mail.example.com", "mail.example.com:8443"));
+        assert!(!check("https://mail.example.com:8443", "mail.example.com"));
+        assert!(!check("http://mail.example.com", "mail.example.com:443"), "the scheme's default port");
+    }
+
+    #[test]
+    fn forwarded_host_counts_only_from_a_trusted_proxy() {
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, HeaderValue::from_static("rave:8080"));
+        h.insert("x-forwarded-host", HeaderValue::from_static("mail.example.com, internal.example"));
+        h.insert("x-forwarded-proto", HeaderValue::from_static("https"));
+        h.insert(header::ORIGIN, HeaderValue::from_static("https://mail.example.com"));
+        assert!(!foreign_origin(&h, true), "the first forwarded host, from a trusted proxy");
+        assert!(foreign_origin(&h, false), "anyone can send X-Forwarded-Host");
+        h.insert(header::ORIGIN, HeaderValue::from_static("https://internal.example"));
+        assert!(foreign_origin(&h, true), "only the first value of a list");
+        h.insert(header::ORIGIN, HeaderValue::from_static("http://mail.example.com"));
+        assert!(foreign_origin(&h, true), "the forwarded scheme is https");
+        // A client faking the header directly: it is not believed.
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, HeaderValue::from_static("mail.example.com"));
+        h.insert("x-forwarded-host", HeaderValue::from_static("evil.example"));
+        h.insert(header::ORIGIN, HeaderValue::from_static("https://evil.example"));
+        assert!(foreign_origin(&h, false));
+    }
+
+    #[test]
+    fn requests_in_flight_are_capped_per_token() {
+        let s = Arc::new(McpState::new(Arc::new(|_: &str| None)));
+        let held: Vec<InFlight> = (0..4).map(|_| s.enter("t").expect("under the cap")).collect();
+        assert!(s.enter("t").is_none(), "the fifth waits");
+        assert!(s.enter("u").is_some(), "per token");
+        drop(held);
+        assert!(s.enter("t").is_some(), "freed when done");
+        assert!(s.in_flight.lock().unwrap().is_empty(), "nothing left behind");
+    }
+
+    #[test]
+    fn limited_calls_are_logged_once_a_window() {
+        let s = McpState::new(Arc::new(|_: &str| None));
+        assert!(s.log_limited("t"));
+        assert!(!s.log_limited("t"));
+        assert!(s.log_limited("u"));
+    }
+
+    #[test]
+    fn only_a_login_for_the_configured_server_is_used() {
+        let config = (Some("imap.example.com"), 993, true);
+        let login = |host: &str, port: u16| ImapCredentials { host: host.into(), port, tls: true, email: "a@example.com".into(), password: "p".into() };
+        assert!(matches!(kept_login(Some(login("IMAP.example.com", 993)), config), KeptLogin::Usable(_)));
+        assert!(matches!(kept_login(Some(login("imap.other.example", 993)), config), KeptLogin::OtherServer));
+        assert!(matches!(kept_login(Some(login("imap.example.com", 143)), config), KeptLogin::OtherServer));
+        assert!(matches!(kept_login(None, config), KeptLogin::None));
+        assert!(matches!(kept_login(Some(login("imap.example.com", 993)), (None, 993, true)), KeptLogin::OtherServer));
     }
 }

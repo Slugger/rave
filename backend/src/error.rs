@@ -208,6 +208,9 @@ pub mod codes {
     pub const ARCHIVE_FOLDER_MISSING: &str = "ARCHIVE_FOLDER_MISSING";
     /// AI agents (MCP) are turned off on this server (`MCP_ENABLED=false`).
     pub const MCP_DISABLED: &str = "MCP_DISABLED";
+    /// An AI agent's own check refused the request (`crate::mcp`: a scope the
+    /// token lacks, its send limit). Its message is Rave's, not mail content.
+    pub const MCP_REFUSED: &str = "MCP_REFUSED";
 
     // Calendar (routes/calendar.rs)
     /// The repeat rule is refused; `detail` says why (English).

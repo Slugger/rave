@@ -392,6 +392,10 @@ impl BackgroundWatch {
         if stored {
             tracing::warn!("Background watch: stored login rejected by the server, forgotten");
             self.forget(user_hash).await;
+            // AI agents worked with this login: they are refused until the
+            // user signs in to Rave again (not merely told to, as after a
+            // session timeout), since the password was changed elsewhere.
+            crate::mcp::suspend_user(&self.db_pool_manager, user_hash).await;
         }
     }
 

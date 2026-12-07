@@ -1,6 +1,7 @@
 //! Settings → Security → App tokens (session auth + CSRF):
 //!
-//! - `GET /api/tokens`: the signed-in user's tokens (never a secret).
+//! - `GET /api/tokens`: the signed-in user's tokens (never a secret), each
+//!   with `expired` (an agent token unused for 90 days no longer works).
 //! - `POST /api/tokens` `{name, scope?}`: make a badge token, or
 //!   `{name, scopes: [...]}` an MCP token for AI agents (`crate::mcp`; scopes
 //!   from `app_tokens::MCP_SCOPES`, refused when `MCP_ENABLED` is off). The

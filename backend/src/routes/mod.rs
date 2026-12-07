@@ -167,6 +167,34 @@ where
     }
 }
 
+/// Whether the connection came from a proxy in `TRUSTED_PROXIES`, so that
+/// its forwarded headers (`X-Forwarded-Host`, ...) may be believed; the
+/// same rule as `client_ip`.
+pub(crate) struct FromTrustedProxy(pub bool);
+
+impl<S> axum::extract::FromRequestParts<S> for FromTrustedProxy
+where
+    S: Send + Sync,
+{
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let socket_ip = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ci| ci.0.ip());
+        let trusted = parts
+            .extensions
+            .get::<Arc<AppConfig>>()
+            .map(|config| parse_trusted_proxies(&config.trusted_proxies))
+            .unwrap_or_default();
+        Ok(FromTrustedProxy(socket_ip.is_some_and(|ip| trusted.iter().any(|net| net.contains(&ip)))))
+    }
+}
+
 /// Per-IP key extractor for rate limiting, keyed by `client_ip`.
 #[derive(Debug, Clone)]
 struct RealIpKeyExtractor {

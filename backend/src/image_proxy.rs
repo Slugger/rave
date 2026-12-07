@@ -58,8 +58,25 @@ pub fn install(proxy: Arc<ImageProxy>) {
     let _ = GLOBAL.set(proxy);
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_PROXY: std::cell::Cell<Option<&'static Arc<ImageProxy>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tests: a proxy for the calling thread only (a `#[tokio::test]` runs its
+/// handlers on its own thread), so other tests keep seeing none.
+#[cfg(test)]
+pub fn install_for_this_thread(proxy: Arc<ImageProxy>) {
+    let leaked: &'static Arc<ImageProxy> = Box::leak(Box::new(proxy));
+    TEST_PROXY.with(|c| c.set(Some(leaked)));
+}
+
 /// The proxy, when IMAGE_PROXY_ENABLED is set.
 pub fn global() -> Option<&'static Arc<ImageProxy>> {
+    #[cfg(test)]
+    if let Some(p) = TEST_PROXY.with(std::cell::Cell::get) {
+        return Some(p);
+    }
     GLOBAL.get()
 }
 

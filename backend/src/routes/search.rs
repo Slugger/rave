@@ -672,6 +672,9 @@ pub async fn search_messages(
         && !words.is_empty()
         && !subject_only
         && !server_search_paused(&session.user_hash)
+        // No password (an AI agent's session without a kept login): no IMAP
+        // login with an empty one.
+        && !session.password.is_empty()
     {
         let folders: Vec<String> = match server_folder {
             Some(f) => vec![f],

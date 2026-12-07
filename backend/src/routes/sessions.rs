@@ -91,6 +91,11 @@ pub(crate) async fn record_sign_in(
     if let Err(e) = db::pool::with_user_db(db_pool_manager, user_hash, move |c| db::sessions::insert(c, &row)).await {
         tracing::warn!(error = %e, "Could not record the session");
     }
+    // A sign-in brings a working mail login: AI agents suspended after the
+    // mail server rejected the kept one work again (see `crate::mcp`).
+    if let Err(e) = db::pool::with_user_db(db_pool_manager, user_hash, db::mcp_audit::clear_suspension).await {
+        tracing::warn!(error = %e, "Could not lift the AI agents' suspension");
+    }
 }
 
 /// The browser of the current session opened the app (`GET /api/auth/session`):

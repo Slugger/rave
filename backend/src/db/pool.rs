@@ -95,6 +95,13 @@ impl DbPoolManager {
         &self.flags
     }
 
+    /// Whether the user has a database (`DATA_DIR/<user_hash>/db.sqlite`),
+    /// without creating one: a request made with a bearer token checks this
+    /// before touching the database, which would otherwise make an empty one.
+    pub fn has_user_db(&self, user_hash: &str) -> bool {
+        valid_user_hash(user_hash) && Path::new(&self.data_dir).join(user_hash).join("db.sqlite").is_file()
+    }
+
     /// Drop the user's pool (see `crate::users::shutdown`) and hand it back,
     /// so the caller can wait for connections still in use before dropping it
     /// (that closes the file).
@@ -320,6 +327,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (87, include_str!("../../migrations/V087__inbox_source_by_recipient.sql")),
     (88, include_str!("../../migrations/V088__mcp_audit.sql")),
     (89, include_str!("../../migrations/V089__quick_filters.sql")),
+    (90, include_str!("../../migrations/V090__mcp_hardening.sql")),
 ];
 
 #[cfg(test)]
