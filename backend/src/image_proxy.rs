@@ -33,7 +33,7 @@ use crate::net_guard::is_non_public_ip;
 const MAX_BYTES: usize = 10 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 3;
 /// A failed fetch is not retried for this long (avoids hammering dead trackers/hosts).
-const NEGATIVE_TTL: Duration = Duration::from_secs(24 * 3600);
+const NEGATIVE_TTL: Duration = Duration::from_secs(3600);
 /// At most this many images are prefetched per message.
 const MAX_PREFETCH_PER_MESSAGE: usize = 40;
 /// A common desktop browser UA: a distinctive one would identify this proxy.
