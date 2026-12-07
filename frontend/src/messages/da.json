@@ -2103,6 +2103,7 @@
     "newEvent": "Ny begivenhed",
     "newVersion": "En ny version af Rave er tilgængelig",
     "notificationBanner": "Slå skrivebordsnotifikationer til for at få besked om nye mails.",
+    "liveUpdatesOff": "Live-opdateringer er slået fra: forbindelsen til serveren for live-opdateringer fejler, så ny mail vises kun hvert minut. Tjek, at din reverse proxy lader WebSockets passere (<link>vejledning til reverse proxy</link>).",
     "openFolders": "Åbn mapper",
     "reconnecting": "Genopretter forbindelse…",
     "reload": "Genindlæs",

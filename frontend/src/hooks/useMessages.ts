@@ -12,6 +12,7 @@ import {
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { apiGet, apiPatch, apiPost, apiDelete } from "@/lib/api";
 import { useWsStatus } from "@/lib/ws-context";
+import { fallbackPoll } from "@/lib/liveUpdates";
 import { useUiStore } from "@/stores/useUiStore";
 import { applyFolderUnread, resolveFolderId } from "@/lib/folders";
 import { useFolders } from "@/hooks/useFolders";
@@ -83,7 +84,7 @@ export function useMessages(folder: string, scope: ListScope | number | null = n
     initialPageParam: 0,
     getNextPageParam: nextListOffset,
     enabled: !!folder && foldersLoaded,
-    refetchInterval: status === "connected" ? false : 60_000,
+    refetchInterval: fallbackPoll(status),
     placeholderData: keepPreviousData,
   });
 }

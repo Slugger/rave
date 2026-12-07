@@ -223,3 +223,64 @@ describe("useWebSocket recovery", () => {
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
 });
+
+describe("useWebSocket: live updates that never work", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWebSocket.instances = [];
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
+    setVisibility("visible");
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** Let the current attempt fail and the backoff (1, 2, 4 s) run out, well inside the open timeout. */
+  function failAttempt() {
+    act(() => latestSocket().drop());
+    act(() => vi.advanceTimersByTime(4_000));
+  }
+
+  it("are reported after three failed attempts that never opened", () => {
+    const { result } = setup();
+    failAttempt();
+    failAttempt();
+    expect(result.current.liveUpdatesFailing).toBe(false);
+    failAttempt();
+    expect(result.current.liveUpdatesFailing).toBe(true);
+    // Fixed (the proxy passes WebSockets now): cleared.
+    act(() => latestSocket().open());
+    expect(result.current.liveUpdatesFailing).toBe(false);
+  });
+
+  it("are reported when an attempt hangs without opening", () => {
+    const { result } = setup();
+    act(() => vi.advanceTimersByTime(14_000));
+    expect(result.current.liveUpdatesFailing).toBe(false);
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(result.current.liveUpdatesFailing).toBe(true);
+  });
+
+  it("are not reported for drops after the socket once worked (sleep, restarts)", () => {
+    const { result } = setup();
+    act(() => latestSocket().open());
+    for (let i = 0; i < 5; i++) failAttempt();
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(result.current.liveUpdatesFailing).toBe(false);
+  });
+
+  it("are not reported for failures while offline or hidden", () => {
+    const { result } = setup();
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
+    failAttempt();
+    failAttempt();
+    failAttempt();
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    act(() => latestSocket().drop());
+    expect(result.current.liveUpdatesFailing).toBe(false);
+  });
+});

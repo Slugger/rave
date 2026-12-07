@@ -2103,6 +2103,7 @@
     "newEvent": "Nuovo evento",
     "newVersion": "È disponibile una nuova versione di Rave",
     "notificationBanner": "Attiva le notifiche desktop per essere avvisato delle nuove email.",
+    "liveUpdatesOff": "Gli aggiornamenti in tempo reale sono disattivati: la connessione al server per gli aggiornamenti in tempo reale non riesce, quindi la nuova posta compare solo una volta al minuto. Verifica che il tuo reverse proxy lasci passare i WebSocket (<link>guida al reverse proxy</link>).",
     "openFolders": "Apri cartelle",
     "reconnecting": "Riconnessione...",
     "reload": "Ricarica",

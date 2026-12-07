@@ -2103,6 +2103,7 @@
     "newEvent": "Ny händelse",
     "newVersion": "En ny version av Rave finns",
     "notificationBanner": "Aktivera skrivbordsaviseringar för att få veta när ny e-post kommer.",
+    "liveUpdatesOff": "Liveuppdateringar är av: anslutningen till servern för liveuppdateringar misslyckas, så ny e-post visas bara en gång i minuten. Kontrollera att din omvända proxy släpper igenom WebSockets (<link>guide för omvänd proxy</link>).",
     "openFolders": "Öppna mappar",
     "reconnecting": "Återansluter…",
     "reload": "Läs in igen",

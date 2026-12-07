@@ -35,6 +35,12 @@ version may change configuration or behaviour. Details of each change are in
   `HEALTHCHECK` uses it. The published image is OCI, which carries no `HEALTHCHECK`, so a Podman
   Quadlet unit sets `HealthCmd=/app/rav-email-server healthcheck` itself
   ([docs/virtualmin.md](docs/virtualmin.md)).
+- **No live updates now says so**: behind a reverse proxy that does not pass WebSockets the page
+  never heard of new mail and gave no sign of it. When the live connection never opens (three
+  failed attempts, or one that hangs 15 seconds, while online and visible), a dismissible notice
+  says live updates are off and points to the reverse proxy guide; the folder list and the open list
+  refresh by polling meanwhile (as before while disconnected). Drops after the connection once
+  worked (sleep, network changes, a restart) never show it.
 - **Mail that came while signed out shows at once after sign-in**: signing in starts a sync right
   away, and a page that connects just after a sync is told to reload its lists; before, such mail
   appeared only at the next sync round, about 30 seconds later. A reconnecting page also syncs at

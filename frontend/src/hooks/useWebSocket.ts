@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { isOwnFlagEcho } from "@/lib/ownFlagChanges";
 import { RESUME_EVENT } from "@/lib/mailResume";
+import { INITIAL_LIVE_PROBE, LIVE_OPEN_TIMEOUT_MS, nextLiveProbe, type LiveEvent } from "@/lib/liveUpdates";
 
 export type WsStatus = "connected" | "connecting" | "disconnected";
 
@@ -50,11 +51,16 @@ const RESUME_FALLBACK_MS = 4_000;
  * replaced by a fresh one and the mail is refetched once that is open (over
  * HTTP after a few seconds if it does not open). Only active queries refetch
  * right away; the others are marked stale.
+ *
+ * `liveUpdatesFailing`: the socket never opened since the page loaded and
+ * keeps failing (see lib/liveUpdates.ts), e.g. a reverse proxy that does not
+ * pass WebSockets. The lists then poll (FALLBACK_POLL_MS) and the page says so.
  */
 export function useWebSocket(onEvent?: (event: MailEvent) => void) {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<WsStatus>("disconnected");
   const [failCount, setFailCount] = useState(0);
+  const [liveUpdatesFailing, setLiveUpdatesFailing] = useState(false);
   const onEventRef = useRef(onEvent);
   // Sync ref on every render so the WebSocket handler always calls the latest
   // callback without restarting the connection (intentionally no dep array).
@@ -94,6 +100,18 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
     // Set once a connection is lost; the next successful open refetches.
     let missedEvents = false;
     let hiddenSince: number | null = null;
+    let probe = INITIAL_LIVE_PROBE;
+    let openTimer: ReturnType<typeof setTimeout> | null = null;
+    // Offline or hidden (throttled, maybe asleep): a failure says nothing about the server.
+    const counts = () => navigator.onLine && document.visibilityState === "visible";
+    const observe = (event: LiveEvent) => {
+      probe = nextLiveProbe(probe, event);
+      setLiveUpdatesFailing(probe.failing);
+    };
+    const clearOpenTimer = () => {
+      if (openTimer) clearTimeout(openTimer);
+      openTimer = null;
+    };
 
     const refreshMail = () => {
       queryClient.invalidateQueries({ queryKey: ["messages"] });
@@ -110,11 +128,22 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
       const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
       const ws = new WebSocket(`${protocol}//${window.location.host}${basePath}/api/ws`);
       wsRef.current = ws;
+      let opened = false;
+      clearOpenTimer();
+      if (!probe.everOpened) {
+        openTimer = setTimeout(() => {
+          openTimer = null;
+          if (wsRef.current === ws && !opened) observe({ type: "openTimeout", counts: counts() });
+        }, LIVE_OPEN_TIMEOUT_MS);
+      }
 
       ws.onopen = () => {
         if (!mountedRef.current) return;
         setStatus("connected");
         setFailCount(0);
+        opened = true;
+        clearOpenTimer();
+        observe({ type: "open" });
         backoffRef.current = 1000; // Reset backoff on successful connect
         if (missedEvents) {
           missedEvents = false;
@@ -177,6 +206,8 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
         missedEvents = true;
         setStatus("disconnected");
         setFailCount((c) => c + 1);
+        clearOpenTimer();
+        observe({ type: "close", counts: counts() });
         wsRef.current = null;
 
         // Reconnect with exponential backoff
@@ -280,6 +311,7 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
       window.removeEventListener(RESUME_EVENT, resume);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       clearInterval(wakeCheck);
+      clearOpenTimer();
       if (fallbackTimer) clearTimeout(fallbackTimer);
       mountedRef.current = false;
       if (reconnectTimerRef.current) {
@@ -295,5 +327,5 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
     };
   }, [queryClient, scheduleInvalidation]);
 
-  return { status, failCount };
+  return { status, failCount, liveUpdatesFailing };
 }

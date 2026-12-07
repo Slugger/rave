@@ -2103,6 +2103,7 @@
     "newEvent": "Neuer Termin",
     "newVersion": "Eine neue Version von Rave ist verfügbar",
     "notificationBanner": "Aktiviere Desktop-Benachrichtigungen, um über neue E-Mails informiert zu werden.",
+    "liveUpdatesOff": "Live-Aktualisierungen sind aus: Die Verbindung zum Server für Live-Aktualisierungen schlägt fehl, daher erscheinen neue E-Mails nur einmal pro Minute. Prüfen Sie, ob Ihr Reverse Proxy WebSockets durchlässt (<link>Anleitung zum Reverse Proxy</link>).",
     "openFolders": "Ordner öffnen",
     "reconnecting": "Verbindet erneut...",
     "reload": "Neu laden",

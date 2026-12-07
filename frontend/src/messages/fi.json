@@ -2103,6 +2103,7 @@
     "newEvent": "Uusi tapahtuma",
     "newVersion": "Ravesta on saatavilla uusi versio",
     "notificationBanner": "Ota työpöytäilmoitukset käyttöön, niin saat ilmoituksen uusista sähköposteista.",
+    "liveUpdatesOff": "Reaaliaikaiset päivitykset ovat pois päältä: yhteys palvelimeen reaaliaikaisia päivityksiä varten epäonnistuu, joten uudet viestit näkyvät vain kerran minuutissa. Tarkista, että käänteinen välityspalvelin päästää WebSocket-yhteydet läpi (<link>käänteisen välityspalvelimen ohje</link>).",
     "openFolders": "Avaa kansiot",
     "reconnecting": "Yhdistetään uudelleen...",
     "reload": "Lataa uudelleen",

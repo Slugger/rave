@@ -2103,6 +2103,7 @@
     "newEvent": "Nouvel événement",
     "newVersion": "Une nouvelle version de Rave est disponible",
     "notificationBanner": "Activez les notifications sur le bureau pour être alerté des nouveaux e-mails.",
+    "liveUpdatesOff": "Les mises à jour en direct sont désactivées : la connexion au serveur pour les mises à jour en direct échoue, les nouveaux e-mails n’apparaissent donc qu’une fois par minute. Vérifiez que votre proxy inverse laisse passer les WebSockets (<link>guide du proxy inverse</link>).",
     "openFolders": "Ouvrir les dossiers",
     "reconnecting": "Reconnexion…",
     "reload": "Recharger",

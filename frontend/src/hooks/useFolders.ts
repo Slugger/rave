@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { InfiniteData } from "@tanstack/react-query";
 import { apiGet, apiPost, apiPatch, apiDelete } from "@/lib/api";
 import { useWsStatus } from "@/lib/ws-context";
+import { fallbackPoll } from "@/lib/liveUpdates";
 import { resolveFolderId } from "@/lib/folders";
 import { useUiStore } from "@/stores/useUiStore";
 import type { FoldersResponse } from "@/types/folder";
@@ -61,7 +62,7 @@ export function useFolders() {
       }
       return data;
     },
-    refetchInterval: status === "connected" ? false : 30_000,
+    refetchInterval: fallbackPoll(status, 30_000),
   });
 }
 

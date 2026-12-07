@@ -5,6 +5,8 @@ import type { WsStatus } from "@/hooks/useWebSocket";
 interface WsContextValue {
   status: WsStatus;
   failCount: number;
+  /** The WebSocket never works here (see lib/liveUpdates.ts). */
+  liveUpdatesFailing?: boolean;
 }
 
 export const WsContext = createContext<WsContextValue>({

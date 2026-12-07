@@ -2103,6 +2103,7 @@
     "newEvent": "Nieuwe afspraak",
     "newVersion": "Er is een nieuwe versie van Rave beschikbaar",
     "notificationBanner": "Schakel bureaubladmeldingen in om een melding te krijgen bij nieuwe e-mails.",
+    "liveUpdatesOff": "Live-updates staan uit: de verbinding met de server voor live-updates mislukt, dus nieuwe e-mail verschijnt maar eens per minuut. Controleer of je reverse proxy WebSockets doorlaat (<link>handleiding reverse proxy</link>).",
     "openFolders": "Mappen openen",
     "reconnecting": "Opnieuw verbinden...",
     "reload": "Herladen",

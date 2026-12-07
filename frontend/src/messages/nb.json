@@ -2103,6 +2103,7 @@
     "newEvent": "Ny hendelse",
     "newVersion": "En ny versjon av Rave er tilgjengelig",
     "notificationBanner": "Slå på skrivebordsvarsler for å få beskjed om ny e-post.",
+    "liveUpdatesOff": "Direkteoppdateringer er av: tilkoblingen til serveren for direkteoppdateringer mislykkes, så ny e-post vises bare hvert minutt. Sjekk at den omvendte proxyen slipper gjennom WebSockets (<link>veiledning for omvendt proxy</link>).",
     "openFolders": "Åpne mapper",
     "reconnecting": "Kobler til på nytt …",
     "reload": "Last inn på nytt",

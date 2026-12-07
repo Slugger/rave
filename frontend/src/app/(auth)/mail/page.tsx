@@ -30,6 +30,7 @@ import { useNotifications } from "@/hooks/useNotifications";
 import { useMobileNav } from "@/hooks/useMobileNav";
 import { WsContext } from "@/lib/ws-context";
 import { NotificationBanner } from "@/components/shared/NotificationBanner";
+import { LiveUpdatesNotice } from "@/components/shared/LiveUpdatesNotice";
 import { KeyboardShortcuts } from "@/components/shared/KeyboardShortcuts";
 import { PreferencesLoader } from "@/components/PreferencesLoader";
 import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
@@ -51,11 +52,11 @@ export default function MailPage() {
   useMobileNav();
   usePreloadLazyPanels();
   const { showBanner, requestPermission, dismissBanner, handleEvent } = useNotifications();
-  const { status: wsStatus, failCount: wsFailCount } = useWebSocket(handleEvent);
+  const { status: wsStatus, failCount: wsFailCount, liveUpdatesFailing } = useWebSocket(handleEvent);
 
   const wsContextValue = useMemo(
-    () => ({ status: wsStatus, failCount: wsFailCount }),
-    [wsStatus, wsFailCount],
+    () => ({ status: wsStatus, failCount: wsFailCount, liveUpdatesFailing }),
+    [wsStatus, wsFailCount, liveUpdatesFailing],
   );
 
   const shouldAnimateViews = effectiveAnimationMode !== "off";
@@ -115,6 +116,8 @@ export default function MailPage() {
     <WsContext.Provider value={wsContextValue}>
       <PreferencesLoader />
       {showBanner && <NotificationBanner onEnable={requestPermission} onDismiss={dismissBanner} />}
+      {/* Same place as the notification banner: one at a time. */}
+      {liveUpdatesFailing && !showBanner && <LiveUpdatesNotice />}
       {/* Pinned to the viewport: the document itself never scrolls (on phones it
           could, which moved the calendar header out of view). */}
       <div className="fixed inset-0 flex overflow-hidden" style={{ top: "var(--demo-banner-h, 0px)" }}>
