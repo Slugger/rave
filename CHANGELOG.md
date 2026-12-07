@@ -6,6 +6,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.7.0] – 2026-12-07
+
 ### Added
 
 - **Keyboard shortcut sets** ([keyboard-shortcuts.md](docs/keyboard-shortcuts.md)): Settings →
