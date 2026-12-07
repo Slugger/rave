@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiPut } from "@/lib/api";
+import { useServerCapability } from "@/hooks/usePgp";
 import type { AnimationMode } from "@/lib/motion/config";
 import type { ReadingPanePosition } from "@/stores/useUiStore";
 import type { ReaderSwipeAction, SwipeAction } from "@/lib/swipe";
@@ -87,21 +88,52 @@ export function parseMobileNavTabs(raw: string | null | undefined): string[] {
   }
 }
 
+/**
+ * In the public demo every visitor shares one account, so display choices
+ * (theme, density, language, shortcut set, ...) stay in this browser instead
+ * of changing the demo for everyone; the server's values are the start.
+ */
+const DEMO_KEY = "rave-demo-display";
+
+function demoOverrides(): Partial<DisplayPreferences> {
+  try {
+    return JSON.parse(localStorage.getItem(DEMO_KEY) ?? "{}") as Partial<DisplayPreferences>;
+  } catch {
+    return {};
+  }
+}
+
 export function useDisplayPreferences() {
+  const demo = useServerCapability("demo", false);
   return useQuery({
     queryKey: ["display-preferences"],
     queryFn: () => apiGet<DisplayPreferences>("/settings/display"),
+    // Applied on read, so it holds also when the demo capability arrives
+    // after the preferences.
+    select: demo ? (prefs: DisplayPreferences) => ({ ...prefs, ...demoOverrides() }) : undefined,
   });
 }
 
 export function useUpdateDisplayPreferences() {
   const queryClient = useQueryClient();
+  const demo = useServerCapability("demo", false);
   return useMutation({
-    mutationFn: (data: UpdateDisplayPreferences) =>
-      apiPut<DisplayPreferences>(
+    mutationFn: async (data: UpdateDisplayPreferences) => {
+      const current = queryClient.getQueryData<DisplayPreferences>(["display-preferences"]);
+      if (demo && current) {
+        try {
+          localStorage.setItem(DEMO_KEY, JSON.stringify({ ...demoOverrides(), ...(data as Partial<DisplayPreferences>) }));
+        } catch {
+          // Storage blocked: nothing to keep the choice in.
+        }
+        // The server's values stay as they are; a new object re-runs `select`.
+        return { ...current };
+      }
+      return apiPut<DisplayPreferences>(
         "/settings/display",
         data as Record<string, unknown>,
-      ),
+      );
+    },
     onSuccess: (result) => {
       queryClient.setQueryData(["display-preferences"], result);
     },
