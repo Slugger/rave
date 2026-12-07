@@ -223,9 +223,12 @@ compiled file next to it while delivering) and reload Dovecot. Notes:
 - Checked with Dovecot 2.4.5: flags added by the before script are kept by the user script's
   `fileinto` (also with its own `addflag`), explicit `keep` and implicit keep, and with no user
   script at all.
-- An existing LXC install gets the script by running its `install.sh` again (it rewrites the Dovecot
-  configuration); an existing Docker stack gets it with the updated `dovecot/` files and a restart
-  of the dovecot container.
+- The Proxmox/LXC install and the Docker stack get the script with their updates:
+  `rave-admin update` adds it to an existing install's Dovecot configuration (leaving the rest of
+  it alone) and `./rave-stack update` brings the stack's new `dovecot/` files and restarts Dovecot.
+  Updated another way, the LXC install gets it by running `install.sh` again (it rewrites the
+  Dovecot configuration) and the stack with the release's `dovecot/` files and a restart of the
+  dovecot container.
 
 #### Dovecot 2.4: an LMTP listener for Rave
 

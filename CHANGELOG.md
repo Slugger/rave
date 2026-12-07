@@ -27,6 +27,17 @@ version may change configuration or behaviour. Details of each change are in
   The Mailbox card's *Add address* shows only while there is no overview. An address of an account
   whose *Send* is on goes out through it like the account's own address, unless it has a route of
   its own.
+- **Updates bring configuration changes** ([stack](deploy/stack/README.md#upgrading),
+  [LXC](deploy/lxc/README.md#updating)): `./rave-stack update [version]` brings the Docker stack's
+  own files (compose files, `dovecot/`, `tika/`, `Caddyfile`) to a release: in a git checkout by
+  moving it to the release's tag, otherwise by downloading them; a file you changed is kept and the
+  release's is written beside it as `.new`; `.env` is never touched and new settings in
+  `.env.example` are listed; then it pulls, starts and restarts what changed (`--dry-run` shows
+  it all first). `rave-admin update` now brings the release's `rave-admin` and applies the
+  configuration changes the release needs (`rave-admin migrate` by hand): each adds only what it
+  needs to a configuration you may have edited, validates it and puts the old file back if it is
+  refused. Until now an update replaced only Rave (LXC) or the images (stack), so changes such as
+  the LMTP flags script below did not reach existing installs.
 
 ### Fixed
 
@@ -35,9 +46,13 @@ version may change configuration or behaviour. Details of each change are in
   unstarred even when it was read, starred or answered at the source. Rave now puts the flags in an
   `X-Rave-Flags` header (removing any copy the message came with, so a sender cannot mark their
   own mail read), and a `sieve_before` script the stack and the LXC install set up turns it into
-  flags before the user's filters run; the filters' `fileinto` and keep store them. Existing LXC
-  installs get it by running `install.sh` again, the stack with the updated `dovecot/` files. Mail
-  already fetched is not changed.
+  flags before the user's filters run; the filters' `fileinto` and keep store them. Existing
+  installs get it with their update: `rave-admin update` adds it to the LXC install's Dovecot
+  configuration and `./rave-stack update` brings the stack's new `dovecot/` files and restarts
+  Dovecot. A `rave-admin` or `rave-stack` from 0.8.0 or before must be fetched once first
+  ([LXC](deploy/lxc/README.md#updating), [stack](deploy/stack/README.md#upgrading)). Updated
+  another way: rerun `install.sh` (LXC), or take the release's `dovecot/` files and restart the
+  dovecot container (stack). Mail already fetched is not changed.
 - **A folder's unread count agrees with the list's unread dots**: a list that came with mail the
   folder list had not heard of (synced while the folder was opened, with no event to refresh the
   folder list) showed unread rows under a folder without a count. The list now brings the folder's
