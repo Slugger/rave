@@ -72,6 +72,8 @@ type SaveDraftParams = {
   htmlBody: string | null;
   inReplyTo: string | null;
   references: string | null;
+  /** The identity the draft is from (written as its From); absent: the login. */
+  fromIdentityId?: number | null;
 };
 
 type SaveDraftResponse = {
@@ -220,6 +222,7 @@ export function useSaveDraft() {
         html_body: params.htmlBody,
         in_reply_to: params.inReplyTo,
         references: params.references,
+        from_identity_id: params.fromIdentityId ?? null,
       }),
     // The saved draft replaces the old one on the server under a new UID;
     // refresh the lists so Drafts shows (and opens) the new copy.

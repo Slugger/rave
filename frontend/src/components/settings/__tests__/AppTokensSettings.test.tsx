@@ -9,7 +9,8 @@ const h = vi.hoisted(() => ({
   tokens: [] as unknown[],
 }));
 
-vi.mock("@/hooks/useAppTokens", () => ({
+vi.mock("@/hooks/useAppTokens", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useAppTokens")>()),
   useAppTokens: () => ({ data: h.tokens, isLoading: false, isError: false }),
   useCreateAppToken: () => ({ mutate: h.create, isPending: false }),
   useRevokeAppToken: () => ({ mutate: h.revoke, isPending: false }),
@@ -37,6 +38,13 @@ describe("AppTokensSettings", () => {
     expect(within(rows[0]).getByText(/Last used 10 min ago/)).toBeDefined();
     expect(within(rows[1]).getByText(/Never used/)).toBeDefined();
     expect(screen.getByText(/rave-badge/)).toBeDefined();
+  });
+
+  it("leaves AI agents' tokens to Settings → AI agents", () => {
+    h.tokens = [...h.tokens, { id: "cc", name: "Claude", scope: "mail.read calendar.read", created_at: now, last_used_at: null }];
+    render(<AppTokensSettings />);
+    expect(screen.getAllByTestId("app-token-row")).toHaveLength(2);
+    expect(screen.queryByText("Claude")).toBeNull();
   });
 
   it("creates a token and shows it once", async () => {

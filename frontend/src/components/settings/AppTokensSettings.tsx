@@ -10,6 +10,7 @@ import {
   useAppTokens,
   useCreateAppToken,
   useRevokeAppToken,
+  isMcpToken,
   type AppToken,
   type CreatedAppToken,
 } from "@/hooks/useAppTokens";
@@ -23,7 +24,9 @@ import { SettingsLoading, SettingsSection } from "./SettingsUi";
  * mail password. A new token is shown once; the server keeps only its hash.
  */
 export function AppTokensSettings() {
-  const tokens = useAppTokens();
+  const all = useAppTokens();
+  // AI agents' tokens are listed under Settings → AI agents.
+  const tokens = { ...all, data: all.data?.filter((t) => !isMcpToken(t.scope)) };
   const create = useCreateAppToken();
   const revoke = useRevokeAppToken();
   const t = useTranslations("settings.appTokens");

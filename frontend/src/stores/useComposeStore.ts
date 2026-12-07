@@ -42,6 +42,8 @@ export interface DraftResumeParams {
   quotedText?: string | null;
   /** Where the draft was opened from (its row in the Drafts list), to update that row on save. */
   source?: { folder: string; uid: number } | null;
+  /** The draft's From address: compose picks the identity with it (else the default). */
+  fromAddress?: string | null;
 }
 
 export interface ComposeAttachment {
@@ -75,6 +77,8 @@ interface ComposeState {
   showBcc: boolean;
   attachments: ComposeAttachment[];
   fromIdentityId: number | null;
+  /** A reopened draft's From address, until compose has picked its identity. */
+  draftFrom: string | null;
   isHtml: boolean;
   signatureHtml: string;
   signatureEnabled: boolean;
@@ -197,6 +201,7 @@ const initialState = {
   showBcc: false,
   attachments: [] as ComposeAttachment[],
   fromIdentityId: null as number | null,
+  draftFrom: null as string | null,
   isHtml: true,
   signatureHtml: "",
   signatureEnabled: true,
@@ -260,6 +265,7 @@ export const useComposeStore = create<ComposeState>((set) => ({
       isHtml: params.isHtml ?? true,
       quotedHtml: params.quotedHtml ?? null,
       quotedText: params.quotedText ?? null,
+      draftFrom: params.fromAddress ?? null,
       mode: params.inReplyTo ? "reply" : "new",
     }),
 

@@ -282,6 +282,7 @@ export function MessageList() {
       })),
       isHtml: local?.isHtml ?? !!detail.html,
       source: { folder: detail.folder_name, uid: detail.uid },
+      fromAddress: detail.from_address,
       quotedHtml: orig && hasOrigHtml
         ? buildReplyQuoteHtml(orig.html!, orig.from_address, orig.date)
         : null,

@@ -19,13 +19,25 @@ export interface CreatedAppToken extends AppToken {
   token: string;
 }
 
-/** Tokens for the user's own programs, such as the Linux badge script (Settings → Security). */
-export function useAppTokens() {
+/** The scopes of MCP tokens (Settings → AI agents); see docs/mcp.md. */
+export const MCP_SCOPES = ["mail.read", "mail.draft", "mail.organize", "mail.send", "calendar.read", "calendar.write"] as const;
+export type McpScope = (typeof MCP_SCOPES)[number];
+
+/** Whether a token is an AI agent's (MCP scopes) rather than a badge token. */
+export function isMcpToken(scope: string): boolean {
+  return scope.split(/\s+/).some((s) => (MCP_SCOPES as readonly string[]).includes(s));
+}
+
+/**
+ * Tokens for the user's own programs: badge tokens (Settings → Security) and
+ * AI agents' MCP tokens (Settings → AI agents), told apart by their scope.
+ */
+export function useAppTokens(enabled = true) {
   const account = useAuthStore((s) => s.activeAccountId);
   return useQuery({
     queryKey: ["app-tokens", account],
     queryFn: () => apiGet<{ tokens: AppToken[] }>("/tokens").then((r) => r.tokens),
-    enabled: !!account,
+    enabled: !!account && enabled,
   });
 }
 
@@ -34,6 +46,41 @@ export function useCreateAppToken() {
   return useMutation({
     mutationFn: (name: string) => apiPost<CreatedAppToken>("/tokens", { name }),
     onSettled: () => qc.invalidateQueries({ queryKey: ["app-tokens"] }),
+  });
+}
+
+export function useCreateMcpToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ name, scopes }: { name: string; scopes: McpScope[] }) => apiPost<CreatedAppToken>("/tokens", { name, scopes }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["app-tokens"] }),
+  });
+}
+
+/** One MCP tool call, as the audit log keeps it (no message bodies). */
+export interface McpAuditEntry {
+  id: number;
+  /** Unix seconds. */
+  at: number;
+  token_id: string;
+  token_name: string;
+  tool: string;
+  /** JSON, strings cut short. */
+  args_summary: string;
+  outcome: "ok" | "error";
+  result_count: number | null;
+  error: string | null;
+  duration_ms: number;
+}
+
+/** What AI agents did in the last 30 days (newest first). */
+export function useMcpAudit(enabled = true) {
+  const account = useAuthStore((s) => s.activeAccountId);
+  return useQuery({
+    queryKey: ["mcp-audit", account],
+    queryFn: () => apiGet<{ entries: McpAuditEntry[] }>("/mcp/audit?limit=100").then((r) => r.entries),
+    enabled: !!account && enabled,
+    refetchInterval: 30_000,
   });
 }
 

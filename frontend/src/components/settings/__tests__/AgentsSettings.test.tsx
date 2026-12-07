@@ -1,0 +1,161 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { renderWithIntl } from "@/test/intl";
+import { AgentsSettings, mcpEndpoint, setupSnippets } from "../AgentsSettings";
+
+const h = vi.hoisted(() => ({
+  create: vi.fn(),
+  revoke: vi.fn(),
+  tokens: [] as unknown[],
+  audit: [] as unknown[],
+  demo: false,
+  enabled: [] as boolean[],
+}));
+
+vi.mock("@/hooks/useAppTokens", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/hooks/useAppTokens")>();
+  return {
+    ...real,
+    useAppTokens: (enabled = true) => {
+      h.enabled.push(enabled);
+      return { data: enabled ? h.tokens : undefined, isLoading: false, isError: false };
+    },
+    useMcpAudit: (enabled = true) => ({ data: enabled ? h.audit : undefined, isLoading: false, isError: false }),
+    useCreateMcpToken: () => ({ mutate: h.create, isPending: false }),
+    useRevokeAppToken: () => ({ mutate: h.revoke, isPending: false }),
+  };
+});
+
+vi.mock("@/hooks/usePgp", () => ({ useServerCapability: (cap: string) => cap === "demo" && h.demo }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const now = Math.floor(Date.now() / 1000);
+const TOKEN = "rave_0a1b2c3d4e5f60718a_c2VjcmV0LXNlY3JldC1zZWNyZXQtc2VjcmV0LXNlY3JldA";
+
+describe("AgentsSettings", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    h.create.mockReset();
+    h.revoke.mockReset();
+    h.demo = false;
+    h.enabled = [];
+    h.tokens = [
+      { id: "aa", name: "Claude laptop", scope: "mail.read mail.draft calendar.read", created_at: now - 86400, last_used_at: now - 600 },
+      { id: "bb", name: "Badge script", scope: "unread:read", created_at: now - 100, last_used_at: null },
+    ];
+    h.audit = [
+      { id: 2, at: now - 60, token_id: "aa", token_name: "Claude laptop", tool: "search_mail", args_summary: '{"query":"invoice"}', outcome: "ok", result_count: 3, error: null, duration_ms: 12 },
+      { id: 1, at: now - 120, token_id: "aa", token_name: "Claude laptop", tool: "send_draft", args_summary: "{}", outcome: "error", result_count: null, error: "This token does not have the scope mail.send.", duration_ms: 2 },
+    ];
+  });
+
+  it("lists only agent tokens with their permissions, and the endpoint", () => {
+    render(<AgentsSettings />);
+    const rows = screen.getAllByTestId("mcp-token-row");
+    expect(rows).toHaveLength(1);
+    expect(within(rows[0]).getByText("Claude laptop")).toBeDefined();
+    expect(within(rows[0]).getByText("Read mail")).toBeDefined();
+    expect(within(rows[0]).getByText("Write drafts")).toBeDefined();
+    expect(within(rows[0]).queryByText("Send drafts")).toBeNull();
+    expect(within(rows[0]).getByText(/Last used 10 min ago/)).toBeDefined();
+    expect(screen.queryByText("Badge script")).toBeNull();
+    expect(screen.getByTestId("mcp-endpoint").textContent).toBe(mcpEndpoint());
+    expect(mcpEndpoint("https://mail.example.com")).toBe("https://mail.example.com/api/mcp");
+  });
+
+  it("creates a token with the default scopes ticked and send unticked, warning when send is ticked", () => {
+    render(<AgentsSettings />);
+    fireEvent.click(screen.getByRole("button", { name: /New agent token/ }));
+    const form = screen.getByTestId("mcp-token-form");
+    const box = (label: string) => within(form).getByRole("checkbox", { name: new RegExp(label) });
+    expect(box("Read mail").getAttribute("aria-checked")).toBe("true");
+    expect(box("Write drafts").getAttribute("aria-checked")).toBe("true");
+    expect(box("Read calendar").getAttribute("aria-checked")).toBe("true");
+    expect(box("Organise mail").getAttribute("aria-checked")).toBe("false");
+    expect(box("Send drafts").getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(box("Send drafts"));
+    expect(screen.getByRole("alert").textContent).toMatch(/send mail in your name/);
+    fireEvent.click(box("Read calendar"));
+
+    fireEvent.change(screen.getByLabelText("Token name"), { target: { value: " Claude " } });
+    fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+    expect(h.create).toHaveBeenCalledWith({ name: "Claude", scopes: ["mail.read", "mail.draft", "mail.send"] }, expect.anything());
+
+    const { onSuccess } = h.create.mock.calls[0][1];
+    act(() => onSuccess({ id: "cc", name: "Claude", scope: "mail.read mail.draft mail.send", created_at: now, last_used_at: null, token: TOKEN }));
+    const shown = screen.getByTestId("new-mcp-token");
+    expect(within(shown).getByText(TOKEN)).toBeDefined();
+    expect(within(shown).getByText(/shown only once/)).toBeDefined();
+    // The setup snippets now carry the token.
+    expect(screen.getByText(new RegExp(`claude mcp add --transport http rave .*/api/mcp --header "Authorization: Bearer ${TOKEN}"`))).toBeDefined();
+    fireEvent.click(within(shown).getByRole("button", { name: "Done" }));
+    expect(screen.queryByText(TOKEN)).toBeNull();
+  });
+
+  it("needs a name and at least one permission", () => {
+    render(<AgentsSettings />);
+    fireEvent.click(screen.getByRole("button", { name: /New agent token/ }));
+    const form = screen.getByTestId("mcp-token-form");
+    const create = within(form).getByRole("button", { name: "Create" }) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Token name"), { target: { value: "x" } });
+    expect(create.disabled).toBe(false);
+    for (const label of ["Read mail", "Write drafts", "Read calendar"]) {
+      fireEvent.click(within(form).getByRole("checkbox", { name: new RegExp(label) }));
+    }
+    expect(create.disabled).toBe(true);
+    expect(screen.getByText("Tick at least one permission.")).toBeDefined();
+  });
+
+  it("revokes a token after confirming", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    render(<AgentsSettings />);
+    const button = screen.getByRole("button", { name: "Revoke Claude laptop" });
+    fireEvent.click(button);
+    expect(h.revoke).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(h.revoke).toHaveBeenCalledWith("aa", expect.anything());
+  });
+
+  it("shows the activity log", () => {
+    render(<AgentsSettings />);
+    const rows = screen.getAllByTestId("mcp-audit-row");
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]).getByText("search_mail")).toBeDefined();
+    expect(within(rows[0]).getByText("3 results")).toBeDefined();
+    expect(within(rows[0]).getByText('{"query":"invoice"}')).toBeDefined();
+    expect(within(rows[1]).getByText("Error")).toBeDefined();
+    expect(within(rows[1]).getByText(/scope mail.send/)).toBeDefined();
+  });
+
+  it("is locked in the demo and asks the server nothing", () => {
+    h.demo = true;
+    render(<AgentsSettings />);
+    const button = screen.getByRole("button", { name: /New agent token/ });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(screen.queryByTestId("mcp-token-form")).toBeNull();
+    expect(screen.getAllByText(/AI agents can't reach the shared demo mailbox/).length).toBeGreaterThan(0);
+    expect(h.enabled.every((e) => e === false)).toBe(true);
+    expect(screen.queryAllByTestId("mcp-token-row")).toHaveLength(0);
+  });
+
+  it("builds setup snippets for Claude Code, Claude Desktop and other clients", () => {
+    const s = setupSnippets("https://mail.example.com/api/mcp", "T");
+    expect(s.claudeCode).toBe('claude mcp add --transport http rave https://mail.example.com/api/mcp --header "Authorization: Bearer T"');
+    const desktop = JSON.parse(s.claudeDesktop);
+    expect(desktop.mcpServers.rave.args).toContain("https://mail.example.com/api/mcp");
+    expect(desktop.mcpServers.rave.env.AUTH_HEADER).toBe("Bearer T");
+    expect(s.generic).toContain("Authorization: Bearer T");
+  });
+
+  it("speaks Swedish", () => {
+    renderWithIntl(<AgentsSettings />, { locale: "sv" });
+    expect(screen.getByText("AI-agenter (MCP)")).toBeDefined();
+    expect(screen.getByRole("button", { name: /Ny agenttoken/ })).toBeDefined();
+    expect(screen.getByText("Läsa post")).toBeDefined();
+  });
+});

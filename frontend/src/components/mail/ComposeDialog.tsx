@@ -259,7 +259,12 @@ export function ComposeDialog() {
   // and inject signature into body
   useEffect(() => {
     if (isOpen && fromIdentityId === null && identities && identities.length > 0) {
-      const defaultIdentity = identities.find((i) => i.is_default) ?? identities[0];
+      // A reopened draft keeps the identity it was written from (its From).
+      const draftFrom = useComposeStore.getState().draftFrom?.toLowerCase();
+      const defaultIdentity =
+        (draftFrom ? identities.find((i) => i.email.toLowerCase() === draftFrom) : undefined) ??
+        identities.find((i) => i.is_default) ??
+        identities[0];
       setFromIdentityId(defaultIdentity.id);
       // Inject signature from the default identity
       if (defaultIdentity.signature_html && signatureEnabled) {
@@ -349,6 +354,8 @@ export function ComposeDialog() {
         htmlBody: draftHtmlBody,
         inReplyTo: inReplyTo,
         references: references,
+        // Kept in the draft (its From), so reopening it keeps the identity.
+        fromIdentityId,
       };
       // mutateAsync, not mutate: mutate's callbacks only run for the latest
       // call, and a failed save must never go unnoticed.
@@ -384,6 +391,7 @@ export function ComposeDialog() {
       setDraftId,
       inReplyTo,
       references,
+      fromIdentityId,
       saveDraftMutation,
       queryClient,
       closeSaveFailed,
@@ -479,6 +487,7 @@ export function ComposeDialog() {
         htmlBody: isHtml ? body : null,
         inReplyTo,
         references,
+        fromIdentityId,
       });
       return id;
     };
