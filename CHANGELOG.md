@@ -6,6 +6,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.8.0] – 2026-12-07
+
 ### Added
 
 - **AI agents (MCP)** ([mcp.md](docs/mcp.md)): a built-in Model Context Protocol server at
@@ -62,8 +64,25 @@ version may change configuration or behaviour. Details of each change are in
   chip's tooltip teaches its operator ("Same as `is:starred` in search"). `is:unread` and
   `is:read` (supported by the search all along) are now listed with the other operators.
 
+- **The demo shows the inbox per account**: two made-up connected accounts (a Gmail-style one and a
+  work one, reserved domains only) are added at the demo's seeding through `DEMO_ACCOUNTS`, stored
+  switched off with no secret; the demo never connects to them. Their cards in Settings → Accounts
+  read "Off". The demo's privacy note mentions the proxy's short page-load log, from which only
+  daily visit counts are kept.
+
 ### Fixed
 
+- **Plain text view**: web and mail addresses are links there too (the view bypassed the linkify),
+  and its toggle is one lit *Plain text* button like *Headers*, instead of a lit *HTML* that read as
+  HTML being shown.
+- **Opening a folder shows its newest message again**: while the new list loaded, the previous
+  folder's rows were still shown, and the visit was spent on their newest message (nothing, or a
+  404, was opened).
+- **Demo**: display choices (theme, density, language, shortcut set) stay in the visitor's browser
+  instead of changing the shared demo account for everyone.
+- **Proxmox script**: a failing step names itself, shows the end of its log
+  (`/tmp/rave-lxc-<date>.log`, `RAVE_LXC_LOG`) and keeps the container, instead of stopping
+  silently; the container's HTTPS reach to GitHub is checked before the downloads, which retry.
 - **Inbox per account** goes by the address mail was sent to. A message belongs to the connected
   account whose address (its login, or an identity linked to it) is in To, then Cc (header order),
   else in `Delivered-To` / `X-Original-To`; when the account that fetched it is among them, that one;
