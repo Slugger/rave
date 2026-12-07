@@ -291,18 +291,18 @@ pub struct NetPolicy {
     pub allowed_ports: Vec<u16>,
     pub allow_private: bool,
     pub allow_plain: bool,
+    /// `TLS_CA_CERT_PATH`, trusted besides the system roots (a self-signed
+    /// server such as Proton Mail Bridge).
+    pub extra_ca: Option<std::sync::Arc<crate::extra_ca::ExtraCa>>,
 }
 
 impl NetPolicy {
     pub fn from_config(config: &crate::config::AppConfig) -> Self {
         NetPolicy {
-            allowed_ports: config
-                .fetch_allowed_ports
-                .split(',')
-                .filter_map(|p| p.trim().parse().ok())
-                .collect(),
+            allowed_ports: crate::config::parse_ports(&config.fetch_allowed_ports),
             allow_private: config.fetch_allow_private_hosts,
             allow_plain: config.fetch_allow_plain_imap,
+            extra_ca: crate::extra_ca::global(),
         }
     }
 
@@ -409,8 +409,9 @@ impl RemoteConnector for RealConnector {
             .map_err(|_| connect_failed(ConnectError::Timeout))?
             .map_err(|e| connect_failed(ConnectError::from_io(&e)))?;
 
-        // Strict certificate checks against the system roots only.
-        let tls = async_native_tls::TlsConnector::new();
+        // Strict certificate checks against the system roots (and
+        // TLS_CA_CERT_PATH when set); the host name is always verified.
+        let tls = crate::extra_ca::imap_connector(self.policy.extra_ca.as_deref());
         let budget = Budget::default();
         budget.reset(META_BUDGET);
         let limit = ResponseLimit::default();
@@ -959,7 +960,7 @@ mod tests {
 
     #[test]
     fn policy_refuses_ports_and_plain() {
-        let p = NetPolicy { allowed_ports: vec![993, 143], allow_private: false, allow_plain: false };
+        let p = NetPolicy { allowed_ports: vec![993, 143], allow_private: false, allow_plain: false, extra_ca: None };
         let mut l = RemoteLogin { host: "h".into(), port: 993, security: Security::Tls, username: "u".into(), password: "p".into(), xoauth2: false };
         assert!(p.check(&l).is_ok());
         l.port = 22;
@@ -972,10 +973,84 @@ mod tests {
 
     #[tokio::test]
     async fn private_hosts_are_refused() {
-        let c = RealConnector { policy: NetPolicy { allowed_ports: vec![993], allow_private: false, allow_plain: false }, max_literal: 1 << 20 };
+        let c = RealConnector { policy: NetPolicy { allowed_ports: vec![993], allow_private: false, allow_plain: false, extra_ca: None }, max_literal: 1 << 20 };
         let l = RemoteLogin { host: "127.0.0.1".into(), port: 993, security: Security::Tls, username: "u".into(), password: "p".into(), xoauth2: false };
         let e = c.connect(&l).await.err().unwrap();
         assert_eq!(e.code, super::super::codes::HOST_NOT_ALLOWED);
+    }
+
+    /// An IMAP server on localhost with a self-signed certificate (like
+    /// Proton Mail Bridge): implicit TLS, or STARTTLS first. Any login works.
+    async fn self_signed_imap(starttls: bool) -> u16 {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let acceptor = std::sync::Arc::new(crate::extra_ca::test_cert::acceptor());
+        tokio::spawn(async move {
+            while let Ok((mut tcp, _)) = listener.accept().await {
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    if starttls {
+                        let _ = tcp.write_all(b"* OK [CAPABILITY IMAP4rev1 STARTTLS] ready\r\n").await;
+                        let mut r = BufReader::new(tcp);
+                        let mut line = String::new();
+                        if r.read_line(&mut line).await.is_err() {
+                            return;
+                        }
+                        let tag = line.split(' ').next().unwrap_or("").to_string();
+                        tcp = r.into_inner();
+                        let _ = tcp.write_all(format!("{tag} OK begin TLS\r\n").as_bytes()).await;
+                    }
+                    let Ok(tls) = acceptor.accept(tcp).await else { return };
+                    let mut r = BufReader::new(tls);
+                    if !starttls {
+                        let _ = r.get_mut().write_all(b"* OK ready\r\n").await;
+                    }
+                    let mut line = String::new();
+                    while r.read_line(&mut line).await.is_ok_and(|n| n > 0) {
+                        let tag = line.split(' ').next().unwrap_or("").to_string();
+                        let _ = r.get_mut().write_all(format!("{tag} OK done\r\n").as_bytes()).await;
+                        line.clear();
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    /// TLS_CA_CERT_PATH makes a self-signed server usable, with the host name
+    /// still checked; without it the handshake fails.
+    #[tokio::test]
+    async fn a_self_signed_server_needs_the_extra_ca() {
+        let ca = std::sync::Arc::new(crate::extra_ca::ExtraCa::from_pem(crate::extra_ca::test_cert::CERT.as_bytes()).unwrap());
+        for (starttls, security) in [(true, Security::StartTls), (false, Security::Tls)] {
+            let port = self_signed_imap(starttls).await;
+            let connector = |extra_ca| RealConnector {
+                policy: NetPolicy { allowed_ports: vec![port], allow_private: true, allow_plain: false, extra_ca },
+                max_literal: 1 << 20,
+            };
+            let login = |host: &str| RemoteLogin { host: host.into(), port, security, username: "u".into(), password: "p".into(), xoauth2: false };
+            let tls_failed = connect_failed(ConnectError::TlsHandshake).code;
+
+            let e = connector(None).connect(&login("127.0.0.1")).await.err().expect("system roots only");
+            assert_eq!(e.code, tls_failed, "starttls {starttls}");
+            assert!(connector(Some(ca.clone())).connect(&login("127.0.0.1")).await.is_ok(), "starttls {starttls}");
+        }
+    }
+
+    /// The certificate is trusted for its own name only: it is made out to
+    /// 127.0.0.1, so "localhost" (the same listener) is refused.
+    #[tokio::test]
+    async fn the_extra_ca_does_not_skip_the_host_name_check() {
+        let ca = std::sync::Arc::new(crate::extra_ca::ExtraCa::from_pem(crate::extra_ca::test_cert::CERT.as_bytes()).unwrap());
+        let port = self_signed_imap(true).await;
+        let c = RealConnector {
+            policy: NetPolicy { allowed_ports: vec![port], allow_private: true, allow_plain: false, extra_ca: Some(ca) },
+            max_literal: 1 << 20,
+        };
+        let login = RemoteLogin { host: "localhost".into(), port, security: Security::StartTls, username: "u".into(), password: "p".into(), xoauth2: false };
+        let e = c.connect(&login).await.err().expect("wrong host name");
+        assert_eq!(e.code, connect_failed(ConnectError::TlsHandshake).code);
     }
 
     /// A scripted plain IMAP server on localhost: LOGIN and SELECT succeed;
@@ -1016,7 +1091,7 @@ mod tests {
 
     async fn session_with(port: u16, max_literal: u64) -> Box<dyn RemoteSession> {
         let c = RealConnector {
-            policy: NetPolicy { allowed_ports: vec![port], allow_private: true, allow_plain: true },
+            policy: NetPolicy { allowed_ports: vec![port], allow_private: true, allow_plain: true, extra_ca: None },
             max_literal,
         };
         let login = RemoteLogin { host: "127.0.0.1".into(), port, security: Security::Plain, username: "u".into(), password: "p".into(), xoauth2: false };
@@ -1174,7 +1249,7 @@ mod tests {
                 let _ = w.write_all(format!("{tag} NO [ALERT] Account exceeded command or bandwidth limits. (Failure)\r\n").as_bytes()).await;
             }
         });
-        let c = RealConnector { policy: NetPolicy { allowed_ports: vec![port], allow_private: true, allow_plain: true }, max_literal: 1 << 20 };
+        let c = RealConnector { policy: NetPolicy { allowed_ports: vec![port], allow_private: true, allow_plain: true, extra_ca: None }, max_literal: 1 << 20 };
         let login = RemoteLogin { host: "127.0.0.1".into(), port, security: Security::Plain, username: "u".into(), password: "p".into(), xoauth2: false };
         let e = c.connect(&login).await.err().unwrap();
         assert_eq!(e.code, super::super::codes::PROTOCOL);

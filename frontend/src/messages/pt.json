@@ -2085,7 +2085,7 @@
       "identitySmtpDisabled": "O envio por outros servidores está desativado neste servidor",
       "identitySmtpInvalid": "Verifique o campo: {detail}",
       "identitySmtpAccountMissing": "A conta pela qual esta identidade envia não existe mais; escolha outra forma de envio",
-      "identitySmtpPortNotAllowed": "A porta {detail} não é permitida para envio; use 465, 587 ou 2525",
+      "identitySmtpPortNotAllowed": "A porta {detail} não é permitida para envio neste servidor",
       "identitySmtpHostNotAllowed": "Esse servidor SMTP está em uma rede privada, o que este servidor não permite",
       "fetchRecipientRefused": "O servidor de e-mail daqui recusou o destinatário dos e-mails buscados ({detail}); o administrador deve verificar LMTP_RECIPIENT",
       "fetchTooManyAccounts": "Você já tem o máximo de outras contas que este servidor permite ({detail})",

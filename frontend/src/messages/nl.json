@@ -2085,7 +2085,7 @@
       "identitySmtpDisabled": "Verzenden via andere servers is uitgeschakeld op deze server",
       "identitySmtpInvalid": "Controleer het veld: {detail}",
       "identitySmtpAccountMissing": "Het account waarlangs deze identiteit verzendt bestaat niet meer; kies een andere manier van verzenden",
-      "identitySmtpPortNotAllowed": "Poort {detail} is niet toegestaan voor verzenden; gebruik 465, 587 of 2525",
+      "identitySmtpPortNotAllowed": "Poort {detail} is op deze server niet toegestaan voor verzenden",
       "identitySmtpHostNotAllowed": "Die SMTP-server staat in een privénetwerk, en dat staat deze server niet toe",
       "fetchRecipientRefused": "De mailserver hier heeft de ontvanger van opgehaalde e-mail geweigerd ({detail}); de beheerder moet LMTP_RECIPIENT controleren",
       "fetchTooManyAccounts": "Je hebt al het maximale aantal andere accounts dat deze server toestaat ({detail})",

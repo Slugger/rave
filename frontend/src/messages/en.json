@@ -2085,7 +2085,7 @@
       "identitySmtpDisabled": "Sending through other servers is turned off on this server",
       "identitySmtpInvalid": "Check the field: {detail}",
       "identitySmtpAccountMissing": "The account this identity sends through is gone; choose another way to send",
-      "identitySmtpPortNotAllowed": "Port {detail} is not allowed for sending; use 465, 587 or 2525",
+      "identitySmtpPortNotAllowed": "Port {detail} is not allowed for sending on this server",
       "identitySmtpHostNotAllowed": "That SMTP server is on a private network, which this server does not allow",
       "fetchRecipientRefused": "The mail server here refused the recipient of fetched mail ({detail}); the administrator should check LMTP_RECIPIENT",
       "fetchTooManyAccounts": "You already have the most other accounts this server allows ({detail})",

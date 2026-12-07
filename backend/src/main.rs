@@ -5,6 +5,7 @@ mod config;
 mod csp;
 mod demo;
 mod error;
+mod extra_ca;
 mod db;
 mod fetch;
 mod email_theme;
@@ -135,6 +136,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+
+    // TLS_CA_CERT_PATH for other accounts and identity SMTP servers, and the
+    // ports identities may send through (FETCH_SMTP_ALLOWED_PORTS).
+    extra_ca::init(config.tls_ca_cert_path.as_deref());
+    smtp::identity::set_allowed_ports(config::FetchSmtpConfig::load()?.allowed_ports());
 
     // Build transport config once: cert loading, TLS connector, connect addresses.
     let transport = Arc::new(MailTransport::from_config(&config));

@@ -2085,7 +2085,7 @@
       "identitySmtpDisabled": "Lähettäminen muiden palvelimien kautta on poistettu käytöstä tällä palvelimella",
       "identitySmtpInvalid": "Tarkista kenttä: {detail}",
       "identitySmtpAccountMissing": "Tili, jonka kautta tämä identiteetti lähettää, on poistettu; valitse toinen lähetystapa",
-      "identitySmtpPortNotAllowed": "Portti {detail} ei ole sallittu lähettämiseen; käytä porttia 465, 587 tai 2525",
+      "identitySmtpPortNotAllowed": "Portti {detail} ei ole sallittu lähettämiseen tällä palvelimella",
       "identitySmtpHostNotAllowed": "SMTP-palvelin on yksityisessä verkossa, mitä tämä palvelin ei salli",
       "fetchRecipientRefused": "Tämä postipalvelin hylkäsi noudetun postin vastaanottajan ({detail}); ylläpitäjän kannattaa tarkistaa LMTP_RECIPIENT",
       "fetchTooManyAccounts": "Sinulla on jo enimmäismäärä muita tilejä, jonka tämä palvelin sallii ({detail})",

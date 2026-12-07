@@ -480,8 +480,9 @@ own Sent folder; cleanup at the source treats those copies as present here (same
 Providers may rewrite a From address they do not know: Gmail sends as another address only when
 it is set up under *Send mail as*.
 
-Only ports 465, 587 and 2525 are used, certificates are checked against the system's trusted
-roots, and servers on private networks are refused unless `FETCH_ALLOW_PRIVATE_HOSTS=true`. Rave
+Only the ports in `FETCH_SMTP_ALLOWED_PORTS` are used (465, 587 and 2525 by default),
+certificates are checked against the system's trusted roots plus `TLS_CA_CERT_PATH` when set, and
+servers on private networks are refused unless `FETCH_ALLOW_PRIVATE_HOSTS=true`. Rave
 connects to the very address it checked (TLS is still verified for the host name). Known limit: lettre (the SMTP library) checks the length of a
 server's reply line only after reading it, so a hostile SMTP server you enter yourself can make
 Rave buffer one long line while a message is sent; there is no hook to guard its connection.
@@ -496,6 +497,8 @@ GreenMail test account fails; real servers (Gmail, Outlook, Dovecot, ...) send t
 |---|---|---|
 | `FETCH_ACCOUNTS_ENABLED` | `true` | Offer fetching from connected accounts. `false` turns the Mail service off on the cards and stops all fetching (Google calendars still work). |
 | `FETCH_ALLOWED_PORTS` | `993,143` | IMAP ports other accounts may use. |
+| `FETCH_SMTP_ALLOWED_PORTS` | `465,587,2525` | SMTP ports identities may send through (a connected account's or a custom server). |
+| `TLS_CA_CERT_PATH` | none | A PEM certificate trusted in addition to the system roots, also for other accounts and their SMTP servers (host names are still checked). For a self-signed server such as Proton Mail Bridge. |
 | `FETCH_ALLOW_PRIVATE_HOSTS` | `false` | Allow other accounts and SMTP servers on private / loopback addresses (a server on the LAN). Off, so the feature cannot be used to probe the server's network. |
 | `FETCH_ALLOW_PLAIN_IMAP` | `false` | **Testing only**: allow unencrypted IMAP (e.g. a GreenMail test server). Never in production. |
 | `FETCH_MAX_MESSAGE_MB` | `50` | Larger messages are not fetched (they stay at the source). |
@@ -508,6 +511,30 @@ GreenMail test account fails; real servers (Gmail, Outlook, Dovecot, ...) send t
 | `IDENTITY_SMTP_ENABLED` | `true` | Offer *Send* on connected accounts and *Send through* on addresses. |
 | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_REDIRECT_URI`, `MICROSOFT_TENANT` | none, `common` | *Sign in with Microsoft*. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | none | *Sign in with Google* (shared with calendars). |
+
+### Proton Mail Bridge
+
+[Proton Mail Bridge](https://proton.me/mail/bridge) gives a Proton account local IMAP (port 1143)
+and SMTP (port 1025), both STARTTLS with a self-signed certificate. Rave never turns certificate
+checks off; trust Bridge's certificate instead:
+
+1. In Bridge: *Settings → Advanced settings → Export TLS certificates*, and put the exported
+   certificate (`cert.pem`) where Rave can read it.
+2. Set `TLS_CA_CERT_PATH` to that file. It is trusted in addition to the system roots, for the main
+   mail server too, and the host name is still checked: connect with a name or address the
+   certificate is made out to (`openssl x509 -in cert.pem -noout -ext subjectAltName` shows them;
+   Bridge's own certificate is for `127.0.0.1`).
+3. `FETCH_ALLOW_PRIVATE_HOSTS=true`, since Bridge is on localhost or the LAN.
+4. Add the ports: `FETCH_ALLOWED_PORTS=993,143,1143` and `FETCH_SMTP_ALLOWED_PORTS=465,587,2525,1025`.
+5. Add the account with Bridge's address, port 1143, security STARTTLS, and the login and password
+   Bridge shows for the account (not the Proton password). For sending, port 1025 with STARTTLS.
+
+Bridge must be reachable from where Rave runs: in a container, `127.0.0.1` is the container
+itself, not the host. Since Bridge's certificate is for `127.0.0.1`, the simplest setups are Rave
+with host networking on the machine that runs Bridge, or Bridge in a container that shares Rave's
+network namespace (Compose `network_mode: "service:rave"`). To reach Bridge by another name or
+address, give Bridge a certificate for that name (*Import TLS certificates* in the same Bridge menu)
+and point `TLS_CA_CERT_PATH` at it or at the CA that signed it.
 
 ## Reply-To
 

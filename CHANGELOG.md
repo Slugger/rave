@@ -8,6 +8,12 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Self-signed servers for other accounts, e.g. Proton Mail Bridge** ([other-accounts.md](docs/other-accounts.md#proton-mail-bridge)):
+  `TLS_CA_CERT_PATH` is now also trusted (besides the system roots, host names still checked) for
+  fetching from other accounts (TLS and STARTTLS) and for identities sending through another SMTP
+  server, pinned or not. New `FETCH_SMTP_ALLOWED_PORTS` (default `465,587,2525`) replaces the fixed
+  SMTP port list, so Bridge's 1025 can be allowed as its 1143 is through `FETCH_ALLOWED_PORTS`. The
+  port error no longer lists the ports. Certificate checks are never turned off.
 - **Outlook.com and Microsoft 365 calendars, two-way** ([calendar.md](docs/calendar.md#outlookcom-and-microsoft-365-calendars)):
   a Microsoft connected account's card gets a **Calendar** switch. Turning it on signs in again
   with Microsoft Graph's `Calendars.ReadWrite` added (incremental consent, same app registration;

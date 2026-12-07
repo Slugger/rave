@@ -2085,7 +2085,7 @@
       "identitySmtpDisabled": "Afsendelse via andre servere er slået fra på denne server",
       "identitySmtpInvalid": "Tjek feltet: {detail}",
       "identitySmtpAccountMissing": "Kontoen, som denne identitet sender via, findes ikke længere; vælg en anden måde at sende på",
-      "identitySmtpPortNotAllowed": "Port {detail} er ikke tilladt til afsendelse; brug 465, 587 eller 2525",
+      "identitySmtpPortNotAllowed": "Port {detail} er ikke tilladt til afsendelse på denne server",
       "identitySmtpHostNotAllowed": "Den SMTP-server er på et privat netværk, hvilket denne server ikke tillader",
       "fetchRecipientRefused": "Mailserveren her afviste modtageren af hentet mail ({detail}); administratoren bør tjekke LMTP_RECIPIENT",
       "fetchTooManyAccounts": "Du har allerede det højeste antal andre konti, denne server tillader ({detail})",

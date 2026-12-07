@@ -26,7 +26,7 @@ The essentials:
 | `SMTP_PORT`                  | `587`         | SMTP server port                                                               |
 | `SMTP_CONNECT_HOST`          | `SMTP_HOST`   | TCP address for SMTP connections, same rationale as `IMAP_CONNECT_HOST`        |
 | `TLS_ENABLED`                | `true`        | Enable TLS for mail connections                                                |
-| `TLS_CA_CERT_PATH`           | none          | PEM certificate to trust in-process, for self-signed mail server certs         |
+| `TLS_CA_CERT_PATH`           | none          | PEM certificate to trust in-process, for self-signed mail server certs. Trusted in addition to the system roots (host names still checked) for the main mail server, other accounts (fetch IMAP) and identities sending through another SMTP server, e.g. a local Proton Mail Bridge (see [docs/other-accounts.md](other-accounts.md#proton-mail-bridge)) |
 | `ALLOW_CUSTOM_MAIL_SERVERS`  | `true`        | If `false`, users cannot override `IMAP_HOST`/`SMTP_HOST` from the UI          |
 | `SESSION_TIMEOUT_HOURS`      | `24`          | Session expiry in hours                                                        |
 | `STATIC_DIR`                 | `./static`    | Frontend static files directory                                                |
@@ -62,6 +62,7 @@ The essentials:
 | `GOOGLE_REDIRECT_URI` | none | `https://<your host>/api/calendar/google/callback` (see [docs/google-calendar.md](google-calendar.md)). Also used for *Sign in with Google* on connected accounts (one sign-in for mail and calendar). |
 | `FETCH_ACCOUNTS_ENABLED` | `true` | Settings → My account → Accounts: fetch mail from other IMAP accounts (see [docs/other-accounts.md](other-accounts.md)). `false` turns it off. |
 | `FETCH_ALLOWED_PORTS` | `993,143` | IMAP ports other accounts may use. |
+| `FETCH_SMTP_ALLOWED_PORTS` | `465,587,2525` | SMTP ports identities may send through (a connected account's or a custom server), e.g. add `1025` for Proton Mail Bridge. |
 | `FETCH_ALLOW_PRIVATE_HOSTS` | `false` | Allow other accounts and identity SMTP servers on private/loopback addresses. |
 | `CALENDAR_ALLOWED_PRIVATE_HOSTS` | empty | Private hosts that calendar subscriptions and CalDAV accounts may reach (Radicale, Baïkal or Nextcloud on your network), e.g. `radicale.internal:5232, 192.168.1.0/24`: host names (optionally with a port) and address ranges, separated by commas or spaces. Empty: only public hosts, over https. Listed hosts may also use plain http (by name, or an address in a listed range). Link-local and cloud metadata addresses (169.254.0.0/16, fe80::/10, 168.63.129.16, ...) stay refused even when listed; loopback only through a loopback range such as `127.0.0.1/32` or a listed name. Separate from `FETCH_ALLOW_PRIVATE_HOSTS`; list as little as you can, since every user can then make the server fetch from those hosts. |
 | `FETCH_ALLOW_PLAIN_IMAP` | `false` | Testing only: allow unencrypted IMAP for other accounts. |

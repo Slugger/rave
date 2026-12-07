@@ -18,9 +18,10 @@
 //! in Sent is saved here as before; Gmail and Outlook also keep their own copy
 //! in the account's Sent folder.
 //!
-//! Only ports 465, 587 and 2525 are used, the TLS certificate is checked
-//! against the system roots, and (unless `FETCH_ALLOW_PRIVATE_HOSTS`) hosts on
-//! private networks are refused. `IDENTITY_SMTP_ENABLED=false` turns the
+//! Only the ports in `FETCH_SMTP_ALLOWED_PORTS` (465, 587 and 2525 by
+//! default) are used, the TLS certificate is checked against the system roots
+//! (plus `TLS_CA_CERT_PATH` when set, see `crate::extra_ca`), and (unless
+//! `FETCH_ALLOW_PRIVATE_HOSTS`) hosts on private networks are refused. `IDENTITY_SMTP_ENABLED=false` turns the
 //! feature off (identities then send through the default server).
 
 use std::sync::OnceLock;
@@ -32,8 +33,20 @@ use super::types::SmtpCredentials;
 use crate::error::AppError;
 use crate::secret_box::SecretBox;
 
-/// Ports an identity may send through.
-pub const ALLOWED_PORTS: [u16; 3] = [465, 587, 2525];
+/// Ports an identity may send through unless `FETCH_SMTP_ALLOWED_PORTS` says otherwise.
+pub const DEFAULT_ALLOWED_PORTS: [u16; 3] = [465, 587, 2525];
+
+static ALLOWED_PORTS: OnceLock<Vec<u16>> = OnceLock::new();
+
+/// Set the ports from `FETCH_SMTP_ALLOWED_PORTS` once at startup.
+pub fn set_allowed_ports(ports: Vec<u16>) {
+    let _ = ALLOWED_PORTS.set(ports);
+}
+
+/// The ports an identity may send through.
+pub fn allowed_ports() -> &'static [u16] {
+    ALLOWED_PORTS.get().map(Vec::as_slice).unwrap_or(&DEFAULT_ALLOWED_PORTS)
+}
 
 /// Error codes (translated in the frontend, `errors.server`).
 pub mod codes {
@@ -199,7 +212,17 @@ fn err(code: &'static str, msg: &str) -> AppError {
 /// to connect to (see `pin`), so a second DNS answer cannot point elsewhere;
 /// `None` when private hosts are allowed anyway.
 pub async fn check_server(host: &str, port: u16, allow_private: bool) -> Result<Option<std::net::IpAddr>, AppError> {
-    if !ALLOWED_PORTS.contains(&port) {
+    check_server_with(host, port, allow_private, allowed_ports()).await
+}
+
+/// [`check_server`] with the allowed ports given.
+async fn check_server_with(
+    host: &str,
+    port: u16,
+    allow_private: bool,
+    ports: &[u16],
+) -> Result<Option<std::net::IpAddr>, AppError> {
+    if !ports.contains(&port) {
         return Err(err(codes::PORT_NOT_ALLOWED, "This port is not allowed for sending").with_detail(port.to_string()));
     }
     if host.trim().is_empty() || host.chars().any(|c| c.is_whitespace() || c == '/' || c == '@') {
@@ -223,19 +246,40 @@ pub async fn check_server(host: &str, port: u16, allow_private: bool) -> Result<
 }
 
 /// Connect to the checked address, with TLS still verified for the host name
-/// (system roots).
+/// (system roots plus `TLS_CA_CERT_PATH`).
 pub fn pin(creds: &mut SmtpCredentials, ip: Option<std::net::IpAddr>) -> Result<(), AppError> {
     let Some(ip) = ip else { return Ok(()) };
-    let params = lettre::transport::smtp::client::TlsParameters::builder(creds.host.clone())
-        .build_native()
+    let params = crate::extra_ca::smtp_params(crate::extra_ca::global().as_deref(), &creds.host)
         .map_err(|e| AppError::InternalError(format!("TLS parameters: {e}")))?;
     creds.connect_host = ip.to_string();
     creds.tls_params = Some(params);
     Ok(())
 }
 
-/// SMTP credentials for a server and login (system TLS roots).
+/// SMTP credentials for a server and login (system TLS roots, plus
+/// `TLS_CA_CERT_PATH` when set).
 pub fn smtp_credentials(host: &str, port: u16, security: &str, username: &str, password: String, xoauth2: bool) -> SmtpCredentials {
+    smtp_credentials_with(crate::extra_ca::global().as_deref(), host, port, security, username, password, xoauth2)
+}
+
+/// [`smtp_credentials`] with the extra trusted certificate given. Without one,
+/// lettre's defaults (system roots) are used.
+fn smtp_credentials_with(
+    ca: Option<&crate::extra_ca::ExtraCa>,
+    host: &str,
+    port: u16,
+    security: &str,
+    username: &str,
+    password: String,
+    xoauth2: bool,
+) -> SmtpCredentials {
+    let tls_params = ca.and_then(|ca| match crate::extra_ca::smtp_params(Some(ca), host) {
+        Ok(params) => Some(params),
+        Err(e) => {
+            tracing::warn!(error = %e, host, "SMTP TLS parameters with TLS_CA_CERT_PATH failed, using the system roots");
+            None
+        }
+    });
     SmtpCredentials {
         host: host.to_string(),
         connect_host: host.to_string(),
@@ -243,7 +287,7 @@ pub fn smtp_credentials(host: &str, port: u16, security: &str, username: &str, p
         tls: true,
         email: username.to_string(),
         password,
-        tls_params: None,
+        tls_params,
         starttls: Some(security == "starttls"),
         xoauth2,
     }
@@ -733,6 +777,31 @@ mod tests {
     }
 
     /// The address that was checked is the one connected to; TLS still checks the name.
+    #[tokio::test]
+    async fn the_allowed_smtp_ports_come_from_the_config() {
+        // Defaults (FETCH_SMTP_ALLOWED_PORTS unset).
+        for port in [465, 587, 2525] {
+            assert!(check_server_with("smtp.example.com", port, true, &DEFAULT_ALLOWED_PORTS).await.is_ok());
+        }
+        // A local Proton Mail Bridge on 1025, once allowed.
+        let bridge = [465, 587, 1025];
+        assert!(check_server_with("127.0.0.1", 1025, true, &bridge).await.is_ok());
+        let e = check_server_with("127.0.0.1", 1025, true, &DEFAULT_ALLOWED_PORTS).await.unwrap_err();
+        assert_eq!(e.error_code(), codes::PORT_NOT_ALLOWED);
+        let e = check_server_with("smtp.example.com", 2525, true, &bridge).await.unwrap_err();
+        assert_eq!(e.error_code(), codes::PORT_NOT_ALLOWED, "2525 left out of the list");
+    }
+
+    #[test]
+    fn the_extra_ca_is_used_for_identity_smtp() {
+        let ca = crate::extra_ca::ExtraCa::from_pem(crate::extra_ca::test_cert::CERT.as_bytes()).unwrap();
+        let c = smtp_credentials_with(Some(&ca), "127.0.0.1", 1025, "starttls", "u", "p".into(), false);
+        assert!(c.tls_params.is_some(), "system roots plus TLS_CA_CERT_PATH");
+        assert_eq!((c.connect_host.as_str(), c.starttls), ("127.0.0.1", Some(true)));
+        let c = smtp_credentials_with(None, "smtp.example.com", 587, "starttls", "u", "p".into(), false);
+        assert!(c.tls_params.is_none(), "lettre's defaults without it");
+    }
+
     #[tokio::test]
     async fn the_checked_address_is_pinned() {
         let ip = check_server("8.8.8.8", 587, false).await.unwrap();

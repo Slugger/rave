@@ -2085,7 +2085,7 @@
       "identitySmtpDisabled": "Att skicka via andra servrar är avstängt på den här servern",
       "identitySmtpInvalid": "Kontrollera fältet: {detail}",
       "identitySmtpAccountMissing": "Kontot som identiteten skickar via finns inte längre. Välj ett annat sätt att skicka",
-      "identitySmtpPortNotAllowed": "Port {detail} är inte tillåten för att skicka. Använd 465, 587 eller 2525",
+      "identitySmtpPortNotAllowed": "Port {detail} är inte tillåten för att skicka på den här servern",
       "identitySmtpHostNotAllowed": "SMTP-servern ligger på ett privat nätverk, vilket den här servern inte tillåter",
       "fetchRecipientRefused": "E-postservern här nekade mottagaren för hämtad e-post ({detail}). Administratören bör kontrollera LMTP_RECIPIENT",
       "fetchTooManyAccounts": "Du har redan så många andra konton som den här servern tillåter ({detail})",

@@ -719,6 +719,35 @@ fn default_fetch_allowed_ports() -> String {
     "993,143".to_string()
 }
 
+/// A comma-separated port list ("993,143"); entries that are not ports are skipped.
+pub fn parse_ports(list: &str) -> Vec<u16> {
+    list.split(',').filter_map(|p| p.trim().parse().ok()).collect()
+}
+
+/// `FETCH_SMTP_ALLOWED_PORTS`: the ports identities may send through (another
+/// account's or a custom SMTP server). Read on its own at startup (see
+/// [`FetchSmtpConfig::load`]) and kept in `smtp::identity`.
+#[derive(Debug, Deserialize)]
+pub struct FetchSmtpConfig {
+    #[serde(default = "default_fetch_smtp_allowed_ports", deserialize_with = "string_or_number")]
+    pub fetch_smtp_allowed_ports: String,
+}
+
+impl FetchSmtpConfig {
+    #[allow(clippy::result_large_err)]
+    pub fn load() -> Result<Self, figment::Error> {
+        Figment::new().merge(Env::raw()).extract()
+    }
+
+    pub fn allowed_ports(&self) -> Vec<u16> {
+        parse_ports(&self.fetch_smtp_allowed_ports)
+    }
+}
+
+fn default_fetch_smtp_allowed_ports() -> String {
+    "465,587,2525".to_string()
+}
+
 fn default_fetch_max_message_mb() -> u32 {
     50
 }
@@ -1075,6 +1104,20 @@ mod tests {
         assert_eq!(config.db_pool_idle_timeout_secs, 120);
         assert_eq!(config.db_pool_max_users, 50);
         assert_eq!(config.fetch_allowed_ports, "3143", "a single port is read as a number");
+    }
+
+    #[test]
+    fn port_lists_and_the_smtp_ports() {
+        assert_eq!(parse_ports("993, 143,1143"), vec![993, 143, 1143]);
+        assert_eq!(parse_ports("587,,x,70000, 1025"), vec![587, 1025], "junk is skipped");
+        assert!(parse_ports("").is_empty());
+
+        let default: FetchSmtpConfig = Figment::new().extract().unwrap();
+        assert_eq!(default.allowed_ports(), vec![465, 587, 2525]);
+        let list: FetchSmtpConfig = Figment::new().merge(("fetch_smtp_allowed_ports", "465,587,1025")).extract().unwrap();
+        assert_eq!(list.allowed_ports(), vec![465, 587, 1025]);
+        let one: FetchSmtpConfig = Figment::new().merge(("fetch_smtp_allowed_ports", 1025u16)).extract().unwrap();
+        assert_eq!(one.allowed_ports(), vec![1025], "a single port is read as a number");
     }
 
     #[test]
