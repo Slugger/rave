@@ -67,8 +67,9 @@ lists what your mail server adds (IMAP NOTIFY, ManageSieve, LMTP).
 - **Backups:** `./rave-stack backup <dir>` copies all volumes consistently, or back up `DATA_DIR`
   when Rave runs alone. A backup holds the keys that decrypt connected accounts: keep it as
   private as the mail.
-- **Updates:** `git pull && docker compose pull && docker compose up -d` in the stack;
-  `docker compose pull && docker compose up -d` for Rave alone. Migrations run at start. Images:
+- **Updates:** `./rave-stack update` in the stack (the release's compose and Dovecot files too,
+  keeping your changes; [details](../deploy/stack/README.md#upgrading)), `rave-admin update` for
+  the Proxmox/LXC install; `docker compose pull && docker compose up -d` for Rave alone. Migrations run at start. Images:
   `latest`, `sha-<commit>` per build, and version tags such as `0.3.0`.
 - **Configuration:** [all settings](configuration.md).
 - **Phones and desktops:** [Browser, PWA and Android app](apps.md).

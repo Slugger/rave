@@ -583,9 +583,47 @@ Per-user export and restore: [Several users](#several-users).
 ## Upgrading
 
 ```bash
+./rave-stack update --dry-run   # what it would change
+./rave-stack update             # the latest release (or: ./rave-stack update 0.9.0)
+```
+
+A release can change the stack's own files as well as the image: the compose files, Dovecot's
+configuration and start script (`dovecot/`), Tika's (`tika/`), the `Caddyfile`. Those are mounted
+from this directory, so `docker compose pull` alone never brings them. `update` does:
+
+1. It runs the `rave-stack` of the release you update to (so the release's own list of files and
+   steps is used).
+2. It brings the stack's files to the release's tag:
+   - **In a git checkout** (the `git clone` above): it fetches the tags and moves the checkout to
+     the tag (`git merge --ff-only` on your branch, or a checkout of the tag if HEAD is detached).
+     Files you changed that the release does not change are carried along. If the release changes
+     a file you changed, yours is kept and the release's is written beside it as `<file>.new`.
+     A checkout with commits of your own is not moved: merge the tag yourself, then run `update`
+     again. `--no-git` downloads the files instead.
+   - **Otherwise** it downloads them from GitHub at the tag. A file that is as a release had it is
+     replaced; one you changed is kept, with the release's version as `<file>.new` (only when the
+     release changes it). What it wrote is recorded in `.rave-stack.sums`, which is how the next
+     update tells your changes from a release's.
+
+   Merge a `.new` file into yours (`diff -u <file> <file>.new`) and delete it.
+3. It never touches `.env`. New settings in `.env.example` are listed, with those you have set
+   already marked.
+4. It runs `docker compose pull` and `docker compose up -d` (with `COMPOSE_FILE` as `.env` sets it;
+   services you build, such as Rave with `compose.build.yml` or Tika with OCR, are built), restarts
+   Dovecot, Tika or Caddy when their files changed, and shows the services' status.
+
+`--dry-run` prints all of that without changing anything (in a git checkout it does fetch the
+tags). A `rave-stack` from before `update` existed (0.8.0 and older) gets it with `git pull` in a
+git checkout, or with
+`curl -fsSLO https://raw.githubusercontent.com/henrikekblad/rave/main/deploy/stack/rave-stack && chmod +x rave-stack`.
+
+The manual way, for a git checkout that follows `main`:
+
+```bash
 git pull                        # new compose and Dovecot config
 docker compose pull             # new images (or `docker compose build rave` with compose.build.yml)
 docker compose up -d
+docker compose restart dovecot  # when dovecot/ changed (it reads its files at start)
 ```
 
 Rave runs its database migrations on start; with `SESSION_PERSIST=true` nobody is signed out.
@@ -781,6 +819,14 @@ the user's mailbox, through the optional IMAPS port.
 
 ## Testing
 
+`./test-update.sh` checks `./rave-stack update` offline (no network, no containers): fake
+releases in a directory, a stand-in for `docker`, a downloaded stack and a git checkout. It
+covers the dry run changing nothing; changed, unchanged, missing and locally edited files
+(kept, with `.new`); `.env` untouched and new `.env.example` settings listed; `COMPOSE_FILE`
+from `.env`; Dovecot restarted when its files change; a release's newer `rave-stack` running the
+update; and in git: the branch moved to the tag, local changes carried or kept with `.new`, and a
+checkout with its own commits refused.
+
 `./test.sh` builds Rave from this checkout, starts the stack under a throwaway project name
 (your `.env` and volumes are not touched), checks it, and removes everything it made, including
 the image it built. It uses a second Dovecot as a fake provider, so no real accounts are
@@ -817,5 +863,7 @@ search, the text PDF still is, and a new mail's scanned PDF and PNG are found di
 | `tika/tika-config.xml` | Tika's memory and time limits. |
 | `tika/Dockerfile`, `tika/install-ocr-langs.sh`, `tika/tika-config-ocr.xml` | The Tika image and settings with OCR (`compose.ocr.yml`). |
 | `Caddyfile` | The optional HTTPS proxy. |
-| `rave-stack` | User management, export and backup. |
+| `rave-stack` | User management, export, backup and updates. |
+| `.rave-stack.sums` | Written by `./rave-stack update` outside a git checkout: the files as the last update installed them. |
 | `test.sh`, `test/` | The end-to-end test. |
+| `test-update.sh` | Offline test of `./rave-stack update`. |
