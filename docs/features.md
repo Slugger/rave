@@ -180,6 +180,54 @@ More in [browser, PWA and app](apps.md).
 - Several users: an administrator page to add users, reset passwords, disable, export a
   mailbox (Maildir) and delete with a 30-day grace period (in the stack).
 
+#### Sender images
+
+The message list (on phones, and on wider screens if you choose), the conversation and the
+reading pane show a picture for each sender, from the first of these sources that has one
+(Settings → Reading → Senders):
+
+1. **Your contacts' photos** (on). Looked up in your browser from your own contacts; nothing is
+   asked of anyone else.
+2. **Brand logos (BIMI)** (on). The SVG logo a domain publishes at `default._bimi.<domain>`
+   (`v=BIMI1; l=https://...`). Only for domains whose DMARC policy is enforcing (`p=quarantine` or
+   `p=reject`, at 100 %; a subdomain without a record of its own follows its organisational
+   domain's `sp=`), never for freemail domains (gmail.com, outlook.com, hotmail.*, yahoo.*,
+   icloud.com, proton.me, gmx.*, ... where anyone can have an address).
+3. **Gravatar and Libravatar** (off). The SHA-256 of the address: the domain's own Libravatar
+   server when it announces one (DNS SRV `_avatars-sec._tcp`), else Gravatar, else Libravatar,
+   always with `d=404`.
+4. **Website icons** (off). `/apple-touch-icon.png`, then `/favicon.ico` (the largest PNG inside
+   it), on the address's domain and then its registrable domain; never for freemail domains.
+5. Otherwise the coloured letter, as before.
+
+**Privacy.** Your browser only ever loads these images from Rave. Rave's server does the
+lookups (through the same guarded client as the image proxy: public addresses only, no cookies
+or Referer, three redirects at most) when a row with the sender is shown, a few at a time, and
+keeps the result per user under the image cache: an image for 30 days, "none" for 7 days (1 hour
+when a lookup failed). What the outside sees is a DNS lookup or an image request from your server
+for a sender you received mail from; it learns nothing about when or whether you read it, much
+like the image proxy's prefetch. Gravatar and website icons tell those services about every
+sender you look at, which is why they are off by default. `AVATARS_ENABLED=false` turns the
+lookups off for the whole server; the public demo never makes them (contact photos only).
+
+**Safety.** Only PNG, JPEG, GIF and WebP (recognised by their bytes, not the sender's
+Content-Type) and BIMI's SVG are kept, at most 256 KB, served with `nosniff`, `no-referrer` and
+`Content-Security-Policy: sandbox`. SVG logos are not passed through: they are parsed (no DTD or
+entities) and written out again from an allow-list close to BIMI's SVG Tiny PS profile (shapes,
+paths, gradients, text, plain styles). Scripts, event attributes, `foreignObject`, `image`,
+animation, links to other documents and every `url()` except `#fragment` are dropped, and the
+pages only ever show them through `<img>`, where browsers run no script anyway. Logos are not
+rasterised: that would need an SVG renderer in the server for little gain once they are rebuilt
+this way.
+
+**Caveat (spoofing).** Rave does not yet read `Authentication-Results`, so the logo is chosen by
+the From address alone, not by whether that message passed DMARC. Requiring an enforcing DMARC
+policy means a forged message from such a domain is rejected or sent to spam by a receiving server
+that checks DMARC; if yours does not, a forgery that reaches the inbox would show the real
+domain's logo. Verified Mark Certificates (`a=`) are not checked either, so a logo only says what
+the domain's owner chose to publish, like a website's icon: a look-alike domain can publish a
+look-alike logo.
+
 #### Two-step verification and passkeys
 
 Settings → My account → Security offers three ways to protect the Rave sign-in. They protect

@@ -8,6 +8,16 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Sender images** ([docs/features.md](docs/features.md#sender-images)): the message list,
+  the conversation and the reading pane show a picture per sender: your contact's photo (once
+  contacts have photos), the domain's BIMI logo (only with an enforcing DMARC policy, never for
+  freemail), Gravatar/Libravatar or the website's icon (both off by default), else the coloured
+  letter. Rave's server looks them up and caches them (30 days, "none" 7 days); the browser never
+  contacts anyone else. SVG logos are rebuilt from an allow-list and shown only as images. Settings
+  → Reading → Senders chooses the sources and whether the list shows the circles on phones (on)
+  and on wider screens (off, new: a compact circle at the start of each row). On a phone, selecting
+  a message flips its circle round to a check. `AVATARS_ENABLED` (default on) switches the lookups
+  off for the server; never in the demo. No migration: the settings are kept in `user_meta`.
 - **A long subject unfolds**: the reading pane shows a subject in two lines at most; a tap or click on a
   cut-off one shows all of it, and another folds it again.
 

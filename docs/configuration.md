@@ -54,6 +54,7 @@ The essentials:
 | `RUST_LOG`                   | `info`        | Log level filter                                                               |
 | `SIEVE_SCRIPT` | none | Edit this server-side script as the filter rules (a name, or `active`). Needs `SIEVE_HOST`. Without it, rules stay in SQLite as upstream. |
 | `IMAGE_PROXY_ENABLED` | `false` | Load remote images through the privacy proxy and drop tracking pixels. |
+| `AVATARS_ENABLED` | `true` | Sender images from BIMI, Gravatar/Libravatar and website icons, each only when the user turns that source on (Settings → Reading; BIMI is on by default). The server looks them up and caches them per user under the image cache (`DATA_DIR/<user>/imgcache/avatars`, pruned with it), so the browser contacts no one else; works with or without `IMAGE_PROXY_ENABLED`. `false`: no lookups, only contacts' photos. Always off with `DEMO_MODE`. See [features.md](features.md#sender-images). |
 | `CSP_ENABLED` | `true` | Send a Content-Security-Policy with the app's pages: scripts only from this server plus the inline scripts hashed into `csp-hashes.json` by the frontend build (`bun run build`); without that file no policy is sent. `false` turns it off. |
 | `IMAGE_PREFETCH_DAYS` | `14` | Prefetch images of messages newer than this when they are synced. |
 | `SESSION_PERSIST` | `false` | Keep sessions across restarts (encrypted under `DATA_DIR/sessions`). |
