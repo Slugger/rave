@@ -15,24 +15,24 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::Mutex;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
-const USER: &str = "erik@example.com";
-const OTHER: &str = "frida@example.com";
-const ADMIN: &str = "admin@example.com";
-const PASSWORD: &str = crate::test_support::FAKE_PASSWORD;
-const RP_ID: &str = "localhost";
-const ORIGIN: &str = "http://localhost:3100";
+pub(super) const USER: &str = "erik@example.com";
+pub(super) const OTHER: &str = "frida@example.com";
+pub(super) const ADMIN: &str = "admin@example.com";
+pub(super) const PASSWORD: &str = crate::test_support::FAKE_PASSWORD;
+pub(super) const RP_ID: &str = "localhost";
+pub(super) const ORIGIN: &str = "http://localhost:3100";
 
 // ---------------------------------------------------------------------------
 // A software authenticator
 // ---------------------------------------------------------------------------
 
-struct SoftKey {
+pub(super) struct SoftKey {
     key: SigningKey,
-    cred_id: Vec<u8>,
+    pub(super) cred_id: Vec<u8>,
     counter: u32,
 }
 
-fn b64(bytes: &[u8]) -> String {
+pub(super) fn b64(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
@@ -55,7 +55,7 @@ fn cbor_text(s: &str) -> Vec<u8> {
 }
 
 impl SoftKey {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let key = loop {
             if let Ok(k) = SigningKey::from_slice(&rand::random::<[u8; 32]>()) {
                 break k;
@@ -84,7 +84,7 @@ impl SoftKey {
     }
 
     /// `navigator.credentials.create()` for `options`.
-    fn create(&self, options: &serde_json::Value) -> serde_json::Value {
+    pub(super) fn create(&self, options: &serde_json::Value) -> serde_json::Value {
         let client_data = Self::client_data("webauthn.create", options);
         let mut auth_data = Sha256::digest(RP_ID.as_bytes()).to_vec();
         auth_data.push(0x45); // UP | UV | AT
@@ -113,7 +113,7 @@ impl SoftKey {
     }
 
     /// `navigator.credentials.get()` for `options`.
-    fn get(&mut self, options: &serde_json::Value) -> serde_json::Value {
+    pub(super) fn get(&mut self, options: &serde_json::Value) -> serde_json::Value {
         self.counter += 1;
         let client_data = Self::client_data("webauthn.get", options);
         let mut auth_data = Sha256::digest(RP_ID.as_bytes()).to_vec();
@@ -141,7 +141,7 @@ impl SoftKey {
 // ---------------------------------------------------------------------------
 
 /// An IMAP server that accepts LOGIN with any of `passwords`.
-async fn fake_imap(passwords: Arc<Mutex<Vec<String>>>) -> u16 {
+pub(super) async fn fake_imap(passwords: Arc<Mutex<Vec<String>>>) -> u16 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
@@ -173,19 +173,24 @@ async fn fake_imap(passwords: Arc<Mutex<Vec<String>>>) -> u16 {
     port
 }
 
-type Auth = (String, String, String);
+pub(super) type Auth = (String, String, String);
 
-struct Env {
+pub(super) struct Env {
     _dir: TempDir,
     _static: TempDir,
-    data: String,
-    services: AppServices,
-    app: Router,
-    imap_port: u16,
+    pub(super) data: String,
+    pub(super) services: AppServices,
+    pub(super) app: Router,
+    pub(super) imap_port: u16,
 }
 
 impl Env {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
+        Self::with(|_| {}).await
+    }
+
+    /// As `new`, the configuration changed by `change` first.
+    pub(super) async fn with(change: impl FnOnce(&mut AppConfig)) -> Self {
         let dir = TempDir::new().unwrap();
         let static_dir = setup_static_dir();
         let data = dir.path().join("data").to_string_lossy().into_owned();
@@ -194,7 +199,7 @@ impl Env {
         let helper = dir.path().join("user-directory.sh");
         std::fs::write(
             &helper,
-            "#!/bin/sh\ncase \"$(cat)\" in *'\"op\":\"list\"'*) echo '{\"users\":[{\"username\":\"erik@example.com\"},{\"username\":\"frida@example.com\"}]}' ;; esac\nexit 0\n",
+            "#!/bin/sh\ncase \"$(cat)\" in *'\"op\":\"list\"'*) echo '{\"users\":[{\"username\":\"erik@example.com\"},{\"username\":\"frida@example.com\"},{\"username\":\"admin@example.com\"}]}' ;; esac\nexit 0\n",
         )
         .unwrap();
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -204,6 +209,7 @@ impl Env {
         config.user_directory_command = Some(helper.to_string_lossy().into_owned());
         config.rave_admins = ADMIN.to_string();
         config.rave_admin_require_2fa = true;
+        change(&mut config);
         let imap_port = fake_imap(Arc::new(Mutex::new(vec![PASSWORD.to_string()]))).await;
         let services = AppServices {
             config: Arc::new(config),
@@ -223,15 +229,24 @@ impl Env {
     }
 
     /// A new router on the same services: the per-IP rate limits start over.
-    fn fresh(&mut self) {
+    pub(super) fn fresh(&mut self) {
         self.app = create_router(self.services.clone());
     }
 
-    fn db(&self, login: &str) -> rusqlite::Connection {
+    pub(super) fn db(&self, login: &str) -> rusqlite::Connection {
         test_open_db(&self.data, &crate::auth::user_data::hash_email(login))
     }
 
-    fn session(&self, login: &str) -> Auth {
+    /// A session that re-authenticated just now (enrolling and removing
+    /// factors need that; see `plain_session`).
+    pub(super) fn session(&self, login: &str) -> Auth {
+        let auth = self.plain_session(login);
+        self.services.admin.stamp_ago(&auth.1, Duration::from_secs(1));
+        auth
+    }
+
+    /// A session signed in with the password, not re-authenticated since.
+    pub(super) fn plain_session(&self, login: &str) -> Auth {
         let store = &self.services.store;
         let browser = store.create_browser();
         let endpoint = |host: &str, port| ServerEndpoint { host: host.to_string(), port, tls: false };
@@ -246,7 +261,19 @@ impl Env {
         (browser, account, token)
     }
 
-    async fn send(&self, method: &str, uri: &str, auth: Option<&Auth>, body: Option<serde_json::Value>) -> (StatusCode, serde_json::Value) {
+    pub(super) async fn send(&self, method: &str, uri: &str, auth: Option<&Auth>, body: Option<serde_json::Value>) -> (StatusCode, serde_json::Value) {
+        self.send_from("127.0.0.1", method, uri, auth, body).await
+    }
+
+    /// As `send`, the request coming from `ip` (the address the server sees).
+    pub(super) async fn send_from(
+        &self,
+        ip: &str,
+        method: &str,
+        uri: &str,
+        auth: Option<&Auth>,
+        body: Option<serde_json::Value>,
+    ) -> (StatusCode, serde_json::Value) {
         let mut req = Request::builder()
             .method(method)
             .uri(uri)
@@ -258,13 +285,16 @@ impl Env {
             }
         }
         let body = body.map_or_else(Body::empty, |b| Body::from(b.to_string()));
-        let response = self.app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+        let mut req = req.body(body).unwrap();
+        let addr: std::net::IpAddr = ip.parse().unwrap();
+        req.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::new(addr, 40000)));
+        let response = self.app.clone().oneshot(req).await.unwrap();
         let status = response.status();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
     }
 
-    async fn login(&self, login: &str, password: &str, extra: serde_json::Value) -> (StatusCode, serde_json::Value) {
+    pub(super) async fn login(&self, login: &str, password: &str, extra: serde_json::Value) -> (StatusCode, serde_json::Value) {
         let mut body = serde_json::json!({
             "email": login, "password": password,
             "imap_host": "imap.example.com", "imap_port": self.imap_port, "imap_tls": false,
@@ -275,8 +305,20 @@ impl Env {
         self.send("POST", "/api/auth/login", None, Some(body)).await
     }
 
+    /// As `login`, from `ip`.
+    pub(super) async fn login_from(&self, ip: &str, login: &str, password: &str, extra: serde_json::Value) -> (StatusCode, serde_json::Value) {
+        let mut body = serde_json::json!({
+            "email": login, "password": password,
+            "imap_host": "imap.example.com", "imap_port": self.imap_port, "imap_tls": false,
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            body[k] = v.clone();
+        }
+        self.send_from(ip, "POST", "/api/auth/login", None, Some(body)).await
+    }
+
     /// Enrol `key` as a second-factor passkey for the session's user.
-    async fn enrol(&self, auth: &Auth, key: &SoftKey, name: &str) -> (StatusCode, serde_json::Value) {
+    pub(super) async fn enrol(&self, auth: &Auth, key: &SoftKey, name: &str) -> (StatusCode, serde_json::Value) {
         let (status, begin) =
             self.send("POST", "/api/mfa/second-factor/register/begin", Some(auth), Some(serde_json::json!({ "name": name }))).await;
         assert_eq!(status, StatusCode::OK, "{begin}");
@@ -291,7 +333,7 @@ impl Env {
     }
 
     /// Sign in: the password, the challenge, the key's answer.
-    async fn sign_in_with(&self, login: &str, password: &str, key: &mut SoftKey) -> (StatusCode, serde_json::Value) {
+    pub(super) async fn sign_in_with(&self, login: &str, password: &str, key: &mut SoftKey) -> (StatusCode, serde_json::Value) {
         let (status, first) = self.login(login, PASSWORD, serde_json::json!({})).await;
         assert_eq!(status, StatusCode::OK, "{first}");
         assert_eq!(first["mfa_required"], true, "{first}");
@@ -306,11 +348,18 @@ impl Env {
     }
 }
 
-fn code(body: &serde_json::Value) -> &str {
+pub(super) fn code(body: &serde_json::Value) -> &str {
     body["error"]["code"].as_str().unwrap_or("")
 }
 
-fn failed_count(conn: &rusqlite::Connection) -> i64 {
+/// Failures counted against the test's source (requests come from 127.0.0.1).
+pub(super) fn failed_count(conn: &rusqlite::Connection) -> i64 {
+    conn.query_row("SELECT failed_count FROM mfa_lockout_sources WHERE source = '127.0.0.1'", [], |r| r.get(0))
+        .unwrap_or(0)
+}
+
+/// Failures counted against the whole account (wrong codes after the right password).
+pub(super) fn account_failures(conn: &rusqlite::Connection) -> i64 {
     conn.query_row("SELECT failed_count FROM mfa_lockout WHERE id = 1", [], |r| r.get(0)).unwrap()
 }
 
@@ -359,8 +408,14 @@ async fn a_passkey_without_prf_is_enrolled_as_a_second_factor() {
     let complete = serde_json::json!({ "nonce": begin["nonce"], "credential": other_key.create(&begin["options"]) });
     let (status, _) = env.send("POST", "/api/mfa/second-factor/register/complete", Some(&frida), Some(complete.clone())).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "another user's ceremony");
+    // Another user's attempt does not use it up (nobody can spoil it)...
+    let (status, _) = env.send("POST", "/api/mfa/second-factor/register/complete", Some(&erik), Some(complete.clone())).await;
+    assert_eq!(status, StatusCode::CREATED);
+    // ...its own does.
     let (status, _) = env.send("POST", "/api/mfa/second-factor/register/complete", Some(&erik), Some(complete)).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "used up by the attempt");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "used up");
+    let other_id = b64(&other_key.cred_id);
+    env.send("DELETE", &format!("/api/mfa/second-factor/keys/{other_id}"), Some(&erik), None).await;
 
     // Removed by id.
     let id = b64(&key.cred_id);
@@ -413,6 +468,7 @@ async fn a_wrong_or_reused_answer_is_refused_and_counted() {
     let (status, body) = env.sign_in_with(USER, "wrong", &mut key).await;
     assert_eq!((status, code(&body)), (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS"));
     assert_eq!(failed_count(&conn), 2);
+    assert_eq!(account_failures(&conn), 0, "neither is counted against the account");
 
     env.fresh();
     // A challenge is used once.
@@ -420,8 +476,10 @@ async fn a_wrong_or_reused_answer_is_refused_and_counted() {
     let answer = serde_json::json!({ "passkey_assertion": { "nonce": first["passkey"]["nonce"], "credential": key.get(&first["passkey"]["options"]) } });
     let (status, _) = env.login(USER, PASSWORD, answer.clone()).await;
     assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(failed_count(&conn), 0, "reset by the success");
     let (status, _) = env.login(USER, PASSWORD, answer).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "replayed");
+    assert_eq!(failed_count(&conn), 0, "an used-up challenge is not counted");
 
     // A challenge made for another account (Frida has a key too).
     env.fresh();
@@ -433,6 +491,7 @@ async fn a_wrong_or_reused_answer_is_refused_and_counted() {
         .login(USER, PASSWORD, serde_json::json!({ "passkey_assertion": { "nonce": first["passkey"]["nonce"], "credential": answer } }))
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(failed_count(&conn), 0, "nor one made for another account");
 
     // A key removed after the challenge was made (another one is left, so
     // two-step verification is still on).
@@ -445,6 +504,7 @@ async fn a_wrong_or_reused_answer_is_refused_and_counted() {
         .login(USER, PASSWORD, serde_json::json!({ "passkey_assertion": { "nonce": first["passkey"]["nonce"], "credential": answer } }))
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(failed_count(&conn), 1);
 }
 
 #[tokio::test]
@@ -458,13 +518,14 @@ async fn five_failures_lock_the_second_factor_and_the_rate_limit_applies() {
         let (status, _) = env.sign_in_with(USER, PASSWORD, &mut SoftKey::new()).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
-    assert!(crate::mfa::totp::is_locked_out(&conn).unwrap());
-    // Locked: even the right key and password are refused, and the
-    // challenge is not checked (nor used up).
+    assert!(crate::mfa::totp::is_locked_out_from(&conn, "127.0.0.1").unwrap());
+    assert!(!crate::mfa::totp::is_locked_out(&conn).unwrap(), "this source, not the account");
+    // Locked: even the right key and password are refused from here, and
+    // the challenge is not checked (nor used up).
     env.fresh();
     let (status, body) = env.sign_in_with(USER, PASSWORD, &mut key).await;
     assert_eq!((status, code(&body)), (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS"));
-    conn.execute("UPDATE mfa_lockout SET locked_until = unixepoch() - 1 WHERE id = 1", []).unwrap();
+    conn.execute("UPDATE mfa_lockout_sources SET locked_until = unixepoch() - 1", []).unwrap();
     env.fresh();
     let (status, body) = env.sign_in_with(USER, PASSWORD, &mut key).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
@@ -608,6 +669,7 @@ async fn the_admin_user_list_counts_second_factor_passkeys() {
     let admin = env.session(ADMIN);
     env.enrol(&admin, &SoftKey::new(), "Admin key").await;
     env.services.admin.stamp_ago(&admin.1, Duration::from_secs(1));
+    env.services.store.set_auth_method(&admin.1, crate::auth::session::AuthMethod::PasswordPasskey);
     env.enrol(&env.session(USER), &SoftKey::new(), "Phone").await;
     let (status, body) = env.send("GET", "/api/admin/users", Some(&admin), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");

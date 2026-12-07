@@ -86,6 +86,8 @@ export const SERVER_ERROR_KEYS = {
   ADMIN_DISABLED: "adminDisabled",
   REAUTH_REQUIRED: "reauthRequired",
   ADMIN_2FA_REQUIRED: "admin2faRequired",
+  ACCOUNT_NEEDS_ADMIN: "accountNeedsAdmin",
+  TOTP_ALREADY_ENROLLED: "totpAlreadyEnrolled",
   TOTP_REQUIRED: "totpRequired",
   PASSKEY_REQUIRED: "passkeyRequired",
   ADMIN_PROTECTED: "adminProtected",

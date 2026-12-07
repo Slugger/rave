@@ -482,6 +482,8 @@ fn session_for(token: &VerifiedToken, creds: Option<&ImapCredentials>, config: &
         last_accessed: Instant::now(),
         timeout_override: None,
         folder_key,
+        // An app token is not a sign-in: never counts as two-step verified.
+        auth_method: crate::auth::session::AuthMethod::Password,
     }
 }
 

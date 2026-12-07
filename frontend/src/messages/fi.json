@@ -680,7 +680,7 @@
       "passkeyOnly": "Kirjautuminen vain pääsyavaimella",
       "passkeyOnlyDescription": "Poistaa salasana- ja TOTP-kirjautumisen käytöstä. Palauttaminen vaatii, että ylläpitäjä nollaa tilisi.",
       "disableTotpTitle": "Poista todennussovellus käytöstä",
-      "disableTotpDescription": "Vahvista antamalla nykyinen 6-numeroinen koodisi. Tämän jälkeen tiliäsi suojaa vain salasanasi.",
+      "disableTotpDescription": "Tämän jälkeen tiliäsi suojaa vain salasanasi, ellei sinulla ole pääsyavainta kaksivaiheiseen vahvistukseen.",
       "verificationCode": "Vahvistuskoodi",
       "passkeysPrfHint": "Salasanaton kirjautuminen vaatii pääsyavainpalvelun, joka tukee PRF-laajennusta: Rave avaa sillä sähköpostisi salasanan. Monet sisäänrakennetut todentajat ja laiteavaimet tukevat sitä, osa salasanojen hallintasovelluksista ei.",
       "prfUnsupportedNotice": "Tämä selain ilmoittaa, ettei se voi antaa Ravelle sitä, mitä salasanaton pääsyavain tarvitsee (PRF-laajennus), joten sen lisääminen tässä epäonnistuisi. Lisää sen sijaan pääsyavain kaksivaiheista vahvistusta varten: kirjaudut salasanallasi ja vahvistat pääsyavaimella.",
@@ -694,7 +694,11 @@
       "secondFactorAdded": "Pääsyavain ”{name}” lisätty kaksivaiheiseen vahvistukseen",
       "removeSecondFactorWarning": "Et voi enää vahvistaa kirjautumisia tällä pääsyavaimella.",
       "removeLastSecondFactorWarning": "Se on ainoa toinen vaiheesi: tämän jälkeen pelkkä salasana riittää kirjautumiseen.",
-      "lastUsedOn": "käytetty viimeksi {date}"
+      "lastUsedOn": "käytetty viimeksi {date}",
+      "reauth": {
+        "title": "Vahvista henkilöllisyytesi",
+        "description": "Anna salasanasi uudelleen, ja toinen vaiheesi jos sinulla on sellainen, muuttaaksesi tapaa, jolla kirjaudut. Sitä ei kysytä uudelleen kymmeneen minuuttiin."
+      }
     },
     "pgp": {
       "title": "PGP-avaimet",
@@ -1556,7 +1560,7 @@
         "passkeyNotCompleted": "Pääsyavainta ei käytetty. Yritä uudelleen."
       },
       "resetTwoStep": "Nollaa kaksivaiheinen",
-      "confirmResetTwoStep": "Poistetaanko käyttäjän {login} kaksivaiheinen vahvistus (todennussovellus ja pääsyavaimet)? Käyttäjä voi sitten kirjautua pelkällä salasanalla ja ottaa sen uudelleen käyttöön. Tee tämä vain, kun olet varma, että pyyntö tulee todella häneltä.",
+      "confirmResetTwoStep": "Poistetaanko käyttäjän {login} kaksivaiheinen vahvistus (todennussovellus ja pääsyavaimet)? Käyttäjä kirjataan ulos kaikkialta ja hänen sovellustunnuksensa perutaan; hän voi sitten kirjautua pelkällä salasanalla ja ottaa sen uudelleen käyttöön. Tee tämä vain, kun olet varma, että pyyntö tulee todella häneltä.",
       "twoStepResetToast": "Käyttäjän {login} kaksivaiheinen vahvistus poistettu"
     },
     "appTokens": {
@@ -2290,7 +2294,9 @@
       "calendarNotOrganizer": "Vain järjestäjä voi muuttaa tätä tapahtumaa.",
       "calendarConflict": "Tapahtumaa muutettiin muualla, ja se ladattiin uudelleen. Tarkista se ja yritä uudelleen.",
       "calendarServerFailed": "Kalenteripalvelin ei hyväksynyt muutosta ({detail}).",
-      "passkeyRequired": "Vahvista pääsyavaimellasi"
+      "passkeyRequired": "Vahvista pääsyavaimellasi",
+      "accountNeedsAdmin": "Tilille ei voi kirjautua ennen kuin ylläpitäjä on tarkistanut sen.",
+      "totpAlreadyEnrolled": "Todennussovellus on jo käytössä. Poista se ensin."
     }
   },
   "compose": {

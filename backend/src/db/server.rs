@@ -12,7 +12,7 @@ use serde::Serialize;
 mod embedded {
     use refinery::embed_migrations;
     // Read at compile time; this file is edited when one is added so the
-    // build picks it up (latest: V010).
+    // build picks it up (latest: V011).
     embed_migrations!("migrations_server");
 }
 
@@ -292,6 +292,58 @@ pub fn log_admin_action(
     )
     .map_err(sql)?;
     Ok(conn.last_insert_rowid())
+}
+
+/// A data directory that was found on disk without a row (made before the
+/// server database recorded sign-ins) and whose login was proven by its hash
+/// (`users::login_case::backfill_logins`). Nothing happens when the login has
+/// a row already.
+pub fn record_known_login(conn: &Connection, login: &str, user_hash: &str) -> Result<bool, String> {
+    conn.execute(
+        "INSERT INTO users (login, user_hash) VALUES (?1, ?2) ON CONFLICT (login) DO NOTHING",
+        params![login, user_hash],
+    )
+    .map(|n| n > 0)
+    .map_err(sql)
+}
+
+/// Every data directory hash the server database knows (users and
+/// custom-server directories).
+pub fn known_hashes(conn: &Connection) -> Result<std::collections::HashSet<String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT user_hash FROM users UNION SELECT user_hash FROM custom_host_dirs")
+        .map_err(sql)?;
+    let rows = stmt.query_map([], |r| r.get(0)).map_err(sql)?;
+    rows.collect::<Result<_, _>>().map_err(sql)
+}
+
+/// The mail server a data directory is bound to (ALLOW_CUSTOM_MAIL_SERVERS),
+/// lower case; `None` for a directory of the configured server.
+pub fn custom_host_of(conn: &Connection, user_hash: &str) -> Result<Option<String>, String> {
+    conn.query_row("SELECT imap_host FROM custom_host_dirs WHERE user_hash = ?1", [user_hash], |r| r.get(0))
+        .optional()
+        .map_err(sql)
+}
+
+/// The data directories bound to the login (any spelling) on that mail server.
+pub fn custom_host_dirs_for(conn: &Connection, login: &str, imap_host: &str) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT user_hash FROM custom_host_dirs WHERE lower(login) = lower(?1) AND imap_host = lower(?2)")
+        .map_err(sql)?;
+    let rows = stmt.query_map(params![login.trim(), imap_host.trim()], |r| r.get(0)).map_err(sql)?;
+    rows.collect::<Result<_, _>>().map_err(sql)
+}
+
+/// Bind the data directory to the login on that mail server (see
+/// `custom_host_of`), at a sign-in there or by `server-db bind-host`.
+pub fn bind_custom_host(conn: &Connection, user_hash: &str, login: &str, imap_host: &str, now: i64) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO custom_host_dirs (user_hash, login, imap_host, bound_at) VALUES (?1, ?2, lower(?3), ?4)
+         ON CONFLICT (user_hash) DO UPDATE SET login = excluded.login, imap_host = excluded.imap_host",
+        params![user_hash, login, imap_host.trim(), now],
+    )
+    .map(|_| ())
+    .map_err(sql)
 }
 
 /// The latest `limit` entries, newest first.

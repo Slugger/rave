@@ -14,6 +14,36 @@ pub type AccountId = String;
 
 pub type SessionState = AccountSession;
 
+/// How a session was signed in, kept with it (and persisted): the admin
+/// routes under RAVE_ADMIN_REQUIRE_2FA want a session that went through
+/// two-step verification, not only an account that has it enrolled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthMethod {
+    /// The password alone (also every session from before this was recorded).
+    #[default]
+    Password,
+    /// The password and a code from the authenticator app.
+    PasswordTotp,
+    /// The password and a second-factor passkey.
+    PasswordPasskey,
+    /// A passwordless (PRF) passkey.
+    Passkey,
+}
+
+impl AuthMethod {
+    /// Whether the session went through two-step verification. A passwordless
+    /// passkey counts only while passkey-only sign-in is on (otherwise the
+    /// password alone opens the same account).
+    pub fn is_two_step(self, passkey_only: bool) -> bool {
+        match self {
+            AuthMethod::Password => false,
+            AuthMethod::PasswordTotp | AuthMethod::PasswordPasskey => true,
+            AuthMethod::Passkey => passkey_only,
+        }
+    }
+}
+
 /// A mail server address, reused for both the IMAP and SMTP side of an
 /// account's connection details.
 #[derive(Debug, Clone)]
@@ -42,6 +72,8 @@ pub struct AccountSession {
     /// AES-256-GCM key derived from the session token via HMAC-SHA256.
     /// Used to encrypt/decrypt IMAP folder names in API responses and requests.
     pub folder_key: [u8; 32],
+    /// How the session was signed in (or last stepped up by a re-authentication).
+    pub auth_method: AuthMethod,
 }
 
 impl AccountSession {
@@ -157,6 +189,7 @@ impl SessionStore {
                     smtp_host: s.smtp_host.clone(),
                     smtp_port: s.smtp_port,
                     smtp_tls: s.smtp_tls,
+                    auth_method: s.auth_method,
                 },
             );
             self.persist_touched.insert(token.to_string(), Instant::now());
@@ -175,13 +208,19 @@ impl SessionStore {
     /// the account is (now) in memory.
     #[cfg(test)]
     pub fn restore(&self, browser_id: &str, account_id: &str, token: &str) -> bool {
-        self.restore_unless(browser_id, account_id, token, |_, _| false)
+        self.restore_unless(browser_id, account_id, token, |_| false)
     }
 
-    /// As `restore`, but a session `refused` (given its login and data
-    /// directory hash) is deleted instead: a user disabled since it was
-    /// saved, or one saved under another directory than LOGIN_CASE names now.
-    pub fn restore_unless(&self, browser_id: &str, account_id: &str, token: &str, refused: impl Fn(&str, &str) -> bool) -> bool {
+    /// As `restore`, but a session `refused` (given what was saved of it) is
+    /// deleted instead: a user disabled since it was saved, or one saved
+    /// under another directory than sign-in would use now.
+    pub fn restore_unless(
+        &self,
+        browser_id: &str,
+        account_id: &str,
+        token: &str,
+        refused: impl Fn(&PersistedSession) -> bool,
+    ) -> bool {
         if self.account_to_session.contains_key(account_id) {
             return true;
         }
@@ -190,7 +229,7 @@ impl SessionStore {
         if saved.browser_id != browser_id || saved.account_id != account_id {
             return false;
         }
-        if refused(&saved.email, &saved.user_hash) {
+        if refused(&saved) {
             p.delete(token);
             tracing::info!("Persisted session not restored (user disabled, or data directory renamed by LOGIN_CASE)");
             return false;
@@ -210,6 +249,7 @@ impl SessionStore {
             last_accessed: Instant::now(),
             timeout_override: None,
             folder_key: derive_folder_key(token),
+            auth_method: saved.auth_method,
         };
         self.sessions.insert(token.to_string(), session);
         self.account_to_session.insert(account_id.to_string(), token.to_string());
@@ -271,6 +311,7 @@ impl SessionStore {
             last_accessed: Instant::now(),
             timeout_override: None,
             folder_key: derive_folder_key(&token),
+            auth_method: AuthMethod::Password,
         };
 
         self.persist_save(&token, browser_id, &session);
@@ -285,6 +326,26 @@ impl SessionStore {
             .push(account_id.clone());
 
         (token, account_id)
+    }
+
+    /// Record how the session of `account_id` was signed in (or stepped up
+    /// by a re-authentication), in memory and on disk.
+    pub fn set_auth_method(&self, account_id: &str, method: AuthMethod) {
+        let Some(session_id) = self.account_to_session.get(account_id).map(|s| s.value().clone()) else { return };
+        let Some(mut session) = self.sessions.get_mut(&session_id) else { return };
+        session.auth_method = method;
+        let snapshot = session.clone();
+        drop(session);
+        if let Some(browser_id) = self.account_to_browser.get(account_id).map(|b| b.value().clone()) {
+            self.persist_save(&session_id, &browser_id, &snapshot);
+        }
+    }
+
+    /// How the session of `account_id` was signed in.
+    #[cfg(test)]
+    pub fn auth_method_of(&self, account_id: &str) -> Option<AuthMethod> {
+        let session_id = self.account_to_session.get(account_id).map(|s| s.value().clone())?;
+        self.sessions.get(&session_id).map(|s| s.auth_method)
     }
 
     pub fn get_browser_accounts(&self, browser_id: &str) -> Vec<AccountSession> {
@@ -532,6 +593,7 @@ impl SessionStore {
             last_accessed: Instant::now(),
             timeout_override,
             folder_key: derive_folder_key(&token),
+            auth_method: AuthMethod::Password,
         };
         self.sessions.insert(token.clone(), state);
         token
@@ -719,6 +781,7 @@ mod tests {
             last_accessed: Instant::now(),
             timeout_override: None,
             folder_key: [0u8; 32],
+            auth_method: AuthMethod::Password,
         }
     }
 

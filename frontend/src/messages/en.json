@@ -680,7 +680,7 @@
       "passkeyOnly": "Passkey-only sign-in",
       "passkeyOnlyDescription": "Disables password and TOTP login. Recovery requires an admin to reset your account.",
       "disableTotpTitle": "Disable authenticator app",
-      "disableTotpDescription": "Enter your current 6-digit code to confirm. Your account will only be protected by your password after this.",
+      "disableTotpDescription": "Your account will only be protected by your password after this, unless you have a passkey for two-step verification.",
       "verificationCode": "Verification code",
       "passkeysPrfHint": "Passwordless sign-in needs a passkey provider that supports the PRF extension: Rave uses it to unlock your mail password. Many built-in authenticators and security keys do; some password managers do not.",
       "prfUnsupportedNotice": "This browser says it cannot give Rave what a passwordless passkey needs (the PRF extension), so adding one here would fail. Add a passkey for two-step verification instead: you sign in with your password and confirm with the passkey.",
@@ -694,7 +694,11 @@
       "secondFactorAdded": "Passkey \"{name}\" added for two-step verification",
       "removeSecondFactorWarning": "You will no longer be able to confirm sign-ins with this passkey.",
       "removeLastSecondFactorWarning": "It is your only second step: after this your password alone signs you in.",
-      "lastUsedOn": "last used {date}"
+      "lastUsedOn": "last used {date}",
+      "reauth": {
+        "title": "Confirm it is you",
+        "description": "Enter your password again, and your second step if you have one, to change how you sign in. You will not be asked again for ten minutes."
+      }
     },
     "pgp": {
       "title": "PGP keys",
@@ -1556,7 +1560,7 @@
         "passkeyNotCompleted": "The passkey was not used. Try again."
       },
       "resetTwoStep": "Reset two-step",
-      "confirmResetTwoStep": "Remove the two-step verification of {login} (authenticator app and passkeys)? They can then sign in with their password alone and set it up again. Do this only when you are sure it is them asking.",
+      "confirmResetTwoStep": "Remove the two-step verification of {login} (authenticator app and passkeys)? They are signed out everywhere and their app tokens are revoked; they can then sign in with their password alone and set it up again. Do this only when you are sure it is them asking.",
       "twoStepResetToast": "Two-step verification of {login} removed"
     },
     "appTokens": {
@@ -2290,7 +2294,9 @@
       "calendarNotOrganizer": "Only the organizer can change this event.",
       "calendarConflict": "The event was changed elsewhere and has been reloaded. Check it and try again.",
       "calendarServerFailed": "The calendar server did not accept the change ({detail}).",
-      "passkeyRequired": "Confirm with your passkey"
+      "passkeyRequired": "Confirm with your passkey",
+      "accountNeedsAdmin": "This account cannot sign in until an administrator has looked at it.",
+      "totpAlreadyEnrolled": "An authenticator app is already set up. Remove it first."
     }
   },
   "compose": {

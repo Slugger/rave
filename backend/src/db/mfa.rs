@@ -96,7 +96,9 @@ pub fn prune_used_steps(conn: &Connection, cutoff_epoch: u64) -> Result<(), Stri
     Ok(())
 }
 
-/// Returns `true` if `locked_until` is in the future.
+/// Returns `true` if `locked_until` is in the future. A lock that has run
+/// out is cleared, counter and all, so the next failure does not lock again
+/// at once.
 pub fn check_lockout(conn: &Connection, now: i64) -> Result<bool, String> {
     let locked_until: Option<i64> = conn
         .query_row(
@@ -106,7 +108,14 @@ pub fn check_lockout(conn: &Connection, now: i64) -> Result<bool, String> {
         )
         .map_err(|e| format!("DB error reading lockout: {e}"))?;
 
-    Ok(locked_until.map(|t| t > now).unwrap_or(false))
+    match locked_until {
+        Some(t) if t > now => Ok(true),
+        Some(_) => {
+            reset_lockout(conn)?;
+            Ok(false)
+        }
+        None => Ok(false),
+    }
 }
 
 /// Increment the failure counter. If it reaches `max_failures`, set
@@ -136,6 +145,59 @@ pub fn increment_lockout(
         .map_err(|e| format!("DB error setting lockout: {e}"))?;
     }
 
+    Ok(())
+}
+
+/// Most sources kept per account (the quietest go first).
+const MAX_SOURCES: i64 = 1000;
+
+/// Whether `source` (see `mfa::totp::source_key`) is locked out of this
+/// account now. A lock that has run out is cleared.
+pub fn check_source_lockout(conn: &Connection, source: &str, now: i64) -> Result<bool, String> {
+    let locked_until: Option<Option<i64>> = conn
+        .query_row("SELECT locked_until FROM mfa_lockout_sources WHERE source = ?1", [source], |row| row.get(0))
+        .map(Some)
+        .or_else(|e| if matches!(e, rusqlite::Error::QueryReturnedNoRows) { Ok(None) } else { Err(e) })
+        .map_err(|e| format!("DB error reading source lockout: {e}"))?;
+    match locked_until.flatten() {
+        Some(t) if t > now => Ok(true),
+        Some(_) => {
+            conn.execute("DELETE FROM mfa_lockout_sources WHERE source = ?1", [source])
+                .map_err(|e| format!("DB error clearing source lockout: {e}"))?;
+            Ok(false)
+        }
+        None => Ok(false),
+    }
+}
+
+/// One more failure from `source`; at `max_failures` it is locked out for
+/// `lockout_seconds`. Sources quiet for a day are pruned.
+pub fn increment_source_lockout(conn: &Connection, source: &str, max_failures: i64, lockout_seconds: i64) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO mfa_lockout_sources (source, failed_count, last_failure) VALUES (?1, 1, unixepoch())
+         ON CONFLICT (source) DO UPDATE SET failed_count = failed_count + 1, last_failure = unixepoch()",
+        [source],
+    )
+    .map_err(|e| format!("DB error counting a failure: {e}"))?;
+    conn.execute(
+        "UPDATE mfa_lockout_sources SET locked_until = unixepoch() + ?2
+         WHERE source = ?1 AND failed_count >= ?3 AND locked_until IS NULL",
+        rusqlite::params![source, lockout_seconds, max_failures],
+    )
+    .map_err(|e| format!("DB error setting source lockout: {e}"))?;
+    conn.execute(
+        "DELETE FROM mfa_lockout_sources WHERE last_failure < unixepoch() - 86400
+            OR source NOT IN (SELECT source FROM mfa_lockout_sources ORDER BY last_failure DESC LIMIT ?1)",
+        [MAX_SOURCES],
+    )
+    .map_err(|e| format!("DB error pruning sources: {e}"))?;
+    Ok(())
+}
+
+/// A source passed every step: its count starts over.
+pub fn reset_source_lockout(conn: &Connection, source: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM mfa_lockout_sources WHERE source = ?1", [source])
+        .map_err(|e| format!("DB error resetting source lockout: {e}"))?;
     Ok(())
 }
 
@@ -447,10 +509,20 @@ pub fn delete_second_factor_key(conn: &Connection, credential_id: &str) -> Resul
     Ok(n > 0)
 }
 
-/// Whether the account has any two-step verification: TOTP, a second-factor
-/// passkey or a passwordless passkey (the latter is itself two factors:
-/// the device and its PIN or biometric).
+/// Whether the account has two-step verification: TOTP or a second-factor
+/// passkey, or passwordless passkeys with passkey-only sign-in on. A
+/// passwordless passkey beside a working password is not a second step:
+/// the password alone still opens the account.
 pub fn has_two_step(conn: &Connection) -> Result<bool, String> {
+    Ok(is_totp_enrolled(conn)?
+        || count_second_factor_keys(conn)? > 0
+        || (has_passkeys(conn)? && get_mfa_settings(conn)?.passkey_only))
+}
+
+/// Whether the account has any factor besides the password: TOTP, a
+/// second-factor or a passwordless passkey (`users::login_case` refuses a
+/// spelling whose directory has none beside one that has).
+pub fn has_any_factor(conn: &Connection) -> Result<bool, String> {
     Ok(is_totp_enrolled(conn)? || count_second_factor_keys(conn)? > 0 || has_passkeys(conn)?)
 }
 

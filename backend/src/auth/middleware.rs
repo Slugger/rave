@@ -90,13 +90,22 @@ pub async fn restore_sessions(req: Request, next: Next) -> Response {
     {
         // Never bring back a session of a user disabled since (the server
         // database says so, also across a restart), nor one saved with
-        // another data directory than LOGIN_CASE gives the login now (made
-        // before LOGIN_CASE=lower): signing in again moves the directory.
+        // another data directory than sign-in would give it now: on the
+        // configured server one made before LOGIN_CASE=lower (signing in
+        // again moves the directory), on another mail server one not bound
+        // to that server (`users::login_case`; from before the binding).
         let db = req.extensions().get::<Arc<crate::db::pool::DbPoolManager>>().cloned();
         let config = req.extensions().get::<Arc<crate::config::AppConfig>>().cloned();
-        let refused = |login: &str, user_hash: &str| {
-            db.as_ref().is_some_and(|db| db.flags().is_disabled(login))
-                || config.as_ref().is_some_and(|c| c.lower_logins() && c.user_hash(login) != user_hash)
+        let refused = |saved: &crate::auth::session_persist::PersistedSession| {
+            db.as_ref().is_some_and(|db| db.flags().is_disabled(&saved.email))
+                || config.as_ref().is_some_and(|c| {
+                    if c.is_configured_server(&saved.imap_host) {
+                        c.lower_logins() && c.user_hash(&saved.email) != saved.user_hash
+                    } else {
+                        !c.allow_custom_mail_servers
+                            || crate::users::login_case::custom_host_hash(&saved.email, &saved.imap_host) != saved.user_hash
+                    }
+                })
         };
         for (account_id, token) in extract_all_session_cookies(&req) {
             store.restore_unless(&browser_id, &account_id, &token, refused);

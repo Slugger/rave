@@ -24,10 +24,36 @@ use super::passkey::PasskeyService;
 /// How long a challenge may be answered.
 pub const CEREMONY_TTL: Duration = Duration::from_secs(300);
 
-/// Most ceremonies waiting at once (each map). Challenges for sign-in are
-/// handed out before the password is checked (rate-limited per IP), so the
-/// maps are bounded too.
+/// Most ceremonies waiting at once (each map). When full, the oldest goes:
+/// nobody is refused a challenge because others asked for many.
 pub const MAX_PENDING: usize = 10_000;
+
+/// Most ceremonies waiting per account (and purpose); a new one replaces the
+/// oldest. Sign-in challenges are handed out before the password is checked,
+/// so anyone can ask for them: per account, and with sign-in and
+/// re-authentication counted apart, asking cannot use up anyone else's.
+pub const MAX_PER_ACCOUNT: usize = 5;
+
+/// Make room in `map` for one more ceremony of the account `mine` picks
+/// out: its oldest beyond [`MAX_PER_ACCOUNT`] go, then (when the map is
+/// full) the stale ones and, if need be, the oldest of all.
+pub(crate) fn make_room<V>(map: &DashMap<String, V>, mine: impl Fn(&V) -> bool, created: impl Fn(&V) -> Instant, ttl: Duration) {
+    let mut own: Vec<(String, Instant)> =
+        map.iter().filter(|e| mine(e.value())).map(|e| (e.key().clone(), created(e.value()))).collect();
+    if own.len() >= MAX_PER_ACCOUNT {
+        own.sort_by_key(|(_, at)| *at);
+        for (nonce, _) in own.iter().take(own.len() + 1 - MAX_PER_ACCOUNT) {
+            map.remove(nonce);
+        }
+    }
+    if map.len() >= MAX_PENDING {
+        map.retain(|_, v| created(v).elapsed() < ttl);
+        while map.len() >= MAX_PENDING {
+            let Some(oldest) = map.iter().min_by_key(|e| created(e.value())).map(|e| e.key().clone()) else { break };
+            map.remove(&oldest);
+        }
+    }
+}
 
 /// What an authentication challenge is for: one made for signing in cannot
 /// be used for an administrator's re-authentication, nor the other way.
@@ -71,8 +97,6 @@ impl SecondFactorCeremonies {
 pub enum SecondFactorError {
     /// WEBAUTHN_RP_ID / WEBAUTHN_RP_ORIGIN are not set.
     NotConfigured,
-    /// Too many ceremonies waiting.
-    Busy,
     /// Unknown, used or expired nonce, or one made for another user or purpose.
     Expired,
     /// The authenticator is enrolled already (it was in the excluded list).
@@ -85,7 +109,6 @@ impl std::fmt::Display for SecondFactorError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotConfigured => write!(f, "passkeys are not configured"),
-            Self::Busy => write!(f, "too many passkey ceremonies waiting"),
             Self::Expired => write!(f, "ceremony expired or nonce invalid"),
             Self::AlreadyEnrolled => write!(f, "this passkey is enrolled already"),
             Self::Invalid(e) => write!(f, "{e}"),
@@ -129,12 +152,7 @@ impl PasskeyService {
     ) -> Result<(String, serde_json::Value), SecondFactorError> {
         let wbn = self.webauthn_or_err()?;
         let sf = &self.second_factor;
-        if sf.reg.len() >= MAX_PENDING {
-            sf.purge_stale();
-            if sf.reg.len() >= MAX_PENDING {
-                return Err(SecondFactorError::Busy);
-            }
-        }
+        make_room(&sf.reg, |p| p.user_hash == user_hash, |p| p.created_at, CEREMONY_TTL);
         let exclude = credential_ids(existing);
         let (ccr, state) = wbn
             .start_securitykey_registration(
@@ -165,8 +183,10 @@ impl PasskeyService {
         credential: serde_json::Value,
     ) -> Result<(SecurityKey, String), SecondFactorError> {
         let wbn = self.webauthn_or_err()?;
-        let (_, pending) = self.second_factor.reg.remove(nonce).ok_or(SecondFactorError::Expired)?;
-        if pending.user_hash != user_hash || pending.created_at.elapsed() >= CEREMONY_TTL {
+        // Another user's nonce is left alone (and not used up).
+        let (_, pending) =
+            self.second_factor.reg.remove_if(nonce, |_, p| p.user_hash == user_hash).ok_or(SecondFactorError::Expired)?;
+        if pending.created_at.elapsed() >= CEREMONY_TTL {
             return Err(SecondFactorError::Expired);
         }
         let reg: RegisterPublicKeyCredential = serde_json::from_value(credential)
@@ -194,12 +214,7 @@ impl PasskeyService {
     ) -> Result<(String, serde_json::Value), SecondFactorError> {
         let wbn = self.webauthn_or_err()?;
         let sf = &self.second_factor;
-        if sf.auth.len() >= MAX_PENDING {
-            sf.purge_stale();
-            if sf.auth.len() >= MAX_PENDING {
-                return Err(SecondFactorError::Busy);
-            }
-        }
+        make_room(&sf.auth, |p| p.user_hash == user_hash && p.purpose == purpose, |p| p.created_at, CEREMONY_TTL);
         let (rcr, state) = wbn
             .start_securitykey_authentication(keys)
             .map_err(|e| SecondFactorError::Invalid(format!("start_securitykey_authentication: {e}")))?;
@@ -214,9 +229,23 @@ impl PasskeyService {
         Ok((nonce, options))
     }
 
+    /// Whether `nonce` is a pending second-factor challenge (else it may be
+    /// a passwordless passkey's re-authentication, see `passkey.rs`).
+    pub fn is_second_factor_nonce(&self, nonce: &str) -> bool {
+        self.second_factor.auth.contains_key(nonce)
+    }
+
+    /// How many second-factor challenges are waiting for the account and purpose.
+    #[cfg(test)]
+    pub fn pending_second_factor(&self, user_hash: &str, purpose: Purpose) -> usize {
+        self.second_factor.auth.iter().filter(|e| e.user_hash == user_hash && e.purpose == purpose).count()
+    }
+
     /// Check the browser's answer to a challenge from
     /// [`begin_second_factor_authentication`](Self::begin_second_factor_authentication)
-    /// made for the same user and purpose. The nonce is used up either way.
+    /// made for the same user and purpose. The nonce is used up either way;
+    /// one made for another user or purpose is `Expired` and left alone.
+    /// Only `Invalid` is a failed answer to a challenge for this account.
     pub fn finish_second_factor_authentication(
         &self,
         nonce: &str,
@@ -225,8 +254,12 @@ impl PasskeyService {
         credential: serde_json::Value,
     ) -> Result<AuthenticationResult, SecondFactorError> {
         let wbn = self.webauthn_or_err()?;
-        let (_, pending) = self.second_factor.auth.remove(nonce).ok_or(SecondFactorError::Expired)?;
-        if pending.user_hash != user_hash || pending.purpose != purpose || pending.created_at.elapsed() >= CEREMONY_TTL {
+        let (_, pending) = self
+            .second_factor
+            .auth
+            .remove_if(nonce, |_, p| p.user_hash == user_hash && p.purpose == purpose)
+            .ok_or(SecondFactorError::Expired)?;
+        if pending.created_at.elapsed() >= CEREMONY_TTL {
             return Err(SecondFactorError::Expired);
         }
         let cred: PublicKeyCredential = serde_json::from_value(credential)

@@ -80,9 +80,13 @@ pub struct AppConfig {
     #[serde(default)]
     pub rspamd_url: Option<String>,
 
-    /// Allow users to configure their own mail servers.
-    /// If false, IMAP_HOST must be configured and users cannot override mail server settings.
-    /// SMTP_HOST is optional and falls back to IMAP_HOST when not set.
+    /// Allow users to sign in to a mail server of their own choosing. Off by
+    /// default: IMAP_HOST must then be configured and users cannot override
+    /// mail server settings. SMTP_HOST is optional and falls back to
+    /// IMAP_HOST when not set. When on, a login on another host than
+    /// IMAP_HOST gets a data directory of its own, bound to (login, host),
+    /// and never administration; it cannot be combined with
+    /// USER_DIRECTORY_COMMAND ([`AppConfig::check_custom_servers`]).
     #[serde(default = "default_allow_custom_mail_servers")]
     pub allow_custom_mail_servers: bool,
 
@@ -808,7 +812,7 @@ fn default_sieve_port() -> u16 {
 }
 
 fn default_allow_custom_mail_servers() -> bool {
-    true
+    false
 }
 
 fn default_host() -> String {
@@ -889,6 +893,26 @@ impl AppConfig {
         !login.is_empty() && self.rave_admins.split(',').any(|a| a.trim().to_lowercase() == login)
     }
 
+    /// Whether `host` is the configured mail server (IMAP_HOST), compared
+    /// without case. Only sessions there may administer, and only logins
+    /// there share a data directory with the login's other spellings
+    /// (`users::login_case`).
+    pub fn is_configured_server(&self, host: &str) -> bool {
+        self.imap_host.as_deref().is_some_and(|h| h.trim().eq_ignore_ascii_case(host.trim()))
+    }
+
+    /// A user directory (USER_DIRECTORY_COMMAND) names the people who may
+    /// sign in to the configured server; custom mail servers would let
+    /// anyone else in, so the two together stop Rave at start.
+    pub fn check_custom_servers(&self) -> Result<(), String> {
+        if self.allow_custom_mail_servers && self.user_directory_command.is_some() {
+            return Err("ALLOW_CUSTOM_MAIL_SERVERS=true cannot be combined with USER_DIRECTORY_COMMAND: \
+                        set ALLOW_CUSTOM_MAIL_SERVERS=false"
+                .to_string());
+        }
+        Ok(())
+    }
+
     /// LOGIN_CASE=lower (see `login_case`). Checked at start by
     /// [`AppConfig::check_login_case`].
     pub fn lower_logins(&self) -> bool {
@@ -956,7 +980,7 @@ mod tests {
         assert_eq!(config.session_timeout_hours, 24);
         assert_eq!(config.static_dir, "./static");
         assert_eq!(config.environment, "development");
-        assert!(config.allow_custom_mail_servers);
+        assert!(!config.allow_custom_mail_servers, "off unless turned on");
         assert!(config.csp_enabled);
         assert_eq!(config.db_pool_max_connections_per_user, 4);
         assert_eq!(config.db_pool_idle_timeout_secs, 600);
@@ -1036,6 +1060,21 @@ mod tests {
         assert!(config.is_admin("anna@example.com") && config.is_admin("BOB@example.com"));
         assert!(!config.is_admin("carol@example.com") && !config.is_admin(" "));
         assert_eq!(config.password_helper(), Some("/usr/local/bin/dir passwd-file /etc/passwd"));
+        assert!(config.check_custom_servers().is_ok(), "custom servers are off by default");
+    }
+
+    #[test]
+    fn custom_servers_and_a_user_directory_do_not_go_together() {
+        let config: AppConfig = Figment::new()
+            .merge(("allow_custom_mail_servers", true))
+            .merge(("user_directory_command", "/bin/dir"))
+            .extract()
+            .unwrap();
+        assert!(config.check_custom_servers().is_err());
+        let config: AppConfig = Figment::new().merge(("allow_custom_mail_servers", true)).extract().unwrap();
+        assert!(config.check_custom_servers().is_ok());
+        let config: AppConfig = Figment::new().merge(("imap_host", "IMAP.example.com ")).extract().unwrap();
+        assert!(config.is_configured_server("imap.example.com") && !config.is_configured_server("imap.example.org"));
     }
 
     #[test]

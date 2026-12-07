@@ -195,10 +195,22 @@ where
     }
 }
 
-/// Per-IP key extractor for rate limiting, keyed by `client_ip`.
+/// Per-IP key extractor for rate limiting, keyed by `client_ip`; an IPv6
+/// address by its /64 (one host usually has the whole prefix to pick from).
 #[derive(Debug, Clone)]
 struct RealIpKeyExtractor {
     trusted: Vec<IpNet>,
+}
+
+/// The rate-limit key of `ip`: itself for IPv4, its /64 for IPv6.
+fn rate_limit_key(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(std::net::Ipv6Addr::from(u128::from(v6) & !((1u128 << 64) - 1))),
+        },
+        v4 => v4,
+    }
 }
 
 impl KeyExtractor for RealIpKeyExtractor {
@@ -210,7 +222,7 @@ impl KeyExtractor for RealIpKeyExtractor {
             .get::<ConnectInfo<SocketAddr>>()
             .map(|ci: &ConnectInfo<SocketAddr>| ci.0.ip());
 
-        Ok(client_ip(&self.trusted, socket_ip, req.headers()))
+        Ok(rate_limit_key(client_ip(&self.trusted, socket_ip, req.headers())))
     }
 }
 
@@ -435,10 +447,56 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/exports/{token}", get(admin::download_export))
         .route("/log", get(admin::admin_log))
         .layer(middleware::from_fn(admin::require_recent_auth))
+        .layer(middleware::from_fn(admin::require_two_step_session))
         .layer(middleware::from_fn(admin::admin_guard))
         .layer(middleware::from_fn(auth_guard))
         .layer(middleware::from_fn(csrf_protection))
         .merge(admin_reauth);
+
+    // Settings → Security. Changing how one signs in (a factor enrolled or
+    // removed, passkey-only) needs a re-authentication within ten minutes
+    // (`POST /api/mfa/reauth`, limited per IP as login: it checks the
+    // password over IMAP). Starting a passkey ceremony is limited per IP too.
+    let mfa_reauth_governor = GovernorConfigBuilder::default()
+        .key_extractor(key_extractor.clone())
+        .period(Duration::from_secs(12))
+        .burst_size(5)
+        .finish()
+        .expect("valid governor config");
+    let ceremony_governor = GovernorConfigBuilder::default()
+        .key_extractor(key_extractor.clone())
+        .period(Duration::from_secs(3))
+        .burst_size(20)
+        .finish()
+        .expect("valid governor config");
+    let mfa_reauth = Router::new()
+        .route("/mfa/reauth", post(mfa::reauth))
+        .layer(middleware::from_fn(auth_guard))
+        .layer(middleware::from_fn(csrf_protection))
+        .layer(GovernorLayer::new(mfa_reauth_governor));
+    let mfa_changes = Router::new()
+        .route("/mfa/totp/setup", post(mfa::totp_setup))
+        .route("/mfa/totp/confirm", post(mfa::totp_confirm))
+        .route("/mfa/totp", delete(mfa::totp_delete))
+        .route("/mfa/passkey/register/complete", post(mfa::passkey_register_complete))
+        .route("/mfa/passkeys/{id}", delete(mfa::passkey_delete))
+        .route("/mfa/settings/passkey-only", put(mfa::passkey_only_set))
+        .route("/mfa/second-factor/register/complete", post(mfa::second_factor_register_complete))
+        .route("/mfa/second-factor/keys/{id}", delete(mfa::second_factor_delete))
+        .layer(middleware::from_fn(admin::require_recent_auth))
+        .layer(middleware::from_fn(auth_guard))
+        .layer(middleware::from_fn(csrf_protection));
+    let mfa_ceremonies = Router::new()
+        .merge(
+            Router::new()
+                .route("/mfa/passkey/register/begin", post(mfa::passkey_register_begin))
+                .route("/mfa/second-factor/register/begin", post(mfa::second_factor_register_begin))
+                .layer(middleware::from_fn(admin::require_recent_auth)),
+        )
+        .route("/mfa/second-factor/challenge", post(mfa::second_factor_challenge))
+        .layer(middleware::from_fn(auth_guard))
+        .layer(middleware::from_fn(csrf_protection))
+        .layer(GovernorLayer::new(ceremony_governor));
 
     // Protected data routes (auth_guard + CSRF).
     let protected_data = Router::new()
@@ -726,19 +784,8 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/pgp/keys/{id}/identity", put(pgp::assign_identity))
         .route("/pgp/wkd", get(pgp::wkd_lookup))
         .route("/mfa/status", get(mfa::status))
-        .route("/mfa/totp/setup", post(mfa::totp_setup))
-        .route("/mfa/totp/confirm", post(mfa::totp_confirm))
-        .route("/mfa/totp", delete(mfa::totp_delete))
-        .route("/mfa/passkey/register/begin", post(mfa::passkey_register_begin))
-        .route("/mfa/passkey/register/complete", post(mfa::passkey_register_complete))
         .route("/mfa/passkeys", get(mfa::passkey_list))
-        .route("/mfa/passkeys/{id}", delete(mfa::passkey_delete))
-        .route("/mfa/settings/passkey-only", put(mfa::passkey_only_set))
-        .route("/mfa/second-factor/register/begin", post(mfa::second_factor_register_begin))
-        .route("/mfa/second-factor/register/complete", post(mfa::second_factor_register_complete))
         .route("/mfa/second-factor/keys", get(mfa::second_factor_list))
-        .route("/mfa/second-factor/keys/{id}", delete(mfa::second_factor_delete))
-        .route("/mfa/second-factor/challenge", post(mfa::second_factor_challenge))
         .route("/tokens", get(app_tokens::list_tokens).post(app_tokens::create_token))
         .route("/tokens/{id}", delete(app_tokens::revoke_token))
         .route("/mcp/audit", get(crate::mcp::audit_log))
@@ -780,6 +827,9 @@ pub fn create_router(svc: AppServices) -> Router {
         .nest("/admin", admin_router)
         .merge(ws_route)
         .merge(protected_data)
+        .merge(mfa_reauth)
+        .merge(mfa_changes)
+        .merge(mfa_ceremonies)
         // Outermost: bring back persisted sessions before any route looks them up.
         .layer(middleware::from_fn(crate::auth::middleware::restore_sessions));
 

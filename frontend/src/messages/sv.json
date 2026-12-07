@@ -680,7 +680,7 @@
       "passkeyOnly": "Inloggning endast med nyckel",
       "passkeyOnlyDescription": "Stänger av inloggning med lösenord och TOTP. För att återställa kontot behövs en administratör.",
       "disableTotpTitle": "Inaktivera autentiseringsapp",
-      "disableTotpDescription": "Bekräfta med din nuvarande sexsiffriga kod. Därefter skyddas kontot bara av ditt lösenord.",
+      "disableTotpDescription": "Därefter skyddas kontot bara av ditt lösenord, om du inte har en nyckel för tvåstegsverifiering.",
       "verificationCode": "Verifieringskod",
       "passkeysPrfHint": "Inloggning utan lösenord kräver en nyckelleverantör som stöder PRF-tillägget: Rave använder det för att låsa upp ditt e-postlösenord. Många inbyggda autentiserare och säkerhetsnycklar gör det, vissa lösenordshanterare gör det inte.",
       "prfUnsupportedNotice": "Den här webbläsaren säger att den inte kan ge Rave det som en nyckel utan lösenord behöver (PRF-tillägget), så det skulle misslyckas att lägga till en här. Lägg till en nyckel för tvåstegsverifiering i stället: du loggar in med ditt lösenord och bekräftar med nyckeln.",
@@ -694,7 +694,11 @@
       "secondFactorAdded": "Nyckeln ”{name}” har lagts till för tvåstegsverifiering",
       "removeSecondFactorWarning": "Du kommer inte längre att kunna bekräfta inloggningar med den här nyckeln.",
       "removeLastSecondFactorWarning": "Det är ditt enda andra steg: efter detta räcker lösenordet för att logga in.",
-      "lastUsedOn": "senast använd {date}"
+      "lastUsedOn": "senast använd {date}",
+      "reauth": {
+        "title": "Bekräfta att det är du",
+        "description": "Ange ditt lösenord igen, och ditt andra steg om du har ett, för att ändra hur du loggar in. Du blir inte tillfrågad igen på tio minuter."
+      }
     },
     "pgp": {
       "title": "PGP-nycklar",
@@ -1556,7 +1560,7 @@
         "passkeyNotCompleted": "Nyckeln användes inte. Försök igen."
       },
       "resetTwoStep": "Återställ tvåstegs",
-      "confirmResetTwoStep": "Ta bort tvåstegsverifieringen för {login} (autentiseringsapp och nycklar)? Hen kan då logga in med enbart lösenordet och ställa in den igen. Gör det bara när du är säker på att det verkligen är hen som frågar.",
+      "confirmResetTwoStep": "Ta bort tvåstegsverifieringen för {login} (autentiseringsapp och nycklar)? Hen loggas ut överallt och hens apptoken återkallas; hen kan sedan logga in med enbart lösenordet och ställa in den igen. Gör det bara när du är säker på att det verkligen är hen som frågar.",
       "twoStepResetToast": "Tvåstegsverifieringen för {login} har tagits bort"
     },
     "appTokens": {
@@ -2290,7 +2294,9 @@
       "calendarNotOrganizer": "Bara organisatören kan ändra händelsen.",
       "calendarConflict": "Händelsen ändrades någon annanstans och har laddats om. Kontrollera den och försök igen.",
       "calendarServerFailed": "Kalenderservern tog inte emot ändringen ({detail}).",
-      "passkeyRequired": "Bekräfta med din nyckel"
+      "passkeyRequired": "Bekräfta med din nyckel",
+      "accountNeedsAdmin": "Kontot kan inte logga in förrän en administratör har tittat på det.",
+      "totpAlreadyEnrolled": "En autentiseringsapp är redan inställd. Ta bort den först."
     }
   },
   "compose": {

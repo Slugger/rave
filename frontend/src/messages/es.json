@@ -680,7 +680,7 @@
       "passkeyOnly": "Inicio de sesión solo con llave de acceso",
       "passkeyOnlyDescription": "Desactiva el inicio de sesión con contraseña y TOTP. Para recuperar el acceso, un administrador debe restablecer tu cuenta.",
       "disableTotpTitle": "Desactivar aplicación de autenticación",
-      "disableTotpDescription": "Introduce tu código actual de 6 dígitos para confirmar. Después, tu cuenta solo estará protegida por tu contraseña.",
+      "disableTotpDescription": "Después, tu cuenta solo estará protegida por tu contraseña, salvo que tengas una llave de acceso para la verificación en dos pasos.",
       "verificationCode": "Código de verificación",
       "passkeysPrfHint": "El inicio de sesión sin contraseña necesita un proveedor de llaves de acceso compatible con la extensión PRF: Rave la usa para desbloquear la contraseña de tu correo. Muchos autenticadores integrados y llaves físicas lo son; algunos gestores de contraseñas no.",
       "prfUnsupportedNotice": "Este navegador indica que no puede darle a Rave lo que necesita una llave de acceso sin contraseña (la extensión PRF), así que añadir una aquí fallaría. Añade en su lugar una llave de acceso para la verificación en dos pasos: inicias sesión con tu contraseña y confirmas con la llave de acceso.",
@@ -694,7 +694,11 @@
       "secondFactorAdded": "Llave de acceso «{name}» añadida para la verificación en dos pasos",
       "removeSecondFactorWarning": "Ya no podrás confirmar inicios de sesión con esta llave de acceso.",
       "removeLastSecondFactorWarning": "Es tu único segundo paso: después de esto, tu contraseña bastará para iniciar sesión.",
-      "lastUsedOn": "último uso {date}"
+      "lastUsedOn": "último uso {date}",
+      "reauth": {
+        "title": "Confirma que eres tú",
+        "description": "Vuelve a introducir tu contraseña, y tu segundo paso si tienes uno, para cambiar cómo inicias sesión. No se te volverá a pedir durante diez minutos."
+      }
     },
     "pgp": {
       "title": "Claves PGP",
@@ -1556,7 +1560,7 @@
         "passkeyNotCompleted": "No se usó la llave de acceso. Inténtalo de nuevo."
       },
       "resetTwoStep": "Restablecer dos pasos",
-      "confirmResetTwoStep": "¿Quitar la verificación en dos pasos de {login} (aplicación de autenticación y llaves de acceso)? Podrá iniciar sesión solo con su contraseña y volver a configurarla. Hazlo solo cuando estés seguro de que es esa persona quien lo pide.",
+      "confirmResetTwoStep": "¿Quitar la verificación en dos pasos de {login} (aplicación de autenticación y llaves de acceso)? Se cerrará su sesión en todas partes y se revocarán sus tokens de aplicación; luego podrá iniciar sesión solo con su contraseña y volver a configurarla. Hazlo solo cuando estés seguro de que es esa persona quien lo pide.",
       "twoStepResetToast": "Verificación en dos pasos de {login} eliminada"
     },
     "appTokens": {
@@ -2290,7 +2294,9 @@
       "calendarNotOrganizer": "Solo el organizador puede cambiar este evento.",
       "calendarConflict": "El evento se cambió en otro lugar y se ha vuelto a cargar. Revísalo e inténtalo de nuevo.",
       "calendarServerFailed": "El servidor de calendario no aceptó el cambio ({detail}).",
-      "passkeyRequired": "Confirma con tu llave de acceso"
+      "passkeyRequired": "Confirma con tu llave de acceso",
+      "accountNeedsAdmin": "Esta cuenta no puede iniciar sesión hasta que un administrador la haya revisado.",
+      "totpAlreadyEnrolled": "Ya hay una aplicación de autenticación configurada. Quítala primero."
     }
   },
   "compose": {

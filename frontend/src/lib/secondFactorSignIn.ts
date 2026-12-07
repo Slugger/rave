@@ -6,7 +6,7 @@
  */
 import { apiPost } from "@/lib/api";
 import { answerSecondFactor } from "@/lib/webauthn";
-import type { LoginMfaRequired, LoginResponse, SecondFactorChallenge, SecondFactorMethod } from "@/types/mfa";
+import type { LoginMfaRequired, LoginResponse, LoginSuccess, SecondFactorChallenge, SecondFactorMethod } from "@/types/mfa";
 
 export function isMfaRequired(response: LoginResponse): response is LoginMfaRequired {
   return "mfa_required" in response && response.mfa_required === true;
@@ -24,10 +24,22 @@ function withoutSecondFactor(payload: Record<string, unknown>): Record<string, u
   return login;
 }
 
+/**
+ * What sending the login again without a second factor gave: a fresh
+ * challenge (`null` when the account no longer has a passkey to ask for), or,
+ * when two-step verification was turned off meanwhile (an administrator's
+ * reset), a completed sign-in: the server made a session, which the caller
+ * must take as signed in rather than drop.
+ */
+export type PasskeyChallengeResult =
+  | { kind: "challenge"; challenge: SecondFactorChallenge | null }
+  | { kind: "signedIn"; success: LoginSuccess };
+
 /** A fresh challenge: the login sent again without a second factor. */
-export async function fetchPasskeyChallenge(payload: Record<string, unknown>): Promise<SecondFactorChallenge | null> {
+export async function fetchPasskeyChallenge(payload: Record<string, unknown>): Promise<PasskeyChallengeResult> {
   const response = await apiPost<LoginResponse>("/auth/login", withoutSecondFactor(payload));
-  return isMfaRequired(response) ? (response.passkey ?? null) : null;
+  if (isMfaRequired(response)) return { kind: "challenge", challenge: response.passkey ?? null };
+  return { kind: "signedIn", success: response };
 }
 
 /**

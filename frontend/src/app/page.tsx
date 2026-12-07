@@ -259,7 +259,17 @@ export default function Home() {
     setLoading(true);
     setError(null);
     try {
-      const current = challenge ?? (await fetchPasskeyChallenge(loginPayload()));
+      let current = challenge;
+      if (!current) {
+        const fetched = await fetchPasskeyChallenge(loginPayload());
+        // Two-step verification was turned off meanwhile: the server signed
+        // the account in with the password alone.
+        if (fetched.kind === "signedIn") {
+          await finishSignIn(fetched.success);
+          return;
+        }
+        current = fetched.challenge ?? undefined;
+      }
       if (!current) throw new PasskeyNotCompleted();
       const response = await signInWithPasskey(loginPayload(), current);
       if (isMfaRequired(response)) throw new PasskeyNotCompleted();

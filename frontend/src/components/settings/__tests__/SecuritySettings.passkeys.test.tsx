@@ -74,6 +74,34 @@ describe("Settings → Security: passkeys for two-step verification", () => {
     await waitFor(() => expect(apiDelete).toHaveBeenCalledWith("/mfa/second-factor/keys/k2"));
   });
 
+  it("asks to confirm it is you before removing one, and removes it after", async () => {
+    keys = [{ id: "k2", name: "YubiKey", created_at: 1_765_000_000, last_used_at: null }];
+    browser();
+    apiGet.mockImplementation(async (path: string) => {
+      if (path === "/mfa/status") return { totp_enabled: true, passkey_count: 0, passkey_only: false, second_factor_count: 1 };
+      if (path === "/mfa/passkeys") return { passkeys: [] };
+      if (path === "/mfa/second-factor/keys") return { keys };
+      throw new Error(`unexpected ${path}`);
+    });
+    render(<SecuritySettings />, { wrapper });
+    expect(await screen.findByText("YubiKey")).toBeTruthy();
+    apiDelete
+      .mockRejectedValueOnce(new ApiRequestError({ code: "REAUTH_REQUIRED", message: "again", status: 401 }))
+      .mockResolvedValueOnce({ deleted: true });
+    apiPost.mockResolvedValueOnce({ status: "ok", validSeconds: 600 });
+    fireEvent.click(screen.getByText("YubiKey").closest("li")!.querySelector("button")!);
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove" }).at(-1)!);
+
+    expect(await screen.findByText("Confirm it is you")).toBeTruthy();
+    expect(apiDelete).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText("Your password"), { target: { value: "secret" } });
+    fireEvent.change(screen.getByLabelText("Code from your authenticator app"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/mfa/reauth", { password: "secret", totp_code: "123456" }));
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledTimes(2));
+    expect(apiDelete).toHaveBeenLastCalledWith("/mfa/second-factor/keys/k2");
+  });
+
   it("adds one with a name", async () => {
     keys = [];
     browser(true);

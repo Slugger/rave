@@ -680,7 +680,7 @@
       "passkeyOnly": "Anmeldung nur mit Passkey",
       "passkeyOnlyDescription": "Deaktiviert die Anmeldung mit Passwort und TOTP. Zur Wiederherstellung muss ein Administrator dein Konto zurücksetzen.",
       "disableTotpTitle": "Authenticator-App deaktivieren",
-      "disableTotpDescription": "Gib zur Bestätigung deinen aktuellen 6-stelligen Code ein. Dein Konto ist danach nur noch durch dein Passwort geschützt.",
+      "disableTotpDescription": "Dein Konto ist danach nur noch durch dein Passwort geschützt, außer du hast einen Passkey für die Bestätigung in zwei Schritten.",
       "verificationCode": "Bestätigungscode",
       "passkeysPrfHint": "Die Anmeldung ohne Passwort braucht einen Passkey-Anbieter, der die PRF-Erweiterung unterstützt: Rave entsperrt damit dein E-Mail-Passwort. Viele integrierte Authentifikatoren und Hardwareschlüssel können das, manche Passwortmanager nicht.",
       "prfUnsupportedNotice": "Dieser Browser meldet, dass er Rave nicht geben kann, was ein Passkey ohne Passwort braucht (die PRF-Erweiterung). Ihn hier hinzuzufügen würde daher fehlschlagen. Füge stattdessen einen Passkey für die Bestätigung in zwei Schritten hinzu: Du meldest dich mit deinem Passwort an und bestätigst mit dem Passkey.",
@@ -694,7 +694,11 @@
       "secondFactorAdded": "Passkey „{name}“ für die Bestätigung in zwei Schritten hinzugefügt",
       "removeSecondFactorWarning": "Du kannst Anmeldungen dann nicht mehr mit diesem Passkey bestätigen.",
       "removeLastSecondFactorWarning": "Das ist dein einziger zweiter Schritt: Danach meldet dich dein Passwort allein an.",
-      "lastUsedOn": "zuletzt verwendet {date}"
+      "lastUsedOn": "zuletzt verwendet {date}",
+      "reauth": {
+        "title": "Bestätige, dass du es bist",
+        "description": "Gib dein Passwort erneut ein, und deinen zweiten Schritt, falls du einen hast, um zu ändern, wie du dich anmeldest. Für zehn Minuten wirst du nicht erneut gefragt."
+      }
     },
     "pgp": {
       "title": "PGP-Schlüssel",
@@ -1556,7 +1560,7 @@
         "passkeyNotCompleted": "Der Passkey wurde nicht verwendet. Versuche es erneut."
       },
       "resetTwoStep": "Zwei Schritte zurücksetzen",
-      "confirmResetTwoStep": "Die Bestätigung in zwei Schritten von {login} entfernen (Authenticator-App und Passkeys)? Der Benutzer kann sich dann nur mit dem Passwort anmelden und sie neu einrichten. Tu das nur, wenn du sicher bist, dass die Anfrage wirklich von ihm kommt.",
+      "confirmResetTwoStep": "Die Bestätigung in zwei Schritten von {login} entfernen (Authenticator-App und Passkeys)? Der Benutzer wird überall abgemeldet und seine App-Tokens werden widerrufen; er kann sich dann nur mit dem Passwort anmelden und sie neu einrichten. Tu das nur, wenn du sicher bist, dass die Anfrage wirklich von ihm kommt.",
       "twoStepResetToast": "Bestätigung in zwei Schritten von {login} entfernt"
     },
     "appTokens": {
@@ -2290,7 +2294,9 @@
       "calendarNotOrganizer": "Nur der Organisator kann diesen Termin ändern.",
       "calendarConflict": "Der Termin wurde anderswo geändert und neu geladen. Prüfe ihn und versuche es erneut.",
       "calendarServerFailed": "Der Kalenderserver hat die Änderung nicht angenommen ({detail}).",
-      "passkeyRequired": "Mit deinem Passkey bestätigen"
+      "passkeyRequired": "Mit deinem Passkey bestätigen",
+      "accountNeedsAdmin": "Dieses Konto kann sich erst anmelden, wenn ein Administrator es sich angesehen hat.",
+      "totpAlreadyEnrolled": "Eine Authenticator-App ist bereits eingerichtet. Entferne sie zuerst."
     }
   },
   "compose": {

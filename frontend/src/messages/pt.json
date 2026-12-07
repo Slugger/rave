@@ -680,7 +680,7 @@
       "passkeyOnly": "Login só com chave de acesso",
       "passkeyOnlyDescription": "Desativa o login com senha e TOTP. A recuperação exige que um administrador redefina sua conta.",
       "disableTotpTitle": "Desativar app autenticador",
-      "disableTotpDescription": "Digite seu código atual de 6 dígitos para confirmar. Depois disso, sua conta será protegida só pela sua senha.",
+      "disableTotpDescription": "Depois disso, sua conta será protegida só pela sua senha, a menos que você tenha uma chave de acesso para a verificação em duas etapas.",
       "verificationCode": "Código de verificação",
       "passkeysPrfHint": "O login sem senha precisa de um provedor de chaves de acesso compatível com a extensão PRF: o Rave a usa para desbloquear a senha do seu e-mail. Muitos autenticadores integrados e chaves físicas são compatíveis; alguns gerenciadores de senhas não.",
       "prfUnsupportedNotice": "Este navegador informa que não consegue fornecer ao Rave o que uma chave de acesso sem senha precisa (a extensão PRF), então adicionar uma aqui falharia. Adicione uma chave de acesso para a verificação em duas etapas: você faz login com sua senha e confirma com a chave de acesso.",
@@ -694,7 +694,11 @@
       "secondFactorAdded": "Chave de acesso \"{name}\" adicionada para a verificação em duas etapas",
       "removeSecondFactorWarning": "Você não poderá mais confirmar logins com esta chave de acesso.",
       "removeLastSecondFactorWarning": "É sua única segunda etapa: depois disso, só a senha bastará para fazer login.",
-      "lastUsedOn": "usada pela última vez {date}"
+      "lastUsedOn": "usada pela última vez {date}",
+      "reauth": {
+        "title": "Confirme que é você",
+        "description": "Digite sua senha novamente, e sua segunda etapa se tiver uma, para mudar como você faz login. Você não será solicitado de novo por dez minutos."
+      }
     },
     "pgp": {
       "title": "Chaves PGP",
@@ -1556,7 +1560,7 @@
         "passkeyNotCompleted": "A chave de acesso não foi usada. Tente novamente."
       },
       "resetTwoStep": "Redefinir duas etapas",
-      "confirmResetTwoStep": "Remover a verificação em duas etapas de {login} (app autenticador e chaves de acesso)? O usuário poderá fazer login só com a senha e configurá-la de novo. Faça isso apenas quando tiver certeza de que é ele mesmo quem está pedindo.",
+      "confirmResetTwoStep": "Remover a verificação em duas etapas de {login} (app autenticador e chaves de acesso)? O usuário é desconectado em todos os lugares e os tokens de app dele são revogados; depois poderá fazer login só com a senha e configurá-la de novo. Faça isso apenas quando tiver certeza de que é ele mesmo quem está pedindo.",
       "twoStepResetToast": "Verificação em duas etapas de {login} removida"
     },
     "appTokens": {
@@ -2290,7 +2294,9 @@
       "calendarNotOrganizer": "Somente o organizador pode alterar este evento.",
       "calendarConflict": "O evento foi alterado em outro lugar e foi recarregado. Confira e tente de novo.",
       "calendarServerFailed": "O servidor de agenda não aceitou a alteração ({detail}).",
-      "passkeyRequired": "Confirme com sua chave de acesso"
+      "passkeyRequired": "Confirme com sua chave de acesso",
+      "accountNeedsAdmin": "Esta conta não pode fazer login até que um administrador a tenha verificado.",
+      "totpAlreadyEnrolled": "Um app autenticador já está configurado. Remova-o primeiro."
     }
   },
   "compose": {

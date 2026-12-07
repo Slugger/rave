@@ -680,7 +680,7 @@
       "passkeyOnly": "Connexion par clé d’accès uniquement",
       "passkeyOnlyDescription": "Désactive la connexion par mot de passe et TOTP. Pour récupérer l’accès, un administrateur doit réinitialiser votre compte.",
       "disableTotpTitle": "Désactiver l’application d’authentification",
-      "disableTotpDescription": "Saisissez votre code actuel à 6 chiffres pour confirmer. Votre compte ne sera ensuite protégé que par votre mot de passe.",
+      "disableTotpDescription": "Votre compte ne sera ensuite protégé que par votre mot de passe, sauf si vous avez une clé d’accès pour la validation en deux étapes.",
       "verificationCode": "Code de validation",
       "passkeysPrfHint": "La connexion sans mot de passe nécessite un fournisseur de clés d’accès compatible avec l’extension PRF : Rave s’en sert pour déverrouiller le mot de passe de votre messagerie. De nombreux authentificateurs intégrés et clés matérielles la prennent en charge, certains gestionnaires de mots de passe non.",
       "prfUnsupportedNotice": "Ce navigateur indique qu’il ne peut pas fournir à Rave ce dont une clé d’accès sans mot de passe a besoin (l’extension PRF) : en ajouter une ici échouerait. Ajoutez plutôt une clé d’accès pour la validation en deux étapes : vous vous connectez avec votre mot de passe et confirmez avec la clé d’accès.",
@@ -694,7 +694,11 @@
       "secondFactorAdded": "Clé d’accès « {name} » ajoutée pour la validation en deux étapes",
       "removeSecondFactorWarning": "Vous ne pourrez plus confirmer de connexion avec cette clé d’accès.",
       "removeLastSecondFactorWarning": "C’est votre seule deuxième étape : ensuite, votre mot de passe suffira pour vous connecter.",
-      "lastUsedOn": "dernière utilisation {date}"
+      "lastUsedOn": "dernière utilisation {date}",
+      "reauth": {
+        "title": "Confirmez votre identité",
+        "description": "Saisissez à nouveau votre mot de passe, et votre deuxième étape si vous en avez une, pour changer votre façon de vous connecter. Il ne vous sera plus demandé pendant dix minutes."
+      }
     },
     "pgp": {
       "title": "Clés PGP",
@@ -1556,7 +1560,7 @@
         "passkeyNotCompleted": "La clé d’accès n’a pas été utilisée. Réessayez."
       },
       "resetTwoStep": "Réinitialiser les deux étapes",
-      "confirmResetTwoStep": "Supprimer la validation en deux étapes de {login} (application d’authentification et clés d’accès) ? L’utilisateur pourra alors se connecter avec son seul mot de passe et la configurer à nouveau. Ne le faites que si vous êtes sûr que c’est bien lui qui le demande.",
+      "confirmResetTwoStep": "Supprimer la validation en deux étapes de {login} (application d’authentification et clés d’accès) ? L’utilisateur est déconnecté partout et ses jetons d’application sont révoqués ; il pourra alors se connecter avec son seul mot de passe et la configurer à nouveau. Ne le faites que si vous êtes sûr que c’est bien lui qui le demande.",
       "twoStepResetToast": "Validation en deux étapes de {login} supprimée"
     },
     "appTokens": {
@@ -2290,7 +2294,9 @@
       "calendarNotOrganizer": "Seul l’organisateur peut modifier cet événement.",
       "calendarConflict": "L’événement a été modifié ailleurs et a été rechargé. Vérifiez-le et réessayez.",
       "calendarServerFailed": "Le serveur d’agenda n’a pas accepté la modification ({detail}).",
-      "passkeyRequired": "Confirmez avec votre clé d’accès"
+      "passkeyRequired": "Confirmez avec votre clé d’accès",
+      "accountNeedsAdmin": "Ce compte ne peut pas se connecter tant qu’un administrateur ne l’a pas examiné.",
+      "totpAlreadyEnrolled": "Une application d’authentification est déjà configurée. Supprimez-la d’abord."
     }
   },
   "compose": {

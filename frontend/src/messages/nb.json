@@ -680,7 +680,7 @@
       "passkeyOnly": "Pålogging bare med tilgangsnøkkel",
       "passkeyOnlyDescription": "Slår av pålogging med passord og TOTP. Gjenoppretting krever at en administrator tilbakestiller kontoen din.",
       "disableTotpTitle": "Slå av autentiseringsappen",
-      "disableTotpDescription": "Skriv inn den gjeldende sekssifrede koden for å bekrefte. Kontoen din vil deretter bare være beskyttet av passordet.",
+      "disableTotpDescription": "Kontoen din vil deretter bare være beskyttet av passordet, med mindre du har en tilgangsnøkkel for totrinnsbekreftelse.",
       "verificationCode": "Bekreftelseskode",
       "passkeysPrfHint": "Pålogging uten passord krever en leverandør av tilgangsnøkler som støtter PRF-utvidelsen: Rave bruker den til å låse opp e-postpassordet ditt. Mange innebygde autentiseringsenheter og maskinvarenøkler gjør det, noen passordbehandlere gjør det ikke.",
       "prfUnsupportedNotice": "Denne nettleseren sier at den ikke kan gi Rave det en tilgangsnøkkel uten passord trenger (PRF-utvidelsen), så det ville mislykkes å legge til en her. Legg heller til en tilgangsnøkkel for totrinnsbekreftelse: du logger på med passordet ditt og bekrefter med tilgangsnøkkelen.",
@@ -694,7 +694,11 @@
       "secondFactorAdded": "Tilgangsnøkkelen «{name}» er lagt til for totrinnsbekreftelse",
       "removeSecondFactorWarning": "Du vil ikke lenger kunne bekrefte pålogginger med denne tilgangsnøkkelen.",
       "removeLastSecondFactorWarning": "Det er ditt eneste andre trinn: etter dette holder passordet alene for å logge på.",
-      "lastUsedOn": "sist brukt {date}"
+      "lastUsedOn": "sist brukt {date}",
+      "reauth": {
+        "title": "Bekreft at det er deg",
+        "description": "Skriv inn passordet ditt på nytt, og det andre trinnet ditt hvis du har et, for å endre hvordan du logger på. Du blir ikke spurt igjen på ti minutter."
+      }
     },
     "pgp": {
       "title": "PGP-nøkler",
@@ -1556,7 +1560,7 @@
         "passkeyNotCompleted": "Tilgangsnøkkelen ble ikke brukt. Prøv igjen."
       },
       "resetTwoStep": "Tilbakestill totrinns",
-      "confirmResetTwoStep": "Fjerne totrinnsbekreftelsen til {login} (autentiseringsapp og tilgangsnøkler)? Brukeren kan da logge på med bare passordet og sette den opp på nytt. Gjør dette bare når du er sikker på at det virkelig er brukeren som spør.",
+      "confirmResetTwoStep": "Fjerne totrinnsbekreftelsen til {login} (autentiseringsapp og tilgangsnøkler)? Brukeren logges ut overalt og app-tokenene tilbakekalles; brukeren kan da logge på med bare passordet og sette den opp på nytt. Gjør dette bare når du er sikker på at det virkelig er brukeren som spør.",
       "twoStepResetToast": "Totrinnsbekreftelsen til {login} er fjernet"
     },
     "appTokens": {
@@ -2290,7 +2294,9 @@
       "calendarNotOrganizer": "Bare arrangøren kan endre denne hendelsen.",
       "calendarConflict": "Hendelsen ble endret et annet sted og er lastet inn på nytt. Sjekk den og prøv igjen.",
       "calendarServerFailed": "Kalenderserveren godtok ikke endringen ({detail}).",
-      "passkeyRequired": "Bekreft med tilgangsnøkkelen din"
+      "passkeyRequired": "Bekreft med tilgangsnøkkelen din",
+      "accountNeedsAdmin": "Denne kontoen kan ikke logge på før en administrator har sett på den.",
+      "totpAlreadyEnrolled": "En autentiseringsapp er allerede satt opp. Fjern den først."
     }
   },
   "compose": {

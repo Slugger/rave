@@ -20,6 +20,8 @@ const CEREMONY_TTL: Duration = Duration::from_secs(300);
 /// In-flight registration ceremony state, keyed by client nonce.
 pub struct PendingRegistration {
     pub state: PasskeyRegistration,
+    /// The data directory of the user who began it; only they can finish it.
+    pub user_hash: String,
     /// 32-byte random salt sent to authenticator as PRF input.
     pub prf_salt: Vec<u8>,
     pub key_name: String,
@@ -40,10 +42,20 @@ pub struct PendingAuthentication {
 ///
 /// `webauthn` is `None` when the operator has not configured RP_ID / RP_ORIGIN,
 /// in which case all passkey routes return 503.
+/// A passwordless passkey answering a re-authentication (no PRF: only
+/// possession and user verification are proven), for a user whose only
+/// factor besides the password it is.
+pub struct PendingReauth {
+    state: PasskeyAuthentication,
+    user_hash: String,
+    created_at: Instant,
+}
+
 pub struct PasskeyService {
     pub webauthn: Option<Webauthn>,
     pub pending_reg: DashMap<String, PendingRegistration>,
     pub pending_auth: DashMap<String, PendingAuthentication>,
+    pub pending_reauth: DashMap<String, PendingReauth>,
     /// Passkeys as a second factor after the password (`second_factor.rs`).
     pub second_factor: super::second_factor::SecondFactorCeremonies,
 }
@@ -67,6 +79,7 @@ impl PasskeyService {
             webauthn,
             pending_reg: DashMap::new(),
             pending_auth: DashMap::new(),
+            pending_reauth: DashMap::new(),
             second_factor: Default::default(),
         })
     }
@@ -88,6 +101,7 @@ impl PasskeyService {
         let cutoff = Instant::now() - CEREMONY_TTL;
         self.pending_reg.retain(|_, v| v.created_at > cutoff);
         self.pending_auth.retain(|_, v| v.created_at > cutoff);
+        self.pending_reauth.retain(|_, v| v.created_at > cutoff);
         self.second_factor.purge_stale();
     }
 
@@ -97,6 +111,7 @@ impl PasskeyService {
     /// into the JSON before sending to the client.
     pub fn begin_registration(
         &self,
+        user_hash: &str,
         user_id: uuid::Uuid,
         email: &str,
         key_name: String,
@@ -137,8 +152,10 @@ impl PasskeyService {
         });
 
         let nonce = Self::generate_nonce();
+        super::second_factor::make_room(&self.pending_reg, |p| p.user_hash == user_hash, |p| p.created_at, CEREMONY_TTL);
         self.pending_reg.insert(nonce.clone(), PendingRegistration {
             state,
+            user_hash: user_hash.to_string(),
             prf_salt,
             key_name,
             created_at: Instant::now(),
@@ -153,13 +170,17 @@ impl PasskeyService {
     pub fn finish_registration(
         &self,
         nonce: &str,
+        user_hash: &str,
         credential_json: serde_json::Value,
     ) -> Result<(Passkey, Vec<u8>, String), String> {
         let pending = self
             .pending_reg
-            .remove(nonce)
+            .remove_if(nonce, |_, p| p.user_hash == user_hash)
             .ok_or("Ceremony expired or nonce invalid")?
             .1;
+        if pending.created_at.elapsed() >= CEREMONY_TTL {
+            return Err("Ceremony expired or nonce invalid".to_string());
+        }
 
         let wbn = self.webauthn.as_ref().ok_or("Passkeys not configured")?;
 
@@ -210,6 +231,7 @@ impl PasskeyService {
         });
 
         let nonce = Self::generate_nonce();
+        self.make_room_for_login(&email);
         self.pending_auth.insert(nonce.clone(), PendingAuthentication {
             state: Some(state),
             email,
@@ -263,6 +285,7 @@ impl PasskeyService {
         });
 
         let nonce = Self::generate_nonce();
+        self.make_room_for_login(&email);
         self.pending_auth.insert(nonce.clone(), PendingAuthentication {
             state: None,
             email,
@@ -277,6 +300,55 @@ impl PasskeyService {
     ///
     /// Returns `(AuthenticationResult, prf_salt)` where `prf_salt` is the salt for
     /// the credential that was used, so the caller can derive the AES key.
+    /// Passwordless sign-in challenges are made for any address before
+    /// anything is checked: a few per address, the oldest replaced, and the
+    /// map bounded (see `second_factor::make_room`).
+    fn make_room_for_login(&self, email: &str) {
+        let email = email.trim().to_lowercase();
+        super::second_factor::make_room(
+            &self.pending_auth,
+            |p| p.email.trim().eq_ignore_ascii_case(&email),
+            |p| p.created_at,
+            CEREMONY_TTL,
+        );
+    }
+
+    /// Begin a re-authentication with the user's passwordless passkeys (when
+    /// they are the only factor besides the password). No PRF is asked for.
+    pub fn begin_passkey_reauth(&self, user_hash: &str, passkeys: &[Passkey]) -> Result<(String, serde_json::Value), String> {
+        let wbn = self.webauthn.as_ref().ok_or("Passkeys not configured")?;
+        let (rcr, state) =
+            wbn.start_passkey_authentication(passkeys).map_err(|e| format!("start_passkey_authentication: {e}"))?;
+        let options = serde_json::to_value(&rcr).map_err(|e| format!("serialize request options: {e}"))?;
+        let nonce = Self::generate_nonce();
+        super::second_factor::make_room(&self.pending_reauth, |p| p.user_hash == user_hash, |p| p.created_at, CEREMONY_TTL);
+        self.pending_reauth.insert(
+            nonce.clone(),
+            PendingReauth { state, user_hash: user_hash.to_string(), created_at: Instant::now() },
+        );
+        Ok((nonce, options))
+    }
+
+    /// Check a passwordless passkey's answer to [`Self::begin_passkey_reauth`]
+    /// for the same user. `Err(None)`: unknown, expired or another user's
+    /// nonce (not a failed answer); `Err(Some(_))`: the answer did not verify.
+    pub fn finish_passkey_reauth(
+        &self,
+        nonce: &str,
+        user_hash: &str,
+        credential: serde_json::Value,
+    ) -> Result<AuthenticationResult, Option<String>> {
+        let wbn = self.webauthn.as_ref().ok_or(None)?;
+        let (_, pending) = self.pending_reauth.remove_if(nonce, |_, p| p.user_hash == user_hash).ok_or(None)?;
+        if pending.created_at.elapsed() >= CEREMONY_TTL {
+            return Err(None);
+        }
+        let cred: PublicKeyCredential =
+            serde_json::from_value(credential).map_err(|e| Some(format!("Invalid credential JSON: {e}")))?;
+        wbn.finish_passkey_authentication(&cred, &pending.state)
+            .map_err(|e| Some(format!("finish_passkey_authentication: {e}")))
+    }
+
     pub fn finish_authentication(
         &self,
         nonce: &str,
@@ -435,6 +507,20 @@ mod tests {
     fn extract_prf_output_absent_returns_none() {
         let json = serde_json::json!({ "clientExtensionResults": {} });
         assert!(extract_prf_output(&json).is_none());
+    }
+
+    #[test]
+    fn passwordless_sign_in_challenges_are_capped_per_address() {
+        let config: AppConfig = figment::Figment::new().extract().unwrap();
+        let svc = PasskeyService::from_config(&config).unwrap();
+        for _ in 0..20 {
+            svc.begin_authentication_fake("Erik@example.com".into(), "localhost");
+            svc.begin_authentication_fake("erik@example.com".into(), "localhost");
+        }
+        svc.begin_authentication_fake("frida@example.com".into(), "localhost");
+        let count = |who: &str| svc.pending_auth.iter().filter(|e| e.email.eq_ignore_ascii_case(who)).count();
+        assert_eq!(count("erik@example.com"), super::super::second_factor::MAX_PER_ACCOUNT);
+        assert_eq!(count("frida@example.com"), 1, "another address keeps its own");
     }
 
     #[test]

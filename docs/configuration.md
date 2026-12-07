@@ -27,7 +27,7 @@ The essentials:
 | `SMTP_CONNECT_HOST`          | `SMTP_HOST`   | TCP address for SMTP connections to `SMTP_HOST`, same rationale as `IMAP_CONNECT_HOST` |
 | `TLS_ENABLED`                | `true`        | Enable TLS for mail connections                                                |
 | `TLS_CA_CERT_PATH`           | none          | PEM certificate to trust in-process, for self-signed mail server certs. Trusted in addition to the system roots (host names still checked) for the main mail server, other accounts (fetch IMAP) and identities sending through another SMTP server, e.g. a local Proton Mail Bridge (see [docs/other-accounts.md](other-accounts.md#proton-mail-bridge)) |
-| `ALLOW_CUSTOM_MAIL_SERVERS`  | `true`        | If `false`, users cannot override `IMAP_HOST`/`SMTP_HOST` from the UI          |
+| `ALLOW_CUSTOM_MAIL_SERVERS`  | `false`       | If `true`, users may sign in to a mail server of their own choosing (overriding `IMAP_HOST`/`SMTP_HOST` in the sign-in form). A login on another server than `IMAP_HOST` gets a data directory bound to that login *and* that server, never the configured server's data for the same address (anyone can run a mail server that accepts any password), and never administration. Cannot be combined with `USER_DIRECTORY_COMMAND` (Rave refuses to start). The default was `true` up to 0.8; see [Custom mail servers](#custom-mail-servers) |
 | `SESSION_TIMEOUT_HOURS`      | `24`          | Session expiry in hours                                                        |
 | `STATIC_DIR`                 | `./static`    | Frontend static files directory                                                |
 | `ENVIRONMENT`                | `development` | `production` marks session cookies `Secure` and refuses cross-origin requests: use it behind HTTPS. Over plain HTTP the browser drops those cookies, so `development` is what makes a quick test work |
@@ -43,7 +43,7 @@ The essentials:
 | `USER_DIRECTORY_COMMAND`     | none          | User directory helper (list, add, reset, disable, enable users); enables Settings → Administration → Users for `RAVE_ADMINS`. Also changes passwords when `PASSWORD_CHANGE_COMMAND` is unset |
 | `RAVE_ADMINS`                | none          | Administrators: logins, comma-separated (case does not matter). Only settable here, never from the web |
 | `RAVE_ADMIN_REQUIRE_2FA`     | `true`        | Administrators need two-step verification (an authenticator app or a passkey) before any admin route answers them (403 `ADMIN_2FA_REQUIRED`, also for re-authentication). Operators who reach Rave only on a private network may set it to `false`: then it is only recommended |
-| `LOGIN_CASE`                 | `exact`       | How a login names the person for Rave's own data (data directory, server database, sessions). `exact`: as typed, so `Anna@` and `anna@` get two separate data directories. `lower`: in lower case, so they are one person; an older directory made under the login as typed is moved at that person's next sign-in. The login sent to the mail server is always the one typed. Use `lower` only when the mail server compares logins without case (e.g. Dovecot with `auth_username_format = %{user \| lower}`); where logins are case-sensitive, two different people would share one data directory. Any other value stops Rave at start |
+| `LOGIN_CASE`                 | `exact`       | How Rave names the data directory of a login (two-step verification, passkeys, settings, the search index). Sign-in finds a person's directory whatever the case they type, in both modes, so another spelling never reaches the mailbox without its second factor; a new directory is named by the lower-case login. `exact`: a directory made earlier under another spelling (by older versions, which kept `Anna@` and `anna@` apart) stays where it is. `lower`: it is moved to the lower-case name at that person's next sign-in. When two directories could be the login's (or the one of the spelling typed lacks the two-step verification of another), sign-in is refused with `ACCOUNT_NEEDS_ADMIN` and the directories are logged: remove or merge the extra one (`rav-email-server user-dir <login>` shows which one sign-in uses). The login sent to the mail server is the one typed, or, with `USER_DIRECTORY_COMMAND`, the one the directory lists. Any other value stops Rave at start |
 | `DOVEADM_API_URL`            | none          | Dovecot's doveadm HTTP API (e.g. `http://dovecot:8080/doveadm/v1`), with a key from `DOVEADM_API_KEY_FILE` (read on every use) or `DOVEADM_API_KEY`. Enables Export and Delete under Administration → Users: folders, Sieve scripts and purging go through the API; the export reads the Maildir files read-only at the paths it gives (the API cannot return 8-bit mail intact). See deploy/stack/README.md |
 | `DOVEADM_API_KEY_FILE`       | none          | File with the doveadm API key (the stack generates `/etc/dovecot/auth/doveadm-api.key`) |
 | `DOVEADM_API_KEY`            | none          | The doveadm API key itself, instead of a file |
@@ -137,18 +137,55 @@ user* and *Reset password* with a generated one-time password shown once (the
 user must choose their own at the next sign-in, and is signed out
 everywhere on a reset); *Reset two-step* for a user who lost their
 authenticator (removes their TOTP, all their passkeys and passkey-only mode,
-so they sign in with the password alone and enrol again; their sessions are
-kept); *Disable* and *Enable*; and a log of every action.
-Every admin call checks `RAVE_ADMINS` again and wants the administrator's
-password (and second factor: the TOTP code or a passkey for two-step
-verification) re-entered within the last ten minutes. With
+so they sign in with the password alone and enrol again; it also signs them
+out everywhere and revokes their app and MCP tokens, unless the request says
+`{"keepSessions": true}`; until they enrol again their password alone signs
+them in); *Disable* and *Enable*; and a log of every action.
+Every admin call checks `RAVE_ADMINS` again, only for a session on the
+configured mail server (`IMAP_HOST`), and wants the administrator's
+password (and second factor: the TOTP code or a passkey) re-entered within
+the last ten minutes. With
 `RAVE_ADMIN_REQUIRE_2FA` (the default) an administrator without two-step
-verification (TOTP or a passkey of either kind) is refused every admin call,
+verification (TOTP or a passkey for two-step verification; passwordless
+passkeys count only with passkey-only sign-in, as the password alone would
+otherwise still sign in) is refused every admin call,
 re-authentication included, and the Users tab points them to Settings → My account → Security.
+The session itself must also have gone through two-step verification:
+signed in with the password and a factor (or a passwordless passkey with
+passkey-only on), or stepped up by the re-authentication with one;
+otherwise the admin calls answer `REAUTH_REQUIRED`.
+
+With a user directory only the logins it lists can sign in, in the spelling
+it lists them (lower case). An alias the mail server also accepts, such as
+`erik` for `erik@example.com` with Dovecot's `auth_default_realm`, or another
+case, is refused: each would otherwise be another person to Rave.
 Administrators cannot reset or disable themselves or each other in the web
 (that includes *Reset two-step*).
 A disabled user stays disabled across restarts (Rave's own record in
 `DATA_DIR/server.sqlite`), even if the mail server would let them in.
+
+## Custom mail servers
+
+`ALLOW_CUSTOM_MAIL_SERVERS=true` lets anyone sign in to Rave with an IMAP
+server of their own. Rave then cannot trust the address: whoever runs that
+server decides which passwords it accepts. So a login on another server than
+`IMAP_HOST` gets a data directory of its own, named by the login and the
+server together; signing in as `erik@example.com` against some other server
+never opens the data of `erik@example.com` on the configured one, nor its
+administration. A user directory (`USER_DIRECTORY_COMMAND`) and custom
+servers cannot be combined.
+
+Up to 0.8 the data directory of such a login was named by the address alone.
+After the upgrade its owner starts with an empty directory (their mail is
+still on their server and syncs again; contacts, settings, drafts and passkeys
+kept by Rave are in the old directory). An operator who knows the directory
+is theirs binds it to their server:
+
+    rav-email-server server-db bind-host erik@example.org imap.example.org
+
+From then on sign-in to that server uses the old directory (logged as
+`bind_host` in the administrators' log). Passwordless passkeys sign in only
+to the configured server.
 
 ## Public demo (`DEMO_MODE`)
 

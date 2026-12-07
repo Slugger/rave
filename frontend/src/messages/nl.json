@@ -680,7 +680,7 @@
       "passkeyOnly": "Alleen inloggen met toegangssleutel",
       "passkeyOnlyDescription": "Schakelt inloggen met wachtwoord en TOTP uit. Voor herstel moet een beheerder je account resetten.",
       "disableTotpTitle": "Authenticator-app uitschakelen",
-      "disableTotpDescription": "Voer je huidige 6-cijferige code in om te bevestigen. Je account wordt daarna alleen nog door je wachtwoord beschermd.",
+      "disableTotpDescription": "Je account wordt daarna alleen nog door je wachtwoord beschermd, tenzij je een toegangssleutel voor tweestapsverificatie hebt.",
       "verificationCode": "Verificatiecode",
       "passkeysPrfHint": "Inloggen zonder wachtwoord vereist een toegangssleutelprovider die de PRF-extensie ondersteunt: Rave gebruikt die om je mailwachtwoord te ontgrendelen. Veel ingebouwde authenticators en hardwaresleutels doen dat, sommige wachtwoordmanagers niet.",
       "prfUnsupportedNotice": "Deze browser geeft aan dat hij Rave niet kan geven wat een toegangssleutel zonder wachtwoord nodig heeft (de PRF-extensie), dus er hier een toevoegen zou mislukken. Voeg in plaats daarvan een toegangssleutel voor tweestapsverificatie toe: je logt in met je wachtwoord en bevestigt met de toegangssleutel.",
@@ -694,7 +694,11 @@
       "secondFactorAdded": "Toegangssleutel ‘{name}’ toegevoegd voor tweestapsverificatie",
       "removeSecondFactorWarning": "Je kunt inloggen dan niet meer bevestigen met deze toegangssleutel.",
       "removeLastSecondFactorWarning": "Het is je enige tweede stap: hierna log je in met alleen je wachtwoord.",
-      "lastUsedOn": "laatst gebruikt {date}"
+      "lastUsedOn": "laatst gebruikt {date}",
+      "reauth": {
+        "title": "Bevestig dat jij het bent",
+        "description": "Voer je wachtwoord opnieuw in, en je tweede stap als je die hebt, om te wijzigen hoe je inlogt. Je wordt tien minuten lang niet opnieuw gevraagd."
+      }
     },
     "pgp": {
       "title": "PGP-sleutels",
@@ -1556,7 +1560,7 @@
         "passkeyNotCompleted": "De toegangssleutel is niet gebruikt. Probeer het opnieuw."
       },
       "resetTwoStep": "Tweestaps resetten",
-      "confirmResetTwoStep": "De tweestapsverificatie van {login} verwijderen (authenticator-app en toegangssleutels)? De gebruiker kan dan inloggen met alleen het wachtwoord en het opnieuw instellen. Doe dit alleen als je zeker weet dat de gebruiker het zelf vraagt.",
+      "confirmResetTwoStep": "De tweestapsverificatie van {login} verwijderen (authenticator-app en toegangssleutels)? De gebruiker wordt overal uitgelogd en zijn app-tokens worden ingetrokken; daarna kan hij inloggen met alleen het wachtwoord en het opnieuw instellen. Doe dit alleen als je zeker weet dat de gebruiker het zelf vraagt.",
       "twoStepResetToast": "Tweestapsverificatie van {login} verwijderd"
     },
     "appTokens": {
@@ -2290,7 +2294,9 @@
       "calendarNotOrganizer": "Alleen de organisator kan deze afspraak wijzigen.",
       "calendarConflict": "De afspraak is elders gewijzigd en opnieuw geladen. Controleer hem en probeer het opnieuw.",
       "calendarServerFailed": "De agendaserver heeft de wijziging niet geaccepteerd ({detail}).",
-      "passkeyRequired": "Bevestig met je toegangssleutel"
+      "passkeyRequired": "Bevestig met je toegangssleutel",
+      "accountNeedsAdmin": "Dit account kan pas inloggen nadat een beheerder ernaar heeft gekeken.",
+      "totpAlreadyEnrolled": "Er is al een authenticator-app ingesteld. Verwijder die eerst."
     }
   },
   "compose": {

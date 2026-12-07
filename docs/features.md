@@ -206,13 +206,42 @@ Rave only: mail apps that connect over IMAP and SMTP are not affected.
 
 With both TOTP and passkeys for two-step verification, sign-in asks for the passkey first and
 offers the code instead. A second factor is asked for before the password is checked, so the
-question does not tell whether the password was right; five wrong codes or passkey answers in a
-row lock the second step for 15 minutes, and sign-in is rate-limited per IP. Each passkey
-challenge works once, for the account it was made for, within five minutes. Rave has no recovery
-codes: a user who lost every second factor asks an administrator to reset their two-step
-verification (Administration → Users → *Reset two-step*), which removes the authenticator app and
-all their passkeys. Passkeys need `WEBAUTHN_RP_ID` and `WEBAUTHN_RP_ORIGIN`
-([configuration.md](configuration.md)). The public demo turns the Security settings off.
+question does not tell whether the password was right. What that question does tell, to anyone
+who types the address: whether the account has two-step verification, which kinds
+(`mfa_methods`), and, with a passkey for two-step verification, the passkeys' credential ids in
+the challenge (the browser needs them to find the passkey). A login without two-step
+verification, or one Rave does not know, gets no challenge: its answer is the one a wrong
+password gets.
+
+Two-step verification belongs to the person, not to a spelling of their login: sign-in finds
+the same data directory whatever case is typed (see `LOGIN_CASE` in
+[configuration.md](configuration.md)), with a user directory only the logins it lists sign in,
+and a login on another mail server (`ALLOW_CUSTOM_MAIL_SERVERS`) never reaches the configured
+server's data. If the two-step settings cannot be read, sign-in is refused (503) rather than let
+through with the password alone.
+
+Wrong answers are counted per source (an IPv4 address, or an IPv6 /64): five wrong passwords,
+codes or passkey answers in a row from one source lock that source out of the account for 15
+minutes, so a stranger sending wrong passwords cannot lock the owner out. Five wrong codes after
+the *right* password lock the account itself for 15 minutes, from anywhere: whoever does that
+knows the password. A lock that runs out starts the count over; an answer to a challenge that
+was never made for the account, and a mail server that cannot be reached, are not counted.
+Sign-in, re-authentication and starting a passkey ceremony are rate-limited per source too. Each
+passkey challenge works once, for the account and purpose (sign-in or re-authentication) it was
+made for, within five minutes; at most five wait per account and purpose, a new one replacing the
+oldest, so nobody can use up another account's challenges.
+
+Adding or removing a factor (the authenticator app, either kind of passkey) and turning
+passkey-only on or off ask for the password again, and the second factor when one is enrolled,
+unless that was done in the last ten minutes. A taken-over session alone cannot change how the
+account signs in. A new authenticator app replaces the old one only after the old one was
+removed.
+
+Rave has no recovery codes: a user who lost every second factor asks an administrator to reset
+their two-step verification (Administration → Users → *Reset two-step*), which removes the
+authenticator app and all their passkeys and signs them out everywhere (their app tokens too).
+Passkeys need `WEBAUTHN_RP_ID` and `WEBAUTHN_RP_ORIGIN` ([configuration.md](configuration.md)).
+The public demo turns the Security settings off.
 
 ## How fast is search?
 

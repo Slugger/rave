@@ -4548,9 +4548,13 @@
             &crate::auth::user_data::hash_email("alice@example.com"),
         );
 
+        // Changing how one signs in needs a recent re-authentication.
+        let admin = Arc::new(crate::routes::admin::AdminState::default());
+        admin.stamp_ago(&account_id, Duration::from_secs(1));
         let app = create_router(AppServices {
             config,
             store,
+            admin,
             search_engine: test_search_engine(data_dir.path().to_str().unwrap()), db_pool_manager: test_db_pool_manager(data_dir.path().to_str().unwrap()),
             ..test_services("/tmp")
         });
@@ -4688,9 +4692,12 @@
         crate::db::mfa::set_passkey_only(&conn, true).unwrap();
         drop(conn);
 
+        let admin = Arc::new(crate::routes::admin::AdminState::default());
+        admin.stamp_ago(&account_id, Duration::from_secs(1));
         let app = create_router(AppServices {
             config,
             store,
+            admin,
             search_engine: test_search_engine(data_dir.path().to_str().unwrap()), db_pool_manager: test_db_pool_manager(data_dir.path().to_str().unwrap()),
             ..test_services("/tmp")
         });
@@ -4710,10 +4717,11 @@
         assert_eq!(json["error"]["code"], "BAD_REQUEST");
     }
 
-    /// Fix #7: TOTP delete while locked out must return 401 regardless of the
-    /// supplied code, preventing brute-force through the delete endpoint.
+    /// Fix #7: TOTP delete with a code alone (even while locked out) is
+    /// refused: removing a factor takes a fresh re-authentication with the
+    /// password and the factor (`POST /api/mfa/reauth`), not a code guess.
     #[tokio::test]
-    async fn totp_delete_when_locked_out_returns_401() {
+    async fn totp_delete_without_a_reauthentication_returns_401() {
         let static_dir = setup_static_dir();
         let data_dir = TempDir::new().unwrap();
         let config = test_config_with_imap(
@@ -4763,6 +4771,9 @@
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"]["code"], "REAUTH_REQUIRED");
     }
 
     // -----------------------------------------------------------------------
@@ -7106,10 +7117,14 @@ exit 0
             let (status, body) = env.call("GET", "/api/admin/users", &bob, None).await;
             assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "NOT_ADMIN"));
 
-            // An authenticator app.
+            // An authenticator app. Enrolled is not enough: the session must
+            // have gone through it (signed in with it, or re-authenticated).
             let conn = test_open_db(&env.data, &anna_hash);
             crate::db::mfa::upsert_totp_secret(&conn, &[1u8; 32], &[2u8; 12]).unwrap();
             drop(conn);
+            let (status, body) = env.call("GET", "/api/admin/users", &anna, None).await;
+            assert_eq!((status, code(&body)), (StatusCode::UNAUTHORIZED, "REAUTH_REQUIRED"), "a password-only session");
+            env.store.set_auth_method(&anna.1, crate::auth::session::AuthMethod::PasswordTotp);
             let (status, body) = env.call("GET", "/api/admin/users", &anna, None).await;
             assert_eq!(status, StatusCode::OK, "{body}");
 
@@ -7134,7 +7149,16 @@ exit 0
                 ServerEndpoint { host: "smtp.example.com".to_string(), port: 587, tls: true },
             )
             .unwrap();
+            // A passwordless passkey beside a working password is not a second
+            // step (the password alone still signs in)...
+            let (status, body) = env.call("GET", "/api/admin/log", &dave, None).await;
+            assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "ADMIN_2FA_REQUIRED"));
+            // ...it is with passkey-only sign-in, for a session signed in with it.
+            crate::db::mfa::set_passkey_only(&conn, true).unwrap();
             drop(conn);
+            let (status, body) = env.call("GET", "/api/admin/log", &dave, None).await;
+            assert_eq!((status, code(&body)), (StatusCode::UNAUTHORIZED, "REAUTH_REQUIRED"), "a password session");
+            env.store.set_auth_method(&dave.1, crate::auth::session::AuthMethod::Passkey);
             let (status, body) = env.call("GET", "/api/admin/log", &dave, None).await;
             assert_eq!(status, StatusCode::OK, "{body}");
 
@@ -7274,7 +7298,7 @@ exit 0
             let lower = crate::auth::user_data::hash_email("carol@example.com");
             let (status, first) = env.login("Carol@Example.com", crate::test_support::FAKE_PASSWORD).await;
             assert_eq!(status, StatusCode::CREATED, "{first}");
-            assert_eq!(first["account"]["email"], "Carol@Example.com", "the login as typed is kept for the mail server");
+            assert_eq!(first["account"]["email"], "carol@example.com", "with a user directory: the spelling it lists");
             let (status, body) = env.login("carol@example.com", crate::test_support::FAKE_PASSWORD).await;
             assert_eq!(status, StatusCode::CREATED, "{body}");
             assert_eq!(data_dirs(&env), std::slice::from_ref(&lower));
@@ -7285,36 +7309,35 @@ exit 0
         }
 
         #[tokio::test]
-        async fn login_case_exact_keeps_two_directories() {
-            let env = Env::new().await;
-            for login in ["Carol@Example.com", "carol@example.com"] {
+        async fn login_case_exact_finds_one_directory_for_every_spelling() {
+            // No user directory: the login goes to the mail server as typed,
+            // but every spelling finds the one data directory.
+            let env = Env::build(false).await;
+            for login in ["Carol@Example.com", "carol@example.com", "CAROL@EXAMPLE.COM"] {
                 let (status, body) = env.login(login, crate::test_support::FAKE_PASSWORD).await;
                 assert_eq!(status, StatusCode::CREATED, "{body}");
+                assert_eq!(body["account"]["email"], login, "as typed for the mail server");
             }
-            let (typed, lower) = (
-                crate::auth::user_data::hash_email("Carol@Example.com"),
-                crate::auth::user_data::hash_email("carol@example.com"),
-            );
-            let mut expected = vec![typed.clone(), lower.clone()];
-            expected.sort();
-            assert_eq!(data_dirs(&env), expected);
-            assert_eq!(
-                logins(&env).await,
-                [("Carol@Example.com".to_string(), typed), ("carol@example.com".to_string(), lower)]
-            );
+            let lower = crate::auth::user_data::hash_email("carol@example.com");
+            assert_eq!(data_dirs(&env), std::slice::from_ref(&lower), "new directories are named in lower case");
+            assert!(logins(&env).await.iter().all(|(_, h)| *h == lower));
         }
 
         #[tokio::test]
         async fn login_case_lower_moves_an_older_directory_at_sign_in() {
-            // Signed in under exact, as typed ...
-            let mut env = Env::new().await;
-            let (status, body) = env.login("Carol@Example.com", crate::test_support::FAKE_PASSWORD).await;
-            assert_eq!(status, StatusCode::CREATED, "{body}");
+            // A directory made under exact by an older version, as typed ...
+            let mut env = Env::build(false).await;
             let typed = crate::auth::user_data::hash_email("Carol@Example.com");
             let lower = crate::auth::user_data::hash_email("carol@example.com");
+            provision_user_db(&env.data, &typed);
+            crate::users::record_login(&env.server_db, "Carol@Example.com", &typed).await;
             let conn = test_open_db(&env.data, &typed);
             conn.execute("INSERT INTO user_meta (key, value) VALUES ('test_mark', 'mine')", []).unwrap();
             drop(conn);
+            // ... still found under exact, whatever the spelling.
+            let (status, body) = env.login("carol@example.com", crate::test_support::FAKE_PASSWORD).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            assert_eq!(data_dirs(&env), std::slice::from_ref(&typed));
             let old = env.sign_in("Carol@Example.com", crate::test_support::FAKE_PASSWORD);
             let (status, _) = env.call("GET", "/api/auth/session", &old, None).await;
             assert_eq!(status, StatusCode::OK);
@@ -7327,7 +7350,7 @@ exit 0
             let (status, _) = env.call("GET", "/api/auth/session", &old, None).await;
             assert_eq!(status, StatusCode::UNAUTHORIZED, "a session of the old directory is not restored");
 
-            let (status, body) = env.login("Carol@Example.com", crate::test_support::FAKE_PASSWORD).await;
+            let (status, body) = env.login("CAROL@example.com", crate::test_support::FAKE_PASSWORD).await;
             assert_eq!(status, StatusCode::CREATED, "{body}");
             assert_eq!(data_dirs(&env), std::slice::from_ref(&lower), "moved, not copied");
             let conn = test_open_db(&env.data, &lower);
@@ -7360,6 +7383,7 @@ exit 0
         async fn admin_routes_need_a_recent_reauthentication() {
             let env = Env::new().await;
             let anna = env.sign_in("anna@example.com", crate::test_support::FAKE_PASSWORD);
+            provision_user_db(&env.data, &crate::auth::user_data::hash_email("anna@example.com"));
             let (status, body) = env.call("GET", "/api/admin/users", &anna, None).await;
             assert_eq!((status, code(&body)), (StatusCode::UNAUTHORIZED, "REAUTH_REQUIRED"));
 
@@ -7713,6 +7737,7 @@ exit 0
             // RAVE_ADMIN_REQUIRE_2FA covers the new routes too.
             let strict = Env::build_with(true, |c| c.rave_admin_require_2fa = true).await;
             let anna = strict.admin_session("anna@example.com");
+            provision_user_db(&strict.data, &crate::auth::user_data::hash_email("anna@example.com"));
             for action in ["export", "delete"] {
                 let (status, body) =
                     strict.call("POST", &format!("/api/admin/users/carol@example.com/{action}"), &anna, confirm.clone()).await;
@@ -8474,3 +8499,5 @@ mod mcp;
 mod custom_server;
 
 mod second_factor;
+
+mod sign_in_security;

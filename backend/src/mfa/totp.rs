@@ -99,14 +99,48 @@ pub fn verify_and_record(
     Ok(false)
 }
 
-/// Returns `true` if the account is currently locked out.
-pub fn is_locked_out(conn: &Connection) -> Result<bool, String> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| format!("Clock error: {e}"))?
-        .as_secs() as i64;
+fn now() -> Result<i64, String> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| format!("Clock error: {e}"))?.as_secs() as i64)
+}
 
-    db::check_lockout(conn, now)
+/// Returns `true` if the account is currently locked out (five wrong
+/// second factors after a correct password, from anywhere).
+pub fn is_locked_out(conn: &Connection) -> Result<bool, String> {
+    db::check_lockout(conn, now()?)
+}
+
+/// What failures are counted by: an IPv4 address, or the /64 of an IPv6
+/// address (one host usually has a whole /64 to pick addresses from).
+pub fn source_key(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.to_string(),
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let s = v6.segments();
+                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+        },
+    }
+}
+
+/// Whether sign-in steps for this account are refused from `source`: the
+/// account is locked out, or this source is.
+pub fn is_locked_out_from(conn: &Connection, source: &str) -> Result<bool, String> {
+    Ok(is_locked_out(conn)? || db::check_source_lockout(conn, source, now()?)?)
+}
+
+/// A failed step from `source` (a wrong password or passkey answer to a
+/// challenge made for this account, or a wrong code): counted for that
+/// source only, so a stranger cannot lock the account's owner out.
+pub fn record_source_failure(conn: &Connection, source: &str) -> Result<(), String> {
+    db::increment_source_lockout(conn, source, MAX_FAILURES, LOCKOUT_SECONDS)
+}
+
+/// Every step passed from `source`: its count and the account's start over.
+pub fn record_success(conn: &Connection, source: &str) -> Result<(), String> {
+    db::reset_source_lockout(conn, source)?;
+    db::reset_lockout(conn)
 }
 
 /// Constant-time string comparison to prevent timing oracles.
@@ -123,6 +157,44 @@ fn constant_eq(a: &str, b: &str) -> bool {
 mod tests {
     use super::*;
     use crate::db::pool::open_test_db;
+
+    #[test]
+    fn sources_are_addresses_and_ipv6_prefixes() {
+        let key = |s: &str| source_key(s.parse().unwrap());
+        assert_eq!(key("192.0.2.7"), "192.0.2.7");
+        assert_eq!(key("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::/64");
+        assert_eq!(key("2001:db8:1:2:bbbb::9"), key("2001:db8:1:2::1"), "one /64");
+        assert_ne!(key("2001:db8:1:3::1"), key("2001:db8:1:2::1"));
+        assert_eq!(key("::ffff:192.0.2.7"), "192.0.2.7");
+    }
+
+    #[test]
+    fn a_source_is_locked_alone_and_an_expired_lock_starts_over() {
+        let conn = open_test_db();
+        for _ in 0..MAX_FAILURES {
+            assert!(!is_locked_out_from(&conn, "192.0.2.1").unwrap());
+            record_source_failure(&conn, "192.0.2.1").unwrap();
+        }
+        assert!(is_locked_out_from(&conn, "192.0.2.1").unwrap());
+        assert!(!is_locked_out_from(&conn, "198.51.100.1").unwrap(), "another source is not");
+        assert!(!is_locked_out(&conn).unwrap(), "nor the account");
+        conn.execute("UPDATE mfa_lockout_sources SET locked_until = unixepoch() - 1", []).unwrap();
+        assert!(!is_locked_out_from(&conn, "192.0.2.1").unwrap());
+        record_source_failure(&conn, "192.0.2.1").unwrap();
+        assert!(!is_locked_out_from(&conn, "192.0.2.1").unwrap(), "the count started over");
+
+        // The account-wide lock, too.
+        for _ in 0..MAX_FAILURES {
+            db::increment_lockout(&conn, MAX_FAILURES, LOCKOUT_SECONDS).unwrap();
+        }
+        assert!(is_locked_out(&conn).unwrap());
+        conn.execute("UPDATE mfa_lockout SET locked_until = unixepoch() - 1", []).unwrap();
+        assert!(!is_locked_out(&conn).unwrap());
+        let count: i64 = conn.query_row("SELECT failed_count FROM mfa_lockout", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 0, "reset when the lock ran out");
+        db::increment_lockout(&conn, MAX_FAILURES, LOCKOUT_SECONDS).unwrap();
+        assert!(!is_locked_out(&conn).unwrap());
+    }
 
     #[test]
     fn totp_replay_second_use_rejected() {

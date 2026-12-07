@@ -1,12 +1,9 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { create } from "zustand";
 import { apiGet, apiPost, downloadViaLink } from "@/lib/api";
-import { ApiRequestError } from "@/lib/apiErrors";
 import type { AdminLogEntry, AdminUsers, ExportTicket, OneTimePassword } from "@/types/admin";
-import type { SecondFactorAssertion, SecondFactorChallenge } from "@/types/mfa";
-import { answerSecondFactor } from "@/lib/webauthn";
+import { createReauthStore, reauthAt, withReauth } from "@/hooks/useReauth";
 
 /**
  * The admin routes want the password entered again every ten minutes
@@ -14,56 +11,13 @@ import { answerSecondFactor } from "@/lib/webauthn";
  * the Users tab (ReauthDialog) and retries once; calls failing together
  * share one dialog.
  */
-interface ReauthState {
-  pending: Promise<boolean> | null;
-  resolve: ((ok: boolean) => void) | null;
-  ask: () => Promise<boolean>;
-  finish: (ok: boolean) => void;
-}
-
-export const useReauthStore = create<ReauthState>((set, get) => ({
-  pending: null,
-  resolve: null,
-  ask: () => {
-    const current = get().pending;
-    if (current) return current;
-    let resolve: (ok: boolean) => void = () => {};
-    const pending = new Promise<boolean>((r) => {
-      resolve = r;
-    });
-    set({ pending, resolve });
-    return pending;
-  },
-  finish: (ok) => {
-    get().resolve?.(ok);
-    set({ pending: null, resolve: null });
-  },
-}));
+export const useReauthStore = createReauthStore();
 
 export async function adminCall<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (err) {
-    if (err instanceof ApiRequestError && err.code === "REAUTH_REQUIRED" && (await useReauthStore.getState().ask())) {
-      return fn();
-    }
-    throw err;
-  }
+  return withReauth(useReauthStore, fn);
 }
 
-export function reauthenticate(password: string, totpCode?: string, passkey?: SecondFactorAssertion) {
-  return apiPost<{ status: string }>("/admin/reauth", {
-    password,
-    ...(totpCode ? { totp_code: totpCode } : {}),
-    ...(passkey ? { passkey_assertion: passkey } : {}),
-  });
-}
-
-/** Re-authenticate with the password and a second-factor passkey. */
-export async function reauthenticateWithPasskey(password: string) {
-  const challenge = await apiPost<SecondFactorChallenge>("/mfa/second-factor/challenge", {});
-  return reauthenticate(password, undefined, await answerSecondFactor(challenge));
-}
+export const reauthenticate = reauthAt("/admin/reauth");
 
 const USERS = ["admin", "users"];
 const LOG = ["admin", "log"];

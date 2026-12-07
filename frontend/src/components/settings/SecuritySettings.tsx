@@ -33,8 +33,6 @@ import { SessionsSettings } from "./SessionsSettings";
 import { AppTokensSettings } from "./AppTokensSettings";
 import { SettingsLoading, SettingsPage, SettingsSection, StatusBadge } from "./SettingsUi";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { useUiStore } from "@/stores/useUiStore";
@@ -46,6 +44,8 @@ import type {
 import { ApiRequestError } from "@/lib/apiErrors";
 import { prepareCreationOptions, prfSupport, serializeCreationCredential } from "@/lib/webauthn";
 import { SecondFactorPasskeysCard } from "./SecondFactorPasskeysCard";
+import { SecurityReauthDialog } from "./ReauthDialog";
+import { securityCall } from "@/hooks/useReauth";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
 import { formatDate } from "@/lib/i18n/format";
@@ -77,9 +77,7 @@ export function SecuritySettings() {
   const [setupData, setSetupData] = useState<TotpSetupResponse | null>(null);
   const [code, setCode] = useState("");
   const [showRemoveDialog, setShowRemoveDialog] = useState(false);
-  const [removeCode, setRemoveCode] = useState("");
   const codeInputRef = useRef<HTMLInputElement>(null);
-  const removeCodeInputRef = useRef<HTMLInputElement>(null);
 
   const pkList = usePasskeyList();
   const pkDelete = usePasskeyDelete();
@@ -120,12 +118,6 @@ export function SecuritySettings() {
     }
   }, [step]);
 
-  useEffect(() => {
-    if (!showRemoveDialog) return;
-    const t = setTimeout(() => removeCodeInputRef.current?.focus(), 50);
-    return () => clearTimeout(t);
-  }, [showRemoveDialog]);
-
   // Close remove dialog on Escape
   useEffect(() => {
     if (!showRemoveDialog) return;
@@ -161,14 +153,14 @@ export function SecuritySettings() {
   }
 
   async function handleRemove() {
-    if (removeCode.length !== 6) return;
     try {
-      await remove.mutateAsync(removeCode);
+      // Confirmed with the password and the code (or a passkey) in the
+      // re-authentication dialog when the server asks for it.
+      await remove.mutateAsync();
       toast.success(t("totpRemovedToast"));
       setShowRemoveDialog(false);
-      setRemoveCode("");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("invalidCode"));
+      toast.error(err instanceof Error ? err.message : t("updateFailed"));
     }
   }
 
@@ -184,9 +176,9 @@ export function SecuritySettings() {
     setPkError(null);
     setPkOfferSecondFactor(false);
     try {
-      const begin = await apiPost<PasskeyRegisterBeginResponse>("/mfa/passkey/register/begin", {
-        name: newKeyName.trim(),
-      });
+      const begin = await securityCall(() =>
+        apiPost<PasskeyRegisterBeginResponse>("/mfa/passkey/register/begin", { name: newKeyName.trim() }),
+      );
 
       let cred: PublicKeyCredential;
       try {
@@ -205,10 +197,10 @@ export function SecuritySettings() {
         return;
       }
 
-      await apiPost<PasskeyRegisterCompleteResponse>("/mfa/passkey/register/complete", {
-        nonce: begin.nonce,
-        credential: serializeCreationCredential(cred) as unknown as Record<string, unknown>,
-      });
+      const credential = serializeCreationCredential(cred) as unknown as Record<string, unknown>;
+      await securityCall(() =>
+        apiPost<PasskeyRegisterCompleteResponse>("/mfa/passkey/register/complete", { nonce: begin.nonce, credential }),
+      );
 
       toast.success(t("passkeyAdded", { name: newKeyName.trim() || t("passkeyDefaultName") }));
       setNewKeyName("");
@@ -297,7 +289,7 @@ export function SecuritySettings() {
               <Button
                 variant="destructive"
                 size="sm"
-                onClick={() => { setRemoveCode(""); setShowRemoveDialog(true); }}
+                onClick={() => setShowRemoveDialog(true)}
               >
                 <Trash2 className="size-3.5" />
                 {t("disable")}
@@ -574,6 +566,8 @@ export function SecuritySettings() {
 
       <AppTokensSettings />
 
+      <SecurityReauthDialog />
+
       {/* TOTP removal dialog */}
       {typeof document !== "undefined" &&
         createPortal(
@@ -613,30 +607,12 @@ export function SecuritySettings() {
                   </p>
 
                   <div className="space-y-4">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="remove-totp-code">{t("verificationCode")}</Label>
-                      <Input
-                        ref={removeCodeInputRef}
-                        id="remove-totp-code"
-                        type="text"
-                        inputMode="numeric"
-                        pattern="[0-9]*"
-                        maxLength={6}
-                        placeholder="000000"
-                        value={removeCode}
-                        onChange={(e) => setRemoveCode(e.target.value.replace(/[^0-9]/g, ""))}
-                        onKeyDown={(e) => { if (e.key === "Enter") handleRemove(); }}
-                        disabled={remove.isPending}
-                        className="font-mono tracking-widest text-center"
-                      />
-                    </div>
-
                     <div className="flex gap-2">
                       <Button
                         variant="destructive"
                         className="flex-1"
                         onClick={handleRemove}
-                        disabled={remove.isPending || removeCode.length !== 6}
+                        disabled={remove.isPending}
                       >
                         {remove.isPending && <Loader2 className="size-4 animate-spin" />}
                         {t("disable")}

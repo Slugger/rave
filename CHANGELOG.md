@@ -85,6 +85,80 @@ version may change configuration or behaviour. Details of each change are in
 - **Conversation list**: expanding it, or a conversation that loaded after the message, scrolls to
   the open message; "Currently viewing" was cut off at the bottom.
 
+### Security
+
+Fixes from a review of sign-in and two-step verification. **Upgrade notes** first:
+
+- **`ALLOW_CUSTOM_MAIL_SERVERS` is now `false` by default** (breaking for installs that relied on
+  the old default of `true`; the stack, the LXC install and the demo already set `false`). Set it
+  to `true` to keep letting users sign in to mail servers of their own. A login on such a server
+  now gets a data directory bound to the login and the server: its owner starts with an empty
+  one after the upgrade unless the operator binds the old directory with
+  `rav-email-server server-db bind-host <login> <imap-host>`
+  ([configuration.md](docs/configuration.md#custom-mail-servers)). Rave refuses to start with
+  custom servers and `USER_DIRECTORY_COMMAND` together.
+- **`LOGIN_CASE` keeps its default (`exact`)**, but sign-in now finds a person's data directory
+  whatever case they type in both modes, and new directories are named by the lower-case login.
+  Existing directories stay where they are (`lower` still moves them at the next sign-in, as
+  before). Directories from before the server database recorded sign-ins are matched at start
+  from the address in their identity; those that cannot be are logged. A login with two
+  candidate directories is refused (`ACCOUNT_NEEDS_ADMIN`, the directories logged) until the
+  administrator removes or merges one.
+- Administrators under `RAVE_ADMIN_REQUIRE_2FA` need a session that went through two-step
+  verification: sessions from before the upgrade (and password-only ones) are asked to
+  re-authenticate with their second factor once. A passwordless passkey counts as two-step
+  verification only with passkey-only sign-in on.
+- Settings → Security asks for the password (and second factor) again before a factor is added
+  or removed or passkey-only is switched; removing the authenticator app no longer asks for a
+  code in its own dialog.
+
+The fixes:
+
+- **Another spelling of the login skipped two-step verification.** Two-step settings live in a
+  data directory named after the login as typed; with `LOGIN_CASE=exact` another case (accepted by
+  a mail server that ignores case) found an empty directory, so the password alone opened the
+  mailbox, and with an address in `RAVE_ADMINS` the administration too. Sign-in now resolves the
+  person's directory without case (`users::login_case`), refuses a spelling whose directory lacks
+  the factor another spelling's has, and with a user directory accepts only listed logins, in the
+  listed spelling (so an alias such as `erik` for `erik@example.com` is refused too).
+- **A custom mail server could sign in as anyone.** With `ALLOW_CUSTOM_MAIL_SERVERS`, the identity
+  was the address alone: signing in as the victim against one's own IMAP server opened the
+  victim's Rave data. Such logins now get a directory bound to (login, server), are never
+  administrators, and the admin routes and their re-authentication require a session on
+  `IMAP_HOST`.
+- **`RAVE_ADMIN_REQUIRE_2FA` was satisfied by a factor never asked for**: a passwordless passkey
+  counted as two-step verification while the password alone still signed in, and the
+  administrator's re-authentication then took the password alone. Sessions now record how they
+  were signed in (password, password and code, password and passkey, passwordless passkey); the
+  admin routes want one that went through two-step verification, and re-authentication asks for
+  the passkey when it is the only factor (`POST /api/mfa/second-factor/challenge` gives a
+  passwordless passkey's challenge then).
+- **Anyone could lock a user out**: five wrong passwords with any code, or answers to made-up
+  challenges, locked the account's second step for 15 minutes for everyone. Failures are now
+  counted per source (IPv4 address or IPv6 /64, migration V093); only wrong codes after the right
+  password lock the whole account; answers to unknown or expired challenges and an unreachable
+  mail server are not counted; and a lock that ran out starts the count over.
+- **Pending passkey challenges could be used up**: one pool of 10 000 for every account and
+  purpose, filled by asking for sign-in challenges. Now at most five wait per account and purpose
+  (sign-in, re-authentication, enrolment, passwordless sign-in per address), a new one replacing
+  the oldest; starting a ceremony is rate-limited per source; every per-IP limit counts an IPv6
+  address by its /64. A passwordless passkey's enrolment is bound to the user who began it.
+- **A session alone could add, remove or replace second factors**: enrolling or removing a
+  passkey (either kind), TOTP setup, confirmation and removal, and passkey-only now need a
+  re-authentication within ten minutes (`POST /api/mfa/reauth`: the password, and the second
+  factor when enrolled), and a new authenticator app is refused while one is enrolled
+  (`TOTP_ALREADY_ENROLLED`). Settings → Security asks for it in a dialog.
+- **The two-step check failed open**: a database error read as "no two-step verification". Sign-in,
+  re-authentication and the admin guard now refuse (503) when the settings cannot be read.
+- **Before the password**: a login without two-step verification, or unknown, gets no challenge
+  and no credential ids (the answer a wrong password gets); what the question still reveals for
+  an enrolled account is documented in [features.md](docs/features.md#two-step-verification-and-passkeys).
+- **An administrator's *Reset two-step*** now also signs the user out everywhere and revokes their
+  app and MCP tokens (`{"keepSessions": true}` keeps them; logged either way).
+- **Sign-in with a passkey for two-step verification** fetched a fresh challenge by sending the
+  login again; when two-step verification had been reset meanwhile, that made a session the page
+  ignored. The page now takes it as the completed sign-in.
+
 ## [0.8.0] – 2026-12-07
 
 ### Added

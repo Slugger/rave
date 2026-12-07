@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSecondFactorKeyDelete, useSecondFactorKeys } from "@/hooks/useMfa";
 import { apiPost } from "@/lib/api";
+import { securityCall } from "@/hooks/useReauth";
 import { ApiRequestError, errorMessage } from "@/lib/apiErrors";
 import { prepareCreationOptions, serializeCreationCredential } from "@/lib/webauthn";
 import { Button } from "@/components/ui/button";
@@ -56,7 +57,9 @@ export function SecondFactorPasskeysCard({
     setBusy(true);
     setError(null);
     try {
-      const begin = await apiPost<PasskeyRegisterBeginResponse>("/mfa/second-factor/register/begin", { name: name.trim() });
+      const begin = await securityCall(() =>
+        apiPost<PasskeyRegisterBeginResponse>("/mfa/second-factor/register/begin", { name: name.trim() }),
+      );
       let cred: PublicKeyCredential | null;
       try {
         cred = (await navigator.credentials.create({
@@ -70,10 +73,10 @@ export function SecondFactorPasskeysCard({
         setError(t("noCredential"));
         return;
       }
-      const added = await apiPost<PasskeyRegisterCompleteResponse>("/mfa/second-factor/register/complete", {
-        nonce: begin.nonce,
-        credential: serializeCreationCredential(cred) as unknown as Record<string, unknown>,
-      });
+      const credential = serializeCreationCredential(cred) as unknown as Record<string, unknown>;
+      const added = await securityCall(() =>
+        apiPost<PasskeyRegisterCompleteResponse>("/mfa/second-factor/register/complete", { nonce: begin.nonce, credential }),
+      );
       toast.success(t("secondFactorAdded", { name: added.name }));
       setName("");
       onNamingChange(false);
