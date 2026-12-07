@@ -10,8 +10,7 @@ import { createScaleFadeVariants } from "@/lib/motion/variants";
 import type { AnimationMode } from "@/lib/motion/config";
 import { TagDots } from "./TagDots";
 import type { MessageHeader } from "@/types/message";
-import { avatarColor, avatarInitial } from "@/lib/avatar";
-import { SenderAvatar, SenderImageFill } from "./SenderAvatar";
+import { AvatarSelectToggle } from "./SenderAvatar";
 import { formatSnoozeTime } from "@/lib/snooze";
 import { formatSendTime } from "@/lib/sendLater";
 import { effectiveSwipeAction, type RowSwipe, type SwipeAction } from "@/lib/swipe";
@@ -95,6 +94,10 @@ export const MessageListItem = memo(function MessageListItem({
     });
   };
 
+  const toggleBulk = useCallback(() => onBulkToggle(message.uid), [onBulkToggle, message.uid]);
+  // Wider layouts with circles: the circle is the selection toggle, so no checkbox.
+  const showCheckbox = bulkSelectMode && !showAvatar;
+
   const toggleRead = (e: React.MouseEvent) => {
     e.stopPropagation();
     updateFlags.mutate({
@@ -136,12 +139,15 @@ export const MessageListItem = memo(function MessageListItem({
     (action: SwipeAction) => swipe?.onAction(action, message),
     [swipe, message],
   );
+  // In selection mode the row does not swipe, but it stays wrapped: dropping the
+  // wrapper would remount the row, and the circle would show its check without
+  // flipping (the first selection) or its letter without flipping back (the last).
   const withSwipe = (row: React.ReactElement) => {
-    if (!mobile || !swipe || bulkSelectMode) return row;
+    if (!mobile || !swipe) return row;
     return (
       <SwipeableRow
-        right={effectiveSwipeAction(swipe.right, message.folder_name, swipe.folders)}
-        left={effectiveSwipeAction(swipe.left, message.folder_name, swipe.folders)}
+        right={bulkSelectMode ? "none" : effectiveSwipeAction(swipe.right, message.folder_name, swipe.folders)}
+        left={bulkSelectMode ? "none" : effectiveSwipeAction(swipe.left, message.folder_name, swipe.folders)}
         unread={isUnread}
         flagged={isFlagged}
         reducedMotion={swipe.reducedMotion}
@@ -178,7 +184,7 @@ export const MessageListItem = memo(function MessageListItem({
         )}
       >
         {/* Bulk checkbox or unread indicator dot */}
-        {bulkSelectMode ? (
+        {showCheckbox ? (
           <button
             type="button"
             aria-label={isBulkSelected ? t("deselect") : t("select")}
@@ -227,7 +233,15 @@ export const MessageListItem = memo(function MessageListItem({
         </button>
 
         {showAvatar && (
-          <SenderAvatar name={message.from_name} address={message.from_address} className="size-6 text-[11px]" />
+          <AvatarSelectToggle
+            name={message.from_name}
+            address={message.from_address}
+            selected={isBulkSelected}
+            onToggle={toggleBulk}
+            animationMode={effectiveAnimationMode}
+            className="size-6 text-[11px]"
+            checkClassName="size-3.5"
+          />
         )}
 
         {/* Sender */}
@@ -302,41 +316,14 @@ export const MessageListItem = memo(function MessageListItem({
       >
         {/* Avatar: tap to select for bulk actions (without circles, a small box does that) */}
         {showAvatar ? (
-          // Selecting flips the circle around its Y axis to the check on its back
-          // (CSS 3D, no layout change; instant with animations off or reduced motion).
-          <button
-            type="button"
-            aria-label={isBulkSelected ? t("deselect") : t("select")}
-            aria-pressed={isBulkSelected}
-            onClick={(e) => { e.stopPropagation(); onBulkToggle(message.uid); }}
-            className="relative mt-0.5 size-10 shrink-0 rounded-full [perspective:400px]"
-          >
-            <span
-              data-testid="avatar-flipper"
-              data-flipped={isBulkSelected ? "true" : "false"}
-              className={cn(
-                "relative block size-full rounded-full [transform-style:preserve-3d]",
-                effectiveAnimationMode !== "off" && "transition-transform duration-[250ms] ease-out motion-reduce:transition-none",
-                isBulkSelected && "[transform:rotateY(180deg)]",
-              )}
-            >
-              <span
-                className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-full text-base font-medium text-white [backface-visibility:hidden]"
-                style={{ backgroundColor: avatarColor(message.from_address || sender) }}
-              >
-                {avatarInitial(message.from_name, message.from_address)}
-                <SenderImageFill address={message.from_address} />
-              </span>
-              <span
-                data-testid="avatar-check"
-                className="absolute inset-0 flex items-center justify-center rounded-full bg-primary text-primary-foreground [backface-visibility:hidden] [transform:rotateY(180deg)]"
-              >
-                <svg className="size-5" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M2.5 6l2.5 2.5 4.5-5" />
-                </svg>
-              </span>
-            </span>
-          </button>
+          <AvatarSelectToggle
+            name={message.from_name}
+            address={message.from_address}
+            selected={isBulkSelected}
+            onToggle={toggleBulk}
+            animationMode={effectiveAnimationMode}
+            className="mt-0.5 size-10 text-base"
+          />
         ) : (
           <button
             type="button"
@@ -445,7 +432,15 @@ export const MessageListItem = memo(function MessageListItem({
       )}
     >
       {showAvatar && (
-        <SenderAvatar name={message.from_name} address={message.from_address} className="size-9 text-sm" />
+        <AvatarSelectToggle
+          name={message.from_name}
+          address={message.from_address}
+          selected={isBulkSelected}
+          onToggle={toggleBulk}
+          animationMode={effectiveAnimationMode}
+          className="size-9 text-sm"
+          checkClassName="size-4"
+        />
       )}
       <div className={cn(showAvatar && "min-w-0 flex-1")}>
       {/* Top row: sender + date + star */}
@@ -476,7 +471,7 @@ export const MessageListItem = memo(function MessageListItem({
       {/* Bottom row: checkbox/dot + subject + snippet */}
       <div className="flex items-center gap-2">
         {/* Bulk checkbox or unread indicator dot */}
-        {bulkSelectMode ? (
+        {showCheckbox ? (
           <button
             type="button"
             aria-label={isBulkSelected ? t("deselect") : t("select")}

@@ -115,3 +115,13 @@ export function resolveMotionConfig(
     };
   }
 }
+
+/**
+ * How long a sender circle takes to flip to its check (ms): the mode's slow
+ * duration stretched a quarter, so about 400 ms at the default level, longer
+ * at rich, shorter at subtle, and 0 with animations off. Reduced motion in
+ * the system is honoured by the caller's `motion-reduce:` class.
+ */
+export function flipDurationMs(mode: AnimationMode): number {
+  return Math.round(TOKENS_BY_MODE[mode].duration.slow * 1250);
+}

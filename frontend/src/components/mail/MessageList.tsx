@@ -131,6 +131,8 @@ export function MessageList() {
   const listCursorUid = useUiStore((s) => s.listCursorUid);
   const selectedMessageUids = useUiStore((s) => s.selectedMessageUids);
   const bulkSelectMode = useUiStore((s) => s.bulkSelectMode);
+  // On a phone selection mode lasts while something is selected (the top bar is the selection bar).
+  const phoneSelecting = selectedMessageUids.length > 0;
   const keyboardNav = useUiStore((s) => s.keyboardNav);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const toggleBulkSelect = useUiStore((s) => s.toggleBulkSelect);
@@ -436,12 +438,12 @@ export function MessageList() {
         return;
       }
 
-      // Plain click: normal single-message selection, clear bulk.
-      clearBulkSelection();
+      // Plain click: open the message. A selection stays (and selection mode with it),
+      // so one can read a selected message to check it and go back to the list.
       selectMessage(uid);
       anchorUidRef.current = uid;
     },
-    [selectMessage, toggleBulkSelect, selectAllMessages, clearBulkSelection, messages, selectedMessageUid, selectedMessageUids],
+    [selectMessage, toggleBulkSelect, selectAllMessages, messages, selectedMessageUid, selectedMessageUids],
   );
 
   const allUids = messages.map((m) => m.uid);
@@ -655,7 +657,7 @@ export function MessageList() {
                       mobile={isMobile}
                       snoozedUntil={inSnoozed ? snoozeTimes.get(message.uid) : undefined}
                       scheduledFor={isDraftMessage ? scheduledDrafts.get(message.uid) : undefined}
-                      bulkSelectMode={bulkSelectMode}
+                      bulkSelectMode={isMobile ? phoneSelecting : bulkSelectMode}
                       isBulkSelected={selectedMessageUids.includes(message.uid)}
                       onBulkToggle={toggleBulkSelect}
                       suppressHover={keyboardNav}

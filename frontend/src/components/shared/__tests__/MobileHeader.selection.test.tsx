@@ -173,6 +173,34 @@ describe("selecting messages on a phone", () => {
   });
 });
 
+describe("reading a message during a selection on a phone", () => {
+  it("going back with Android's Back shows the list with the selection and the selection bar", () => {
+    select([1, 2]);
+    // A tap on a row opens the message (to check it); the selection is left alone.
+    act(() => useUiStore.getState().selectMessage(3));
+    expect(useUiStore.getState().mobilePanelView).toBe("reading");
+    expect(useUiStore.getState().selectedMessageUids).toEqual([1, 2]);
+
+    act(() => {
+      expect(handleBack()).toBe(true);
+    });
+    expect(useUiStore.getState().selectedMessageUid).toBeNull();
+    expect(useUiStore.getState().mobilePanelView).toBe("list");
+    expect(useUiStore.getState().selectedMessageUids).toEqual([1, 2]);
+    expect(useUiStore.getState().bulkSelectMode).toBe(true);
+
+    render(<Column />);
+    expect(screen.getByTestId("selection-app-bar")).toBeTruthy();
+    expect(screen.getByTestId("selection-count").getAttribute("aria-label")).toBe("2 selected");
+
+    // Back on the list itself ends selection mode.
+    act(() => {
+      expect(handleBack()).toBe(true);
+    });
+    expect(screen.queryByTestId("selection-app-bar")).toBeNull();
+  });
+});
+
 describe("selecting messages on a wide screen", () => {
   it("keeps the bar above the list", () => {
     screenWidth(false);
