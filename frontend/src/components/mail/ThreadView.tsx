@@ -138,10 +138,18 @@ export function ThreadView({ thread, currentUid, currentFolder }: ThreadViewProp
     prevInThread: () => stepInThread(-1),
   });
 
-  // Auto-scroll to the current message when the thread loads.
+  // Auto-scroll the list to the current message when the thread loads. Only the
+  // list itself: scrollIntoView also scrolls every ancestor (the page's panes),
+  // which jolted the window when the list had nothing to scroll.
   useEffect(() => {
     requestAnimationFrame(() => {
-      currentRef.current?.scrollIntoView({ block: "nearest" });
+      const list = scrollRef.current;
+      const item = currentRef.current;
+      if (!list || !item || list.scrollHeight <= list.clientHeight) return;
+      const top = item.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+      const bottom = top + item.offsetHeight;
+      if (top < list.scrollTop) list.scrollTop = top;
+      else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
     });
   }, [currentUid]);
 
