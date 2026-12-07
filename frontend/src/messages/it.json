@@ -2296,6 +2296,7 @@
       "calendarServerFailed": "Il server del calendario non ha accettato la modifica ({detail}).",
       "passkeyRequired": "Conferma con la tua passkey",
       "accountNeedsAdmin": "Questo account non può accedere finché un amministratore non lo ha esaminato.",
+      "loginNotAddress": "Accedi con il tuo indirizzo email completo.",
       "totpAlreadyEnrolled": "Un’app di autenticazione è già configurata. Rimuovila prima."
     }
   },

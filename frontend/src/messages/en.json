@@ -2296,6 +2296,7 @@
       "calendarServerFailed": "The calendar server did not accept the change ({detail}).",
       "passkeyRequired": "Confirm with your passkey",
       "accountNeedsAdmin": "This account cannot sign in until an administrator has looked at it.",
+      "loginNotAddress": "Sign in with your full email address.",
       "totpAlreadyEnrolled": "An authenticator app is already set up. Remove it first."
     }
   },

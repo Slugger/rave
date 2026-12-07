@@ -107,6 +107,8 @@ pub mod codes {
     /// Several data directories could belong to the login (or the one found
     /// lacks another's two-step verification): an administrator must look.
     pub const ACCOUNT_NEEDS_ADMIN: &str = "ACCOUNT_NEEDS_ADMIN";
+    /// LOGIN_REQUIRE_ADDRESS: the login must be a full email address.
+    pub const LOGIN_NOT_ADDRESS: &str = "LOGIN_NOT_ADDRESS";
     /// The authenticator app is set up already: remove it first.
     pub const TOTP_ALREADY_ENROLLED: &str = "TOTP_ALREADY_ENROLLED";
     /// Re-authentication needs the two-step verification code.

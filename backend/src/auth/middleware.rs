@@ -88,30 +88,69 @@ pub async fn restore_sessions(req: Request, next: Next) -> Response {
         && store.persists()
         && let Some(browser_id) = extract_cookie_value(&req, BROWSER_COOKIE)
     {
-        // Never bring back a session of a user disabled since (the server
-        // database says so, also across a restart), nor one saved with
-        // another data directory than sign-in would give it now: on the
-        // configured server one made before LOGIN_CASE=lower (signing in
-        // again moves the directory), on another mail server one not bound
-        // to that server (`users::login_case`; from before the binding).
         let db = req.extensions().get::<Arc<crate::db::pool::DbPoolManager>>().cloned();
         let config = req.extensions().get::<Arc<crate::config::AppConfig>>().cloned();
-        let refused = |saved: &crate::auth::session_persist::PersistedSession| {
-            db.as_ref().is_some_and(|db| db.flags().is_disabled(&saved.email))
-                || config.as_ref().is_some_and(|c| {
-                    if c.is_configured_server(&saved.imap_host) {
-                        c.lower_logins() && c.user_hash(&saved.email) != saved.user_hash
-                    } else {
-                        !c.allow_custom_mail_servers
-                            || crate::users::login_case::custom_host_hash(&saved.email, &saved.imap_host) != saved.user_hash
-                    }
-                })
-        };
+        let server_db = req.extensions().get::<Arc<crate::db::server::ServerDb>>().cloned();
         for (account_id, token) in extract_all_session_cookies(&req) {
-            store.restore_unless(&browser_id, &account_id, &token, refused);
+            let Some(saved) = store.peek_persisted(&browser_id, &account_id, &token) else { continue };
+            let keep = match (&config, &server_db) {
+                (Some(c), Some(sdb)) => restorable(c, sdb, &saved).await,
+                _ => false,
+            };
+            // Never bring back a session of a user disabled since (the server
+            // database says so, also across a restart).
+            let disabled = db.as_ref().is_some_and(|db| db.flags().is_disabled(&saved.email));
+            store.restore_unless(&browser_id, &account_id, &token, |_| disabled || !keep);
         }
     }
     next.run(req).await
+}
+
+/// Whether a persisted session may come back: its data directory is the one
+/// sign-in would give its login on its mail server now
+/// (`users::login_case::resolve`), or, on another mail server, one the
+/// server database binds to that login and server (`server-db bind-host`).
+/// Not, for example, a directory from before LOGIN_CASE=lower moved it, one
+/// that was the configured server's while custom servers could reach it, or
+/// one of a mail server that is no longer allowed. A lookup that fails
+/// refuses (the browser signs in again).
+async fn restorable(
+    config: &crate::config::AppConfig,
+    server_db: &crate::db::server::ServerDb,
+    saved: &crate::auth::session_persist::PersistedSession,
+) -> bool {
+    use crate::users::login_case::{self, Scope};
+    if config.login_require_address && !login_case::is_address(saved.email.trim()) {
+        return false;
+    }
+    let scope = Scope::for_server(config, &saved.imap_host, saved.imap_port, saved.imap_tls);
+    let srv = match &scope {
+        // With LOGIN_CASE=lower the next sign-in moves a directory of another
+        // spelling to the lower-case one: sign in again rather than keep it open.
+        Scope::Configured if config.lower_logins() && config.user_hash(&saved.email) != saved.user_hash => return false,
+        Scope::Configured => None,
+        Scope::Custom(srv) => {
+            if !config.allow_custom_mail_servers || (!srv.tls && !config.custom_servers_allow_plain_imap) {
+                return false;
+            }
+            Some(srv.clone())
+        }
+    };
+    match login_case::resolve(config, server_db, saved.email.trim(), scope).await {
+        Ok(r) if r.hash == saved.user_hash => return true,
+        Ok(_) | Err(login_case::ResolveError::Ambiguous(_)) => {}
+        Err(login_case::ResolveError::Failed(e)) => {
+            tracing::warn!(error = %e, "Persisted session not restored: its data directory could not be looked up");
+            return false;
+        }
+    }
+    let Some(srv) = srv else { return false };
+    let (login, hash) = (saved.email.clone(), saved.user_hash.clone());
+    crate::db::server::with_server_db(server_db, move |c| {
+        crate::db::server::custom_host_dirs_for(c, &login, &srv.host, srv.port, srv.tls)
+    })
+    .await
+    .is_ok_and(|bound| bound.contains(&hash))
 }
 
 fn extract_session_cookie(req: &Request, account_id: &str) -> Option<String> {

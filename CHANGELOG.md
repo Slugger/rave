@@ -87,16 +87,43 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Security
 
-Fixes from a review of sign-in and two-step verification. **Upgrade notes** first:
+Fixes from a review of sign-in and two-step verification, and from a second review of those
+fixes. **Upgrade notes** first:
 
+- **Behind a reverse proxy, set `TRUSTED_PROXIES` to every proxy in front of Rave** (as before),
+  and know that **`X-Real-IP` is no longer read unless `CLIENT_IP_HEADER=X-Real-IP`**: the
+  client's address now comes from `X-Forwarded-For`, read from the right (the first address that
+  is not a trusted proxy). A proxy that sets `X-Forwarded-For` the usual way (nginx's
+  `$proxy_add_x_forwarded_for`, Caddy, Traefik) needs no change; one that sends only `X-Real-IP`
+  needs `CLIENT_IP_HEADER=X-Real-IP`, and must then overwrite any `X-Real-IP` the client sent
+  ([reverse-proxy.md](docs/reverse-proxy.md#the-clients-address)). The shipped Caddyfiles set
+  `X-Real-IP` now too, for other software behind them (`rave-admin update` adds it to the LXC
+  install's Caddyfile; `./rave-stack update` brings the stack's).
 - **`ALLOW_CUSTOM_MAIL_SERVERS` is now `false` by default** (breaking for installs that relied on
   the old default of `true`; the stack, the LXC install and the demo already set `false`). Set it
   to `true` to keep letting users sign in to mail servers of their own. A login on such a server
-  now gets a data directory bound to the login and the server: its owner starts with an empty
-  one after the upgrade unless the operator binds the old directory with
-  `rav-email-server server-db bind-host <login> <imap-host>`
-  ([configuration.md](docs/configuration.md#custom-mail-servers)). Rave refuses to start with
+  now gets a data directory bound to the login and the server (its host, port and TLS together):
+  its owner starts with an empty one after the upgrade unless the operator binds the old
+  directory with `rav-email-server server-db bind-host <login> <imap-host> [--port <n>] [--plain]`
+  ([configuration.md](docs/configuration.md#custom-mail-servers)). Only the configured
+  `IMAP_HOST`, `IMAP_PORT` and `TLS_ENABLED` together are the configured server: the same host
+  on another port, or with TLS on where it is off, is a custom server. Plain IMAP to a custom
+  server is refused unless `CUSTOM_SERVERS_ALLOW_PLAIN_IMAP=true`. Rave refuses to start with
   custom servers and `USER_DIRECTORY_COMMAND` together.
+- **Installs that had custom mail servers on: revoke app and AI agent tokens and review users.**
+  Up to 0.8 a sign-in on another server used the data directory of the address alone, so anyone
+  with a mail server of their own could reach a user's Rave data and make tokens there; tokens
+  outlive sessions. Nothing recorded which sign-ins those were, so Rave cannot find such tokens
+  itself: revoke them (each user in Settings → AI agents / Apps, or remove the rows of
+  `app_tokens` in `DATA_DIR/server.sqlite`) and look at who has data directories and
+  administrator rights. Rave revokes once, at the first start, the tokens of directories the
+  server database records as used with another server (logged, and in the administrators' log).
+- **`LOGIN_REQUIRE_ADDRESS`** (new, default `false`; the stack and new LXC installs set `true`):
+  logins must be full addresses. Without a user directory, Rave keeps one data directory per
+  person only if the mail server accepts one spelling of each user; one that also takes `anna`
+  for `anna@example.com` (a default realm) makes that a second person to Rave, without the first
+  one's two-step verification. Set it for such a server
+  ([configuration.md](docs/configuration.md#one-data-directory-per-person)).
 - **`LOGIN_CASE` keeps its default (`exact`)**, but sign-in now finds a person's data directory
   whatever case they type in both modes, and new directories are named by the lower-case login.
   Existing directories stay where they are (`lower` still moves them at the next sign-in, as
@@ -111,6 +138,14 @@ Fixes from a review of sign-in and two-step verification. **Upgrade notes** firs
 - Settings → Security asks for the password (and second factor) again before a factor is added
   or removed or passkey-only is switched; removing the authenticator app no longer asks for a
   code in its own dialog.
+- Each two-step lockout in a row lasts twice as long as the one before (15 minutes, then 30, 60
+  ... up to a day; migration V094), until a sign-in succeeds.
+- Persisted sessions (`SESSION_PERSIST`) whose data directory is not the one sign-in would give
+  their login now are not restored after the upgrade: those people sign in again.
+- Removing a user (`rave-stack`/`rave-admin deluser` and `purge`) removes every data directory of
+  the login, other spellings' too (`rav-email-server user-dirs <login>` lists them). A directory
+  left behind by an earlier removal (server migration V012) is never given to a new user of the
+  login: sign-in is refused (`ACCOUNT_NEEDS_ADMIN`) until it is removed.
 
 The fixes:
 
@@ -137,12 +172,51 @@ The fixes:
   challenges, locked the account's second step for 15 minutes for everyone. Failures are now
   counted per source (IPv4 address or IPv6 /64, migration V093); only wrong codes after the right
   password lock the whole account; answers to unknown or expired challenges and an unreachable
-  mail server are not counted; and a lock that ran out starts the count over.
+  mail server are not counted; and a lock that ran out starts the count over. A source's row is
+  never pruned while its lock runs.
+- **The client chose its own address**: `X-Real-IP` from a trusted proxy was believed first, and
+  then the leftmost `X-Forwarded-For` entry; the bundled Caddy passed on whatever the client sent
+  in either. Every guess could come from a new "source", so the per-source lockout and the
+  per-IP rate limits never applied. Now `X-Forwarded-For` is read from the right, and another
+  header only when `CLIENT_IP_HEADER` names it.
+- **Codes guessed in parallel**: requests sent side by side all passed the lock check before any
+  failure was counted, so 60 requests with the right password compared 60 codes. The lock is now
+  read again, and the attempt counted, in the same write transaction as the comparison (at most
+  five are compared), and locks in a row grow (15 minutes doubling, up to a day).
 - **Pending passkey challenges could be used up**: one pool of 10 000 for every account and
-  purpose, filled by asking for sign-in challenges. Now at most five wait per account and purpose
-  (sign-in, re-authentication, enrolment, passwordless sign-in per address), a new one replacing
-  the oldest; starting a ceremony is rate-limited per source; every per-IP limit counts an IPv6
-  address by its /64. A passwordless passkey's enrolment is bound to the user who began it.
+  purpose, filled by asking for sign-in challenges; then five per account and purpose, the oldest
+  replaced, so five requests from anyone threw out the challenge the owner was answering. Now at
+  most five wait per account, purpose and source (sign-in, re-authentication, passwordless
+  sign-in per address), a new one replacing only that source's oldest; a full pool refuses new
+  challenges (503) instead of evicting others'. Starting a ceremony is rate-limited per source;
+  every per-IP limit counts an IPv6 address by its /64. A passwordless passkey's enrolment is
+  bound to the user who began it.
+- **The configured server was told by its host alone**: with custom servers on, an IMAP server on
+  another port of `IMAP_HOST` (or the same port with TLS switched) was "the configured server":
+  a password it accepted opened that address's data directory and, for an address in
+  `RAVE_ADMINS`, administration. Host, port and TLS must now all match; a custom directory is
+  bound to all three (server migration V012).
+- **Artefacts kept after the upgrade**: a persisted session is restored only when its data
+  directory is the one sign-in gives its login on its server now (or one `bind-host` bound to
+  that login and server: those were dropped at every restart before). Tokens: see the upgrade
+  notes.
+- **An administrator signed in with a passwordless passkey could never step up**: a
+  re-authentication with the password and a second factor upgraded only password-only sessions.
+  It now upgrades any session that is not two-step.
+- **A failed directory move or deletion locked the user out**: the directory stayed marked as
+  deleted, and every sign-in answered 503 until a restart. The mark is now taken back when the
+  directory is still there, and sign-in takes it back too.
+- **`server-db bind-host` could strip two-step verification**: binding a directory with a second
+  factor, or one the configured server's sign-in used, handed it to another server whose
+  password alone then opened it. It now says what would happen and needs `--force`.
+- **`deluser` left another spelling's directory behind**, and the backfill at the next start gave
+  it back to the login, so a new user of the same login got the old one's data and two-step
+  verification. See the upgrade notes.
+- Smaller: the login is trimmed once where sign-in starts; the user directory's listed spelling
+  is the one sent on (it was lower-cased); unknown logins asked at once start one user directory
+  helper, not one each; passwordless sign-in drops a `browser_id` that is not one of Rave's (as
+  password sign-in does); the server database compares logins in Unicode lower case (SQLite's
+  `lower()` knows only ASCII, so `ÖRJAN@` and `örjan@` were two logins).
 - **A session alone could add, remove or replace second factors**: enrolling or removing a
   passkey (either kind), TOTP setup, confirmation and removal, and passkey-only now need a
   re-authentication within ten minutes (`POST /api/mfa/reauth`: the password, and the second

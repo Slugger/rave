@@ -2296,6 +2296,7 @@
       "calendarServerFailed": "Le serveur d’agenda n’a pas accepté la modification ({detail}).",
       "passkeyRequired": "Confirmez avec votre clé d’accès",
       "accountNeedsAdmin": "Ce compte ne peut pas se connecter tant qu’un administrateur ne l’a pas examiné.",
+      "loginNotAddress": "Connectez-vous avec votre adresse e-mail complète.",
       "totpAlreadyEnrolled": "Une application d’authentification est déjà configurée. Supprimez-la d’abord."
     }
   },

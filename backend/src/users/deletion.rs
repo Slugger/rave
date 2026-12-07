@@ -61,8 +61,21 @@ pub async fn purge_user(ctx: &PurgeCtx, login: &str) -> Result<(), String> {
         Ok(_) | Err(ChangeError::UnknownUser) => {}
         Err(e) => return Err(format!("removing the login: {e:?}")),
     }
-    let l = login.to_string();
-    server::with_server_db(&ctx.server_db, move |c| server::forget_user(c, &l)).await?;
+    let (l, data_dir, now) = (login.to_string(), ctx.config.data_dir.clone(), chrono::Utc::now().timestamp());
+    let left = server::with_server_db(&ctx.server_db, move |c| {
+        let left = crate::users::login_case::orphan_leftovers(c, &data_dir, &l, now)?;
+        server::forget_user(c, &l)?;
+        Ok(left)
+    })
+    .await?;
+    if !left.is_empty() {
+        tracing::warn!(
+            user = %login,
+            directories = ?left,
+            "Purged user's data directories are still in DATA_DIR (another spelling's); sign-in to that login is \
+             refused until an administrator removes them"
+        );
+    }
     let flags = ctx.db_pool_manager.flags();
     flags.set_disabled(login, false);
     flags.set_must_change(login, false);

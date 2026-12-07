@@ -24,35 +24,40 @@ use super::passkey::PasskeyService;
 /// How long a challenge may be answered.
 pub const CEREMONY_TTL: Duration = Duration::from_secs(300);
 
-/// Most ceremonies waiting at once (each map). When full, the oldest goes:
-/// nobody is refused a challenge because others asked for many.
+/// Most ceremonies waiting at once (each map). When full, a new one is
+/// refused: nobody's waiting challenge is thrown out for another's.
 pub const MAX_PENDING: usize = 10_000;
 
-/// Most ceremonies waiting per account (and purpose); a new one replaces the
-/// oldest. Sign-in challenges are handed out before the password is checked,
-/// so anyone can ask for them: per account, and with sign-in and
-/// re-authentication counted apart, asking cannot use up anyone else's.
-pub const MAX_PER_ACCOUNT: usize = 5;
+/// Most ceremonies waiting per account, purpose and source (an address, see
+/// `mfa::totp::source_key`); a new one replaces that source's oldest.
+/// Sign-in challenges are handed out before the password is checked, so
+/// anyone can ask for them: counted per source, asking cannot replace the
+/// challenge the account's owner is answering elsewhere.
+pub const MAX_PER_SOURCE: usize = 5;
 
-/// Make room in `map` for one more ceremony of the account `mine` picks
-/// out: its oldest beyond [`MAX_PER_ACCOUNT`] go, then (when the map is
-/// full) the stale ones and, if need be, the oldest of all.
-pub(crate) fn make_room<V>(map: &DashMap<String, V>, mine: impl Fn(&V) -> bool, created: impl Fn(&V) -> Instant, ttl: Duration) {
+/// Make room in `map` for one more ceremony of the account, purpose and
+/// source `mine` picks out: its oldest beyond [`MAX_PER_SOURCE`] go. When the
+/// map is full the stale ones go; if it is still full, `false`: the new one
+/// is refused (others' are never evicted for it).
+#[must_use]
+pub(crate) fn make_room<V>(
+    map: &DashMap<String, V>,
+    mine: impl Fn(&V) -> bool,
+    created: impl Fn(&V) -> Instant,
+    ttl: Duration,
+) -> bool {
     let mut own: Vec<(String, Instant)> =
         map.iter().filter(|e| mine(e.value())).map(|e| (e.key().clone(), created(e.value()))).collect();
-    if own.len() >= MAX_PER_ACCOUNT {
+    if own.len() >= MAX_PER_SOURCE {
         own.sort_by_key(|(_, at)| *at);
-        for (nonce, _) in own.iter().take(own.len() + 1 - MAX_PER_ACCOUNT) {
+        for (nonce, _) in own.iter().take(own.len() + 1 - MAX_PER_SOURCE) {
             map.remove(nonce);
         }
     }
     if map.len() >= MAX_PENDING {
         map.retain(|_, v| created(v).elapsed() < ttl);
-        while map.len() >= MAX_PENDING {
-            let Some(oldest) = map.iter().min_by_key(|e| created(e.value())).map(|e| e.key().clone()) else { break };
-            map.remove(&oldest);
-        }
     }
+    map.len() < MAX_PENDING
 }
 
 /// What an authentication challenge is for: one made for signing in cannot
@@ -76,6 +81,8 @@ pub struct PendingAuthentication {
     state: SecurityKeyAuthentication,
     user_hash: String,
     purpose: Purpose,
+    /// Who asked for it (`mfa::totp::source_key`).
+    source: String,
     created_at: Instant,
 }
 
@@ -103,6 +110,8 @@ pub enum SecondFactorError {
     AlreadyEnrolled,
     /// The credential did not verify.
     Invalid(String),
+    /// Too many ceremonies are waiting ([`MAX_PENDING`]); try again later.
+    Busy,
 }
 
 impl std::fmt::Display for SecondFactorError {
@@ -112,6 +121,7 @@ impl std::fmt::Display for SecondFactorError {
             Self::Expired => write!(f, "ceremony expired or nonce invalid"),
             Self::AlreadyEnrolled => write!(f, "this passkey is enrolled already"),
             Self::Invalid(e) => write!(f, "{e}"),
+            Self::Busy => write!(f, "too many ceremonies are waiting"),
         }
     }
 }
@@ -152,7 +162,10 @@ impl PasskeyService {
     ) -> Result<(String, serde_json::Value), SecondFactorError> {
         let wbn = self.webauthn_or_err()?;
         let sf = &self.second_factor;
-        make_room(&sf.reg, |p| p.user_hash == user_hash, |p| p.created_at, CEREMONY_TTL);
+        // The signed-in user's own: counted per account.
+        if !make_room(&sf.reg, |p| p.user_hash == user_hash, |p| p.created_at, CEREMONY_TTL) {
+            return Err(SecondFactorError::Busy);
+        }
         let exclude = credential_ids(existing);
         let (ccr, state) = wbn
             .start_securitykey_registration(
@@ -205,16 +218,21 @@ impl PasskeyService {
     }
 
     /// Begin a second-factor check for the user of `user_hash` with their
-    /// enrolled `keys` (not empty). Returns `(nonce, request options)`.
+    /// enrolled `keys` (not empty), asked for by `source`. Returns `(nonce,
+    /// request options)`.
     pub fn begin_second_factor_authentication(
         &self,
         user_hash: &str,
         purpose: Purpose,
         keys: &[SecurityKey],
+        source: &str,
     ) -> Result<(String, serde_json::Value), SecondFactorError> {
         let wbn = self.webauthn_or_err()?;
         let sf = &self.second_factor;
-        make_room(&sf.auth, |p| p.user_hash == user_hash && p.purpose == purpose, |p| p.created_at, CEREMONY_TTL);
+        let mine = |p: &PendingAuthentication| p.user_hash == user_hash && p.purpose == purpose && p.source == source;
+        if !make_room(&sf.auth, mine, |p| p.created_at, CEREMONY_TTL) {
+            return Err(SecondFactorError::Busy);
+        }
         let (rcr, state) = wbn
             .start_securitykey_authentication(keys)
             .map_err(|e| SecondFactorError::Invalid(format!("start_securitykey_authentication: {e}")))?;
@@ -224,7 +242,13 @@ impl PasskeyService {
         let nonce = Self::generate_nonce();
         sf.auth.insert(
             nonce.clone(),
-            PendingAuthentication { state, user_hash: user_hash.to_string(), purpose, created_at: Instant::now() },
+            PendingAuthentication {
+                state,
+                user_hash: user_hash.to_string(),
+                purpose,
+                source: source.to_string(),
+                created_at: Instant::now(),
+            },
         );
         Ok((nonce, options))
     }

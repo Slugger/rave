@@ -36,6 +36,7 @@
             environment: "development".to_string(),
             base_path: None,
             allow_custom_mail_servers: true,
+            custom_servers_allow_plain_imap: false,
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
@@ -52,6 +53,7 @@
             webauthn_rp_id: None,
             webauthn_rp_origin: None,
             trusted_proxies: String::new(),
+            client_ip_header: String::new(),
             sieve_host: None,
             sieve_port: 4190,
             sieve_script: None,
@@ -69,6 +71,7 @@
             doveadm_api_key: None,
             user_delete_grace_days: 30,
             login_case: "exact".to_string(),
+            login_require_address: false,
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -127,6 +130,7 @@
             environment: "development".to_string(),
             base_path: None,
             allow_custom_mail_servers: true,
+            custom_servers_allow_plain_imap: false,
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
@@ -143,6 +147,7 @@
             webauthn_rp_id: None,
             webauthn_rp_origin: None,
             trusted_proxies: String::new(),
+            client_ip_header: String::new(),
             sieve_host: None,
             sieve_port: 4190,
             sieve_script: None,
@@ -160,6 +165,7 @@
             doveadm_api_key: None,
             user_delete_grace_days: 30,
             login_case: "exact".to_string(),
+            login_require_address: false,
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -218,6 +224,7 @@
             environment: "development".to_string(),
             base_path: None,
             allow_custom_mail_servers: true,
+            custom_servers_allow_plain_imap: false,
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
@@ -234,6 +241,7 @@
             webauthn_rp_id: None,
             webauthn_rp_origin: None,
             trusted_proxies: String::new(),
+            client_ip_header: String::new(),
             sieve_host: None,
             sieve_port: 4190,
             sieve_script: None,
@@ -251,6 +259,7 @@
             doveadm_api_key: None,
             user_delete_grace_days: 30,
             login_case: "exact".to_string(),
+            login_require_address: false,
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -426,6 +435,7 @@
             environment: "development".to_string(),
             base_path: None,
             allow_custom_mail_servers: true,
+            custom_servers_allow_plain_imap: false,
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
@@ -442,6 +452,7 @@
             webauthn_rp_id: Some("localhost".to_string()),
             webauthn_rp_origin: Some("http://localhost:3100".to_string()),
             trusted_proxies: String::new(),
+            client_ip_header: String::new(),
             sieve_host: None,
             sieve_port: 4190,
             sieve_script: None,
@@ -459,6 +470,7 @@
             doveadm_api_key: None,
             user_delete_grace_days: 30,
             login_case: "exact".to_string(),
+            login_require_address: false,
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -517,6 +529,7 @@
             environment: "development".to_string(),
             base_path: None,
             allow_custom_mail_servers: true,
+            custom_servers_allow_plain_imap: false,
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
@@ -533,6 +546,7 @@
             webauthn_rp_id: None,
             webauthn_rp_origin: None,
             trusted_proxies: String::new(),
+            client_ip_header: String::new(),
             sieve_host: None,
             sieve_port: 4190,
             sieve_script: None,
@@ -550,6 +564,7 @@
             doveadm_api_key: None,
             user_delete_grace_days: 30,
             login_case: "exact".to_string(),
+            login_require_address: false,
             fetch_accounts_enabled: true,
             fetch_allowed_ports: "993,143".to_string(),
             fetch_allow_private_hosts: false,
@@ -995,9 +1010,9 @@
         }
     }
 
-    /// A rejected login is logged with the real client IP (from X-Real-IP,
-    /// since the connection comes from a trusted proxy), in a form fail2ban
-    /// can match.
+    /// A rejected login is logged with the real client IP (from
+    /// X-Forwarded-For, since the connection comes from a trusted proxy), in
+    /// a form fail2ban can match.
     #[tokio::test]
     async fn rejected_login_is_logged_with_client_ip() {
         let static_dir = setup_static_dir();
@@ -1027,7 +1042,7 @@
             .uri("/api/auth/login")
             .header("content-type", "application/json")
             .header("x-requested-with", "XMLHttpRequest")
-            .header("x-real-ip", "203.0.113.7")
+            .header("x-forwarded-for", "203.0.113.7")
             .body(Body::from(format!(
                 r#"{{"email":"alice@example.com","password":"{}"}}"#,
                 crate::test_support::FAKE_PASSWORD
@@ -6979,10 +6994,13 @@ exit 0
                 config.user_directory_command = with_directory.then_some(helper);
                 config.rave_admins = "Anna@example.com, dave@example.com".to_string();
                 config.rave_admin_require_2fa = false;
-                change(&mut config);
-                let config = Arc::new(config);
                 let passwords = Arc::new(Mutex::new(vec![crate::test_support::FAKE_PASSWORD.to_string()]));
                 let imap_port = fake_imap(passwords.clone()).await;
+                // The fake server is the configured one (host, port and TLS).
+                config.imap_port = imap_port;
+                config.tls_enabled = false;
+                change(&mut config);
+                let config = Arc::new(config);
                 let store = persisting_store(&dir.path().join("sessions"));
                 let server_db = Arc::new(crate::db::server::ServerDb::open(&data).unwrap());
                 let mut env = Env {

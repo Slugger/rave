@@ -18,8 +18,9 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   login answers `mfa_required` with `mfa_methods` (`passkey`, `totp`) and a challenge before the
   password is checked; the login is sent again with `passkey_assertion`. Challenges are bound to
   the account's data directory and to sign-in or re-authentication, used once, valid five
-  minutes, and at most five wait per account and purpose (the oldest replaced); wrong answers
-  count towards the lockout of their source (5 in a row, 15 minutes). Settings → Security lists, names and removes them
+  minutes, and at most five wait per account, purpose and source (that source's oldest
+  replaced; a full pool refuses new ones); wrong answers count towards the lockout of their
+  source (5 in a row, 15 minutes, doubling for each lock in a row). Settings → Security lists, names and removes them
   (`/api/mfa/second-factor/*`); a password change keeps them. Administrators' re-authentication
   takes one (`/api/mfa/second-factor/challenge`, `PASSKEY_REQUIRED` without it), they count for
   `RAVE_ADMIN_REQUIRE_2FA` and the users list's two-step column (now `twoStep`), and
@@ -38,7 +39,20 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   counted per source (`mfa_lockout_sources`, V093) and per account only after the right
   password; challenges are capped per account and purpose; factor changes need
   `POST /api/mfa/reauth` within ten minutes; reads that fail refuse sign-in (503); *Reset
-  two-step* signs the user out and revokes their tokens unless `keepSessions`.
+  two-step* signs the user out and revokes their tokens unless `keepSessions`. After a second
+  review: the client's address comes from `X-Forwarded-For` read from the right (`X-Real-IP` only
+  with `CLIENT_IP_HEADER`); the lock check, comparison and count of a TOTP code are one write
+  transaction (`totp::check_code`), and locks in a row double (`lock_count`, V094); challenges are
+  capped per account, purpose and source; the configured server is host, port and TLS together,
+  custom directories are bound to all three (server V012), plain IMAP to custom servers needs
+  `CUSTOM_SERVERS_ALLOW_PLAIN_IMAP`; `LOGIN_REQUIRE_ADDRESS`; persisted sessions come back only in
+  the directory `login_case::resolve` gives them (or a `bind-host` one); tokens of directories
+  used with custom servers are revoked once at start (`server_meta`); a re-authentication with a
+  second factor steps up a passwordless-passkey session; a failed move or deletion takes its
+  deleted mark back (`UserGate::abort_delete`, `recover`); `bind-host` takes `--port`, `--plain`
+  and needs `--force` for a directory with a factor or in use; `user-dirs` lists every directory
+  of a login, `deluser`/`purge` remove them all, and leftovers are recorded (`orphaned_dirs`) and
+  never attributed again; the server database lower-cases logins in Unicode (`rave_lower`).
 - **Message bodies are no longer kept for ever** ([body-cache.md](body-cache.md)): the
   database keeps the bodies of the last 30 days' mail and of mail opened in the last 14 days
   (`BODY_CACHE_DAYS`, `BODY_CACHE_RECENT_OPEN_DAYS`); the rest is dropped once it is in the search

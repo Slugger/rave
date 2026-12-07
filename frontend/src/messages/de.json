@@ -2296,6 +2296,7 @@
       "calendarServerFailed": "Der Kalenderserver hat die Änderung nicht angenommen ({detail}).",
       "passkeyRequired": "Mit deinem Passkey bestätigen",
       "accountNeedsAdmin": "Dieses Konto kann sich erst anmelden, wenn ein Administrator es sich angesehen hat.",
+      "loginNotAddress": "Melden Sie sich mit Ihrer vollständigen E-Mail-Adresse an.",
       "totpAlreadyEnrolled": "Eine Authenticator-App ist bereits eingerichtet. Entferne sie zuerst."
     }
   },

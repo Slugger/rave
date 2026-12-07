@@ -12,7 +12,7 @@ use serde::Serialize;
 mod embedded {
     use refinery::embed_migrations;
     // Read at compile time; this file is edited when one is added so the
-    // build picks it up (latest: V011).
+    // build picks it up (latest: V012).
     embed_migrations!("migrations_server");
 }
 
@@ -69,7 +69,7 @@ impl ServerDb {
     fn build(manager: SqliteConnectionManager, max_size: u32) -> Result<Self, String> {
         let pool = Pool::builder()
             .max_size(max_size)
-            .connection_customizer(Box::new(super::pool::PragmaCustomizer))
+            .connection_customizer(Box::new(ServerCustomizer))
             .build(manager)
             .map_err(|e| format!("Failed to open the server database: {e}"))?;
         let mut conn = pool.get().map_err(|e| format!("Failed to open the server database: {e}"))?;
@@ -78,6 +78,24 @@ impl ServerDb {
             .map_err(|e| format!("Server database migrations failed: {e}"))?;
         drop(conn);
         Ok(Self { pool })
+    }
+}
+
+/// The user databases' pragmas, and `rave_lower(text)`: Unicode lower case as
+/// Rust has it (SQLite's `lower()` only knows ASCII, so `Örjan@` and
+/// `örjan@` would be two logins to it but one to the rest of Rave).
+#[derive(Debug)]
+struct ServerCustomizer;
+
+impl r2d2::CustomizeConnection<Connection, rusqlite::Error> for ServerCustomizer {
+    fn on_acquire(&self, conn: &mut Connection) -> Result<(), rusqlite::Error> {
+        r2d2::CustomizeConnection::on_acquire(&super::pool::PragmaCustomizer, conn)?;
+        conn.create_scalar_function(
+            "rave_lower",
+            1,
+            rusqlite::functions::FunctionFlags::SQLITE_UTF8 | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+            |ctx| Ok(ctx.get::<Option<String>>(0)?.map(|s| s.to_lowercase())),
+        )
     }
 }
 
@@ -102,7 +120,10 @@ fn sql(e: rusqlite::Error) -> String {
 }
 
 /// A successful sign-in: add the user on their first, note the time on every one.
+/// A directory of that name left by an earlier, removed login was gone when
+/// the sign-in looked (`users::login_case`): this one is new, and the login's.
 pub fn record_login(conn: &Connection, login: &str, user_hash: &str, now: i64) -> Result<(), String> {
+    conn.execute("DELETE FROM orphaned_dirs WHERE user_hash = ?1", [user_hash]).map_err(sql)?;
     conn.execute(
         "INSERT INTO users (login, user_hash, created_at, last_login_at) VALUES (?1, ?2, ?3, ?3)
          ON CONFLICT (login) DO UPDATE SET user_hash = excluded.user_hash, last_login_at = excluded.last_login_at",
@@ -184,20 +205,20 @@ pub fn set_must_change(conn: &Connection, login: &str, user_hash: &str, on: bool
 /// The user chose a new password: clear the flag on every row of the login,
 /// whatever case it was signed in with.
 pub fn clear_must_change(conn: &Connection, login: &str) -> Result<usize, String> {
-    conn.execute("UPDATE users SET must_change_password = 0 WHERE lower(login) = lower(?1)", [login]).map_err(sql)
+    conn.execute("UPDATE users SET must_change_password = 0 WHERE rave_lower(login) = rave_lower(?1)", [login]).map_err(sql)
 }
 
 /// Mark the user disabled (`Some(time)`) or enabled (`None`).
 pub fn set_disabled(conn: &Connection, login: &str, user_hash: &str, at: Option<i64>) -> Result<(), String> {
     ensure_row(conn, login, user_hash)?;
-    conn.execute("UPDATE users SET disabled_at = ?2 WHERE lower(login) = lower(?1)", params![login, at])
+    conn.execute("UPDATE users SET disabled_at = ?2 WHERE rave_lower(login) = rave_lower(?1)", params![login, at])
         .map(|_| ())
         .map_err(sql)
 }
 
 /// The data directories of the login, in whatever case it was signed in with.
 pub fn hashes_for_login(conn: &Connection, login: &str) -> Result<Vec<String>, String> {
-    let mut stmt = conn.prepare("SELECT DISTINCT user_hash FROM users WHERE lower(login) = lower(?1)").map_err(sql)?;
+    let mut stmt = conn.prepare("SELECT DISTINCT user_hash FROM users WHERE rave_lower(login) = rave_lower(?1)").map_err(sql)?;
     let rows = stmt.query_map([login], |r| r.get(0)).map_err(sql)?;
     rows.collect::<Result<_, _>>().map_err(sql)
 }
@@ -211,8 +232,8 @@ pub fn move_user_hash(conn: &Connection, from: &str, to: &str) -> Result<usize, 
 /// Drop the login's rows and app tokens (the user was deleted on the command
 /// line). The log keeps its entries. Returns how many user rows went.
 pub fn forget_user(conn: &Connection, login: &str) -> Result<usize, String> {
-    conn.execute("DELETE FROM app_tokens WHERE lower(login) = lower(?1)", [login]).map_err(sql)?;
-    conn.execute("DELETE FROM users WHERE lower(login) = lower(?1)", [login]).map_err(sql)
+    conn.execute("DELETE FROM app_tokens WHERE rave_lower(login) = rave_lower(?1)", [login]).map_err(sql)?;
+    conn.execute("DELETE FROM users WHERE rave_lower(login) = rave_lower(?1)", [login]).map_err(sql)
 }
 
 /// The user was deleted by an administrator: sign-in off and the mail kept
@@ -220,7 +241,7 @@ pub fn forget_user(conn: &Connection, login: &str) -> Result<usize, String> {
 pub fn mark_deletion(conn: &Connection, login: &str, user_hash: &str, at: i64) -> Result<(), String> {
     ensure_row(conn, login, user_hash)?;
     conn.execute(
-        "UPDATE users SET deletion_pending_at = ?2, disabled_at = ?2 WHERE lower(login) = lower(?1)",
+        "UPDATE users SET deletion_pending_at = ?2, disabled_at = ?2 WHERE rave_lower(login) = rave_lower(?1)",
         params![login, at],
     )
     .map(|_| ())
@@ -232,7 +253,7 @@ pub fn mark_deletion(conn: &Connection, login: &str, user_hash: &str, at: i64) -
 pub fn clear_deletion(conn: &Connection, login: &str) -> Result<usize, String> {
     conn.execute(
         "UPDATE users SET deletion_pending_at = NULL, disabled_at = NULL
-         WHERE lower(login) = lower(?1) AND deletion_pending_at IS NOT NULL",
+         WHERE rave_lower(login) = rave_lower(?1) AND deletion_pending_at IS NOT NULL",
         [login],
     )
     .map_err(sql)
@@ -240,7 +261,7 @@ pub fn clear_deletion(conn: &Connection, login: &str) -> Result<usize, String> {
 
 /// When the login (any spelling) was deleted, if it waits for the purge.
 pub fn deletion_pending(conn: &Connection, login: &str) -> Result<Option<i64>, String> {
-    conn.query_row("SELECT max(deletion_pending_at) FROM users WHERE lower(login) = lower(?1)", [login], |r| r.get(0))
+    conn.query_row("SELECT max(deletion_pending_at) FROM users WHERE rave_lower(login) = rave_lower(?1)", [login], |r| r.get(0))
         .map_err(sql)
 }
 
@@ -260,19 +281,19 @@ pub fn pending_deletions(conn: &Connection, before: Option<i64>) -> Result<Vec<S
 /// An administrator exported the user's mailbox: show them a notice.
 pub fn set_export_notice(conn: &Connection, login: &str, user_hash: &str, at: i64) -> Result<(), String> {
     ensure_row(conn, login, user_hash)?;
-    conn.execute("UPDATE users SET export_notice_at = ?2 WHERE lower(login) = lower(?1)", params![login, at])
+    conn.execute("UPDATE users SET export_notice_at = ?2 WHERE rave_lower(login) = rave_lower(?1)", params![login, at])
         .map(|_| ())
         .map_err(sql)
 }
 
 /// When the user's mailbox was last exported, while they have not dismissed it.
 pub fn export_notice(conn: &Connection, login: &str) -> Result<Option<i64>, String> {
-    conn.query_row("SELECT max(export_notice_at) FROM users WHERE lower(login) = lower(?1)", [login], |r| r.get(0))
+    conn.query_row("SELECT max(export_notice_at) FROM users WHERE rave_lower(login) = rave_lower(?1)", [login], |r| r.get(0))
         .map_err(sql)
 }
 
 pub fn dismiss_export_notice(conn: &Connection, login: &str) -> Result<(), String> {
-    conn.execute("UPDATE users SET export_notice_at = NULL WHERE lower(login) = lower(?1)", [login])
+    conn.execute("UPDATE users SET export_notice_at = NULL WHERE rave_lower(login) = rave_lower(?1)", [login])
         .map(|_| ())
         .map_err(sql)
 }
@@ -307,11 +328,14 @@ pub fn record_known_login(conn: &Connection, login: &str, user_hash: &str) -> Re
     .map_err(sql)
 }
 
-/// Every data directory hash the server database knows (users and
-/// custom-server directories).
+/// Every data directory hash the server database knows (users,
+/// custom-server directories and those left by a removed login).
 pub fn known_hashes(conn: &Connection) -> Result<std::collections::HashSet<String>, String> {
     let mut stmt = conn
-        .prepare("SELECT user_hash FROM users UNION SELECT user_hash FROM custom_host_dirs")
+        .prepare(
+            "SELECT user_hash FROM users UNION SELECT user_hash FROM custom_host_dirs
+             UNION SELECT user_hash FROM orphaned_dirs",
+        )
         .map_err(sql)?;
     let rows = stmt.query_map([], |r| r.get(0)).map_err(sql)?;
     rows.collect::<Result<_, _>>().map_err(sql)
@@ -325,22 +349,84 @@ pub fn custom_host_of(conn: &Connection, user_hash: &str) -> Result<Option<Strin
         .map_err(sql)
 }
 
-/// The data directories bound to the login (any spelling) on that mail server.
-pub fn custom_host_dirs_for(conn: &Connection, login: &str, imap_host: &str) -> Result<Vec<String>, String> {
+/// The data directories bound to the login (any spelling) on that mail
+/// server: host, port and TLS. Rows from before the port and TLS were
+/// recorded (V012) bind to no server.
+pub fn custom_host_dirs_for(conn: &Connection, login: &str, imap_host: &str, port: u16, tls: bool) -> Result<Vec<String>, String> {
     let mut stmt = conn
-        .prepare("SELECT user_hash FROM custom_host_dirs WHERE lower(login) = lower(?1) AND imap_host = lower(?2)")
+        .prepare(
+            "SELECT user_hash FROM custom_host_dirs
+             WHERE rave_lower(login) = rave_lower(?1) AND imap_host = ?2 AND imap_port = ?3 AND imap_tls = ?4",
+        )
         .map_err(sql)?;
-    let rows = stmt.query_map(params![login.trim(), imap_host.trim()], |r| r.get(0)).map_err(sql)?;
+    let rows = stmt
+        .query_map(params![login.trim(), imap_host.trim().to_lowercase(), port, tls], |r| r.get(0))
+        .map_err(sql)?;
     rows.collect::<Result<_, _>>().map_err(sql)
 }
 
 /// Bind the data directory to the login on that mail server (see
 /// `custom_host_of`), at a sign-in there or by `server-db bind-host`.
-pub fn bind_custom_host(conn: &Connection, user_hash: &str, login: &str, imap_host: &str, now: i64) -> Result<(), String> {
+pub fn bind_custom_host(
+    conn: &Connection,
+    user_hash: &str,
+    login: &str,
+    imap_host: &str,
+    port: u16,
+    tls: bool,
+    now: i64,
+) -> Result<(), String> {
     conn.execute(
-        "INSERT INTO custom_host_dirs (user_hash, login, imap_host, bound_at) VALUES (?1, ?2, lower(?3), ?4)
-         ON CONFLICT (user_hash) DO UPDATE SET login = excluded.login, imap_host = excluded.imap_host",
-        params![user_hash, login, imap_host.trim(), now],
+        "INSERT INTO custom_host_dirs (user_hash, login, imap_host, imap_port, imap_tls, bound_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (user_hash) DO UPDATE SET login = excluded.login, imap_host = excluded.imap_host,
+             imap_port = excluded.imap_port, imap_tls = excluded.imap_tls",
+        params![user_hash, login.trim().to_lowercase(), imap_host.trim().to_lowercase(), port, tls, now],
+    )
+    .map(|_| ())
+    .map_err(sql)
+}
+
+/// Every data directory ever used with a mail server other than IMAP_HOST
+/// (bound, now or before V012).
+pub fn custom_host_hashes(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut stmt = conn.prepare("SELECT user_hash FROM custom_host_dirs ORDER BY user_hash").map_err(sql)?;
+    let rows = stmt.query_map([], |r| r.get(0)).map_err(sql)?;
+    rows.collect::<Result<_, _>>().map_err(sql)
+}
+
+/// The directory was left behind when `login` was removed (see V012).
+pub fn orphan_dir(conn: &Connection, user_hash: &str, login: &str, now: i64) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO orphaned_dirs (user_hash, login, orphaned_at) VALUES (?1, ?2, ?3) ON CONFLICT (user_hash) DO NOTHING",
+        params![user_hash, login, now],
+    )
+    .map(|_| ())
+    .map_err(sql)
+}
+
+/// The directories left behind by a removed login of any spelling of `login`.
+pub fn orphaned_for_login(conn: &Connection, login: &str) -> Result<Vec<String>, String> {
+    let mut stmt =
+        conn.prepare("SELECT user_hash FROM orphaned_dirs WHERE rave_lower(login) = rave_lower(?1)").map_err(sql)?;
+    let rows = stmt.query_map([login.trim()], |r| r.get(0)).map_err(sql)?;
+    rows.collect::<Result<_, _>>().map_err(sql)
+}
+
+/// Whether the directory was left behind by a removed login.
+pub fn is_orphaned(conn: &Connection, user_hash: &str) -> Result<bool, String> {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM orphaned_dirs WHERE user_hash = ?1)", [user_hash], |r| r.get(0))
+        .map_err(sql)
+}
+
+/// A one-time step at start (`key`) has run: when, or `None`.
+pub fn meta(conn: &Connection, key: &str) -> Result<Option<String>, String> {
+    conn.query_row("SELECT value FROM server_meta WHERE key = ?1", [key], |r| r.get(0)).optional().map_err(sql)
+}
+
+pub fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO server_meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        params![key, value],
     )
     .map(|_| ())
     .map_err(sql)

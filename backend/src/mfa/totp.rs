@@ -10,7 +10,8 @@ const TOTP_STEP: u64 = 30;
 const TOTP_SKEW: u8 = 1;
 /// Wrong codes (or second-factor passkey answers) before the lockout.
 pub const MAX_FAILURES: i64 = 5;
-/// How long the lockout lasts.
+/// How long the first lockout lasts; each one after it in a row lasts twice
+/// as long, up to a day (`db::mfa::lock_seconds`).
 pub const LOCKOUT_SECONDS: i64 = 900; // 15 minutes
 
 /// Generates a new random TOTP secret and returns its base32 representation.
@@ -143,6 +144,46 @@ pub fn record_success(conn: &Connection, source: &str) -> Result<(), String> {
     db::reset_lockout(conn)
 }
 
+/// The outcome of [`check_code`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeCheck {
+    Accepted,
+    Rejected,
+    /// The account or the source is locked out: the code was not compared.
+    LockedOut,
+}
+
+/// Check a TOTP code from `source` after the right password: the lock is
+/// read, the code compared and the outcome counted in one write
+/// transaction, so requests sent side by side cannot all be compared
+/// before the first failures lock the account (each sees the counts of
+/// those before it).
+pub fn check_code(conn: &Connection, secret_b32: &str, code: &str, source: &str) -> Result<CodeCheck, String> {
+    conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| format!("DB error starting the code check: {e}"))?;
+    let outcome = (|| {
+        if is_locked_out_from(conn, source)? {
+            return Ok(CodeCheck::LockedOut);
+        }
+        if verify_and_record(conn, secret_b32, code)? {
+            record_success(conn, source)?;
+            Ok(CodeCheck::Accepted)
+        } else {
+            record_source_failure(conn, source)?;
+            Ok(CodeCheck::Rejected)
+        }
+    })();
+    match outcome {
+        Ok(v) => {
+            conn.execute_batch("COMMIT").map_err(|e| format!("DB error ending the code check: {e}"))?;
+            Ok(v)
+        }
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(e)
+        }
+    }
+}
+
 /// Constant-time string comparison to prevent timing oracles.
 fn constant_eq(a: &str, b: &str) -> bool {
     let a = a.as_bytes();
@@ -194,6 +235,53 @@ mod tests {
         assert_eq!(count, 0, "reset when the lock ran out");
         db::increment_lockout(&conn, MAX_FAILURES, LOCKOUT_SECONDS).unwrap();
         assert!(!is_locked_out(&conn).unwrap());
+    }
+
+    #[test]
+    fn each_lock_in_a_row_lasts_twice_as_long_up_to_a_day() {
+        let conn = open_test_db();
+        let until = |c: &Connection| -> i64 {
+            c.query_row("SELECT locked_until - unixepoch() FROM mfa_lockout_sources WHERE source = 's'", [], |r| r.get(0))
+                .unwrap()
+        };
+        let mut seen = Vec::new();
+        for _ in 0..9 {
+            for _ in 0..MAX_FAILURES {
+                record_source_failure(&conn, "s").unwrap();
+            }
+            seen.push(until(&conn));
+            conn.execute("UPDATE mfa_lockout_sources SET locked_until = unixepoch() - 1", []).unwrap();
+            assert!(!is_locked_out_from(&conn, "s").unwrap());
+        }
+        let minutes: Vec<i64> = seen.iter().map(|s| (s + 30) / 60).collect();
+        assert_eq!(minutes, [15, 30, 60, 120, 240, 480, 960, 1440, 1440]);
+        // A success starts the account's over.
+        for _ in 0..MAX_FAILURES {
+            db::increment_lockout(&conn, MAX_FAILURES, LOCKOUT_SECONDS).unwrap();
+        }
+        record_success(&conn, "s").unwrap();
+        for _ in 0..MAX_FAILURES {
+            db::increment_lockout(&conn, MAX_FAILURES, LOCKOUT_SECONDS).unwrap();
+        }
+        let left: i64 =
+            conn.query_row("SELECT locked_until - unixepoch() FROM mfa_lockout", [], |r| r.get(0)).unwrap();
+        assert!((899..=900).contains(&left), "{left}");
+    }
+
+    /// Source rows are pruned when quiet or too many, never while locked.
+    #[test]
+    fn pruning_keeps_running_locks() {
+        let conn = open_test_db();
+        for _ in 0..MAX_FAILURES {
+            record_source_failure(&conn, "locked").unwrap();
+        }
+        conn.execute("UPDATE mfa_lockout_sources SET last_failure = unixepoch() - 90000", []).unwrap();
+        record_source_failure(&conn, "other").unwrap();
+        assert!(is_locked_out_from(&conn, "locked").unwrap(), "a quiet row whose lock still runs is kept");
+        conn.execute("UPDATE mfa_lockout_sources SET locked_until = unixepoch() - 1 WHERE source = 'locked'", []).unwrap();
+        record_source_failure(&conn, "other").unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM mfa_lockout_sources WHERE source = 'locked'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0, "pruned once the lock ran out");
     }
 
     #[test]

@@ -90,6 +90,12 @@ pub struct AppConfig {
     #[serde(default = "default_allow_custom_mail_servers")]
     pub allow_custom_mail_servers: bool,
 
+    /// With ALLOW_CUSTOM_MAIL_SERVERS: also allow plain (unencrypted) IMAP to
+    /// a custom server. Off: such a sign-in is refused, as the password
+    /// would cross the network in the clear.
+    #[serde(default)]
+    pub custom_servers_allow_plain_imap: bool,
+
     /// Rewrite http(s) links in rendered emails to pass through /api/link/{user}.
     /// Each link is HMAC-signed to prevent open redirect abuse.
     /// Requires a secret persisted in data_dir/link_proxy.key (auto-generated on first run).
@@ -165,6 +171,14 @@ pub struct AppConfig {
     /// running behind nginx, Apache, Caddy, or any other proxy.
     #[serde(default)]
     pub trusted_proxies: String,
+
+    /// A header a proxy in TRUSTED_PROXIES sets to the client's address
+    /// (`X-Real-IP`, `CF-Connecting-IP`, ...), read instead of
+    /// X-Forwarded-For. Empty (default): X-Forwarded-For, read from the right
+    /// (the first address that is not a trusted proxy). Only name a header
+    /// the proxy always sets, replacing any the client sent.
+    #[serde(default)]
+    pub client_ip_header: String,
 
     /// Enable in-browser PGP (sign, encrypt, verify, decrypt).
     /// Controlled by WEBMAIL_PGP in the box wizard; defaults to true.
@@ -267,6 +281,15 @@ pub struct AppConfig {
     /// logins are case-sensitive: two people would share one data directory.
     #[serde(default = "default_login_case")]
     pub login_case: String,
+
+    /// Logins must be full addresses (`local@domain`); anything else is
+    /// refused before the mail server is asked. For mail servers that accept
+    /// another spelling of a user (Dovecot's `auth_default_realm` takes
+    /// `anna` for `anna@example.com`): without a user directory, that other
+    /// spelling would be another person to Rave, with its own data and
+    /// without the first one's two-step verification.
+    #[serde(default)]
+    pub login_require_address: bool,
 
     /// Let users fetch mail from their other IMAP accounts (Settings → Other
     /// accounts) into their mailbox here. Set to false to turn the feature off.
@@ -893,12 +916,16 @@ impl AppConfig {
         !login.is_empty() && self.rave_admins.split(',').any(|a| a.trim().to_lowercase() == login)
     }
 
-    /// Whether `host` is the configured mail server (IMAP_HOST), compared
-    /// without case. Only sessions there may administer, and only logins
-    /// there share a data directory with the login's other spellings
-    /// (`users::login_case`).
-    pub fn is_configured_server(&self, host: &str) -> bool {
+    /// Whether the IMAP server `host`:`port` (with TLS or not) is the
+    /// configured one: IMAP_HOST (compared without case), IMAP_PORT and
+    /// TLS_ENABLED, all three. Another port on the same host may be another
+    /// server run by someone else. Only sessions there may administer, and
+    /// only logins there share a data directory with the login's other
+    /// spellings (`users::login_case`).
+    pub fn is_configured_server(&self, host: &str, port: u16, tls: bool) -> bool {
         self.imap_host.as_deref().is_some_and(|h| h.trim().eq_ignore_ascii_case(host.trim()))
+            && port == self.imap_port
+            && tls == self.tls_enabled
     }
 
     /// A user directory (USER_DIRECTORY_COMMAND) names the people who may
@@ -1074,7 +1101,12 @@ mod tests {
         let config: AppConfig = Figment::new().merge(("allow_custom_mail_servers", true)).extract().unwrap();
         assert!(config.check_custom_servers().is_ok());
         let config: AppConfig = Figment::new().merge(("imap_host", "IMAP.example.com ")).extract().unwrap();
-        assert!(config.is_configured_server("imap.example.com") && !config.is_configured_server("imap.example.org"));
+        // The defaults: port 993 with TLS.
+        assert!(config.is_configured_server("imap.example.com", 993, true));
+        assert!(!config.is_configured_server("imap.example.org", 993, true));
+        // The same host on another port, or without TLS, is another server.
+        assert!(!config.is_configured_server("imap.example.com", 1993, true));
+        assert!(!config.is_configured_server("imap.example.com", 993, false));
     }
 
     #[test]

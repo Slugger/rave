@@ -45,6 +45,12 @@ cat >"$BIN/systemctl" <<'EOF'
 echo "systemctl $*" >>"$FAKE_LOG"
 exit 0
 EOF
+cat >"$BIN/caddy" <<'EOF'
+#!/usr/bin/env bash
+echo "caddy $*" >>"$FAKE_LOG"
+[[ ${FAKE_CADDY_FAIL:-0} == 1 ]] && exit 1
+exit 0
+EOF
 chmod +x "$BIN"/*
 export PATH="$BIN:$PATH" FAKE_LOG=$LOG
 
@@ -179,6 +185,58 @@ mkdir -p "$(dirname "$SCRIPT")"
 echo '# mine' >"$SCRIPT"
 check "own script: migrate" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' migrate >/dev/null 2>&1"
 check "own script: kept" test "$(cat "$SCRIPT")" = '# mine'
+
+# --- Caddy sets X-Real-IP -------------------------------------------------------------
+install_caddy_lines() {
+  awk '/^\$RAVE_DOMAIN \{$/ { on = 1 } on && /header_up X-Real-IP|# Replaces any X-Real-IP|# Rave reads X-Forwarded-For/ { print } on && /^EOF$/ { exit }' "$HERE/install.sh"
+}
+check "install.sh and rave-admin: the same Caddy X-Real-IP lines" \
+  bash -c "diff <(echo \"\$1\") <(echo \"\$2\")" _ "$(install_caddy_lines)" "$(fn_output caddy_real_ip_lines)"
+check "the stack's Caddyfile sets X-Real-IP" grep -q 'header_up X-Real-IP {remote_host}' "$HERE/../stack/Caddyfile"
+
+new_root caddy
+mkdir -p "$ROOT/etc/caddy"
+CADDY=$ROOT/etc/caddy/Caddyfile
+cat >"$CADDY" <<'EOF'
+# Written by Rave's install.sh; rerunning it rewrites this file (remove this
+# line to keep your own).
+mail.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:3001
+}
+EOF
+check "caddy: migrate runs" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' migrate >'$TMP/out' 2>&1"
+check "caddy: X-Real-IP set inside the reverse_proxy block" \
+  bash -c "awk '/reverse_proxy 127.0.0.1:3001 \\{/ { on = 1 } on && /header_up X-Real-IP \\{remote_host\\}/ { found = 1 } on && /^\t\\}/ { on = 0 } END { exit !found }' '$CADDY'"
+check "caddy: validated" grep -q "^caddy validate --adapter caddyfile --config $CADDY" "$LOG"
+check "caddy: recorded" grep -q '^caddy-real-ip ' "$ROOT/etc/rave/config-migrations"
+check "caddy: the old file is kept" bash -c "ls '$CADDY'.before-real-ip-* >/dev/null"
+s7=$(sum "$CADDY")
+check "caddy again: runs" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' migrate >/dev/null 2>&1"
+check "caddy again: unchanged" test "$s7" = "$(sum "$CADDY")"
+rm "$ROOT/etc/rave/config-migrations" "$CADDY".before-real-ip-*
+check "caddy, line there already: runs" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' migrate >/dev/null 2>&1"
+check "caddy, line there already: unchanged" test "$s7" = "$(sum "$CADDY")"
+check "caddy, line there already: nothing kept beside it" bash -c "! ls '$CADDY'.before-real-ip-* 2>/dev/null"
+
+new_root caddy-refused
+mkdir -p "$ROOT/etc/caddy"
+CADDY=$ROOT/etc/caddy/Caddyfile
+printf '# Written by Rave\nmail.example.com {\n\treverse_proxy 127.0.0.1:3001\n}\n' >"$CADDY"
+s8=$(sum "$CADDY")
+check "caddy refused: migrate fails" bash -c "! FAKE_CADDY_FAIL=1 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' migrate >/dev/null 2>&1"
+check "caddy refused: the file is put back" test "$s8" = "$(sum "$CADDY")"
+check "caddy refused: not recorded" bash -c "! grep -q '^caddy-real-ip ' '$ROOT/etc/rave/config-migrations' 2>/dev/null"
+
+new_root caddy-own
+mkdir -p "$ROOT/etc/caddy"
+CADDY=$ROOT/etc/caddy/Caddyfile
+printf 'mail.example.com {\n\treverse_proxy 127.0.0.1:3001\n}\n' >"$CADDY"
+s9=$(sum "$CADDY")
+check "caddy, own file: runs" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' migrate >'$TMP/out' 2>&1"
+check "caddy, own file: unchanged" test "$s9" = "$(sum "$CADDY")"
+check "caddy, own file: says what to add" grep -q 'header_up X-Real-IP' "$TMP/out"
+check "caddy, own file: not recorded" bash -c "! grep -q '^caddy-real-ip ' '$ROOT/etc/rave/config-migrations' 2>/dev/null"
 
 # --- rave-admin update brings the release's rave-admin and runs the migrations ------
 new_root update

@@ -211,25 +211,39 @@ who types the address: whether the account has two-step verification, which kind
 (`mfa_methods`), and, with a passkey for two-step verification, the passkeys' credential ids in
 the challenge (the browser needs them to find the passkey). A login without two-step
 verification, or one Rave does not know, gets no challenge: its answer is the one a wrong
-password gets.
+password gets. Two more answers come before the password is checked and are kept on purpose:
+`409 ACCOUNT_NEEDS_ADMIN` when two data directories could be the login's (an administrator must
+look; see `LOGIN_CASE` in [configuration.md](configuration.md)), and `503` when the two-step
+settings or the user directory cannot be read (sign-in fails closed). Both tell that the login is
+known to Rave, nothing about the password.
 
 Two-step verification belongs to the person, not to a spelling of their login: sign-in finds
 the same data directory whatever case is typed (see `LOGIN_CASE` in
 [configuration.md](configuration.md)), with a user directory only the logins it lists sign in,
-and a login on another mail server (`ALLOW_CUSTOM_MAIL_SERVERS`) never reaches the configured
-server's data. If the two-step settings cannot be read, sign-in is refused (503) rather than let
+and a login on another mail server (`ALLOW_CUSTOM_MAIL_SERVERS`; another host, port or TLS
+setting than the configured one) never reaches the configured server's data. That guarantee
+needs a user directory, or a mail server that accepts one spelling of each user apart from case:
+one that also takes `erik` for `erik@example.com` makes `erik` another person to Rave, with its
+own data and without the second factor. Set `LOGIN_REQUIRE_ADDRESS=true` for such a server
+([configuration.md](configuration.md#one-data-directory-per-person)). If the two-step settings cannot be read, sign-in is refused (503) rather than let
 through with the password alone.
 
-Wrong answers are counted per source (an IPv4 address, or an IPv6 /64): five wrong passwords,
-codes or passkey answers in a row from one source lock that source out of the account for 15
-minutes, so a stranger sending wrong passwords cannot lock the owner out. Five wrong codes after
-the *right* password lock the account itself for 15 minutes, from anywhere: whoever does that
-knows the password. A lock that runs out starts the count over; an answer to a challenge that
-was never made for the account, and a mail server that cannot be reached, are not counted.
+Wrong answers are counted per source (an IPv4 address, or an IPv6 /64; behind a reverse proxy
+the address the proxy saw, see [reverse-proxy.md](reverse-proxy.md#the-clients-address)): five
+wrong passwords, codes or passkey answers in a row from one source lock that source out of the
+account for 15 minutes, so a stranger sending wrong passwords cannot lock the owner out. Five
+wrong codes after the *right* password lock the account itself for 15 minutes, from anywhere:
+whoever does that knows the password. Codes sent side by side are checked one after the other,
+each seeing the failures before it, so no more than five are ever compared before the lock. Each
+lock in a row lasts twice as long as the one before (15 minutes, 30, 60 ... up to a day) until a
+sign-in succeeds. A lock that runs out starts the count over; an answer to a challenge that was
+never made for the account, and a mail server that cannot be reached, are not counted.
 Sign-in, re-authentication and starting a passkey ceremony are rate-limited per source too. Each
 passkey challenge works once, for the account and purpose (sign-in or re-authentication) it was
-made for, within five minutes; at most five wait per account and purpose, a new one replacing the
-oldest, so nobody can use up another account's challenges.
+made for, within five minutes; at most five wait per account, purpose and source, a new one
+replacing that source's oldest, so nobody can throw out the challenge someone else is answering.
+When too many wait altogether (10 000), new ones are refused for a while (503) rather than
+others' evicted.
 
 Adding or removing a factor (the authenticator app, either kind of passkey) and turning
 passkey-only on or off ask for the password again, and the second factor when one is enrolled,

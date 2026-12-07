@@ -331,6 +331,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (91, include_str!("../../migrations/V091__inbox_source_by_address.sql")),
     (92, include_str!("../../migrations/V092__mfa_second_factor_passkeys.sql")),
     (93, include_str!("../../migrations/V093__mfa_lockout_sources.sql")),
+    (94, include_str!("../../migrations/V094__mfa_lockout_escalation.sql")),
 ];
 
 #[cfg(test)]

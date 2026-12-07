@@ -22,8 +22,9 @@
 //! With LOGIN_CASE=lower a directory found under another name is moved to the
 //! lower-case login's at the next sign-in (`settle`), as before.
 //!
-//! A login on another mail server (ALLOW_CUSTOM_MAIL_SERVERS) gets a
-//! directory bound to the login *and* the server ([`custom_host_hash`]):
+//! A login on another mail server (ALLOW_CUSTOM_MAIL_SERVERS: any host, port
+//! or TLS setting other than IMAP_HOST, IMAP_PORT and TLS_ENABLED together)
+//! gets a directory bound to the login *and* the server ([`custom_host_hash`]):
 //! anyone can run a mail server that accepts any password for any address,
 //! so the address alone must not open its owner's data. A directory from
 //! before that binding (named by the login alone) is used only when the
@@ -43,15 +44,38 @@ use crate::db::server::{self, ServerDb};
 /// Which mail server a sign-in is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
-    /// IMAP_HOST.
+    /// IMAP_HOST, IMAP_PORT and TLS_ENABLED.
     Configured,
-    /// Another server (lower case), ALLOW_CUSTOM_MAIL_SERVERS.
-    Custom(String),
+    /// Another server, ALLOW_CUSTOM_MAIL_SERVERS.
+    Custom(CustomServer),
+}
+
+/// A mail server other than the configured one: the host (lower case), the
+/// port and whether TLS is used. All three tell servers apart: another port
+/// on the same host may be someone else's server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomServer {
+    pub host: String,
+    pub port: u16,
+    pub tls: bool,
+}
+
+impl CustomServer {
+    pub fn new(host: &str, port: u16, tls: bool) -> Self {
+        CustomServer { host: host.trim().to_lowercase(), port, tls }
+    }
+}
+
+impl std::fmt::Display for CustomServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{} ({})", self.host, self.port, if self.tls { "TLS" } else { "plain" })
+    }
 }
 
 impl Scope {
-    pub fn for_host(config: &AppConfig, host: &str) -> Self {
-        if config.is_configured_server(host) { Scope::Configured } else { Scope::Custom(host.trim().to_lowercase()) }
+    /// The scope of a sign-in to the IMAP server `host`:`port`, with TLS or not.
+    pub fn for_server(config: &AppConfig, host: &str, port: u16, tls: bool) -> Self {
+        if config.is_configured_server(host, port, tls) { Scope::Configured } else { Scope::Custom(CustomServer::new(host, port, tls)) }
     }
 }
 
@@ -83,9 +107,37 @@ impl std::fmt::Display for ResolveError {
     }
 }
 
-/// The data directory of `login` on the mail server `host` (not IMAP_HOST).
-pub fn custom_host_hash(login: &str, host: &str) -> String {
+/// The data directory of `login` on the mail server `server` (not the
+/// configured one): bound to the host, the port and TLS.
+pub fn custom_host_hash(login: &str, server: &CustomServer) -> String {
+    hash_email(&format!(
+        "rave-custom-server\n{}\n{}\n{}\n{}",
+        server.host,
+        server.port,
+        if server.tls { "tls" } else { "plain" },
+        login.trim().to_lowercase()
+    ))
+}
+
+/// The name a directory on another mail server had before the binding
+/// included the port and TLS (host and login only). Never used for sign-in;
+/// `server-db bind-host` finds such a directory to bind it again.
+pub fn legacy_custom_host_hash(login: &str, host: &str) -> String {
     hash_email(&format!("rave-custom-host\n{}\n{}", host.trim().to_lowercase(), login.trim().to_lowercase()))
+}
+
+/// Whether `login` is a full address: `local@domain`, one `@`, neither part
+/// empty, no white space (LOGIN_REQUIRE_ADDRESS).
+pub fn is_address(login: &str) -> bool {
+    match login.split_once('@') {
+        Some((local, domain)) => {
+            !local.is_empty()
+                && !domain.is_empty()
+                && !domain.contains('@')
+                && !login.chars().any(char::is_whitespace)
+        }
+        None => false,
+    }
 }
 
 fn exists(data_dir: &str, hash: &str) -> bool {
@@ -101,7 +153,7 @@ fn push_unique(list: &mut Vec<String>, h: String) {
 /// Whether the directory's database has any second factor (TOTP, a
 /// second-factor or a passwordless passkey), read-only: nothing is created
 /// or migrated. A directory without a database has none.
-fn has_any_factor(data_dir: &str, hash: &str) -> Result<bool, String> {
+pub(crate) fn has_any_factor(data_dir: &str, hash: &str) -> Result<bool, String> {
     let db = Path::new(data_dir).join(hash).join("db.sqlite");
     if !db.exists() {
         return Ok(false);
@@ -127,15 +179,15 @@ pub async fn resolve(config: &AppConfig, server_db: &ServerDb, login: &str, scop
     let lower_h = hash_email(&login.trim().to_lowercase());
     let typed = hash_email(login);
     match scope {
-        Scope::Custom(host) => {
-            let scoped = custom_host_hash(login, &host);
-            let scope = Scope::Custom(host.clone());
+        Scope::Custom(srv) => {
+            let scoped = custom_host_hash(login, &srv);
+            let scope = Scope::Custom(srv.clone());
             if exists(&data_dir, &scoped) {
                 return Ok(Resolution { hash: scoped, exists: true, scope });
             }
             // A directory from before the binding, bound to this server.
-            let (l, h) = (login.to_string(), host.clone());
-            let bound = server::with_server_db(server_db, move |c| server::custom_host_dirs_for(c, &l, &h))
+            let (l, s) = (login.to_string(), srv.clone());
+            let bound = server::with_server_db(server_db, move |c| server::custom_host_dirs_for(c, &l, &s.host, s.port, s.tls))
                 .await
                 .map_err(ResolveError::Failed)?;
             let owned: Vec<String> = bound.into_iter().filter(|h| *h != scoped && exists(&data_dir, h)).collect();
@@ -147,29 +199,15 @@ pub async fn resolve(config: &AppConfig, server_db: &ServerDb, login: &str, scop
         }
         Scope::Configured => {
             let key = config.user_hash(login);
-            let l = login.to_string();
-            let mut base = Vec::new();
-            push_unique(&mut base, key.clone());
-            push_unique(&mut base, typed.clone());
-            push_unique(&mut base, lower_h.clone());
-            // Every spelling the server database has seen, without the
-            // directories bound to another mail server.
-            let candidates = server::with_server_db(server_db, move |c| {
-                let mut all = base;
-                for h in server::hashes_for_login(c, &l)? {
-                    push_unique(&mut all, h);
-                }
-                let mut ours = Vec::new();
-                for h in all {
-                    if server::custom_host_of(c, &h)?.is_none() {
-                        ours.push(h);
-                    }
-                }
-                Ok(ours)
-            })
-            .await
-            .map_err(ResolveError::Failed)?;
+            let (candidates, orphaned) = configured_candidates(config, server_db, login).await.map_err(ResolveError::Failed)?;
             tokio::task::spawn_blocking(move || {
+                // A directory left by a removed login must not become this
+                // one's (nor be made again under its name): an administrator
+                // removes it first.
+                let left: Vec<String> = orphaned.into_iter().filter(|h| exists(&data_dir, h)).collect();
+                if !left.is_empty() {
+                    return Err(ResolveError::Ambiguous(left));
+                }
                 let existing: Vec<String> = candidates.iter().filter(|h| exists(&data_dir, h)).cloned().collect();
                 let chosen = if existing.contains(&key) {
                     key
@@ -196,6 +234,65 @@ pub async fn resolve(config: &AppConfig, server_db: &ServerDb, login: &str, scop
             .map_err(|e| ResolveError::Failed(format!("Directory lookup panicked: {e}")))?
         }
     }
+}
+
+/// The directories that could be the login's on the configured server: the
+/// names of its spellings and those the server database recorded for any
+/// spelling, without directories bound to another mail server. The second
+/// list: those among them left behind by a removed login.
+async fn configured_candidates(config: &AppConfig, server_db: &ServerDb, login: &str) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut base = Vec::new();
+    push_unique(&mut base, config.user_hash(login));
+    push_unique(&mut base, hash_email(login));
+    push_unique(&mut base, hash_email(&login.trim().to_lowercase()));
+    let l = login.to_string();
+    server::with_server_db(server_db, move |c| {
+        let mut all = base;
+        for h in server::hashes_for_login(c, &l)?.into_iter().chain(server::orphaned_for_login(c, &l)?) {
+            push_unique(&mut all, h);
+        }
+        let (mut ours, mut orphaned) = (Vec::new(), Vec::new());
+        for h in all {
+            if server::is_orphaned(c, &h)? {
+                orphaned.push(h);
+            } else if server::custom_host_of(c, &h)?.is_none() {
+                ours.push(h);
+            }
+        }
+        Ok((ours, orphaned))
+    })
+    .await
+}
+
+/// Every data directory on disk that could be the login's on the configured
+/// server (`rav-email-server user-dirs <login>`; removing a user removes
+/// them all), including any left by an earlier user of the login.
+pub async fn existing_dirs(config: &AppConfig, server_db: &ServerDb, login: &str) -> Result<Vec<String>, String> {
+    let (mut all, orphaned) = configured_candidates(config, server_db, login).await?;
+    all.extend(orphaned);
+    Ok(all.into_iter().filter(|h| exists(&config.data_dir, h)).collect())
+}
+
+/// The login was removed (`server-db forget|purged`, a purge): its rows are
+/// about to go. Directories of it still on disk are recorded as left behind
+/// (never attributed to the login again, see V012) and returned, for the
+/// caller to warn about. Run in the server database's closure, before the
+/// rows go.
+pub fn orphan_leftovers(conn: &rusqlite::Connection, data_dir: &str, login: &str, now: i64) -> Result<Vec<String>, String> {
+    let mut all = Vec::new();
+    push_unique(&mut all, hash_email(login));
+    push_unique(&mut all, hash_email(&login.trim().to_lowercase()));
+    for h in server::hashes_for_login(conn, login)? {
+        push_unique(&mut all, h);
+    }
+    let mut left = Vec::new();
+    for h in all {
+        if exists(data_dir, &h) && server::custom_host_of(conn, &h)?.is_none() {
+            server::orphan_dir(conn, &h, &login.trim().to_lowercase(), now)?;
+            left.push(h);
+        }
+    }
+    Ok(left)
 }
 
 /// `rav-email-server user-dir <login>`: the directory sign-in to the
@@ -247,8 +344,14 @@ pub async fn settle(ctx: &UserServices, config: &AppConfig, login: &str, resolve
         .await
         .map_err(|e| format!("Moving the data directory failed: {e}"))
         .and_then(|r| r);
-    // The old name stays closed: nothing may create it again.
-    gate.end_delete(&from);
+    if present(&from) {
+        // Not moved: the directory is still the user's, and sign-in must be
+        // able to read it next time.
+        gate.abort_delete(&from);
+    } else {
+        // The old name stays closed: nothing may create it again.
+        gate.end_delete(&from);
+    }
     moved?;
 
     let (f, to) = (from.clone(), key.clone());
@@ -265,16 +368,59 @@ pub async fn settle(ctx: &UserServices, config: &AppConfig, login: &str, resolve
 pub async fn record(server_db: &ServerDb, config: &AppConfig, login: &str, scope: &Scope, user_hash: &str) {
     match scope {
         Scope::Configured => super::record_login(server_db, &config.login_key(login), user_hash).await,
-        Scope::Custom(host) => {
-            let (login, host, hash) = (login.trim().to_lowercase(), host.clone(), user_hash.to_string());
+        Scope::Custom(srv) => {
+            let (login, srv, hash) = (login.trim().to_lowercase(), srv.clone(), user_hash.to_string());
             let now = chrono::Utc::now().timestamp();
-            if let Err(e) =
-                server::with_server_db(server_db, move |c| server::bind_custom_host(c, &hash, &login, &host, now)).await
+            if let Err(e) = server::with_server_db(server_db, move |c| {
+                server::bind_custom_host(c, &hash, &login, &srv.host, srv.port, srv.tls, now)
+            })
+            .await
             {
                 tracing::warn!(error = %e, "Could not record the custom mail server's data directory");
             }
         }
     }
+}
+
+/// The server database key of [`revoke_custom_server_tokens`].
+const CUSTOM_TOKENS_REVOKED: &str = "custom_server_tokens_revoked";
+
+/// Once, at start (the server database remembers): the app and AI agent
+/// tokens of every data directory that was ever used with another mail
+/// server than the configured one are revoked. Such a directory was bound
+/// to the host alone, so a server on another port of that host (anyone's)
+/// could reach it and make tokens there; tokens outlive the session that
+/// made them. Their owners make new ones. Returns the directories and how
+/// many tokens went, or `None` when it ran before.
+///
+/// Sign-ins on another server from before the server database recorded them
+/// (Rave 0.8 and older, when such a sign-in used the directory named by the
+/// address alone) left no record: CHANGELOG.md asks operators who had
+/// ALLOW_CUSTOM_MAIL_SERVERS on to revoke tokens themselves.
+pub async fn revoke_custom_server_tokens(server_db: &ServerDb) -> Result<Option<(Vec<String>, usize)>, String> {
+    server::with_server_db(server_db, |c| {
+        if server::meta(c, CUSTOM_TOKENS_REVOKED)?.is_some() {
+            return Ok(None);
+        }
+        let hashes = server::custom_host_hashes(c)?;
+        let mut revoked = 0;
+        let mut touched = Vec::new();
+        for h in &hashes {
+            let n = crate::db::app_tokens::revoke_user(c, h)?;
+            if n > 0 {
+                revoked += n;
+                touched.push(h.clone());
+            }
+        }
+        let now = chrono::Utc::now().timestamp();
+        if revoked > 0 {
+            let detail = format!("tokens={revoked} directories={}", touched.join(","));
+            server::log_admin_action(c, now, "(startup)", "revoke_custom_server_tokens", None, Some(&detail))?;
+        }
+        server::set_meta(c, CUSTOM_TOKENS_REVOKED, &now.to_string())?;
+        Ok(Some((touched, revoked)))
+    })
+    .await
 }
 
 /// At start: data directories the server database does not know (made
@@ -506,26 +652,83 @@ mod tests {
         let db = &e.ctx.server_db;
         let plain = hash_email("erik@example.com");
         provision_user_data(&e.ctx.data_dir, &plain).unwrap();
-        let scope = Scope::for_host(&config, "IMAP.attacker.example");
-        assert_eq!(scope, Scope::Custom("imap.attacker.example".into()));
-        assert_eq!(Scope::for_host(&config, "imap.EXAMPLE.com"), Scope::Configured);
+        let scope = Scope::for_server(&config, "IMAP.attacker.example", 993, true);
+        let attacker = CustomServer::new("imap.attacker.example", 993, true);
+        assert_eq!(scope, Scope::Custom(attacker.clone()));
+        assert_eq!(Scope::for_server(&config, "imap.EXAMPLE.com", 993, true), Scope::Configured);
+        // The configured host on another port, or without TLS, is another server.
+        let other_port = Scope::for_server(&config, "imap.example.com", 1993, true);
+        assert_eq!(other_port, Scope::Custom(CustomServer::new("imap.example.com", 1993, true)));
+        assert_ne!(Scope::for_server(&config, "imap.example.com", 993, false), Scope::Configured);
+        let r = resolve(&config, db, "erik@example.com", other_port).await.unwrap();
+        assert_ne!(r.hash, plain, "never the configured server's directory");
         let r = resolve(&config, db, "erik@example.com", scope.clone()).await.unwrap();
-        assert_eq!((r.hash.as_str(), r.exists), (custom_host_hash("erik@example.com", "imap.attacker.example").as_str(), false));
+        assert_eq!((r.hash.as_str(), r.exists), (custom_host_hash("erik@example.com", &attacker).as_str(), false));
         assert_ne!(r.hash, plain, "never the configured server's directory");
 
         // A directory from before the binding is used only when bound to that server.
         server::with_server_db(db, {
             let plain = plain.clone();
-            move |c| server::bind_custom_host(c, &plain, "erik@example.com", "imap.own.example", 1)
+            move |c| server::bind_custom_host(c, &plain, "erik@example.com", "imap.own.example", 993, true, 1)
         })
         .await
         .unwrap();
-        let own = Scope::Custom("imap.own.example".into());
+        let own = Scope::Custom(CustomServer::new("imap.own.example", 993, true));
         assert_eq!(resolve(&config, db, "Erik@example.com", own).await.unwrap().hash, plain);
+        let own_other_port = Scope::Custom(CustomServer::new("imap.own.example", 143, false));
+        assert_ne!(resolve(&config, db, "Erik@example.com", own_other_port).await.unwrap().hash, plain, "not on another port");
         assert_ne!(resolve(&config, db, "erik@example.com", scope).await.unwrap().hash, plain);
         // ...and from then on it is no longer the configured server's.
         let r = resolve(&config, db, "erik@example.com", Scope::Configured).await.unwrap();
         assert_eq!((r.hash, r.exists), (plain, false));
+    }
+
+    /// Tokens made in a directory another mail server reached (bound to the
+    /// host alone before V012) are revoked once at start; later ones stay.
+    #[tokio::test]
+    async fn tokens_of_directories_used_with_another_server_are_revoked_once() {
+        let e = env();
+        let db = &e.ctx.server_db;
+        let token = |id: &'static str, hash: &'static str| {
+            move |c: &rusqlite::Connection| {
+                crate::db::app_tokens::create(
+                    c,
+                    &crate::db::app_tokens::NewToken {
+                        id,
+                        user_hash: hash,
+                        login: "erik@example.com",
+                        name: "Agent",
+                        scope: "mail:read",
+                        secret_sha256: "00",
+                        created_at: 1,
+                    },
+                    10,
+                )
+                .map(|_| ())
+            }
+        };
+        server::with_server_db(db, move |c| {
+            c.execute(
+                "INSERT INTO custom_host_dirs (user_hash, login, imap_host, bound_at) VALUES ('aa', 'erik@example.com', 'imap.other.example', 1)",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+            token("t1", "aa")(c)?;
+            token("t2", "bb")(c)
+        })
+        .await
+        .unwrap();
+        let (dirs, n) = revoke_custom_server_tokens(db).await.unwrap().unwrap();
+        assert_eq!((dirs, n), (vec!["aa".to_string()], 1));
+        let left = |h: &'static str| async move {
+            server::with_server_db(db, move |c| crate::db::app_tokens::list(c, h)).await.unwrap().len()
+        };
+        assert_eq!((left("aa").await, left("bb").await), (0, 1), "only the custom server's directory");
+        server::with_server_db(db, token("t3", "aa")).await.unwrap();
+        assert!(revoke_custom_server_tokens(db).await.unwrap().is_none(), "once");
+        assert_eq!(left("aa").await, 1);
+        let log = server::with_server_db(db, |c| server::list_admin_log(c, 10)).await.unwrap();
+        assert_eq!(log[0].action, "revoke_custom_server_tokens");
     }
 
     #[tokio::test]

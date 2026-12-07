@@ -158,7 +158,7 @@ pub async fn admin_guard(req: Request, next: Next) -> Response {
     if config.user_directory_command.is_none() {
         return json_error(StatusCode::NOT_FOUND, codes::ADMIN_DISABLED, "Administration is not enabled on this server");
     }
-    if !config.is_admin(&session.email) || !config.is_configured_server(&session.imap_host) {
+    if !config.is_admin(&session.email) || !config.is_configured_server(&session.imap_host, session.imap_port, session.imap_tls) {
         return json_error(StatusCode::FORBIDDEN, codes::NOT_ADMIN, "Only administrators can do this");
     }
     if config.rave_admin_require_2fa {
@@ -376,16 +376,10 @@ pub(crate) async fn verify_reauth(
     if let FactorCheck::Ready { secret, code } = check {
         let src = source.clone();
         let ok = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-            let ok = totp::verify_and_record(conn, &secret, &code)?;
-            if ok {
-                totp::record_success(conn, &src)?;
-            } else {
-                totp::record_source_failure(conn, &src)?;
-            }
-            Ok(ok)
+            totp::check_code(conn, &secret, &code, &src)
         })
         .await;
-        if !matches!(ok, Ok(true)) {
+        if !matches!(ok, Ok(totp::CodeCheck::Accepted)) {
             tracing::warn!(user = %session.email, "Re-authentication: wrong code");
             return Err(Box::new(json_error(StatusCode::FORBIDDEN, "INVALID_CODE", "The code is not valid")));
         }
@@ -395,11 +389,13 @@ pub(crate) async fn verify_reauth(
 }
 
 /// A re-authentication passed: stamp it for [`REAUTH_TTL`], and a session
-/// that showed a second factor now counts as one that went through two-step
-/// verification.
+/// that showed the password and a second factor now counts as one that went
+/// through two-step verification, whatever it signed in with (the password
+/// alone, or a passwordless passkey, which is not two-step unless
+/// passkey-only sign-in is on).
 pub(crate) fn stamp_reauth(services: &AppServices, session: &SessionState, method: AuthMethod) -> Response {
     services.admin.stamp(&session.account_id, Instant::now());
-    if method != AuthMethod::Password && session.auth_method == AuthMethod::Password {
+    if method.is_two_step(false) && !session.auth_method.is_two_step(false) {
         services.store.set_auth_method(&session.account_id, method);
     }
     (StatusCode::OK, Json(serde_json::json!({ "status": "ok", "validSeconds": REAUTH_TTL.as_secs() }))).into_response()
@@ -636,8 +632,13 @@ async fn user_hashes(services: &AppServices, login: &str) -> Vec<String> {
     let known = server::with_server_db(&services.server_db, move |c| server::hashes_for_login(c, &l))
         .await
         .unwrap_or_default();
+    // Every directory on disk that could be the login's (another spelling's
+    // too), so deleting the user leaves none for a later user of the login.
+    let on_disk = crate::users::login_case::existing_dirs(&services.config, &services.server_db, login)
+        .await
+        .unwrap_or_default();
     let mut hashes = vec![services.config.user_hash(login)];
-    for h in known {
+    for h in known.into_iter().chain(on_disk) {
         if !hashes.contains(&h) {
             hashes.push(h);
         }

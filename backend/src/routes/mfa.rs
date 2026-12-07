@@ -416,18 +416,24 @@ pub async fn passkey_login_begin(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Extension(pk_svc): Extension<Arc<PasskeyService>>,
     Extension(server_db): Extension<Arc<db::server::ServerDb>>,
+    super::ClientIp(client_ip): super::ClientIp,
     Json(mut body): Json<PasskeyLoginBeginRequest>,
 ) -> Response {
     if pk_svc.webauthn.is_none() {
         return service_unavailable("Passkeys are not configured on this server");
     }
+    body.email = body.email.trim().to_string();
+    let source = crate::mfa::totp::source_key(client_ip);
     let rp_id = config.webauthn_rp_id.as_deref().unwrap_or("localhost");
     let fake = |email: String| {
-        let (nonce, options) = pk_svc.begin_authentication_fake(email, rp_id);
+        let (nonce, options) = pk_svc.begin_authentication_fake(email, rp_id, &source);
         (StatusCode::OK, [("content-type", "application/json")], serde_json::json!({ "nonce": nonce, "options": options }).to_string())
             .into_response()
     };
 
+    if config.login_require_address && !login_case::is_address(&body.email) {
+        return fake(body.email);
+    }
     match crate::users::listing::listed_login(&config, &body.email).await {
         Ok(Some(login)) => body.email = login,
         Ok(None) => return fake(body.email),
@@ -486,13 +492,14 @@ pub async fn passkey_login_begin(
         return internal_error();
     }
 
-    match pk_svc.begin_authentication(body.email, &passkeys, cred_salts) {
+    match pk_svc.begin_authentication(body.email, &passkeys, cred_salts, &source) {
         Ok((nonce, options)) => (
             StatusCode::OK,
             [("content-type", "application/json")],
             serde_json::json!({ "nonce": nonce, "options": options }).to_string(),
         )
             .into_response(),
+        Err(e) if e == passkey::BUSY => service_unavailable(passkey::BUSY),
         Err(e) => {
             tracing::error!(error = %e, "passkey/login/begin: ceremony error");
             internal_error()
@@ -556,6 +563,7 @@ pub async fn passkey_login_complete(
         }
     };
     let read_hash = resolved.hash.clone();
+    db_pool_manager.gate().recover(&read_hash);
     let cred_id = URL_SAFE_NO_PAD.encode(auth_result.cred_id().as_ref());
 
     let row_result = db::pool::with_user_db(&db_pool_manager, &read_hash, {
@@ -593,7 +601,7 @@ pub async fn passkey_login_complete(
 
     // Passwordless sign-in is for the configured mail server's accounts:
     // a directory found there is never handed to a session on another one.
-    if !config.is_configured_server(&row.imap_host) {
+    if !config.is_configured_server(&row.imap_host, row.imap_port, row.imap_tls) {
         tracing::warn!(email = %email, "passkey/login/complete: passkey made for another mail server");
         return unauthorized_response();
     }
@@ -687,9 +695,13 @@ pub async fn passkey_login_complete(
         config.session_timeout_hours
     };
 
+    // A browser id that is not one of ours is dropped (a new one is made),
+    // as `auth::login` does: it becomes a key in the session store and goes
+    // back in Set-Cookie.
     let browser_id = body
         .browser_id
         .clone()
+        .filter(|id| crate::auth::session::SessionStore::valid_browser_id(id))
         .unwrap_or_else(|| store.create_browser());
 
     let (token, account_id) = store.add_account_to_browser(&browser_id, email.clone(), imap_password, user_hash.clone(), ServerEndpoint { host: row.imap_host.clone(), port: row.imap_port, tls: row.imap_tls }, ServerEndpoint { host: row.smtp_host.clone(), port: row.smtp_port, tls: row.smtp_tls });
@@ -911,6 +923,10 @@ fn second_factor_error(e: SecondFactorError, what: &str) -> Response {
             tracing::warn!(error = %msg, "{what}");
             bad_request("The passkey could not be verified")
         }
+        SecondFactorError::Busy => {
+            tracing::warn!("{what}: too many passkey ceremonies are waiting");
+            service_unavailable(passkey::BUSY)
+        }
     }
 }
 
@@ -1066,7 +1082,9 @@ pub async fn second_factor_challenge(
     Extension(session): Extension<SessionState>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Extension(pk_svc): Extension<Arc<PasskeyService>>,
+    super::ClientIp(client_ip): super::ClientIp,
 ) -> Response {
+    let source = crate::mfa::totp::source_key(client_ip);
     if pk_svc.webauthn.is_none() {
         return service_unavailable("Passkeys are not configured on this server");
     }
@@ -1078,7 +1096,9 @@ pub async fn second_factor_challenge(
         }
     };
     let challenge = if !keys.is_empty() {
-        pk_svc.begin_second_factor_authentication(&session.user_hash, Purpose::Reauth, &keys).map_err(|e| second_factor_error(e, "second-factor/challenge"))
+        pk_svc
+            .begin_second_factor_authentication(&session.user_hash, Purpose::Reauth, &keys, &source)
+            .map_err(|e| second_factor_error(e, "second-factor/challenge"))
     } else {
         let only_passwordless = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
             if db::mfa::is_totp_enrolled(conn)? {
@@ -1107,6 +1127,9 @@ pub async fn second_factor_challenge(
                 .into_response();
         }
         pk_svc.begin_passkey_reauth(&session.user_hash, &passkeys).map_err(|e| {
+            if e == passkey::BUSY {
+                return service_unavailable(passkey::BUSY);
+            }
             tracing::error!(error = %e, "second-factor/challenge: passwordless ceremony");
             internal_error()
         })
@@ -1147,13 +1170,15 @@ pub struct SecondFactorAssertion {
 }
 
 /// A challenge for sign-in: before the password is checked (as the TOTP
-/// prompt is), bound to the data directory read for this login.
+/// prompt is), bound to the data directory read for this login and counted
+/// for `source` (`second_factor::make_room`).
 pub(crate) fn sign_in_challenge(
     pk_svc: &PasskeyService,
     user_hash: &str,
     keys: &[webauthn_rs::prelude::SecurityKey],
+    source: &str,
 ) -> Option<serde_json::Value> {
-    match pk_svc.begin_second_factor_authentication(user_hash, Purpose::SignIn, keys) {
+    match pk_svc.begin_second_factor_authentication(user_hash, Purpose::SignIn, keys, source) {
         Ok((nonce, options)) => Some(serde_json::json!({ "nonce": nonce, "options": options })),
         Err(e) => {
             tracing::warn!(error = %e, "login: no second-factor passkey challenge");

@@ -58,7 +58,7 @@ pub fn delete_totp(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "DELETE FROM mfa_totp;
          DELETE FROM mfa_totp_used_steps;
-         UPDATE mfa_lockout SET failed_count = 0, locked_until = NULL, last_failure = NULL WHERE id = 1;",
+         UPDATE mfa_lockout SET failed_count = 0, locked_until = NULL, last_failure = NULL, lock_count = 0 WHERE id = 1;",
     )
     .map_err(|e| format!("DB error deleting TOTP: {e}"))?;
     Ok(())
@@ -96,9 +96,20 @@ pub fn prune_used_steps(conn: &Connection, cutoff_epoch: u64) -> Result<(), Stri
     Ok(())
 }
 
+/// How long the next lock lasts after `locks_before` locks in a row: `base`
+/// seconds, doubled for each earlier one, at most [`MAX_LOCK_SECONDS`].
+pub fn lock_seconds(base: i64, locks_before: i64) -> i64 {
+    let doublings = locks_before.clamp(0, 20) as u32;
+    base.saturating_mul(1i64 << doublings).min(MAX_LOCK_SECONDS)
+}
+
+/// The longest lock (a day).
+pub const MAX_LOCK_SECONDS: i64 = 86_400;
+
 /// Returns `true` if `locked_until` is in the future. A lock that has run
-/// out is cleared, counter and all, so the next failure does not lock again
-/// at once.
+/// out is cleared with its counter, so the next failure does not lock again
+/// at once; how many locks came in a row is kept (the next one lasts longer)
+/// until a sign-in succeeds.
 pub fn check_lockout(conn: &Connection, now: i64) -> Result<bool, String> {
     let locked_until: Option<i64> = conn
         .query_row(
@@ -111,36 +122,38 @@ pub fn check_lockout(conn: &Connection, now: i64) -> Result<bool, String> {
     match locked_until {
         Some(t) if t > now => Ok(true),
         Some(_) => {
-            reset_lockout(conn)?;
+            conn.execute("UPDATE mfa_lockout SET failed_count = 0, locked_until = NULL WHERE id = 1", [])
+                .map_err(|e| format!("DB error clearing lockout: {e}"))?;
             Ok(false)
         }
         None => Ok(false),
     }
 }
 
-/// Increment the failure counter. If it reaches `max_failures`, set
-/// `locked_until` to `now + lockout_seconds`.
+/// Increment the failure counter. If it reaches `max_failures`, lock for
+/// [`lock_seconds`]`(lockout_seconds, locks so far)`.
 pub fn increment_lockout(
     conn: &Connection,
     max_failures: i64,
     lockout_seconds: i64,
 ) -> Result<(), String> {
-    let new_count: i64 = conn
+    let (new_count, locks): (i64, i64) = conn
         .query_row(
             "UPDATE mfa_lockout SET
                  failed_count = failed_count + 1,
                  last_failure = unixepoch()
              WHERE id = 1
-             RETURNING failed_count",
+             RETURNING failed_count, lock_count",
             [],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(|e| format!("DB error incrementing lockout: {e}"))?;
 
     if new_count >= max_failures {
         conn.execute(
-            "UPDATE mfa_lockout SET locked_until = unixepoch() + ?1 WHERE id = 1",
-            rusqlite::params![lockout_seconds],
+            "UPDATE mfa_lockout SET locked_until = unixepoch() + ?1, lock_count = lock_count + 1
+             WHERE id = 1 AND locked_until IS NULL",
+            rusqlite::params![lock_seconds(lockout_seconds, locks)],
         )
         .map_err(|e| format!("DB error setting lockout: {e}"))?;
     }
@@ -148,11 +161,13 @@ pub fn increment_lockout(
     Ok(())
 }
 
-/// Most sources kept per account (the quietest go first).
+/// Most sources kept per account (the quietest go first; a locked one only
+/// once its lock ran out).
 const MAX_SOURCES: i64 = 1000;
 
 /// Whether `source` (see `mfa::totp::source_key`) is locked out of this
-/// account now. A lock that has run out is cleared.
+/// account now. A lock that has run out is cleared (its count of locks in a
+/// row is kept).
 pub fn check_source_lockout(conn: &Connection, source: &str, now: i64) -> Result<bool, String> {
     let locked_until: Option<Option<i64>> = conn
         .query_row("SELECT locked_until FROM mfa_lockout_sources WHERE source = ?1", [source], |row| row.get(0))
@@ -162,8 +177,11 @@ pub fn check_source_lockout(conn: &Connection, source: &str, now: i64) -> Result
     match locked_until.flatten() {
         Some(t) if t > now => Ok(true),
         Some(_) => {
-            conn.execute("DELETE FROM mfa_lockout_sources WHERE source = ?1", [source])
-                .map_err(|e| format!("DB error clearing source lockout: {e}"))?;
+            conn.execute(
+                "UPDATE mfa_lockout_sources SET failed_count = 0, locked_until = NULL WHERE source = ?1",
+                [source],
+            )
+            .map_err(|e| format!("DB error clearing source lockout: {e}"))?;
             Ok(false)
         }
         None => Ok(false),
@@ -171,23 +189,31 @@ pub fn check_source_lockout(conn: &Connection, source: &str, now: i64) -> Result
 }
 
 /// One more failure from `source`; at `max_failures` it is locked out for
-/// `lockout_seconds`. Sources quiet for a day are pruned.
+/// [`lock_seconds`]`(lockout_seconds, its locks so far)`. Sources quiet for a
+/// day are pruned, and the quietest beyond [`MAX_SOURCES`], but never one
+/// whose lock still runs.
 pub fn increment_source_lockout(conn: &Connection, source: &str, max_failures: i64, lockout_seconds: i64) -> Result<(), String> {
+    let (count, locks, locked): (i64, i64, bool) = conn
+        .query_row(
+            "INSERT INTO mfa_lockout_sources (source, failed_count, last_failure) VALUES (?1, 1, unixepoch())
+             ON CONFLICT (source) DO UPDATE SET failed_count = failed_count + 1, last_failure = unixepoch()
+             RETURNING failed_count, lock_count, locked_until IS NOT NULL",
+            [source],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|e| format!("DB error counting a failure: {e}"))?;
+    if count >= max_failures && !locked {
+        conn.execute(
+            "UPDATE mfa_lockout_sources SET locked_until = unixepoch() + ?2, lock_count = lock_count + 1 WHERE source = ?1",
+            rusqlite::params![source, lock_seconds(lockout_seconds, locks)],
+        )
+        .map_err(|e| format!("DB error setting source lockout: {e}"))?;
+    }
     conn.execute(
-        "INSERT INTO mfa_lockout_sources (source, failed_count, last_failure) VALUES (?1, 1, unixepoch())
-         ON CONFLICT (source) DO UPDATE SET failed_count = failed_count + 1, last_failure = unixepoch()",
-        [source],
-    )
-    .map_err(|e| format!("DB error counting a failure: {e}"))?;
-    conn.execute(
-        "UPDATE mfa_lockout_sources SET locked_until = unixepoch() + ?2
-         WHERE source = ?1 AND failed_count >= ?3 AND locked_until IS NULL",
-        rusqlite::params![source, lockout_seconds, max_failures],
-    )
-    .map_err(|e| format!("DB error setting source lockout: {e}"))?;
-    conn.execute(
-        "DELETE FROM mfa_lockout_sources WHERE last_failure < unixepoch() - 86400
-            OR source NOT IN (SELECT source FROM mfa_lockout_sources ORDER BY last_failure DESC LIMIT ?1)",
+        "DELETE FROM mfa_lockout_sources
+         WHERE (locked_until IS NULL OR locked_until <= unixepoch())
+           AND (last_failure < unixepoch() - 86400
+                OR source NOT IN (SELECT source FROM mfa_lockout_sources ORDER BY last_failure DESC LIMIT ?1))",
         [MAX_SOURCES],
     )
     .map_err(|e| format!("DB error pruning sources: {e}"))?;
@@ -204,7 +230,7 @@ pub fn reset_source_lockout(conn: &Connection, source: &str) -> Result<(), Strin
 /// Reset the failure counter and clear any lockout after a successful auth.
 pub fn reset_lockout(conn: &Connection) -> Result<(), String> {
     conn.execute(
-        "UPDATE mfa_lockout SET failed_count = 0, locked_until = NULL, last_failure = NULL WHERE id = 1",
+        "UPDATE mfa_lockout SET failed_count = 0, locked_until = NULL, last_failure = NULL, lock_count = 0 WHERE id = 1",
         [],
     )
     .map_err(|e| format!("DB error resetting lockout: {e}"))?;

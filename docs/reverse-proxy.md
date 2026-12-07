@@ -23,6 +23,27 @@ Set `TRUSTED_PROXIES` to the proxy's address or subnet, so the login rate limit 
 client and not the proxy. Rave sets its own `Cache-Control` headers (pages `no-cache`, hashed
 assets immutable), so the proxy needs no cache rules.
 
+## The client's address
+
+Rate limits and the two-step lockout count per client address, so the address must be one the
+client cannot choose. Rave believes forwarded headers only from a proxy in `TRUSTED_PROXIES`, and
+then reads `X-Forwarded-For` **from the right**: each proxy appends the address it saw, so the
+entries to the left of the last one are whatever the client sent. The first address from the
+right that is not a trusted proxy is the client. With several proxies in a row (a CDN in front
+of nginx, say), list all of them in `TRUSTED_PROXIES`, or Rave stops at the first one it does not
+know and counts everyone behind it as one client.
+
+`X-Real-IP` is not read unless `CLIENT_IP_HEADER=X-Real-IP` (or another header, such as
+`CF-Connecting-IP`). Name a header there only if the proxy always **sets** it, replacing any the
+client sent: a proxy that passes it on unchanged lets every request claim a new address. Up to
+0.8 Rave read `X-Real-IP` first, and the bundled Caddy passed on the client's.
+
+The examples below are safe with the default (no `CLIENT_IP_HEADER`): Caddy, Traefik and nginx's
+`$proxy_add_x_forwarded_for` append the address they saw to `X-Forwarded-For`. The Caddy
+examples also set `X-Real-IP` (replacing the client's) for other software that reads it; nginx's
+`proxy_set_header X-Real-IP $remote_addr` does the same. Traefik drops `X-Forwarded-*` and
+`X-Real-Ip` from clients it does not trust (`forwardedHeaders.trustedIPs`) and sets its own.
+
 ## Caddy
 
 Caddy gets a certificate by itself and handles WebSockets without extra configuration.
@@ -32,14 +53,20 @@ mail.example.com {
     request_body {
         max_size 50MB
     }
-    reverse_proxy 127.0.0.1:3001
+    reverse_proxy 127.0.0.1:3001 {
+        # Replaces any X-Real-IP the client sent (Caddy passes it on otherwise).
+        header_up X-Real-IP {remote_host}
+    }
 }
 ```
 
 ## Traefik (Docker labels)
 
 Drop the `ports:` mapping from `docker-compose.yml`, put Rave on the network Traefik uses, and
-add labels. Traefik forwards WebSockets on its own.
+add labels. Traefik forwards WebSockets on its own. Set `TRUSTED_PROXIES` to that network's
+subnet; if something else is in front of Traefik, list it in Traefik's
+`entryPoints.<name>.forwardedHeaders.trustedIPs` and in `TRUSTED_PROXIES`, never
+`forwardedHeaders.insecure`.
 
 ```yaml
 services:
@@ -68,7 +95,9 @@ volumes:
 ## nginx
 
 `deploy/nginx-site.conf.in` is a complete server block (with `certbot --nginx` for the
-certificate). The important parts:
+certificate). `$proxy_add_x_forwarded_for` appends the client's address to what it sent, which
+Rave reads from the right; `X-Real-IP $remote_addr` replaces the client's (Rave reads it only with
+`CLIENT_IP_HEADER=X-Real-IP`). The important parts:
 
 ```nginx
 map $http_upgrade $rav_connection_upgrade {

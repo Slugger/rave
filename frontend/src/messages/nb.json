@@ -2296,6 +2296,7 @@
       "calendarServerFailed": "Kalenderserveren godtok ikke endringen ({detail}).",
       "passkeyRequired": "Bekreft med tilgangsnøkkelen din",
       "accountNeedsAdmin": "Denne kontoen kan ikke logge på før en administrator har sett på den.",
+      "loginNotAddress": "Logg på med hele e-postadressen din.",
       "totpAlreadyEnrolled": "En autentiseringsapp er allerede satt opp. Fjern den først."
     }
   },

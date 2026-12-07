@@ -91,6 +91,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    // `rav-email-server user-dirs <login>`: every data directory on disk that
+    // could be the login's (another spelling's too), one per line; removing a
+    // user (rave-stack / rave-admin deluser and purge) removes them all.
+    if args.get(1).map(String::as_str) == Some("user-dirs") {
+        let Some(login) = args.get(2).map(|l| l.trim()).filter(|l| !l.is_empty()) else {
+            eprintln!("usage: rav-email-server user-dirs <login>");
+            std::process::exit(2);
+        };
+        let config = AppConfig::load()?;
+        config.check_login_case()?;
+        let server_db = db::server::ServerDb::open(&config.data_dir)?;
+        match users::login_case::existing_dirs(&config, &server_db, login).await {
+            Ok(dirs) => {
+                for d in dirs {
+                    println!("{}", std::path::Path::new(&config.data_dir).join(d).display());
+                }
+            }
+            Err(e) => {
+                eprintln!("user-dirs: {e}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
 
     // Initialize structured JSON logging with env filter.
     // Default to INFO level; override with RUST_LOG env var.
@@ -202,6 +226,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Err(e) => tracing::error!(error = %e, "Could not look for the logins of older data directories"),
+    }
+    // Once: tokens of directories that another mail server could reach.
+    match users::login_case::revoke_custom_server_tokens(&server_db).await {
+        Ok(Some((dirs, revoked))) if revoked > 0 => tracing::warn!(
+            revoked,
+            directories = ?dirs,
+            "App and AI agent tokens of data directories used with another mail server than IMAP_HOST revoked \
+             (they could be reached from another port of that server's host); their owners make new ones"
+        ),
+        Ok(_) => {}
+        Err(e) => tracing::error!(error = %e, "Could not revoke the tokens of custom mail server directories"),
     }
     // Deleted users' mail is purged once their grace period is over (daily).
     if let Some(ctx) = users::deletion::PurgeCtx::new(config.clone(), server_db.clone(), db_pool_manager.clone()) {

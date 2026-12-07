@@ -203,14 +203,17 @@ impl Env {
         )
         .unwrap();
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let imap_port = fake_imap(Arc::new(Mutex::new(vec![PASSWORD.to_string()]))).await;
         let mut config = (*test_config_with_imap(static_dir.path().to_str().unwrap(), &data)).clone();
+        // The fake server is the configured one (host, port and TLS).
+        config.imap_port = imap_port;
+        config.tls_enabled = false;
         config.webauthn_rp_id = Some(RP_ID.to_string());
         config.webauthn_rp_origin = Some(ORIGIN.to_string());
         config.user_directory_command = Some(helper.to_string_lossy().into_owned());
         config.rave_admins = ADMIN.to_string();
         config.rave_admin_require_2fa = true;
         change(&mut config);
-        let imap_port = fake_imap(Arc::new(Mutex::new(vec![PASSWORD.to_string()]))).await;
         let services = AppServices {
             config: Arc::new(config),
             store: test_store(),
@@ -274,11 +277,27 @@ impl Env {
         auth: Option<&Auth>,
         body: Option<serde_json::Value>,
     ) -> (StatusCode, serde_json::Value) {
+        self.send_with(ip, &[], method, uri, auth, body).await
+    }
+
+    /// As `send_from`, with these headers too.
+    pub(super) async fn send_with(
+        &self,
+        ip: &str,
+        headers: &[(&str, &str)],
+        method: &str,
+        uri: &str,
+        auth: Option<&Auth>,
+        body: Option<serde_json::Value>,
+    ) -> (StatusCode, serde_json::Value) {
         let mut req = Request::builder()
             .method(method)
             .uri(uri)
             .header("x-requested-with", "XMLHttpRequest")
             .header("content-type", "application/json");
+        for (name, value) in headers {
+            req = req.header(*name, *value);
+        }
         if let Some(auth) = auth {
             for (name, value) in auth_headers(&auth.0, &auth.1, &auth.2) {
                 req = req.header(name, value);

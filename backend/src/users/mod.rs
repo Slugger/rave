@@ -55,19 +55,40 @@ pub async fn load_flags(server_db: &ServerDb, db_pool_manager: &DbPoolManager) -
 ///   one per line: login, deleted, purged after (ISO dates, tab-separated);
 ///   `--due` only those whose grace period is over;
 /// - `restore <login>`: no longer pending (logged as `restore_user`);
-/// - `bind-host <login> <imap-host>`: the data directory named by the login
-///   (made before ALLOW_CUSTOM_MAIL_SERVERS bound directories to their mail
-///   server) belongs to the login on that server, so its owner keeps it
-///   (`users::login_case`; logged as `bind_host`).
+/// - `bind-host <login> <imap-host> [--port <n>] [--plain] [--force]`: the
+///   data directory named by the login (made before ALLOW_CUSTOM_MAIL_SERVERS
+///   bound directories to their mail server), or one bound to the host alone
+///   before the port and TLS counted, belongs to the login on that server
+///   (port 993 with TLS unless given; `--plain`: no TLS, port 143), so its
+///   owner keeps it (`users::login_case`; logged as `bind_host`). A directory
+///   with two-step verification, or one the configured server's sign-in
+///   uses, needs `--force`: that server's password alone would then open it.
 pub async fn server_db_cli(config: &crate::config::AppConfig, args: &[String]) -> i32 {
     let data_dir = config.data_dir.as_str();
     let usage = || {
-        eprintln!("usage: rav-email-server server-db forget|purged|restore <login> | pending [--due] | bind-host <login> <imap-host>");
+        eprintln!(
+            "usage: rav-email-server server-db forget|purged|restore <login> | pending [--due] \
+             | bind-host <login> <imap-host> [--port <n>] [--plain] [--force]"
+        );
         2
     };
     if args.first().map(String::as_str) == Some("bind-host") {
-        let (Some(login), Some(host), None) = (args.get(1), args.get(2), args.get(3)) else { return usage() };
-        return bind_host_cli(config, login, host).await;
+        let (Some(login), Some(host)) = (args.get(1), args.get(2)) else { return usage() };
+        let (mut port, mut plain, mut force) = (None, false, false);
+        let mut rest = args[3..].iter();
+        while let Some(a) = rest.next() {
+            match a.as_str() {
+                "--plain" => plain = true,
+                "--force" => force = true,
+                "--port" => match rest.next().and_then(|p| p.parse::<u16>().ok()) {
+                    Some(p) if p > 0 => port = Some(p),
+                    _ => return usage(),
+                },
+                _ => return usage(),
+            }
+        }
+        let port = port.unwrap_or(if plain { 143 } else { 993 });
+        return bind_host_cli(config, login, host, port, !plain, force).await;
     }
     let (cmd, arg, extra) = (args.first().map(String::as_str), args.get(1), args.get(2));
     if extra.is_some() {
@@ -112,18 +133,39 @@ pub async fn server_db_cli(config: &crate::config::AppConfig, args: &[String]) -
             // user directory compare logins without case too).
             let login = login.trim().to_lowercase();
             let cmd = cmd.to_string();
+            let data_dir = config.data_dir.clone();
             let result = server::with_server_db(&db, move |c| {
+                // Directories of the login still on disk (another spelling's,
+                // not removed with the one sign-in used): never another
+                // user's of the same login.
+                let left = if cmd == "restore" {
+                    Vec::new()
+                } else {
+                    login_case::orphan_leftovers(c, &data_dir, &login, now)?
+                };
                 let (n, action) = match cmd.as_str() {
                     "restore" => (server::clear_deletion(c, &login)?, "restore_user"),
                     "purged" => (server::forget_user(c, &login)?, "purge_user"),
                     _ => (server::forget_user(c, &login)?, "delete_user"),
                 };
                 if n > 0 || action == "delete_user" {
-                    server::log_admin_action(c, now, "(command line)", action, Some(&login), None)?;
+                    let detail = (!left.is_empty()).then(|| format!("left_behind={}", left.join(",")));
+                    server::log_admin_action(c, now, "(command line)", action, Some(&login), detail.as_deref())?;
                 }
-                Ok((n, cmd))
+                Ok((n, cmd, left))
             })
             .await;
+            if let Ok((_, _, left)) = &result
+                && !left.is_empty()
+            {
+                eprintln!(
+                    "server-db: data directories of {} are still in DATA_DIR: {}. Sign-in to that login is refused \
+                     until they are removed (rm -rf DATA_DIR/<directory>); `rav-email-server user-dirs <login>` lists them.",
+                    args.get(1).map(String::as_str).unwrap_or_default(),
+                    left.join(", ")
+                );
+            }
+            let result = result.map(|(n, cmd, _)| (n, cmd));
             match result {
                 Ok((0, cmd)) if cmd == "restore" => {
                     eprintln!("server-db: not waiting for deletion");
@@ -147,20 +189,26 @@ pub async fn server_db_cli(config: &crate::config::AppConfig, args: &[String]) -
     }
 }
 
-/// `server-db bind-host <login> <imap-host>` (see `server_db_cli`).
-async fn bind_host_cli(config: &crate::config::AppConfig, login: &str, host: &str) -> i32 {
-    let (login, host) = (login.trim(), host.trim().to_lowercase());
-    if login.is_empty() || login.starts_with('-') || host.is_empty() || host.contains(char::is_whitespace) {
+/// `server-db bind-host` (see `server_db_cli`).
+async fn bind_host_cli(config: &crate::config::AppConfig, login: &str, host: &str, port: u16, tls: bool, force: bool) -> i32 {
+    use crate::users::login_case::{CustomServer, has_any_factor, legacy_custom_host_hash};
+    let login = login.trim();
+    let srv = CustomServer::new(host, port, tls);
+    if login.is_empty() || login.starts_with('-') || srv.host.is_empty() || srv.host.contains(char::is_whitespace) {
         eprintln!("server-db: bind-host needs a login and a mail server host");
         return 2;
     }
-    if config.is_configured_server(&host) {
-        eprintln!("server-db: {host} is IMAP_HOST; its logins need no binding");
+    if config.is_configured_server(&srv.host, port, tls) {
+        eprintln!("server-db: {srv} is the configured mail server; its logins need no binding");
         return 1;
     }
     let dir = std::path::Path::new(&config.data_dir);
     let mut found: Vec<String> = Vec::new();
-    for h in [crate::auth::user_data::hash_email(login), crate::auth::user_data::hash_email(&login.to_lowercase())] {
+    for h in [
+        crate::auth::user_data::hash_email(login),
+        crate::auth::user_data::hash_email(&login.to_lowercase()),
+        legacy_custom_host_hash(login, &srv.host),
+    ] {
         if dir.join(&h).is_dir() && !found.contains(&h) {
             found.push(h);
         }
@@ -172,7 +220,7 @@ async fn bind_host_cli(config: &crate::config::AppConfig, login: &str, host: &st
             return 1;
         }
         _ => {
-            eprintln!("server-db: two data directories are named by {login} (as typed and in lower case): {}", found.join(", "));
+            eprintln!("server-db: several data directories could be {login}'s: {}", found.join(", "));
             return 1;
         }
     };
@@ -183,16 +231,49 @@ async fn bind_host_cli(config: &crate::config::AppConfig, login: &str, host: &st
             return 3;
         }
     };
+    // What binding would take away: the directory's two-step verification
+    // (that server checks only its own password), and the configured
+    // server's sign-in, which would no longer find it.
+    let factor = match has_any_factor(&config.data_dir, &hash) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("server-db: could not read {hash}: {e}");
+            return 3;
+        }
+    };
+    let h = hash.clone();
+    let configured_logins = match server::with_server_db(&db, move |c| server::logins_for_hash(c, &h)).await {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("server-db: {e}");
+            return 3;
+        }
+    };
+    println!("server-db: {hash} will be the data directory of {login} on {srv}.");
+    if factor {
+        println!("  It has two-step verification; signing in on {srv} asks only that server's password, not the second step.");
+    }
+    if !configured_logins.is_empty() {
+        println!(
+            "  The configured mail server's sign-in uses it now (as {}); there it would get a new, empty directory.",
+            configured_logins.join(", ")
+        );
+    }
+    if (factor || !configured_logins.is_empty()) && !force {
+        eprintln!("server-db: not bound; run again with --force if that is what you want");
+        return 1;
+    }
     let now = chrono::Utc::now().timestamp();
-    let (l, h, ho) = (login.to_lowercase(), hash.clone(), host.clone());
+    let (l, h, s) = (login.to_lowercase(), hash.clone(), srv.clone());
+    let detail = srv.to_string();
     let result = server::with_server_db(&db, move |c| {
-        server::bind_custom_host(c, &h, &l, &ho, now)?;
-        server::log_admin_action(c, now, "(command line)", "bind_host", Some(&l), Some(&ho))
+        server::bind_custom_host(c, &h, &l, &s.host, s.port, s.tls, now)?;
+        server::log_admin_action(c, now, "(command line)", "bind_host", Some(&l), Some(&detail))
     })
     .await;
     match result {
         Ok(_) => {
-            println!("server-db: {hash} bound to {login} on {host}");
+            println!("server-db: {hash} bound to {login} on {srv}");
             0
         }
         Err(e) => {
@@ -224,17 +305,55 @@ mod tests {
         assert_eq!(server_db_cli(&config, &args(&["bind-host", "Erik@example.org"])).await, 2);
         assert_eq!(server_db_cli(&config, &args(&["bind-host", "Erik@example.org", "IMAP.example.org"])).await, 0);
         let db = ServerDb::open(data).unwrap();
-        let resolved = crate::users::login_case::resolve(
-            &config,
-            &db,
-            "erik@example.org",
-            crate::users::login_case::Scope::Custom("imap.example.org".into()),
-        )
-        .await
-        .unwrap();
-        assert_eq!(resolved.hash, hash);
+        let resolve = |port: u16, tls: bool| {
+            let (config, db) = (&config, &db);
+            async move {
+                let srv = crate::users::login_case::CustomServer::new("imap.example.org", port, tls);
+                crate::users::login_case::resolve(config, db, "erik@example.org", crate::users::login_case::Scope::Custom(srv))
+                    .await
+                    .unwrap()
+                    .hash
+            }
+        };
+        assert_eq!(resolve(993, true).await, hash);
+        assert_ne!(resolve(143, false).await, hash, "bound to port 993 with TLS only");
         let log = server::with_server_db(&db, |c| server::list_admin_log(c, 10)).await.unwrap();
         assert_eq!(log[0].action, "bind_host");
+    }
+
+    /// `bind-host` would hand a directory with two-step verification, or one
+    /// the configured server's sign-in uses, to another server whose own
+    /// password alone opens it. Before: done without a word. Now: refused
+    /// without --force, saying what would happen.
+    #[tokio::test]
+    async fn bind_host_wants_force_for_a_directory_with_two_step_or_in_use() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().to_str().unwrap();
+        let config: crate::config::AppConfig = figment::Figment::new()
+            .merge(("data_dir", data))
+            .merge(("imap_host", "imap.example.com"))
+            .merge(("allow_custom_mail_servers", true))
+            .extract()
+            .unwrap();
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let hash = crate::auth::user_data::hash_email("erik@example.com");
+        crate::auth::user_data::provision_user_data(data, &hash).unwrap();
+        let conn = rusqlite::Connection::open(std::path::Path::new(data).join(&hash).join("db.sqlite")).unwrap();
+        crate::db::mfa::upsert_totp_secret(&conn, &[1u8; 16], &[2u8; 12]).unwrap();
+        let bind = |extra: &[&str]| {
+            let mut a = vec!["bind-host", "erik@example.com", "imap.example.org"];
+            a.extend_from_slice(extra);
+            args(&a)
+        };
+        assert_eq!(server_db_cli(&config, &bind(&[])).await, 1, "two-step verification");
+        crate::db::mfa::delete_totp(&conn).unwrap();
+        let db = ServerDb::open(data).unwrap();
+        crate::users::record_login(&db, "erik@example.com", &hash).await;
+        assert_eq!(server_db_cli(&config, &bind(&["--port", "143", "--plain"])).await, 1, "the configured server's");
+        let bound = server::with_server_db(&db, server::custom_host_hashes).await.unwrap();
+        assert!(bound.is_empty(), "nothing bound");
+        assert_eq!(server_db_cli(&config, &bind(&["--port", "143", "--plain", "--force"])).await, 0);
+        assert_eq!(server_db_cli(&config, &bind(&["--port"])).await, 2);
     }
 
     async fn forget_in(mode: &str) -> Vec<String> {

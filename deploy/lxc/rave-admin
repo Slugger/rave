@@ -155,6 +155,12 @@ rave_dir() {
   rave_cli user-dir "$1"
 }
 
+# Every Rave data directory of the login on disk (another spelling's too), one per
+# line: removing a user removes them all, so none is left for a later user of the login.
+rave_dirs() {
+  rave_cli user-dirs "$1"
+}
+
 # A home that may be removed: below the mail root, not the root itself.
 removable_home() {
   [[ $1 == "$MAIL_ROOT"/?* && $1 != *..* ]]
@@ -377,8 +383,9 @@ cmd_export() {
   echo "Wrote $out ($(du -h "$out" | cut -f1))."
 }
 
+# remove_user <login> <home> <rave dirs, one per line> forget|purged
 remove_user() {
-  local login=$1 home=$2 rdir=$3 record=$4
+  local login=$1 home=$2 rdirs=$3 record=$4 rdir
   if user_exists "$login"; then directory_request delete "$login"; fi
   user_exists "$login" && die "$login is still in the user list"
   if [[ -n $home ]] && removable_home "$home"; then
@@ -388,10 +395,13 @@ remove_user() {
   local was_active=0
   systemctl is-active -q rave && was_active=1
   ((was_active)) && systemctl stop rave
-  case $rdir in
-    "$DATA_DIR"/????????????????????????????????????????????????????????????????) rm -rf -- "$rdir" ;;
-    *) note "not removing unexpected Rave directory $rdir" ;;
-  esac
+  while IFS= read -r rdir; do
+    [[ -n $rdir ]] || continue
+    case $rdir in
+      "$DATA_DIR"/????????????????????????????????????????????????????????????????) rm -rf -- "$rdir" ;;
+      *) note "not removing unexpected Rave directory $rdir" ;;
+    esac
+  done <<<"$rdirs"
   rave_cli server-db "$record" "$login" >/dev/null
   if ((was_active)); then
     systemctl start rave
@@ -403,11 +413,11 @@ remove_user() {
 }
 
 cmd_deluser() {
-  local login=${1:-} home rdir answer
+  local login=${1:-} home rdirs answer
   check_login "$login"
   user_exists "$login" || die "no user $login (rave-admin list)"
   home=$(user_home "$login")
-  rdir=$(rave_dir "$login")
+  rdirs=$(rave_dirs "$login")
   echo "This removes $login:"
   echo "  - the login from the user list"
   if removable_home "$home"; then
@@ -415,7 +425,13 @@ cmd_deluser() {
   else
     echo "  - (their mail in $home is kept: it is not a per-user directory)"
   fi
-  echo "  - their Rave data (settings, connected accounts, search index): $rdir"
+  if [[ -n $rdirs ]]; then
+    echo "  - their Rave data (settings, connected accounts, search index):"
+    sed 's/^/      /' <<<"$rdirs"
+    if (($(wc -l <<<"$rdirs") > 1)); then
+      echo "    (more than one: Rave kept another spelling of the login apart)"
+    fi
+  fi
   echo "Rave restarts for a moment; nobody else is signed out."
   if ((!YES)); then
     [[ -t 0 ]] || die "no terminal to confirm; use --yes"
@@ -424,7 +440,7 @@ cmd_deluser() {
     read -r -p "Type the login to remove it for good: " answer
     [[ $answer == "$login" ]] || die "not removed"
   fi
-  remove_user "$login" "$home" "$rdir" forget
+  remove_user "$login" "$home" "$rdirs" forget
   echo "Removed $login."
 }
 
@@ -447,7 +463,7 @@ cmd_restore() {
 purge_one() {
   local login=$1 home=""
   if user_exists "$login"; then home=$(user_home "$login"); fi
-  remove_user "$login" "$home" "$(rave_dir "$login")" purged
+  remove_user "$login" "$home" "$(rave_dirs "$login")" purged
   echo "Purged $login."
 }
 
@@ -627,7 +643,8 @@ prune() {
 #     not apply here (nothing recorded; it is looked at again next time), and
 #     anything else when it failed.
 MIGRATIONS_STATE=$CONF_DIR/config-migrations
-MIGRATIONS=(dovecot-rave-flags)
+MIGRATIONS=(dovecot-rave-flags caddy-real-ip)
+CADDYFILE=$ROOT/etc/caddy/Caddyfile
 
 # The text install.sh writes too (in its dovecot.conf and rave-flags.sieve
 # heredocs): deploy/lxc/test.sh checks the two are the same.
@@ -746,6 +763,61 @@ migrate_dovecot_rave_flags() {
   if ((conf_changed || script_changed)); then
     reload_dovecot || return 1
     mlog "fetched mail now keeps its read, starred and answered state over LMTP"
+  fi
+  return 0
+}
+
+# The lines install.sh puts in its Caddyfile's reverse_proxy block (deploy/lxc/test.sh
+# checks the two are the same).
+caddy_real_ip_lines() {
+  cat <<'EOF'
+		# Replaces any X-Real-IP the client sent, for software that reads it.
+		# Rave reads X-Forwarded-For (from the right) unless CLIENT_IP_HEADER is set.
+		header_up X-Real-IP {remote_host}
+EOF
+}
+
+# After 0.8.0: Caddy sets X-Real-IP (it passed on one the client sent). Rave no longer
+# reads it unless CLIENT_IP_HEADER says so; other software behind the proxy may.
+migrate_caddy_real_ip() {
+  local conf=$CADDYFILE backup tmp
+  [[ -f $conf ]] || return 3
+  if ! grep -q 'Written by Rave' "$conf"; then
+    note "config: $conf is not the one install.sh wrote; if it proxies Rave, add this to its reverse_proxy block:"
+    caddy_real_ip_lines | sed 's/^[[:space:]]*/    /' >&2
+    return 3
+  fi
+  grep -Eq '^[[:space:]]*header_up[[:space:]]+X-Real-IP[[:space:]]' "$conf" && return 0
+  if ! grep -Eq '^[[:space:]]*reverse_proxy[[:space:]]+[^[:space:]{]+[[:space:]]*$' "$conf"; then
+    note "config: no plain reverse_proxy line in $conf; add this to its reverse_proxy block yourself:"
+    caddy_real_ip_lines | sed 's/^[[:space:]]*/    /' >&2
+    return 3
+  fi
+  backup=$conf.before-real-ip-$(date +%Y%m%d-%H%M%S)
+  cp -p "$conf" "$backup"
+  tmp=$(mktemp "$(dirname "$conf")/.Caddyfile.XXXXXX")
+  cp -p "$conf" "$tmp"
+  LINES=$(caddy_real_ip_lines) awk '
+    !done && /^[[:space:]]*reverse_proxy[[:space:]]+[^[:space:]{]+[[:space:]]*$/ {
+      sub(/[[:space:]]*$/, "")
+      indent = $0; sub(/[^[:space:]].*$/, "", indent)
+      print $0 " {"; print ENVIRON["LINES"]; print indent "}"; done = 1; next
+    }
+    { print }' "$conf" >"$tmp"
+  mv -f "$tmp" "$conf"
+  if command -v caddy >/dev/null && ! caddy validate --adapter caddyfile --config "$conf" >/dev/null 2>&1; then
+    note "config: Caddy does not accept $conf with X-Real-IP; putting the previous file back"
+    cp -p "$backup" "$conf"
+    return 1
+  fi
+  mlog "Caddy now sets X-Real-IP (the file before: $backup)"
+  if systemctl is-active -q caddy 2>/dev/null; then
+    if systemctl reload caddy 2>/dev/null; then
+      mlog "reloaded Caddy"
+    else
+      note "Caddy did not reload (journalctl -u caddy)"
+      return 1
+    fi
   fi
   return 0
 }

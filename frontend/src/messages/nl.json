@@ -2296,6 +2296,7 @@
       "calendarServerFailed": "De agendaserver heeft de wijziging niet geaccepteerd ({detail}).",
       "passkeyRequired": "Bevestig met je toegangssleutel",
       "accountNeedsAdmin": "Dit account kan pas inloggen nadat een beheerder ernaar heeft gekeken.",
+      "loginNotAddress": "Log in met je volledige e-mailadres.",
       "totpAlreadyEnrolled": "Er is al een authenticator-app ingesteld. Verwijder die eerst."
     }
   },

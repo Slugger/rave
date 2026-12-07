@@ -2296,6 +2296,7 @@
       "calendarServerFailed": "El servidor de calendario no aceptó el cambio ({detail}).",
       "passkeyRequired": "Confirma con tu llave de acceso",
       "accountNeedsAdmin": "Esta cuenta no puede iniciar sesión hasta que un administrador la haya revisado.",
+      "loginNotAddress": "Inicia sesión con tu dirección de correo electrónico completa.",
       "totpAlreadyEnrolled": "Ya hay una aplicación de autenticación configurada. Quítala primero."
     }
   },

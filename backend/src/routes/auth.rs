@@ -268,7 +268,10 @@ pub async fn login(
         services.mfa_crypto.clone(),
         services.db_pool_manager.clone(),
     );
-    if body.email.trim().is_empty() || body.password.trim().is_empty() {
+    // The login as typed, without the spaces around it: the one sent to the
+    // mail server and keyed by everywhere below.
+    body.email = body.email.trim().to_string();
+    if body.email.is_empty() || body.password.trim().is_empty() {
         return (
             StatusCode::BAD_REQUEST,
             [("content-type", "application/json")],
@@ -288,7 +291,19 @@ pub async fn login(
         Ok(s) => s,
         Err((status, msg)) => return server_config_error(status, msg),
     };
-    let scope = Scope::for_host(&config, &server.imap_host);
+    if config.login_require_address && !login_case::is_address(&body.email) {
+        log_failed_login(client_ip, &body.email, "not_an_address");
+        return json_error(StatusCode::BAD_REQUEST, crate::error::codes::LOGIN_NOT_ADDRESS, "Sign in with your full email address");
+    }
+    let scope = Scope::for_server(&config, &server.imap_host, server.imap_port, server.imap_tls);
+    // The password goes to that server: not in the clear to one the
+    // operator did not configure, unless allowed.
+    if scope != Scope::Configured && !server.imap_tls && !config.custom_servers_allow_plain_imap {
+        return server_config_error(
+            StatusCode::FORBIDDEN,
+            "Only encrypted (TLS) connections can be used to another mail server".to_string(),
+        );
+    }
 
     // A user directory names who may sign in, in which spelling, and only
     // on the configured server (custom servers are refused at start with
@@ -338,6 +353,10 @@ pub async fn login(
     };
     let user_hash = resolved.hash.clone();
     let source = totp::source_key(client_ip);
+    if resolved.exists {
+        // Marked deleted by a deletion or move that failed: it is still here.
+        db_pool_manager.gate().recover(&user_hash);
+    }
 
     // Check two-step verification before touching IMAP so that the "MFA
     // required" response does not confirm password validity.
@@ -403,7 +422,7 @@ pub async fn login(
             let challenge = if keys.is_empty() {
                 None
             } else {
-                crate::routes::mfa::sign_in_challenge(&services.passkey_service, &user_hash, &keys)
+                crate::routes::mfa::sign_in_challenge(&services.passkey_service, &user_hash, &keys, &source)
             };
             let mut methods = Vec::new();
             if challenge.is_some() {
@@ -458,24 +477,23 @@ pub async fn login(
                 }
             }
 
+            // The lock is read again with the comparison (`totp::check_code`):
+            // requests sent side by side all passed the check above.
             let src = source.clone();
-            let verify_result = db::pool::with_user_db(&db_pool_manager, &user_hash, move |conn| {
-                let ok = totp::verify_and_record(conn, &secret, &code)?;
-                if ok {
-                    totp::record_success(conn, &src)?;
-                } else {
-                    totp::record_source_failure(conn, &src)?;
-                }
-                Ok(ok)
-            })
-            .await;
+            let verify_result =
+                db::pool::with_user_db(&db_pool_manager, &user_hash, move |conn| totp::check_code(conn, &secret, &code, &src))
+                    .await;
 
             match verify_result {
-                Ok(true) => {
+                Ok(totp::CodeCheck::Accepted) => {
                     return create_login_session(body, server, &services, &client, &resolved, AuthMethod::PasswordTotp).await;
                 }
-                Ok(false) => {
+                Ok(totp::CodeCheck::Rejected) => {
                     log_failed_login(client_ip, &body.email, "invalid_totp");
+                    return unauthorized_response();
+                }
+                Ok(totp::CodeCheck::LockedOut) => {
+                    log_failed_login(client_ip, &body.email, "totp_locked_out");
                     return unauthorized_response();
                 }
                 Err(e) => {
@@ -773,7 +791,7 @@ async fn create_login_session(
                 "email": body.email,
                 "imapHost": server.imap_host,
                 "smtpHost": server.smtp_host,
-                "isAdmin": is_admin(config, &body.email, &server.imap_host),
+                "isAdmin": is_admin(config, &body.email, &server.imap_host, server.imap_port, server.imap_tls),
                 "mustChangePassword": db_pool_manager.flags().must_change(&body.email),
             }
         })
@@ -826,7 +844,7 @@ pub async fn get_session(
         [("content-type", "application/json")],
         serde_json::json!({ "user": {
             "email": session.email,
-            "isAdmin": is_admin(&config, &session.email, &session.imap_host),
+            "isAdmin": is_admin(&config, &session.email, &session.imap_host, session.imap_port, session.imap_tls),
             "mustChangePassword": must_change,
         } })
         .to_string(),
@@ -838,8 +856,8 @@ pub async fn get_session(
 /// RAVE_ADMINS on a server with a user directory, and signed in to the
 /// configured mail server. Display only; the admin routes check again on
 /// every request.
-pub(crate) fn is_admin(config: &AppConfig, login: &str, imap_host: &str) -> bool {
-    config.user_directory_command.is_some() && config.is_configured_server(imap_host) && config.is_admin(login)
+pub(crate) fn is_admin(config: &AppConfig, login: &str, imap_host: &str, imap_port: u16, imap_tls: bool) -> bool {
+    config.user_directory_command.is_some() && config.is_configured_server(imap_host, imap_port, imap_tls) && config.is_admin(login)
 }
 
 pub async fn list_accounts(
@@ -897,7 +915,7 @@ pub async fn list_accounts(
                     "email": valid_session.email,
                     "imapHost": valid_session.imap_host,
                     "smtpHost": valid_session.smtp_host,
-                    "isAdmin": is_admin(&config, &valid_session.email, &valid_session.imap_host),
+                    "isAdmin": is_admin(&config, &valid_session.email, &valid_session.imap_host, valid_session.imap_port, valid_session.imap_tls),
                     "mustChangePassword": db_pool_manager.flags().must_change(&valid_session.email),
                 }));
             } else {

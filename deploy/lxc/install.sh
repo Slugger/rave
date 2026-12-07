@@ -648,6 +648,7 @@ USER_DIRECTORY_COMMAND=$HELPER
 DOVEADM_API_URL=http://127.0.0.1:8080/doveadm/v1
 DOVEADM_API_KEY_FILE=$KEY_FILE
 LOGIN_CASE=lower
+LOGIN_REQUIRE_ADDRESS=true
 RAVE_ADMIN_REQUIRE_2FA=$RAVE_ADMIN_REQUIRE_2FA
 # ---- END managed by install.sh ----
 EOF
@@ -810,7 +811,11 @@ if [[ $RAVE_HTTPS == caddy ]]; then
 # for $RAVE_DOMAIN: its DNS must point here and ports 80 and 443 be open.
 $RAVE_DOMAIN {
 	encode zstd gzip
-	reverse_proxy 127.0.0.1:$RAVE_PORT
+	reverse_proxy 127.0.0.1:$RAVE_PORT {
+		# Replaces any X-Real-IP the client sent, for software that reads it.
+		# Rave reads X-Forwarded-For (from the right) unless CLIENT_IP_HEADER is set.
+		header_up X-Real-IP {remote_host}
+	}
 }
 EOF
   else

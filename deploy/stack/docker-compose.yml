@@ -96,6 +96,9 @@ services:
       # Dovecot lower-cases logins (auth_username_format), so "Anna@" and
       # "anna@" are one mailbox; Rave keeps one data directory for them too.
       LOGIN_CASE: lower
+      # Logins are full addresses (Dovecot would also take "anna" for
+      # anna@<domain> with a default realm; that would be another person to Rave).
+      LOGIN_REQUIRE_ADDRESS: "true"
       DATA_DIR: /data
       RUST_LOG: ${RUST_LOG:-info,tantivy=warn,async_imap=warn}
     volumes:

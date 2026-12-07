@@ -211,6 +211,18 @@ impl SessionStore {
         self.restore_unless(browser_id, account_id, token, |_| false)
     }
 
+    /// What was saved of a session that is not in memory (after a restart),
+    /// if its browser and account match, without restoring it: so the caller
+    /// can look things up (asynchronously) before deciding with
+    /// [`Self::restore_unless`].
+    pub fn peek_persisted(&self, browser_id: &str, account_id: &str, token: &str) -> Option<PersistedSession> {
+        if self.account_to_session.contains_key(account_id) {
+            return None;
+        }
+        let saved = self.persist.as_ref()?.load(token, self.timeout)?;
+        (saved.browser_id == browser_id && saved.account_id == account_id).then_some(saved)
+    }
+
     /// As `restore`, but a session `refused` (given what was saved of it) is
     /// deleted instead: a user disabled since it was saved, or one saved
     /// under another directory than sign-in would use now.
@@ -231,7 +243,7 @@ impl SessionStore {
         }
         if refused(&saved) {
             p.delete(token);
-            tracing::info!("Persisted session not restored (user disabled, or data directory renamed by LOGIN_CASE)");
+            tracing::info!("Persisted session not restored (user disabled, or not the data directory sign-in gives its login now)");
             return false;
         }
 

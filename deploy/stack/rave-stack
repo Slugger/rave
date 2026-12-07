@@ -166,6 +166,12 @@ rave_dir() {
   rave_run /app/rav-email-server user-dir "$1" | tr -d '\r'
 }
 
+# Every Rave data directory of the login on disk (another spelling's too), one per
+# line: removing a user removes them all, so none is left for a later user of the login.
+rave_dirs() {
+  rave_run /app/rav-email-server user-dirs "$1" | tr -d '\r'
+}
+
 # A home that may be removed: below /srv/vmail and not the volume itself
 # (a single-user setup whose home is the whole mail volume).
 removable_home() {
@@ -323,9 +329,9 @@ cmd_deluser() {
   check_login "$login"
   require_running
   user_exists "$login" || die "no user $login (./rave-stack list)"
-  local home rdir answer
+  local home rdirs answer
   home=$(user_home "$login")
-  rdir=$(rave_dir "$login")
+  rdirs=$(rave_dirs "$login")
   echo "This removes $login:"
   echo "  - the login from the user list"
   if removable_home "$home"; then
@@ -333,7 +339,13 @@ cmd_deluser() {
   else
     echo "  - (their mail in $home is kept: it is not a per-user directory)"
   fi
-  echo "  - their Rave data (settings, connected accounts, search index): $rdir"
+  if [[ -n $rdirs ]]; then
+    echo "  - their Rave data (settings, connected accounts, search index):"
+    sed 's/^/      /' <<<"$rdirs"
+    if (($(wc -l <<<"$rdirs") > 1)); then
+      echo "    (more than one: Rave kept another spelling of the login apart)"
+    fi
+  fi
   echo "Rave restarts for a moment while its data is removed; nobody else is signed out."
   if ((!YES)); then
     [[ -t 0 ]] || die "no terminal to confirm; use --yes"
@@ -345,14 +357,15 @@ cmd_deluser() {
     [[ $answer == "$login" ]] || die "not removed"
   fi
 
-  remove_user "$login" "$home" "$rdir" forget
+  remove_user "$login" "$home" "$rdirs" forget
   echo "Removed $login."
 }
 
-# remove_user <login> <home> <rave dir> forget|purged: the login, the home and
-# the Rave data, then Rave's record (server-db forget or purged, which logs it).
+# remove_user <login> <home> <rave dirs, one per line> forget|purged: the login,
+# the home and the Rave data, then Rave's record (server-db forget or purged,
+# which logs it).
 remove_user() {
-  local login=$1 home=$2 rdir=$3 record=$4
+  local login=$1 home=$2 rdirs=$3 record=$4 rdir
   edit_passwd '$1 != u { print }' "$login"
   user_exists "$login" && die "$login is still in the user list"
   if [[ -n $home ]] && removable_home "$home"; then
@@ -361,7 +374,10 @@ remove_user() {
   # Rave holds the user's database and fetch tasks in memory: stop it while
   # the directory goes.
   dc stop rave >/dev/null
-  rave_run sh -c 'case "$0" in /data/????????????????????????????????????????????????????????????????) rm -rf -- "$0" ;; *) echo "refusing to remove $0" >&2; exit 1 ;; esac' "$rdir"
+  while IFS= read -r rdir; do
+    [[ -n $rdir ]] || continue
+    rave_run sh -c 'case "$0" in /data/????????????????????????????????????????????????????????????????) rm -rf -- "$0" ;; *) echo "refusing to remove $0" >&2; exit 1 ;; esac' "$rdir"
+  done <<<"$rdirs"
   # And Rave's record of them (created by, disabled, ...); the administrators'
   # log keeps its entries and notes the removal.
   rave_run /app/rav-email-server server-db "$record" "$login" >/dev/null
@@ -395,7 +411,7 @@ cmd_restore() {
 # purge_one <login>: what the daily job in Rave does after the grace period,
 # and the home directory too (the web leaves an empty one behind).
 purge_one() {
-  local login=$1 home="" rdir
+  local login=$1 home="" rdirs
   if user_exists "$login"; then
     home=$(user_home "$login")
   else
@@ -403,8 +419,8 @@ purge_one() {
     # cannot say where the home is any more; it holds no mail.
     echo "$login is no longer in the user list; removing what is left."
   fi
-  rdir=$(rave_dir "$login")
-  remove_user "$login" "$home" "$rdir" purged
+  rdirs=$(rave_dirs "$login")
+  remove_user "$login" "$home" "$rdirs" purged
   echo "Purged $login."
 }
 

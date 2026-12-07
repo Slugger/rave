@@ -2296,6 +2296,7 @@
       "calendarServerFailed": "Kalenderservern tog inte emot ändringen ({detail}).",
       "passkeyRequired": "Bekräfta med din nyckel",
       "accountNeedsAdmin": "Kontot kan inte logga in förrän en administratör har tittat på det.",
+      "loginNotAddress": "Logga in med hela din e-postadress.",
       "totpAlreadyEnrolled": "En autentiseringsapp är redan inställd. Ta bort den först."
     }
   },

@@ -28,11 +28,17 @@ pub struct PendingRegistration {
     pub created_at: Instant,
 }
 
+/// The error of a ceremony refused because too many are waiting
+/// (`second_factor::MAX_PENDING`).
+pub const BUSY: &str = "Too many passkey ceremonies are waiting; try again later";
+
 /// In-flight authentication ceremony state, keyed by client nonce.
 pub struct PendingAuthentication {
     /// None for anti-enumeration fake challenges - finish_authentication rejects these immediately.
     pub state: Option<PasskeyAuthentication>,
     pub email: String,
+    /// Who asked for it (`mfa::totp::source_key`).
+    pub source: String,
     /// Maps base64url credential ID -> prf_salt for this user's enrolled keys.
     pub cred_salts: HashMap<String, Vec<u8>>,
     pub created_at: Instant,
@@ -152,7 +158,9 @@ impl PasskeyService {
         });
 
         let nonce = Self::generate_nonce();
-        super::second_factor::make_room(&self.pending_reg, |p| p.user_hash == user_hash, |p| p.created_at, CEREMONY_TTL);
+        if !super::second_factor::make_room(&self.pending_reg, |p| p.user_hash == user_hash, |p| p.created_at, CEREMONY_TTL) {
+            return Err(BUSY.to_string());
+        }
         self.pending_reg.insert(nonce.clone(), PendingRegistration {
             state,
             user_hash: user_hash.to_string(),
@@ -205,6 +213,7 @@ impl PasskeyService {
         email: String,
         passkeys: &[Passkey],
         cred_salts: HashMap<String, Vec<u8>>,
+        source: &str,
     ) -> Result<(String, serde_json::Value), String> {
         let wbn = self.webauthn.as_ref().ok_or("Passkeys not configured")?;
 
@@ -231,10 +240,13 @@ impl PasskeyService {
         });
 
         let nonce = Self::generate_nonce();
-        self.make_room_for_login(&email);
+        if !self.make_room_for_login(&email, source) {
+            return Err(BUSY.to_string());
+        }
         self.pending_auth.insert(nonce.clone(), PendingAuthentication {
             state: Some(state),
             email,
+            source: source.to_string(),
             cred_salts,
             created_at: Instant::now(),
         });
@@ -256,6 +268,7 @@ impl PasskeyService {
         &self,
         email: String,
         rp_id: &str,
+        source: &str,
     ) -> (String, serde_json::Value) {
         let mut challenge = [0u8; 32];
         rand::rng().fill_bytes(&mut challenge);
@@ -285,13 +298,16 @@ impl PasskeyService {
         });
 
         let nonce = Self::generate_nonce();
-        self.make_room_for_login(&email);
-        self.pending_auth.insert(nonce.clone(), PendingAuthentication {
-            state: None,
-            email,
-            cred_salts: HashMap::new(),
-            created_at: Instant::now(),
-        });
+        // When full, nothing is kept (complete refuses any answer to it anyway).
+        if self.make_room_for_login(&email, source) {
+            self.pending_auth.insert(nonce.clone(), PendingAuthentication {
+                state: None,
+                email,
+                source: source.to_string(),
+                cred_salts: HashMap::new(),
+                created_at: Instant::now(),
+            });
+        }
 
         (nonce, options)
     }
@@ -301,16 +317,17 @@ impl PasskeyService {
     /// Returns `(AuthenticationResult, prf_salt)` where `prf_salt` is the salt for
     /// the credential that was used, so the caller can derive the AES key.
     /// Passwordless sign-in challenges are made for any address before
-    /// anything is checked: a few per address, the oldest replaced, and the
-    /// map bounded (see `second_factor::make_room`).
-    fn make_room_for_login(&self, email: &str) {
+    /// anything is checked: a few per address and source, that source's
+    /// oldest replaced, and the map bounded (see `second_factor::make_room`).
+    #[must_use]
+    fn make_room_for_login(&self, email: &str, source: &str) -> bool {
         let email = email.trim().to_lowercase();
         super::second_factor::make_room(
             &self.pending_auth,
-            |p| p.email.trim().eq_ignore_ascii_case(&email),
+            |p| p.source == source && p.email.trim().to_lowercase() == email,
             |p| p.created_at,
             CEREMONY_TTL,
-        );
+        )
     }
 
     /// Begin a re-authentication with the user's passwordless passkeys (when
@@ -321,7 +338,9 @@ impl PasskeyService {
             wbn.start_passkey_authentication(passkeys).map_err(|e| format!("start_passkey_authentication: {e}"))?;
         let options = serde_json::to_value(&rcr).map_err(|e| format!("serialize request options: {e}"))?;
         let nonce = Self::generate_nonce();
-        super::second_factor::make_room(&self.pending_reauth, |p| p.user_hash == user_hash, |p| p.created_at, CEREMONY_TTL);
+        if !super::second_factor::make_room(&self.pending_reauth, |p| p.user_hash == user_hash, |p| p.created_at, CEREMONY_TTL) {
+            return Err(BUSY.to_string());
+        }
         self.pending_reauth.insert(
             nonce.clone(),
             PendingReauth { state, user_hash: user_hash.to_string(), created_at: Instant::now() },
@@ -509,18 +528,45 @@ mod tests {
         assert!(extract_prf_output(&json).is_none());
     }
 
+    /// Passwordless sign-in challenges are made for anyone before anything
+    /// is checked. Before: five per address, so others asking replaced the
+    /// owner's. Now five per address and source; others' are left alone, and
+    /// a full map refuses new ones instead of evicting.
     #[test]
-    fn passwordless_sign_in_challenges_are_capped_per_address() {
+    fn passwordless_sign_in_challenges_are_capped_per_address_and_source() {
         let config: AppConfig = figment::Figment::new().extract().unwrap();
         let svc = PasskeyService::from_config(&config).unwrap();
-        for _ in 0..20 {
-            svc.begin_authentication_fake("Erik@example.com".into(), "localhost");
-            svc.begin_authentication_fake("erik@example.com".into(), "localhost");
+        let (owner, _) = svc.begin_authentication_fake("erik@example.com".into(), "localhost", "192.0.2.1");
+        for n in 0..20 {
+            svc.begin_authentication_fake("Erik@example.com".into(), "localhost", "198.51.100.7");
+            svc.begin_authentication_fake("erik@example.com".into(), "localhost", &format!("203.0.113.{n}"));
         }
-        svc.begin_authentication_fake("frida@example.com".into(), "localhost");
-        let count = |who: &str| svc.pending_auth.iter().filter(|e| e.email.eq_ignore_ascii_case(who)).count();
-        assert_eq!(count("erik@example.com"), super::super::second_factor::MAX_PER_ACCOUNT);
-        assert_eq!(count("frida@example.com"), 1, "another address keeps its own");
+        svc.begin_authentication_fake("frida@example.com".into(), "localhost", "198.51.100.7");
+        let count = |who: &str, from: &str| {
+            svc.pending_auth.iter().filter(|e| e.email.eq_ignore_ascii_case(who) && e.source == from).count()
+        };
+        assert_eq!(count("erik@example.com", "198.51.100.7"), super::super::second_factor::MAX_PER_SOURCE);
+        assert!(svc.pending_auth.contains_key(&owner), "the owner's challenge is still there");
+        assert_eq!(count("frida@example.com", "198.51.100.7"), 1, "another address keeps its own");
+
+        // Full: a new one is refused, nobody's is evicted.
+        let before = svc.pending_auth.len();
+        let filler = svc.pending_auth.get(&owner).map(|e| e.created_at).unwrap();
+        for n in before..super::super::second_factor::MAX_PENDING {
+            svc.pending_auth.insert(
+                format!("filler-{n}"),
+                PendingAuthentication {
+                    state: None,
+                    email: format!("u{n}@example.com"),
+                    source: format!("s{n}"),
+                    cred_salts: HashMap::new(),
+                    created_at: filler,
+                },
+            );
+        }
+        let (refused, _) = svc.begin_authentication_fake("new@example.com".into(), "localhost", "192.0.2.99");
+        assert!(!svc.pending_auth.contains_key(&refused));
+        assert!(svc.pending_auth.contains_key(&owner));
     }
 
     #[test]

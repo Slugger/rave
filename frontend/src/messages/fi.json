@@ -2296,6 +2296,7 @@
       "calendarServerFailed": "Kalenteripalvelin ei hyväksynyt muutosta ({detail}).",
       "passkeyRequired": "Vahvista pääsyavaimellasi",
       "accountNeedsAdmin": "Tilille ei voi kirjautua ennen kuin ylläpitäjä on tarkistanut sen.",
+      "loginNotAddress": "Kirjaudu sisään koko sähköpostiosoitteellasi.",
       "totpAlreadyEnrolled": "Todennussovellus on jo käytössä. Poista se ensin."
     }
   },

@@ -27,7 +27,8 @@ The essentials:
 | `SMTP_CONNECT_HOST`          | `SMTP_HOST`   | TCP address for SMTP connections to `SMTP_HOST`, same rationale as `IMAP_CONNECT_HOST` |
 | `TLS_ENABLED`                | `true`        | Enable TLS for mail connections                                                |
 | `TLS_CA_CERT_PATH`           | none          | PEM certificate to trust in-process, for self-signed mail server certs. Trusted in addition to the system roots (host names still checked) for the main mail server, other accounts (fetch IMAP) and identities sending through another SMTP server, e.g. a local Proton Mail Bridge (see [docs/other-accounts.md](other-accounts.md#proton-mail-bridge)) |
-| `ALLOW_CUSTOM_MAIL_SERVERS`  | `false`       | If `true`, users may sign in to a mail server of their own choosing (overriding `IMAP_HOST`/`SMTP_HOST` in the sign-in form). A login on another server than `IMAP_HOST` gets a data directory bound to that login *and* that server, never the configured server's data for the same address (anyone can run a mail server that accepts any password), and never administration. Cannot be combined with `USER_DIRECTORY_COMMAND` (Rave refuses to start). The default was `true` up to 0.8; see [Custom mail servers](#custom-mail-servers) |
+| `ALLOW_CUSTOM_MAIL_SERVERS`  | `false`       | If `true`, users may sign in to a mail server of their own choosing (overriding `IMAP_HOST`/`SMTP_HOST` in the sign-in form). A login on another server than the configured one (`IMAP_HOST`, `IMAP_PORT` and `TLS_ENABLED` together: the same host on another port is another server) gets a data directory bound to that login *and* that server, never the configured server's data for the same address (anyone can run a mail server that accepts any password), and never administration. Cannot be combined with `USER_DIRECTORY_COMMAND` (Rave refuses to start). The default was `true` up to 0.8; see [Custom mail servers](#custom-mail-servers) |
+| `CUSTOM_SERVERS_ALLOW_PLAIN_IMAP` | `false`  | With `ALLOW_CUSTOM_MAIL_SERVERS`: also allow plain (unencrypted) IMAP to a custom server. Off, such a sign-in is refused (403): the password would cross the network in the clear. The configured server uses `TLS_ENABLED` as set |
 | `SESSION_TIMEOUT_HOURS`      | `24`          | Session expiry in hours                                                        |
 | `STATIC_DIR`                 | `./static`    | Frontend static files directory                                                |
 | `ENVIRONMENT`                | `development` | `production` marks session cookies `Secure` and refuses cross-origin requests: use it behind HTTPS. Over plain HTTP the browser drops those cookies, so `development` is what makes a quick test work |
@@ -36,14 +37,16 @@ The essentials:
 | `SIEVE_PORT`                 | `4190`        | ManageSieve server port                                                        |
 | `RSPAMD_URL`                 | none          | Base URL for rspamd's HTTP API; enables spam/ham training when set             |
 | `LINK_PROXY_ENABLED`         | `false`       | Rewrite links in rendered emails through an HMAC-signed proxy                  |
-| `TRUSTED_PROXIES`            | none          | Comma-separated CIDRs whose forwarded headers are trusted: the client IP for rate limiting, and `X-Forwarded-Host`/`X-Forwarded-Proto` for the AI agents endpoint's `Origin` check |
+| `TRUSTED_PROXIES`            | none          | Comma-separated CIDRs whose forwarded headers are trusted: the client IP for rate limiting and the per-source two-step lockout, and `X-Forwarded-Host`/`X-Forwarded-Proto` for the AI agents endpoint's `Origin` check. List every proxy in front of Rave: `X-Forwarded-For` is read from the right, and the first address that is not in this list is the client ([reverse-proxy.md](reverse-proxy.md#the-clients-address)) |
+| `CLIENT_IP_HEADER`           | none          | A header the proxy sets to the client's address, read instead of `X-Forwarded-For` (for example `X-Real-IP` or `CF-Connecting-IP`), only from a proxy in `TRUSTED_PROXIES`. Name only a header your proxy always sets, replacing any the client sent: otherwise the client chooses its own address. Unset, `X-Real-IP` is ignored (up to 0.8 it was read first) |
 | `PASSWORD_CHANGE_COMMAND`    | none          | Helper program that changes mailbox passwords; enables Settings → Security → Password |
 | `PASSWORD_MIN_LENGTH`        | `8`           | Minimum length of a new password                                              |
 | `PASSWORD_CHANGE_TIMEOUT_SECS` | `10`        | Seconds the password helper (and the user directory helper) may run before it is killed |
 | `USER_DIRECTORY_COMMAND`     | none          | User directory helper (list, add, reset, disable, enable users); enables Settings → Administration → Users for `RAVE_ADMINS`. Also changes passwords when `PASSWORD_CHANGE_COMMAND` is unset |
 | `RAVE_ADMINS`                | none          | Administrators: logins, comma-separated (case does not matter). Only settable here, never from the web |
 | `RAVE_ADMIN_REQUIRE_2FA`     | `true`        | Administrators need two-step verification (an authenticator app or a passkey) before any admin route answers them (403 `ADMIN_2FA_REQUIRED`, also for re-authentication). Operators who reach Rave only on a private network may set it to `false`: then it is only recommended |
-| `LOGIN_CASE`                 | `exact`       | How Rave names the data directory of a login (two-step verification, passkeys, settings, the search index). Sign-in finds a person's directory whatever the case they type, in both modes, so another spelling never reaches the mailbox without its second factor; a new directory is named by the lower-case login. `exact`: a directory made earlier under another spelling (by older versions, which kept `Anna@` and `anna@` apart) stays where it is. `lower`: it is moved to the lower-case name at that person's next sign-in. When two directories could be the login's (or the one of the spelling typed lacks the two-step verification of another), sign-in is refused with `ACCOUNT_NEEDS_ADMIN` and the directories are logged: remove or merge the extra one (`rav-email-server user-dir <login>` shows which one sign-in uses). The login sent to the mail server is the one typed, or, with `USER_DIRECTORY_COMMAND`, the one the directory lists. Any other value stops Rave at start |
+| `LOGIN_CASE`                 | `exact`       | How Rave names the data directory of a login (two-step verification, passkeys, settings, the search index). Sign-in finds a person's directory whatever the case they type, in both modes, so another spelling never reaches the mailbox without its second factor; a new directory is named by the lower-case login. `exact`: a directory made earlier under another spelling (by older versions, which kept `Anna@` and `anna@` apart) stays where it is. `lower`: it is moved to the lower-case name at that person's next sign-in. When two directories could be the login's (or the one of the spelling typed lacks the two-step verification of another), sign-in is refused with `ACCOUNT_NEEDS_ADMIN` and the directories are logged: remove or merge the extra one (`rav-email-server user-dir <login>` shows which one sign-in uses). The login sent to the mail server is the one typed (without spaces around it), or, with `USER_DIRECTORY_COMMAND`, the one the directory lists, in its spelling. Logins are compared in Unicode lower case (`ÖRJAN@` is `örjan@`). See [One data directory per person](#one-data-directory-per-person). Any other value stops Rave at start |
+| `LOGIN_REQUIRE_ADDRESS`      | `false`       | Logins must be full addresses (`local@domain`); anything else is refused before the mail server is asked (400 `LOGIN_NOT_ADDRESS`). Set it when the mail server also accepts a bare name for an address (Dovecot's `auth_default_realm`) and there is no user directory: see [One data directory per person](#one-data-directory-per-person). The Docker stack and the LXC install set it |
 | `DOVEADM_API_URL`            | none          | Dovecot's doveadm HTTP API (e.g. `http://dovecot:8080/doveadm/v1`), with a key from `DOVEADM_API_KEY_FILE` (read on every use) or `DOVEADM_API_KEY`. Enables Export and Delete under Administration → Users: folders, Sieve scripts and purging go through the API; the export reads the Maildir files read-only at the paths it gives (the API cannot return 8-bit mail intact). See deploy/stack/README.md |
 | `DOVEADM_API_KEY_FILE`       | none          | File with the doveadm API key (the stack generates `/etc/dovecot/auth/doveadm-api.key`) |
 | `DOVEADM_API_KEY`            | none          | The doveadm API key itself, instead of a file |
@@ -164,28 +167,70 @@ Administrators cannot reset or disable themselves or each other in the web
 A disabled user stays disabled across restarts (Rave's own record in
 `DATA_DIR/server.sqlite`), even if the mail server would let them in.
 
+## One data directory per person
+
+Everything Rave keeps about a person, two-step verification included, is in
+one data directory, found from the login. Rave finds the same directory for
+every *case* of a login (`LOGIN_CASE`). It cannot know the other names a mail
+server accepts for the same mailbox: Dovecot with `auth_default_realm` takes
+`erik` for `erik@example.com`, and so do aliases in many setups. Each such
+name would be another person to Rave, with an empty directory, no second
+factor, and the mailbox behind it.
+
+The guarantee holds when either is true:
+
+- a **user directory** is configured (`USER_DIRECTORY_COMMAND`): only the
+  logins it lists sign in, in the listed spelling (the Docker stack and the
+  LXC install have one);
+- the **mail server accepts one spelling** of each user apart from case.
+  `LOGIN_REQUIRE_ADDRESS=true` covers the common case of a bare name for an
+  address; other aliases (`erik.ekblad@` for `erik@`) are the mail server's
+  configuration to avoid.
+
+Removing a user removes every data directory of the login (`rav-email-server
+user-dirs <login>` lists them). A directory still there after a login was
+removed (left by an older script, or a failed removal) is recorded and never
+given to a new user of the same login: sign-in to that login is refused
+(`ACCOUNT_NEEDS_ADMIN`) until it is removed from `DATA_DIR`.
+
 ## Custom mail servers
 
 `ALLOW_CUSTOM_MAIL_SERVERS=true` lets anyone sign in to Rave with an IMAP
 server of their own. Rave then cannot trust the address: whoever runs that
 server decides which passwords it accepts. So a login on another server than
-`IMAP_HOST` gets a data directory of its own, named by the login and the
+the configured one gets a data directory of its own, named by the login and the
 server together; signing in as `erik@example.com` against some other server
 never opens the data of `erik@example.com` on the configured one, nor its
-administration. A user directory (`USER_DIRECTORY_COMMAND`) and custom
-servers cannot be combined.
+administration. A server is its host, port and TLS setting together: the
+configured server is `IMAP_HOST`, `IMAP_PORT` and `TLS_ENABLED`, and the same
+host on another port (perhaps someone else's server on a shared machine) is
+another. Plain IMAP to a custom server is refused unless
+`CUSTOM_SERVERS_ALLOW_PLAIN_IMAP=true`. A user directory
+(`USER_DIRECTORY_COMMAND`) and custom servers cannot be combined.
 
 Up to 0.8 the data directory of such a login was named by the address alone.
 After the upgrade its owner starts with an empty directory (their mail is
 still on their server and syncs again; contacts, settings, drafts and passkeys
 kept by Rave are in the old directory). An operator who knows the directory
-is theirs binds it to their server:
+is theirs binds it to their server (port 993 with TLS unless `--port` and
+`--plain` say otherwise):
 
-    rav-email-server server-db bind-host erik@example.org imap.example.org
+    rav-email-server server-db bind-host erik@example.org imap.example.org [--port 993] [--plain]
 
 From then on sign-in to that server uses the old directory (logged as
-`bind_host` in the administrators' log). Passwordless passkeys sign in only
-to the configured server.
+`bind_host` in the administrators' log), and its sessions survive restarts.
+The command finds the directory named by the login, or one an earlier build
+bound to the host alone. It prints what will happen, and refuses without
+`--force` a directory that has two-step verification (that server's password
+alone would open it) or that the configured server's sign-in uses (that
+login would get a new, empty directory there). Passwordless passkeys sign in
+only to the configured server.
+
+At the first start of this version, Rave revokes the app and AI agent tokens
+of every directory the server database records as used with another mail
+server (logged). Sign-ins from 0.8 and older were not recorded: an operator
+who had custom servers on should revoke tokens and review users by hand (see
+the CHANGELOG).
 
 ## Public demo (`DEMO_MODE`)
 

@@ -244,7 +244,13 @@ pub async fn delete_user_data(ctx: &UserServices, user_hash: &str) -> Result<Shu
         .await
         .map_err(|e| format!("Removing the data failed: {e}"))
         .and_then(|r| r);
-    gate.end_delete(user_hash);
+    if removed.is_err() && std::fs::symlink_metadata(Path::new(&ctx.data_dir).join(user_hash)).is_ok() {
+        // Still there under the user's name: back to closed, so signing in
+        // works (a deleted mark over it would refuse that).
+        gate.abort_delete(user_hash);
+    } else {
+        gate.end_delete(user_hash);
+    }
     removed?;
     tracing::info!("User data deleted");
     Ok(report)

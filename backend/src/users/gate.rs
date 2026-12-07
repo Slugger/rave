@@ -49,6 +49,24 @@ impl UserGate {
         self.users.lock().unwrap_or_else(|e| e.into_inner()).insert(user_hash.to_string(), State::Deleted);
     }
 
+    /// The deletion (or move) failed and the directory is still there:
+    /// back to closed, so the user can sign in again (a `Deleted` state over
+    /// a directory that exists would refuse every sign-in until a restart).
+    pub fn abort_delete(&self, user_hash: &str) {
+        self.users.lock().unwrap_or_else(|e| e.into_inner()).insert(user_hash.to_string(), State::Closed);
+    }
+
+    /// Sign-in found the user's directory on disk although it was marked
+    /// deleted (a deletion or move that failed after the mark): closed
+    /// again, so its database can be read. A deletion running now is left
+    /// alone.
+    pub fn recover(&self, user_hash: &str) {
+        let mut users = self.users.lock().unwrap_or_else(|e| e.into_inner());
+        if users.get(user_hash) == Some(&State::Deleted) {
+            users.insert(user_hash.to_string(), State::Closed);
+        }
+    }
+
     /// The user signed in: open them again. False while their data is being
     /// deleted (the sign-in must wait).
     pub fn reopen(&self, user_hash: &str) -> bool {
@@ -97,5 +115,15 @@ mod tests {
         assert!(gate.reopen("ab"));
         assert!(!gate.is_closed("ab"));
         assert!(!gate.is_closed("cd"));
+
+        // A failed deletion goes back to closed, as does sign-in finding the directory.
+        assert!(gate.begin_delete("ef"));
+        gate.recover("ef");
+        assert!(gate.is_deleting("ef"), "not while it runs");
+        gate.abort_delete("ef");
+        assert!(gate.is_closed("ef") && !gate.is_deleted("ef"));
+        gate.end_delete("gh");
+        gate.recover("gh");
+        assert!(gate.is_closed("gh") && !gate.is_deleted("gh"));
     }
 }
