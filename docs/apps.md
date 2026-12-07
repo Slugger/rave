@@ -7,7 +7,7 @@ in what the operating system lets a web page do.
 
 <p align="center">
   <img src="screenshots/phone-list.webp" alt="Rave on a phone: the message list" width="22%">
-  <img src="screenshots/desktop-inbox.webp" alt="The same Rave on the desktop: folders, the message list and an open message" width="73%">
+  <img src="screenshots/desktop-inbox.webp" alt="The same Rave on the desktop: folders with the Inbox per account, the message list and an open message" width="73%">
 </p>
 
 ## What works where

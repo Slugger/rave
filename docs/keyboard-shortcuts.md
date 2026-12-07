@@ -13,6 +13,10 @@ Mac as well, since several ⌘ keys (⌘Q, ⌘M, ⌘N) belong to the browser the
 While messages are selected (with `x`, the `*` keys or the checkboxes), archive, delete, star,
 read/unread, move, tags and snooze act on the selection instead of the open message.
 
+<p align="center">
+  <img src="screenshots/desktop-shortcuts.webp" alt="The keyboard shortcut reference opened with ? over the inbox: the Gmail set's keys for composing, navigation, actions and selection, with a Change link to the setting" width="100%">
+</p>
+
 ## Gmail (default)
 
 The keys of [Gmail's list](https://support.google.com/mail/answer/6594), for what Rave has.

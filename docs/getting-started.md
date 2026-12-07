@@ -26,7 +26,7 @@ pieces ([Proxmox LXC](proxmox.md)); on any Debian 13 machine, `deploy/lxc/instal
 them from Debian packages and the release tarball.
 
 <p align="center">
-  <img src="screenshots/desktop-inbox.webp" alt="Rave after sign-in, with mail in it: folders and tags, the message list and an open message" width="100%">
+  <img src="screenshots/desktop-inbox.webp" alt="Rave after sign-in, with mail in it: folders with the Inbox expanded into its accounts, the message list with quick filters, and an open message" width="100%">
 </p>
 
 ## Your first account

@@ -1,7 +1,7 @@
 # Features
 
 <p align="center">
-  <img src="screenshots/desktop-inbox.webp" alt="Rave on the desktop in the dark theme: folders and tags, the message list and an open message" width="100%">
+  <img src="screenshots/desktop-inbox.webp" alt="Rave on the desktop in the dark theme: the Inbox expanded into its accounts, quick filters (Unread, Starred, Attachments) above the message list, and an open message" width="100%">
 </p>
 
 <sub>Screenshots are from the [public demo](https://demo.rave.sensnology.se): a made-up mailbox
@@ -50,7 +50,7 @@ More in [other accounts](other-accounts.md).
 - Optional cleanup at the source after N days, off by default and with a preview first.
 
 <p align="center">
-  <img src="screenshots/desktop-accounts.webp" alt="Settings, Accounts: the mailbox with its addresses, and the connected accounts below" width="100%">
+  <img src="screenshots/desktop-accounts.webp" alt="Settings, Accounts: the addresses, the mailbox card, and two connected accounts, Gmail and Lumen &amp; Pine" width="100%">
 </p>
 
 ### Search
@@ -151,12 +151,12 @@ More in [browser, PWA and app](apps.md).
 - English and Swedish, following the browser ([translations welcome](translating.md)).
 
 <p align="center">
-  <img src="screenshots/phone-list.webp" alt="The message list on a phone" width="25%">
+  <img src="screenshots/phone-list.webp" alt="The message list on a phone, with the quick filters on top" width="25%">
   <img src="screenshots/phone-swipe.webp" alt="Swiping a message to archive it on a phone" width="25%">
 </p>
 
 <p align="center">
-  <img src="screenshots/phone-drawer.webp" alt="The folder drawer on a phone, with folders and tags" width="25%">
+  <img src="screenshots/phone-drawer.webp" alt="The folder drawer on a phone, with the Inbox expanded into its accounts" width="25%">
   <img src="screenshots/phone-message.webp" alt="Reading a message on a phone" width="25%">
 </p>
 

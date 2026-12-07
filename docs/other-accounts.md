@@ -5,7 +5,7 @@ and *Send mail as*. Settings → **Accounts** shows them the way Apple's Interne
 Thunderbird do: one account, several services.
 
 <p align="center">
-  <img src="screenshots/desktop-accounts.webp" alt="Settings, Accounts: the mailbox card with its address, and the connected accounts below (none yet)" width="80%">
+  <img src="screenshots/desktop-accounts.webp" alt="Settings, Accounts: the addresses, the mailbox card, and two connected accounts below, Gmail and Lumen &amp; Pine" width="80%">
 </p>
 
 Settings → My account → **Accounts** is one page:
