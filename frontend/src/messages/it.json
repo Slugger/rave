@@ -1576,11 +1576,11 @@
         "mailOrganize": "Organizzare la posta",
         "mailOrganizeHint": "Spostare, archiviare, segnare come letto o speciale, etichettare e posticipare",
         "mailSend": "Inviare bozze",
-        "mailSendHint": "Inviare bozze già presenti in Bozze (prima attendono un minuto nella Posta in uscita)",
+        "mailSendHint": "Inviare le bozze scritte dall’agente stesso e rispondere agli inviti per e-mail (attendono prima un minuto nella posta in uscita). Un agente non invia mai le tue bozze.",
         "calendarRead": "Leggere il calendario",
         "calendarReadHint": "Elencare eventi e trovare tempo libero",
         "calendarWrite": "Modificare il calendario",
-        "calendarWriteHint": "Aggiungere eventi e rispondere agli inviti"
+        "calendarWriteHint": "Aggiungere eventi e rispondere agli inviti; una risposta inviata per e-mail richiede anche Inviare bozze"
       },
       "sendWarning": "Un agente che può inviare può spedire posta a tuo nome senza che tu la legga prima, e la posta che legge può cercare di ingannarlo. Spunta questa voce solo per un agente di cui ti fidi; rivedere tu stesso le bozze è più sicuro.",
       "noScope": "Spunta almeno un permesso.",
@@ -1591,6 +1591,7 @@
       "created": "Creato {time}",
       "lastUsed": "Usato l’ultima volta {ago}",
       "neverUsed": "Mai usato",
+      "expired": "Scaduto: inutilizzato da 90 giorni. Crea un nuovo token.",
       "revoke": "Revoca",
       "revokeNamed": "Revoca {name}",
       "confirmRevoke": "Revocare il token «{name}»? Gli agenti che lo usano perdono subito l’accesso.",
@@ -1601,8 +1602,9 @@
       "loadFailed": "Impossibile caricare i token.",
       "setupTitle": "Configura un client",
       "setupHint": "Sostituisci YOUR_TOKEN con il token che hai creato.",
-      "setupWithToken": "Contengono già il tuo nuovo token.",
+      "setupWithToken": "Gli esempi per Claude Desktop e gli altri client contengono già il tuo nuovo token; quello per Claude Code lo chiede.",
       "setupClaudeCode": "Claude Code",
+      "setupClaudeCodeNote": "Esegui la prima riga, incolla il token e premi Invio: non viene mostrato e non resta nella cronologia della shell, dove verrebbe salvato un token scritto nel comando stesso. Claude Code lo conserva poi nelle proprie impostazioni.",
       "setupClaudeDesktop": "Claude Desktop (claude_desktop_config.json)",
       "setupGeneric": "Altri client MCP",
       "auditTitle": "Attività",
@@ -1611,6 +1613,7 @@
       "auditFailed": "Impossibile caricare l’attività.",
       "auditOk": "OK",
       "auditError": "Errore",
+      "auditLimited": "Limitato",
       "auditCount": "{count, plural, one {# risultato} other {# risultati}}"
     },
     "tags": {

@@ -12,6 +12,8 @@ export interface AppToken {
   /** Unix seconds. */
   created_at: number;
   last_used_at: number | null;
+  /** An agent token unused for 90 days: it no longer works. */
+  expired?: boolean;
 }
 
 export interface CreatedAppToken extends AppToken {
@@ -67,10 +69,13 @@ export interface McpAuditEntry {
   tool: string;
   /** JSON, strings cut short. */
   args_summary: string;
-  outcome: "ok" | "error";
+  /** "limited": refused by the rate limit (one entry a minute, however many). */
+  outcome: "ok" | "error" | "limited";
   result_count: number | null;
   error: string | null;
   duration_ms: number;
+  /** JSON: where a send or an invitation answer went (addresses, subject, organizer); never a body. */
+  detail?: string | null;
 }
 
 /** What AI agents did in the last 30 days (newest first). */

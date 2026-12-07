@@ -1576,11 +1576,11 @@
         "mailOrganize": "Ranger les e-mails",
         "mailOrganizeHint": "Déplacer, archiver, marquer comme lu ou suivi, étiqueter et mettre en attente",
         "mailSend": "Envoyer des brouillons",
-        "mailSendHint": "Envoyer des brouillons déjà présents dans Brouillons (ils attendent d’abord une minute dans la boîte d’envoi)",
+        "mailSendHint": "Envoyer les brouillons écrits par l’agent lui-même et répondre aux invitations par e-mail (ils attendent d’abord une minute dans la boîte d’envoi). Un agent n’envoie jamais vos propres brouillons.",
         "calendarRead": "Lire l’agenda",
         "calendarReadHint": "Lister les événements et trouver des créneaux libres",
         "calendarWrite": "Modifier l’agenda",
-        "calendarWriteHint": "Ajouter des événements et répondre aux invitations"
+        "calendarWriteHint": "Ajouter des événements et répondre aux invitations ; une réponse envoyée par e-mail demande aussi Envoyer des brouillons"
       },
       "sendWarning": "Un agent autorisé à envoyer peut envoyer des e-mails en votre nom sans que vous les lisiez d’abord, et les e-mails qu’il lit peuvent tenter de le tromper. Ne cochez ceci que pour un agent de confiance ; relire vous-même ses brouillons est plus sûr.",
       "noScope": "Cochez au moins une autorisation.",
@@ -1591,6 +1591,7 @@
       "created": "Créé {time}",
       "lastUsed": "Utilisé {ago}",
       "neverUsed": "Jamais utilisé",
+      "expired": "Expiré : inutilisé depuis 90 jours. Créez un nouveau jeton.",
       "revoke": "Révoquer",
       "revokeNamed": "Révoquer {name}",
       "confirmRevoke": "Révoquer le jeton « {name} » ? Les agents qui l’utilisent perdent l’accès immédiatement.",
@@ -1601,8 +1602,9 @@
       "loadFailed": "Impossible de charger les jetons.",
       "setupTitle": "Configurer un client",
       "setupHint": "Remplacez YOUR_TOKEN par le jeton que vous avez créé.",
-      "setupWithToken": "Ces exemples contiennent déjà votre nouveau jeton.",
+      "setupWithToken": "Les exemples pour Claude Desktop et les autres clients contiennent déjà votre nouveau jeton ; celui pour Claude Code le demande.",
       "setupClaudeCode": "Claude Code",
+      "setupClaudeCodeNote": "Exécutez la première ligne, collez le jeton et appuyez sur Entrée : il n’est pas affiché et ne reste pas dans l’historique de votre shell, où un jeton tapé dans la commande elle-même serait enregistré. Claude Code le garde ensuite dans ses propres réglages.",
       "setupClaudeDesktop": "Claude Desktop (claude_desktop_config.json)",
       "setupGeneric": "Autres clients MCP",
       "auditTitle": "Activité",
@@ -1611,6 +1613,7 @@
       "auditFailed": "Impossible de charger l’activité.",
       "auditOk": "OK",
       "auditError": "Erreur",
+      "auditLimited": "Limité",
       "auditCount": "{count, plural, one {# résultat} other {# résultats}}"
     },
     "tags": {

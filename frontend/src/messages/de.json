@@ -1576,11 +1576,11 @@
         "mailOrganize": "E-Mails ordnen",
         "mailOrganizeHint": "Verschieben, archivieren, als gelesen oder markiert kennzeichnen, taggen und zurückstellen",
         "mailSend": "Entwürfe senden",
-        "mailSendHint": "Entwürfe senden, die schon in Entwürfe liegen (sie warten erst eine Minute im Postausgang)",
+        "mailSendHint": "Entwürfe senden, die der Agent selbst geschrieben hat, und Einladungen per E-Mail beantworten (sie warten erst eine Minute im Postausgang). Deine eigenen Entwürfe sendet nie ein Agent.",
         "calendarRead": "Kalender lesen",
         "calendarReadHint": "Termine auflisten und freie Zeit finden",
         "calendarWrite": "Kalender ändern",
-        "calendarWriteHint": "Termine hinzufügen und Einladungen beantworten"
+        "calendarWriteHint": "Termine hinzufügen und Einladungen beantworten; eine Antwort per E-Mail braucht auch „Entwürfe senden“"
       },
       "sendWarning": "Ein Agent, der senden darf, kann in deinem Namen E-Mails senden, ohne dass du sie vorher liest, und E-Mails, die er liest, können versuchen, ihn zu täuschen. Kreuze das nur für einen Agenten an, dem du vertraust; die Entwürfe selbst zu prüfen ist sicherer.",
       "noScope": "Kreuze mindestens eine Berechtigung an.",
@@ -1591,6 +1591,7 @@
       "created": "Erstellt {time}",
       "lastUsed": "Zuletzt verwendet {ago}",
       "neverUsed": "Nie verwendet",
+      "expired": "Abgelaufen: 90 Tage nicht verwendet. Erstelle ein neues Token.",
       "revoke": "Widerrufen",
       "revokeNamed": "{name} widerrufen",
       "confirmRevoke": "Das Token „{name}“ widerrufen? Agenten, die es verwenden, verlieren sofort den Zugriff.",
@@ -1601,8 +1602,9 @@
       "loadFailed": "Die Tokens konnten nicht geladen werden.",
       "setupTitle": "Einen Client einrichten",
       "setupHint": "Ersetze YOUR_TOKEN durch das erstellte Token.",
-      "setupWithToken": "Diese enthalten dein neues Token bereits.",
+      "setupWithToken": "Die Beispiele für Claude Desktop und andere Clients enthalten dein neues Token bereits; das für Claude Code fragt danach.",
       "setupClaudeCode": "Claude Code",
+      "setupClaudeCodeNote": "Führe die erste Zeile aus, füge das Token ein und drücke Enter: Es wird nicht angezeigt und landet nicht im Verlauf deiner Shell, wo ein direkt im Befehl eingegebenes Token gespeichert würde. Claude Code speichert es dann in seinen eigenen Einstellungen.",
       "setupClaudeDesktop": "Claude Desktop (claude_desktop_config.json)",
       "setupGeneric": "Andere MCP-Clients",
       "auditTitle": "Aktivität",
@@ -1611,6 +1613,7 @@
       "auditFailed": "Die Aktivität konnte nicht geladen werden.",
       "auditOk": "OK",
       "auditError": "Fehler",
+      "auditLimited": "Begrenzt",
       "auditCount": "{count, plural, one {# Ergebnis} other {# Ergebnisse}}"
     },
     "tags": {

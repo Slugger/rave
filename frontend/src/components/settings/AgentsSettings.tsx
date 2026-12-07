@@ -42,10 +42,21 @@ export function mcpEndpoint(origin: string = typeof window === "undefined" ? "" 
   return `${origin}${process.env.NEXT_PUBLIC_BASE_PATH || ""}/api/mcp`;
 }
 
-/** Setup snippets for the clients people use most, with the token when there is one. */
+/** The shell variable the Claude Code snippet reads the token into. */
+export const TOKEN_VARIABLE = "RAVE_MCP_TOKEN";
+
+/**
+ * Setup snippets for the clients people use most, with the token when there
+ * is one. Claude Code's reads the token at a hidden prompt into a shell
+ * variable instead: a token typed into the command would stay in the
+ * shell's history.
+ */
 export function setupSnippets(endpoint: string, token: string): { claudeCode: string; claudeDesktop: string; generic: string } {
   return {
-    claudeCode: `claude mcp add --transport http rave ${endpoint} --header "Authorization: Bearer ${token}"`,
+    claudeCode: [
+      `read -rs ${TOKEN_VARIABLE}`,
+      `claude mcp add --transport http rave ${endpoint} --header "Authorization: Bearer $${TOKEN_VARIABLE}"`,
+    ].join("\n"),
     claudeDesktop: JSON.stringify(
       {
         mcpServers: {
@@ -277,6 +288,11 @@ export function AgentsSettings() {
                 {" · "}
                 {token.last_used_at ? t("lastUsed", { ago: formatAgo(token.last_used_at).toLocaleLowerCase() }) : t("neverUsed")}
               </p>
+              {token.expired && (
+                <p className="mt-1 text-xs text-destructive" data-testid="mcp-token-expired">
+                  {t("expired")}
+                </p>
+              )}
             </div>
             <Button
               variant="outline"
@@ -294,6 +310,7 @@ export function AgentsSettings() {
       <SettingsSection id="setting-mcp-setup" title={t("setupTitle")} description={created ? t("setupWithToken") : t("setupHint")}>
         <SettingsBlock>
           <CodeBlock code={snippets.claudeCode} label={t("setupClaudeCode")} />
+          <p className="text-xs text-muted-foreground">{t("setupClaudeCodeNote")}</p>
           <CodeBlock code={snippets.claudeDesktop} label={t("setupClaudeDesktop")} />
           <CodeBlock code={snippets.generic} label={t("setupGeneric")} />
         </SettingsBlock>
@@ -311,7 +328,9 @@ export function AgentsSettings() {
                   ? e.result_count !== null
                     ? t("auditCount", { count: e.result_count })
                     : t("auditOk")
-                  : t("auditError")}
+                  : e.outcome === "limited"
+                    ? t("auditLimited")
+                    : t("auditError")}
               </span>
               <span className="ml-auto text-xs text-muted-foreground">
                 {e.token_name} · {formatAgo(e.at)}
@@ -320,6 +339,11 @@ export function AgentsSettings() {
             <p className="truncate font-mono text-[11px] text-muted-foreground" title={e.args_summary}>
               {e.args_summary}
             </p>
+            {e.detail && (
+              <p className="truncate font-mono text-[11px]" title={e.detail} data-testid="mcp-audit-detail">
+                {e.detail}
+              </p>
+            )}
             {e.error && <p className="text-xs text-destructive">{e.error}</p>}
           </div>
         ))}

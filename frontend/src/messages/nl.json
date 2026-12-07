@@ -1576,11 +1576,11 @@
         "mailOrganize": "Mail ordenen",
         "mailOrganizeHint": "Verplaatsen, archiveren, als gelezen of met ster markeren, labelen en sluimeren",
         "mailSend": "Concepten versturen",
-        "mailSendHint": "Concepten versturen die al in Concepten staan (ze wachten eerst een minuut in het Postvak UIT)",
+        "mailSendHint": "Concepten versturen die de agent zelf schreef, en uitnodigingen per e-mail beantwoorden (ze wachten eerst een minuut in de Postvak UIT). Je eigen concepten worden nooit door een agent verstuurd.",
         "calendarRead": "Agenda lezen",
         "calendarReadHint": "Afspraken tonen en vrije tijd vinden",
         "calendarWrite": "Agenda wijzigen",
-        "calendarWriteHint": "Afspraken toevoegen en uitnodigingen beantwoorden"
+        "calendarWriteHint": "Afspraken toevoegen en uitnodigingen beantwoorden; een antwoord per e-mail vraagt ook Concepten versturen"
       },
       "sendWarning": "Een agent die mag versturen, kan mail versturen uit jouw naam zonder dat je die eerst leest, en mail die hij leest kan proberen hem te misleiden. Vink dit alleen aan voor een agent die je vertrouwt; zelf de concepten nakijken is veiliger.",
       "noScope": "Vink minstens één recht aan.",
@@ -1591,6 +1591,7 @@
       "created": "Gemaakt {time}",
       "lastUsed": "Laatst gebruikt {ago}",
       "neverUsed": "Nooit gebruikt",
+      "expired": "Verlopen: 90 dagen niet gebruikt. Maak een nieuw token.",
       "revoke": "Intrekken",
       "revokeNamed": "{name} intrekken",
       "confirmRevoke": "Het token ‘{name}’ intrekken? Agents die het gebruiken, verliezen meteen de toegang.",
@@ -1601,8 +1602,9 @@
       "loadFailed": "Kon de tokens niet laden.",
       "setupTitle": "Een client instellen",
       "setupHint": "Vervang YOUR_TOKEN door het token dat je hebt gemaakt.",
-      "setupWithToken": "Hierin staat je nieuwe token al.",
+      "setupWithToken": "De voorbeelden voor Claude Desktop en andere clients bevatten je nieuwe token al; dat voor Claude Code vraagt erom.",
       "setupClaudeCode": "Claude Code",
+      "setupClaudeCodeNote": "Voer de eerste regel uit, plak het token en druk op Enter: het wordt niet getoond en komt niet in de geschiedenis van je shell, waar een token dat in de opdracht zelf staat bewaard zou worden. Claude Code bewaart het daarna in zijn eigen instellingen.",
       "setupClaudeDesktop": "Claude Desktop (claude_desktop_config.json)",
       "setupGeneric": "Andere MCP-clients",
       "auditTitle": "Activiteit",
@@ -1611,6 +1613,7 @@
       "auditFailed": "Kon de activiteit niet laden.",
       "auditOk": "OK",
       "auditError": "Fout",
+      "auditLimited": "Beperkt",
       "auditCount": "{count, plural, one {# resultaat} other {# resultaten}}"
     },
     "tags": {

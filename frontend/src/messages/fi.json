@@ -1576,11 +1576,11 @@
         "mailOrganize": "Järjestää postia",
         "mailOrganizeHint": "Siirtää, arkistoida, merkitä luetuksi tai tähdellä, merkitä tunnisteilla ja torkuttaa",
         "mailSend": "Lähettää luonnoksia",
-        "mailSendHint": "Lähettää luonnoksia, jotka ovat jo Luonnokset-kansiossa (ne odottavat ensin minuutin Lähtevissä)",
+        "mailSendHint": "Lähettää agentin itse kirjoittamia luonnoksia ja vastata kutsuihin sähköpostilla (ne odottavat ensin minuutin Lähtevät-kansiossa). Agentti ei koskaan lähetä omia luonnoksiasi.",
         "calendarRead": "Lukea kalenteria",
         "calendarReadHint": "Näyttää tapahtumia ja etsiä vapaata aikaa",
         "calendarWrite": "Muuttaa kalenteria",
-        "calendarWriteHint": "Lisätä tapahtumia ja vastata kutsuihin"
+        "calendarWriteHint": "Lisätä tapahtumia ja vastata kutsuihin; sähköpostilla lähtevä vastaus vaatii myös Lähettää luonnoksia -oikeuden"
       },
       "sendWarning": "Agentti, joka saa lähettää, voi lähettää postia nimissäsi ilman että luet sitä ensin, ja sen lukema posti voi yrittää huijata sitä. Valitse tämä vain agentille, johon luotat; luonnosten tarkistaminen itse on turvallisempaa.",
       "noScope": "Valitse vähintään yksi oikeus.",
@@ -1591,6 +1591,7 @@
       "created": "Luotu {time}",
       "lastUsed": "Viimeksi käytetty {ago}",
       "neverUsed": "Ei koskaan käytetty",
+      "expired": "Vanhentunut: käyttämättä 90 päivää. Luo uusi tunnus.",
       "revoke": "Peru",
       "revokeNamed": "Peru {name}",
       "confirmRevoke": "Peru tunnus ”{name}”? Sitä käyttävät agentit menettävät pääsyn heti.",
@@ -1601,8 +1602,9 @@
       "loadFailed": "Tunnuksia ei voitu ladata.",
       "setupTitle": "Määritä asiakas",
       "setupHint": "Korvaa YOUR_TOKEN luomallasi tunnuksella.",
-      "setupWithToken": "Näissä on jo uusi tunnuksesi.",
+      "setupWithToken": "Claude Desktopin ja muiden asiakkaiden esimerkeissä on jo uusi tunnuksesi; Claude Coden esimerkki kysyy sitä.",
       "setupClaudeCode": "Claude Code",
+      "setupClaudeCodeNote": "Suorita ensimmäinen rivi, liitä tunnus ja paina Enter: sitä ei näytetä eikä se jää komentotulkin historiaan, johon suoraan komentoon kirjoitettu tunnus tallentuisi. Claude Code tallentaa sen sitten omiin asetuksiinsa.",
       "setupClaudeDesktop": "Claude Desktop (claude_desktop_config.json)",
       "setupGeneric": "Muut MCP-asiakkaat",
       "auditTitle": "Toiminta",
@@ -1611,6 +1613,7 @@
       "auditFailed": "Toimintaa ei voitu ladata.",
       "auditOk": "OK",
       "auditError": "Virhe",
+      "auditLimited": "Rajoitettu",
       "auditCount": "{count, plural, one {# tulos} other {# tulosta}}"
     },
     "tags": {

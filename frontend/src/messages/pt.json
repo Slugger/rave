@@ -1576,11 +1576,11 @@
         "mailOrganize": "Organizar e-mails",
         "mailOrganizeHint": "Mover, arquivar, marcar como lido ou com estrela, etiquetar e adiar",
         "mailSend": "Enviar rascunhos",
-        "mailSendHint": "Enviar rascunhos que já estão em Rascunhos (eles esperam antes um minuto na Caixa de saída)",
+        "mailSendHint": "Enviar rascunhos escritos pelo próprio agente e responder a convites por e-mail (esperam primeiro um minuto na caixa de saída). Um agente nunca envia os seus próprios rascunhos.",
         "calendarRead": "Ler a agenda",
         "calendarReadHint": "Listar eventos e encontrar horários livres",
         "calendarWrite": "Alterar a agenda",
-        "calendarWriteHint": "Adicionar eventos e responder a convites"
+        "calendarWriteHint": "Adicionar eventos e responder a convites; uma resposta enviada por e-mail também precisa de Enviar rascunhos"
       },
       "sendWarning": "Um agente que pode enviar consegue mandar e-mails em seu nome sem que você os leia antes, e os e-mails que ele lê podem tentar enganá-lo. Marque isto só para um agente em quem você confia; revisar você mesmo os rascunhos é mais seguro.",
       "noScope": "Marque pelo menos uma permissão.",
@@ -1591,6 +1591,7 @@
       "created": "Criado {time}",
       "lastUsed": "Usado pela última vez {ago}",
       "neverUsed": "Nunca usado",
+      "expired": "Expirado: sem uso há 90 dias. Crie um novo token.",
       "revoke": "Revogar",
       "revokeNamed": "Revogar {name}",
       "confirmRevoke": "Revogar o token “{name}”? Os agentes que o usam perdem o acesso na hora.",
@@ -1601,8 +1602,9 @@
       "loadFailed": "Não foi possível carregar os tokens.",
       "setupTitle": "Configurar um cliente",
       "setupHint": "Troque YOUR_TOKEN pelo token que você criou.",
-      "setupWithToken": "Estes já contêm seu novo token.",
+      "setupWithToken": "Os exemplos para o Claude Desktop e outros clientes já contêm o seu novo token; o do Claude Code pede-o.",
       "setupClaudeCode": "Claude Code",
+      "setupClaudeCodeNote": "Execute a primeira linha, cole o token e prima Enter: não é mostrado e não fica no histórico da shell, onde um token escrito no próprio comando ficaria guardado. O Claude Code guarda-o depois nas suas próprias definições.",
       "setupClaudeDesktop": "Claude Desktop (claude_desktop_config.json)",
       "setupGeneric": "Outros clientes MCP",
       "auditTitle": "Atividade",
@@ -1611,6 +1613,7 @@
       "auditFailed": "Não foi possível carregar a atividade.",
       "auditOk": "OK",
       "auditError": "Erro",
+      "auditLimited": "Limitado",
       "auditCount": "{count, plural, one {# resultado} other {# resultados}}"
     },
     "tags": {

@@ -1576,11 +1576,11 @@
         "mailOrganize": "Organise mail",
         "mailOrganizeHint": "Move, archive, mark read or starred, tag and snooze",
         "mailSend": "Send drafts",
-        "mailSendHint": "Send drafts that are already in Drafts (they wait a minute in the Outbox first)",
+        "mailSendHint": "Send drafts the agent wrote itself, and answer invitations by mail (they wait a minute in the Outbox first). Your own drafts are never sent by an agent.",
         "calendarRead": "Read calendar",
         "calendarReadHint": "List events and find free time",
         "calendarWrite": "Change calendar",
-        "calendarWriteHint": "Add events and answer invitations"
+        "calendarWriteHint": "Add events and answer invitations; an answer that goes by mail also needs the permission to send"
       },
       "sendWarning": "An agent that may send can send mail in your name without you reading it first, and mail it reads may try to trick it. Only tick this for an agent you trust; reviewing its drafts yourself is safer.",
       "noScope": "Tick at least one permission.",
@@ -1591,6 +1591,7 @@
       "created": "Created {time}",
       "lastUsed": "Last used {ago}",
       "neverUsed": "Never used",
+      "expired": "Expired: unused for 90 days. Create a new token.",
       "revoke": "Revoke",
       "revokeNamed": "Revoke {name}",
       "confirmRevoke": "Revoke the token “{name}”? Agents using it lose access at once.",
@@ -1601,8 +1602,9 @@
       "loadFailed": "Could not load the tokens.",
       "setupTitle": "Set up a client",
       "setupHint": "Replace YOUR_TOKEN with the token you created.",
-      "setupWithToken": "These already contain your new token.",
+      "setupWithToken": "The Claude Desktop and other-client snippets already contain your new token; the Claude Code one asks for it.",
       "setupClaudeCode": "Claude Code",
+      "setupClaudeCodeNote": "Run the first line, paste the token and press Enter: it is not shown and stays out of your shell history, where a token typed into the command itself would be saved. Claude Code then keeps it in its own settings.",
       "setupClaudeDesktop": "Claude Desktop (claude_desktop_config.json)",
       "setupGeneric": "Other MCP clients",
       "auditTitle": "Activity",
@@ -1611,6 +1613,7 @@
       "auditFailed": "Could not load the activity.",
       "auditOk": "OK",
       "auditError": "Error",
+      "auditLimited": "Rate limited",
       "auditCount": "{count, plural, one {# result} other {# results}}"
     },
     "tags": {

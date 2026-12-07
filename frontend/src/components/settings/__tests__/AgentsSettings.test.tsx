@@ -41,18 +41,23 @@ describe("AgentsSettings", () => {
     h.enabled = [];
     h.tokens = [
       { id: "aa", name: "Claude laptop", scope: "mail.read mail.draft calendar.read", created_at: now - 86400, last_used_at: now - 600 },
+      { id: "dd", name: "Old agent", scope: "mail.read", created_at: now - 100 * 86400, last_used_at: null, expired: true },
       { id: "bb", name: "Badge script", scope: "unread:read", created_at: now - 100, last_used_at: null },
     ];
     h.audit = [
       { id: 2, at: now - 60, token_id: "aa", token_name: "Claude laptop", tool: "search_mail", args_summary: '{"query":"invoice"}', outcome: "ok", result_count: 3, error: null, duration_ms: 12 },
       { id: 1, at: now - 120, token_id: "aa", token_name: "Claude laptop", tool: "send_draft", args_summary: "{}", outcome: "error", result_count: null, error: "This token does not have the scope mail.send.", duration_ms: 2 },
+      { id: 0, at: now - 180, token_id: "aa", token_name: "Claude laptop", tool: "send_draft", args_summary: "{}", outcome: "ok", result_count: 1, error: null, duration_ms: 9, detail: '{"recipients":["bob@example.com"],"subject":"Numbers","outbox_id":"o1"}' },
+      { id: -1, at: now - 240, token_id: "aa", token_name: "Claude laptop", tool: "list_folders", args_summary: "{}", outcome: "limited", result_count: null, error: "Rate limit for this token reached", duration_ms: 0 },
     ];
   });
 
   it("lists only agent tokens with their permissions, and the endpoint", () => {
     render(<AgentsSettings />);
     const rows = screen.getAllByTestId("mcp-token-row");
-    expect(rows).toHaveLength(1);
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]).queryByTestId("mcp-token-expired")).toBeNull();
+    expect(within(rows[1]).getByTestId("mcp-token-expired").textContent).toMatch(/unused for 90 days/);
     expect(within(rows[0]).getByText("Claude laptop")).toBeDefined();
     expect(within(rows[0]).getByText("Read mail")).toBeDefined();
     expect(within(rows[0]).getByText("Write drafts")).toBeDefined();
@@ -88,8 +93,13 @@ describe("AgentsSettings", () => {
     const shown = screen.getByTestId("new-mcp-token");
     expect(within(shown).getByText(TOKEN)).toBeDefined();
     expect(within(shown).getByText(/shown only once/)).toBeDefined();
-    // The setup snippets now carry the token.
-    expect(screen.getByText(new RegExp(`claude mcp add --transport http rave .*/api/mcp --header "Authorization: Bearer ${TOKEN}"`))).toBeDefined();
+    // The setup snippets now carry the token, except Claude Code's: it reads
+    // the token at a prompt, so it stays out of the shell's history.
+    expect(screen.getByText(new RegExp(`Header: Authorization: Bearer ${TOKEN}`))).toBeDefined();
+    const claudeCode = screen.getByText(/claude mcp add --transport http rave/);
+    expect(claudeCode.textContent).toContain('--header "Authorization: Bearer $RAVE_MCP_TOKEN"');
+    expect(claudeCode.textContent).not.toContain(TOKEN);
+    expect(screen.getByText(/stays out of your shell history/)).toBeDefined();
     fireEvent.click(within(shown).getByRole("button", { name: "Done" }));
     expect(screen.queryByText(TOKEN)).toBeNull();
   });
@@ -123,12 +133,14 @@ describe("AgentsSettings", () => {
   it("shows the activity log", () => {
     render(<AgentsSettings />);
     const rows = screen.getAllByTestId("mcp-audit-row");
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(4);
     expect(within(rows[0]).getByText("search_mail")).toBeDefined();
     expect(within(rows[0]).getByText("3 results")).toBeDefined();
     expect(within(rows[0]).getByText('{"query":"invoice"}')).toBeDefined();
     expect(within(rows[1]).getByText("Error")).toBeDefined();
     expect(within(rows[1]).getByText(/scope mail.send/)).toBeDefined();
+    expect(within(rows[2]).getByTestId("mcp-audit-detail").textContent).toContain("bob@example.com");
+    expect(within(rows[3]).getByText("Rate limited")).toBeDefined();
   });
 
   it("is locked in the demo and asks the server nothing", () => {
@@ -145,7 +157,9 @@ describe("AgentsSettings", () => {
 
   it("builds setup snippets for Claude Code, Claude Desktop and other clients", () => {
     const s = setupSnippets("https://mail.example.com/api/mcp", "T");
-    expect(s.claudeCode).toBe('claude mcp add --transport http rave https://mail.example.com/api/mcp --header "Authorization: Bearer T"');
+    expect(s.claudeCode).toBe(
+      'read -rs RAVE_MCP_TOKEN\nclaude mcp add --transport http rave https://mail.example.com/api/mcp --header "Authorization: Bearer $RAVE_MCP_TOKEN"',
+    );
     const desktop = JSON.parse(s.claudeDesktop);
     expect(desktop.mcpServers.rave.args).toContain("https://mail.example.com/api/mcp");
     expect(desktop.mcpServers.rave.env.AUTH_HEADER).toBe("Bearer T");
@@ -156,6 +170,6 @@ describe("AgentsSettings", () => {
     renderWithIntl(<AgentsSettings />, { locale: "sv" });
     expect(screen.getByText("AI-agenter (MCP)")).toBeDefined();
     expect(screen.getByRole("button", { name: /Ny agenttoken/ })).toBeDefined();
-    expect(screen.getByText("Läsa post")).toBeDefined();
+    expect(screen.getAllByText("Läsa post").length).toBeGreaterThan(0);
   });
 });

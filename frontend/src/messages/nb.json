@@ -1576,11 +1576,11 @@
         "mailOrganize": "Ordne e-post",
         "mailOrganizeHint": "Flytte, arkivere, merke som lest eller stjernemerket, merke med etiketter og utsette",
         "mailSend": "Sende utkast",
-        "mailSendHint": "Sende utkast som allerede ligger i Utkast (de venter et minutt i Utboksen først)",
+        "mailSendHint": "Sende utkast agenten selv har skrevet, og svare på invitasjoner med e-post (de venter et minutt i Utboksen først). Dine egne utkast sendes aldri av en agent.",
         "calendarRead": "Lese kalenderen",
         "calendarReadHint": "Vise hendelser og finne ledig tid",
         "calendarWrite": "Endre kalenderen",
-        "calendarWriteHint": "Legge til hendelser og svare på invitasjoner"
+        "calendarWriteHint": "Legge til hendelser og svare på invitasjoner; et svar som går med e-post krever også Sende utkast"
       },
       "sendWarning": "En agent som får sende, kan sende e-post i ditt navn uten at du har lest den først, og e-post den leser, kan prøve å lure den. Kryss bare av for dette for en agent du stoler på; det er tryggere å gå gjennom utkastene selv.",
       "noScope": "Kryss av for minst én tillatelse.",
@@ -1591,6 +1591,7 @@
       "created": "Opprettet {time}",
       "lastUsed": "Sist brukt {ago}",
       "neverUsed": "Aldri brukt",
+      "expired": "Utløpt: ubrukt i 90 dager. Lag et nytt token.",
       "revoke": "Tilbakekall",
       "revokeNamed": "Tilbakekall {name}",
       "confirmRevoke": "Tilbakekalle tokenet «{name}»? Agenter som bruker det, mister tilgangen med en gang.",
@@ -1601,8 +1602,9 @@
       "loadFailed": "Kunne ikke hente tokenene.",
       "setupTitle": "Sett opp en klient",
       "setupHint": "Bytt ut YOUR_TOKEN med tokenet du opprettet.",
-      "setupWithToken": "Disse inneholder allerede det nye tokenet ditt.",
+      "setupWithToken": "Eksemplene for Claude Desktop og andre klienter inneholder allerede det nye tokenet ditt; det for Claude Code spør etter det.",
       "setupClaudeCode": "Claude Code",
+      "setupClaudeCodeNote": "Kjør første linje, lim inn tokenet og trykk Enter: det vises ikke og havner ikke i skallets historikk, der et token skrevet rett i kommandoen ville blitt lagret. Claude Code lagrer det deretter i sine egne innstillinger.",
       "setupClaudeDesktop": "Claude Desktop (claude_desktop_config.json)",
       "setupGeneric": "Andre MCP-klienter",
       "auditTitle": "Aktivitet",
@@ -1611,6 +1613,7 @@
       "auditFailed": "Kunne ikke hente aktiviteten.",
       "auditOk": "OK",
       "auditError": "Feil",
+      "auditLimited": "Begrenset",
       "auditCount": "{count, plural, one {# treff} other {# treff}}"
     },
     "tags": {

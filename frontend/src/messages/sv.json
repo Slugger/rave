@@ -1576,11 +1576,11 @@
         "mailOrganize": "Ordna post",
         "mailOrganizeHint": "Flytta, arkivera, markera som läst eller stjärnmärkt, tagga och snooza",
         "mailSend": "Skicka utkast",
-        "mailSendHint": "Skicka utkast som redan ligger i Utkast (de väntar en minut i Utkorgen först)",
+        "mailSendHint": "Skicka utkast som agenten själv skrivit, och svara på inbjudningar med e-post (de väntar en minut i Utkorgen först). Dina egna utkast skickas aldrig av en agent.",
         "calendarRead": "Läsa kalendern",
         "calendarReadHint": "Lista händelser och hitta lediga tider",
         "calendarWrite": "Ändra kalendern",
-        "calendarWriteHint": "Lägga till händelser och svara på inbjudningar"
+        "calendarWriteHint": "Lägga till händelser och svara på inbjudningar; ett svar som går med e-post kräver också Skicka utkast"
       },
       "sendWarning": "En agent som får skicka kan skicka post i ditt namn utan att du läst den först, och post den läser kan försöka lura den. Kryssa bara i detta för en agent du litar på; att själv granska utkasten är säkrare.",
       "noScope": "Kryssa i minst en behörighet.",
@@ -1591,6 +1591,7 @@
       "created": "Skapad {time}",
       "lastUsed": "Senast använd {ago}",
       "neverUsed": "Aldrig använd",
+      "expired": "Utgången: oanvänd i 90 dagar. Skapa en ny token.",
       "revoke": "Återkalla",
       "revokeNamed": "Återkalla {name}",
       "confirmRevoke": "Återkalla token ”{name}”? Agenter som använder den förlorar åtkomsten direkt.",
@@ -1601,8 +1602,9 @@
       "loadFailed": "Kunde inte hämta tokens.",
       "setupTitle": "Ställ in en klient",
       "setupHint": "Byt YOUR_TOKEN mot den token du skapade.",
-      "setupWithToken": "De här innehåller redan din nya token.",
+      "setupWithToken": "Exemplen för Claude Desktop och andra klienter innehåller redan din nya token; det för Claude Code frågar efter den.",
       "setupClaudeCode": "Claude Code",
+      "setupClaudeCodeNote": "Kör första raden, klistra in token och tryck Enter: den visas inte och hamnar inte i skalets historik, där en token som skrivs i själva kommandot skulle sparas. Claude Code sparar den sedan i sina egna inställningar.",
       "setupClaudeDesktop": "Claude Desktop (claude_desktop_config.json)",
       "setupGeneric": "Andra MCP-klienter",
       "auditTitle": "Aktivitet",
@@ -1611,6 +1613,7 @@
       "auditFailed": "Kunde inte hämta aktiviteten.",
       "auditOk": "OK",
       "auditError": "Fel",
+      "auditLimited": "Begränsad",
       "auditCount": "{count, plural, one {# träff} other {# träffar}}"
     },
     "tags": {
