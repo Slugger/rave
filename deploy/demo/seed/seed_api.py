@@ -7,7 +7,8 @@ Signs in to the demo account (POST /api/auth/demo), keeps a WebSocket open
 so Rave syncs and indexes the mailbox, creates the contacts and calendar
 events from OUT/contacts.json and OUT/calendar.json (written by generate.py),
 checks the identity's display name (DEMO_NAME), waits until the search index covers the
-mailbox, and signs out. Python standard library only; talks to Rave over
+mailbox, names and colours the tags Rave made from the Maildir's keywords
+(OUT/tags.json), and signs out. Python standard library only; talks to Rave over
 plain HTTP on the host (Rave's published loopback port).
 """
 
@@ -88,6 +89,27 @@ class Rave:
                 stop.wait(3)
 
 
+def name_tags(rave, out_dir):
+    """The Maildir carries the tags' keywords (generate.py); listing the tags
+    makes Rave create a tag for each keyword in its cache, named after the
+    keyword. Give them their names and colours (renaming keeps the keyword)."""
+    with open(os.path.join(out_dir, "tags.json")) as f:
+        wanted = json.load(f)
+    tags = {t["keyword"].lower(): t for t in rave.request("GET", "/tags")["tags"]}
+    done = 0
+    for w in wanted:
+        tag = tags.get(w["keyword"].lower())
+        if tag is None:
+            print(f"  tag {w['name']!r}: no messages with keyword {w['keyword']!r} synced", file=sys.stderr)
+            continue
+        if (tag["name"], tag["color"]) != (w["name"], w["color"]):
+            rave.request("PUT", f"/tags/{urllib.parse.quote(tag['id'], safe='')}",
+                         {"name": w["name"], "color": w["color"], "branch": False})
+        done += 1
+        print(f"  tag {w['name']}: {tag.get('message_count')} messages")
+    print(f"named {done} of {len(wanted)} tags")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default="http://127.0.0.1:3011")
@@ -161,6 +183,8 @@ def main():
         time.sleep(10)
     else:
         print("no sync before the timeout; the snapshot is taken anyway", file=sys.stderr)
+
+    name_tags(rave, args.dir)
 
     stop.set()
     rave.request("POST", "/auth/logout", {})

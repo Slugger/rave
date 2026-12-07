@@ -26,6 +26,20 @@ version may change configuration or behaviour. Details of each change are in
   (in the demo, everything between Friday and 10 November). The list now asks for the rows after
   the ones it shows. The quick filters, search and lists loaded without the preview were not
   affected.
+- **The demo has tags again**: the seed never made any (the tags seen before were added by hand
+  and gone at the next hourly reset). The generator now puts Clients/Copperleaf, Clients/Harbor &
+  Finch, Clients/Quillmark, Follow up and Personal on the messages as IMAP keywords, and the seed
+  names and colours the tags Rave makes of them.
+- **Settings → Accounts**: in the demo, the example accounts show one locked "Example account" in
+  place of sign-in and remove buttons that looked usable. An address of a switched-off account
+  says "Gmail (off)" under *Receives in* instead of "—". A section's buttons sit level with its
+  heading (a demo note under the button pushed "Connected accounts" down beside it).
+- **Sidebar**: the mailbox's own entry under an expanded Inbox shows the address's local part (the
+  whole address was cut off), with the full address as its tooltip.
+- **Keyboard shortcuts (?)**: the keys wrap before the action's name does ("Delete (move to Trash)"
+  with three keys took three lines), in a wider dialog.
+- **Conversation list**: expanding it, or a conversation that loaded after the message, scrolls to
+  the open message; "Currently viewing" was cut off at the bottom.
 
 ## [0.8.0] – 2026-12-07
 

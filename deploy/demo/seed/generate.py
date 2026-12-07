@@ -38,8 +38,11 @@ Maildir/                Dovecot Maildir++ tree (mail_driver=maildir,
                         every folder has cur/ new/ tmp/ and an empty
                         `maildirfolder` file. Messages live in cur/ as
                         `<epoch>.M<n>P<seq>.demo:2,<flags>` (flags sorted:
-                        D=draft, F=flagged, R=replied, S=seen), LF line
+                        D=draft, F=flagged, R=replied, S=seen, then the
+                        letters of the message's keywords), LF line
                         endings, mtime = the message Date (INTERNALDATE).
+                        A folder with keywords has a `dovecot-keywords`
+                        file ("<n> <keyword>", n = 0 for a, 1 for b, ...).
     subscriptions       Dovecot 2.x subscription file: "V\\t2", a blank line,
                         then one mailbox per line with "\\t" as the hierarchy
                         separator (version 2 of the format).
@@ -47,6 +50,10 @@ calendar.json           list of bodies for POST /api/calendar/events
                         (CreateEvent in backend/src/db/calendar.rs).
 contacts.json           list of bodies for POST /api/contacts
                         (CreateContactBody in backend/src/routes/contacts.rs).
+tags.json               the tags (keyword, name, colour): the Maildir carries
+                        their keywords, as another mail program would have
+                        set them; Rave makes a tag of each at its first
+                        sync and seed_api.py names and colours them.
 accounts.json           the two example connected accounts (name, address,
                         auth, host) that most inbox mail is addressed to:
                         a Gmail-style personal one and the studio's work
@@ -186,6 +193,23 @@ PERSONAL_DOMAINS = {"skyrail.example", "harborview.example", "library.example"}
 # Work mail newer than this many days was fetched by Rave (X-Rave-Fetched-From);
 # older work mail was moved over before, and is known by its To address only.
 WORK_FETCHED_DAYS = 60
+
+# Tags, as IMAP keywords on the messages (TAGS: keyword, name, colour from
+# the web's palette). Chosen without the shared generator, like the routing,
+# so the mailbox is otherwise the same with or without them.
+TAGS = [
+    ("clients_copperleaf", "Clients/Copperleaf", "#f97316"),
+    ("clients_harbor_finch", "Clients/Harbor & Finch", "#3b82f6"),
+    ("clients_quillmark", "Clients/Quillmark", "#8b5cf6"),
+    ("follow_up", "Follow up", "#ef4444"),
+    ("$label3", "Personal", "#22c55e"),  # Thunderbird's built-in "Personal"
+]
+# Client tags by the company of the person on the other side.
+TAG_COMPANIES = {"Copperleaf Bakery": "clients_copperleaf", "Harbor & Finch": "clients_harbor_finch",
+                 "Quillmark Press": "clients_quillmark"}
+TAG_PERSONAL_KINDS = {"friend", "friend_sv", "family"}
+# Folders whose mail is never tagged.
+UNTAGGED_FOLDERS = {"Trash", "Junk", "Drafts"}
 
 CLIENT_COMPANIES = ["Copperleaf Bakery", "Tidewater Clinic", "Bramble Outdoor", "Quillmark Press"]
 FONTS = ["Halden Sans", "Moreau Serif", "Kestrel Grotesk", "Linden Text", "Orrery Mono"]
@@ -1255,12 +1279,13 @@ JUNK = [
 # ---------------------------------------------------------------------------
 
 class Msg:
-    __slots__ = ("folder", "flags", "date", "data", "idx", "outgoing", "peers", "incoming_unread_ok")
+    __slots__ = ("folder", "flags", "date", "data", "idx", "outgoing", "peers", "incoming_unread_ok", "keywords")
 
     def __init__(self, folder, flags, date, data, idx, outgoing, peers):
         self.folder, self.flags, self.date, self.data = folder, set(flags), date, data
         self.idx, self.outgoing, self.peers = idx, outgoing, peers
         self.incoming_unread_ok = False
+        self.keywords = set()
 
 
 class Gen:
@@ -2287,7 +2312,27 @@ class Gen:
         cands.sort(key=lambda m: (m.date.astimezone(UTC), m.idx), reverse=True)
         for m in cands[:60:12]:
             m.flags.add("F")
+        self.tag()
         return cal
+
+    def tag(self):
+        """Put the tags' keywords on the messages: the client tags on mail
+        with someone from that client, Personal on mail with friends and
+        family, Follow up on a few recent unanswered client messages in the
+        inbox. Uses no randomness."""
+        for m in self.msgs:
+            if m.folder in UNTAGGED_FOLDERS:
+                continue
+            for p in m.peers:
+                if p.company in TAG_COMPANIES:
+                    m.keywords.add(TAG_COMPANIES[p.company])
+                if p.kind in TAG_PERSONAL_KINDS:
+                    m.keywords.add("$label3")
+        waiting = [m for m in self.msgs if m.folder == "INBOX" and not m.outgoing and "R" not in m.flags
+                   and any(p.kind in ("harbor", "client") for p in m.peers)]
+        waiting.sort(key=lambda m: (m.date.astimezone(UTC), m.idx), reverse=True)
+        for m in waiting[:6]:
+            m.keywords.add("follow_up")
 
     def contacts(self):
         stats = {}
@@ -2334,10 +2379,22 @@ def write_maildir(gen, out):
         for f in FOLDERS:
             fh.write(f.replace("/", "\t") + "\n")
     order = sorted(gen.msgs, key=lambda m: (FOLDERS.index(m.folder), m.date.astimezone(UTC), m.idx))
+    # Dovecot's Maildir keywords: a letter per keyword in the file name, the
+    # letters' keywords in the folder's dovecot-keywords (a = 0, b = 1, ...).
+    keyword_order = [kw for kw, _, _ in TAGS]
+    letters = {}
+    for f in FOLDERS:
+        used = sorted({kw for m in gen.msgs if m.folder == f for kw in m.keywords}, key=keyword_order.index)
+        if not used:
+            continue
+        letters[f] = {kw: chr(ord("a") + i) for i, kw in enumerate(used)}
+        with open(os.path.join(folder_dir(root, f), "dovecot-keywords"), "w", encoding="ascii", newline="\n") as fh:
+            for i, kw in enumerate(used):
+                fh.write("%d %s\n" % (i, kw))
     counts = {f: [0, 0] for f in FOLDERS}
     for seq, m in enumerate(order, 1):
         epoch = int(m.date.astimezone(UTC).timestamp())
-        flags = "".join(sorted(m.flags))
+        flags = "".join(sorted(m.flags)) + "".join(sorted(letters[m.folder][kw] for kw in m.keywords))
         name = "%d.M%dP%d.demo:2,%s" % (epoch, seq, seq, flags)
         path = os.path.join(folder_dir(root, m.folder), "cur", name)
         with open(path, "wb") as fh:
@@ -2377,6 +2434,10 @@ def main(argv=None):
     with open(os.path.join(args.out, "contacts.json"), "w", encoding="utf-8", newline="\n") as fh:
         json.dump(contacts, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
+    with open(os.path.join(args.out, "tags.json"), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump([{"keyword": kw, "name": name, "color": color} for kw, name, color in TAGS], fh,
+                  indent=2, ensure_ascii=False)
+        fh.write("\n")
     accounts = [gen.accounts[k] for k in ("personal", "work")]
     with open(os.path.join(args.out, "accounts.json"), "w", encoding="utf-8", newline="\n") as fh:
         json.dump(accounts, fh, indent=2, ensure_ascii=False)
@@ -2387,6 +2448,8 @@ def main(argv=None):
         print("%-24s %5d messages %8.1f KB" % (f, counts[f][0], counts[f][1] / 1024))
     print("%-24s %5d messages %8.1f KB" % ("total", total_n, total_b / 1024))
     print("calendar events: %d, contacts: %d" % (len(cal), len(contacts)))
+    tagged = {kw: sum(kw in m.keywords for m in gen.msgs) for kw, _, _ in TAGS}
+    print("tags: " + ", ".join("%s %d" % (name, tagged[kw]) for kw, name, _ in TAGS))
     return 0
 
 
