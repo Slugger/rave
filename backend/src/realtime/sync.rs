@@ -1650,7 +1650,8 @@ mod tests {
         let mock = Arc::new(MockImapClient::new().with_headers(vec![
             // Cc'd to the account.
             ImapMessageHeader { fetched_from: Some(String::new()), to: vec![to("me@example.com")], cc: vec![to("WORK@example.com")], ..new_header(2, "S", "Carol") },
-            // Fetched by Rave from Gmail: the header wins.
+            // Fetched by Rave from Gmail, addressed to the work account: Gmail
+            // until that account exists, then the work account.
             ImapMessageHeader { fetched_from: Some("Gmail".into()), to: vec![to("work@example.com")], ..new_header(3, "S", "Carol") },
             // To nobody known.
             ImapMessageHeader { fetched_from: Some(String::new()), to: vec![to("me@example.com")], ..new_header(4, "S", "Carol") },
@@ -1687,11 +1688,11 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(reset, 3);
-        assert_eq!(sources().await, vec![None, None, s("Gmail"), None]);
+        assert_eq!(reset, 4);
+        assert_eq!(sources().await, vec![None, None, None, None]);
         restart_source_backfill(&user_hash);
         assert!(backfill_sources(ctx).await);
-        assert_eq!(sources().await, vec![s("Work"), s("Work"), s("Gmail"), s("")]);
+        assert_eq!(sources().await, vec![s("Work"), s("Work"), s("Work"), s("")]);
     }
 
     #[test]

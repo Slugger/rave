@@ -328,6 +328,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (88, include_str!("../../migrations/V088__mcp_audit.sql")),
     (89, include_str!("../../migrations/V089__quick_filters.sql")),
     (90, include_str!("../../migrations/V090__mcp_hardening.sql")),
+    (91, include_str!("../../migrations/V091__inbox_source_by_address.sql")),
 ];
 
 #[cfg(test)]

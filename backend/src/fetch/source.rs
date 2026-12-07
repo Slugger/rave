@@ -3,16 +3,19 @@
 //!
 //! Most mail addressed to a connected account never passes through Rave's
 //! fetcher: it is forwarded, or an external fetcher (mbsync, Gmail's own
-//! forwarding) delivers it into the same mailbox. So a message's source is,
-//! in this order:
+//! forwarding) delivers it into the same mailbox. And mail one account
+//! forwards to another (a work address forwarding to Gmail) is fetched by
+//! the second. What people expect is the address the mail was sent to, so a
+//! message's source is, in this order:
 //!
-//! 1. the `X-Rave-Fetched-From` header Rave's fetcher adds (the account's
-//!    name), when it has one;
-//! 2. else the account the message was addressed to: the first
-//!    `Delivered-To` / `X-Original-To` value (top to bottom, as the servers
-//!    added them) that is an address of an account, else the first To
-//!    address, else the first Cc address (in header order) that is one;
-//! 3. else "" (direct mail).
+//! 1. the account it was addressed to in To, then Cc (header order); when
+//!    the account that fetched it (the `X-Rave-Fetched-From` header Rave's
+//!    fetcher adds) is among them, that one;
+//! 2. else the account in `Delivered-To` / `X-Original-To` (Bcc, lists),
+//!    again the fetching account when it is there, else the first (top to
+//!    bottom, as the servers added them);
+//! 3. else the account that fetched it;
+//! 4. else "" (direct mail).
 //!
 //! An account's addresses are its login (when it is an address) and the
 //! addresses of the identities that belong to it (`identities.account_id`).
@@ -161,43 +164,39 @@ impl SourceMatcher {
         self.by_address.get(&normalize_address(address))
     }
 
-    /// A message's source (see the module docs): the header's account, else
-    /// the account it was addressed to, else "" (direct).
+    /// A message's source (see the module docs): the account it was
+    /// addressed to (the fetching one first), else the one that fetched it,
+    /// else "" (direct).
     pub fn classify(&self, facts: &SourceFacts) -> String {
-        if !facts.header.is_empty() {
-            return facts.header.clone();
+        let fetched = facts.header.as_str();
+        let pick = |found: Vec<&String>| -> Option<String> {
+            if !fetched.is_empty() && found.iter().any(|n| n.as_str() == fetched) {
+                return Some(fetched.to_string());
+            }
+            found.first().map(|n| n.to_string())
+        };
+        let recipients = facts.to.iter().chain(&facts.cc).filter_map(|a| self.account_of(&a.address)).collect();
+        if let Some(name) = pick(recipients) {
+            return name;
         }
-        let delivered = facts.delivered_to.iter().map(String::as_str);
-        let recipients = facts.to.iter().chain(&facts.cc).map(|a| a.address.as_str());
-        delivered
-            .chain(recipients)
-            .find_map(|a| self.account_of(a))
-            .cloned()
-            .unwrap_or_default()
+        let delivered = facts.delivered_to.iter().filter_map(|a| self.account_of(a)).collect();
+        if let Some(name) = pick(delivered) {
+            return name;
+        }
+        fetched.to_string()
     }
 }
 
 /// An account's addresses or folder changed (added, removed, its login or
-/// identities changed): the inbox rows its change can move (direct mail, and
-/// the accounts' own rows) become unknown again, for the sync worker's
-/// backfill to classify anew (`realtime::sync::restart_source_backfill`).
-/// Rows fetched by Rave keep their account through the header. Returns how
-/// many rows were reset.
-pub fn reclassify(conn: &Connection, account_names: &[&str]) -> Result<usize, String> {
-    let mut names: Vec<String> = account_names.iter().map(|n| super::deliver::fetched_from_value(n)).filter(|n| !n.is_empty()).collect();
-    names.push(String::new());
-    names.sort();
-    names.dedup();
-    let mut changed = 0;
-    let mut stmt = conn
-        .prepare_cached("UPDATE messages SET fetched_from = NULL WHERE folder = ?1 AND fetched_from = ?2")
-        .map_err(|e| format!("Failed to prepare source reset: {e}"))?;
-    for name in &names {
-        changed += stmt
-            .execute(rusqlite::params![BACKFILL_FOLDER, name])
-            .map_err(|e| format!("Failed to reset message sources: {e}"))?;
-    }
-    Ok(changed)
+/// identities changed): the inbox's sources become unknown again, for the
+/// sync worker's backfill to classify anew
+/// (`realtime::sync::restart_source_backfill`). All of them, since a message
+/// another account fetched can belong to the changed one by its recipients.
+/// `_account_names` is kept for the callers' record. Returns how many rows
+/// were reset.
+pub fn reclassify(conn: &Connection, _account_names: &[&str]) -> Result<usize, String> {
+    conn.execute("UPDATE messages SET fetched_from = NULL WHERE folder = ?1 AND fetched_from IS NOT NULL", [BACKFILL_FOLDER])
+        .map_err(|e| format!("Failed to reset message sources: {e}"))
 }
 
 /// The name of the connected account an identity belongs to, if any (an
@@ -232,17 +231,29 @@ mod tests {
     }
 
     #[test]
-    fn the_header_wins() {
-        let facts = SourceFacts { header: "Fetched".into(), delivered_to: vec!["work@example.com".into()], to: vec![addr("other@example.org")], cc: vec![] };
-        assert_eq!(matcher().classify(&facts), "Fetched");
+    fn the_address_it_was_sent_to_beats_the_account_that_fetched_it() {
+        // A work address forwarding to Gmail: fetched by the Gmail account,
+        // addressed to the work account.
+        let forwarded = SourceFacts { header: "Gmail".into(), delivered_to: vec!["first.last@gmail.com".into()], to: vec![addr("work@example.com")], cc: vec![] };
+        assert_eq!(matcher().classify(&forwarded), "Work");
+        // Addressed to both: the fetching account keeps it.
+        let both = SourceFacts { header: "Gmail".into(), to: vec![addr("work@example.com"), addr("first.last@gmail.com")], ..Default::default() };
+        assert_eq!(matcher().classify(&both), "Gmail");
+        // Not addressed to any account (a list, Bcc): Delivered-To, else the fetcher.
+        let list = SourceFacts { header: "Fetched".into(), to: vec![addr("list@example.org")], ..Default::default() };
+        assert_eq!(matcher().classify(&list), "Fetched");
+        let bcc = SourceFacts { header: "Gmail".into(), delivered_to: vec!["first.last@gmail.com".into(), "work@example.com".into()], to: vec![addr("list@example.org")], ..Default::default() };
+        assert_eq!(matcher().classify(&bcc), "Gmail");
     }
 
     #[test]
-    fn delivered_to_comes_before_to_and_cc() {
+    fn to_and_cc_come_before_delivered_to() {
         let facts = SourceFacts { delivered_to: vec!["me@example.com".into(), "other@example.org".into()], to: vec![addr("work@example.com")], ..Default::default() };
-        assert_eq!(matcher().classify(&facts), "Other");
+        assert_eq!(matcher().classify(&facts), "Work");
+        let only_delivered = SourceFacts { delivered_to: vec!["me@example.com".into(), "other@example.org".into()], to: vec![addr("me@example.com")], ..Default::default() };
+        assert_eq!(matcher().classify(&only_delivered), "Other");
         // X-Original-To counts the same, read from raw headers.
-        let raw = b"Delivered-To: me@example.com\r\nX-Original-To:\r\n <ALIAS@example.net>\r\nTo: other@example.org\r\n\r\nDelivered-To: body@example.org\r\n";
+        let raw = b"Delivered-To: me@example.com\r\nX-Original-To:\r\n <ALIAS@example.net>\r\nTo: friend@example.org\r\n\r\nDelivered-To: body@example.org\r\n";
         assert_eq!(envelope_recipients_in(raw), vec!["me@example.com".to_string(), "alias@example.net".to_string()]);
         assert_eq!(matcher().classify(&SourceFacts::from_cache(Some(std::str::from_utf8(raw).unwrap()), "[]", "[]")), "Work");
     }

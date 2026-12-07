@@ -1862,7 +1862,8 @@
                 header(3, false, Some(""), &[], "lists@example.com"),
                 // Read: not in the unread counts.
                 header(4, true, Some(""), &[], "WORK@example.com"),
-                // Fetched by Rave from another account: the header wins.
+                // Fetched by Rave from another account but addressed to this
+                // one (forwarded there): the address it was sent to wins.
                 header(5, false, Some("Old account"), &[], "work@example.com"),
                 // No header fields from the server: not known yet.
                 header(6, false, None, &[], "work@example.com"),
@@ -1891,12 +1892,12 @@
         let (status, json) = call(format!("/api/folders/{inbox_id}/sources")).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json["accounts"][0]["name"], "Work");
-        assert_eq!(json["accounts"][0]["unread"], 2);
+        assert_eq!(json["accounts"][0]["unread"], 3);
         assert_eq!(json["direct_unread"], 1);
         assert_eq!(json["unknown"], 1);
         let (_, json) = call(format!("/api/folders/{inbox_id}/messages?source={work}&threads=false")).await;
         let uids: Vec<u64> = json["messages"].as_array().unwrap().iter().map(|m| m["uid"].as_u64().unwrap()).collect();
-        assert_eq!(uids, vec![4, 2, 1]);
+        assert_eq!(uids, vec![5, 4, 2, 1]);
     }
 
     #[tokio::test]

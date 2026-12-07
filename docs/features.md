@@ -38,11 +38,12 @@ More in [other accounts](other-accounts.md).
   folder per account.
 - The inbox per account: under Inbox in the folder list, your mailbox's own address and each
   account that delivers into the inbox, with their unread counts; each opens the inbox showing
-  only that account's mail. An account's mail is what Rave fetched from it and also mail addressed
-  to it that arrived some other way (forwarded, or by an external fetcher): its address or one of
-  its identities' in `Delivered-To` / `X-Original-To`, else in To or Cc (the first that matches, in
-  header order; case-insensitive, Gmail addresses also without dots and `+suffix`). The rest is
-  your own address's.
+  only that account's mail. A message belongs to the account it was sent to: its address or one of
+  its identities' in To or Cc (the first that matches, in header order), else in `Delivered-To` /
+  `X-Original-To` (Bcc, lists); when the account that fetched it is among them, that one. So mail a
+  work address forwards to Gmail counts as the work account's. Without a matching address it is the
+  fetching account's, and the rest is your own address's (case-insensitive; Gmail addresses also
+  without dots and `+suffix`).
 - Each address sends through its own account's SMTP server, or one you choose.
 - Import a whole Gmail account once: All Mail with labels as tags, in the background within
   Gmail's daily limit, with an estimate first, progress on the card, Stop and Resume.
