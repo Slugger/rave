@@ -1,7 +1,7 @@
 # Features
 
 <p align="center">
-  <img src="screenshots/desktop-inbox.webp" alt="Rave on the desktop in the dark theme: folders and tags, the message list and an open message" width="100%">
+  <img src="screenshots/desktop-inbox.webp" alt="Rave on the desktop in the dark theme: the Inbox expanded into its accounts, quick filters (Unread, Starred, Attachments) above the message list, and an open message" width="100%">
 </p>
 
 <sub>Screenshots are from the [public demo](https://demo.rave.sensnology.se): a made-up mailbox
@@ -50,7 +50,7 @@ More in [other accounts](other-accounts.md).
 - Optional cleanup at the source after N days, off by default and with a preview first.
 
 <p align="center">
-  <img src="screenshots/desktop-accounts.webp" alt="Settings, Accounts: the mailbox with its addresses, and the connected accounts below" width="100%">
+  <img src="screenshots/desktop-accounts.webp" alt="Settings, Accounts: the addresses, the mailbox card, and two connected accounts, Gmail and Lumen &amp; Pine" width="100%">
 </p>
 
 ### Search
@@ -151,12 +151,12 @@ More in [browser, PWA and app](apps.md).
 - English and Swedish, following the browser ([translations welcome](translating.md)).
 
 <p align="center">
-  <img src="screenshots/phone-list.webp" alt="The message list on a phone" width="25%">
+  <img src="screenshots/phone-list.webp" alt="The message list on a phone, with the quick filters on top" width="25%">
   <img src="screenshots/phone-swipe.webp" alt="Swiping a message to archive it on a phone" width="25%">
 </p>
 
 <p align="center">
-  <img src="screenshots/phone-drawer.webp" alt="The folder drawer on a phone, with folders and tags" width="25%">
+  <img src="screenshots/phone-drawer.webp" alt="The folder drawer on a phone, with the Inbox expanded into its accounts" width="25%">
   <img src="screenshots/phone-message.webp" alt="Reading a message on a phone" width="25%">
 </p>
 
@@ -179,6 +179,86 @@ More in [browser, PWA and app](apps.md).
   encrypted (AES-256-GCM) under keys in the data volume and never sent to the browser.
 - Several users: an administrator page to add users, reset passwords, disable, export a
   mailbox (Maildir) and delete with a 30-day grace period (in the stack).
+
+#### Two-step verification and passkeys
+
+Settings → My account → Security offers three ways to protect the Rave sign-in. They protect
+Rave only: mail apps that connect over IMAP and SMTP are not affected.
+
+- **Authenticator app (TOTP)**: after the password, a six-digit code from an app such as
+  Google Authenticator or Aegis.
+- **Passkeys for two-step verification**: after the password, confirm with a passkey instead of
+  (or besides) the code. Any passkey provider works: password managers such as Bitwarden and
+  1Password, the device's own passkeys (Touch ID, Face ID, Windows Hello, Android) and security
+  keys. User verification (PIN or biometric) is *preferred*, not required: the password is the
+  other factor. Each passkey has a name and is listed and removed one by one.
+- **Passwordless passkeys**: sign in with the passkey alone, without the password. Rave signs in
+  to your mailbox over IMAP with your mail password, which it does not keep in usable form: at
+  enrolment it encrypts the password with a key only the passkey can produce, through the
+  WebAuthn **PRF extension**, and a passwordless sign-in decrypts it with the same output. So a
+  passwordless passkey needs a provider and browser that support PRF (most built-in
+  authenticators and FIDO2 security keys do; some password managers do not, and some save the
+  passkey anyway, leaving an unusable entry you can delete there). Where the browser reports
+  through `PublicKeyCredential.getClientCapabilities()` that it has no PRF, Rave says so before
+  starting and suggests a passkey for two-step verification instead. A password change removes
+  passwordless passkeys (they wrap the old password); passkeys for two-step verification stay.
+  *Passkey-only sign-in* turns password sign-in off for the account.
+
+With both TOTP and passkeys for two-step verification, sign-in asks for the passkey first and
+offers the code instead. A second factor is asked for before the password is checked, so the
+question does not tell whether the password was right. What that question does tell, to anyone
+who types the address: whether the account has two-step verification, which kinds
+(`mfa_methods`), and, with a passkey for two-step verification, the passkeys' credential ids in
+the challenge (the browser needs them to find the passkey). A login without two-step
+verification, or one Rave does not know, gets no challenge: its answer is the one a wrong
+password gets. Two more answers come before the password is checked and are kept on purpose:
+`409 ACCOUNT_NEEDS_ADMIN` when two data directories could be the login's (an administrator must
+look; see `LOGIN_CASE` in [configuration.md](configuration.md)), and `503` when the two-step
+settings or the user directory cannot be read (sign-in fails closed). Both tell that the login is
+known to Rave, nothing about the password.
+
+Two-step verification belongs to the person, not to a spelling of their login: sign-in finds
+the same data directory whatever case is typed (see `LOGIN_CASE` in
+[configuration.md](configuration.md)), with a user directory only the logins it lists sign in,
+and a login on another mail server (`ALLOW_CUSTOM_MAIL_SERVERS`; another host, port or TLS
+setting than the configured one) never reaches the configured server's data. That guarantee
+needs a user directory, or a mail server that accepts one spelling of each user apart from case:
+one that also takes `erik` for `erik@example.com` makes `erik` another person to Rave, with its
+own data and without the second factor. Set `LOGIN_REQUIRE_ADDRESS=true` for such a server
+([configuration.md](configuration.md#one-data-directory-per-person)). If the two-step settings cannot be read, sign-in is refused (503) rather than let
+through with the password alone.
+
+Wrong answers are counted per source (an IPv4 address, or an IPv6 /64; behind a reverse proxy
+the address the proxy saw, see [reverse-proxy.md](reverse-proxy.md#the-clients-address)): five
+wrong passwords, codes or passkey answers in a row from one source lock that source out of the
+account for 15 minutes, so a stranger sending wrong passwords cannot lock the owner out. Five
+wrong codes after the *right* password lock the account itself for 15 minutes, from anywhere:
+whoever does that knows the password. Codes sent side by side are checked one after the other,
+each seeing the failures before it, so no more than five are ever compared before the lock. Each
+lock of the account in a row lasts twice as long as the one before (15 minutes, 30, 60 ... up to
+a day) until a sign-in succeeds; a source's lock is always 15 minutes, as a source may be shared
+(a NAT, an office) and a growing lock would let anyone there keep the owner out. A lock that runs
+out starts the count over; an answer to a challenge that was
+never made for the account, and a mail server that cannot be reached, are not counted.
+Sign-in, re-authentication and starting a passkey ceremony are rate-limited per source too. Each
+passkey challenge works once, for the account and purpose (sign-in or re-authentication) it was
+made for, within five minutes; at most five wait per account, purpose and source, a new one
+replacing that source's oldest, so nobody can throw out the challenge someone else is answering.
+One source keeps at most 20 waiting across all accounts (its oldest replaced), and a made-up
+challenge for an unknown address is not kept at all. When too many wait altogether (20 000),
+new ones are refused for a while (503) rather than others' evicted.
+
+Adding or removing a factor (the authenticator app, either kind of passkey) and turning
+passkey-only on or off ask for the password again, and the second factor when one is enrolled,
+unless that was done in the last ten minutes. A taken-over session alone cannot change how the
+account signs in. A new authenticator app replaces the old one only after the old one was
+removed.
+
+Rave has no recovery codes: a user who lost every second factor asks an administrator to reset
+their two-step verification (Administration → Users → *Reset two-step*), which removes the
+authenticator app and all their passkeys and signs them out everywhere (their app tokens too).
+Passkeys need `WEBAUTHN_RP_ID` and `WEBAUTHN_RP_ORIGIN` ([configuration.md](configuration.md)).
+The public demo turns the Security settings off.
 
 ## How fast is search?
 

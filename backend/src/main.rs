@@ -82,10 +82,39 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let config = AppConfig::load()?;
         config.check_login_case()?;
-        // As sign-in finds it (LOGIN_CASE): the lower-case login's, or one
-        // still named by the login as typed that was not moved yet.
-        let dir = users::login_case::user_dir(&config, login);
-        println!("{}", dir.display());
+        // As sign-in to the configured server finds it (users::login_case).
+        let server_db = db::server::ServerDb::open(&config.data_dir)?;
+        match users::login_case::user_dir(&config, &server_db, login).await {
+            Ok(dir) => println!("{}", dir.display()),
+            Err(e) => {
+                eprintln!("user-dir: {e}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    // `rav-email-server user-dirs <login>`: every data directory on disk that
+    // could be the login's (another spelling's too), one per line; removing a
+    // user (rave-stack / rave-admin deluser and purge) removes them all.
+    if args.get(1).map(String::as_str) == Some("user-dirs") {
+        let Some(login) = args.get(2).map(|l| l.trim()).filter(|l| !l.is_empty()) else {
+            eprintln!("usage: rav-email-server user-dirs <login>");
+            std::process::exit(2);
+        };
+        let config = AppConfig::load()?;
+        config.check_login_case()?;
+        let server_db = db::server::ServerDb::open(&config.data_dir)?;
+        match users::login_case::existing_dirs(&config, &server_db, login).await {
+            Ok(dirs) => {
+                for d in dirs {
+                    println!("{}", std::path::Path::new(&config.data_dir).join(d).display());
+                }
+            }
+            Err(e) => {
+                eprintln!("user-dirs: {e}");
+                std::process::exit(1);
+            }
+        }
         return Ok(());
     }
 
@@ -99,6 +128,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Load configuration via figment (serde defaults + env vars).
     let config = Arc::new(AppConfig::load()?);
     config.check_login_case()?;
+    config.check_custom_servers()?;
     config.check_demo()?;
     if config.demo.mode {
         tracing::warn!(user = ?config.demo.user, "DEMO_MODE: public demo, uploads, other servers and account changes are refused");
@@ -181,6 +211,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Disabled users stay disabled across a restart: before anything starts work for them.
     let (disabled, must_change) = users::load_flags(&server_db, &db_pool_manager).await?;
     tracing::info!(disabled, must_change, "User flags loaded from the server database");
+    // Data directories from before the server database recorded sign-ins:
+    // their logins, so sign-in finds them for every spelling (users::login_case).
+    match users::login_case::backfill_logins(&config.data_dir, &server_db).await {
+        Ok((recorded, unknown)) => {
+            if recorded > 0 {
+                tracing::info!(recorded, "Logins of older data directories recorded in the server database");
+            }
+            if !unknown.is_empty() {
+                tracing::warn!(
+                    count = unknown.len(),
+                    directories = ?unknown,
+                    "Data directories whose login is unknown (no identity names it): another spelling of that \
+                     login would get a new directory; `rav-email-server user-dir <login>` shows which one sign-in uses"
+                );
+            }
+        }
+        Err(e) => tracing::error!(error = %e, "Could not look for the logins of older data directories"),
+    }
+    // Once: tokens of directories that another mail server could reach.
+    match users::login_case::revoke_custom_server_tokens(&server_db).await {
+        Ok(Some((dirs, revoked))) if revoked > 0 => tracing::warn!(
+            revoked,
+            directories = ?dirs,
+            "App and AI agent tokens of data directories used with another mail server than IMAP_HOST revoked \
+             (they could be reached from another port of that server's host); their owners make new ones"
+        ),
+        Ok(_) => {}
+        Err(e) => tracing::error!(error = %e, "Could not revoke the tokens of custom mail server directories"),
+    }
     // Deleted users' mail is purged once their grace period is over (daily).
     if let Some(ctx) = users::deletion::PurgeCtx::new(config.clone(), server_db.clone(), db_pool_manager.clone()) {
         users::deletion::spawn(ctx);

@@ -60,8 +60,11 @@ export function SettingsSection({
   return (
     <section id={id} className="scroll-mt-6 space-y-3">
       {(title || actions) && (
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="min-w-0 flex-1">
+        // Actions sit at the top, level with the title (as in the page's own
+        // header): aligned to the bottom, a demo note under a locked button
+        // pushed the title down beside the note.
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-h-8 min-w-0 flex-1 flex-col justify-center">
             {title && <h3 className="text-sm font-semibold">{title}</h3>}
             {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}
           </div>

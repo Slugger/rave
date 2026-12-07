@@ -680,8 +680,25 @@
       "passkeyOnly": "Inloggning endast med nyckel",
       "passkeyOnlyDescription": "Stänger av inloggning med lösenord och TOTP. För att återställa kontot behövs en administratör.",
       "disableTotpTitle": "Inaktivera autentiseringsapp",
-      "disableTotpDescription": "Bekräfta med din nuvarande sexsiffriga kod. Därefter skyddas kontot bara av ditt lösenord.",
-      "verificationCode": "Verifieringskod"
+      "disableTotpDescription": "Därefter skyddas kontot bara av ditt lösenord, om du inte har en nyckel för tvåstegsverifiering.",
+      "verificationCode": "Verifieringskod",
+      "passkeysPrfHint": "Inloggning utan lösenord kräver en nyckelleverantör som stöder PRF-tillägget: Rave använder det för att låsa upp ditt e-postlösenord. Många inbyggda autentiserare och säkerhetsnycklar gör det, vissa lösenordshanterare gör det inte.",
+      "prfUnsupportedNotice": "Den här webbläsaren säger att den inte kan ge Rave det som en nyckel utan lösenord behöver (PRF-tillägget), så det skulle misslyckas att lägga till en här. Lägg till en nyckel för tvåstegsverifiering i stället: du loggar in med ditt lösenord och bekräftar med nyckeln.",
+      "prfFailed": "Din nyckelleverantör eller webbläsare stöder inte PRF-tillägget som inloggning utan lösenord kräver, så Rave kan inte använda den här nyckeln. Den kan ändå ha sparats: leta efter en oanvändbar nyckel för den här webbplatsen i din lösenordshanterare eller webbläsare och ta bort den där. Du kan lägga till en nyckel för tvåstegsverifiering i stället.",
+      "useSecondFactorInstead": "Lägg till en nyckel för tvåstegsverifiering",
+      "tryAnyway": "Försök ändå",
+      "secondFactorPasskeys": "Nycklar för tvåstegsverifiering",
+      "secondFactorActiveDescription": "Efter lösenordet bekräftar du inloggningen med en av de här nycklarna.",
+      "secondFactorOffDescription": "Bekräfta varje inloggning med en nyckel efter lösenordet, i stället för eller utöver autentiseringsappen. Fungerar med lösenordshanterare som Bitwarden och 1Password, med din enhet och med säkerhetsnycklar.",
+      "addSecondFactorPasskey": "Lägg till nyckel",
+      "secondFactorAdded": "Nyckeln ”{name}” har lagts till för tvåstegsverifiering",
+      "removeSecondFactorWarning": "Du kommer inte längre att kunna bekräfta inloggningar med den här nyckeln.",
+      "removeLastSecondFactorWarning": "Det är ditt enda andra steg: efter detta räcker lösenordet för att logga in.",
+      "lastUsedOn": "senast använd {date}",
+      "reauth": {
+        "title": "Bekräfta att det är du",
+        "description": "Ange ditt lösenord igen, och ditt andra steg om du har ett, för att ändra hur du loggar in. Du blir inte tillfrågad igen på tio minuter."
+      }
     },
     "pgp": {
       "title": "PGP-nycklar",
@@ -1267,6 +1284,11 @@
         "label": "Licens och tack",
         "description": "MIT-licens, var Rave kommer ifrån, integritetspolicy",
         "keywords": "licens, mit, tack, öppen källkod, integritet, källkod"
+      },
+      "secondFactorPasskeys": {
+        "label": "Nycklar för tvåstegsverifiering",
+        "description": "Bekräfta inloggningar med en nyckel efter lösenordet",
+        "keywords": "2fa, tvåfaktorsautentisering, tvåstegsverifiering, mfa, webauthn, fido, bitwarden, 1password, säkerhetsnyckel, yubikey, passkey"
       }
     },
     "mailbox": {
@@ -1409,6 +1431,7 @@
       "receivesMailbox": "Brevlådan",
       "receivesNone": "—",
       "receivesNoneTitle": "E-post till den här adressen hämtas inte hit",
+      "receivesOff": "{name} (av)",
       "viaAccount": "via {name}",
       "viaServer": "via {host} ({user})",
       "viaThisServer": "via den här servern",
@@ -1519,7 +1542,8 @@
         "deleteUser": "Användare borttagen",
         "exportUser": "Brevlåda exporterad",
         "restoreUser": "Användare återställd",
-        "purgeUser": "Användare och e-post borttagna"
+        "purgeUser": "Användare och e-post borttagna",
+        "resetTwoStep": "Tvåstegsverifiering återställd"
       },
       "twoStepTitle": "Slå på tvåstegsverifiering",
       "twoStepDescription": "Administratörer kan ändra andras konton. Med en kod från en autentiseringsapp räcker det inte med ett stulet lösenord.",
@@ -1531,8 +1555,13 @@
         "title": "Bekräfta att det är du",
         "description": "Ange ditt lösenord igen för att hantera användare. Du blir inte tillfrågad igen på tio minuter.",
         "password": "Ditt lösenord",
-        "code": "Kod från autentiseringsappen"
-      }
+        "code": "Kod från autentiseringsappen",
+        "usePasskey": "Bekräfta med nyckel",
+        "passkeyNotCompleted": "Nyckeln användes inte. Försök igen."
+      },
+      "resetTwoStep": "Återställ tvåstegs",
+      "confirmResetTwoStep": "Ta bort tvåstegsverifieringen för {login} (autentiseringsapp och nycklar)? Hen loggas ut överallt och hens apptoken återkallas; hen kan sedan logga in med enbart lösenordet och ställa in den igen. Gör det bara när du är säker på att det verkligen är hen som frågar.",
+      "twoStepResetToast": "Tvåstegsverifieringen för {login} har tagits bort"
     },
     "appTokens": {
       "title": "Apptoken",
@@ -1798,7 +1827,8 @@
       "fromPrefix": "Från",
       "from": "Från:",
       "to": "Till:",
-      "cc": "Kopia:"
+      "cc": "Kopia:",
+      "undisclosed": "dolda mottagare"
     },
     "view": {
       "collapseHeader": "Dölj detaljer",
@@ -2151,7 +2181,9 @@
     "archiveAsTags": "Arkivera som taggar…",
     "inboxAccounts": "{folder} per konto",
     "thisMailbox": "Den här brevlådan",
-    "sourcesSorting": "Sorterar äldre post per konto: {count} kvar"
+    "sourcesSorting": "Sorterar äldre post per konto: {count} kvar",
+    "otherMail": "Övrigt",
+    "otherMailTitle": "E-post till {address} som inte kom via ett anslutet konto"
   },
   "accounts": {
     "addAccount": "Lägg till konto",
@@ -2262,6 +2294,10 @@
       "calendarNotOrganizer": "Bara organisatören kan ändra händelsen.",
       "calendarConflict": "Händelsen ändrades någon annanstans och har laddats om. Kontrollera den och försök igen.",
       "calendarServerFailed": "Kalenderservern tog inte emot ändringen ({detail}).",
+      "passkeyRequired": "Bekräfta med din nyckel",
+      "accountNeedsAdmin": "Kontot kan inte logga in förrän en administratör har tittat på det.",
+      "loginNotAddress": "Logga in med hela din e-postadress.",
+      "totpAlreadyEnrolled": "En autentiseringsapp är redan inställd. Ta bort den först.",
       "contactConflict": "Kontakten ändrades någon annanstans och har lästs in på nytt. Kontrollera den och försök igen."
     }
   },
@@ -2579,7 +2615,14 @@
       "current": "Lösenordet du loggade in med",
       "submit": "Spara lösenord",
       "signOut": "Logga ut"
-    }
+    },
+    "confirmWithPasskey": "Bekräfta inloggningen med din nyckel.",
+    "usePasskey": "Använd nyckel",
+    "waitingForPasskey": "Väntar på din nyckel…",
+    "passkeyNotCompleted": "Nyckeln användes inte. Försök igen eller välj ett annat sätt nedan.",
+    "useAuthenticatorApp": "Använd autentiseringsappen i stället",
+    "usePasskeyInstead": "Använd en nyckel i stället",
+    "wrongPasswordOrPasskey": "Fel lösenord, eller så godkändes inte nyckeln"
   },
   "calendar": {
     "title": "Kalender",
@@ -2928,6 +2971,7 @@
     "lockedSignIn": "Finns inte i demon: inloggning i andra brevlådor är avstängd",
     "lockedJobs": "Finns inte i demon: jobb över många meddelanden är avstängda",
     "lockedAgents": "Inte tillgängligt i demon: AI-agenter kommer inte åt den delade demobrevlådan",
+    "exampleAccount": "Exempelkonto",
     "accountsIntro": "I din egen Rave lägger du till Gmail, Outlook och andra konton här; demon kan inte ansluta till andra servrar.",
     "tabOff": "Det här är avstängt i demon.",
     "tabSignin": "Här ser du brevlådorna som är inloggade i Rave i den här webbläsaren, loggar in i en till och loggar ut.",

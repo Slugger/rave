@@ -80,11 +80,21 @@ pub struct AppConfig {
     #[serde(default)]
     pub rspamd_url: Option<String>,
 
-    /// Allow users to configure their own mail servers.
-    /// If false, IMAP_HOST must be configured and users cannot override mail server settings.
-    /// SMTP_HOST is optional and falls back to IMAP_HOST when not set.
+    /// Allow users to sign in to a mail server of their own choosing. Off by
+    /// default: IMAP_HOST must then be configured and users cannot override
+    /// mail server settings. SMTP_HOST is optional and falls back to
+    /// IMAP_HOST when not set. When on, a login on another host than
+    /// IMAP_HOST gets a data directory of its own, bound to (login, host),
+    /// and never administration; it cannot be combined with
+    /// USER_DIRECTORY_COMMAND ([`AppConfig::check_custom_servers`]).
     #[serde(default = "default_allow_custom_mail_servers")]
     pub allow_custom_mail_servers: bool,
+
+    /// With ALLOW_CUSTOM_MAIL_SERVERS: also allow plain (unencrypted) IMAP to
+    /// a custom server. Off: such a sign-in is refused, as the password
+    /// would cross the network in the clear.
+    #[serde(default)]
+    pub custom_servers_allow_plain_imap: bool,
 
     /// Rewrite http(s) links in rendered emails to pass through /api/link/{user}.
     /// Each link is HMAC-signed to prevent open redirect abuse.
@@ -161,6 +171,14 @@ pub struct AppConfig {
     /// running behind nginx, Apache, Caddy, or any other proxy.
     #[serde(default)]
     pub trusted_proxies: String,
+
+    /// A header a proxy in TRUSTED_PROXIES sets to the client's address
+    /// (`X-Real-IP`, `CF-Connecting-IP`, ...), read instead of
+    /// X-Forwarded-For. Empty (default): X-Forwarded-For, read from the right
+    /// (the first address that is not a trusted proxy). Only name a header
+    /// the proxy always sets, replacing any the client sent.
+    #[serde(default)]
+    pub client_ip_header: String,
 
     /// Enable in-browser PGP (sign, encrypt, verify, decrypt).
     /// Controlled by WEBMAIL_PGP in the box wizard; defaults to true.
@@ -263,6 +281,15 @@ pub struct AppConfig {
     /// logins are case-sensitive: two people would share one data directory.
     #[serde(default = "default_login_case")]
     pub login_case: String,
+
+    /// Logins must be full addresses (`local@domain`); anything else is
+    /// refused before the mail server is asked. For mail servers that accept
+    /// another spelling of a user (Dovecot's `auth_default_realm` takes
+    /// `anna` for `anna@example.com`): without a user directory, that other
+    /// spelling would be another person to Rave, with its own data and
+    /// without the first one's two-step verification.
+    #[serde(default)]
+    pub login_require_address: bool,
 
     /// Let users fetch mail from their other IMAP accounts (Settings → Other
     /// accounts) into their mailbox here. Set to false to turn the feature off.
@@ -808,7 +835,7 @@ fn default_sieve_port() -> u16 {
 }
 
 fn default_allow_custom_mail_servers() -> bool {
-    true
+    false
 }
 
 fn default_host() -> String {
@@ -889,6 +916,30 @@ impl AppConfig {
         !login.is_empty() && self.rave_admins.split(',').any(|a| a.trim().to_lowercase() == login)
     }
 
+    /// Whether the IMAP server `host`:`port` (with TLS or not) is the
+    /// configured one: IMAP_HOST (compared without case), IMAP_PORT and
+    /// TLS_ENABLED, all three. Another port on the same host may be another
+    /// server run by someone else. Only sessions there may administer, and
+    /// only logins there share a data directory with the login's other
+    /// spellings (`users::login_case`).
+    pub fn is_configured_server(&self, host: &str, port: u16, tls: bool) -> bool {
+        self.imap_host.as_deref().is_some_and(|h| h.trim().eq_ignore_ascii_case(host.trim()))
+            && port == self.imap_port
+            && tls == self.tls_enabled
+    }
+
+    /// A user directory (USER_DIRECTORY_COMMAND) names the people who may
+    /// sign in to the configured server; custom mail servers would let
+    /// anyone else in, so the two together stop Rave at start.
+    pub fn check_custom_servers(&self) -> Result<(), String> {
+        if self.allow_custom_mail_servers && self.user_directory_command.is_some() {
+            return Err("ALLOW_CUSTOM_MAIL_SERVERS=true cannot be combined with USER_DIRECTORY_COMMAND: \
+                        set ALLOW_CUSTOM_MAIL_SERVERS=false"
+                .to_string());
+        }
+        Ok(())
+    }
+
     /// LOGIN_CASE=lower (see `login_case`). Checked at start by
     /// [`AppConfig::check_login_case`].
     pub fn lower_logins(&self) -> bool {
@@ -956,7 +1007,7 @@ mod tests {
         assert_eq!(config.session_timeout_hours, 24);
         assert_eq!(config.static_dir, "./static");
         assert_eq!(config.environment, "development");
-        assert!(config.allow_custom_mail_servers);
+        assert!(!config.allow_custom_mail_servers, "off unless turned on");
         assert!(config.csp_enabled);
         assert_eq!(config.db_pool_max_connections_per_user, 4);
         assert_eq!(config.db_pool_idle_timeout_secs, 600);
@@ -1036,6 +1087,26 @@ mod tests {
         assert!(config.is_admin("anna@example.com") && config.is_admin("BOB@example.com"));
         assert!(!config.is_admin("carol@example.com") && !config.is_admin(" "));
         assert_eq!(config.password_helper(), Some("/usr/local/bin/dir passwd-file /etc/passwd"));
+        assert!(config.check_custom_servers().is_ok(), "custom servers are off by default");
+    }
+
+    #[test]
+    fn custom_servers_and_a_user_directory_do_not_go_together() {
+        let config: AppConfig = Figment::new()
+            .merge(("allow_custom_mail_servers", true))
+            .merge(("user_directory_command", "/bin/dir"))
+            .extract()
+            .unwrap();
+        assert!(config.check_custom_servers().is_err());
+        let config: AppConfig = Figment::new().merge(("allow_custom_mail_servers", true)).extract().unwrap();
+        assert!(config.check_custom_servers().is_ok());
+        let config: AppConfig = Figment::new().merge(("imap_host", "IMAP.example.com ")).extract().unwrap();
+        // The defaults: port 993 with TLS.
+        assert!(config.is_configured_server("imap.example.com", 993, true));
+        assert!(!config.is_configured_server("imap.example.org", 993, true));
+        // The same host on another port, or without TLS, is another server.
+        assert!(!config.is_configured_server("imap.example.com", 1993, true));
+        assert!(!config.is_configured_server("imap.example.com", 993, false));
     }
 
     #[test]

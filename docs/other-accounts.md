@@ -5,7 +5,7 @@ and *Send mail as*. Settings → **Accounts** shows them the way Apple's Interne
 Thunderbird do: one account, several services.
 
 <p align="center">
-  <img src="screenshots/desktop-accounts.webp" alt="Settings, Accounts: the mailbox card with its address, and the connected accounts below (none yet)" width="80%">
+  <img src="screenshots/desktop-accounts.webp" alt="Settings, Accounts: the addresses, the mailbox card, and two connected accounts below, Gmail and Lumen &amp; Pine" width="80%">
 </p>
 
 Settings → My account → **Accounts** is one page:
@@ -183,6 +183,52 @@ Rave has your login, so your filters do not pull it back into the Inbox.
 Without LMTP, Rave uses IMAP APPEND into INBOX (or Junk). It keeps the original arrival time
 (INTERNALDATE) and the `\Seen`, `\Flagged` and `\Answered` flags. Rave's own filter rules apply
 when they are kept in Rave (no `SIEVE_SCRIPT`). Server-side Sieve scripts do not.
+
+#### Read, starred and answered over LMTP
+
+LMTP has no way to pass flags, so Rave puts them in a header at the top of the message,
+`X-Rave-Flags: seen flagged answered` (only those the message has at the source), and a Sieve
+script the mail server runs **before** the user's own (`sieve_before`) turns them into flags. The
+user's `fileinto` and keep store them, so mail you had already read arrives read, in whatever
+folder your filters put it. Rave removes any `X-Rave-Flags` the message already carried before it
+adds its own, so a sender cannot have their mail arrive read. The Docker stack and the LXC install
+set this up. On your own Dovecot, add:
+
+```
+# dovecot.conf (Dovecot 2.4)
+sieve_script rave_flags {
+  type = before
+  driver = file
+  path = /etc/dovecot/sieve/rave-flags.sieve
+}
+```
+
+```
+# /etc/dovecot/sieve/rave-flags.sieve
+require "imap4flags";
+if header :contains "X-Rave-Flags" "seen" { addflag "\\Seen"; }
+if header :contains "X-Rave-Flags" "flagged" { addflag "\\Flagged"; }
+if header :contains "X-Rave-Flags" "answered" { addflag "\\Answered"; }
+```
+
+Compile it once with `sievec /etc/dovecot/sieve/rave-flags.sieve` (Dovecot cannot write the
+compiled file next to it while delivering) and reload Dovecot. Notes:
+
+- Without the script, fetched mail delivered over LMTP arrives unread and unstarred (the header
+  stays in the message and does nothing else).
+- Only Rave should deliver to this LMTP listener, or the server that does must remove
+  `X-Rave-Flags` from incoming mail: otherwise a sender could add the header to their own mail.
+- A user script that uses `setflag` replaces the flags it was handed; Rave's filter editor writes
+  `addflag`, which keeps them.
+- Checked with Dovecot 2.4.5: flags added by the before script are kept by the user script's
+  `fileinto` (also with its own `addflag`), explicit `keep` and implicit keep, and with no user
+  script at all.
+- The Proxmox/LXC install and the Docker stack get the script with their updates:
+  `rave-admin update` adds it to an existing install's Dovecot configuration (leaving the rest of
+  it alone) and `./rave-stack update` brings the stack's new `dovecot/` files and restarts Dovecot.
+  Updated another way, the LXC install gets it by running `install.sh` again (it rewrites the
+  Dovecot configuration) and the stack with the release's `dovecot/` files and a restart of the
+  dovecot container.
 
 #### Dovecot 2.4: an LMTP listener for Rave
 

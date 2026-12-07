@@ -58,7 +58,7 @@ pub fn delete_totp(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "DELETE FROM mfa_totp;
          DELETE FROM mfa_totp_used_steps;
-         UPDATE mfa_lockout SET failed_count = 0, locked_until = NULL, last_failure = NULL WHERE id = 1;",
+         UPDATE mfa_lockout SET failed_count = 0, locked_until = NULL, last_failure = NULL, lock_count = 0 WHERE id = 1;",
     )
     .map_err(|e| format!("DB error deleting TOTP: {e}"))?;
     Ok(())
@@ -96,7 +96,20 @@ pub fn prune_used_steps(conn: &Connection, cutoff_epoch: u64) -> Result<(), Stri
     Ok(())
 }
 
-/// Returns `true` if `locked_until` is in the future.
+/// How long the next lock lasts after `locks_before` locks in a row: `base`
+/// seconds, doubled for each earlier one, at most [`MAX_LOCK_SECONDS`].
+pub fn lock_seconds(base: i64, locks_before: i64) -> i64 {
+    let doublings = locks_before.clamp(0, 20) as u32;
+    base.saturating_mul(1i64 << doublings).min(MAX_LOCK_SECONDS)
+}
+
+/// The longest lock (a day).
+pub const MAX_LOCK_SECONDS: i64 = 86_400;
+
+/// Returns `true` if `locked_until` is in the future. A lock that has run
+/// out is cleared with its counter, so the next failure does not lock again
+/// at once; how many locks came in a row is kept (the next one lasts longer)
+/// until a sign-in succeeds.
 pub fn check_lockout(conn: &Connection, now: i64) -> Result<bool, String> {
     let locked_until: Option<i64> = conn
         .query_row(
@@ -106,32 +119,41 @@ pub fn check_lockout(conn: &Connection, now: i64) -> Result<bool, String> {
         )
         .map_err(|e| format!("DB error reading lockout: {e}"))?;
 
-    Ok(locked_until.map(|t| t > now).unwrap_or(false))
+    match locked_until {
+        Some(t) if t > now => Ok(true),
+        Some(_) => {
+            conn.execute("UPDATE mfa_lockout SET failed_count = 0, locked_until = NULL WHERE id = 1", [])
+                .map_err(|e| format!("DB error clearing lockout: {e}"))?;
+            Ok(false)
+        }
+        None => Ok(false),
+    }
 }
 
-/// Increment the failure counter. If it reaches `max_failures`, set
-/// `locked_until` to `now + lockout_seconds`.
+/// Increment the failure counter. If it reaches `max_failures`, lock for
+/// [`lock_seconds`]`(lockout_seconds, locks so far)`.
 pub fn increment_lockout(
     conn: &Connection,
     max_failures: i64,
     lockout_seconds: i64,
 ) -> Result<(), String> {
-    let new_count: i64 = conn
+    let (new_count, locks): (i64, i64) = conn
         .query_row(
             "UPDATE mfa_lockout SET
                  failed_count = failed_count + 1,
                  last_failure = unixepoch()
              WHERE id = 1
-             RETURNING failed_count",
+             RETURNING failed_count, lock_count",
             [],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(|e| format!("DB error incrementing lockout: {e}"))?;
 
     if new_count >= max_failures {
         conn.execute(
-            "UPDATE mfa_lockout SET locked_until = unixepoch() + ?1 WHERE id = 1",
-            rusqlite::params![lockout_seconds],
+            "UPDATE mfa_lockout SET locked_until = unixepoch() + ?1, lock_count = lock_count + 1
+             WHERE id = 1 AND locked_until IS NULL",
+            rusqlite::params![lock_seconds(lockout_seconds, locks)],
         )
         .map_err(|e| format!("DB error setting lockout: {e}"))?;
     }
@@ -139,10 +161,82 @@ pub fn increment_lockout(
     Ok(())
 }
 
+/// Most sources kept per account (the quietest go first; a locked one only
+/// once its lock ran out).
+const MAX_SOURCES: i64 = 1000;
+
+/// Whether `source` (see `mfa::totp::source_key`) is locked out of this
+/// account now. A lock that has run out is cleared (its count of locks in a
+/// row is kept).
+pub fn check_source_lockout(conn: &Connection, source: &str, now: i64) -> Result<bool, String> {
+    let locked_until: Option<Option<i64>> = conn
+        .query_row("SELECT locked_until FROM mfa_lockout_sources WHERE source = ?1", [source], |row| row.get(0))
+        .map(Some)
+        .or_else(|e| if matches!(e, rusqlite::Error::QueryReturnedNoRows) { Ok(None) } else { Err(e) })
+        .map_err(|e| format!("DB error reading source lockout: {e}"))?;
+    match locked_until.flatten() {
+        Some(t) if t > now => Ok(true),
+        Some(_) => {
+            conn.execute(
+                "UPDATE mfa_lockout_sources SET failed_count = 0, locked_until = NULL WHERE source = ?1",
+                [source],
+            )
+            .map_err(|e| format!("DB error clearing source lockout: {e}"))?;
+            Ok(false)
+        }
+        None => Ok(false),
+    }
+}
+
+/// One more failure from `source`; at `max_failures` it is locked out for
+/// `lockout_seconds`, every time: a source lock does not grow. A source may
+/// be shared (a NAT, a carrier, an office), and anyone there can send wrong
+/// passwords, so a growing lock would be a way to lock the account's owner
+/// out from there for a day. Only the account-wide lock grows (wrong codes
+/// after the right password, [`increment_lockout`]).
+///
+/// Sources quiet for a day are pruned, and the quietest beyond
+/// [`MAX_SOURCES`], but never one whose lock still runs; as nothing else
+/// about a source outlives its lock, nothing relevant is lost.
+pub fn increment_source_lockout(conn: &Connection, source: &str, max_failures: i64, lockout_seconds: i64) -> Result<(), String> {
+    let (count, locked): (i64, bool) = conn
+        .query_row(
+            "INSERT INTO mfa_lockout_sources (source, failed_count, last_failure) VALUES (?1, 1, unixepoch())
+             ON CONFLICT (source) DO UPDATE SET failed_count = failed_count + 1, last_failure = unixepoch()
+             RETURNING failed_count, locked_until IS NOT NULL",
+            [source],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|e| format!("DB error counting a failure: {e}"))?;
+    if count >= max_failures && !locked {
+        conn.execute(
+            "UPDATE mfa_lockout_sources SET locked_until = unixepoch() + ?2, lock_count = lock_count + 1 WHERE source = ?1",
+            rusqlite::params![source, lockout_seconds],
+        )
+        .map_err(|e| format!("DB error setting source lockout: {e}"))?;
+    }
+    conn.execute(
+        "DELETE FROM mfa_lockout_sources
+         WHERE (locked_until IS NULL OR locked_until <= unixepoch())
+           AND (last_failure < unixepoch() - 86400
+                OR source NOT IN (SELECT source FROM mfa_lockout_sources ORDER BY last_failure DESC LIMIT ?1))",
+        [MAX_SOURCES],
+    )
+    .map_err(|e| format!("DB error pruning sources: {e}"))?;
+    Ok(())
+}
+
+/// A source passed every step: its count starts over.
+pub fn reset_source_lockout(conn: &Connection, source: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM mfa_lockout_sources WHERE source = ?1", [source])
+        .map_err(|e| format!("DB error resetting source lockout: {e}"))?;
+    Ok(())
+}
+
 /// Reset the failure counter and clear any lockout after a successful auth.
 pub fn reset_lockout(conn: &Connection) -> Result<(), String> {
     conn.execute(
-        "UPDATE mfa_lockout SET failed_count = 0, locked_until = NULL, last_failure = NULL WHERE id = 1",
+        "UPDATE mfa_lockout SET failed_count = 0, locked_until = NULL, last_failure = NULL, lock_count = 0 WHERE id = 1",
         [],
     )
     .map_err(|e| format!("DB error resetting lockout: {e}"))?;
@@ -343,6 +437,150 @@ pub fn delete_all_passkeys(conn: &Connection) -> Result<usize, String> {
 }
 
 // ---------------------------------------------------------------------------
+// Second-factor passkeys (V092): asked for after the password, no PRF
+// ---------------------------------------------------------------------------
+
+/// A second-factor passkey as the settings list shows it.
+pub struct SecondFactorKeyInfo {
+    pub credential_id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+}
+
+/// Enrol a second-factor passkey (`passkey_json` is the serialized SecurityKey).
+pub fn insert_second_factor_key(
+    conn: &Connection,
+    credential_id: &str,
+    passkey_json: &str,
+    name: &str,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO mfa_second_factor_keys (credential_id, passkey_json, name) VALUES (?1, ?2, ?3)",
+        rusqlite::params![credential_id, passkey_json, name],
+    )
+    .map_err(|e| format!("DB error inserting second-factor passkey: {e}"))?;
+    Ok(())
+}
+
+/// Every second-factor passkey as `(credential_id, passkey_json)`, for a ceremony.
+pub fn list_second_factor_keys_full(conn: &Connection) -> Result<Vec<(String, String)>, String> {
+    let mut stmt = conn
+        .prepare("SELECT credential_id, passkey_json FROM mfa_second_factor_keys ORDER BY created_at ASC, rowid ASC")
+        .map_err(|e| format!("DB error preparing second-factor passkey list: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|e| format!("DB error listing second-factor passkeys: {e}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("DB error collecting second-factor passkeys: {e}"))?;
+    Ok(rows)
+}
+
+/// The settings list.
+pub fn list_second_factor_keys_info(conn: &Connection) -> Result<Vec<SecondFactorKeyInfo>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT credential_id, name, created_at, last_used_at FROM mfa_second_factor_keys
+             ORDER BY created_at ASC, rowid ASC",
+        )
+        .map_err(|e| format!("DB error preparing second-factor passkey info: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(SecondFactorKeyInfo {
+                credential_id: row.get(0)?,
+                name: row.get(1)?,
+                created_at: row.get(2)?,
+                last_used_at: row.get(3)?,
+            })
+        })
+        .map_err(|e| format!("DB error listing second-factor passkey info: {e}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("DB error collecting second-factor passkey info: {e}"))?;
+    Ok(rows)
+}
+
+/// The stored SecurityKey JSON of one second-factor passkey.
+pub fn get_second_factor_key(conn: &Connection, credential_id: &str) -> Result<Option<String>, String> {
+    match conn.query_row(
+        "SELECT passkey_json FROM mfa_second_factor_keys WHERE credential_id = ?1",
+        rusqlite::params![credential_id],
+        |row| row.get(0),
+    ) {
+        Ok(json) => Ok(Some(json)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(format!("DB error fetching second-factor passkey: {e}")),
+    }
+}
+
+/// After a sign-in with it: the updated SecurityKey (sign count) and when.
+pub fn record_second_factor_key_use(conn: &Connection, credential_id: &str, passkey_json: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE mfa_second_factor_keys SET passkey_json = ?1, last_used_at = unixepoch() WHERE credential_id = ?2",
+        rusqlite::params![passkey_json, credential_id],
+    )
+    .map_err(|e| format!("DB error updating second-factor passkey: {e}"))?;
+    Ok(())
+}
+
+/// How many second-factor passkeys are enrolled.
+pub fn count_second_factor_keys(conn: &Connection) -> Result<usize, String> {
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM mfa_second_factor_keys", [], |row| row.get(0))
+        .map_err(|e| format!("DB error counting second-factor passkeys: {e}"))?;
+    Ok(count as usize)
+}
+
+/// Remove one. Returns `true` if a row was deleted.
+pub fn delete_second_factor_key(conn: &Connection, credential_id: &str) -> Result<bool, String> {
+    let n = conn
+        .execute(
+            "DELETE FROM mfa_second_factor_keys WHERE credential_id = ?1",
+            rusqlite::params![credential_id],
+        )
+        .map_err(|e| format!("DB error deleting second-factor passkey: {e}"))?;
+    Ok(n > 0)
+}
+
+/// Whether the account has two-step verification: TOTP or a second-factor
+/// passkey, or passwordless passkeys with passkey-only sign-in on. A
+/// passwordless passkey beside a working password is not a second step:
+/// the password alone still opens the account.
+pub fn has_two_step(conn: &Connection) -> Result<bool, String> {
+    Ok(is_totp_enrolled(conn)?
+        || count_second_factor_keys(conn)? > 0
+        || (has_passkeys(conn)? && get_mfa_settings(conn)?.passkey_only))
+}
+
+/// Whether the account has any factor besides the password: TOTP, a
+/// second-factor or a passwordless passkey (`users::login_case` refuses a
+/// spelling whose directory has none beside one that has).
+pub fn has_any_factor(conn: &Connection) -> Result<bool, String> {
+    Ok(is_totp_enrolled(conn)? || count_second_factor_keys(conn)? > 0 || has_passkeys(conn)?)
+}
+
+/// What an administrator's reset removed.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct TwoStepReset {
+    pub totp: bool,
+    pub second_factor_keys: usize,
+    pub passkeys: usize,
+}
+
+/// An administrator's reset of two-step verification: TOTP (with its replay
+/// and lockout state), every second-factor and passwordless passkey, and
+/// passkey-only mode, so the user can sign in with their password alone.
+pub fn reset_two_step(conn: &Connection) -> Result<TwoStepReset, String> {
+    let totp = is_totp_enrolled(conn)?;
+    let second_factor_keys = conn
+        .execute("DELETE FROM mfa_second_factor_keys", [])
+        .map_err(|e| format!("DB error deleting second-factor passkeys: {e}"))?;
+    let passkeys = delete_all_passkeys(conn)?;
+    delete_totp(conn)?;
+    set_passkey_only(conn, false)?;
+    Ok(TwoStepReset { totp, second_factor_keys, passkeys })
+}
+
+// ---------------------------------------------------------------------------
 // MFA settings
 // ---------------------------------------------------------------------------
 
@@ -473,6 +711,57 @@ mod tests {
         let conn = open_test_db();
         insert_test_passkey(&conn, "cred-exists", "Exists");
         assert!(has_passkeys(&conn).unwrap());
+    }
+
+    #[test]
+    fn second_factor_keys_are_kept_apart_from_passwordless_passkeys() {
+        let conn = open_test_db();
+        insert_test_passkey(&conn, "cred-prf", "Laptop");
+        insert_second_factor_key(&conn, "cred-2fa", r#"{"sk":1}"#, "Bitwarden").unwrap();
+        insert_second_factor_key(&conn, "cred-2fb", r#"{"sk":2}"#, "YubiKey").unwrap();
+
+        assert_eq!(list_passkeys_info(&conn).unwrap().len(), 1);
+        assert_eq!(count_second_factor_keys(&conn).unwrap(), 2);
+        let info = list_second_factor_keys_info(&conn).unwrap();
+        assert_eq!(
+            info.iter().map(|i| (i.credential_id.as_str(), i.name.as_str())).collect::<Vec<_>>(),
+            [("cred-2fa", "Bitwarden"), ("cred-2fb", "YubiKey")]
+        );
+        assert!(info[0].last_used_at.is_none());
+
+        // A password change removes the passwordless ones only.
+        assert_eq!(delete_all_passkeys(&conn).unwrap(), 1);
+        assert_eq!(count_second_factor_keys(&conn).unwrap(), 2);
+
+        record_second_factor_key_use(&conn, "cred-2fa", r#"{"sk":3}"#).unwrap();
+        assert_eq!(get_second_factor_key(&conn, "cred-2fa").unwrap().as_deref(), Some(r#"{"sk":3}"#));
+        assert!(list_second_factor_keys_info(&conn).unwrap()[0].last_used_at.is_some());
+        assert_eq!(list_second_factor_keys_full(&conn).unwrap().len(), 2);
+
+        assert!(delete_second_factor_key(&conn, "cred-2fb").unwrap());
+        assert!(!delete_second_factor_key(&conn, "cred-2fb").unwrap());
+        assert!(get_second_factor_key(&conn, "cred-2fb").unwrap().is_none());
+        assert!(insert_second_factor_key(&conn, "cred-2fa", "{}", "Again").is_err(), "credential ids are unique");
+    }
+
+    #[test]
+    fn two_step_counts_every_kind_and_reset_removes_them() {
+        let conn = open_test_db();
+        assert!(!has_two_step(&conn).unwrap());
+        insert_second_factor_key(&conn, "cred-2fa", "{}", "Key").unwrap();
+        assert!(has_two_step(&conn).unwrap());
+
+        upsert_totp_secret(&conn, &[1u8; 32], &[2u8; 12]).unwrap();
+        insert_test_passkey(&conn, "cred-prf", "Laptop");
+        set_passkey_only(&conn, true).unwrap();
+        increment_lockout(&conn, 1, 900).unwrap();
+
+        let removed = reset_two_step(&conn).unwrap();
+        assert_eq!(removed, TwoStepReset { totp: true, second_factor_keys: 1, passkeys: 1 });
+        assert!(!has_two_step(&conn).unwrap());
+        assert!(!get_mfa_settings(&conn).unwrap().passkey_only);
+        assert!(!check_lockout(&conn, 0).unwrap());
+        assert_eq!(reset_two_step(&conn).unwrap(), TwoStepReset::default());
     }
 
     #[test]

@@ -271,8 +271,13 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
         }
         inputRef.current?.blur();
       } else if (e.key === "Escape" && showRecent && highlight >= 0) {
+        e.preventDefault();
         setHighlight(-1);
       } else if (e.key === "Escape") {
+        // Handled here: the blur below would otherwise let the app's Escape
+        // shortcut (back to list) run on the same key press and close the
+        // open message, and the list came back at its newest message.
+        e.preventDefault();
         setInputValue("");
         cancelDebounce();
         clearSearch();

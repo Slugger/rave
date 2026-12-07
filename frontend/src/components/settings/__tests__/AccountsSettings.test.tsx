@@ -344,11 +344,18 @@ describe("Accounts", () => {
     expect(within(g).queryByTestId("summary-error")).toBeNull();
     expect(within(g).queryByTestId("account-status")).toBeNull();
     expect(within(g).getByText("Fetching mail from other accounts is turned off on this server.")).toBeTruthy();
-    for (const name of [/Sign-in settings/i, /Remove/i]) {
-      const b = within(g).getAllByRole("button", { name }).find((el) => el.hasAttribute("data-demo-locked"));
-      expect(b?.getAttribute("aria-disabled"), String(name)).toBe("true");
-      fireEvent.click(b!);
-    }
+    // One locked "Example account" in place of the sign-in and remove buttons.
+    expect(within(g).queryByRole("button", { name: /Sign-in settings/i })).toBeNull();
+    expect(within(g).queryByRole("button", { name: /Remove/i })).toBeNull();
+    const lock = within(g).getByTestId("demo-example-account");
+    expect(lock.textContent).toBe("Example account");
+    expect(lock.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(lock);
+    expect(within(g).getByRole("tooltip").textContent).toBe("Not available in the demo: it can't connect to other servers");
+    // The address table names the account, marked off.
+    const rows = screen.getAllByTestId("overview-row");
+    const gmailRow = rows.find((r) => r.textContent?.includes("anna@gmail.example"))!;
+    expect(gmailRow.textContent).toContain("Gmail (off)");
     expect(within(g).queryByRole("button", { name: /Fetch now|Check now/ })).toBeNull();
     expect(await screen.findByRole("article", { name: "Work" })).toBeTruthy();
   });

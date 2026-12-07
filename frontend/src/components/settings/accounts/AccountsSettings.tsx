@@ -168,7 +168,15 @@ export function AccountsSettings() {
     const owner = accounts.find((a) => a.key === ownerKey(identity, accounts));
     return {
       identity,
-      receivesIn: !owner ? t("receivesMailbox") : owner.mail?.enabled ? accountShortName(owner.mail) : null,
+      // A switched-off account still owns the address: named, marked off.
+      receivesIn: !owner
+        ? t("receivesMailbox")
+        : owner.mail
+          ? owner.mail.enabled
+            ? accountShortName(owner.mail)
+            : t("receivesOff", { name: accountShortName(owner.mail) })
+          : null,
+      fetched: !owner || !!owner.mail?.enabled,
       fixedEmail: owner != null && identity.email.toLowerCase() === owner.email.toLowerCase(),
     };
   });

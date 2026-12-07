@@ -101,10 +101,20 @@ pub mod codes {
     pub const ADMIN_DISABLED: &str = "ADMIN_DISABLED";
     /// The password (and code) must be entered again first.
     pub const REAUTH_REQUIRED: &str = "REAUTH_REQUIRED";
-    /// An administrator without two-step verification (RAVE_ADMIN_REQUIRE_2FA).
+    /// An administrator without two-step verification (RAVE_ADMIN_REQUIRE_2FA),
+    /// or whose session did not go through it.
     pub const ADMIN_2FA_REQUIRED: &str = "ADMIN_2FA_REQUIRED";
+    /// Several data directories could belong to the login (or the one found
+    /// lacks another's two-step verification): an administrator must look.
+    pub const ACCOUNT_NEEDS_ADMIN: &str = "ACCOUNT_NEEDS_ADMIN";
+    /// LOGIN_REQUIRE_ADDRESS: the login must be a full email address.
+    pub const LOGIN_NOT_ADDRESS: &str = "LOGIN_NOT_ADDRESS";
+    /// The authenticator app is set up already: remove it first.
+    pub const TOTP_ALREADY_ENROLLED: &str = "TOTP_ALREADY_ENROLLED";
     /// Re-authentication needs the two-step verification code.
     pub const TOTP_REQUIRED: &str = "TOTP_REQUIRED";
+    /// Re-authentication needs the second-factor passkey (no TOTP enrolled).
+    pub const PASSKEY_REQUIRED: &str = "PASSKEY_REQUIRED";
     /// An administrator cannot do this to themselves or another administrator.
     pub const ADMIN_PROTECTED: &str = "ADMIN_PROTECTED";
     /// The login exists already in the user directory.

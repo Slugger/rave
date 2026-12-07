@@ -16,6 +16,7 @@ const { mockUiState } = vi.hoisted(() => ({
     setMessageListWidth: vi.fn(),
     setMessageListHeight: vi.fn(),
     selectMessage: vi.fn(),
+    closeMessage: vi.fn(),
   },
 }));
 
@@ -50,6 +51,7 @@ describe("ThreePanelLayout reading pane positions", () => {
     mockUiState.messageListHeight = 300;
     mockUiState.setMessageListHeight.mockReset();
     mockUiState.selectMessage.mockReset();
+    mockUiState.closeMessage.mockReset();
   });
 
   it("right: list and reading pane side by side", () => {
@@ -106,6 +108,6 @@ describe("ThreePanelLayout reading pane positions", () => {
     const list = screen.getByTestId("message-list");
     expect(list.closest("main")?.hasAttribute("inert")).toBe(true);
     fireEvent.click(screen.getByLabelText("Back to list"));
-    expect(mockUiState.selectMessage).toHaveBeenCalledWith(null);
+    expect(mockUiState.closeMessage).toHaveBeenCalled();
   });
 });

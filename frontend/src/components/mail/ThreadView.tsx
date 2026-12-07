@@ -141,12 +141,6 @@ export function ThreadView({ thread, currentUid, currentFolder }: ThreadViewProp
     prevInThread: () => stepInThread(-1),
   });
 
-  // Auto-scroll to the current message when the thread loads.
-  useEffect(() => {
-    requestAnimationFrame(() => {
-      currentRef.current?.scrollIntoView({ block: "nearest" });
-    });
-  }, [currentUid]);
 
 
   // Remembered: the pane is rebuilt for each message, and jumping between the
@@ -158,6 +152,24 @@ export function ThreadView({ thread, currentUid, currentFolder }: ThreadViewProp
       return false;
     }
   });
+
+  // Scroll the list to the current message when the thread loads, when its
+  // messages arrive and when the list is expanded (it was only done for a new
+  // message, so expanding the list, or a thread that loaded after the pane,
+  // left the open message cut off at the bottom). Only the
+  // list itself: scrollIntoView also scrolls every ancestor (the page's panes),
+  // which jolted the window when the list had nothing to scroll.
+  useEffect(() => {
+    requestAnimationFrame(() => {
+      const list = scrollRef.current;
+      const item = currentRef.current;
+      if (!list || !item || list.scrollHeight <= list.clientHeight) return;
+      const top = item.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+      const bottom = top + item.offsetHeight;
+      if (top < list.scrollTop) list.scrollTop = top;
+      else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+    });
+  }, [currentUid, threadExpanded, tree.length]);
   const setThreadExpanded = (update: (v: boolean) => boolean) =>
     setThreadExpandedState((v) => {
       const next = update(v);

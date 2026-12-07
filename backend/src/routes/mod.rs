@@ -107,37 +107,126 @@ fn parse_trusted_proxies(raw: &str) -> Vec<IpNet> {
         .collect()
 }
 
-/// The client's IP address for a request.
-///
-/// X-Real-IP and X-Forwarded-For headers are only trusted when the TCP
-/// connection came from a known proxy address (configured via TRUSTED_PROXIES).
-/// When no trusted proxies are configured (standalone mode), or the connecting
-/// IP is not in the trusted set, the raw socket peer address is used.
-///
-/// This prevents a client from spoofing their IP by setting the header
-/// themselves before the request reaches the proxy.
-fn client_ip(trusted: &[IpNet], socket_ip: Option<IpAddr>, headers: &HeaderMap) -> IpAddr {
-    if let Some(ip) = socket_ip
-        && trusted.iter().any(|net| net.contains(&ip))
-    {
-        if let Some(real_ip) = headers
-            .get("x-real-ip")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.trim().parse::<IpAddr>().ok())
-        {
-            return real_ip;
-        }
-        if let Some(xff_ip) = headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.split(',').next())
-            .and_then(|s| s.trim().parse::<IpAddr>().ok())
-        {
-            return xff_ip;
-        }
+/// How the client's address is found behind a proxy: the proxies in
+/// `TRUSTED_PROXIES`, and the header named by `CLIENT_IP_HEADER` (lower
+/// case), if any.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ClientIpRule {
+    trusted: Vec<IpNet>,
+    header: Option<String>,
+}
+
+impl ClientIpRule {
+    pub(crate) fn from_config(config: &AppConfig) -> Self {
+        Self::new(&config.trusted_proxies, &config.client_ip_header)
     }
 
-    socket_ip.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
+    fn new(trusted: &str, header: &str) -> Self {
+        let header = header.trim().to_ascii_lowercase();
+        let header = (!header.is_empty() && header != "x-forwarded-for").then_some(header);
+        ClientIpRule { trusted: parse_trusted_proxies(trusted), header }
+    }
+
+    fn is_trusted(&self, ip: &IpAddr) -> bool {
+        let ip = canonical(*ip);
+        self.trusted.iter().any(|net| net.contains(&ip))
+    }
+}
+
+/// An IPv4-mapped IPv6 address as the IPv4 address it is.
+fn canonical(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        v4 => v4,
+    }
+}
+
+/// The client's IP address for a request.
+///
+/// Forwarded headers are only read when the TCP connection came from a
+/// proxy in `TRUSTED_PROXIES`; otherwise (or with none configured) the
+/// socket peer address is used.
+///
+/// `X-Forwarded-For` is read from the right: each proxy appends the address
+/// it saw, so the entries left of the last trusted proxy's are whatever the
+/// client sent. The first address from the right that is not a trusted proxy
+/// is the client. A header named by `CLIENT_IP_HEADER` (for example
+/// `X-Real-IP`, set by the proxy) is read instead when configured: the proxy
+/// must set it, replacing any the client sent. Without that setting
+/// `X-Real-IP` is ignored (a proxy that passes it on unchanged would let the
+/// client choose its address).
+fn client_ip(rule: &ClientIpRule, socket_ip: Option<IpAddr>, headers: &HeaderMap) -> IpAddr {
+    let Some(socket) = socket_ip else { return IpAddr::V4(Ipv4Addr::LOCALHOST) };
+    if !rule.is_trusted(&socket) {
+        return socket;
+    }
+    if let Some(name) = &rule.header {
+        // One value, set by the proxy (several would be the client's too).
+        let mut values = headers.get_all(name.as_str()).iter();
+        if let (Some(v), None) = (values.next(), values.next())
+            && let Some(ip) = v.to_str().ok().and_then(parse_forwarded_ip)
+        {
+            return ip;
+        }
+    }
+    // Every X-Forwarded-For line, in order, read from the right.
+    let hops: Vec<&str> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .collect();
+    let mut client = socket;
+    let mut used = false;
+    for hop in hops.iter().rev() {
+        let Some(ip) = parse_forwarded_ip(hop) else {
+            // Not an address (garbage, or `unknown`): nothing left of it can be believed.
+            break;
+        };
+        used = true;
+        if !rule.is_trusted(&ip) {
+            return ip;
+        }
+        client = ip;
+    }
+    if real_ip_hint_due(rule, used, headers) {
+        warn_real_ip_once();
+    }
+    client
+}
+
+/// One address of a forwarded header: a bare IPv4 or IPv6 address, or one
+/// with a port (`192.0.2.1:5678`, `[2001:db8::1]:443`) or in brackets
+/// (`[2001:db8::1]`), as some proxies write them. An IPv4-mapped IPv6
+/// address is its IPv4 address.
+fn parse_forwarded_ip(s: &str) -> Option<IpAddr> {
+    let s = s.trim();
+    let ip = s
+        .parse::<IpAddr>()
+        .ok()
+        .or_else(|| s.parse::<SocketAddr>().ok().map(|a| a.ip()))
+        .or_else(|| s.strip_prefix('[')?.strip_suffix(']')?.parse::<IpAddr>().ok())?;
+    Some(canonical(ip))
+}
+
+/// Whether a request from a trusted proxy suggests `CLIENT_IP_HEADER` is
+/// missing: no usable `X-Forwarded-For`, but an `X-Real-IP`, and no header
+/// configured (so every client would look like the proxy).
+fn real_ip_hint_due(rule: &ClientIpRule, used_forwarded_for: bool, headers: &HeaderMap) -> bool {
+    rule.header.is_none() && !used_forwarded_for && headers.contains_key("x-real-ip")
+}
+
+/// Logged once per process: see [`real_ip_hint_due`].
+fn warn_real_ip_once() {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        tracing::warn!(
+            "a request from a trusted proxy has X-Real-IP but no usable X-Forwarded-For: every client \
+             counts as the proxy's address. Have the proxy set X-Forwarded-For, or set \
+             CLIENT_IP_HEADER=X-Real-IP (the proxy must then overwrite any X-Real-IP the client sent)"
+        );
+    });
 }
 
 /// Extractor for the client's IP address (see `client_ip`), trusting
@@ -158,12 +247,8 @@ where
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
             .map(|ci| ci.0.ip());
-        let trusted = parts
-            .extensions
-            .get::<Arc<AppConfig>>()
-            .map(|config| parse_trusted_proxies(&config.trusted_proxies))
-            .unwrap_or_default();
-        Ok(ClientIp(client_ip(&trusted, socket_ip, &parts.headers)))
+        let rule = parts.extensions.get::<Arc<AppConfig>>().map(|c| ClientIpRule::from_config(c)).unwrap_or_default();
+        Ok(ClientIp(client_ip(&rule, socket_ip, &parts.headers)))
     }
 }
 
@@ -186,19 +271,27 @@ where
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
             .map(|ci| ci.0.ip());
-        let trusted = parts
-            .extensions
-            .get::<Arc<AppConfig>>()
-            .map(|config| parse_trusted_proxies(&config.trusted_proxies))
-            .unwrap_or_default();
-        Ok(FromTrustedProxy(socket_ip.is_some_and(|ip| trusted.iter().any(|net| net.contains(&ip)))))
+        let rule = parts.extensions.get::<Arc<AppConfig>>().map(|c| ClientIpRule::from_config(c)).unwrap_or_default();
+        Ok(FromTrustedProxy(socket_ip.is_some_and(|ip| rule.is_trusted(&ip))))
     }
 }
 
-/// Per-IP key extractor for rate limiting, keyed by `client_ip`.
+/// Per-IP key extractor for rate limiting, keyed by `client_ip`; an IPv6
+/// address by its /64 (one host usually has the whole prefix to pick from).
 #[derive(Debug, Clone)]
 struct RealIpKeyExtractor {
-    trusted: Vec<IpNet>,
+    rule: ClientIpRule,
+}
+
+/// The rate-limit key of `ip`: itself for IPv4, its /64 for IPv6.
+fn rate_limit_key(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(std::net::Ipv6Addr::from(u128::from(v6) & !((1u128 << 64) - 1))),
+        },
+        v4 => v4,
+    }
 }
 
 impl KeyExtractor for RealIpKeyExtractor {
@@ -210,7 +303,7 @@ impl KeyExtractor for RealIpKeyExtractor {
             .get::<ConnectInfo<SocketAddr>>()
             .map(|ci: &ConnectInfo<SocketAddr>| ci.0.ip());
 
-        Ok(client_ip(&self.trusted, socket_ip, req.headers()))
+        Ok(rate_limit_key(client_ip(&self.rule, socket_ip, req.headers())))
     }
 }
 
@@ -326,9 +419,7 @@ pub fn create_router(svc: AppServices) -> Router {
         office_preview,
         mcp,
     } = svc;
-    let key_extractor = RealIpKeyExtractor {
-        trusted: parse_trusted_proxies(&config.trusted_proxies),
-    };
+    let key_extractor = RealIpKeyExtractor { rule: ClientIpRule::from_config(&config) };
 
     // Rate-limit login routes: replenish 1 token every 12 s, burst of 5.
     let passkey_governor = GovernorConfigBuilder::default()
@@ -423,6 +514,7 @@ pub fn create_router(svc: AppServices) -> Router {
     let admin_router = Router::new()
         .route("/users", get(admin::list_users).post(admin::add_user))
         .route("/users/{login}/reset-password", post(admin::reset_password))
+        .route("/users/{login}/reset-two-step", post(admin::reset_two_step))
         .route("/users/{login}/disable", post(admin::disable_user))
         .route("/users/{login}/enable", post(admin::enable_user))
         .route("/users/{login}/export", post(admin::start_export))
@@ -434,10 +526,56 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/exports/{token}", get(admin::download_export))
         .route("/log", get(admin::admin_log))
         .layer(middleware::from_fn(admin::require_recent_auth))
+        .layer(middleware::from_fn(admin::require_two_step_session))
         .layer(middleware::from_fn(admin::admin_guard))
         .layer(middleware::from_fn(auth_guard))
         .layer(middleware::from_fn(csrf_protection))
         .merge(admin_reauth);
+
+    // Settings → Security. Changing how one signs in (a factor enrolled or
+    // removed, passkey-only) needs a re-authentication within ten minutes
+    // (`POST /api/mfa/reauth`, limited per IP as login: it checks the
+    // password over IMAP). Starting a passkey ceremony is limited per IP too.
+    let mfa_reauth_governor = GovernorConfigBuilder::default()
+        .key_extractor(key_extractor.clone())
+        .period(Duration::from_secs(12))
+        .burst_size(5)
+        .finish()
+        .expect("valid governor config");
+    let ceremony_governor = GovernorConfigBuilder::default()
+        .key_extractor(key_extractor.clone())
+        .period(Duration::from_secs(3))
+        .burst_size(20)
+        .finish()
+        .expect("valid governor config");
+    let mfa_reauth = Router::new()
+        .route("/mfa/reauth", post(mfa::reauth))
+        .layer(middleware::from_fn(auth_guard))
+        .layer(middleware::from_fn(csrf_protection))
+        .layer(GovernorLayer::new(mfa_reauth_governor));
+    let mfa_changes = Router::new()
+        .route("/mfa/totp/setup", post(mfa::totp_setup))
+        .route("/mfa/totp/confirm", post(mfa::totp_confirm))
+        .route("/mfa/totp", delete(mfa::totp_delete))
+        .route("/mfa/passkey/register/complete", post(mfa::passkey_register_complete))
+        .route("/mfa/passkeys/{id}", delete(mfa::passkey_delete))
+        .route("/mfa/settings/passkey-only", put(mfa::passkey_only_set))
+        .route("/mfa/second-factor/register/complete", post(mfa::second_factor_register_complete))
+        .route("/mfa/second-factor/keys/{id}", delete(mfa::second_factor_delete))
+        .layer(middleware::from_fn(admin::require_recent_auth))
+        .layer(middleware::from_fn(auth_guard))
+        .layer(middleware::from_fn(csrf_protection));
+    let mfa_ceremonies = Router::new()
+        .merge(
+            Router::new()
+                .route("/mfa/passkey/register/begin", post(mfa::passkey_register_begin))
+                .route("/mfa/second-factor/register/begin", post(mfa::second_factor_register_begin))
+                .layer(middleware::from_fn(admin::require_recent_auth)),
+        )
+        .route("/mfa/second-factor/challenge", post(mfa::second_factor_challenge))
+        .layer(middleware::from_fn(auth_guard))
+        .layer(middleware::from_fn(csrf_protection))
+        .layer(GovernorLayer::new(ceremony_governor));
 
     // Protected data routes (auth_guard + CSRF).
     let protected_data = Router::new()
@@ -731,14 +869,8 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/pgp/keys/{id}/identity", put(pgp::assign_identity))
         .route("/pgp/wkd", get(pgp::wkd_lookup))
         .route("/mfa/status", get(mfa::status))
-        .route("/mfa/totp/setup", post(mfa::totp_setup))
-        .route("/mfa/totp/confirm", post(mfa::totp_confirm))
-        .route("/mfa/totp", delete(mfa::totp_delete))
-        .route("/mfa/passkey/register/begin", post(mfa::passkey_register_begin))
-        .route("/mfa/passkey/register/complete", post(mfa::passkey_register_complete))
         .route("/mfa/passkeys", get(mfa::passkey_list))
-        .route("/mfa/passkeys/{id}", delete(mfa::passkey_delete))
-        .route("/mfa/settings/passkey-only", put(mfa::passkey_only_set))
+        .route("/mfa/second-factor/keys", get(mfa::second_factor_list))
         .route("/tokens", get(app_tokens::list_tokens).post(app_tokens::create_token))
         .route("/tokens/{id}", delete(app_tokens::revoke_token))
         .route("/mcp/audit", get(crate::mcp::audit_log))
@@ -780,6 +912,9 @@ pub fn create_router(svc: AppServices) -> Router {
         .nest("/admin", admin_router)
         .merge(ws_route)
         .merge(protected_data)
+        .merge(mfa_reauth)
+        .merge(mfa_changes)
+        .merge(mfa_ceremonies)
         // Outermost: bring back persisted sessions before any route looks them up.
         .layer(middleware::from_fn(crate::auth::middleware::restore_sessions));
 
@@ -926,13 +1061,19 @@ mod extractor_tests {
     }
 
     fn trusted() -> RealIpKeyExtractor {
-        RealIpKeyExtractor {
-            trusted: parse_trusted_proxies("10.0.0.1/32,172.28.0.0/24"),
-        }
+        RealIpKeyExtractor { rule: ClientIpRule::new("10.0.0.1/32,172.28.0.0/24", "") }
+    }
+
+    fn with_header(header: &str) -> RealIpKeyExtractor {
+        RealIpKeyExtractor { rule: ClientIpRule::new("10.0.0.1/32,172.28.0.0/24", header) }
     }
 
     fn untrusted() -> RealIpKeyExtractor {
-        RealIpKeyExtractor { trusted: vec![] }
+        RealIpKeyExtractor { rule: ClientIpRule::default() }
+    }
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
     }
 
     // --- extractor behaviour ---
@@ -943,16 +1084,87 @@ mod extractor_tests {
         assert_eq!(ip, "1.2.3.4".parse::<IpAddr>().unwrap());
     }
 
+    /// The client sends X-Real-IP itself and a proxy that neither sets nor
+    /// strips it (Caddy's default) passes it on. Before: believed, so each
+    /// request chose its own address (rate limits, lockouts per source).
     #[test]
-    fn trusted_socket_uses_x_real_ip() {
-        let ip = trusted().extract(&make_req(Some("10.0.0.1:1234"), &[("x-real-ip", "203.0.113.5")])).unwrap();
-        assert_eq!(ip, "203.0.113.5".parse::<IpAddr>().unwrap());
+    fn x_real_ip_is_ignored_unless_configured() {
+        let req = make_req(Some("10.0.0.1:1234"), &[("x-real-ip", "203.0.113.5"), ("x-forwarded-for", "198.51.100.9")]);
+        assert_eq!(trusted().extract(&req).unwrap(), ip("198.51.100.9"));
+        assert_eq!(with_header("X-Real-IP").extract(&req).unwrap(), ip("203.0.113.5"), "CLIENT_IP_HEADER=X-Real-IP");
+        // Configured but missing (or sent twice): X-Forwarded-For as usual.
+        let req = make_req(Some("10.0.0.1:1234"), &[("x-forwarded-for", "198.51.100.9")]);
+        assert_eq!(with_header("X-Real-IP").extract(&req).unwrap(), ip("198.51.100.9"));
+        let req = make_req(Some("10.0.0.1:1234"), &[("x-real-ip", "1.1.1.1"), ("x-real-ip", "2.2.2.2")]);
+        assert_eq!(with_header("x-real-ip").extract(&req).unwrap(), ip("10.0.0.1"));
     }
 
+    /// The client sends `X-Forwarded-For: <anything>` and the proxy appends
+    /// the address it saw. Before: the leftmost entry, chosen by the client.
     #[test]
-    fn trusted_socket_falls_back_to_xff_when_no_x_real_ip() {
-        let ip = trusted().extract(&make_req(Some("172.28.0.3:1234"), &[("x-forwarded-for", "203.0.113.5, 172.28.0.3")])).unwrap();
-        assert_eq!(ip, "203.0.113.5".parse::<IpAddr>().unwrap());
+    fn x_forwarded_for_is_read_from_the_right() {
+        let req = make_req(Some("10.0.0.1:1234"), &[("x-forwarded-for", "1.2.3.4, 203.0.113.5")]);
+        assert_eq!(trusted().extract(&req).unwrap(), ip("203.0.113.5"));
+        // Two trusted proxies in a row are skipped.
+        let req = make_req(Some("172.28.0.3:1234"), &[("x-forwarded-for", "9.9.9.9, 203.0.113.5, 10.0.0.1")]);
+        assert_eq!(trusted().extract(&req).unwrap(), ip("203.0.113.5"));
+        // Several header lines count as one list, in order.
+        let mut req = make_req(Some("10.0.0.1:1234"), &[("x-forwarded-for", "9.9.9.9")]);
+        req.headers_mut().append("x-forwarded-for", "203.0.113.6".parse().unwrap());
+        assert_eq!(trusted().extract(&req).unwrap(), ip("203.0.113.6"));
+        // Only trusted proxies: the leftmost of them.
+        let req = make_req(Some("10.0.0.1:1234"), &[("x-forwarded-for", "172.28.0.9")]);
+        assert_eq!(trusted().extract(&req).unwrap(), ip("172.28.0.9"));
+        // Garbage stops the walk at the last address believed.
+        let req = make_req(Some("10.0.0.1:1234"), &[("x-forwarded-for", "203.0.113.5, unknown, 172.28.0.9")]);
+        assert_eq!(trusted().extract(&req).unwrap(), ip("172.28.0.9"));
+        // An IPv4-mapped proxy address is the IPv4 one.
+        let req = make_req(Some("[::ffff:10.0.0.1]:1234"), &[("x-forwarded-for", "203.0.113.5")]);
+        assert_eq!(trusted().extract(&req).unwrap(), ip("203.0.113.5"));
+    }
+
+    /// Some proxies write the address they saw with its port, or an IPv6
+    /// one in brackets. Before: not an address, so the walk stopped and every
+    /// client counted as the proxy.
+    #[test]
+    fn forwarded_addresses_with_ports_or_brackets_are_read() {
+        for (entry, want) in [
+            ("203.0.113.5:5678", "203.0.113.5"),
+            ("[2001:db8::1]:443", "2001:db8::1"),
+            ("[2001:db8::1]", "2001:db8::1"),
+            ("[::ffff:203.0.113.5]:80", "203.0.113.5"),
+        ] {
+            let req = make_req(Some("10.0.0.1:1234"), &[("x-forwarded-for", entry)]);
+            assert_eq!(client_ip(&trusted().rule, Some(ip("10.0.0.1")), req.headers()), ip(want), "{entry}");
+        }
+        // A trusted proxy's own entry with a port is skipped like a bare one.
+        let req = make_req(Some("10.0.0.1:1234"), &[("x-forwarded-for", "203.0.113.5, 172.28.0.9:4433")]);
+        assert_eq!(trusted().extract(&req).unwrap(), ip("203.0.113.5"));
+        // CLIENT_IP_HEADER values too.
+        let req = make_req(Some("10.0.0.1:1234"), &[("x-real-ip", "[2001:db8::7]:443")]);
+        assert_eq!(client_ip(&with_header("X-Real-IP").rule, Some(ip("10.0.0.1")), req.headers()), ip("2001:db8::7"));
+        // Still not addresses.
+        for bad in ["unknown", "[2001:db8::1", "203.0.113.5:", "_hidden"] {
+            assert_eq!(parse_forwarded_ip(bad), None, "{bad}");
+        }
+    }
+
+    /// A trusted proxy that sends only X-Real-IP (without CLIENT_IP_HEADER)
+    /// makes every client the proxy: that is worth a warning (logged once).
+    #[test]
+    fn x_real_ip_without_forwarded_for_is_pointed_out() {
+        let headers = |h: &[(&str, &str)]| make_req(None, h).headers().clone();
+        let rule = ClientIpRule::new("10.0.0.1/32", "");
+        assert!(real_ip_hint_due(&rule, false, &headers(&[("x-real-ip", "203.0.113.5")])));
+        assert!(!real_ip_hint_due(&rule, true, &headers(&[("x-real-ip", "203.0.113.5")])), "X-Forwarded-For was used");
+        assert!(!real_ip_hint_due(&rule, false, &headers(&[])), "no X-Real-IP");
+        let configured = ClientIpRule::new("10.0.0.1/32", "X-Real-IP");
+        assert!(!real_ip_hint_due(&configured, false, &headers(&[("x-real-ip", "203.0.113.5")])), "configured");
+        // The request itself is answered as before: the proxy's address.
+        let req = make_req(Some("10.0.0.1:1234"), &[("x-real-ip", "203.0.113.5")]);
+        assert_eq!(trusted().extract(&req).unwrap(), ip("10.0.0.1"));
+        let req = make_req(Some("10.0.0.1:1234"), &[("x-real-ip", "203.0.113.5"), ("x-forwarded-for", "unknown")]);
+        assert_eq!(trusted().extract(&req).unwrap(), ip("10.0.0.1"));
     }
 
     #[test]

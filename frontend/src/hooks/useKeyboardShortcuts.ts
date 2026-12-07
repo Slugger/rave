@@ -59,6 +59,7 @@ export function useKeyboardShortcuts() {
   const activeFolder = useUiStore((s) => s.activeFolder);
   const scope = useListScope();
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
+  const listCursorUid = useUiStore((s) => s.listCursorUid);
   const selectMessage = useUiStore((s) => s.selectMessage);
   const setActiveFolder = useUiStore((s) => s.setActiveFolder);
   const searchActive = useUiStore((s) => s.searchActive);
@@ -87,17 +88,19 @@ export function useKeyboardShortcuts() {
 
   /**
    * The message after / before the open one in the list on screen (search
-   * results or the folder). With none open: the first (next) or, in search
+   * results or the folder), or after / before the list's cursor when the
+   * message was closed. With neither: the first (next) or, in search
    * results, the last (previous); in a folder the first either way.
    */
   const neighbour = useCallback(
     (direction: "next" | "prev"): Target | null => {
+      const anchor = selectedMessageUid ?? listCursorUid;
       if (hasActiveSearch) {
         if (searchResults.length === 0) return null;
         const i =
-          selectedMessageUid === null
+          anchor === null
             ? -1
-            : searchResults.findIndex((r) => r.folder_name === activeFolder && r.uid === selectedMessageUid);
+            : searchResults.findIndex((r) => r.folder_name === activeFolder && r.uid === anchor);
         const r =
           i === -1
             ? direction === "next"
@@ -107,12 +110,12 @@ export function useKeyboardShortcuts() {
         return r ? { folder: r.folder_name, uid: r.uid } : null;
       }
       if (folderMessages.length === 0) return null;
-      const i = selectedMessageUid === null ? -1 : folderMessages.findIndex((m) => m.uid === selectedMessageUid);
+      const i = anchor === null ? -1 : folderMessages.findIndex((m) => m.uid === anchor);
       if (i === -1) return { folder: activeFolder, uid: folderMessages[0].uid };
       const m = folderMessages[direction === "next" ? i + 1 : i - 1];
       return m ? { folder: activeFolder, uid: m.uid } : null;
     },
-    [hasActiveSearch, searchResults, folderMessages, selectedMessageUid, activeFolder],
+    [hasActiveSearch, searchResults, folderMessages, selectedMessageUid, listCursorUid, activeFolder],
   );
 
   const goTo = useCallback(
@@ -131,7 +134,7 @@ export function useKeyboardShortcuts() {
   );
 
   // What the handler reads, current when the key is pressed.
-  const current = { activeFolder, selectedMessageUid, folderMessages, neighbour, goTo, reply, updateFlags };
+  const current = { activeFolder, selectedMessageUid, folderMessages, searchResults, hasActiveSearch, neighbour, goTo, reply, updateFlags };
   const state = useRef(current);
   useEffect(() => {
     state.current = current;
@@ -164,7 +167,7 @@ export function useKeyboardShortcuts() {
     /** Carry out an action; false when it did nothing (the key then keeps its usual meaning). */
     function run(action: ShortcutAction): boolean {
       const ui = useUiStore.getState();
-      const { activeFolder, selectedMessageUid: uid, folderMessages, neighbour, goTo, reply } = state.current;
+      const { activeFolder, selectedMessageUid: uid, folderMessages, searchResults, hasActiveSearch, neighbour, goTo, reply } = state.current;
       if (MAIL_ONLY.has(action) && ui.viewMode !== "mail") return false;
 
       if (BULK_ACTIONS.has(action) && ui.selectedMessageUids.length > 0) {
@@ -234,6 +237,16 @@ export function useKeyboardShortcuts() {
         }
         case "open":
           if (uid === null) {
+            // The row under the list's cursor (a message just closed), else the first.
+            const cursor = ui.listCursorUid;
+            const onScreen = (u: number) =>
+              hasActiveSearch
+                ? searchResults.some((r) => r.folder_name === activeFolder && r.uid === u)
+                : folderMessages.some((m) => m.uid === u);
+            if (cursor !== null && onScreen(cursor)) {
+              goTo({ folder: activeFolder, uid: cursor });
+              return true;
+            }
             const first = neighbour("next");
             goTo(first);
             return first !== null;
@@ -243,10 +256,12 @@ export function useKeyboardShortcuts() {
           return true;
         case "backToList":
           // Without a reading pane the open message covers the list (or the
-          // search results): back to them first.
-          if (uid !== null && ui.readingPane === "off") ui.selectMessage(null);
+          // search results): back to them first. Closing a message leaves the
+          // list's cursor on its row (Gmail's u), and clearing the search keeps
+          // the open message open, so the folder list comes back at it.
+          if (uid !== null && ui.readingPane === "off") ui.closeMessage();
           else if (ui.searchActive) ui.clearSearch();
-          else if (uid !== null) ui.selectMessage(null);
+          else if (uid !== null) ui.closeMessage();
           else return false;
           return true;
 

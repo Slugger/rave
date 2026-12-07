@@ -84,6 +84,7 @@ mod tests {
             last_accessed: Instant::now(),
             timeout_override: None,
             folder_key: [0u8; 32],
+            auth_method: Default::default(),
         }
     }
 

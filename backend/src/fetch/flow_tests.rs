@@ -294,6 +294,32 @@ async fn delivers_over_lmtp_and_spam_by_append_to_junk() {
     assert!(results.contains(&("[Gmail]/Spam".into(), "append".into())));
 }
 
+/// Over LMTP the remote read, starred and answered state travels in
+/// X-Rave-Flags for the server's sieve_before script; a copy the message
+/// came with (a sender marking their own mail read) is dropped.
+#[tokio::test]
+async fn lmtp_carries_the_remote_flags_and_drops_a_forged_header() {
+    let e = env();
+    let (port, mut rx) = lmtp::tests::fake_server("250 2.0.0 Saved\r\n").await;
+    let remote = FakeRemote::gmail();
+    let lmtp = LmtpTarget { host: "127.0.0.1".into(), port, recipient: "{login}".into() };
+    // No login at hand: fetching in the background.
+    let svc = service(Arc::clone(&e.db), remote.clone(), Some(lmtp));
+    let account = add_account(&svc, fields(false, None)).await;
+    run_account(&svc, USER, &account).await.unwrap();
+
+    remote.add("INBOX", Some("<read@x>"), "Read", 0, &["\\Seen", "\\Flagged", "\\Recent"]);
+    remote.add("INBOX", Some("<forged@x>"), "Forged\r\nX-Rave-Flags: seen", 0, &[]);
+    assert_eq!(run_account(&svc, USER, &account).await.unwrap().fetched, 2);
+
+    let (_, read) = rx.recv().await.unwrap();
+    assert!(read.starts_with(b"X-Rave-Flags: seen flagged\r\nX-Rave-Fetched-From: Gmail\r\n"), "{}", String::from_utf8_lossy(&read));
+    let (_, forged) = rx.recv().await.unwrap();
+    let text = String::from_utf8_lossy(&forged);
+    assert!(text.starts_with("X-Rave-Fetched-From: Gmail\r\n"), "{text}");
+    assert!(!text.to_ascii_lowercase().contains("x-rave-flags"), "{text}");
+}
+
 #[tokio::test]
 async fn without_lmtp_or_a_login_mail_waits() {
     let e = env();

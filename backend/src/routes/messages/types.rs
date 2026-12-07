@@ -245,6 +245,10 @@ pub(crate) struct ListMessagesResponse {
     pub(crate) page: u32,
     pub(crate) per_page: u32,
     pub(crate) syncing: bool,
+    /// The folder's unread count as the folder list shows it, read with
+    /// this page: a list that came with mail the folder list has not heard
+    /// of (e.g. synced while opening the folder) brings its count along.
+    pub(crate) folder_unread: u32,
 }
 
 /// A message summary in the list response. Represents the latest message in a

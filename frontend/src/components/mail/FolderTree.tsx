@@ -587,11 +587,28 @@ function FolderTreeNodeItem({
   const yearShown = useUiStore((s) => withYears && s.activeFolder === node.folder.name && s.activeYear !== null);
   // Likewise the inbox's accounts.
   const sourceShown = useUiStore((s) => withSources && s.activeFolder === node.folder.name && s.activeSource !== null);
+  // An open year or account keeps its list shown, until the chevron folds it
+  // anyway (the list keeps showing that year or account); opening another
+  // shows it again.
+  const activeKey = useUiStore((s) => (withYears ? s.activeYear : withSources ? s.activeSource : null));
+  const [foldedAnyway, setFoldedAnyway] = useState<string | number | null>(null);
+  const shownByActive = (yearShown || sourceShown) && foldedAnyway !== activeKey;
   const isCollapsed = withYears
-    ? !(yearsOpen || yearShown)
+    ? !(yearsOpen || shownByActive)
     : withSources
-      ? !(sourcesOpen || sourceShown)
+      ? !(sourcesOpen || shownByActive)
       : collapsed.has(node.folder.name);
+  const toggleRemembered = withYears ? onToggleYears : onToggleSources;
+  const rememberedOpen = withYears ? yearsOpen : sourcesOpen;
+  const toggleExpander = () => {
+    if (!isCollapsed) {
+      if (rememberedOpen) toggleRemembered();
+      if (activeKey !== null) setFoldedAnyway(activeKey);
+    } else {
+      setFoldedAnyway(null);
+      if (!rememberedOpen) toggleRemembered();
+    }
+  };
   const hasChildren = node.children.length > 0 || withYears || withSources;
 
   return (
@@ -602,7 +619,7 @@ function FolderTreeNodeItem({
         depth={node.depth}
         hasChildren={hasChildren}
         isCollapsed={isCollapsed}
-        onToggleCollapse={() => (withYears ? onToggleYears() : withSources ? onToggleSources() : onToggle(node.folder.name))}
+        onToggleCollapse={() => (withYears || withSources ? toggleExpander() : onToggle(node.folder.name))}
         isRenaming={renamingFolder === node.folder.name}
         onStartRename={() => setRenamingFolder(node.folder.name)}
         onEndRename={() => setRenamingFolder(null)}
@@ -752,24 +769,28 @@ function InboxSources({ folder, depth }: { folder: string; depth: number }) {
   const indentPx = 8 + depth * 8;
   if (!data) return null;
 
-  const rows: { key: string; label: string; unread: number; icon: React.ReactNode }[] = [
-    {
-      key: "direct",
-      label: mailbox ?? t("thisMailbox"),
-      unread: data.direct_unread,
-      icon: <AtSign className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />,
-    },
+  // Each connected account, then "Other": the mailbox's own mail that came
+  // through no connected account (its address in the tooltip).
+  const rows: { key: string; label: string; title: string; unread: number; icon: React.ReactNode }[] = [
     ...data.accounts.map((a) => ({
       key: String(a.id),
       label: accountShortName(a),
+      title: accountShortName(a),
       unread: a.unread,
       icon: <ProviderIcon provider={providerOf(a, null)} className="size-3.5 border-0 bg-transparent [&_svg]:size-3.5" />,
     })),
+    {
+      key: "direct",
+      label: t("otherMail"),
+      title: t("otherMailTitle", { address: mailbox ?? t("thisMailbox") }),
+      unread: data.direct_unread,
+      icon: <AtSign className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />,
+    },
   ];
 
   return (
     <div role="group" aria-label={t("inboxAccounts", { folder: formatFolderName(folder) })} className="flex flex-col gap-0.5">
-      {rows.map(({ key, label, unread, icon }) => {
+      {rows.map(({ key, label, title, unread, icon }) => {
         const isActive = activeFolder === folder && activeSource === key;
         return (
           <button
@@ -778,6 +799,7 @@ function InboxSources({ folder, depth }: { folder: string; depth: number }) {
             data-source={key}
             aria-label={unread > 0 ? `${label}, ${t("yearUnread", { count: unread })}` : label}
             aria-current={isActive ? "page" : undefined}
+            title={title}
             onClick={() => {
               clearSearch();
               setActiveSource(folder, key);

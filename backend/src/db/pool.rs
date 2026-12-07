@@ -329,13 +329,16 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (89, include_str!("../../migrations/V089__quick_filters.sql")),
     (90, include_str!("../../migrations/V090__mcp_hardening.sql")),
     (91, include_str!("../../migrations/V091__inbox_source_by_address.sql")),
-    (92, include_str!("../../migrations/V092__carddav.sql")),
-    (93, include_str!("../../migrations/V093__caldav_calendars_switch.sql")),
-    (94, include_str!("../../migrations/V094__contact_entry_kinds.sql")),
-    (95, include_str!("../../migrations/V095__contact_photos.sql")),
-    (96, include_str!("../../migrations/V096__contact_birthday_addresses.sql")),
-    (97, include_str!("../../migrations/V097__card_book_switch.sql")),
-    (98, include_str!("../../migrations/V098__contact_card_read.sql")),
+    (92, include_str!("../../migrations/V092__mfa_second_factor_passkeys.sql")),
+    (93, include_str!("../../migrations/V093__mfa_lockout_sources.sql")),
+    (94, include_str!("../../migrations/V094__mfa_lockout_escalation.sql")),
+    (95, include_str!("../../migrations/V095__carddav.sql")),
+    (96, include_str!("../../migrations/V096__caldav_calendars_switch.sql")),
+    (97, include_str!("../../migrations/V097__contact_entry_kinds.sql")),
+    (98, include_str!("../../migrations/V098__contact_photos.sql")),
+    (99, include_str!("../../migrations/V099__contact_birthday_addresses.sql")),
+    (100, include_str!("../../migrations/V100__card_book_switch.sql")),
+    (101, include_str!("../../migrations/V101__contact_card_read.sql")),
 ];
 
 #[cfg(test)]

@@ -302,9 +302,10 @@ pub async fn list_messages(
         threaded: Vec<db::messages::ThreadedMessage>,
         total_count: u32,
         tags_map: std::collections::HashMap<(u32, String), Vec<db::tags::MessageTag>>,
+        folder_unread: u32,
     }
 
-    let PageResult { threaded, total_count, tags_map } = {
+    let PageResult { threaded, total_count, tags_map, folder_unread } = {
         let folder = folder.clone();
         db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
             let source = match source {
@@ -343,7 +344,14 @@ pub async fn list_messages(
                 threaded.iter().map(|t| (t.msg.uid, t.msg.folder.as_str(), t.msg.flags.as_str())).collect();
             let tags_map = db::tags::get_tags_for_messages(conn, &message_refs).unwrap_or_default();
 
-            Ok(Some(PageResult { threaded, total_count, tags_map }))
+            // The folder's count from the same cache as the rows' unread
+            // dots, counted as the folder list counts it.
+            if !db::folders::is_folder_messages_invalidated(conn, &folder)? {
+                db::folders::refresh_unread_count(conn, &folder)?;
+            }
+            let folder_unread = db::folders::get_folder(conn, &folder)?.map_or(0, |f| f.unread_count);
+
+            Ok(Some(PageResult { threaded, total_count, tags_map, folder_unread }))
         })
         .await
         .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?
@@ -396,6 +404,7 @@ pub async fn list_messages(
         page: query.page,
         per_page: query.per_page,
         syncing,
+        folder_unread,
     })
     .into_response())
 }

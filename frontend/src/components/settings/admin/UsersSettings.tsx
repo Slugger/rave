@@ -12,6 +12,7 @@ import {
   useExportUser,
   usePurgeUser,
   useResetPassword,
+  useResetTwoStep,
   useRestoreUser,
   useSetUserDisabled,
 } from "@/hooks/useAdmin";
@@ -35,6 +36,7 @@ const ACTIONS = {
   export_user: "exportUser",
   restore_user: "restoreUser",
   purge_user: "purgeUser",
+  reset_two_step: "resetTwoStep",
 } as const;
 
 /**
@@ -55,6 +57,7 @@ export function UsersSettings() {
   const { data: mfa } = useMfaStatus();
   const add = useAddUser();
   const reset = useResetPassword();
+  const resetTwoStep = useResetTwoStep();
   const setDisabled = useSetUserDisabled();
   const exportUser = useExportUser();
   const deleteUser = useDeleteUser();
@@ -76,6 +79,19 @@ export function UsersSettings() {
     setBusyLogin(u.login);
     try {
       setOneTime(await reset.mutateAsync(u.login));
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusyLogin(null);
+    }
+  }
+
+  async function removeTwoStep(u: AdminUser) {
+    if (!window.confirm(t("confirmResetTwoStep", { login: u.login }))) return;
+    setBusyLogin(u.login);
+    try {
+      await resetTwoStep.mutateAsync(u.login);
+      toast.success(t("twoStepResetToast", { login: u.login }));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -169,7 +185,7 @@ export function UsersSettings() {
 
   return (
     <SettingsPage title={t("title")} description={t("description")}>
-      {mfa && !mfa.totp_enabled && mfa.passkey_count === 0 && (
+      {mfa && !mfa.totp_enabled && mfa.passkey_count === 0 && !mfa.second_factor_count && (
         <div role="status" className="flex flex-wrap items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
           <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />
           <div className="min-w-48 flex-1 text-sm">
@@ -238,7 +254,7 @@ export function UsersSettings() {
                       <td className="p-3 text-xs text-muted-foreground">{u.lastLoginAt ? formatAgo(u.lastLoginAt) : t("never")}</td>
                       <td className="p-3 text-xs text-muted-foreground">{u.dataBytes != null ? formatSize(u.dataBytes) : "—"}</td>
                       <td className="p-3 text-xs">
-                        {u.totp == null ? "—" : u.totp ? <StatusBadge tone="ok">{tc("on")}</StatusBadge> : <StatusBadge tone="muted">{tc("off")}</StatusBadge>}
+                        {u.twoStep == null ? "—" : u.twoStep ? <StatusBadge tone="ok">{tc("on")}</StatusBadge> : <StatusBadge tone="muted">{tc("off")}</StatusBadge>}
                       </td>
                       <td className="p-3">
                         <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -255,6 +271,11 @@ export function UsersSettings() {
                               <Button variant="outline" size="sm" disabled={busy} onClick={() => resetPassword(u)}>
                                 {t("resetPassword")}
                               </Button>
+                              {u.twoStep && (
+                                <Button variant="outline" size="sm" disabled={busy} onClick={() => removeTwoStep(u)}>
+                                  {t("resetTwoStep")}
+                                </Button>
+                              )}
                               <Button
                                 variant={u.disabled ? "outline" : "destructive"}
                                 size="sm"

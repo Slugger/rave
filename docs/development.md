@@ -14,6 +14,10 @@ Rust (Axum, Tokio, async-imap, Lettre, Tantivy, SQLite) behind a Next.js 16 / Re
 one binary serves both. Contributions are welcome: fork, branch, and open a pull request against
 `main`.
 
+Using an AI assistant is fine; you own and have tested what you send. Leave tool attribution out
+of commits and pull requests: no `Co-Authored-By:` trailers for AI tools and no "Generated with …"
+lines. Commit messages say what changed and why, in English.
+
 The Android app lives in [`android/`](../android/README.md) (Kotlin, built with Gradle); its
 server side is described in [android.md](android.md). Translations: [translating.md](translating.md).
 

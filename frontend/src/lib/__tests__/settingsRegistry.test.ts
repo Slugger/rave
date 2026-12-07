@@ -122,7 +122,8 @@ describe("settings registry", () => {
       expect(top("morkt")).toBe("Utseende › Tema");
       expect(top("frånvaro")).toBe("Frånvaro › Frånvaromeddelande");
       expect(top("språk")).toBe("Utseende › Språk");
-      expect(top("tvåstegsverifiering")).toBe("Säkerhet › Autentiseringsapp");
+      expect(top("tvåstegsverifiering")).toBe("Säkerhet › Nycklar för tvåstegsverifiering");
+      expect(top("autentiseringsapp")).toBe("Säkerhet › Autentiseringsapp");
       expect(top("lösenord")).toBe("Säkerhet › Lösenord");
       expect(top("dark")).toBe("Utseende › Tema");
       expect(top("out of office")).toBe("Frånvaro › Frånvaromeddelande");

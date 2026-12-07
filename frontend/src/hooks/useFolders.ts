@@ -51,6 +51,7 @@ export function useFolders() {
                   page: 0,
                   per_page: PREVIEW_PER_PAGE,
                   syncing: false,
+                  folder_unread: folder.unread_count,
                 },
               ],
               pageParams: [0],

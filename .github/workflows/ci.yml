@@ -50,6 +50,23 @@ jobs:
           git diff --exit-code -- ../frontend/src/types/generated || \
             (echo "::error::frontend/src/types/generated is stale - run 'cargo test --features ts-export' in backend/ and commit the result" && exit 1)
 
+  deploy-scripts:
+    name: Deploy scripts (LXC, stack)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Syntax and shellcheck
+        run: |
+          for f in deploy/lxc/install.sh deploy/lxc/rave-admin deploy/lxc/proxmox-rave.sh deploy/stack/rave-stack; do
+            bash -n "$f"
+          done
+          shellcheck -S warning deploy/lxc/install.sh deploy/lxc/rave-admin deploy/lxc/proxmox-rave.sh deploy/stack/rave-stack
+      - name: LXC update and migration tests
+        run: bash deploy/lxc/test.sh
+      - name: Stack update tests
+        run: bash deploy/stack/test-update.sh
+
   frontend:
     name: Frontend (Next.js)
     runs-on: ubuntu-latest

@@ -1,10 +1,9 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { create } from "zustand";
 import { apiGet, apiPost, downloadViaLink } from "@/lib/api";
-import { ApiRequestError } from "@/lib/apiErrors";
 import type { AdminLogEntry, AdminUsers, ExportTicket, OneTimePassword } from "@/types/admin";
+import { createReauthStore, reauthAt, withReauth } from "@/hooks/useReauth";
 
 /**
  * The admin routes want the password entered again every ten minutes
@@ -12,46 +11,13 @@ import type { AdminLogEntry, AdminUsers, ExportTicket, OneTimePassword } from "@
  * the Users tab (ReauthDialog) and retries once; calls failing together
  * share one dialog.
  */
-interface ReauthState {
-  pending: Promise<boolean> | null;
-  resolve: ((ok: boolean) => void) | null;
-  ask: () => Promise<boolean>;
-  finish: (ok: boolean) => void;
-}
-
-export const useReauthStore = create<ReauthState>((set, get) => ({
-  pending: null,
-  resolve: null,
-  ask: () => {
-    const current = get().pending;
-    if (current) return current;
-    let resolve: (ok: boolean) => void = () => {};
-    const pending = new Promise<boolean>((r) => {
-      resolve = r;
-    });
-    set({ pending, resolve });
-    return pending;
-  },
-  finish: (ok) => {
-    get().resolve?.(ok);
-    set({ pending: null, resolve: null });
-  },
-}));
+export const useReauthStore = createReauthStore();
 
 export async function adminCall<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (err) {
-    if (err instanceof ApiRequestError && err.code === "REAUTH_REQUIRED" && (await useReauthStore.getState().ask())) {
-      return fn();
-    }
-    throw err;
-  }
+  return withReauth(useReauthStore, fn);
 }
 
-export function reauthenticate(password: string, totpCode?: string) {
-  return apiPost<{ status: string }>("/admin/reauth", { password, ...(totpCode ? { totp_code: totpCode } : {}) });
-}
+export const reauthenticate = reauthAt("/admin/reauth");
 
 const USERS = ["admin", "users"];
 const LOG = ["admin", "log"];
@@ -88,6 +54,11 @@ const userPath = (login: string, action: string) => `/admin/users/${encodeURICom
 export const useAddUser = () => useAdminMutation((login: string) => apiPost<OneTimePassword>("/admin/users", { login }));
 export const useResetPassword = () =>
   useAdminMutation((login: string) => apiPost<OneTimePassword>(userPath(login, "reset-password"), {}));
+/** Remove a user's two-step verification (they lost their authenticator). */
+export const useResetTwoStep = () =>
+  useAdminMutation((login: string) =>
+    apiPost<{ status: string; totp: boolean; secondFactorPasskeys: number; passkeys: number }>(userPath(login, "reset-two-step"), {}),
+  );
 export const useSetUserDisabled = () =>
   useAdminMutation(({ login, disabled }: { login: string; disabled: boolean }) =>
     apiPost<{ status: string }>(userPath(login, disabled ? "disable" : "enable"), {}),

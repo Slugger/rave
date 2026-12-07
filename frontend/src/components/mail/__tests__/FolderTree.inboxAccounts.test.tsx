@@ -90,14 +90,17 @@ describe("FolderTree: per-account inbox", () => {
 
     const group = await screen.findByRole("group", { name: "Inbox by account" });
     const rows = within(group).getAllByRole("button");
-    expect(rows.map((b) => b.getAttribute("data-source"))).toEqual(["direct", "3", "5"]);
-    // The mailbox's address, Gmail, and the other account's domain, with unread counts.
+    expect(rows.map((b) => b.getAttribute("data-source"))).toEqual(["3", "5", "direct"]);
+    // Gmail, the other account's domain, then "Other" (the mailbox's own mail), with unread counts.
     expect(rows.map((b) => b.getAttribute("aria-label"))).toEqual([
-      "me@mailbox.example, 12 unread",
       "Gmail, 4 unread",
       "work.example",
+      "Other, 12 unread",
     ]);
-    expect(rows[1].querySelector("[data-provider='google']")).not.toBeNull();
+    expect(rows[0].querySelector("[data-provider='google']")).not.toBeNull();
+    // The mailbox's address is in the tooltip.
+    expect(rows[2].textContent).toBe("Other12");
+    expect(rows[2].getAttribute("title")).toBe("Mail to me@mailbox.example that did not come through a connected account");
     // Remembered on this device.
     expect(window.localStorage.getItem("rav-inbox-accounts-open")).toBe("1");
     fireEvent.click(screen.getByRole("button", { name: "Collapse folder" }));
@@ -118,7 +121,12 @@ describe("FolderTree: per-account inbox", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Gmail, 4 unread" }));
     expect(useUiStore.getState()).toMatchObject({ activeFolder: "INBOX", activeSource: "3", activeYear: null, listFilters: [] });
     expect(screen.getByRole("button", { name: "Gmail, 4 unread" }).getAttribute("aria-current")).toBe("page");
-    fireEvent.click(screen.getByRole("button", { name: /^me@mailbox\.example/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Other/ }));
+    expect(useUiStore.getState().activeSource).toBe("direct");
+
+    // The chevron folds the accounts even while one is open; the list keeps it.
+    fireEvent.click(screen.getByRole("button", { name: "Collapse folder" }));
+    expect(screen.queryByRole("group")).toBeNull();
     expect(useUiStore.getState().activeSource).toBe("direct");
 
     fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));

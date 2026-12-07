@@ -72,6 +72,8 @@ export function useNotifications() {
       if (!isNew || !prefs?.enabled) return;
       // Spam and trash never notify, even when picked under Notifications.
       if (/(^|[/.])(spam|junk|trash|bin)$/i.test(folder)) return;
+      // A folder change with nothing new (a delete, a move, imported mail) is not new mail.
+      if ((event.data?.count ?? 0) < 1) return;
       if ((event.data?.count ?? 0) > 20) return;
       if (!prefs.folders.includes(folder)) return;
 

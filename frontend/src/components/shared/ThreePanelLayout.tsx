@@ -425,7 +425,7 @@ export function ThreePanelLayout({
                   type="button"
                   aria-label={t("backToList")}
                   title={t("backToListEsc")}
-                  onClick={() => useUiStore.getState().selectMessage(null)}
+                  onClick={() => useUiStore.getState().closeMessage()}
                   className="ml-2 flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
                   <ArrowLeft className="size-4" />

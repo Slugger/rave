@@ -117,37 +117,40 @@ export function ReadingSettings() {
             </div>
           </SettingsRow>
         )}
-        <SettingsRow id="setting-quick-filters" label={t("quickFilters")} description={t("quickFiltersDescription")}>
-          <Switch
-            aria-label={t("quickFilters")}
-            checked={quickFilters.length > 0}
-            onChange={(on) => updatePrefs.mutate({ quick_filters: on ? null : "" })}
-          />
-        </SettingsRow>
-        {quickFilters.length > 0 && (
-          <fieldset className="-mt-2 px-4 pb-4">
-            <legend className="sr-only">{t("quickFilterChips")}</legend>
-            <div className="flex flex-wrap gap-x-5 gap-y-2">
-              {QUICK_FILTERS.map((f) => (
-                <label key={f} className="inline-flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={quickFilters.includes(f)}
-                    onChange={(e) =>
-                      updatePrefs.mutate({
-                        quick_filters: quickFilterSetting(
-                          e.target.checked ? [...quickFilters, f] : quickFilters.filter((x) => x !== f),
-                        ),
-                      })
-                    }
-                    className="rounded border-border"
-                  />
-                  {quickFilterLabels[f]}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        )}
+        {/* One child of the section (its rows are divided by lines), so the chips sit under the switch's row. */}
+        <div>
+          <SettingsRow id="setting-quick-filters" label={t("quickFilters")} description={t("quickFiltersDescription")}>
+            <Switch
+              aria-label={t("quickFilters")}
+              checked={quickFilters.length > 0}
+              onChange={(on) => updatePrefs.mutate({ quick_filters: on ? null : "" })}
+            />
+          </SettingsRow>
+          {quickFilters.length > 0 && (
+            <fieldset className="-mt-2 px-4 pb-4">
+              <legend className="sr-only">{t("quickFilterChips")}</legend>
+              <div className="flex flex-wrap gap-x-5 gap-y-2">
+                {QUICK_FILTERS.map((f) => (
+                  <label key={f} className="inline-flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={quickFilters.includes(f)}
+                      onChange={(e) =>
+                        updatePrefs.mutate({
+                          quick_filters: quickFilterSetting(
+                            e.target.checked ? [...quickFilters, f] : quickFilters.filter((x) => x !== f),
+                          ),
+                        })
+                      }
+                      className="rounded border-border"
+                    />
+                    {quickFilterLabels[f]}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
+        </div>
         <SettingsRow id="setting-mark-read" label={t("markRead")} description={t("markReadDescription")}>
           <SegmentedControl
             ariaLabel={t("markRead")}

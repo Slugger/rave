@@ -8,13 +8,6 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
-- **Several addresses per connected account** ([other-accounts.md](docs/other-accounts.md)):
-  addresses are added in one place, the Addresses overview on top of Accounts, whose form asks
-  where the mail arrives (*Receives in*: the mailbox or a connected account); editing an address
-  can move it too (`PUT /api/identities/{id}` takes `account_id`; an account's own address stays).
-  The Mailbox card's *Add address* shows only while there is no overview. An address of an account
-  whose *Send* is on goes out through it like the account's own address, unless it has a route of
-  its own.
 - **Contacts from CalDAV accounts (CardDAV), both ways** ([calendar.md](docs/calendar.md)): a
   *Sync contacts* switch on the account's card finds its address books (iCloud, Fastmail,
   Nextcloud, Radicale, Baïkal...) with the same app password. Cards with an email address become
@@ -22,36 +15,36 @@ version may change configuration or behaviour. Details of each change are in
   is linked); changes, new contacts (*Save in* an address book) and deletions are written back,
   editing only what changed in the card and retrying once on a concurrent change. Contacts gain
   phone numbers and more email addresses. `PUT /api/calendar/caldav/{id}/contacts`,
-  `GET /api/contacts/books`, `book_id`/`phones`/`emails` on contacts; migration V092. A contact
+  `GET /api/contacts/books`, `book_id`/`phones`/`emails` on contacts; migration V095. A contact
   from an address book names it and its account on the contact's card.
 - **Calendars, contacts or both** per calendar & contacts account: chosen when adding
   (`calendars`/`contacts` on `POST /api/calendar/caldav`), switched on the card
   (`PUT /api/calendar/caldav/{id}/calendars`); an account for contacts only syncs no calendars and
-  may be on a server without CalDAV. One of them stays on. Migration V093.
+  may be on a server without CalDAV. One of them stays on. Migration V096.
 - **Kinds of phone numbers and addresses** (Mobile, Home, Work, Main, fax, Pager or a label of
   your own): read from and written to the vCard (`TYPE`, Apple's `X-ABLABEL`), shown on the
   contact's card with an icon per kind (mobile, main number, fax, pager, work, home; for phones,
   email and postal addresses alike), chosen per row in the contact
   form, kept for Rave's own contacts too. `phones`/`emails` on contacts are entries
   `{value, types, label}` (plain strings are still accepted), the first address's is
-  `email_kind`; migration V094.
+  `email_kind`; migration V097.
 - **Photos from address books**: a vCard's photo is shown for the contact (list and card) and for
   mail from any of its addresses (phone message list, conversation view), the letter where there is
   none. Inline photos only (JPEG, PNG, GIF, WebP by their bytes, at most 1 MB), photos at a URL are
   not fetched. `GET /api/contacts/{id}/photo?v=` (kept by the browser, the version changes with the
-  photo), `GET /api/contacts/photos` (by address), `photo` on contacts; migration V095.
+  photo), `GET /api/contacts/photos` (by address), `photo` on contacts; migration V098.
 - **Birthdays and postal addresses on contacts**: read from and written to the vCard (`BDAY`, with or
   without the year as vCard 4.0 and Apple write it; `ADR` with its kind and label, kept as written
   while unchanged), shown on the contact's card and edited in the form (day, month, optional year;
   street, postal code, city, region, country); in the export too. `birthday`/`addresses` on
-  contacts; migration V096.
+  contacts; migration V099.
 - A calendar & contacts account can be **renamed** on its card.
 - **Address books one by one**: each address book on the account's card has its own switch (off: listed,
   not synced, its contacts leave Rave; on: synced at once).
-  `PUT /api/calendar/caldav/{id}/books/{book}`; migration V097.
+  `PUT /api/calendar/caldav/{id}/books/{book}`; migration V100.
 - Contacts synced by an earlier version are read again from their stored vCards at the next sync
   (nothing is fetched), so kinds, photos, birthdays and postal addresses are filled in; migration
-  V098.
+  V101.
 
 ### Changed
 
@@ -61,6 +54,284 @@ version may change configuration or behaviour. Details of each change are in
 - A contact from an address book shows the book's name (its account too when two accounts have a
   book of that name), the full text as its tooltip.
 - The calendar & contacts account's texts are translated into German.
+
+## [0.8.1] – 2026-12-07
+
+### Upgrading
+
+- **Docker stack:** stacks on 0.8.0 or older don't have `./rave-stack update` yet. Get the new
+  script once, then let it do the rest (it also works in a git checkout):
+  `curl -fsSLO https://raw.githubusercontent.com/henrikekblad/rave/main/deploy/stack/rave-stack && chmod +x rave-stack && ./rave-stack update`.
+  It updates the stack's files (keeping your own edits, with the release's version beside them as
+  `.new`), adds the Dovecot script that keeps fetched mail's read state, never touches `.env`, pulls
+  the images and restarts what changed. From now on `./rave-stack update` is all it takes.
+- **Proxmox / LXC:** installs on 0.8.0 or older need the new `rave-admin` once:
+  `curl -fsSL -o /usr/local/sbin/rave-admin https://raw.githubusercontent.com/henrikekblad/rave/main/deploy/lxc/rave-admin && rave-admin update`.
+  It applies the Dovecot and Caddy changes itself; later updates refresh `rave-admin` on their own.
+- **Behind a reverse proxy:** Rave now reads the client's address from the right of
+  `X-Forwarded-For`. A proxy that sends only `X-Real-IP` needs `CLIENT_IP_HEADER=X-Real-IP`; set
+  `TRUSTED_PROXIES` to your proxy's address rather than whole private ranges.
+- **`ALLOW_CUSTOM_MAIL_SERVERS` is now `false` by default.** Installs that let users sign in to their
+  own mail servers must set it again; see Security below.
+- Database migrations run by themselves. Saved sessions count as signed in with the password
+  only, so administrators with `RAVE_ADMIN_REQUIRE_2FA` confirm their second factor once.
+
+### Added
+
+- **Passkeys for two-step verification** ([features.md](docs/features.md#two-step-verification-and-passkeys)):
+  after the password, confirm the sign-in with a passkey instead of, or besides, the authenticator
+  app. Unlike passwordless passkeys they need no PRF extension, so they work with password
+  managers such as Bitwarden and 1Password, the device's own passkeys and security keys (user
+  verification preferred). Settings → Security lists them by name; sign-in asks for the passkey
+  first and offers the code instead; they count as two-step verification for administrators, who
+  can also confirm their re-authentication with one (migration V092). Administration → Users has
+  *Reset two-step* for a user who lost their authenticator.
+- **Clearer passwordless passkey errors**: where the browser reports that it cannot return a PRF
+  result (`getClientCapabilities()`), Settings → Security says so before starting and suggests a
+  passkey for two-step verification; a passkey refused for lack of PRF now explains that the
+  password manager or browser may have saved an unusable passkey for the site, to delete there.
+- **Several addresses per connected account** ([other-accounts.md](docs/other-accounts.md)):
+  addresses are added in one place, the Addresses overview on top of Accounts, whose form asks
+  where the mail arrives (*Receives in*: the mailbox or a connected account); editing an address
+  can move it too (`PUT /api/identities/{id}` takes `account_id`; an account's own address stays).
+  The Mailbox card's *Add address* shows only while there is no overview. An address of an account
+  whose *Send* is on goes out through it like the account's own address, unless it has a route of
+  its own.
+- **Updates bring configuration changes** ([stack](deploy/stack/README.md#upgrading),
+  [LXC](deploy/lxc/README.md#updating)): `./rave-stack update [version]` brings the Docker stack's
+  own files (compose files, `dovecot/`, `tika/`, `Caddyfile`) to a release: in a git checkout by
+  moving it to the release's tag, otherwise by downloading them; a file you changed is kept and the
+  release's is written beside it as `.new`; `.env` is never touched and new settings in
+  `.env.example` are listed; then it pulls (an image it cannot pull, such as a `RAVE_IMAGE` built
+  by hand, is named in a warning and used as it is), starts and restarts what changed
+  (`--dry-run` shows it all first). It records what it applied in `.rave-stack.applied`, so files
+  changed since, for instance by a `git pull` of your own, still restart Dovecot, Tika or Caddy on
+  the next `update`. A `dovecot.conf` you changed gets the LMTP flags block added (with a backup,
+  checked with `doveconf -n` and put back if Dovecot refuses it); one that is not the stack's own is
+  left alone, with the block printed to add by hand. From 0.8.0 and older, fetch the new
+  `rave-stack` with `curl` first, in a git checkout too, then run `./rave-stack update`.
+  `rave-admin update` now brings the release's `rave-admin` and applies the
+  configuration changes the release needs (`rave-admin migrate` by hand): each adds only what it
+  needs to a configuration you may have edited, validates it and puts the old file back if it is
+  refused. Until now an update replaced only Rave (LXC) or the images (stack), so changes such as
+  the LMTP flags script below did not reach existing installs.
+
+### Fixed
+
+- **Escape keeps your place**: cancelling a search, or going back from an open message, leaves the
+  message selected and in view, and j/k go on from it (it jumped to the top of the list).
+- **No "new mail" notice for a delete**: deleting or moving a message out of a folder you get
+  notices for showed "(no subject)" with the folder's name at the bottom of the window.
+- **Inbox per account**: the mailbox's own mail is listed as *Other*, after the accounts (its address
+  in the tooltip); the chevron folds the Inbox and the Archive even while one of their entries is
+  open.
+- **A message without a To header** (sent as Bcc) shows "undisclosed recipients" instead of an
+  empty *To:*.
+- **The conversation list no longer jolts the window**: scrolling it to the open message scrolled
+  the page's panes too when the list had nothing to scroll.
+- **Settings → Reading**: the quick filter checkboxes sit under their switch, not crossed by a line.
+- **Fetched mail keeps its read state with LMTP** ([other-accounts.md](docs/other-accounts.md)):
+  mail delivered over LMTP (the Docker stack's and the LXC install's default) arrived unread and
+  unstarred even when it was read, starred or answered at the source. Rave now puts the flags in an
+  `X-Rave-Flags` header (removing any copy the message came with, so a sender cannot mark their
+  own mail read), and a `sieve_before` script the stack and the LXC install set up turns it into
+  flags before the user's filters run; the filters' `fileinto` and keep store them. Existing
+  installs get it with their update: `rave-admin update` adds it to the LXC install's Dovecot
+  configuration and `./rave-stack update` brings the stack's new `dovecot/` files and restarts
+  Dovecot. A `rave-admin` or `rave-stack` from 0.8.0 or before must be fetched once first
+  ([LXC](deploy/lxc/README.md#updating), [stack](deploy/stack/README.md#upgrading)). Updated
+  another way: rerun `install.sh` (LXC), or take the release's `dovecot/` files and restart the
+  dovecot container (stack). Mail already fetched is not changed.
+- **A folder's unread count agrees with the list's unread dots**: a list that came with mail the
+  folder list had not heard of (synced while the folder was opened, with no event to refresh the
+  folder list) showed unread rows under a folder without a count. The list now brings the folder's
+  count, counted from the same cache.
+- **Scrolling a conversation list skipped conversations**: a folder opened right after the app
+  loaded showed the folder list's preview (its newest 20 conversations) as the list's first page,
+  and the next page was counted in pages of 50 after it, so conversations 21 to 50 never appeared
+  (in the demo, everything between Friday and 10 November). The list now asks for the rows after
+  the ones it shows. The quick filters, search and lists loaded without the preview were not
+  affected.
+- **The demo has tags again**: the seed never made any (the tags seen before were added by hand
+  and gone at the next hourly reset). The generator now puts Clients/Copperleaf, Clients/Harbor &
+  Finch, Clients/Quillmark, Follow up and Personal on the messages as IMAP keywords, and the seed
+  names and colours the tags Rave makes of them.
+- **Settings → Accounts**: in the demo, the example accounts show one locked "Example account" in
+  place of sign-in and remove buttons that looked usable. An address of a switched-off account
+  says "Gmail (off)" under *Receives in* instead of "—". A section's buttons sit level with its
+  heading (a demo note under the button pushed "Connected accounts" down beside it).
+- **Sidebar**: the mailbox's own entry under an expanded Inbox shows the address's local part (the
+  whole address was cut off), with the full address as its tooltip.
+- **Keyboard shortcuts (?)**: the keys wrap before the action's name does ("Delete (move to Trash)"
+  with three keys took three lines), in a wider dialog.
+- **Conversation list**: expanding it, or a conversation that loaded after the message, scrolls to
+  the open message; "Currently viewing" was cut off at the bottom.
+
+### Security
+
+Fixes from a review of sign-in and two-step verification, and from a second review of those
+fixes. **Upgrade notes** first:
+
+- **Behind a reverse proxy, set `TRUSTED_PROXIES` to every proxy in front of Rave, and to nothing
+  else**: narrow it to the proxy's own address or network. Every address listed may claim any
+  client address, so the Docker stack's default (all RFC 1918 ranges, as the LXC install's in
+  proxy mode) lets a LAN machine that reaches Rave directly choose a new address for every guess.
+  Know too that **`X-Real-IP` is no longer read unless `CLIENT_IP_HEADER=X-Real-IP`**: the
+  client's address now comes from `X-Forwarded-For`, read from the right (the first address that
+  is not a trusted proxy). A proxy that sets `X-Forwarded-For` the usual way (nginx's
+  `$proxy_add_x_forwarded_for`, Caddy, Traefik) needs no change; one that sends only `X-Real-IP`
+  needs `CLIENT_IP_HEADER=X-Real-IP`, and must then overwrite any `X-Real-IP` the client sent
+  ([reverse-proxy.md](docs/reverse-proxy.md#the-clients-address)). The shipped Caddyfiles set
+  `X-Real-IP` now too, for other software behind them (`rave-admin update` adds it to the LXC
+  install's Caddyfile; `./rave-stack update` brings the stack's). Entries with a port or an IPv6
+  address in brackets (`192.0.2.1:5678`, `[2001:db8::1]:443`) are read; a trusted proxy's request
+  with `X-Real-IP` but no usable `X-Forwarded-For` logs a one-time warning pointing at
+  `CLIENT_IP_HEADER`.
+- **`ALLOW_CUSTOM_MAIL_SERVERS` is now `false` by default** (breaking for installs that relied on
+  the old default of `true`; the stack, the LXC install and the demo already set `false`). Set it
+  to `true` to keep letting users sign in to mail servers of their own. A login on such a server
+  now gets a data directory bound to the login and the server (its host, port and TLS together):
+  its owner starts with an empty one after the upgrade unless the operator binds the old
+  directory with `rav-email-server server-db bind-host <login> <imap-host> [--port <n>] [--plain]`
+  ([configuration.md](docs/configuration.md#custom-mail-servers)). Only the configured
+  `IMAP_HOST`, `IMAP_PORT` and `TLS_ENABLED` together are the configured server: the same host
+  on another port, or with TLS on where it is off, is a custom server. Plain IMAP to a custom
+  server is refused unless `CUSTOM_SERVERS_ALLOW_PLAIN_IMAP=true`. Rave refuses to start with
+  custom servers and `USER_DIRECTORY_COMMAND` together.
+- **Installs that had custom mail servers on: revoke app and AI agent tokens and review users.**
+  Up to 0.8 a sign-in on another server used the data directory of the address alone, so anyone
+  with a mail server of their own could reach a user's Rave data and make tokens there; tokens
+  outlive sessions. Nothing recorded which sign-ins those were, so Rave cannot find such tokens
+  itself: revoke them (each user in Settings → AI agents / Apps, or remove the rows of
+  `app_tokens` in `DATA_DIR/server.sqlite`) and look at who has data directories and
+  administrator rights. Rave revokes once, at the first start, the tokens of directories the
+  server database records as used with another server (logged, and in the administrators' log).
+- **`LOGIN_REQUIRE_ADDRESS`** (new, default `false`, also in the Docker stack, which reads it from
+  `.env`, and the LXC install): logins must be full addresses. The stack and the LXC install leave
+  it off because their users may be bare names (`adduser owner`) and their Dovecot has no default
+  realm, so `owner` is one user there, not another spelling of an address; turn it on when every
+  user is an address. Without a user directory, Rave keeps one data directory per
+  person only if the mail server accepts one spelling of each user; one that also takes `anna`
+  for `anna@example.com` (a default realm) makes that a second person to Rave, without the first
+  one's two-step verification. Set it for such a server
+  ([configuration.md](docs/configuration.md#one-data-directory-per-person)).
+- **`LOGIN_CASE` keeps its default (`exact`)**, but sign-in now finds a person's data directory
+  whatever case they type in both modes, and new directories are named by the lower-case login.
+  Existing directories stay where they are (`lower` still moves them at the next sign-in, as
+  before). Directories from before the server database recorded sign-ins are matched at start
+  from the address in their identity; those that cannot be are logged. A login with two
+  candidate directories is refused (`ACCOUNT_NEEDS_ADMIN`, the directories logged) until the
+  administrator removes or merges one.
+- Administrators under `RAVE_ADMIN_REQUIRE_2FA` need a session that went through two-step
+  verification: sessions from before the upgrade (and password-only ones) are asked to
+  re-authenticate with their second factor once. A passwordless passkey counts as two-step
+  verification only with passkey-only sign-in on.
+- Settings → Security asks for the password (and second factor) again before a factor is added
+  or removed or passkey-only is switched; removing the authenticator app no longer asks for a
+  code in its own dialog.
+- Each lockout of the account in a row (wrong codes after the right password) lasts twice as long
+  as the one before (15 minutes, then 30, 60 ... up to a day; migration V094), until a sign-in
+  succeeds. A source's lockout (wrong passwords or answers from one address) is always 15
+  minutes: a source may be shared, and a growing lock would let anyone behind the same NAT keep
+  the owner out for a day.
+- Persisted sessions (`SESSION_PERSIST`) whose data directory is not the one sign-in would give
+  their login now are not restored after the upgrade: those people sign in again.
+- Removing a user (`rave-stack`/`rave-admin deluser` and `purge`) removes every data directory of
+  the login, other spellings' too (`rav-email-server user-dirs <login>` lists them). A directory
+  left behind by an earlier removal (server migration V012) is never given to a new user of the
+  login: sign-in is refused (`ACCOUNT_NEEDS_ADMIN`) until it is removed. Once removed, the new
+  user's directory of that name is no longer marked as left behind before it is made (not only
+  when the sign-in is recorded), so a failed record cannot lock the new user out.
+
+The fixes:
+
+- **Another spelling of the login skipped two-step verification.** Two-step settings live in a
+  data directory named after the login as typed; with `LOGIN_CASE=exact` another case (accepted by
+  a mail server that ignores case) found an empty directory, so the password alone opened the
+  mailbox, and with an address in `RAVE_ADMINS` the administration too. Sign-in now resolves the
+  person's directory without case (`users::login_case`), refuses a spelling whose directory lacks
+  the factor another spelling's has, and with a user directory accepts only listed logins, in the
+  listed spelling (so an alias such as `erik` for `erik@example.com` is refused too).
+- **A custom mail server could sign in as anyone.** With `ALLOW_CUSTOM_MAIL_SERVERS`, the identity
+  was the address alone: signing in as the victim against one's own IMAP server opened the
+  victim's Rave data. Such logins now get a directory bound to (login, server), are never
+  administrators, and the admin routes and their re-authentication require a session on
+  `IMAP_HOST`.
+- **`RAVE_ADMIN_REQUIRE_2FA` was satisfied by a factor never asked for**: a passwordless passkey
+  counted as two-step verification while the password alone still signed in, and the
+  administrator's re-authentication then took the password alone. Sessions now record how they
+  were signed in (password, password and code, password and passkey, passwordless passkey); the
+  admin routes want one that went through two-step verification, and re-authentication asks for
+  the passkey when it is the only factor (`POST /api/mfa/second-factor/challenge` gives a
+  passwordless passkey's challenge then).
+- **Anyone could lock a user out**: five wrong passwords with any code, or answers to made-up
+  challenges, locked the account's second step for 15 minutes for everyone. Failures are now
+  counted per source (IPv4 address or IPv6 /64, migration V093); only wrong codes after the right
+  password lock the whole account; answers to unknown or expired challenges and an unreachable
+  mail server are not counted; and a lock that ran out starts the count over. A source's row is
+  never pruned while its lock runs.
+- **The client chose its own address**: `X-Real-IP` from a trusted proxy was believed first, and
+  then the leftmost `X-Forwarded-For` entry; the bundled Caddy passed on whatever the client sent
+  in either. Every guess could come from a new "source", so the per-source lockout and the
+  per-IP rate limits never applied. Now `X-Forwarded-For` is read from the right, and another
+  header only when `CLIENT_IP_HEADER` names it.
+- **Codes guessed in parallel**: requests sent side by side all passed the lock check before any
+  failure was counted, so 60 requests with the right password compared 60 codes. The lock is now
+  read again, and the attempt counted, in the same write transaction as the comparison (at most
+  five are compared; a failed commit rolls back, so the pooled connection is never left inside the
+  transaction), and account locks in a row grow (15 minutes doubling, up to a day).
+- **Pending passkey challenges could be used up**: one pool of 10 000 for every account and
+  purpose, filled by asking for sign-in challenges; then five per account and purpose, the oldest
+  replaced, so five requests from anyone threw out the challenge the owner was answering. Now at
+  most five wait per account, purpose and source (sign-in, re-authentication, passwordless
+  sign-in per address), a new one replacing only that source's oldest; a full pool refuses new
+  challenges (503) instead of evicting others'. One source keeps at most 20 waiting across all
+  accounts (its oldest replaced), the fake challenges of unknown or unenrolled addresses for
+  passwordless sign-in are not stored at all, and the pool holds 20 000: one source asking for
+  many addresses can no longer fill it and refuse everyone. Starting a ceremony is rate-limited per source;
+  every per-IP limit counts an IPv6 address by its /64. A passwordless passkey's enrolment is
+  bound to the user who began it.
+- **The configured server was told by its host alone**: with custom servers on, an IMAP server on
+  another port of `IMAP_HOST` (or the same port with TLS switched) was "the configured server":
+  a password it accepted opened that address's data directory and, for an address in
+  `RAVE_ADMINS`, administration. Host, port and TLS must now all match; a custom directory is
+  bound to all three (server migration V012).
+- **Artefacts kept after the upgrade**: a persisted session is restored only when its data
+  directory is the one sign-in gives its login on its server now (or one `bind-host` bound to
+  that login and server: those were dropped at every restart before). Tokens: see the upgrade
+  notes.
+- **An administrator signed in with a passwordless passkey could never step up**: a
+  re-authentication with the password and a second factor upgraded only password-only sessions.
+  It now upgrades any session that is not two-step.
+- **A failed directory move or deletion locked the user out**: the directory stayed marked as
+  deleted, and every sign-in answered 503 until a restart. The mark is now taken back when the
+  directory is still there, and sign-in takes it back too.
+- **`server-db bind-host` could strip two-step verification**: binding a directory with a second
+  factor, or one the configured server's sign-in used, handed it to another server whose
+  password alone then opened it. It now says what would happen and needs `--force`.
+- **`deluser` left another spelling's directory behind**, and the backfill at the next start gave
+  it back to the login, so a new user of the same login got the old one's data and two-step
+  verification. See the upgrade notes.
+- Smaller: the login is trimmed once where sign-in starts; the user directory's listed spelling
+  is the one sent on (it was lower-cased); unknown logins asked at once start one user directory
+  helper, not one each; passwordless sign-in drops a `browser_id` that is not one of Rave's (as
+  password sign-in does); the server database compares logins in Unicode lower case (SQLite's
+  `lower()` knows only ASCII, so `ÖRJAN@` and `örjan@` were two logins).
+- **A session alone could add, remove or replace second factors**: enrolling or removing a
+  passkey (either kind), TOTP setup, confirmation and removal, and passkey-only now need a
+  re-authentication within ten minutes (`POST /api/mfa/reauth`: the password, and the second
+  factor when enrolled), and a new authenticator app is refused while one is enrolled
+  (`TOTP_ALREADY_ENROLLED`). Settings → Security asks for it in a dialog.
+- **The two-step check failed open**: a database error read as "no two-step verification". Sign-in,
+  re-authentication and the admin guard now refuse (503) when the settings cannot be read.
+- **Before the password**: a login without two-step verification, or unknown, gets no challenge
+  and no credential ids (the answer a wrong password gets); what the question still reveals for
+  an enrolled account is documented in [features.md](docs/features.md#two-step-verification-and-passkeys).
+- **An administrator's *Reset two-step*** now also signs the user out everywhere and revokes their
+  app and MCP tokens (`{"keepSessions": true}` keeps them; logged either way).
+- **Sign-in with a passkey for two-step verification** fetched a fresh challenge by sending the
+  login again; when two-step verification had been reset meanwhile, that made a session the page
+  ignored. The page now takes it as the completed sign-in.
 
 ## [0.8.0] – 2026-12-07
 

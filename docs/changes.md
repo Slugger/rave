@@ -12,6 +12,49 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 
 *Server side*
 
+- **Passkeys for two-step verification** ([features.md](features.md#two-step-verification-and-passkeys)):
+  a second kind of passkey, asked for after the password like TOTP (webauthn-rs `SecurityKey`,
+  user verification preferred, no PRF), in its own table `mfa_second_factor_keys` (V092). The
+  login answers `mfa_required` with `mfa_methods` (`passkey`, `totp`) and a challenge before the
+  password is checked; the login is sent again with `passkey_assertion`. Challenges are bound to
+  the account's data directory and to sign-in or re-authentication, used once, valid five
+  minutes, and at most five wait per account, purpose and source (that source's oldest
+  replaced; a full pool refuses new ones); wrong answers count towards the lockout of their
+  source (5 in a row, 15 minutes). Settings → Security lists, names and removes them
+  (`/api/mfa/second-factor/*`); a password change keeps them. Administrators' re-authentication
+  takes one (`/api/mfa/second-factor/challenge`, `PASSKEY_REQUIRED` without it), they count for
+  `RAVE_ADMIN_REQUIRE_2FA` and the users list's two-step column (now `twoStep`), and
+  `POST /api/admin/users/{login}/reset-two-step` removes a user's TOTP, passkeys and passkey-only
+  mode (logged). Refused in the demo. Passwordless passkeys check
+  `getClientCapabilities()["extension:prf"]` before enrolment and explain a `PRF_NOT_SUPPORTED`
+  failure.
+- **Sign-in and two-step verification hardened** (see the CHANGELOG's Security section):
+  the data directory of a login is found without case (`users::login_case`; server database
+  rows, identities at start), a spelling whose directory lacks another's second factor is refused
+  (`ACCOUNT_NEEDS_ADMIN`), a user directory admits only listed logins; logins on custom mail
+  servers get a directory bound to (login, server) (`custom_host_dirs`, server migration V011;
+  `server-db bind-host` for older ones) and `ALLOW_CUSTOM_MAIL_SERVERS` defaults to `false`;
+  sessions record how they signed in (`AuthMethod`, persisted) and the admin routes want a
+  two-step one; passwordless passkeys count as two-step only with passkey-only; failures are
+  counted per source (`mfa_lockout_sources`, V093) and per account only after the right
+  password; challenges are capped per account and purpose; factor changes need
+  `POST /api/mfa/reauth` within ten minutes; reads that fail refuse sign-in (503); *Reset
+  two-step* signs the user out and revokes their tokens unless `keepSessions`. After a second
+  review: the client's address comes from `X-Forwarded-For` read from the right (`X-Real-IP` only
+  with `CLIENT_IP_HEADER`); the lock check, comparison and count of a TOTP code are one write
+  transaction (`totp::check_code`, rolled back if the commit fails), and account locks in a row
+  double (`lock_count`, V094; a source's lock stays 15 minutes); challenges are capped per
+  account, purpose and source, and per source across accounts (20), and fake passwordless ones
+  are not stored; the configured server is host, port and TLS together,
+  custom directories are bound to all three (server V012), plain IMAP to custom servers needs
+  `CUSTOM_SERVERS_ALLOW_PLAIN_IMAP`; `LOGIN_REQUIRE_ADDRESS`; persisted sessions come back only in
+  the directory `login_case::resolve` gives them (or a `bind-host` one); tokens of directories
+  used with custom servers are revoked once at start (`server_meta`); a re-authentication with a
+  second factor steps up a passwordless-passkey session; a failed move or deletion takes its
+  deleted mark back (`UserGate::abort_delete`, `recover`); `bind-host` takes `--port`, `--plain`
+  and needs `--force` for a directory with a factor or in use; `user-dirs` lists every directory
+  of a login, `deluser`/`purge` remove them all, and leftovers are recorded (`orphaned_dirs`) and
+  never attributed again; the server database lower-cases logins in Unicode (`rave_lower`).
 - **Message bodies are no longer kept for ever** ([body-cache.md](body-cache.md)): the
   database keeps the bodies of the last 30 days' mail and of mail opened in the last 14 days
   (`BODY_CACHE_DAYS`, `BODY_CACHE_RECENT_OPEN_DAYS`); the rest is dropped once it is in the search

@@ -5,6 +5,8 @@ export type MfaStatus = {
   passkey_count: number;
   /** When true, password and TOTP login are disabled for this account. */
   passkey_only: boolean;
+  /** Number of passkeys for two-step verification (after the password, no PRF). */
+  second_factor_count: number;
 };
 
 /** Response from POST /api/mfa/totp/setup. */
@@ -20,11 +22,17 @@ export type TotpToggleResponse = {
   totp_enabled: boolean;
 };
 
-/** Login response when TOTP is required. The server has not verified the
- *  password at this point; no auth factor has been confirmed. */
+export type SecondFactorMethod = "passkey" | "totp";
+
+/** Login response when a second factor is required. The server has not
+ *  verified the password at this point; no auth factor has been confirmed.
+ *  `mfa_type` is the one to ask for first (the passkey when there is one);
+ *  `passkey` is its challenge. */
 export type LoginMfaRequired = {
   mfa_required: true;
-  mfa_type: "totp";
+  mfa_type: SecondFactorMethod;
+  mfa_methods?: SecondFactorMethod[];
+  passkey?: SecondFactorChallenge;
 };
 
 /** Login response on full success (all factors verified). */
@@ -46,7 +54,7 @@ type PasskeyAllowCredential = {
 };
 
 /** publicKey options from the server for navigator.credentials.get() (binary fields are base64url). */
-type PasskeyPublicKeyRequestOptions = {
+export type PasskeyPublicKeyRequestOptions = {
   challenge: string;
   timeout?: number;
   rpId?: string;
@@ -90,8 +98,8 @@ export type PasskeyInfo = {
   /** Base64url-encoded credential ID. */
   id: string;
   name: string;
-  /** ISO 8601 creation timestamp. */
-  created_at: string;
+  /** Unix time (seconds) of the enrolment. */
+  created_at: number;
 };
 
 /** Response from GET /mfa/passkeys. */
@@ -100,7 +108,7 @@ export type PasskeyListResponse = {
 };
 
 /** publicKey creation options from server for navigator.credentials.create() (binary fields are base64url). */
-type PasskeyPublicKeyCreationOptions = {
+export type PasskeyPublicKeyCreationOptions = {
   challenge: string;
   rp: { name: string; id?: string };
   user: { id: string; name: string; displayName: string };
@@ -144,4 +152,30 @@ export type PasskeyRegisterCompleteResponse = {
 /** Response from PUT /mfa/settings/passkey-only. */
 export type PasskeyOnlyResponse = {
   passkey_only: boolean;
+};
+
+/** A challenge for a second-factor passkey (sign-in or re-authentication). */
+export type SecondFactorChallenge = {
+  nonce: string;
+  options: { publicKey: PasskeyPublicKeyRequestOptions };
+};
+
+/** A passkey's answer to a {@link SecondFactorChallenge}, sent as `passkey_assertion`. */
+export type SecondFactorAssertion = {
+  nonce: string;
+  credential: Record<string, unknown>;
+};
+
+/** A passkey for two-step verification, from GET /mfa/second-factor/keys. */
+export type SecondFactorKey = {
+  /** Base64url-encoded credential ID. */
+  id: string;
+  name: string;
+  /** Unix time (seconds). */
+  created_at: number;
+  last_used_at: number | null;
+};
+
+export type SecondFactorKeyListResponse = {
+  keys: SecondFactorKey[];
 };

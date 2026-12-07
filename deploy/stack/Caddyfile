@@ -4,5 +4,9 @@
 {$RAVE_DOMAIN} {
 	encode zstd gzip
 	# WebSockets (new-mail events) pass through as they are.
-	reverse_proxy rave:3001
+	reverse_proxy rave:3001 {
+		# Replaces any X-Real-IP the client sent, for software that reads it.
+		# Rave reads X-Forwarded-For (from the right) unless CLIENT_IP_HEADER is set.
+		header_up X-Real-IP {remote_host}
+	}
 }

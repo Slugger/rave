@@ -4,4 +4,10 @@ import type { MessageSummary } from "./MessageSummary";
 /**
  * Response envelope for `GET /api/folders/:folder/messages`.
  */
-export type ListMessagesResponse = { messages: Array<MessageSummary>, total_count: number, page: number, per_page: number, syncing: boolean, };
+export type ListMessagesResponse = { messages: Array<MessageSummary>, total_count: number, page: number, per_page: number, syncing: boolean, 
+/**
+ * The folder's unread count as the folder list shows it, read with
+ * this page: a list that came with mail the folder list has not heard
+ * of (e.g. synced while opening the folder) brings its count along.
+ */
+folder_unread: number, };

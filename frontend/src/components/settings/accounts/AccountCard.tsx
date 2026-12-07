@@ -1,11 +1,11 @@
 "use client";
 
 import { useState, type ComponentType, type ReactNode } from "react";
-import { CalendarDays, Contact, Download, KeyRound, Loader2, Mail, RefreshCw, Send, Trash2, UserRound } from "lucide-react";
+import { CalendarDays, Contact, Download, KeyRound, Loader2, Lock, Mail, RefreshCw, Send, Trash2, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { DemoLocked, LOCKED_CLASS, useDemo } from "@/components/shared/DemoLocked";
+import { DemoLocked, useDemo } from "@/components/shared/DemoLocked";
 import {
   useAutoconfig,
   useDeleteFetchAccount,
@@ -774,6 +774,7 @@ export function AccountCard({
 }) {
   const t = useTranslations("settings.accounts");
   const to = useTranslations("settings.otherAccounts");
+  const td = useTranslations("demo");
   const [panel, setPanel] = useState<"remove" | "signin" | null>(null);
   const demo = useDemo();
   const mail = account.mail;
@@ -814,23 +815,16 @@ export function AccountCard({
       summary={summary}
       actions={
         demo ? (
-          // The demo's example accounts: shown, never changed.
-          <>
-            <DemoLocked reason="lockedServers" note="popover">
-              {(locked) => (
-                <Button type="button" size="icon" variant="ghost" className={LOCKED_CLASS} aria-label={t("signInSettings", { name: account.name })} {...locked}>
-                  <KeyRound className="size-4" />
-                </Button>
-              )}
-            </DemoLocked>
-            <DemoLocked reason="lockedServers" note="popover">
-              {(locked) => (
-                <Button type="button" size="icon" variant="ghost" className={LOCKED_CLASS} aria-label={t("removeTitle", { name: account.name })} {...locked}>
-                  <Trash2 className="size-4" />
-                </Button>
-              )}
-            </DemoLocked>
-          </>
+          // The demo's example accounts: shown, never changed. One lock in
+          // place of the sign-in and remove buttons, which looked usable.
+          <DemoLocked reason="lockedServers" note="popover">
+            {(locked) => (
+              <Button type="button" size="sm" variant="ghost" className="cursor-help gap-1.5 text-xs text-muted-foreground" data-testid="demo-example-account" {...locked}>
+                <Lock className="size-3.5" aria-hidden />
+                {td("exampleAccount")}
+              </Button>
+            )}
+          </DemoLocked>
         ) : (
           <>
             {mail && (

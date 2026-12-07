@@ -104,7 +104,7 @@ describe("useFolders", () => {
 
     // Pre-populate the cache as if a real messages fetch already ran.
     const existing: InfiniteData<MessagesResponse> = {
-      pages: [{ messages: [{ ...mockMessage, subject: "Already cached" }], total_count: 5, page: 0, per_page: 50, syncing: false }],
+      pages: [{ messages: [{ ...mockMessage, subject: "Already cached" }], total_count: 5, page: 0, per_page: 50, syncing: false, folder_unread: 0 }],
       pageParams: [0],
     };
     queryClient.setQueryData(["messages", "INBOX"], existing);
@@ -140,7 +140,7 @@ describe("useFolders", () => {
     // A cached list for a folder nobody is viewing, then new mail arrives
     // and the WebSocket handler invalidates it.
     const existing: InfiniteData<MessagesResponse> = {
-      pages: [{ messages: [{ ...mockMessage, subject: "Already cached" }], total_count: 5, page: 0, per_page: 50, syncing: false }],
+      pages: [{ messages: [{ ...mockMessage, subject: "Already cached" }], total_count: 5, page: 0, per_page: 50, syncing: false, folder_unread: 0 }],
       pageParams: [0],
     };
     queryClient.setQueryData(["messages", "INBOX"], existing);

@@ -680,8 +680,25 @@
       "passkeyOnly": "Inicio de sesión solo con llave de acceso",
       "passkeyOnlyDescription": "Desactiva el inicio de sesión con contraseña y TOTP. Para recuperar el acceso, un administrador debe restablecer tu cuenta.",
       "disableTotpTitle": "Desactivar aplicación de autenticación",
-      "disableTotpDescription": "Introduce tu código actual de 6 dígitos para confirmar. Después, tu cuenta solo estará protegida por tu contraseña.",
-      "verificationCode": "Código de verificación"
+      "disableTotpDescription": "Después, tu cuenta solo estará protegida por tu contraseña, salvo que tengas una llave de acceso para la verificación en dos pasos.",
+      "verificationCode": "Código de verificación",
+      "passkeysPrfHint": "El inicio de sesión sin contraseña necesita un proveedor de llaves de acceso compatible con la extensión PRF: Rave la usa para desbloquear la contraseña de tu correo. Muchos autenticadores integrados y llaves físicas lo son; algunos gestores de contraseñas no.",
+      "prfUnsupportedNotice": "Este navegador indica que no puede darle a Rave lo que necesita una llave de acceso sin contraseña (la extensión PRF), así que añadir una aquí fallaría. Añade en su lugar una llave de acceso para la verificación en dos pasos: inicias sesión con tu contraseña y confirmas con la llave de acceso.",
+      "prfFailed": "Tu proveedor de llaves de acceso o tu navegador no admite la extensión PRF que necesita el inicio de sesión sin contraseña, así que Rave no puede usar esta llave de acceso. Puede que se haya guardado de todos modos: busca una llave de acceso inservible para este sitio en tu gestor de contraseñas o navegador y elimínala allí. Puedes añadir una llave de acceso para la verificación en dos pasos en su lugar.",
+      "useSecondFactorInstead": "Añadir una llave de acceso para la verificación en dos pasos",
+      "tryAnyway": "Intentar de todos modos",
+      "secondFactorPasskeys": "Llaves de acceso para la verificación en dos pasos",
+      "secondFactorActiveDescription": "Después de tu contraseña, confirmas el inicio de sesión con una de estas llaves de acceso.",
+      "secondFactorOffDescription": "Confirma cada inicio de sesión con una llave de acceso después de tu contraseña, en lugar de la aplicación de autenticación o además de ella. Funciona con gestores de contraseñas como Bitwarden y 1Password, con tu dispositivo y con llaves físicas.",
+      "addSecondFactorPasskey": "Añadir llave de acceso",
+      "secondFactorAdded": "Llave de acceso «{name}» añadida para la verificación en dos pasos",
+      "removeSecondFactorWarning": "Ya no podrás confirmar inicios de sesión con esta llave de acceso.",
+      "removeLastSecondFactorWarning": "Es tu único segundo paso: después de esto, tu contraseña bastará para iniciar sesión.",
+      "lastUsedOn": "último uso {date}",
+      "reauth": {
+        "title": "Confirma que eres tú",
+        "description": "Vuelve a introducir tu contraseña, y tu segundo paso si tienes uno, para cambiar cómo inicias sesión. No se te volverá a pedir durante diez minutos."
+      }
     },
     "pgp": {
       "title": "Claves PGP",
@@ -1267,6 +1284,11 @@
         "label": "Licencia y créditos",
         "description": "Licencia MIT, de dónde viene Rave, política de privacidad",
         "keywords": "licencia, mit, créditos, código abierto, privacidad, código fuente"
+      },
+      "secondFactorPasskeys": {
+        "label": "Llaves de acceso para la verificación en dos pasos",
+        "description": "Confirma los inicios de sesión con una llave de acceso después de tu contraseña",
+        "keywords": "2fa, dos factores, dos pasos, mfa, webauthn, fido, bitwarden, 1password, llave de seguridad, llave física, yubikey, passkey"
       }
     },
     "mailbox": {
@@ -1409,6 +1431,7 @@
       "receivesMailbox": "Buzón",
       "receivesNone": "—",
       "receivesNoneTitle": "El correo a esta dirección no se recoge aquí",
+      "receivesOff": "{name} (desactivada)",
       "viaAccount": "a través de {name}",
       "viaServer": "a través de {host} ({user})",
       "viaThisServer": "a través de este servidor",
@@ -1519,7 +1542,8 @@
         "deleteUser": "Usuario eliminado",
         "exportUser": "Buzón exportado",
         "restoreUser": "Usuario restaurado",
-        "purgeUser": "Usuario y correo eliminados"
+        "purgeUser": "Usuario y correo eliminados",
+        "resetTwoStep": "Verificación en dos pasos restablecida"
       },
       "twoStepTitle": "Activa la verificación en dos pasos",
       "twoStepDescription": "Los administradores pueden cambiar las cuentas de otros usuarios. Un código de una aplicación de autenticación evita que baste con una contraseña robada.",
@@ -1531,8 +1555,13 @@
         "title": "Confirma que eres tú",
         "description": "Vuelve a introducir tu contraseña para gestionar usuarios. No se te volverá a pedir durante diez minutos.",
         "password": "Tu contraseña",
-        "code": "Código de tu aplicación de autenticación"
-      }
+        "code": "Código de tu aplicación de autenticación",
+        "usePasskey": "Confirmar con llave de acceso",
+        "passkeyNotCompleted": "No se usó la llave de acceso. Inténtalo de nuevo."
+      },
+      "resetTwoStep": "Restablecer dos pasos",
+      "confirmResetTwoStep": "¿Quitar la verificación en dos pasos de {login} (aplicación de autenticación y llaves de acceso)? Se cerrará su sesión en todas partes y se revocarán sus tokens de aplicación; luego podrá iniciar sesión solo con su contraseña y volver a configurarla. Hazlo solo cuando estés seguro de que es esa persona quien lo pide.",
+      "twoStepResetToast": "Verificación en dos pasos de {login} eliminada"
     },
     "appTokens": {
       "title": "Tokens de aplicación",
@@ -1798,7 +1827,8 @@
       "fromPrefix": "De",
       "from": "De:",
       "to": "Para:",
-      "cc": "CC:"
+      "cc": "CC:",
+      "undisclosed": "destinatarios ocultos"
     },
     "view": {
       "collapseHeader": "Contraer encabezado",
@@ -2151,7 +2181,9 @@
     "archiveAsTags": "Archivar como etiquetas…",
     "inboxAccounts": "{folder} por cuenta",
     "thisMailbox": "Este buzón",
-    "sourcesSorting": "Ordenando el correo antiguo por cuenta: quedan {count}"
+    "sourcesSorting": "Ordenando el correo antiguo por cuenta: quedan {count}",
+    "otherMail": "Otros",
+    "otherMailTitle": "Correo a {address} que no llegó por una cuenta conectada"
   },
   "accounts": {
     "addAccount": "Añadir cuenta",
@@ -2262,6 +2294,10 @@
       "calendarNotOrganizer": "Solo el organizador puede cambiar este evento.",
       "calendarConflict": "El evento se cambió en otro lugar y se ha vuelto a cargar. Revísalo e inténtalo de nuevo.",
       "calendarServerFailed": "El servidor de calendario no aceptó el cambio ({detail}).",
+      "passkeyRequired": "Confirma con tu llave de acceso",
+      "accountNeedsAdmin": "Esta cuenta no puede iniciar sesión hasta que un administrador la haya revisado.",
+      "loginNotAddress": "Inicia sesión con tu dirección de correo electrónico completa.",
+      "totpAlreadyEnrolled": "Ya hay una aplicación de autenticación configurada. Quítala primero.",
       "contactConflict": "El contacto se cambió en otro lugar y se ha vuelto a cargar. Revísalo e inténtalo de nuevo."
     }
   },
@@ -2579,7 +2615,14 @@
       "current": "Contraseña con la que iniciaste sesión",
       "submit": "Guardar contraseña",
       "signOut": "Cerrar sesión"
-    }
+    },
+    "confirmWithPasskey": "Confirma tu inicio de sesión con tu llave de acceso.",
+    "usePasskey": "Usar llave de acceso",
+    "waitingForPasskey": "Esperando tu llave de acceso…",
+    "passkeyNotCompleted": "No se usó la llave de acceso. Inténtalo de nuevo o elige otra forma abajo.",
+    "useAuthenticatorApp": "Usar la aplicación de autenticación",
+    "usePasskeyInstead": "Usar una llave de acceso",
+    "wrongPasswordOrPasskey": "Contraseña incorrecta, o no se aceptó la llave de acceso"
   },
   "calendar": {
     "title": "Calendario",
@@ -2928,6 +2971,7 @@
     "lockedSignIn": "No disponible en la demo: iniciar sesión en otros buzones está desactivado",
     "lockedJobs": "No disponible en la demo: las tareas sobre muchos mensajes están desactivadas",
     "lockedAgents": "No disponible en la demo: los agentes de IA no pueden acceder al buzón de demostración compartido",
+    "exampleAccount": "Cuenta de ejemplo",
     "accountsIntro": "En tu propio Rave añades aquí Gmail, Outlook y otras cuentas; la demo no puede conectarse a otros servidores.",
     "tabOff": "Esto está desactivado en la demo.",
     "tabSignin": "Aquí ves los buzones con sesión iniciada en Rave en este navegador, inicias sesión en otro y cierras sesión.",

@@ -409,6 +409,13 @@ sieve_script personal {
   path = ~/sieve
   active_path = ~/.dovecot.sieve
 }
+# Before the user's own script: fetched mail keeps its read, starred and
+# answered state (Rave's X-Rave-Flags header; see rave-flags.sieve).
+sieve_script rave_flags {
+  type = before
+  driver = file
+  path = /etc/dovecot/sieve/rave-flags.sieve
+}
 # No outgoing mail server: Sieve cannot send (Rave has its own vacation responder).
 sieve_extensions {
   vacation = no
@@ -428,6 +435,21 @@ service doveadm {
 EOF
 (umask 077 && printf 'doveadm_api_key = %s\n' "$DOVEADM_KEY" >/etc/dovecot/rave-secrets.conf)
 chmod 0600 /etc/dovecot/rave-secrets.conf
+# The sieve_before script (the same as the Docker stack's, dovecot/start.sh).
+# Compiled here, as Dovecot cannot write next to it while delivering. The
+# block above and this script are also in rave-admin (its migration for
+# installs made before them); deploy/lxc/test.sh checks they are the same.
+mkdir -p /etc/dovecot/sieve
+cat >/etc/dovecot/sieve/rave-flags.sieve <<'SIEVE'
+# Written by Rave (deploy/lxc: install.sh, rave-admin update); both rewrite this file.
+# Rave puts X-Rave-Flags on the fetched mail it delivers over LMTP, after
+# removing any copy a message came with.
+require "imap4flags";
+if header :contains "X-Rave-Flags" "seen" { addflag "\\Seen"; }
+if header :contains "X-Rave-Flags" "flagged" { addflag "\\Flagged"; }
+if header :contains "X-Rave-Flags" "answered" { addflag "\\Answered"; }
+SIEVE
+sievec /etc/dovecot/sieve/rave-flags.sieve || die "Dovecot does not accept the flags script (/etc/dovecot/sieve/rave-flags.sieve)"
 doveconf -n >/dev/null || die "Dovecot does not accept the configuration (doveconf -n)"
 systemctl enable -q dovecot
 systemctl restart dovecot
@@ -626,6 +648,9 @@ USER_DIRECTORY_COMMAND=$HELPER
 DOVEADM_API_URL=http://127.0.0.1:8080/doveadm/v1
 DOVEADM_API_KEY_FILE=$KEY_FILE
 LOGIN_CASE=lower
+# false: rave-admin adduser also takes bare names, and Dovecot here has no
+# auth_default_realm. Set true under your settings when every user is an address.
+LOGIN_REQUIRE_ADDRESS=false
 RAVE_ADMIN_REQUIRE_2FA=$RAVE_ADMIN_REQUIRE_2FA
 # ---- END managed by install.sh ----
 EOF
@@ -788,7 +813,11 @@ if [[ $RAVE_HTTPS == caddy ]]; then
 # for $RAVE_DOMAIN: its DNS must point here and ports 80 and 443 be open.
 $RAVE_DOMAIN {
 	encode zstd gzip
-	reverse_proxy 127.0.0.1:$RAVE_PORT
+	reverse_proxy 127.0.0.1:$RAVE_PORT {
+		# Replaces any X-Real-IP the client sent, for software that reads it.
+		# Rave reads X-Forwarded-For (from the right) unless CLIENT_IP_HEADER is set.
+		header_up X-Real-IP {remote_host}
+	}
 }
 EOF
   else

@@ -17,6 +17,15 @@ import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { dropCache } from "@/lib/persistCache";
 import { ApiRequestError, errorMessage } from "@/lib/apiErrors";
 import { useTranslations } from "@/lib/i18n";
+import { webauthnAvailable } from "@/lib/webauthn";
+import {
+  isMfaRequired,
+  mfaMethods,
+  PasskeyNotCompleted,
+  signInWithPasskey,
+  fetchPasskeyChallenge,
+} from "@/lib/secondFactorSignIn";
+import type { LoginResponse, LoginSuccess, SecondFactorChallenge, SecondFactorMethod } from "@/types/mfa";
 
 function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
@@ -41,10 +50,12 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [remember, setRemember] = useState(false);
   const [loading, setLoading] = useState(false);
-  // An account with two-factor authentication: the server asks for a code,
-  // and the same login is sent again with it.
-  const [needCode, setNeedCode] = useState(false);
+  // An account with two-factor authentication: the server asks for a code or
+  // a passkey, and the same login is sent again with it.
+  const [factor, setFactor] = useState<SecondFactorMethod | null>(null);
+  const [methods, setMethods] = useState<SecondFactorMethod[]>([]);
   const [totpCode, setTotpCode] = useState("");
+  const needCode = factor === "totp";
   const effectiveAnimationMode = useUiStore((s: UiState) => s.effectiveAnimationMode);
   const overlayMotionProps = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
   const contentMotionProps = useMemo(() => createScaleFadeVariants(effectiveAnimationMode), [effectiveAnimationMode]);
@@ -55,47 +66,89 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
     setPassword("");
     setError(null);
     setRemember(false);
-    setNeedCode(false);
+    setFactor(null);
+    setMethods([]);
     setTotpCode("");
     onClose();
   }
 
+  function loginPayload(): Record<string, unknown> {
+    const browserId = getCookie("rav_browser");
+    const payload: Record<string, unknown> = { email, password, remember };
+    if (browserId) payload.browser_id = browserId;
+    return payload;
+  }
+
+  async function finish(success: LoginSuccess) {
+    const accountsData = await fetchAccounts();
+    setAccounts(accountsData.accounts);
+    await dropCache(success.account.id);
+    setActiveAccount(success.account.id);
+    queryClient.clear();
+    handleClose();
+  }
+
+  /** Confirm with a passkey: `challenge`, or a fresh one from the server. */
+  async function runPasskey(challenge?: SecondFactorChallenge) {
+    setLoading(true);
+    setError(null);
+    try {
+      let current = challenge;
+      if (!current) {
+        const fetched = await fetchPasskeyChallenge(loginPayload());
+        // Two-step verification was turned off meanwhile: the server signed
+        // the account in with the password alone.
+        if (fetched.kind === "signedIn") {
+          await finish(fetched.success);
+          return;
+        }
+        current = fetched.challenge ?? undefined;
+      }
+      if (!current) throw new PasskeyNotCompleted();
+      const response = await signInWithPasskey(loginPayload(), current);
+      if (isMfaRequired(response)) throw new PasskeyNotCompleted();
+      await finish(response as LoginSuccess);
+    } catch (err) {
+      setError(
+        err instanceof PasskeyNotCompleted
+          ? t("passkeyNotCompleted")
+          : err instanceof ApiRequestError && err.code === "INVALID_CREDENTIALS"
+            ? t("wrongPasswordOrPasskey")
+            : errorMessage(err),
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (factor === "passkey") {
+      await runPasskey();
+      return;
+    }
     setLoading(true);
     setError(null);
 
-    const browserId = getCookie("rav_browser");
-
-    const payload: Record<string, unknown> = {
-      email,
-      password,
-      remember,
-    };
-
-    if (browserId) {
-      payload.browser_id = browserId;
-    }
+    const payload = loginPayload();
     if (needCode) {
       payload.totp_code = totpCode.replace(/\s/g, "");
     }
 
     try {
-      const response = await apiPost<
-        | { account: { id: string; email: string; imapHost: string; smtpHost: string } }
-        | { mfa_required: true }
-      >("/auth/login", payload);
-      if ("mfa_required" in response) {
-        setNeedCode(true);
+      const response = await apiPost<LoginResponse>("/auth/login", payload);
+      if (isMfaRequired(response)) {
+        const offered = mfaMethods(response).filter((m) => m !== "passkey" || webauthnAvailable());
+        setMethods(offered);
+        if (offered[0] === "passkey" && response.passkey) {
+          setFactor("passkey");
+          await runPasskey(response.passkey);
+        } else {
+          setFactor("totp");
+        }
         return;
       }
-
-      const accountsData = await fetchAccounts();
-      setAccounts(accountsData.accounts);
-      await dropCache(response.account.id);
-      setActiveAccount(response.account.id);
-      queryClient.clear();
-      handleClose();
+      await finish(response as LoginSuccess);
     } catch (err) {
       // On the code step a rejection is the password or the code: the server
       // does not say which.
@@ -108,6 +161,8 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
       setLoading(false);
     }
   }
+
+  const other: SecondFactorMethod | undefined = methods.find((m) => m !== factor);
 
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && handleClose()}>
@@ -142,7 +197,7 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
             {ta("addAccount")}
           </Dialog.Title>
           <Dialog.Description className="text-sm text-muted-foreground mb-4">
-            {needCode ? t("enterCode") : t("addAccountDescription")}
+            {factor === "totp" ? t("enterCode") : factor === "passkey" ? t("confirmWithPasskey") : t("addAccountDescription")}
           </Dialog.Description>
           <Dialog.Close asChild>
             <button
@@ -161,7 +216,7 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
           )}
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            {needCode ? (
+            {factor === "passkey" ? null : needCode ? (
               <div className="flex flex-col gap-2">
                 <Label htmlFor="add-totp">{t("verificationCode")}</Label>
                 <Input
@@ -221,6 +276,21 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
             </>
             )}
 
+            {factor && other && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFactor(other);
+                  setError(null);
+                  if (other === "passkey") void runPasskey();
+                }}
+                disabled={loading}
+                className="self-start text-sm text-primary hover:underline"
+              >
+                {other === "passkey" ? t("usePasskeyInstead") : t("useAuthenticatorApp")}
+              </button>
+            )}
+
             <div className="flex justify-end gap-2 mt-2">
               <Button
                 type="button"
@@ -235,9 +305,11 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
                 disabled={loading || (needCode && totpCode.replace(/\s/g, "").length !== 6)}
               >
                 {loading && <Loader2 className="size-4 animate-spin" />}
-                {needCode
-                  ? loading ? t("verifying") : t("verify")
-                  : loading ? t("signingIn") : t("signIn")}
+                {factor === "passkey"
+                  ? loading ? t("waitingForPasskey") : t("usePasskey")
+                  : needCode
+                    ? loading ? t("verifying") : t("verify")
+                    : loading ? t("signingIn") : t("signIn")}
               </Button>
             </div>
           </form>

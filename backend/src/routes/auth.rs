@@ -9,13 +9,15 @@ use serde::Deserialize;
 
 use crate::auth::imap_auth::{self, AuthResult};
 use crate::auth::password_change;
-use crate::auth::session::{ServerEndpoint, SessionState, SessionStore};
+use crate::auth::session::{AuthMethod, ServerEndpoint, SessionState, SessionStore};
 use crate::auth::user_data;
 use crate::config::AppConfig;
 use crate::db;
 use crate::mfa::crypto::MfaCrypto;
 use crate::mfa::totp;
 use crate::routes::AppServices;
+use crate::routes::mfa::PasskeyCheck;
+use crate::users::login_case::{self, ResolveError, Resolution, Scope};
 
 pub const BROWSER_COOKIE: &str = "rav_browser";
 
@@ -33,8 +35,13 @@ pub struct LoginRequest {
     pub smtp_port: Option<u16>,
     pub smtp_tls: Option<bool>,
     pub browser_id: Option<String>,
-    /// 6-digit TOTP code. Required when TOTP is enrolled for this account.
+    /// 6-digit TOTP code. Required when TOTP is enrolled for this account
+    /// (unless a second-factor passkey answers instead).
     pub totp_code: Option<String>,
+    /// A second-factor passkey's answer to the challenge of the
+    /// `mfa_required` response (`routes::mfa::SecondFactorAssertion`).
+    #[serde(default)]
+    pub passkey_assertion: Option<crate::routes::mfa::SecondFactorAssertion>,
 }
 
 impl LoginRequest {
@@ -200,22 +207,51 @@ fn extract_session_cookies(headers: &axum::http::HeaderMap) -> Vec<(String, Stri
 /// `POST /api/auth/login`
 ///
 /// Validates the user's credentials against the configured IMAP server.
-/// When TOTP is enrolled for the account, the request must also include
-/// `totp_code`; otherwise returns `{"mfa_required": true}` without
-/// attempting IMAP authentication (so the response does not confirm
-/// whether the password is correct).
+/// With two-step verification (TOTP, second-factor passkeys or both) the
+/// request must also carry `totp_code` or `passkey_assertion`; without one
+/// the answer is `{"mfa_required": true, "mfa_type", "mfa_methods",
+/// "passkey"?}` (the passkey challenge when one is enrolled), given before
+/// IMAP is tried so it does not confirm whether the password is correct.
+///
+/// The two-step state is read from the data directory the login resolves to
+/// (`users::login_case`): the same for every spelling of the login, and one
+/// bound to the mail server for a custom server. With a user directory only
+/// the logins it lists may sign in (`users::listing`). Any error reading that
+/// state refuses the sign-in (503) rather than skipping the second step.
+///
+/// What the answer before the password tells: whether the login has two-step
+/// verification, which kinds, and (with a second-factor passkey) the
+/// credential ids in the challenge. A login without it, or unknown, gets no
+/// challenge: its answer is the one a wrong password gets.
 ///
 /// On success, creates a session, provisions the user's data directory,
 /// and returns session cookies.
-/// Outcome of the pre-IMAP TOTP gate check in `login`.
+/// Outcome of the pre-IMAP two-step gate check in `login`.
 enum MfaGate {
     /// No MFA to enforce (unenrolled, or the user directory doesn't exist yet) - proceed with the normal flow.
     Skip,
     PasskeyOnly,
-    NeedsCode,
+    /// Two-step verification is on and no answer the account can use was sent.
+    NeedsFactor { totp: bool, keys: Vec<(String, String)> },
     LockedOut,
     SecretMissing,
     Ready { secret: String, code: String },
+    Passkey(crate::routes::mfa::SecondFactorAssertion),
+}
+
+/// 503 for a sign-in whose checks could not be made: never let through.
+fn sign_in_unavailable() -> Response {
+    json_error(StatusCode::SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Signing in is not possible right now; try again later")
+}
+
+/// Count a failed step against `source` only (see `mfa::totp::record_source_failure`).
+async fn count_source_failure(db_pool_manager: &Arc<db::pool::DbPoolManager>, user_hash: &str, source: &str) {
+    let source = source.to_string();
+    if let Err(e) =
+        db::pool::with_user_db(db_pool_manager, user_hash, move |conn| totp::record_source_failure(conn, &source)).await
+    {
+        tracing::error!(error = %e, "Could not count a failed sign-in step");
+    }
 }
 
 pub async fn login(
@@ -232,7 +268,10 @@ pub async fn login(
         services.mfa_crypto.clone(),
         services.db_pool_manager.clone(),
     );
-    if body.email.trim().is_empty() || body.password.trim().is_empty() {
+    // The login as typed, without the spaces around it: the one sent to the
+    // mail server and keyed by everywhere below.
+    body.email = body.email.trim().to_string();
+    if body.email.is_empty() || body.password.trim().is_empty() {
         return (
             StatusCode::BAD_REQUEST,
             [("content-type", "application/json")],
@@ -248,53 +287,121 @@ pub async fn login(
             .into_response();
     }
 
-    // The data directory to read before the password is checked: with
-    // LOGIN_CASE=lower one still named by the login as typed, until
-    // `create_login_session` moves it (users::login_case).
-    let user_hash = crate::users::login_case::read_hash(&config, &body.email);
+    let server = match EffectiveServerConfig::build(&body, &config) {
+        Ok(s) => s,
+        Err((status, msg)) => return server_config_error(status, msg),
+    };
+    if config.login_require_address && !login_case::is_address(&body.email) {
+        log_failed_login(client_ip, &body.email, "not_an_address");
+        return json_error(StatusCode::BAD_REQUEST, crate::error::codes::LOGIN_NOT_ADDRESS, "Sign in with your full email address");
+    }
+    let scope = Scope::for_server(&config, &server.imap_host, server.imap_port, server.imap_tls);
+    // The password goes to that server: not in the clear to one the
+    // operator did not configure, unless allowed.
+    if scope != Scope::Configured && !server.imap_tls && !config.custom_servers_allow_plain_imap {
+        return server_config_error(
+            StatusCode::FORBIDDEN,
+            "Only encrypted (TLS) connections can be used to another mail server".to_string(),
+        );
+    }
 
-    // Only check MFA state for accounts whose data directory already exists.
-    // For a first-time user the directory is not present yet, so there can be
-    // no TOTP or passkey-only settings to enforce. This also prevents creating
-    // per-user storage (directory + SQLite + 26 migrations) before credentials
-    // are verified, which would be an unauthenticated disk-exhaustion vector.
-    let user_dir = std::path::Path::new(&config.data_dir).join(&user_hash);
-    // Check TOTP enrollment before touching IMAP so that the "MFA required"
-    // response does not confirm password validity.
-    let gate = if user_dir.exists() {
-        db::pool::with_user_db(&db_pool_manager, &user_hash, {
+    // A user directory names who may sign in, in which spelling, and only
+    // on the configured server (custom servers are refused at start with
+    // a directory; this holds without that check too).
+    if config.user_directory_command.is_some() {
+        if scope != Scope::Configured {
+            return server_config_error(
+                StatusCode::FORBIDDEN,
+                "Only the configured mail server can be used on this server".to_string(),
+            );
+        }
+        match crate::users::listing::listed_login(&config, &body.email).await {
+            Ok(Some(login)) => body.email = login,
+            Ok(None) => {
+                log_failed_login(client_ip, &body.email, "not_listed");
+                return unauthorized_response();
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "Sign-in refused: the user directory could not be read");
+                return sign_in_unavailable();
+            }
+        }
+    }
+
+    // The data directory whose two-step settings apply, before the password
+    // is checked. Nothing is created here: a first sign-in's directory is
+    // made only after every check passed (no pre-auth disk writes).
+    let resolved = match login_case::resolve(&config, &services.server_db, &body.email, scope).await {
+        Ok(r) => r,
+        Err(ResolveError::Ambiguous(hashes)) => {
+            tracing::error!(
+                email = %body.email,
+                directories = ?hashes,
+                "Sign-in refused: several data directories could belong to this login, or the one found lacks the \
+                 two-step verification another has. Remove or merge the extra directories under DATA_DIR."
+            );
+            return json_error(
+                StatusCode::CONFLICT,
+                crate::error::codes::ACCOUNT_NEEDS_ADMIN,
+                "This account cannot sign in until an administrator has looked at it",
+            );
+        }
+        Err(ResolveError::Failed(e)) => {
+            tracing::error!(error = %e, "Sign-in refused: the data directory could not be looked up");
+            return sign_in_unavailable();
+        }
+    };
+    let user_hash = resolved.hash.clone();
+    let source = totp::source_key(client_ip);
+    if resolved.exists {
+        // Marked deleted by a deletion or move that failed: it is still here.
+        db_pool_manager.gate().recover(&user_hash);
+    }
+
+    // Check two-step verification before touching IMAP so that the "MFA
+    // required" response does not confirm password validity.
+    let gate = if resolved.exists {
+        let result = db::pool::with_user_db(&db_pool_manager, &user_hash, {
             let mfa_crypto = mfa_crypto.clone();
             let totp_code = body.totp_code.clone();
+            let assertion = body.passkey_assertion.clone();
+            let source = source.clone();
             move |conn| {
                 // Passkey-only accounts cannot log in with a password.
-                if db::mfa::get_mfa_settings(conn)
-                    .map(|s| s.passkey_only)
-                    .unwrap_or(false)
-                {
+                if db::mfa::get_mfa_settings(conn)?.passkey_only {
                     return Ok(MfaGate::PasskeyOnly);
                 }
 
-                if !db::mfa::is_totp_enrolled(conn).unwrap_or(false) {
+                let totp_enrolled = db::mfa::is_totp_enrolled(conn)?;
+                let keys = db::mfa::list_second_factor_keys_full(conn)?;
+                if !totp_enrolled && keys.is_empty() {
                     return Ok(MfaGate::Skip);
                 }
-
-                let Some(code) = totp_code else {
-                    return Ok(MfaGate::NeedsCode);
-                };
-
-                // Lockout check first to prevent brute-force.
-                if totp::is_locked_out(conn).unwrap_or(false) {
+                let assertion = assertion.filter(|_| !keys.is_empty());
+                let totp_code = totp_code.filter(|_| totp_enrolled);
+                if (assertion.is_some() || totp_code.is_some()) && totp::is_locked_out_from(conn, &source)? {
                     return Ok(MfaGate::LockedOut);
                 }
-
+                if let Some(assertion) = assertion {
+                    return Ok(MfaGate::Passkey(assertion));
+                }
+                let Some(code) = totp_code else {
+                    return Ok(MfaGate::NeedsFactor { totp: totp_enrolled, keys });
+                };
                 match load_totp_secret(conn, &mfa_crypto) {
                     Some(secret) => Ok(MfaGate::Ready { secret, code }),
                     None => Ok(MfaGate::SecretMissing),
                 }
             }
         })
-        .await
-        .unwrap_or(MfaGate::Skip)
+        .await;
+        match result {
+            Ok(gate) => gate,
+            Err(e) => {
+                tracing::error!(error = %e, "Sign-in refused: two-step verification could not be read");
+                return sign_in_unavailable();
+            }
+        }
     } else {
         MfaGate::Skip
     };
@@ -308,25 +415,114 @@ pub async fn login(
             log_failed_login(client_ip, &body.email, "totp_locked_out");
             return unauthorized_response();
         }
-        MfaGate::NeedsCode => {
-            // Tell the client to show the TOTP field and re-submit.
-            return (
-                StatusCode::OK,
-                [("content-type", "application/json")],
-                serde_json::json!({ "mfa_required": true, "mfa_type": "totp" })
-                    .to_string(),
-            )
-                .into_response();
+        MfaGate::NeedsFactor { totp, keys } => {
+            // Tell the client to ask for a second factor and re-submit: the
+            // passkey (with its challenge) when one is enrolled, else TOTP.
+            let keys = crate::mfa::second_factor::keys_from_rows(&keys);
+            let challenge = if keys.is_empty() {
+                None
+            } else {
+                crate::routes::mfa::sign_in_challenge(&services.passkey_service, &user_hash, &keys, &source)
+            };
+            let mut methods = Vec::new();
+            if challenge.is_some() {
+                methods.push("passkey");
+            }
+            if totp {
+                methods.push("totp");
+            }
+            let Some(&first) = methods.first() else {
+                // Only passkeys, and they cannot be asked for now (WebAuthn
+                // not configured).
+                tracing::error!(email = %body.email, "Second-factor passkeys enrolled but no challenge could be made");
+                return json_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "SERVICE_UNAVAILABLE",
+                    "Two-step verification with a passkey is not available right now",
+                );
+            };
+            let mut answer = serde_json::json!({ "mfa_required": true, "mfa_type": first, "mfa_methods": methods });
+            if let Some(challenge) = challenge {
+                answer["passkey"] = challenge;
+            }
+            return (StatusCode::OK, [("content-type", "application/json")], answer.to_string()).into_response();
         }
         MfaGate::SecretMissing => {
             tracing::error!(email = %body.email, "TOTP enrolled but secret missing");
             return internal_error_response();
         }
         MfaGate::Ready { secret, code } => {
-            // Validate IMAP credentials.
-            let server = match EffectiveServerConfig::build(&body, &config) {
-                Ok(s) => s,
-                Err((status, msg)) => return server_config_error(status, msg),
+            // The password first: the code is only checked (and an
+            // account-wide failure counted) once it is right.
+            let imap_result = imap_auth::validate_imap_credentials(
+                &server.imap_host,
+                transport.imap_connect_host_for(&server.imap_host),
+                server.imap_port,
+                server.imap_tls,
+                &body.email,
+                &body.password,
+                &transport.imap_connector,
+            )
+            .await;
+            match imap_result {
+                AuthResult::Success => {}
+                // Not the user's fault: not counted.
+                AuthResult::ServerUnreachable(e) => return server_unreachable(e),
+                AuthResult::InvalidCredentials => {
+                    // Anyone can send a wrong password with any code:
+                    // counted for this source only.
+                    count_source_failure(&db_pool_manager, &user_hash, &source).await;
+                    log_failed_login(client_ip, &body.email, "invalid_credentials");
+                    return unauthorized_response();
+                }
+            }
+
+            // The lock is read again with the comparison (`totp::check_code`):
+            // requests sent side by side all passed the check above.
+            let src = source.clone();
+            let verify_result =
+                db::pool::with_user_db(&db_pool_manager, &user_hash, move |conn| totp::check_code(conn, &secret, &code, &src))
+                    .await;
+
+            match verify_result {
+                Ok(totp::CodeCheck::Accepted) => {
+                    return create_login_session(body, server, &services, &client, &resolved, AuthMethod::PasswordTotp).await;
+                }
+                Ok(totp::CodeCheck::Rejected) => {
+                    log_failed_login(client_ip, &body.email, "invalid_totp");
+                    return unauthorized_response();
+                }
+                Ok(totp::CodeCheck::LockedOut) => {
+                    log_failed_login(client_ip, &body.email, "totp_locked_out");
+                    return unauthorized_response();
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "TOTP verification error");
+                    return internal_error_response();
+                }
+            }
+        }
+        MfaGate::Passkey(assertion) => {
+            // The answer first (its challenge is used up whatever follows),
+            // then the password; a failure of either gets the same answer.
+            // An unknown or expired challenge (or one made for another
+            // account) is not a failed answer and is not counted.
+            let verified = match crate::routes::mfa::check_second_factor(
+                &services.passkey_service,
+                &user_hash,
+                crate::mfa::second_factor::Purpose::SignIn,
+                assertion,
+            ) {
+                PasskeyCheck::Verified(v) => v,
+                PasskeyCheck::Unknown => {
+                    log_failed_login(client_ip, &body.email, "unknown_passkey_challenge");
+                    return unauthorized_response();
+                }
+                PasskeyCheck::Rejected => {
+                    count_source_failure(&db_pool_manager, &user_hash, &source).await;
+                    log_failed_login(client_ip, &body.email, "invalid_passkey");
+                    return unauthorized_response();
+                }
             };
             let imap_result = imap_auth::validate_imap_credentials(
                 &server.imap_host,
@@ -338,61 +534,29 @@ pub async fn login(
                 &transport.imap_connector,
             )
             .await;
-
-            if !matches!(imap_result, AuthResult::Success) {
-                let _ = db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| {
-                    db::mfa::increment_lockout(conn, 5, 900)
-                })
-                .await;
-                return match imap_result {
-                    AuthResult::ServerUnreachable(e) => (
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        [("content-type", "application/json")],
-                        serde_json::json!({
-                            "error": {
-                                "code": e.code(),
-                                "message": e.to_string(),
-                                "status": 503
-                            }
-                        })
-                        .to_string(),
-                    )
-                        .into_response(),
-                    _ => {
-                        log_failed_login(client_ip, &body.email, "invalid_credentials");
-                        unauthorized_response()
-                    }
-                };
-            }
-
-            // IMAP succeeded - now verify TOTP.
-            let verify_result = db::pool::with_user_db(&db_pool_manager, &user_hash, move |conn| {
-                totp::verify_and_record(conn, &secret, &code)
-            })
-            .await;
-
-            match verify_result {
-                Ok(true) => {
-                    // Both factors passed - fall through to session creation below.
-                    return create_login_session(body, server, &services, &client).await;
-                }
-                Ok(false) => {
-                    log_failed_login(client_ip, &body.email, "invalid_totp");
+            match imap_result {
+                AuthResult::Success => {}
+                AuthResult::ServerUnreachable(e) => return server_unreachable(e),
+                AuthResult::InvalidCredentials => {
+                    count_source_failure(&db_pool_manager, &user_hash, &source).await;
+                    log_failed_login(client_ip, &body.email, "invalid_credentials");
                     return unauthorized_response();
                 }
-                Err(e) => {
-                    tracing::error!(error = %e, "TOTP verification error");
-                    return internal_error_response();
-                }
             }
+            return match crate::routes::mfa::settle_second_factor(&db_pool_manager, &user_hash, verified, &source).await {
+                Ok(true) => create_login_session(body, server, &services, &client, &resolved, AuthMethod::PasswordPasskey).await,
+                Ok(false) => {
+                    log_failed_login(client_ip, &body.email, "invalid_passkey");
+                    unauthorized_response()
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "Second-factor passkey verification error");
+                    internal_error_response()
+                }
+            };
         }
         MfaGate::Skip => {}
     }
-
-    let server = match EffectiveServerConfig::build(&body, &config) {
-        Ok(s) => s,
-        Err((status, msg)) => return server_config_error(status, msg),
-    };
 
     let result = imap_auth::validate_imap_credentials(
         &server.imap_host,
@@ -406,32 +570,12 @@ pub async fn login(
     .await;
 
     match result {
-        AuthResult::Success => {
-            return create_login_session(body, server, &services, &client).await;
-        }
+        AuthResult::Success => create_login_session(body, server, &services, &client, &resolved, AuthMethod::Password).await,
         AuthResult::InvalidCredentials => {
             log_failed_login(client_ip, &body.email, "invalid_credentials");
-            return unauthorized_response();
+            unauthorized_response()
         }
-        AuthResult::ServerUnreachable(e) => return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            [("content-type", "application/json")],
-            serde_json::json!({
-                "error": {
-                    "code": e.code(),
-                    "message": e.to_string(),
-                    "status": 503
-                }
-            })
-            .to_string(),
-        )
-            .into_response(),
-    }
-
-    // Unreachable - all arms above return.
-    #[allow(unreachable_code)]
-    {
-        internal_error_response()
+        AuthResult::ServerUnreachable(e) => server_unreachable(e),
     }
 }
 
@@ -482,6 +626,11 @@ fn internal_error_response() -> Response {
         .into_response()
 }
 
+/// The mail server could not be reached to check the password (503).
+fn server_unreachable(e: crate::error::ConnectError) -> Response {
+    json_error(StatusCode::SERVICE_UNAVAILABLE, e.code(), &e.to_string())
+}
+
 fn server_config_error(status: StatusCode, msg: String) -> Response {
     let code = match status {
         StatusCode::FORBIDDEN => "FORBIDDEN",
@@ -511,6 +660,8 @@ async fn create_login_session(
     server: EffectiveServerConfig,
     services: &AppServices,
     client: &super::sessions::ClientInfo,
+    resolved: &Resolution,
+    method: AuthMethod,
 ) -> Response {
     let AppServices { store, config, db_pool_manager, server_db, .. } = services;
     // Disabled by an administrator (the server database decides, also when
@@ -520,10 +671,10 @@ async fn create_login_session(
         tracing::warn!(email = %body.email, "Login refused: account disabled");
         return json_error(StatusCode::FORBIDDEN, crate::error::codes::ACCOUNT_DISABLED, "This account is disabled");
     }
-    // The person's data directory (LOGIN_CASE), an older one named by the
-    // login as typed moved into place first.
+    // The person's data directory (`users::login_case`), with LOGIN_CASE=lower
+    // one found under another spelling moved into place first.
     let ctx = crate::users::shutdown::UserServices::from_app(services);
-    let user_hash = match crate::users::login_case::settle(&ctx, config, &body.email).await {
+    let user_hash = match login_case::settle(&ctx, config, &body.email, resolved).await {
         Ok(h) => h,
         Err(e) => {
             tracing::error!(error = %e, "Could not move the user's data directory to the lower-case login");
@@ -534,6 +685,12 @@ async fn create_login_session(
     // while their data is being deleted.
     if !db_pool_manager.gate().reopen(&user_hash) {
         return server_config_error(StatusCode::SERVICE_UNAVAILABLE, "This account is being removed".to_string());
+    }
+    if !resolved.exists
+        && let Err(e) = login_case::claim_new_dir(server_db, &resolved.scope, &user_hash).await
+    {
+        tracing::error!(error = %e, "Sign-in refused: the new data directory could not be recorded");
+        return sign_in_unavailable();
     }
     if let Err(e) = user_data::provision_user_data(&config.data_dir, &user_hash) {
         tracing::error!(error = %e, "failed to provision user data directory");
@@ -622,8 +779,9 @@ async fn create_login_session(
     );
 
     let (token, account_id) = store.add_account_to_browser(&browser_id, body.email.clone(), body.password, user_hash.clone(), ServerEndpoint { host: server.imap_host.clone(), port: server.imap_port, tls: server.imap_tls }, ServerEndpoint { host: server.smtp_host.clone(), port: server.smtp_port, tls: server.smtp_tls });
+    store.set_auth_method(&account_id, method);
     super::sessions::record_sign_in(store, db_pool_manager, &user_hash, &token, client).await;
-    crate::users::record_login(server_db, &config.login_key(&body.email), &user_hash).await;
+    login_case::record(server_db, config, &body.email, &resolved.scope, &user_hash).await;
 
     let max_age = session_hours * 3600;
     let secure = config.environment != "development";
@@ -639,7 +797,7 @@ async fn create_login_session(
                 "email": body.email,
                 "imapHost": server.imap_host,
                 "smtpHost": server.smtp_host,
-                "isAdmin": is_admin(config, &body.email),
+                "isAdmin": is_admin(config, &body.email, &server.imap_host, server.imap_port, server.imap_tls),
                 "mustChangePassword": db_pool_manager.flags().must_change(&body.email),
             }
         })
@@ -692,7 +850,7 @@ pub async fn get_session(
         [("content-type", "application/json")],
         serde_json::json!({ "user": {
             "email": session.email,
-            "isAdmin": is_admin(&config, &session.email),
+            "isAdmin": is_admin(&config, &session.email, &session.imap_host, session.imap_port, session.imap_tls),
             "mustChangePassword": must_change,
         } })
         .to_string(),
@@ -701,10 +859,11 @@ pub async fn get_session(
 }
 
 /// Whether the client should offer Administration to this account: named in
-/// RAVE_ADMINS on a server with a user directory. Display only; the admin
-/// routes check again on every request.
-fn is_admin(config: &AppConfig, login: &str) -> bool {
-    config.user_directory_command.is_some() && config.is_admin(login)
+/// RAVE_ADMINS on a server with a user directory, and signed in to the
+/// configured mail server. Display only; the admin routes check again on
+/// every request.
+pub(crate) fn is_admin(config: &AppConfig, login: &str, imap_host: &str, imap_port: u16, imap_tls: bool) -> bool {
+    config.user_directory_command.is_some() && config.is_configured_server(imap_host, imap_port, imap_tls) && config.is_admin(login)
 }
 
 pub async fn list_accounts(
@@ -762,7 +921,7 @@ pub async fn list_accounts(
                     "email": valid_session.email,
                     "imapHost": valid_session.imap_host,
                     "smtpHost": valid_session.smtp_host,
-                    "isAdmin": is_admin(&config, &valid_session.email),
+                    "isAdmin": is_admin(&config, &valid_session.email, &valid_session.imap_host, valid_session.imap_port, valid_session.imap_tls),
                     "mustChangePassword": db_pool_manager.flags().must_change(&valid_session.email),
                 }));
             } else {
@@ -1102,11 +1261,17 @@ pub async fn change_password(
 
     // Passkey-only accounts would be locked out: their passkeys wrap the old
     // password and are removed below, and password login is disabled.
-    let passkey_only = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
-        Ok(db::mfa::get_mfa_settings(conn).map(|s| s.passkey_only).unwrap_or(false))
+    let passkey_only = match db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
+        Ok(db::mfa::get_mfa_settings(conn)?.passkey_only)
     })
     .await
-    .unwrap_or(false);
+    {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!(error = %e, "password change: could not read the passkey settings");
+            return internal_error_response();
+        }
+    };
     if passkey_only {
         return json_error(
             StatusCode::CONFLICT,
@@ -1303,6 +1468,7 @@ mod tests {
             smtp_tls: overrides.map(|(_, _, t)| t),
             browser_id: None,
             totp_code: None,
+            passkey_assertion: None,
         }
     }
 

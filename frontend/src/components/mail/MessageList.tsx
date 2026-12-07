@@ -127,6 +127,7 @@ export function MessageList() {
   const density = useUiStore((s) => s.density);
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
   const selectMessage = useUiStore((s) => s.selectMessage);
+  const listCursorUid = useUiStore((s) => s.listCursorUid);
   const selectedMessageUids = useUiStore((s) => s.selectedMessageUids);
   const bulkSelectMode = useUiStore((s) => s.bulkSelectMode);
   const keyboardNav = useUiStore((s) => s.keyboardNav);
@@ -182,8 +183,10 @@ export function MessageList() {
     if (autoOpenedFor.current === visit) return;
     autoOpenedFor.current = visit;
     // Not without a reading pane: the message would cover the list.
-    const { selectedMessageUid: current, readingPane, bulkSelectMode: bulk } = useUiStore.getState();
-    if (current !== null || readingPane === "off" || bulk) return;
+    // Nor over a message the user has open or just closed (the list comes back
+    // at it after a search, not at the newest).
+    const { selectedMessageUid: current, listCursorUid: cursor, readingPane, bulkSelectMode: bulk } = useUiStore.getState();
+    if (current !== null || cursor !== null || readingPane === "off" || bulk) return;
     if (isDraftsFolder(activeFolder)) return;
     autoOpenMessage(newestUid);
   }, [activeFolder, activeYear, activeSource, listFilters, newestUid, isTagView, isMobile, autoOpenMessage]);
@@ -306,7 +309,8 @@ export function MessageList() {
     isMobile && !isLoading && !isError && messages.length > 0,
   );
   const rowHeight = density === "compact" ? 36 : isMobile ? 84 : 64;
-  const prevSelectedUidRef = useRef<number | null>(null);
+  // The row last scrolled into view, as "open|cursor" (see below).
+  const scrolledToRef = useRef<string | null>(null);
 
   // eslint-disable-next-line react-hooks/incompatible-library -- useVirtualizer is designed for this usage
   const virtualizer = useVirtualizer({
@@ -323,18 +327,23 @@ export function MessageList() {
     if (parentRef.current) parentRef.current.scrollTop = 0;
   }, [activeFolder, activeYear, activeSource, listFilters, activeTagId]);
 
-  // Scroll the virtualizer to keep the keyboard-selected message visible
-  // with a 3-row buffer so the user can preview upcoming messages.
-  // Only runs when selectedMessageUid CHANGES (keyboard nav), not on every render.
+  // Scroll the virtualizer to keep the open message (or the cursor's row once
+  // it is closed) visible with a 3-row buffer so the user can preview upcoming
+  // messages. Runs when either changes (keyboard nav, Escape), and when the list
+  // mounts again after a search was cleared, not on every render. A row not
+  // loaded yet (a search result further down the folder) is scrolled to when
+  // its page arrives.
+  const scrollTargetUid = selectedMessageUid ?? listCursorUid;
+  const scrollKey = `${selectedMessageUid ?? ""}|${listCursorUid ?? ""}`;
   useEffect(() => {
-    if (selectedMessageUid == null || selectedMessageUid === prevSelectedUidRef.current) return;
-    prevSelectedUidRef.current = selectedMessageUid;
+    if (scrollTargetUid == null || scrollKey === scrolledToRef.current) return;
 
-    const idx = messages.findIndex((m) => m.uid === selectedMessageUid);
+    const idx = messages.findIndex((m) => m.uid === scrollTargetUid);
     if (idx < 0) return;
 
     const scrollEl = parentRef.current;
     if (!scrollEl) return;
+    scrolledToRef.current = scrollKey;
 
     const itemTop = idx * rowHeight;
     const itemBottom = itemTop + rowHeight;
@@ -347,7 +356,7 @@ export function MessageList() {
     } else if (itemBottom > viewBottom - buffer) {
       scrollEl.scrollTop = itemBottom - scrollEl.clientHeight + buffer;
     }
-  }, [selectedMessageUid, messages, rowHeight]);
+  }, [scrollTargetUid, scrollKey, messages, rowHeight]);
 
   // Fetch next page when scrolling near the bottom.
   const virtualItems = virtualizer.getVirtualItems();
@@ -601,6 +610,8 @@ export function MessageList() {
                     key={message.uid}
                     data-testid="message-list-row-transition"
                     data-row-uid={String(message.uid)}
+                    data-row-cursor={listCursorUid === message.uid ? "true" : undefined}
+                    className={listCursorUid === message.uid ? "ring-2 ring-inset ring-primary/50" : undefined}
                     data-row-changed={changedVisibleDelays.has(message.uid) ? "true" : "false"}
                     data-row-stagger-delay={String(staggerDelay)}
                     variants={rowMotionVariants}

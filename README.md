@@ -13,7 +13,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/screenshots/desktop-inbox.webp" alt="Rave on the desktop in the dark theme: folders and tags, the message list and an open message" width="100%">
+  <img src="docs/screenshots/desktop-inbox.webp" alt="Rave on the desktop in the dark theme: the Inbox expanded into its accounts, quick filters (Unread, Starred, Attachments) above the message list, and an open message" width="100%">
 </p>
 
 Rave fetches mail from all your accounts into a mailbox on your own server, sends through each of

@@ -1,5 +1,5 @@
 //! The address books of a CalDAV account (its Contacts switch), two-way:
-//! `card_books` / `card_objects` (V092) and the contacts made from them.
+//! `card_books` / `card_objects` (V095) and the contacts made from them.
 //!
 //! - **Turning Contacts on** finds the account's address-book home with its
 //!   credentials ([`carddav::discover_home`]; iCloud's and Fastmail's contacts

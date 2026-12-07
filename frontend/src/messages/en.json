@@ -680,8 +680,25 @@
       "passkeyOnly": "Passkey-only sign-in",
       "passkeyOnlyDescription": "Disables password and TOTP login. Recovery requires an admin to reset your account.",
       "disableTotpTitle": "Disable authenticator app",
-      "disableTotpDescription": "Enter your current 6-digit code to confirm. Your account will only be protected by your password after this.",
-      "verificationCode": "Verification code"
+      "disableTotpDescription": "Your account will only be protected by your password after this, unless you have a passkey for two-step verification.",
+      "verificationCode": "Verification code",
+      "passkeysPrfHint": "Passwordless sign-in needs a passkey provider that supports the PRF extension: Rave uses it to unlock your mail password. Many built-in authenticators and security keys do; some password managers do not.",
+      "prfUnsupportedNotice": "This browser says it cannot give Rave what a passwordless passkey needs (the PRF extension), so adding one here would fail. Add a passkey for two-step verification instead: you sign in with your password and confirm with the passkey.",
+      "prfFailed": "Your passkey provider or browser does not support the PRF extension that passwordless sign-in needs, so Rave cannot use this passkey. It may have saved the passkey anyway: look for an unusable passkey for this site in your password manager or browser and delete it there. You can add a passkey for two-step verification instead.",
+      "useSecondFactorInstead": "Add a passkey for two-step verification",
+      "tryAnyway": "Try anyway",
+      "secondFactorPasskeys": "Passkeys for two-step verification",
+      "secondFactorActiveDescription": "After your password, you confirm the sign-in with one of these passkeys.",
+      "secondFactorOffDescription": "Confirm each sign-in with a passkey after your password, instead of or besides the authenticator app. Works with password managers such as Bitwarden and 1Password, with your device and with security keys.",
+      "addSecondFactorPasskey": "Add passkey",
+      "secondFactorAdded": "Passkey \"{name}\" added for two-step verification",
+      "removeSecondFactorWarning": "You will no longer be able to confirm sign-ins with this passkey.",
+      "removeLastSecondFactorWarning": "It is your only second step: after this your password alone signs you in.",
+      "lastUsedOn": "last used {date}",
+      "reauth": {
+        "title": "Confirm it is you",
+        "description": "Enter your password again, and your second step if you have one, to change how you sign in. You will not be asked again for ten minutes."
+      }
     },
     "pgp": {
       "title": "PGP keys",
@@ -1267,6 +1284,11 @@
         "label": "License and credits",
         "description": "MIT license, where Rave comes from, privacy policy",
         "keywords": "license, mit, credits, open source, privacy, source code"
+      },
+      "secondFactorPasskeys": {
+        "label": "Passkeys for two-step verification",
+        "description": "Confirm each sign-in with a passkey as a second step",
+        "keywords": "2fa, two-factor, two-step, mfa, webauthn, fido, bitwarden, 1password, security key, yubikey"
       }
     },
     "mailbox": {
@@ -1409,6 +1431,7 @@
       "receivesMailbox": "Mailbox",
       "receivesNone": "—",
       "receivesNoneTitle": "Mail to this address is not fetched here",
+      "receivesOff": "{name} (off)",
       "viaAccount": "via {name}",
       "viaServer": "via {host} ({user})",
       "viaThisServer": "via this server",
@@ -1519,7 +1542,8 @@
         "deleteUser": "User deleted",
         "exportUser": "Mailbox exported",
         "restoreUser": "User restored",
-        "purgeUser": "User and mail removed"
+        "purgeUser": "User and mail removed",
+        "resetTwoStep": "Two-step verification reset"
       },
       "twoStepTitle": "Turn on two-step verification",
       "twoStepDescription": "Administrators can change other users' accounts. A code from an authenticator app keeps a stolen password from being enough.",
@@ -1531,8 +1555,13 @@
         "title": "Confirm it is you",
         "description": "Enter your password again to manage users. You will not be asked again for ten minutes.",
         "password": "Your password",
-        "code": "Code from your authenticator app"
-      }
+        "code": "Code from your authenticator app",
+        "usePasskey": "Confirm with passkey",
+        "passkeyNotCompleted": "The passkey was not used. Try again."
+      },
+      "resetTwoStep": "Reset two-step",
+      "confirmResetTwoStep": "Remove the two-step verification of {login} (authenticator app and passkeys)? They are signed out everywhere and their app tokens are revoked; they can then sign in with their password alone and set it up again. Do this only when you are sure it is them asking.",
+      "twoStepResetToast": "Two-step verification of {login} removed"
     },
     "appTokens": {
       "title": "App tokens",
@@ -1798,7 +1827,8 @@
       "fromPrefix": "From",
       "from": "From:",
       "to": "To:",
-      "cc": "Cc:"
+      "cc": "Cc:",
+      "undisclosed": "undisclosed recipients"
     },
     "view": {
       "collapseHeader": "Collapse header",
@@ -2151,7 +2181,9 @@
     "archiveAsTags": "Archive as tags…",
     "inboxAccounts": "{folder} by account",
     "thisMailbox": "This mailbox",
-    "sourcesSorting": "Sorting older mail by account: {count} left"
+    "sourcesSorting": "Sorting older mail by account: {count} left",
+    "otherMail": "Other",
+    "otherMailTitle": "Mail to {address} that did not come through a connected account"
   },
   "accounts": {
     "addAccount": "Add account",
@@ -2262,6 +2294,10 @@
       "calendarNotOrganizer": "Only the organizer can change this event.",
       "calendarConflict": "The event was changed elsewhere and has been reloaded. Check it and try again.",
       "calendarServerFailed": "The calendar server did not accept the change ({detail}).",
+      "passkeyRequired": "Confirm with your passkey",
+      "accountNeedsAdmin": "This account cannot sign in until an administrator has looked at it.",
+      "loginNotAddress": "Sign in with your full email address.",
+      "totpAlreadyEnrolled": "An authenticator app is already set up. Remove it first.",
       "contactConflict": "The contact was changed elsewhere and has been reloaded. Check it and try again."
     }
   },
@@ -2579,7 +2615,14 @@
       "current": "Password you signed in with",
       "submit": "Save password",
       "signOut": "Sign out"
-    }
+    },
+    "confirmWithPasskey": "Confirm your sign-in with your passkey.",
+    "usePasskey": "Use passkey",
+    "waitingForPasskey": "Waiting for your passkey…",
+    "passkeyNotCompleted": "The passkey was not used. Try again, or choose another way below.",
+    "useAuthenticatorApp": "Use the authenticator app instead",
+    "usePasskeyInstead": "Use a passkey instead",
+    "wrongPasswordOrPasskey": "Wrong password, or the passkey was not accepted"
   },
   "calendar": {
     "title": "Calendar",
@@ -2928,6 +2971,7 @@
     "lockedSignIn": "Not available in the demo: signing in to other mailboxes is turned off",
     "lockedJobs": "Not available in the demo: jobs over many messages are turned off",
     "lockedAgents": "Not available in the demo: AI agents can't reach the shared demo mailbox",
+    "exampleAccount": "Example account",
     "accountsIntro": "In your own Rave you add Gmail, Outlook and other accounts here; the demo can't connect to other servers.",
     "tabOff": "This is turned off in the demo.",
     "tabSignin": "Here you see the mailboxes signed in to Rave in this browser, sign in to another one and sign out.",

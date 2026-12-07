@@ -680,8 +680,25 @@
       "passkeyOnly": "Kirjautuminen vain pääsyavaimella",
       "passkeyOnlyDescription": "Poistaa salasana- ja TOTP-kirjautumisen käytöstä. Palauttaminen vaatii, että ylläpitäjä nollaa tilisi.",
       "disableTotpTitle": "Poista todennussovellus käytöstä",
-      "disableTotpDescription": "Vahvista antamalla nykyinen 6-numeroinen koodisi. Tämän jälkeen tiliäsi suojaa vain salasanasi.",
-      "verificationCode": "Vahvistuskoodi"
+      "disableTotpDescription": "Tämän jälkeen tiliäsi suojaa vain salasanasi, ellei sinulla ole pääsyavainta kaksivaiheiseen vahvistukseen.",
+      "verificationCode": "Vahvistuskoodi",
+      "passkeysPrfHint": "Salasanaton kirjautuminen vaatii pääsyavainpalvelun, joka tukee PRF-laajennusta: Rave avaa sillä sähköpostisi salasanan. Monet sisäänrakennetut todentajat ja laiteavaimet tukevat sitä, osa salasanojen hallintasovelluksista ei.",
+      "prfUnsupportedNotice": "Tämä selain ilmoittaa, ettei se voi antaa Ravelle sitä, mitä salasanaton pääsyavain tarvitsee (PRF-laajennus), joten sen lisääminen tässä epäonnistuisi. Lisää sen sijaan pääsyavain kaksivaiheista vahvistusta varten: kirjaudut salasanallasi ja vahvistat pääsyavaimella.",
+      "prfFailed": "Pääsyavainpalvelusi tai selaimesi ei tue PRF-laajennusta, jota salasanaton kirjautuminen tarvitsee, joten Rave ei voi käyttää tätä pääsyavainta. Se on voitu silti tallentaa: etsi salasanojen hallintasovelluksestasi tai selaimestasi tämän sivuston käyttökelvoton pääsyavain ja poista se sieltä. Voit sen sijaan lisätä pääsyavaimen kaksivaiheista vahvistusta varten.",
+      "useSecondFactorInstead": "Lisää pääsyavain kaksivaiheista vahvistusta varten",
+      "tryAnyway": "Yritä silti",
+      "secondFactorPasskeys": "Pääsyavaimet kaksivaiheiseen vahvistukseen",
+      "secondFactorActiveDescription": "Salasanan jälkeen vahvistat kirjautumisen jollakin näistä pääsyavaimista.",
+      "secondFactorOffDescription": "Vahvista jokainen kirjautuminen salasanan jälkeen pääsyavaimella todennussovelluksen sijaan tai sen lisäksi. Toimii salasanojen hallintasovellusten, kuten Bitwardenin ja 1Passwordin, laitteesi ja laiteavainten kanssa.",
+      "addSecondFactorPasskey": "Lisää pääsyavain",
+      "secondFactorAdded": "Pääsyavain ”{name}” lisätty kaksivaiheiseen vahvistukseen",
+      "removeSecondFactorWarning": "Et voi enää vahvistaa kirjautumisia tällä pääsyavaimella.",
+      "removeLastSecondFactorWarning": "Se on ainoa toinen vaiheesi: tämän jälkeen pelkkä salasana riittää kirjautumiseen.",
+      "lastUsedOn": "käytetty viimeksi {date}",
+      "reauth": {
+        "title": "Vahvista henkilöllisyytesi",
+        "description": "Anna salasanasi uudelleen, ja toinen vaiheesi jos sinulla on sellainen, muuttaaksesi tapaa, jolla kirjaudut. Sitä ei kysytä uudelleen kymmeneen minuuttiin."
+      }
     },
     "pgp": {
       "title": "PGP-avaimet",
@@ -1267,6 +1284,11 @@
         "label": "Lisenssi ja tekijät",
         "description": "MIT-lisenssi, Raven alkuperä, tietosuojakäytäntö",
         "keywords": "lisenssi, mit, tekijät, avoin lähdekoodi, tietosuoja, lähdekoodi"
+      },
+      "secondFactorPasskeys": {
+        "label": "Pääsyavaimet kaksivaiheiseen vahvistukseen",
+        "description": "Vahvista kirjautumiset pääsyavaimella salasanan jälkeen",
+        "keywords": "2fa, kaksivaiheinen, kaksivaiheinen todennus, mfa, webauthn, fido, bitwarden, 1password, laiteavain, turva-avain, yubikey, passkey"
       }
     },
     "mailbox": {
@@ -1409,6 +1431,7 @@
       "receivesMailbox": "Postilaatikko",
       "receivesNone": "—",
       "receivesNoneTitle": "Tähän osoitteeseen tulevaa postia ei noudeta tänne",
+      "receivesOff": "{name} (pois)",
       "viaAccount": "tilin {name} kautta",
       "viaServer": "palvelimen {host} kautta ({user})",
       "viaThisServer": "tämän palvelimen kautta",
@@ -1519,7 +1542,8 @@
         "deleteUser": "Käyttäjä poistettu",
         "exportUser": "Postilaatikko viety",
         "restoreUser": "Käyttäjä palautettu",
-        "purgeUser": "Käyttäjä ja posti poistettu"
+        "purgeUser": "Käyttäjä ja posti poistettu",
+        "resetTwoStep": "Kaksivaiheinen vahvistus nollattu"
       },
       "twoStepTitle": "Ota kaksivaiheinen vahvistus käyttöön",
       "twoStepDescription": "Ylläpitäjät voivat muuttaa muiden käyttäjien tilejä. Todennussovelluksen koodi estää sen, että varastettu salasana yksin riittäisi.",
@@ -1531,8 +1555,13 @@
         "title": "Vahvista henkilöllisyytesi",
         "description": "Anna salasanasi uudelleen hallitaksesi käyttäjiä. Sitä ei kysytä uudelleen kymmeneen minuuttiin.",
         "password": "Salasanasi",
-        "code": "Todennussovelluksen koodi"
-      }
+        "code": "Todennussovelluksen koodi",
+        "usePasskey": "Vahvista pääsyavaimella",
+        "passkeyNotCompleted": "Pääsyavainta ei käytetty. Yritä uudelleen."
+      },
+      "resetTwoStep": "Nollaa kaksivaiheinen",
+      "confirmResetTwoStep": "Poistetaanko käyttäjän {login} kaksivaiheinen vahvistus (todennussovellus ja pääsyavaimet)? Käyttäjä kirjataan ulos kaikkialta ja hänen sovellustunnuksensa perutaan; hän voi sitten kirjautua pelkällä salasanalla ja ottaa sen uudelleen käyttöön. Tee tämä vain, kun olet varma, että pyyntö tulee todella häneltä.",
+      "twoStepResetToast": "Käyttäjän {login} kaksivaiheinen vahvistus poistettu"
     },
     "appTokens": {
       "title": "Sovellustunnukset",
@@ -1798,7 +1827,8 @@
       "fromPrefix": "Lähettäjä",
       "from": "Lähettäjä:",
       "to": "Vastaanottaja:",
-      "cc": "Kopio:"
+      "cc": "Kopio:",
+      "undisclosed": "piilotetut vastaanottajat"
     },
     "view": {
       "collapseHeader": "Pienennä otsikkotiedot",
@@ -2151,7 +2181,9 @@
     "archiveAsTags": "Arkistoi tunnisteina…",
     "inboxAccounts": "{folder} tileittäin",
     "thisMailbox": "Tämä postilaatikko",
-    "sourcesSorting": "Lajitellaan vanhempia viestejä tileittäin: {count} jäljellä"
+    "sourcesSorting": "Lajitellaan vanhempia viestejä tileittäin: {count} jäljellä",
+    "otherMail": "Muut",
+    "otherMailTitle": "Postia osoitteeseen {address}, joka ei tullut yhdistetyn tilin kautta"
   },
   "accounts": {
     "addAccount": "Lisää tili",
@@ -2262,6 +2294,10 @@
       "calendarNotOrganizer": "Vain järjestäjä voi muuttaa tätä tapahtumaa.",
       "calendarConflict": "Tapahtumaa muutettiin muualla, ja se ladattiin uudelleen. Tarkista se ja yritä uudelleen.",
       "calendarServerFailed": "Kalenteripalvelin ei hyväksynyt muutosta ({detail}).",
+      "passkeyRequired": "Vahvista pääsyavaimellasi",
+      "accountNeedsAdmin": "Tilille ei voi kirjautua ennen kuin ylläpitäjä on tarkistanut sen.",
+      "loginNotAddress": "Kirjaudu sisään koko sähköpostiosoitteellasi.",
+      "totpAlreadyEnrolled": "Todennussovellus on jo käytössä. Poista se ensin.",
       "contactConflict": "Yhteystietoa muutettiin muualla, ja se ladattiin uudelleen. Tarkista se ja yritä uudelleen."
     }
   },
@@ -2579,7 +2615,14 @@
       "current": "Salasana, jolla kirjauduit",
       "submit": "Tallenna salasana",
       "signOut": "Kirjaudu ulos"
-    }
+    },
+    "confirmWithPasskey": "Vahvista kirjautumisesi pääsyavaimellasi.",
+    "usePasskey": "Käytä pääsyavainta",
+    "waitingForPasskey": "Odotetaan pääsyavaintasi…",
+    "passkeyNotCompleted": "Pääsyavainta ei käytetty. Yritä uudelleen tai valitse toinen tapa alta.",
+    "useAuthenticatorApp": "Käytä todennussovellusta",
+    "usePasskeyInstead": "Käytä pääsyavainta",
+    "wrongPasswordOrPasskey": "Väärä salasana, tai pääsyavainta ei hyväksytty"
   },
   "calendar": {
     "title": "Kalenteri",
@@ -2928,6 +2971,7 @@
     "lockedSignIn": "Ei käytettävissä demossa: kirjautuminen muihin postilaatikoihin on poistettu käytöstä",
     "lockedJobs": "Ei käytettävissä demossa: monen viestin työt on poistettu käytöstä",
     "lockedAgents": "Ei käytettävissä demossa: tekoälyagentit eivät pääse jaettuun demopostilaatikkoon",
+    "exampleAccount": "Esimerkkitili",
     "accountsIntro": "Omassa Ravessasi lisäät täällä Gmailin, Outlookin ja muita tilejä; demo ei voi yhdistää muihin palvelimiin.",
     "tabOff": "Tämä on poistettu käytöstä demossa.",
     "tabSignin": "Täällä näet postilaatikot, jotka ovat kirjautuneina Raveen tässä selaimessa, kirjaudut toiseen ja kirjaudut ulos.",

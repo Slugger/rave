@@ -89,6 +89,10 @@ export interface UiState {
   /** Quick filters on the list (Unread, Starred, Attachments), in QUICK_FILTERS order. */
   listFilters: QuickFilter[];
   selectedMessageUid: number | null;
+  /** The list's keyboard cursor after a message is closed (Escape / u): the row
+   *  stays highlighted and j/k go on from it, like Gmail. Null while a message is
+   *  open (the open message is the cursor) or after another folder is opened. */
+  listCursorUid: number | null;
   /** The selected message was opened automatically (newest on folder open), not by the user. */
   selectedAutoOpened: boolean;
   sidebarWidth: number;
@@ -147,6 +151,8 @@ export interface UiState {
   toggleListFilter: (filter: QuickFilter) => void;
   setListFilters: (filters: readonly QuickFilter[]) => void;
   selectMessage: (uid: number | null) => void;
+  /** Close the open message and leave the list's cursor on its row. */
+  closeMessage: () => void;
   /** Show a message without the user picking it; it is not marked read until they do. */
   autoOpenMessage: (uid: number) => void;
   setSidebarWidth: (width: number) => void;
@@ -194,6 +200,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   activeSource: null,
   listFilters: [],
   selectedMessageUid: null,
+  listCursorUid: null,
   selectedAutoOpened: false,
   sidebarWidth: initial.sidebarWidth,
   messageListWidth: initial.messageListWidth,
@@ -230,13 +237,13 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   readingShowHeaders: false,
 
   setActiveTag: (tagId) =>
-    set({ activeTagId: tagId, activeYear: null, activeSource: null, listFilters: [], selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
+    set({ activeTagId: tagId, activeYear: null, activeSource: null, listFilters: [], selectedMessageUid: null, listCursorUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
   setActiveFolder: (folder) =>
-    set({ activeFolder: folder, activeYear: null, activeSource: null, listFilters: [], activeTagId: null, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
+    set({ activeFolder: folder, activeYear: null, activeSource: null, listFilters: [], activeTagId: null, selectedMessageUid: null, listCursorUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
   setActiveYear: (folder, year) =>
-    set({ activeFolder: folder, activeYear: year, activeSource: null, listFilters: [], activeTagId: null, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
+    set({ activeFolder: folder, activeYear: year, activeSource: null, listFilters: [], activeTagId: null, selectedMessageUid: null, listCursorUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
   setActiveSource: (folder, source) =>
-    set({ activeFolder: folder, activeYear: null, activeSource: source, listFilters: [], activeTagId: null, selectedMessageUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
+    set({ activeFolder: folder, activeYear: null, activeSource: source, listFilters: [], activeTagId: null, selectedMessageUid: null, listCursorUid: null, selectedMessageUids: [], bulkSelectMode: false, mobilePanelView: "list" }),
   toggleListFilter: (filter) =>
     set((s) => {
       const on = s.listFilters.includes(filter);
@@ -245,8 +252,18 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
     }),
   setListFilters: (filters) =>
     set({ listFilters: QUICK_FILTERS.filter((f) => filters.includes(f)), selectedMessageUids: [], bulkSelectMode: false }),
-  selectMessage: (uid) => set({ selectedMessageUid: uid, selectedAutoOpened: false, mobilePanelView: uid !== null ? "reading" : "list", readingShowHeaders: false, moveMenuOpen: false, tagMenuOpen: false }),
-  autoOpenMessage: (uid) => set({ selectedMessageUid: uid, selectedAutoOpened: true, readingShowHeaders: false }),
+  selectMessage: (uid) => set({ selectedMessageUid: uid, listCursorUid: null, selectedAutoOpened: false, mobilePanelView: uid !== null ? "reading" : "list", readingShowHeaders: false, moveMenuOpen: false, tagMenuOpen: false }),
+  closeMessage: () =>
+    set((s) => ({
+      selectedMessageUid: null,
+      listCursorUid: s.selectedMessageUid ?? s.listCursorUid,
+      selectedAutoOpened: false,
+      mobilePanelView: "list",
+      readingShowHeaders: false,
+      moveMenuOpen: false,
+      tagMenuOpen: false,
+    })),
+  autoOpenMessage: (uid) => set({ selectedMessageUid: uid, listCursorUid: null, selectedAutoOpened: true, readingShowHeaders: false }),
   setSidebarWidth: (width) => {
     saveSettings({ sidebarWidth: width });
     set({ sidebarWidth: width });

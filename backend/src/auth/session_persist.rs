@@ -33,6 +33,10 @@ pub struct PersistedSession {
     pub smtp_host: String,
     pub smtp_port: u16,
     pub smtp_tls: bool,
+    /// How it was signed in; sessions saved before this was recorded read
+    /// as the password alone.
+    #[serde(default)]
+    pub auth_method: crate::auth::session::AuthMethod,
 }
 
 #[derive(Debug, Clone)]
@@ -182,6 +186,7 @@ mod tests {
             smtp_host: "smtp".into(),
             smtp_port: 587,
             smtp_tls: true,
+            auth_method: Default::default(),
         }
     }
 

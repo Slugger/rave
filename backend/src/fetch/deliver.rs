@@ -15,6 +15,14 @@
 //! One header is added at the top, `X-Rave-Fetched-From: <account name>`.
 //! Headers added above the existing ones do not break DKIM: a signature
 //! covers only the headers its `h=` lists, found from the bottom up.
+//!
+//! Over LMTP the remote flags travel in a second header, `X-Rave-Flags:
+//! seen flagged answered` (those the message has), which a Sieve script the
+//! mail server runs before the user's own (`sieve_before`, set up by the
+//! stack and the LXC install, see docs/other-accounts.md) turns into
+//! `addflag`; the user's `fileinto` and keep then store them. Any copy of
+//! the header the message already carries is removed first, so a sender
+//! cannot have their mail arrive read.
 
 use super::lmtp::{self, LmtpOutcome};
 use super::remote::RemoteMeta;
@@ -145,6 +153,66 @@ pub fn kept_flags(meta: &RemoteMeta) -> Vec<&'static str> {
         .collect()
 }
 
+/// The header that carries the remote flags over LMTP (see the module
+/// docs), or `None` when the message has none of them.
+pub fn flags_header(meta: &RemoteMeta) -> Option<Vec<u8>> {
+    let words: Vec<String> = kept_flags(meta).iter().map(|f| f.trim_start_matches('\\').to_ascii_lowercase()).collect();
+    (!words.is_empty()).then(|| format!("{FLAGS_HEADER}: {}\r\n", words.join(" ")).into_bytes())
+}
+
+/// The name of the flags header.
+pub const FLAGS_HEADER: &str = "X-Rave-Flags";
+
+/// Remove every `name:` field (with its folded continuation lines) from the
+/// message's header section; the body is not touched. The message comes back
+/// unchanged (not copied) when it has none.
+pub fn strip_header(raw: Vec<u8>, name: &str) -> Vec<u8> {
+    // Each line with its line end: (start, end).
+    let mut lines = Vec::new();
+    let mut start = 0;
+    while start < raw.len() {
+        let end = raw[start..].iter().position(|&b| b == b'\n').map_or(raw.len(), |i| start + i + 1);
+        let line = &raw[start..end];
+        if line == b"\r\n" || line == b"\n" {
+            break;
+        }
+        lines.push((start, end));
+        start = end;
+    }
+    let is_named = |line: &[u8]| {
+        line.iter().position(|&b| b == b':').is_some_and(|colon| {
+            let field = &line[..colon];
+            field.trim_ascii_end().eq_ignore_ascii_case(name.as_bytes())
+        })
+    };
+    let mut drop: Vec<(usize, usize)> = Vec::new();
+    let mut dropping = false;
+    for &(s, e) in &lines {
+        let line = &raw[s..e];
+        let continuation = line.first().is_some_and(|&b| b == b' ' || b == b'\t');
+        if !continuation {
+            dropping = is_named(line);
+        }
+        if dropping {
+            match drop.last_mut() {
+                Some(last) if last.1 == s => last.1 = e,
+                _ => drop.push((s, e)),
+            }
+        }
+    }
+    if drop.is_empty() {
+        return raw;
+    }
+    let mut out = Vec::with_capacity(raw.len());
+    let mut at = 0;
+    for (s, e) in drop {
+        out.extend_from_slice(&raw[at..s]);
+        at = e;
+    }
+    out.extend_from_slice(&raw[at..]);
+    out
+}
+
 impl FetchService {
     /// Deliver one fetched message. `Err` means try again later.
     pub async fn deliver(&self, t: &Target<'_>, role: Role, meta: &RemoteMeta, raw: Vec<u8>) -> Result<Delivered, FetchError> {
@@ -156,6 +224,12 @@ impl FetchService {
         let spam_by_append = role == Role::Spam && t.local_creds.is_some();
         if let Some(lmtp) = self.lmtp.as_ref().filter(|_| t.apply_filters && !spam_by_append) {
             let recipient = lmtp.recipient_for(t.local_login);
+            // The remote flags, for the server's sieve_before script; never a
+            // copy the message came with.
+            let mut message = strip_header(message, FLAGS_HEADER);
+            if let Some(header) = flags_header(meta) {
+                message.splice(0..0, header);
+            }
             return match lmtp::deliver(&lmtp.host, lmtp.port, &sender, &recipient, &message).await {
                 Ok(LmtpOutcome::Delivered) => Ok(Delivered::Lmtp),
                 Ok(LmtpOutcome::Rejected(why)) => Ok(Delivered::Rejected(why)),
@@ -233,6 +307,42 @@ mod tests {
         // Not in the header section: arrived directly.
         assert_eq!(fetched_from_in(b"From: a@example.com\r\n\r\nX-Rave-Fetched-From: Body\r\n"), "");
         assert_eq!(fetched_from_in(b""), "");
+    }
+
+    fn meta(flags: &[&str]) -> RemoteMeta {
+        RemoteMeta {
+            uid: 1,
+            size: 1,
+            internal_date: None,
+            flags: flags.iter().map(|f| f.to_string()).collect(),
+            message_id: None,
+            date: String::new(),
+            from: String::new(),
+            subject: String::new(),
+        }
+    }
+
+    #[test]
+    fn flags_header_names_the_kept_flags() {
+        assert_eq!(flags_header(&meta(&["\\Seen", "\\Answered", "\\Deleted", "$label1"])), Some(b"X-Rave-Flags: seen answered\r\n".to_vec()));
+        assert_eq!(flags_header(&meta(&["\\flagged"])), Some(b"X-Rave-Flags: flagged\r\n".to_vec()));
+        assert_eq!(flags_header(&meta(&["\\Recent"])), None);
+        assert_eq!(flags_header(&meta(&[])), None);
+    }
+
+    #[test]
+    fn strip_header_removes_every_copy_in_the_header_section_only() {
+        let raw = b"X-Rave-Flags: seen\r\nFrom: a@example.com\r\nx-rave-flags: seen\r\n flagged\r\n\tanswered\r\nSubject: s\r\nX-Rave-Flags-Other: kept\r\n\r\nX-Rave-Flags: seen\r\n".to_vec();
+        assert_eq!(
+            strip_header(raw, FLAGS_HEADER),
+            b"From: a@example.com\r\nSubject: s\r\nX-Rave-Flags-Other: kept\r\n\r\nX-Rave-Flags: seen\r\n".to_vec()
+        );
+        // Bare LF, a space before the colon, the last header before the body.
+        assert_eq!(strip_header(b"From: a\nX-Rave-Flags : seen\n\nbody\n".to_vec(), FLAGS_HEADER), b"From: a\n\nbody\n".to_vec());
+        // None there, or only in the body: unchanged.
+        let plain = b"From: a\r\n\r\nX-Rave-Flags: seen\r\n".to_vec();
+        assert_eq!(strip_header(plain.clone(), FLAGS_HEADER), plain);
+        assert_eq!(strip_header(Vec::new(), FLAGS_HEADER), Vec::<u8>::new());
     }
 
     #[test]

@@ -529,7 +529,12 @@ export function ReadingPane() {
 
             <div className="text-sm text-foreground">
               <span className="font-medium text-muted-foreground">{t("headers.to")} </span>
-              <AddressList addresses={data.to_addresses} />
+              {data.to_addresses.length > 0 ? (
+                <AddressList addresses={data.to_addresses} />
+              ) : (
+                // No To header (sent as Bcc, e.g. a newsletter or a notice).
+                <span className="italic text-muted-foreground">{t("headers.undisclosed")}</span>
+              )}
             </div>
 
             {data.cc_addresses.length > 0 && (
