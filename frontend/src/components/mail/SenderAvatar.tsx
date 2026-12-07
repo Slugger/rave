@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { avatarColor, avatarInitial } from "@/lib/avatar";
 import { useSenderImage } from "@/hooks/useSenderImage";
@@ -100,6 +100,21 @@ export function AvatarSelectToggle({
 }: AvatarSelectToggleProps) {
   const t = useTranslations("mailList");
   const ms = flipDurationMs(animationMode);
+  // 3D (perspective, preserve-3d, the back face) only while the circle is turned
+  // or turning back: a 3D layer on every row made fast scrolling show black
+  // until the browser had painted them.
+  const [shownSelected, setShownSelected] = useState(selected);
+  const [unflipping, setUnflipping] = useState(false);
+  if (shownSelected !== selected) {
+    setShownSelected(selected);
+    setUnflipping(!selected && ms > 0);
+  }
+  useEffect(() => {
+    if (!unflipping) return;
+    const timer = setTimeout(() => setUnflipping(false), ms + 50);
+    return () => clearTimeout(timer);
+  }, [unflipping, ms]);
+  const threeD = selected || unflipping;
   return (
     <button
       type="button"
@@ -116,7 +131,8 @@ export function AvatarSelectToggle({
       }}
       draggable={false}
       className={cn(
-        "group/avatar relative shrink-0 rounded-full outline-none [perspective:400px] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+        "group/avatar relative shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+        threeD && "[perspective:400px]",
         className,
       )}
       data-testid="avatar-toggle"
@@ -125,14 +141,18 @@ export function AvatarSelectToggle({
         data-testid="avatar-flipper"
         data-flipped={selected ? "true" : "false"}
         className={cn(
-          "relative block size-full rounded-full [transform-style:preserve-3d]",
+          "relative block size-full rounded-full",
+          threeD && "[transform-style:preserve-3d]",
           ms > 0 && "transition-transform ease-in-out motion-reduce:transition-none",
           selected && "[transform:rotateY(180deg)]",
         )}
         style={ms > 0 ? { transitionDuration: `${ms}ms` } : undefined}
       >
         <span
-          className="absolute inset-0 flex select-none items-center justify-center overflow-hidden rounded-full font-medium text-white [backface-visibility:hidden]"
+          className={cn(
+            "absolute inset-0 flex select-none items-center justify-center overflow-hidden rounded-full font-medium text-white",
+            threeD && "[backface-visibility:hidden]",
+          )}
           style={{ backgroundColor: avatarColor(address || name) }}
           data-testid="sender-avatar"
         >
@@ -150,6 +170,7 @@ export function AvatarSelectToggle({
             </svg>
           </span>
         </span>
+        {threeD && (
         <span
           data-testid="avatar-check"
           className="absolute inset-0 flex items-center justify-center rounded-full bg-primary text-primary-foreground [backface-visibility:hidden] [transform:rotateY(180deg)]"
@@ -158,6 +179,7 @@ export function AvatarSelectToggle({
             <path d="M2.5 6l2.5 2.5 4.5-5" />
           </svg>
         </span>
+        )}
       </span>
     </button>
   );

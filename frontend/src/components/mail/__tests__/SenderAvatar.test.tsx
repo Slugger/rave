@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { MessageHeader } from "@/types/message";
 import { MessageListItem } from "../MessageListItem";
@@ -96,9 +96,11 @@ describe("selecting on a phone flips the circle", () => {
       expect(flipper.dataset.flipped).toBe("false");
       expect(flipper.className).not.toContain("rotateY(180deg)");
       expect(flipper.className).toContain("transition-transform");
-      // The image stays on the front side, the check is on the back.
+      // The image is on the front; no 3D and no back face until it turns (a 3D
+      // layer per row made fast scrolling flash black).
       expect(screen.getByTestId("sender-image")).toBeTruthy();
-      expect(screen.getByTestId("avatar-check").querySelector("svg")).toBeTruthy();
+      expect(screen.queryByTestId("avatar-check")).toBeNull();
+      expect(flipper.className).not.toContain("preserve-3d");
 
       const props = {
         message,
@@ -113,10 +115,19 @@ describe("selecting on a phone flips the circle", () => {
       rerender(<MessageListItem {...props} isBulkSelected />);
       expect(screen.getByTestId("avatar-flipper").dataset.flipped).toBe("true");
       expect(screen.getByTestId("avatar-flipper").className).toContain("[transform:rotateY(180deg)]");
+      expect(screen.getByTestId("avatar-flipper").className).toContain("preserve-3d");
+      expect(screen.getByTestId("avatar-check").querySelector("svg")).toBeTruthy();
       expect(screen.getByRole("button", { name: "Deselect" }).getAttribute("aria-pressed")).toBe("true");
 
+      vi.useFakeTimers();
       rerender(<MessageListItem {...props} isBulkSelected={false} />);
       expect(screen.getByTestId("avatar-flipper").dataset.flipped).toBe("false");
+      // The back face stays while it turns back, then the 3D goes.
+      expect(screen.getByTestId("avatar-check")).toBeTruthy();
+      act(() => vi.advanceTimersByTime(1000));
+      expect(screen.queryByTestId("avatar-check")).toBeNull();
+      expect(screen.getByTestId("avatar-flipper").className).not.toContain("preserve-3d");
+      vi.useRealTimers();
     } finally {
       senderImage.value = undefined;
     }
