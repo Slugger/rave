@@ -1967,7 +1967,12 @@
     "renderer": {
       "clipped": "[Mensaje recortado por su longitud]",
       "emailContent": "Contenido del correo",
-      "printable": "Correo para imprimir"
+      "printable": "Correo para imprimir",
+      "zoomedToFit": "Reducido para ajustarse",
+      "doubleTapToZoom": "toca dos veces para ampliar",
+      "actualSize": "Tamaño real",
+      "fitToWidth": "Ajustar al ancho",
+      "zoomLevel": "{percent} %"
     },
     "quote": {
       "wrote": "El {date}, {from} escribió:",

@@ -1967,7 +1967,12 @@
     "renderer": {
       "clipped": "[Message tronqué en raison de sa longueur]",
       "emailContent": "Contenu de l’e-mail",
-      "printable": "E-mail imprimable"
+      "printable": "E-mail imprimable",
+      "zoomedToFit": "Réduit pour tenir",
+      "doubleTapToZoom": "touchez deux fois pour zoomer",
+      "actualSize": "Taille réelle",
+      "fitToWidth": "Ajuster à la largeur",
+      "zoomLevel": "{percent} %"
     },
     "quote": {
       "wrote": "Le {date}, {from} a écrit :",

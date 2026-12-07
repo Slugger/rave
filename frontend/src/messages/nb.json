@@ -1967,7 +1967,12 @@
     "renderer": {
       "clipped": "[Meldingen er forkortet på grunn av lengden]",
       "emailContent": "E-postinnhold",
-      "printable": "Utskriftsvennlig e-post"
+      "printable": "Utskriftsvennlig e-post",
+      "zoomedToFit": "Forminsket for å passe",
+      "doubleTapToZoom": "dobbelttrykk for å zoome",
+      "actualSize": "Faktisk størrelse",
+      "fitToWidth": "Tilpass bredden",
+      "zoomLevel": "{percent} %"
     },
     "quote": {
       "wrote": "{date} skrev {from}:",

@@ -19,6 +19,7 @@ import {
   type ScrollBox,
 } from "@/lib/swipe";
 import { cn } from "@/lib/utils";
+import { MAIL_ZOOM_EVENT } from "@/lib/mailZoom";
 import { useTranslations } from "@/lib/i18n";
 
 /** How long the message takes to slide out, come in or spring back (ms). */
@@ -136,9 +137,12 @@ export function ReaderSwipe({
     // Images can make a mail wider after it loaded.
     frameDoc.addEventListener("load", update, true);
     frameDoc.addEventListener("touchend", update, { passive: true });
+    // So does zooming it (pinch, double tap, fit to width).
+    frameDoc.addEventListener(MAIL_ZOOM_EVENT, update);
     return () => {
       frameDoc.removeEventListener("load", update, true);
       frameDoc.removeEventListener("touchend", update);
+      frameDoc.removeEventListener(MAIL_ZOOM_EVENT, update);
     };
   }, [frameDoc]);
 

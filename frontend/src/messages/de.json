@@ -1967,7 +1967,12 @@
     "renderer": {
       "clipped": "[Nachricht wegen ihrer Länge gekürzt]",
       "emailContent": "E-Mail-Inhalt",
-      "printable": "Druckbare E-Mail"
+      "printable": "Druckbare E-Mail",
+      "zoomedToFit": "An Breite angepasst",
+      "doubleTapToZoom": "zum Zoomen doppelt tippen",
+      "actualSize": "Originalgröße",
+      "fitToWidth": "An Breite anpassen",
+      "zoomLevel": "{percent} %"
     },
     "quote": {
       "wrote": "Am {date} schrieb {from}:",

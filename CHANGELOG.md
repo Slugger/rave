@@ -6,6 +6,19 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Wide HTML mails fit the reading pane**: a newsletter built with fixed-width tables (typically
+  600 px) that is wider than the pane is shrunk to fit it, as Gmail and Apple Mail do, instead of
+  scrolling sideways; never below 50 %, beyond which it scrolls as before. Mails that fit are left
+  as they are. On a phone, pinch with two fingers to zoom between fit and 200 % around the fingers,
+  and double-tap to switch between fit and 100 % at the tapped spot; zoomed in, the mail pans
+  sideways and swipes between messages work at its edges as for other wide mails. A slim line above
+  the mail says it was zoomed to fit, with a button for actual size / fit to width. Rave does this
+  from its own page through the iframe's same-origin access (CSS `zoom` on the mail's body, touch
+  listeners on its document); the sandbox and the mail's CSP are unchanged and nothing runs in the
+  mail.
+
 ## [0.8.1] – 2026-12-07
 
 ### Upgrading

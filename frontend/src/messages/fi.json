@@ -1967,7 +1967,12 @@
     "renderer": {
       "clipped": "[Viesti on lyhennetty pituuden vuoksi]",
       "emailContent": "Sähköpostin sisältö",
-      "printable": "Tulostettava sähköposti"
+      "printable": "Tulostettava sähköposti",
+      "zoomedToFit": "Pienennetty sopimaan",
+      "doubleTapToZoom": "kaksoisnapauta zoomataksesi",
+      "actualSize": "Todellinen koko",
+      "fitToWidth": "Sovita leveyteen",
+      "zoomLevel": "{percent} %"
     },
     "quote": {
       "wrote": "{from} kirjoitti {date}:",

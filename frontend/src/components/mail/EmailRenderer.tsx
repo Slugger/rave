@@ -11,7 +11,11 @@ import { markSearchTerms, searchTermPattern } from "@/lib/highlight";
 import { isWebcalHref } from "@/lib/webcal";
 import { useSubscriptionDialog } from "@/hooks/useCalendarSubscriptions";
 
+import { sameScale } from "@/lib/mailZoom";
+import { ZoomIn } from "lucide-react";
+
 import { LinkifiedText } from "./LinkifiedText";
+import { attachMailZoom, type MailZoomController, type MailZoomView } from "./mailZoomFrame";
 export { hasRemoteResources } from "@/lib/remoteResources";
 
 interface EmailRendererProps {
@@ -147,6 +151,14 @@ export function EmailRenderer({
   // Compute a stable key for the iframe — when this changes, React remounts the iframe
   const iframeKey = `${shouldInvert ? "inverted" : "normal"}-${isDark ? "dark" : "light"}-${blockRemoteResources}`;
 
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const zoomRef = useRef<MailZoomController | null>(null);
+  // The mail's zoom, once its iframe loaded (null for plain text and before).
+  const [zoom, setZoom] = useState<MailZoomView | null>(null);
+  const [coarsePointer] = useState(
+    () => typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches,
+  );
+
   const handleIframeLoad = useCallback(() => {
     const iframe = iframeRef.current;
     if (!iframe) return;
@@ -175,47 +187,32 @@ export function EmailRenderer({
           useSubscriptionDialog.getState().openNew(href!.trim());
         });
 
-        // Use the container height as a minimum so email bg fills the pane
-        const containerHeight = iframe.parentElement?.clientHeight ?? 0;
-        let lastHeight = 0;
-        const updateHeight = () => {
-          const docEl = doc?.documentElement;
-          const contentHeight = Math.max(
-            body.scrollHeight,
-            body.offsetHeight,
-            docEl?.clientHeight ?? 0,
-            docEl?.scrollHeight ?? 0,
-            docEl?.offsetHeight ?? 0
-          );
-          const height = Math.max(contentHeight, containerHeight);
-
-          if (Math.abs(height - lastHeight) > 2) {
-            iframe.style.height = `${height}px`;
-            lastHeight = height;
-          }
-        };
-
-        updateHeight();
-
-        const images = body.querySelectorAll("img");
-        images.forEach((img) => {
-          if (!img.complete) {
-            img.addEventListener("load", updateHeight);
-            img.addEventListener("error", updateHeight);
-          }
+        // The iframe's height (at least the pane's, so the mail's background
+        // fills it), and a mail wider than the pane shrunk to fit it, with
+        // pinch and double-tap zoom (see mailZoomFrame.ts).
+        zoomRef.current?.destroy();
+        zoomRef.current = attachMailZoom({
+          iframe,
+          doc: doc!,
+          scroller: scrollerRef.current,
+          onChange: (view) =>
+            setZoom((prev) =>
+              prev && sameScale(prev.fit, view.fit) && sameScale(prev.scale, view.scale) ? prev : view,
+            ),
         });
-
-        if (typeof ResizeObserver !== "undefined") {
-          const resizeObserver = new ResizeObserver(() => {
-            updateHeight();
-          });
-          resizeObserver.observe(body);
-        }
       }
     } catch {
       iframe.style.height = "600px";
     }
   }, []);
+
+  useEffect(
+    () => () => {
+      zoomRef.current?.destroy();
+      zoomRef.current = null;
+    },
+    [],
+  );
 
   // A search changed while the message is open: mark its terms instead.
   useEffect(() => {
@@ -556,6 +553,14 @@ export function EmailRenderer({
 </html>`;
   }, [html, imageProxyOn, blockRemoteResources, emailTheme, shouldInvert, isDark, clippedNotice]);
 
+  // A mail shrunk to fit (or zoomed by the reader): say so, with a toggle.
+  const showZoom = !!wrappedHtml && !!zoom && (zoom.fit < 1 || !sameScale(zoom.scale, zoom.fit));
+  const atFit = !!zoom && sameScale(zoom.scale, zoom.fit);
+  // The hint row takes height from the scroller: the iframe's minimum follows.
+  useEffect(() => {
+    zoomRef.current?.refit();
+  }, [showZoom]);
+
   const surface: "html" | "text" | "empty" = wrappedHtml ? "html" : text ? "text" : "empty";
   const textSignature = text ? `${text.length}:${text}` : null;
 
@@ -592,62 +597,89 @@ export function EmailRenderer({
 
   if (wrappedHtml) {
     return (
-      <div className="h-full w-full overflow-auto bg-background">
-        {/*
-         * SECURITY: iframe sandbox attribute rationale
-         *
-         * allow-same-origin — Required so the parent can access iframe.contentDocument
-         *   to measure content height (ResizeObserver, scrollHeight), attach image
-         *   load listeners, and dynamically resize the iframe. Without it, the
-         *   browser blocks all cross-document DOM access and the auto-height logic
-         *   in handleIframeLoad breaks entirely.
-         *
-         * allow-popups / allow-popups-to-escape-sandbox — Lets mailto: and http(s)
-         *   links open in new tabs/windows as users expect.
-         *
-         * RISK: allow-same-origin combined with allow-scripts would let embedded
-         *   content access the parent page's cookies, localStorage, and DOM — a
-         *   full same-origin escalation. This is safe ONLY because allow-scripts
-         *   is deliberately omitted: the sandbox blocks all script execution
-         *   (<script> tags, inline handlers, javascript: URLs, etc.), so even if
-         *   email HTML contains malicious JS it cannot run.
-         *
-         * If a future browser bug or spec change weakens the script-blocking
-         *   guarantee, this would become exploitable. Mitigations considered:
-         *
-         *   - Removing allow-same-origin and using postMessage for height: would
-         *     require injecting a <script> into srcdoc (reintroducing allow-scripts),
-         *     which is strictly worse — it trades a theoretical risk for a concrete one.
-         *
-         *   - Serving email HTML from a separate origin (e.g., blob: URL on a
-         *     different subdomain): adds deployment complexity and CORS overhead
-         *     for marginal benefit given the current sandbox guarantees.
-         *
-         *   - Using shadow DOM instead of an iframe: does not provide the same
-         *     style/script isolation as the sandbox attribute.
-         *
-         * Conclusion: the current sandbox="allow-popups allow-popups-to-escape-sandbox
-         *   allow-same-origin" (without allow-scripts) is the best tradeoff. It
-         *   provides full script isolation while preserving the DOM access needed
-         *   for responsive iframe sizing. Re-evaluate if the HTML Sandbox spec
-         *   changes or if we move to a separate-origin rendering service.
-         */}
-        <iframe
-          key={iframeKey}
-          ref={iframeRef}
-          scrolling="no"
-          sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"
-          referrerPolicy="no-referrer"
-          srcDoc={wrappedHtml}
-          className="w-full border-none"
-          style={{
-            minHeight: "100%",
-            // A light message kept light in the dark theme, dimmed against glare.
-            filter: dimLight && emailDim < 1 ? `brightness(${emailDim})` : undefined,
-          }}
-          title={t("emailContent")}
-          onLoad={handleIframeLoad}
-        />
+      <div className="flex h-full w-full flex-col bg-background">
+        {showZoom && (
+          <div
+            data-testid="email-zoom-hint"
+            className="flex shrink-0 items-center gap-1.5 border-b border-border/60 px-3 py-0.5 text-[11px] text-muted-foreground"
+          >
+            <ZoomIn className="size-3 shrink-0" aria-hidden />
+            <span className="min-w-0 truncate">
+              {atFit
+                ? coarsePointer
+                  ? `${t("zoomedToFit")} · ${t("doubleTapToZoom")}`
+                  : t("zoomedToFit")
+                : t("zoomLevel", { percent: Math.round(zoom!.scale * 100) })}
+            </span>
+            <button
+              type="button"
+              onClick={() => zoomRef.current?.toggle()}
+              className="ml-auto shrink-0 rounded px-1.5 py-0.5 font-medium transition-colors hover:bg-accent hover:text-foreground active:bg-accent/70"
+            >
+              {atFit ? t("actualSize") : t("fitToWidth")}
+            </button>
+          </div>
+        )}
+        <div ref={scrollerRef} className="min-h-0 w-full flex-1 overflow-auto">
+          {/*
+           * SECURITY: iframe sandbox attribute rationale
+           *
+           * allow-same-origin — Required so the parent can access iframe.contentDocument
+           *   to measure content height (ResizeObserver, scrollHeight), attach image
+           *   load listeners, and dynamically resize the iframe. Fit-to-width and
+           *   pinch / double-tap zoom (mailZoomFrame.ts) use the same access: Rave's
+           *   own code sets `zoom` on the mail's body and listens to its touch events;
+           *   nothing runs inside the mail. Without it, the
+           *   browser blocks all cross-document DOM access and the auto-height logic
+           *   in handleIframeLoad breaks entirely.
+           *
+           * allow-popups / allow-popups-to-escape-sandbox — Lets mailto: and http(s)
+           *   links open in new tabs/windows as users expect.
+           *
+           * RISK: allow-same-origin combined with allow-scripts would let embedded
+           *   content access the parent page's cookies, localStorage, and DOM — a
+           *   full same-origin escalation. This is safe ONLY because allow-scripts
+           *   is deliberately omitted: the sandbox blocks all script execution
+           *   (<script> tags, inline handlers, javascript: URLs, etc.), so even if
+           *   email HTML contains malicious JS it cannot run.
+           *
+           * If a future browser bug or spec change weakens the script-blocking
+           *   guarantee, this would become exploitable. Mitigations considered:
+           *
+           *   - Removing allow-same-origin and using postMessage for height: would
+           *     require injecting a <script> into srcdoc (reintroducing allow-scripts),
+           *     which is strictly worse — it trades a theoretical risk for a concrete one.
+           *
+           *   - Serving email HTML from a separate origin (e.g., blob: URL on a
+           *     different subdomain): adds deployment complexity and CORS overhead
+           *     for marginal benefit given the current sandbox guarantees.
+           *
+           *   - Using shadow DOM instead of an iframe: does not provide the same
+           *     style/script isolation as the sandbox attribute.
+           *
+           * Conclusion: the current sandbox="allow-popups allow-popups-to-escape-sandbox
+           *   allow-same-origin" (without allow-scripts) is the best tradeoff. It
+           *   provides full script isolation while preserving the DOM access needed
+           *   for responsive iframe sizing. Re-evaluate if the HTML Sandbox spec
+           *   changes or if we move to a separate-origin rendering service.
+           */}
+          <iframe
+            key={iframeKey}
+            ref={iframeRef}
+            scrolling="no"
+            sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"
+            referrerPolicy="no-referrer"
+            srcDoc={wrappedHtml}
+            className="w-full border-none"
+            style={{
+              minHeight: "100%",
+              // A light message kept light in the dark theme, dimmed against glare.
+              filter: dimLight && emailDim < 1 ? `brightness(${emailDim})` : undefined,
+            }}
+            title={t("emailContent")}
+            onLoad={handleIframeLoad}
+          />
+        </div>
       </div>
     );
   }

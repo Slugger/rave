@@ -1967,7 +1967,12 @@
     "renderer": {
       "clipped": "[Bericht ingekort vanwege lengte]",
       "emailContent": "Inhoud van e-mail",
-      "printable": "Afdrukbare e-mail"
+      "printable": "Afdrukbare e-mail",
+      "zoomedToFit": "Verkleind om te passen",
+      "doubleTapToZoom": "tik twee keer om te zoomen",
+      "actualSize": "Werkelijke grootte",
+      "fitToWidth": "Aanpassen aan breedte",
+      "zoomLevel": "{percent}%"
     },
     "quote": {
       "wrote": "Op {date} schreef {from}:",

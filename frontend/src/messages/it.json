@@ -1967,7 +1967,12 @@
     "renderer": {
       "clipped": "[Messaggio troncato perché troppo lungo]",
       "emailContent": "Contenuto dell'email",
-      "printable": "Email stampabile"
+      "printable": "Email stampabile",
+      "zoomedToFit": "Ridotto per adattarsi",
+      "doubleTapToZoom": "tocca due volte per ingrandire",
+      "actualSize": "Dimensioni reali",
+      "fitToWidth": "Adatta alla larghezza",
+      "zoomLevel": "{percent}%"
     },
     "quote": {
       "wrote": "Il giorno {date}, {from} ha scritto:",

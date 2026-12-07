@@ -1967,7 +1967,12 @@
     "renderer": {
       "clipped": "[Beskeden er afkortet på grund af længden]",
       "emailContent": "Mailens indhold",
-      "printable": "Udskriftsvenlig mail"
+      "printable": "Udskriftsvenlig mail",
+      "zoomedToFit": "Formindsket så det passer",
+      "doubleTapToZoom": "dobbelttryk for at zoome",
+      "actualSize": "Faktisk størrelse",
+      "fitToWidth": "Tilpas til bredden",
+      "zoomLevel": "{percent} %"
     },
     "quote": {
       "wrote": "{date} skrev {from}:",

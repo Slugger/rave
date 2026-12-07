@@ -1967,7 +1967,12 @@
     "renderer": {
       "clipped": "[Meddelandet har kortats eftersom det är för långt]",
       "emailContent": "E-postinnehåll",
-      "printable": "Utskrivbart meddelande"
+      "printable": "Utskrivbart meddelande",
+      "zoomedToFit": "Förminskat för att passa",
+      "doubleTapToZoom": "dubbeltryck för att zooma",
+      "actualSize": "Verklig storlek",
+      "fitToWidth": "Anpassa till bredd",
+      "zoomLevel": "{percent} %"
     },
     "quote": {
       "wrote": "Den {date} skrev {from}:",
