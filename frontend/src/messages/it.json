@@ -164,7 +164,19 @@
       "lightEmailsShow": "Come progettata",
       "lightEmailsInvert": "Rendi scura",
       "emailDim": "Livello di attenuazione",
-      "emailDimDescription": "Con quale luminosità viene mostrata la posta chiara, su questo dispositivo (gli schermi sono diversi)."
+      "emailDimDescription": "Con quale luminosità viene mostrata la posta chiara, su questo dispositivo (gli schermi sono diversi).",
+      "senderImagesSection": "Mittenti",
+      "senderImages": "Immagini dei mittenti",
+      "senderImagesDescription": "Immagini accanto ai mittenti, dalla prima fonte che ne ha una. Questo server le scarica e le conserva; il tuo browser non contatta mai nessun altro.",
+      "senderImagesContacts": "Foto dei tuoi contatti",
+      "senderImagesBimi": "Loghi dei marchi (BIMI), solo per i domini che bloccano le email contraffatte",
+      "senderImagesGravatar": "Gravatar e Libravatar",
+      "senderImagesFavicon": "Icone dei siti dei domini aziendali",
+      "senderImagesServerOff": "Questo server non cerca immagini, quindi vengono mostrate solo le foto dei tuoi contatti.",
+      "listAvatars": "Mostra i cerchi dei mittenti nell'elenco dei messaggi",
+      "listAvatarsDescription": "L'immagine del mittente o una lettera colorata all'inizio di ogni riga.",
+      "listAvatarsPhone": "Sui telefoni",
+      "listAvatarsWide": "Sugli schermi più larghi"
     },
     "composing": {
       "title": "Scrittura",
@@ -1290,6 +1302,16 @@
         "label": "Passkey per la verifica in due passaggi",
         "description": "Conferma gli accessi con una passkey dopo la password",
         "keywords": "2fa, due fattori, due passaggi, mfa, webauthn, fido, bitwarden, 1password, chiave di sicurezza, chiave hardware, yubikey"
+      },
+      "senderImages": {
+        "label": "Immagini dei mittenti",
+        "description": "Foto dei contatti, loghi dei marchi, Gravatar e icone dei siti accanto ai mittenti",
+        "keywords": "avatar, immagine del mittente, immagine del profilo, foto, logo, BIMI, Gravatar, Libravatar, favicon, icona"
+      },
+      "listAvatars": {
+        "label": "Mostra i cerchi dei mittenti nell'elenco dei messaggi",
+        "description": "Sui telefoni e sugli schermi più larghi",
+        "keywords": "avatar, cerchio, iniziali, lettera, immagine del mittente, elenco messaggi"
       }
     },
     "mailbox": {

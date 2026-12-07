@@ -165,7 +165,7 @@ async fn get_text(client: &reqwest::Client, url: &str) -> Option<String> {
 /// A domain we may put into URLs and DNS names: letters, digits, dots, dashes,
 /// and not an IP address in any spelling (reqwest connects to an IP literal
 /// without asking the guarded resolver, and `0x7f.1` or `127.1` parse as IPv4).
-fn valid_domain(domain: &str) -> bool {
+pub(crate) fn valid_domain(domain: &str) -> bool {
     let last = domain.rsplit('.').next().unwrap_or("");
     let looks_numeric = last.chars().all(|c| c.is_ascii_digit()) || last.to_ascii_lowercase().starts_with("0x");
     domain.parse::<std::net::IpAddr>().is_err()
@@ -249,15 +249,30 @@ pub mod srv {
         })
     }
 
+    #[cfg(test)]
     pub fn query(id: u16, name: &str) -> Vec<u8> {
+        query_typed(id, name, 33)
+    }
+
+    /// A query for `qtype` (33 SRV, 16 TXT). TXT queries announce EDNS0 with a
+    /// 1232-byte UDP payload, so DMARC and BIMI records over 512 bytes fit.
+    pub fn query_typed(id: u16, name: &str, qtype: u16) -> Vec<u8> {
+        let edns = qtype == 16;
         let mut q = Vec::with_capacity(64);
         q.extend_from_slice(&id.to_be_bytes());
-        q.extend_from_slice(&[0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0]); // RD, 1 question
+        // RD, 1 question, and the OPT record as additional for EDNS0.
+        q.extend_from_slice(&[0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, u8::from(edns)]);
         for label in name.trim_end_matches('.').split('.') {
             q.push(label.len() as u8);
             q.extend_from_slice(label.as_bytes());
         }
-        q.extend_from_slice(&[0, 0, 33, 0, 1]); // root, QTYPE SRV, QCLASS IN
+        q.push(0); // root
+        q.extend_from_slice(&qtype.to_be_bytes());
+        q.extend_from_slice(&[0, 1]); // QCLASS IN
+        if edns {
+            // OPT: root name, type 41, payload 1232, no extended flags, no data.
+            q.extend_from_slice(&[0, 0, 41, 0x04, 0xD0, 0, 0, 0, 0, 0, 0]);
+        }
         q
     }
 
@@ -316,17 +331,83 @@ pub mod srv {
     }
 
     pub async fn lookup(name: &str) -> Option<(String, u16)> {
-        let server = nameserver()?;
+        let (id, msg) = exchange(name, 33).await.ok()?;
+        parse(id, &msg)
+    }
+
+    /// Why a TXT lookup gave no answer: the name has none (NXDOMAIN or no TXT),
+    /// or the lookup itself failed (no resolver, timeout, truncated, SERVFAIL).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum TxtError {
+        Failed,
+    }
+
+    /// The TXT records at `name`, each with its strings joined. `Ok(vec![])`
+    /// when there are none (NXDOMAIN or NOERROR without TXT).
+    pub async fn txt(name: &str) -> Result<Vec<String>, TxtError> {
+        let (id, msg) = exchange(name, 16).await.map_err(|_| TxtError::Failed)?;
+        parse_txt(id, &msg)
+    }
+
+    async fn exchange(name: &str, qtype: u16) -> Result<(u16, Vec<u8>), ()> {
+        let server = nameserver().ok_or(())?;
         let bind = if server.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
-        let sock = tokio::net::UdpSocket::bind(bind).await.ok()?;
+        let sock = tokio::net::UdpSocket::bind(bind).await.map_err(|_| ())?;
         let id: u16 = rand::random();
-        sock.send_to(&query(id, name), server).await.ok()?;
+        sock.send_to(&query_typed(id, name, qtype), server).await.map_err(|_| ())?;
         let mut buf = vec![0u8; 1500];
-        let (n, from) = tokio::time::timeout(Duration::from_secs(3), sock.recv_from(&mut buf)).await.ok()?.ok()?;
+        let (n, from) = tokio::time::timeout(Duration::from_secs(3), sock.recv_from(&mut buf))
+            .await
+            .map_err(|_| ())?
+            .map_err(|_| ())?;
         if from != server {
-            return None;
+            return Err(());
         }
-        parse(id, &buf[..n])
+        buf.truncate(n);
+        Ok((id, buf))
+    }
+
+    /// The TXT answers of a response (see [`txt`]).
+    pub fn parse_txt(id: u16, msg: &[u8]) -> Result<Vec<String>, TxtError> {
+        if msg.len() < 12 || u16::from_be_bytes([msg[0], msg[1]]) != id {
+            return Err(TxtError::Failed);
+        }
+        // Truncated: the records did not fit; better none than half of them.
+        if msg[2] & 0x02 != 0 {
+            return Err(TxtError::Failed);
+        }
+        match msg[3] & 0x0f {
+            0 => {}
+            3 => return Ok(Vec::new()), // NXDOMAIN
+            _ => return Err(TxtError::Failed),
+        }
+        let qd = u16::from_be_bytes([msg[4], msg[5]]);
+        let an = u16::from_be_bytes([msg[6], msg[7]]);
+        let mut pos = 12;
+        for _ in 0..qd {
+            pos = read_name(msg, pos).ok_or(TxtError::Failed)?.1 + 4;
+        }
+        let mut out = Vec::new();
+        for _ in 0..an {
+            let (_, p) = read_name(msg, pos).ok_or(TxtError::Failed)?;
+            let field = |i: usize| msg.get(i).copied().ok_or(TxtError::Failed);
+            let rtype = u16::from_be_bytes([field(p)?, field(p + 1)?]);
+            let rdlen = u16::from_be_bytes([field(p + 8)?, field(p + 9)?]) as usize;
+            let rdata = p + 10;
+            let data = msg.get(rdata..rdata + rdlen).ok_or(TxtError::Failed)?;
+            if rtype == 16 {
+                let mut text = Vec::new();
+                let mut i = 0;
+                while i < data.len() {
+                    let len = data[i] as usize;
+                    text.extend_from_slice(data.get(i + 1..i + 1 + len).ok_or(TxtError::Failed)?);
+                    i += 1 + len;
+                }
+                out.push(String::from_utf8_lossy(&text).into_owned());
+            }
+            pos = rdata + rdlen;
+        }
+        Ok(out)
     }
 }
 
@@ -423,6 +504,45 @@ mod tests {
         }
         assert_eq!(srv::parse(id, &msg), Some(("imap.example.com".to_string(), 993)));
         assert_eq!(srv::parse(id + 1, &msg), None, "another query's answer");
+    }
+
+    #[test]
+    fn txt_answers_are_parsed() {
+        let id = 0x4321;
+        let query = srv::query_typed(id, "_dmarc.example.com", 16);
+        assert_eq!(query[11], 1, "EDNS0 announced");
+        assert_eq!(&query[query.len() - 11..query.len() - 8], &[0, 0, 41]);
+        // The answer: the question without the OPT record, then the TXT records.
+        let mut msg = query[..query.len() - 11].to_vec();
+        msg[2] = 0x81;
+        msg[3] = 0x80;
+        msg[7] = 2;
+        msg[11] = 0;
+        for strings in [vec!["v=DMARC1; p=reject;", " pct=100"], vec!["other"]] {
+            msg.extend_from_slice(&[0xc0, 12, 0, 16, 0, 1, 0, 0, 0, 60]);
+            let mut rdata = Vec::new();
+            for s in strings {
+                rdata.push(s.len() as u8);
+                rdata.extend_from_slice(s.as_bytes());
+            }
+            msg.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+            msg.extend_from_slice(&rdata);
+        }
+        assert_eq!(srv::parse_txt(id, &msg).unwrap(), vec!["v=DMARC1; p=reject; pct=100".to_string(), "other".to_string()]);
+        assert!(srv::parse_txt(id + 1, &msg).is_err(), "another query's answer");
+        let mut truncated = msg.clone();
+        truncated[2] |= 0x02;
+        assert!(srv::parse_txt(id, &truncated).is_err(), "truncated");
+        let mut nx = msg[..query.len() - 11].to_vec();
+        nx[3] = 0x83;
+        nx[7] = 0;
+        assert_eq!(srv::parse_txt(id, &nx).unwrap(), Vec::<String>::new(), "NXDOMAIN: no records");
+        let mut servfail = nx.clone();
+        servfail[3] = 0x82;
+        assert!(srv::parse_txt(id, &servfail).is_err());
+        let mut cut = msg.clone();
+        cut.truncate(cut.len() - 3);
+        assert!(srv::parse_txt(id, &cut).is_err(), "cut short");
     }
 
     /// Against the real internet: `cargo test autoconfig_live -- --ignored`.

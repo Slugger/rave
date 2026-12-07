@@ -15,6 +15,7 @@ mod folder_cipher;
 mod folder_kind;
 mod healthcheck;
 mod image_proxy;
+mod avatars;
 mod inline_parts;
 mod imap;
 mod imap_utf7;
@@ -397,12 +398,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Privacy image proxy (remote images in mail), with a daily prune of images
     // nobody has looked at for 60 days.
-    if config.image_proxy_enabled {
+    // Sender images use the proxy's client and cache, also when remote images
+    // in mail are not proxied.
+    if config.image_proxy_enabled || config.avatars_enabled {
         let proxy = Arc::new(
             image_proxy::ImageProxy::new(&config.data_dir, config.image_prefetch_days)?
                 .with_gate(db_pool_manager.gate().clone()),
         );
-        image_proxy::install(Arc::clone(&proxy));
+        if config.image_proxy_enabled {
+            image_proxy::install(Arc::clone(&proxy));
+        }
+        if config.avatars_enabled {
+            avatars::install(Arc::new(avatars::AvatarService::new(Arc::clone(&proxy))));
+            tracing::info!("Sender images enabled");
+        }
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(24 * 3600));
             loop {
@@ -410,7 +419,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 proxy.prune(Duration::from_secs(60 * 24 * 3600)).await;
             }
         });
-        tracing::info!(prefetch_days = config.image_prefetch_days, "Image proxy enabled");
+        if config.image_proxy_enabled {
+            tracing::info!(prefetch_days = config.image_prefetch_days, "Image proxy enabled");
+        }
     }
 
     // Build the passkey service (disabled when RP_ID / RP_ORIGIN are not set).

@@ -46,6 +46,11 @@ export interface DisplayPreferences {
   keyboard_shortcuts?: ShortcutPresetId;
   /** Quick filter chips shown above the list (lib/quickFilters.ts): null = all, "" = none, else a comma list. */
   quick_filters?: string | null;
+  /** Where sender images come from (lib/senderImages.ts): a comma list, "" = none. */
+  sender_images?: string;
+  /** Sender circles in the message list: phones (default on), wider layouts (default off). */
+  list_avatars_phone?: boolean;
+  list_avatars_wide?: boolean;
 }
 
 interface UpdateDisplayPreferences {
@@ -77,6 +82,9 @@ interface UpdateDisplayPreferences {
   keyboard_shortcuts?: ShortcutPresetId;
   /** null goes back to the default (all chips). */
   quick_filters?: string | null;
+  sender_images?: string;
+  list_avatars_phone?: boolean;
+  list_avatars_wide?: boolean;
 }
 
 /** Tabs shown next to Mail on phones until the user chooses (Settings › Mobile). */

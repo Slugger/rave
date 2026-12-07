@@ -3,6 +3,7 @@ pub mod app_tokens;
 pub mod attachments;
 pub mod badge;
 pub mod auth;
+pub mod avatars;
 pub mod mfa;
 pub mod calendar;
 pub mod calendar_caldav;
@@ -767,6 +768,8 @@ pub fn create_router(svc: AppServices) -> Router {
                 .put(identities::update_identity_handler)
                 .delete(identities::delete_identity_handler),
         )
+        .route("/avatars", get(avatars::lookup))
+        .route("/avatars/img/{key}", get(avatars::image))
         .route(
             "/settings/display",
             get(display_preferences::get_display_preferences)

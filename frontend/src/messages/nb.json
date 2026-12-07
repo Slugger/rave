@@ -164,7 +164,19 @@
       "lightEmailsShow": "Som laget",
       "lightEmailsInvert": "Gjør mørk",
       "emailDim": "Dempingsnivå",
-      "emailDimDescription": "Hvor lys lys e-post vises på denne enheten (skjermer er forskjellige)."
+      "emailDimDescription": "Hvor lys lys e-post vises på denne enheten (skjermer er forskjellige).",
+      "senderImagesSection": "Avsendere",
+      "senderImages": "Avsenderbilder",
+      "senderImagesDescription": "Bilder ved siden av avsendere, fra den første kilden som har et. Denne serveren henter og lagrer dem; nettleseren din kontakter aldri noen andre.",
+      "senderImagesContacts": "Bilder av kontaktene dine",
+      "senderImagesBimi": "Merkevarelogoer (BIMI), bare for domener som stopper forfalsket e-post",
+      "senderImagesGravatar": "Gravatar og Libravatar",
+      "senderImagesFavicon": "Nettstedsikoner for firmadomener",
+      "senderImagesServerOff": "Denne serveren henter ingen bilder, så bare bildene av kontaktene dine vises.",
+      "listAvatars": "Vis avsendersirkler i meldingslisten",
+      "listAvatarsDescription": "Avsenderens bilde eller en farget bokstav først på hver rad.",
+      "listAvatarsPhone": "På telefoner",
+      "listAvatarsWide": "På bredere skjermer"
     },
     "composing": {
       "title": "Skrive",
@@ -1290,6 +1302,16 @@
         "label": "Tilgangsnøkler for totrinnsbekreftelse",
         "description": "Bekreft pålogginger med en tilgangsnøkkel etter passordet",
         "keywords": "2fa, tofaktor, totrinnsbekreftelse, mfa, webauthn, fido, bitwarden, 1password, sikkerhetsnøkkel, maskinvarenøkkel, yubikey, passkey"
+      },
+      "senderImages": {
+        "label": "Avsenderbilder",
+        "description": "Kontaktbilder, merkevarelogoer, Gravatar og nettstedsikoner ved siden av avsendere",
+        "keywords": "avatar, avatarer, avsenderbilde, profilbilde, bilde, logo, BIMI, Gravatar, Libravatar, favicon, ikon"
+      },
+      "listAvatars": {
+        "label": "Vis avsendersirkler i meldingslisten",
+        "description": "På telefoner og bredere skjermer",
+        "keywords": "avatar, sirkel, initialer, bokstav, avsenderbilde, meldingsliste"
       }
     },
     "mailbox": {

@@ -164,7 +164,19 @@
       "lightEmailsShow": "Som de är",
       "lightEmailsInvert": "Gör mörka",
       "emailDim": "Dämpningsnivå",
-      "emailDimDescription": "Hur ljust ljusa mejl visas, på den här enheten (skärmar skiljer sig)."
+      "emailDimDescription": "Hur ljust ljusa mejl visas, på den här enheten (skärmar skiljer sig).",
+      "senderImagesSection": "Avsändare",
+      "senderImages": "Avsändarbilder",
+      "senderImagesDescription": "Bilder bredvid avsändare, från den första källan som har en. Den här servern hämtar och sparar dem; din webbläsare kontaktar aldrig någon annan.",
+      "senderImagesContacts": "Foton på dina kontakter",
+      "senderImagesBimi": "Varumärkeslogotyper (BIMI), bara för domäner som stoppar förfalskad e-post",
+      "senderImagesGravatar": "Gravatar och Libravatar",
+      "senderImagesFavicon": "Webbplatsikoner för företagsdomäner",
+      "senderImagesServerOff": "Den här servern hämtar inga bilder, så bara dina kontakters foton visas.",
+      "listAvatars": "Visa avsändarcirklar i meddelandelistan",
+      "listAvatarsDescription": "Avsändarens bild eller en färgad bokstav först på varje rad.",
+      "listAvatarsPhone": "På telefoner",
+      "listAvatarsWide": "På bredare skärmar"
     },
     "composing": {
       "title": "Skriva",
@@ -1290,6 +1302,16 @@
         "label": "Nycklar för tvåstegsverifiering",
         "description": "Bekräfta inloggningar med en nyckel efter lösenordet",
         "keywords": "2fa, tvåfaktorsautentisering, tvåstegsverifiering, mfa, webauthn, fido, bitwarden, 1password, säkerhetsnyckel, yubikey, passkey"
+      },
+      "senderImages": {
+        "label": "Avsändarbilder",
+        "description": "Kontaktfoton, varumärkeslogotyper, Gravatar och webbplatsikoner bredvid avsändare",
+        "keywords": "avatar, avatarer, avsändarbild, profilbild, foto, logotyp, BIMI, Gravatar, Libravatar, favicon, ikon"
+      },
+      "listAvatars": {
+        "label": "Visa avsändarcirklar i meddelandelistan",
+        "description": "På telefoner och bredare skärmar",
+        "keywords": "avatar, cirkel, initialer, bokstav, avsändarbild, meddelandelista"
       }
     },
     "mailbox": {

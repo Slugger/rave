@@ -11,6 +11,15 @@ import { useTranslations } from "@/lib/i18n";
 import { ResetButton, SegmentedControl, SettingsLoading, SettingsPage, SettingsRow, SettingsSection, selectClass } from "./SettingsUi";
 import { QUICK_FILTERS, parseQuickFilterSetting, quickFilterSetting } from "@/lib/quickFilters";
 import { DEFAULT_SHORTCUT_PRESET, SHORTCUT_PRESETS, isShortcutPreset, type ShortcutPresetId } from "@/lib/shortcuts/presets";
+import {
+  DEFAULT_SENDER_IMAGES,
+  SENDER_IMAGE_SOURCES,
+  parseSenderImages,
+  senderImagesSetting,
+  showListAvatars,
+  type SenderImageSource,
+} from "@/lib/senderImages";
+import { useServerCapability } from "@/hooks/usePgp";
 
 /** Mark-as-read choices: seconds, 0 = when opened, -1 = never. */
 const MARK_READ_SECONDS = [2, 5, 10];
@@ -26,6 +35,8 @@ export function ReadingSettings() {
   const tc = useTranslations("common");
   const ts = useTranslations("shortcuts");
   const tm = useTranslations("mailList");
+  const avatarsOnServer = useServerCapability("avatars", true);
+  const demo = useServerCapability("demo", false);
   const setShortcutPreset = (preset: ShortcutPresetId) => {
     // At once on this device; saved with the account for the others.
     useUiStore.getState().setShortcutPreset(preset);
@@ -46,6 +57,11 @@ export function ReadingSettings() {
     setEmailDim(DEFAULT_EMAIL_DIM);
     if (prefs?.quick_filters != null) updatePrefs.mutate({ quick_filters: null });
     if (prefs?.keyboard_shortcuts && prefs.keyboard_shortcuts !== DEFAULT_SHORTCUT_PRESET) setShortcutPreset(DEFAULT_SHORTCUT_PRESET);
+    const defaultSources = senderImagesSetting(DEFAULT_SENDER_IMAGES);
+    if (prefs?.sender_images != null && prefs.sender_images !== defaultSources) updatePrefs.mutate({ sender_images: defaultSources });
+    if (prefs?.list_avatars_phone === false || prefs?.list_avatars_wide === true) {
+      updatePrefs.mutate({ list_avatars_phone: true, list_avatars_wide: false });
+    }
   };
 
   if (isLoading) return <SettingsLoading label={t("loading")} />;
@@ -54,6 +70,15 @@ export function ReadingSettings() {
   // One setting: no chips = the row off; switched on again, all of them.
   const quickFilters = parseQuickFilterSetting(prefs.quick_filters);
   const quickFilterLabels = { unread: tm("filterUnread"), flagged: tm("filterStarred"), attachments: tm("filterAttachments") };
+  const senderImages = parseSenderImages(prefs.sender_images);
+  const senderImageLabels: Record<SenderImageSource, string> = {
+    contacts: t("senderImagesContacts"),
+    bimi: t("senderImagesBimi"),
+    gravatar: t("senderImagesGravatar"),
+    favicon: t("senderImagesFavicon"),
+  };
+  // Only contact photos where the server looks nothing up (AVATARS_ENABLED=false, the demo).
+  const serverSourcesOff = !avatarsOnServer || demo;
 
   return (
     <SettingsPage title={t("title")} description={t("description")}>
@@ -159,6 +184,62 @@ export function ReadingSettings() {
             onChange={(v) => layout.setMarkReadDelay(Number(v))}
           />
         </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection title={t("senderImagesSection")}>
+        <div>
+          <SettingsRow id="setting-sender-images" label={t("senderImages")} description={t("senderImagesDescription")} />
+          <fieldset className="-mt-2 px-4 pb-4">
+            <legend className="sr-only">{t("senderImages")}</legend>
+            <div className="flex flex-col gap-2">
+              {SENDER_IMAGE_SOURCES.map((source) => (
+                <label key={source} className="inline-flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={senderImages.includes(source)}
+                    disabled={source !== "contacts" && serverSourcesOff}
+                    onChange={(e) =>
+                      updatePrefs.mutate({
+                        sender_images: senderImagesSetting(
+                          e.target.checked ? [...senderImages, source] : senderImages.filter((x) => x !== source),
+                        ),
+                      })
+                    }
+                    className="rounded border-border"
+                  />
+                  {senderImageLabels[source]}
+                </label>
+              ))}
+            </div>
+            {serverSourcesOff && <p className="mt-2 text-xs text-muted-foreground">{t("senderImagesServerOff")}</p>}
+          </fieldset>
+        </div>
+        <div>
+          <SettingsRow id="setting-list-avatars" label={t("listAvatars")} description={t("listAvatarsDescription")} />
+          <fieldset className="-mt-2 px-4 pb-4">
+            <legend className="sr-only">{t("listAvatars")}</legend>
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
+              <label className="inline-flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={showListAvatars(prefs, true)}
+                  onChange={(e) => updatePrefs.mutate({ list_avatars_phone: e.target.checked })}
+                  className="rounded border-border"
+                />
+                {t("listAvatarsPhone")}
+              </label>
+              <label className="inline-flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={showListAvatars(prefs, false)}
+                  onChange={(e) => updatePrefs.mutate({ list_avatars_wide: e.target.checked })}
+                  className="rounded border-border"
+                />
+                {t("listAvatarsWide")}
+              </label>
+            </div>
+          </fieldset>
+        </div>
       </SettingsSection>
 
       <SettingsSection title={t("keyboard")}>

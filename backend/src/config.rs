@@ -109,6 +109,14 @@ pub struct AppConfig {
     #[serde(default)]
     pub image_proxy_enabled: bool,
 
+    /// Sender images in the message list and reading pane (`AVATARS_ENABLED`):
+    /// BIMI logos, Gravatar/Libravatar and site icons, each only when the user
+    /// turns that source on, fetched and cached by this server (the browser
+    /// contacts no one else). Set to false to never look any up; contact
+    /// photos are shown either way. Always off in the demo.
+    #[serde(default = "default_true")]
+    pub avatars_enabled: bool,
+
     /// Send a Content-Security-Policy with the web app's pages (inline scripts
     /// allowed by the hashes the frontend build writes to csp-hashes.json).
     /// Set to false to turn it off.
@@ -619,6 +627,7 @@ impl AppConfig {
         // No agents reading the shared demo mailbox (see crate::mcp).
         self.mcp_enabled = false;
         self.image_proxy_enabled = false;
+        self.avatars_enabled = false;
         self.link_proxy_enabled = false;
         self.pgp_enabled = false;
         self.google_client_id = None;
@@ -1124,6 +1133,7 @@ mod tests {
         assert_eq!((config.demo.max_body_kb, config.demo.sends_per_hour, config.demo.cookie_samesite.as_str()), (32, 20, "strict"));
         config.apply_demo_mode();
         assert!(!config.fetch_accounts_enabled && !config.identity_smtp_enabled && !config.pgp_enabled && !config.image_proxy_enabled);
+        assert!(!config.avatars_enabled, "sender images reach out");
         assert!(config.google_client_id.is_none() && config.native_push_relay.is_none() && config.user_directory_command.is_none());
         assert_eq!(config.smtp_host.as_deref(), Some(DEMO_SMTP_HOST));
         assert!(config.check_demo().unwrap_err().contains("DEMO_USER"));

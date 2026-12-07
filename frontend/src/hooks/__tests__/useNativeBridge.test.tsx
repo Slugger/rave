@@ -228,4 +228,26 @@ describe("the page inside the Android app", () => {
     expect(useUiStore.getState().selectedMessageUid).toBeNull();
     expect(handleBack()).toBe(false);
   });
+
+  it("Back from a message opened during a selection on a phone keeps the selection", () => {
+    phoneWidth(true);
+    const ui = useUiStore.getState();
+    act(() => {
+      ui.toggleBulkSelect(1);
+      ui.toggleBulkSelect(2);
+      // Opened anyway, e.g. from a notification.
+      ui.selectMessage(9);
+    });
+    expect(useUiStore.getState().mobilePanelView).toBe("reading");
+
+    expect(handleBack()).toBe(true);
+    expect(useUiStore.getState().selectedMessageUid).toBeNull();
+    expect(useUiStore.getState().selectedMessageUids).toEqual([1, 2]);
+    expect(useUiStore.getState().bulkSelectMode).toBe(true);
+
+    // Back again, in the list: now the selection ends.
+    expect(handleBack()).toBe(true);
+    expect(useUiStore.getState().selectedMessageUids).toEqual([]);
+    expect(handleBack()).toBe(false);
+  });
 });

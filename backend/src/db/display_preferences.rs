@@ -19,6 +19,58 @@ pub const DEFAULT_KEYBOARD_SHORTCUTS: &str = "gmail";
 /// in the order they are shown.
 pub const QUICK_FILTERS: &[&str] = &["unread", "flagged", "attachments"];
 
+/// Where sender images come from, in the order they are tried (frontend
+/// lib/senderImages.ts, backend crate::avatars). Stored in `user_meta`, not
+/// in a column of display_preferences, so no migration is needed.
+pub const SENDER_IMAGE_SOURCES: &[&str] = &["contacts", "bimi", "gravatar", "favicon"];
+pub const DEFAULT_SENDER_IMAGES: &str = "contacts,bimi";
+const META_SENDER_IMAGES: &str = "display.sender_images";
+const META_LIST_AVATARS_PHONE: &str = "display.list_avatars_phone";
+const META_LIST_AVATARS_WIDE: &str = "display.list_avatars_wide";
+
+/// Checks a sender image source list ("" = none) and returns it in canonical order.
+fn normalize_sender_images(value: &str) -> Result<String, String> {
+    let mut chosen = Vec::new();
+    for part in value.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        if !SENDER_IMAGE_SOURCES.contains(&part) {
+            return Err(format!("Invalid sender_images: {value}"));
+        }
+        chosen.push(part);
+    }
+    Ok(SENDER_IMAGE_SOURCES.iter().copied().filter(|f| chosen.contains(f)).collect::<Vec<_>>().join(","))
+}
+
+fn meta_get(conn: &Connection, key: &str) -> Result<Option<String>, String> {
+    match conn.query_row("SELECT value FROM user_meta WHERE key = ?1", [key], |r| r.get::<_, String>(0)) {
+        Ok(v) => Ok(Some(v)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(format!("Failed to get display preferences: {e}")),
+    }
+}
+
+fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
+    conn.execute("INSERT OR REPLACE INTO user_meta (key, value) VALUES (?1, ?2)", [key, value])
+        .map(|_| ())
+        .map_err(|e| format!("Failed to update display preferences: {e}"))
+}
+
+/// The sender image settings kept in `user_meta`, with their defaults.
+fn with_meta(conn: &Connection, mut prefs: DisplayPreferences) -> Result<DisplayPreferences, String> {
+    prefs.sender_images = meta_get(conn, META_SENDER_IMAGES)?
+        .and_then(|v| normalize_sender_images(&v).ok())
+        .unwrap_or_else(|| DEFAULT_SENDER_IMAGES.to_string());
+    prefs.list_avatars_phone = meta_get(conn, META_LIST_AVATARS_PHONE)?.is_none_or(|v| v != "0");
+    prefs.list_avatars_wide = meta_get(conn, META_LIST_AVATARS_WIDE)?.is_some_and(|v| v == "1");
+    Ok(prefs)
+}
+
+/// The sender image sources chosen (see SENDER_IMAGE_SOURCES).
+pub fn sender_images(conn: &Connection) -> Result<String, String> {
+    Ok(meta_get(conn, META_SENDER_IMAGES)?
+        .and_then(|v| normalize_sender_images(&v).ok())
+        .unwrap_or_else(|| DEFAULT_SENDER_IMAGES.to_string()))
+}
+
 /// Checks a quick filter list ("" = none, otherwise a comma list of
 /// QUICK_FILTERS) and returns it in canonical order without repeats.
 fn normalize_quick_filters(value: &str) -> Result<String, String> {
@@ -78,6 +130,12 @@ pub struct DisplayPreferences {
     /// The quick filter chips shown (V089): None = the default (all of
     /// QUICK_FILTERS), "" = none, otherwise a comma list of them.
     pub quick_filters: Option<String>,
+    /// Sender image sources, a comma list of SENDER_IMAGE_SOURCES ("" = none).
+    pub sender_images: String,
+    /// Sender circles in the message list on phones (default on) and in wide
+    /// layouts (default off).
+    pub list_avatars_phone: bool,
+    pub list_avatars_wide: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -123,6 +181,12 @@ pub struct UpdateDisplayPreferences {
     /// Some(None) (JSON null) goes back to the default.
     #[serde(default, deserialize_with = "deserialize_animation_mode_field")]
     pub quick_filters: Option<Option<String>>,
+    #[serde(default)]
+    pub sender_images: Option<String>,
+    #[serde(default)]
+    pub list_avatars_phone: Option<bool>,
+    #[serde(default)]
+    pub list_avatars_wide: Option<bool>,
 }
 
 fn deserialize_animation_mode_field<'de, D>(
@@ -205,11 +269,14 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 quick_filters: row
                     .get::<_, Option<String>>("quick_filters")?
                     .and_then(|v| normalize_quick_filters(&v).ok()),
+                sender_images: String::new(),
+                list_avatars_phone: true,
+                list_avatars_wide: false,
             })
         },
     );
 
-    match result {
+    let prefs = match result {
         Ok(prefs) => Ok(prefs),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(DisplayPreferences {
             density: "comfortable".to_string(),
@@ -240,9 +307,13 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             light_emails_dark: "dim".to_string(),
             keyboard_shortcuts: DEFAULT_KEYBOARD_SHORTCUTS.to_string(),
             quick_filters: None,
+            sender_images: String::new(),
+            list_avatars_phone: true,
+            list_avatars_wide: false,
         }),
         Err(e) => Err(format!("Failed to get display preferences: {e}")),
-    }
+    }?;
+    with_meta(conn, prefs)
 }
 
 /// Update the singleton display preferences row.
@@ -436,6 +507,17 @@ pub fn update_preferences(
         sets.push(format!("undo_send_delay = ?{idx}"));
         values.push(Box::new(delay));
         idx += 1;
+    }
+
+    // Kept in user_meta (checked before anything is written).
+    let sender_images = data.sender_images.as_deref().map(normalize_sender_images).transpose()?;
+    if let Some(v) = &sender_images {
+        meta_set(conn, META_SENDER_IMAGES, v)?;
+    }
+    for (key, value) in [(META_LIST_AVATARS_PHONE, data.list_avatars_phone), (META_LIST_AVATARS_WIDE, data.list_avatars_wide)] {
+        if let Some(on) = value {
+            meta_set(conn, key, if on { "1" } else { "0" })?;
+        }
     }
 
     if sets.is_empty() {
@@ -1203,5 +1285,31 @@ mod tests {
         }
         assert_eq!(get_preferences(&conn).unwrap().quick_filters.as_deref(), Some("unread,attachments"), "a rejected value changes nothing");
         assert_eq!(set(None).unwrap().quick_filters, None, "null goes back to the default");
+    }
+    #[test]
+    fn sender_images_and_list_circles_are_kept_in_user_meta() {
+        let conn = crate::db::pool::open_test_db();
+        let prefs = get_preferences(&conn).unwrap();
+        assert_eq!(prefs.sender_images, "contacts,bimi", "contact photos and BIMI by default");
+        assert!(prefs.list_avatars_phone, "circles on phones, as before");
+        assert!(!prefs.list_avatars_wide, "none in wide layouts, as before");
+
+        let set = |u: UpdateDisplayPreferences| update_preferences(&conn, &u);
+        let prefs = set(UpdateDisplayPreferences {
+            sender_images: Some("favicon, contacts,gravatar".into()),
+            list_avatars_phone: Some(false),
+            list_avatars_wide: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(prefs.sender_images, "contacts,gravatar,favicon", "canonical order");
+        assert!(!prefs.list_avatars_phone && prefs.list_avatars_wide);
+        assert_eq!(sender_images(&conn).unwrap(), "contacts,gravatar,favicon");
+
+        let prefs = set(UpdateDisplayPreferences { theme: Some("dark".into()), ..Default::default() }).unwrap();
+        assert_eq!(prefs.sender_images, "contacts,gravatar,favicon", "other updates leave it alone");
+        assert!(set(UpdateDisplayPreferences { sender_images: Some("contacts,clearbit".into()), ..Default::default() }).is_err());
+        assert_eq!(get_preferences(&conn).unwrap().sender_images, "contacts,gravatar,favicon", "a rejected value changes nothing");
+        assert_eq!(set(UpdateDisplayPreferences { sender_images: Some(String::new()), ..Default::default() }).unwrap().sender_images, "", "none");
     }
 }

@@ -164,7 +164,19 @@
       "lightEmailsShow": "Wie gestaltet",
       "lightEmailsInvert": "Dunkel machen",
       "emailDim": "Abdunklungsstufe",
-      "emailDimDescription": "Wie hell helle E-Mails auf diesem Gerät angezeigt werden (Bildschirme sind unterschiedlich)."
+      "emailDimDescription": "Wie hell helle E-Mails auf diesem Gerät angezeigt werden (Bildschirme sind unterschiedlich).",
+      "senderImagesSection": "Absender",
+      "senderImages": "Absenderbilder",
+      "senderImagesDescription": "Bilder neben Absendern, aus der ersten Quelle, die eines hat. Dieser Server lädt und speichert sie; dein Browser kontaktiert nie jemand anderen.",
+      "senderImagesContacts": "Fotos deiner Kontakte",
+      "senderImagesBimi": "Markenlogos (BIMI), nur für Domains, die gefälschte E-Mails abweisen",
+      "senderImagesGravatar": "Gravatar und Libravatar",
+      "senderImagesFavicon": "Website-Symbole von Firmendomains",
+      "senderImagesServerOff": "Dieser Server sucht keine Bilder, daher werden nur die Fotos deiner Kontakte angezeigt.",
+      "listAvatars": "Absenderkreise in der Nachrichtenliste anzeigen",
+      "listAvatarsDescription": "Das Bild des Absenders oder ein farbiger Buchstabe am Anfang jeder Zeile.",
+      "listAvatarsPhone": "Auf Smartphones",
+      "listAvatarsWide": "Auf breiteren Bildschirmen"
     },
     "composing": {
       "title": "Verfassen",
@@ -1290,6 +1302,16 @@
         "label": "Passkeys für die Bestätigung in zwei Schritten",
         "description": "Anmeldungen nach dem Passwort mit einem Passkey bestätigen",
         "keywords": "2fa, Zwei-Faktor, zwei Schritte, mfa, webauthn, fido, bitwarden, 1password, Sicherheitsschlüssel, Hardwareschlüssel, yubikey"
+      },
+      "senderImages": {
+        "label": "Absenderbilder",
+        "description": "Kontaktfotos, Markenlogos, Gravatar und Website-Symbole neben Absendern",
+        "keywords": "Avatar, Avatare, Absenderbild, Profilbild, Foto, Logo, BIMI, Gravatar, Libravatar, Favicon, Symbol"
+      },
+      "listAvatars": {
+        "label": "Absenderkreise in der Nachrichtenliste anzeigen",
+        "description": "Auf Smartphones und breiteren Bildschirmen",
+        "keywords": "Avatar, Kreis, Initialen, Buchstabe, Absenderbild, Nachrichtenliste"
       }
     },
     "mailbox": {

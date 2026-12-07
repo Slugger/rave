@@ -50,6 +50,10 @@ pub fn capabilities(config: &AppConfig, fetch: bool, office_preview: bool) -> Ve
     if crate::image_proxy::global().is_some() {
         capabilities.push("image_proxy");
     }
+    // Sender images from BIMI, Gravatar/Libravatar and site icons (AVATARS_ENABLED).
+    if crate::avatars::global().is_some() {
+        capabilities.push("avatars");
+    }
     if config.pgp_enabled {
         capabilities.push("pgp");
     }
@@ -169,6 +173,7 @@ mod tests {
             rspamd_url: None,
             link_proxy_enabled: false,
             image_proxy_enabled: false,
+            avatars_enabled: false,
             csp_enabled: true,
             session_persist: false,
             background_watch: true,

@@ -2,7 +2,6 @@
 
 import { useState, useRef, useCallback, useMemo } from "react";
 import { AnimatePresence } from "framer-motion";
-import { toast } from "sonner";
 import {
   Mail,
   MailOpen,
@@ -17,57 +16,61 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
-import {
-  useBulkUpdateFlags,
-  useBulkMoveMessages,
-  useBulkDeleteMessages,
-} from "@/hooks/useMessages";
-import { useFolders } from "@/hooks/useFolders";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { useClickOutside } from "@/hooks/useClickOutside";
-import { useTags, useBulkAddTag } from "@/hooks/useTags";
 import { createFadeSlideVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { ActionTooltip, ActionTooltipProvider } from "./ActionTooltip";
-import type { BulkMessageOpResponse } from "@/types/generated/BulkMessageOpResponse";
-import { SnoozePicker, useSnoozeWithUndo, useUnsnoozeNow } from "./SnoozeMenu";
-import { useSnoozedFolder } from "@/hooks/useSnooze";
+import { SnoozePicker } from "./SnoozeMenu";
 import { useTranslations } from "@/lib/i18n";
 import { formatFolderName } from "./FolderTree";
 import { useMenuKeyboard } from "@/hooks/useMenuKeyboard";
-import { useShortcutHandlers } from "@/lib/shortcuts/handlers";
-import { findSpecialFolder } from "@/lib/swipe";
+import { useBulkActions } from "./useBulkActions";
 
+/**
+ * The selection's actions above the list on wider screens. Phones show them in
+ * the top app bar instead (SelectionAppBar), so the list never moves down.
+ */
 export function BulkActionBar() {
+  const isMobile = useIsMobile();
+  return isMobile ? null : <DesktopBulkActionBar />;
+}
+
+function DesktopBulkActionBar() {
   const t = useTranslations("bulk");
-  const selectedUids = useUiStore((s) => s.selectedMessageUids);
-  const activeFolder = useUiStore((s) => s.activeFolder);
-  const clearBulkSelection = useUiStore((s) => s.clearBulkSelection);
-  const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
-  const selectMessage = useUiStore((s) => s.selectMessage);
-
-  const bulkUpdateFlags = useBulkUpdateFlags();
-  const bulkMoveMessages = useBulkMoveMessages();
-  const bulkDeleteMessages = useBulkDeleteMessages();
-
-  const [isBusy, setIsBusy] = useState(false);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
   const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
   const snoozeMenuRef = useRef<HTMLDivElement>(null);
-  const snoozedFolder = useSnoozedFolder();
-  const snoozeWithUndo = useSnoozeWithUndo();
-  const unsnoozeNow = useUnsnoozeNow();
   const moveMenuRef = useRef<HTMLDivElement>(null);
   const tagMenuRef = useRef<HTMLDivElement>(null);
 
-  const { data: foldersData } = useFolders();
-  const folders = foldersData?.folders ?? [];
+  const {
+    selectedUids,
+    activeFolder,
+    folders,
+    allTags,
+    isBusy,
+    clearBulkSelection,
+    handleMarkRead,
+    handleMarkUnread,
+    handleStar,
+    handleDelete,
+    handleMoveTo: moveTo,
+    handleBulkTag: addTag,
+    canSnooze,
+    canUnsnooze,
+    handleSnooze,
+    handleUnsnooze,
+  } = useBulkActions({
+    openMove: useCallback(() => setMoveMenuOpen(true), []),
+    openTags: useCallback(() => setTagMenuOpen(true), []),
+    openSnooze: useCallback(() => setSnoozeMenuOpen(true), []),
+  });
+
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const barMotionProps = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
   const menuVariants = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
-  const { data: tagsData } = useTags();
-  const allTags = tagsData?.tags ?? [];
-  const bulkAddTag = useBulkAddTag();
 
   const closeMoveMenu = useCallback(() => setMoveMenuOpen(false), []);
   const closeTagMenu = useCallback(() => setTagMenuOpen(false), []);
@@ -75,115 +78,20 @@ export function BulkActionBar() {
   useClickOutside(tagMenuRef, closeTagMenu, tagMenuOpen);
   const closeSnoozeMenu = useCallback(() => setSnoozeMenuOpen(false), []);
   useClickOutside(snoozeMenuRef, closeSnoozeMenu, snoozeMenuOpen);
+  useMenuKeyboard(moveMenuRef, moveMenuOpen, closeMoveMenu);
+  useMenuKeyboard(tagMenuRef, tagMenuOpen, closeTagMenu);
 
-  const runBulkAction = useCallback(
-    async (action: () => Promise<BulkMessageOpResponse>) => {
-      setIsBusy(true);
-      try {
-        const result = await action();
-        if (result.failed_uids.length > 0) {
-          toast.warning(t("skipped", { count: result.failed_uids.length }));
-        }
-      } finally {
-        setIsBusy(false);
-        clearBulkSelection();
-      }
-    },
-    [clearBulkSelection, t],
-  );
-
-  const handleMarkRead = useCallback(() => {
-    runBulkAction(() =>
-      bulkUpdateFlags.mutateAsync({
-        folder: activeFolder,
-        uids: selectedUids,
-        flags: ["\\Seen"],
-        add: true,
-      }),
-    );
-  }, [runBulkAction, bulkUpdateFlags, activeFolder, selectedUids]);
-
-  const handleMarkUnread = useCallback(() => {
-    runBulkAction(() =>
-      bulkUpdateFlags.mutateAsync({
-        folder: activeFolder,
-        uids: selectedUids,
-        flags: ["\\Seen"],
-        add: false,
-      }),
-    );
-  }, [runBulkAction, bulkUpdateFlags, activeFolder, selectedUids]);
-
-  const handleStar = useCallback(() => {
-    runBulkAction(() =>
-      bulkUpdateFlags.mutateAsync({
-        folder: activeFolder,
-        uids: selectedUids,
-        flags: ["\\Flagged"],
-        add: true,
-      }),
-    );
-  }, [runBulkAction, bulkUpdateFlags, activeFolder, selectedUids]);
-
-  const handleDelete = useCallback(() => {
-    // If the message currently open in the reading pane is part of this
-    // bulk action, close it - it won't exist in this folder anymore.
-    if (selectedMessageUid !== null && selectedUids.includes(selectedMessageUid)) {
-      selectMessage(null);
-    }
-    runBulkAction(() =>
-      bulkDeleteMessages.mutateAsync({ folder: activeFolder, uids: selectedUids }),
-    );
-  }, [runBulkAction, bulkDeleteMessages, activeFolder, selectedUids, selectedMessageUid, selectMessage]);
-
-  const handleMoveTo = useCallback(
-    (targetFolder: string) => {
-      setMoveMenuOpen(false);
-      if (selectedMessageUid !== null && selectedUids.includes(selectedMessageUid)) {
-        selectMessage(null);
-      }
-      runBulkAction(() =>
-        bulkMoveMessages.mutateAsync({
-          fromFolder: activeFolder,
-          toFolder: targetFolder,
-          uids: selectedUids,
-        }),
-      );
-    },
-    [runBulkAction, bulkMoveMessages, activeFolder, selectedUids, selectedMessageUid, selectMessage],
-  );
-
-  const handleBulkTag = useCallback(
-    (tagId: string) => {
-      setTagMenuOpen(false);
-      bulkAddTag.mutate({
-        tagId,
-        messages: selectedUids.map((uid) => ({ uid, folder: activeFolder })),
-      });
-    },
-    [bulkAddTag, selectedUids, activeFolder],
-  );
+  const handleMoveTo = (folder: string) => {
+    setMoveMenuOpen(false);
+    moveTo(folder);
+  };
+  const handleBulkTag = (tagId: string) => {
+    setTagMenuOpen(false);
+    addTag(tagId);
+  };
 
   const hasSelection = selectedUids.length > 0;
 
-  // The keyboard shortcuts act on the selection while there is one.
-  useMenuKeyboard(moveMenuRef, moveMenuOpen, closeMoveMenu);
-  useMenuKeyboard(tagMenuRef, tagMenuOpen, closeTagMenu);
-  const archiveFolder = findSpecialFolder(folders, "archive");
-  useShortcutHandlers("bulk", {
-    markRead: handleMarkRead,
-    markUnread: handleMarkUnread,
-    star: handleStar,
-    delete: handleDelete,
-    archive: () => {
-      if (archiveFolder && activeFolder !== archiveFolder) handleMoveTo(archiveFolder);
-    },
-    moveTo: () => setMoveMenuOpen(true),
-    label: () => setTagMenuOpen(true),
-    snooze: () => {
-      if (activeFolder !== "Trash") setSnoozeMenuOpen(true);
-    },
-  });
   const actionContent = (
     <>
       {/* Selection count */}
@@ -310,7 +218,7 @@ export function BulkActionBar() {
       </div>
 
       {/* Snooze */}
-      {activeFolder !== "Trash" && (
+      {canSnooze && (
         <div className="relative" ref={snoozeMenuRef}>
           <ActionTooltip label={t("snooze")}>
             <button
@@ -332,7 +240,7 @@ export function BulkActionBar() {
               <SnoozePicker
                 onPick={(at) => {
                   setSnoozeMenuOpen(false);
-                  snoozeWithUndo(activeFolder, selectedUids, at, clearBulkSelection);
+                  handleSnooze(at);
                 }}
               />
             </div>
@@ -341,16 +249,13 @@ export function BulkActionBar() {
       )}
 
       {/* Unsnooze */}
-      {activeFolder === snoozedFolder && (
+      {canUnsnooze && (
         <ActionTooltip label={t("unsnoozeTooltip")}>
           <button
             type="button"
             aria-label={t("unsnooze")}
             disabled={isBusy}
-            onClick={() => {
-              unsnoozeNow(selectedUids);
-              clearBulkSelection();
-            }}
+            onClick={handleUnsnooze}
             className={cn(
               "rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-foreground",
               "disabled:pointer-events-none disabled:opacity-50",

@@ -112,6 +112,9 @@ export interface UiState {
   conversationView: boolean;
   /** Seconds before an opened message is marked read: 0 = when opened, -1 = never. */
   markReadDelay: number;
+  /** Sender circles in the message list (account setting): phones, wider layouts. */
+  listAvatarsPhone: boolean;
+  listAvatarsWide: boolean;
   density: "compact" | "comfortable";
   theme: ThemeMode;
   searchQuery: string;
@@ -173,6 +176,7 @@ export interface UiState {
   setReadingPane: (position: ReadingPanePosition) => void;
   setConversationView: (on: boolean) => void;
   setMarkReadDelay: (seconds: number) => void;
+  setListAvatars: (phone: boolean, wide: boolean) => void;
   setDensity: (density: "compact" | "comfortable") => void;
   setTheme: (theme: ThemeMode) => void;
   setSearchQuery: (query: string) => void;
@@ -224,6 +228,8 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   lastReadingPane: initial.lastReadingPane,
   conversationView: initial.conversationView,
   markReadDelay: 0,
+  listAvatarsPhone: true,
+  listAvatarsWide: false,
   density: "comfortable",
   theme: "system",
   searchQuery: "",
@@ -301,6 +307,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
     set({ conversationView: on });
   },
   setMarkReadDelay: (seconds) => set({ markReadDelay: seconds }),
+  setListAvatars: (phone, wide) => set({ listAvatarsPhone: phone, listAvatarsWide: wide }),
   setDensity: (density) => set({ density }),
   setTheme: (theme) => set({ theme }),
   setSearchQuery: (query) => set({ searchQuery: query }),

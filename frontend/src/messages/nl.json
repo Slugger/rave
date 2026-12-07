@@ -164,7 +164,19 @@
       "lightEmailsShow": "Zoals ontworpen",
       "lightEmailsInvert": "Donker maken",
       "emailDim": "Dimniveau",
-      "emailDimDescription": "Hoe helder lichte e-mail wordt getoond, op dit apparaat (schermen verschillen)."
+      "emailDimDescription": "Hoe helder lichte e-mail wordt getoond, op dit apparaat (schermen verschillen).",
+      "senderImagesSection": "Afzenders",
+      "senderImages": "Afzenderafbeeldingen",
+      "senderImagesDescription": "Afbeeldingen naast afzenders, uit de eerste bron die er een heeft. Deze server haalt ze op en bewaart ze; je browser maakt nooit contact met iemand anders.",
+      "senderImagesContacts": "Foto's van je contacten",
+      "senderImagesBimi": "Merklogo's (BIMI), alleen voor domeinen die vervalste mail tegenhouden",
+      "senderImagesGravatar": "Gravatar en Libravatar",
+      "senderImagesFavicon": "Website-pictogrammen van bedrijfsdomeinen",
+      "senderImagesServerOff": "Deze server zoekt geen afbeeldingen op, dus alleen de foto's van je contacten worden getoond.",
+      "listAvatars": "Afzendercirkels tonen in de berichtenlijst",
+      "listAvatarsDescription": "De afbeelding van de afzender of een gekleurde letter aan het begin van elke rij.",
+      "listAvatarsPhone": "Op telefoons",
+      "listAvatarsWide": "Op bredere schermen"
     },
     "composing": {
       "title": "Opstellen",
@@ -1290,6 +1302,16 @@
         "label": "Toegangssleutels voor tweestapsverificatie",
         "description": "Inloggen na je wachtwoord bevestigen met een toegangssleutel",
         "keywords": "2fa, tweefactor, tweestaps, mfa, webauthn, fido, bitwarden, 1password, beveiligingssleutel, hardwaresleutel, yubikey, passkey"
+      },
+      "senderImages": {
+        "label": "Afzenderafbeeldingen",
+        "description": "Contactfoto's, merklogo's, Gravatar en website-pictogrammen naast afzenders",
+        "keywords": "avatar, avatars, afzenderafbeelding, profielfoto, foto, logo, BIMI, Gravatar, Libravatar, favicon, pictogram"
+      },
+      "listAvatars": {
+        "label": "Afzendercirkels tonen in de berichtenlijst",
+        "description": "Op telefoons en bredere schermen",
+        "keywords": "avatar, cirkel, initialen, letter, afzenderafbeelding, berichtenlijst"
       }
     },
     "mailbox": {
