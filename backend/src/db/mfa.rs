@@ -189,23 +189,29 @@ pub fn check_source_lockout(conn: &Connection, source: &str, now: i64) -> Result
 }
 
 /// One more failure from `source`; at `max_failures` it is locked out for
-/// [`lock_seconds`]`(lockout_seconds, its locks so far)`. Sources quiet for a
-/// day are pruned, and the quietest beyond [`MAX_SOURCES`], but never one
-/// whose lock still runs.
+/// `lockout_seconds`, every time: a source lock does not grow. A source may
+/// be shared (a NAT, a carrier, an office), and anyone there can send wrong
+/// passwords, so a growing lock would be a way to lock the account's owner
+/// out from there for a day. Only the account-wide lock grows (wrong codes
+/// after the right password, [`increment_lockout`]).
+///
+/// Sources quiet for a day are pruned, and the quietest beyond
+/// [`MAX_SOURCES`], but never one whose lock still runs; as nothing else
+/// about a source outlives its lock, nothing relevant is lost.
 pub fn increment_source_lockout(conn: &Connection, source: &str, max_failures: i64, lockout_seconds: i64) -> Result<(), String> {
-    let (count, locks, locked): (i64, i64, bool) = conn
+    let (count, locked): (i64, bool) = conn
         .query_row(
             "INSERT INTO mfa_lockout_sources (source, failed_count, last_failure) VALUES (?1, 1, unixepoch())
              ON CONFLICT (source) DO UPDATE SET failed_count = failed_count + 1, last_failure = unixepoch()
-             RETURNING failed_count, lock_count, locked_until IS NOT NULL",
+             RETURNING failed_count, locked_until IS NOT NULL",
             [source],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(|e| format!("DB error counting a failure: {e}"))?;
     if count >= max_failures && !locked {
         conn.execute(
             "UPDATE mfa_lockout_sources SET locked_until = unixepoch() + ?2, lock_count = lock_count + 1 WHERE source = ?1",
-            rusqlite::params![source, lock_seconds(lockout_seconds, locks)],
+            rusqlite::params![source, lockout_seconds],
         )
         .map_err(|e| format!("DB error setting source lockout: {e}"))?;
     }

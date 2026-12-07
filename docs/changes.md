@@ -20,7 +20,7 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   the account's data directory and to sign-in or re-authentication, used once, valid five
   minutes, and at most five wait per account, purpose and source (that source's oldest
   replaced; a full pool refuses new ones); wrong answers count towards the lockout of their
-  source (5 in a row, 15 minutes, doubling for each lock in a row). Settings → Security lists, names and removes them
+  source (5 in a row, 15 minutes). Settings → Security lists, names and removes them
   (`/api/mfa/second-factor/*`); a password change keeps them. Administrators' re-authentication
   takes one (`/api/mfa/second-factor/challenge`, `PASSKEY_REQUIRED` without it), they count for
   `RAVE_ADMIN_REQUIRE_2FA` and the users list's two-step column (now `twoStep`), and
@@ -42,8 +42,10 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
   two-step* signs the user out and revokes their tokens unless `keepSessions`. After a second
   review: the client's address comes from `X-Forwarded-For` read from the right (`X-Real-IP` only
   with `CLIENT_IP_HEADER`); the lock check, comparison and count of a TOTP code are one write
-  transaction (`totp::check_code`), and locks in a row double (`lock_count`, V094); challenges are
-  capped per account, purpose and source; the configured server is host, port and TLS together,
+  transaction (`totp::check_code`, rolled back if the commit fails), and account locks in a row
+  double (`lock_count`, V094; a source's lock stays 15 minutes); challenges are capped per
+  account, purpose and source, and per source across accounts (20), and fake passwordless ones
+  are not stored; the configured server is host, port and TLS together,
   custom directories are bound to all three (server V012), plain IMAP to custom servers needs
   `CUSTOM_SERVERS_ALLOW_PLAIN_IMAP`; `LOGIN_REQUIRE_ADDRESS`; persisted sessions come back only in
   the directory `login_case::resolve` gives them (or a `bind-host` one); tokens of directories

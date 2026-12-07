@@ -164,9 +164,9 @@ fn client_ip(rule: &ClientIpRule, socket_ip: Option<IpAddr>, headers: &HeaderMap
         // One value, set by the proxy (several would be the client's too).
         let mut values = headers.get_all(name.as_str()).iter();
         if let (Some(v), None) = (values.next(), values.next())
-            && let Some(ip) = v.to_str().ok().and_then(|s| s.trim().parse::<IpAddr>().ok())
+            && let Some(ip) = v.to_str().ok().and_then(parse_forwarded_ip)
         {
-            return canonical(ip);
+            return ip;
         }
     }
     // Every X-Forwarded-For line, in order, read from the right.
@@ -178,18 +178,55 @@ fn client_ip(rule: &ClientIpRule, socket_ip: Option<IpAddr>, headers: &HeaderMap
         .map(str::trim)
         .collect();
     let mut client = socket;
+    let mut used = false;
     for hop in hops.iter().rev() {
-        let Ok(ip) = hop.parse::<IpAddr>() else {
+        let Some(ip) = parse_forwarded_ip(hop) else {
             // Not an address (garbage, or `unknown`): nothing left of it can be believed.
-            return client;
+            break;
         };
-        let ip = canonical(ip);
+        used = true;
         if !rule.is_trusted(&ip) {
             return ip;
         }
         client = ip;
     }
+    if real_ip_hint_due(rule, used, headers) {
+        warn_real_ip_once();
+    }
     client
+}
+
+/// One address of a forwarded header: a bare IPv4 or IPv6 address, or one
+/// with a port (`192.0.2.1:5678`, `[2001:db8::1]:443`) or in brackets
+/// (`[2001:db8::1]`), as some proxies write them. An IPv4-mapped IPv6
+/// address is its IPv4 address.
+fn parse_forwarded_ip(s: &str) -> Option<IpAddr> {
+    let s = s.trim();
+    let ip = s
+        .parse::<IpAddr>()
+        .ok()
+        .or_else(|| s.parse::<SocketAddr>().ok().map(|a| a.ip()))
+        .or_else(|| s.strip_prefix('[')?.strip_suffix(']')?.parse::<IpAddr>().ok())?;
+    Some(canonical(ip))
+}
+
+/// Whether a request from a trusted proxy suggests `CLIENT_IP_HEADER` is
+/// missing: no usable `X-Forwarded-For`, but an `X-Real-IP`, and no header
+/// configured (so every client would look like the proxy).
+fn real_ip_hint_due(rule: &ClientIpRule, used_forwarded_for: bool, headers: &HeaderMap) -> bool {
+    rule.header.is_none() && !used_forwarded_for && headers.contains_key("x-real-ip")
+}
+
+/// Logged once per process: see [`real_ip_hint_due`].
+fn warn_real_ip_once() {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        tracing::warn!(
+            "a request from a trusted proxy has X-Real-IP but no usable X-Forwarded-For: every client \
+             counts as the proxy's address. Have the proxy set X-Forwarded-For, or set \
+             CLIENT_IP_HEADER=X-Real-IP (the proxy must then overwrite any X-Real-IP the client sent)"
+        );
+    });
 }
 
 /// Extractor for the client's IP address (see `client_ip`), trusting
@@ -1078,6 +1115,50 @@ mod extractor_tests {
         // An IPv4-mapped proxy address is the IPv4 one.
         let req = make_req(Some("[::ffff:10.0.0.1]:1234"), &[("x-forwarded-for", "203.0.113.5")]);
         assert_eq!(trusted().extract(&req).unwrap(), ip("203.0.113.5"));
+    }
+
+    /// Some proxies write the address they saw with its port, or an IPv6
+    /// one in brackets. Before: not an address, so the walk stopped and every
+    /// client counted as the proxy.
+    #[test]
+    fn forwarded_addresses_with_ports_or_brackets_are_read() {
+        for (entry, want) in [
+            ("203.0.113.5:5678", "203.0.113.5"),
+            ("[2001:db8::1]:443", "2001:db8::1"),
+            ("[2001:db8::1]", "2001:db8::1"),
+            ("[::ffff:203.0.113.5]:80", "203.0.113.5"),
+        ] {
+            let req = make_req(Some("10.0.0.1:1234"), &[("x-forwarded-for", entry)]);
+            assert_eq!(client_ip(&trusted().rule, Some(ip("10.0.0.1")), req.headers()), ip(want), "{entry}");
+        }
+        // A trusted proxy's own entry with a port is skipped like a bare one.
+        let req = make_req(Some("10.0.0.1:1234"), &[("x-forwarded-for", "203.0.113.5, 172.28.0.9:4433")]);
+        assert_eq!(trusted().extract(&req).unwrap(), ip("203.0.113.5"));
+        // CLIENT_IP_HEADER values too.
+        let req = make_req(Some("10.0.0.1:1234"), &[("x-real-ip", "[2001:db8::7]:443")]);
+        assert_eq!(client_ip(&with_header("X-Real-IP").rule, Some(ip("10.0.0.1")), req.headers()), ip("2001:db8::7"));
+        // Still not addresses.
+        for bad in ["unknown", "[2001:db8::1", "203.0.113.5:", "_hidden"] {
+            assert_eq!(parse_forwarded_ip(bad), None, "{bad}");
+        }
+    }
+
+    /// A trusted proxy that sends only X-Real-IP (without CLIENT_IP_HEADER)
+    /// makes every client the proxy: that is worth a warning (logged once).
+    #[test]
+    fn x_real_ip_without_forwarded_for_is_pointed_out() {
+        let headers = |h: &[(&str, &str)]| make_req(None, h).headers().clone();
+        let rule = ClientIpRule::new("10.0.0.1/32", "");
+        assert!(real_ip_hint_due(&rule, false, &headers(&[("x-real-ip", "203.0.113.5")])));
+        assert!(!real_ip_hint_due(&rule, true, &headers(&[("x-real-ip", "203.0.113.5")])), "X-Forwarded-For was used");
+        assert!(!real_ip_hint_due(&rule, false, &headers(&[])), "no X-Real-IP");
+        let configured = ClientIpRule::new("10.0.0.1/32", "X-Real-IP");
+        assert!(!real_ip_hint_due(&configured, false, &headers(&[("x-real-ip", "203.0.113.5")])), "configured");
+        // The request itself is answered as before: the proxy's address.
+        let req = make_req(Some("10.0.0.1:1234"), &[("x-real-ip", "203.0.113.5")]);
+        assert_eq!(trusted().extract(&req).unwrap(), ip("10.0.0.1"));
+        let req = make_req(Some("10.0.0.1:1234"), &[("x-real-ip", "203.0.113.5"), ("x-forwarded-for", "unknown")]);
+        assert_eq!(trusted().extract(&req).unwrap(), ip("10.0.0.1"));
     }
 
     #[test]

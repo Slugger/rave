@@ -425,29 +425,29 @@ pub async fn passkey_login_begin(
     body.email = body.email.trim().to_string();
     let source = crate::mfa::totp::source_key(client_ip);
     let rp_id = config.webauthn_rp_id.as_deref().unwrap_or("localhost");
-    let fake = |email: String| {
-        let (nonce, options) = pk_svc.begin_authentication_fake(email, rp_id, &source);
+    let fake = || {
+        let (nonce, options) = PasskeyService::begin_authentication_fake(rp_id);
         (StatusCode::OK, [("content-type", "application/json")], serde_json::json!({ "nonce": nonce, "options": options }).to_string())
             .into_response()
     };
 
     if config.login_require_address && !login_case::is_address(&body.email) {
-        return fake(body.email);
+        return fake();
     }
     match crate::users::listing::listed_login(&config, &body.email).await {
         Ok(Some(login)) => body.email = login,
-        Ok(None) => return fake(body.email),
+        Ok(None) => return fake(),
         Err(e) => {
             tracing::error!(error = %e, "passkey/login/begin: the user directory could not be read");
-            return fake(body.email);
+            return fake();
         }
     }
     let resolved = match login_case::resolve(&config, &server_db, &body.email, Scope::Configured).await {
         Ok(r) if r.exists => r,
-        Ok(_) => return fake(body.email),
+        Ok(_) => return fake(),
         Err(e) => {
             tracing::error!(error = %e, "passkey/login/begin: the data directory could not be looked up");
-            return fake(body.email);
+            return fake();
         }
     };
 
@@ -459,14 +459,14 @@ pub async fn passkey_login_begin(
         Ok(r) => r,
         Err(e) => {
             tracing::error!(error = %e, "passkey/login/begin: DB error");
-            return fake(body.email);
+            return fake();
         }
     };
 
     if rows.is_empty() {
-        // Anti-enumeration: return a fake challenge identical in shape to a real one.
-        // The stored state has no passkey data, so complete always rejects it with 401.
-        return fake(body.email);
+        // Anti-enumeration: a fake challenge identical in shape to a real one.
+        // Nothing is stored for it, so complete refuses it as an unknown nonce.
+        return fake();
     }
 
     let mut passkeys = Vec::with_capacity(rows.len());

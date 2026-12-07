@@ -292,7 +292,9 @@ notifications and passkeys need a secure origin.
 [docs/reverse-proxy.md](../../docs/reverse-proxy.md) has Caddy, Traefik and nginx examples.
 `RAVE_DOMAIN` must be the host name in the browser: passkeys (`WEBAUTHN_RP_ID`/`_ORIGIN`) and the
 OAuth redirect URIs are made from it. Rave believes forwarded client addresses only from
-`TRUSTED_PROXIES` (Docker's private ranges by default; narrow it if you like). Serving under a
+`TRUSTED_PROXIES` (Docker's private ranges by default). Narrow it to your proxy's address or
+network in `.env`: every address listed may claim any client address, so a machine on your LAN
+that reaches Rave directly could otherwise escape the per-source sign-in limits. Serving under a
 path (`/webmail`) is not supported by the stack.
 
 **Caddy, for a host without a proxy.** Point `RAVE_DOMAIN`'s DNS at the host, open ports 80 and

@@ -35,7 +35,7 @@ environment (the list is at the top of `install.sh`):
 | `RAVE_ADMIN_USER`, `RAVE_ADMIN_PASSWORD` | none | A first user who is an administrator. Without a password a random one is printed once. |
 | `RAVE_ADMIN_REQUIRE_2FA` | `true` | Administrators need two-step verification before Administration opens. |
 | `RAVE_TIKA` | `1` | `0` leaves Tika out (attachment names are indexed, not their text). |
-| `RAVE_PORT`, `RAVE_TRUSTED_PROXIES` | `3001`, private ranges | Rave's port, and whose `X-Forwarded-For` it believes. |
+| `RAVE_PORT`, `RAVE_TRUSTED_PROXIES` | `3001`, private ranges | Rave's port, and whose `X-Forwarded-For` it believes. Set it to your proxy's address (`10.0.0.5/32`): anything listed may claim any client address, so with all private ranges a LAN machine that reaches Rave directly can escape the per-source sign-in limits. |
 
 The answers are kept in `/etc/rave/install.conf`; running `install.sh` again (with changed
 variables, or none) applies them and keeps users, mail, data, the installed version and your own

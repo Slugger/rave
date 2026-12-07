@@ -362,6 +362,19 @@ pub async fn settle(ctx: &UserServices, config: &AppConfig, login: &str, resolve
     Ok(key)
 }
 
+/// A sign-in passed every check and is about to make the directory
+/// `user_hash` of the configured server (it did not exist): it is no longer
+/// one left behind by a removed login (`server::claim_dir`). An error means
+/// the directory must not be made now (the next sign-in would find it left
+/// behind and refuse).
+pub async fn claim_new_dir(server_db: &ServerDb, scope: &Scope, user_hash: &str) -> Result<(), String> {
+    if *scope != Scope::Configured {
+        return Ok(());
+    }
+    let hash = user_hash.to_string();
+    server::with_server_db(server_db, move |c| server::claim_dir(c, &hash)).await
+}
+
 /// A sign-in passed every check and uses `user_hash`: note it in the server
 /// database (the configured server's users, or the directory's binding to
 /// another mail server). A failure costs only the record, so it is logged.

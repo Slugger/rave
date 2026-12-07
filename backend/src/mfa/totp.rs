@@ -10,8 +10,9 @@ const TOTP_STEP: u64 = 30;
 const TOTP_SKEW: u8 = 1;
 /// Wrong codes (or second-factor passkey answers) before the lockout.
 pub const MAX_FAILURES: i64 = 5;
-/// How long the first lockout lasts; each one after it in a row lasts twice
-/// as long, up to a day (`db::mfa::lock_seconds`).
+/// How long a lockout lasts. A source's is always this long; the account's
+/// (wrong codes after the right password) doubles with each one in a row,
+/// up to a day (`db::mfa::lock_seconds`).
 pub const LOCKOUT_SECONDS: i64 = 900; // 15 minutes
 
 /// Generates a new random TOTP secret and returns its base32 representation.
@@ -159,29 +160,22 @@ pub enum CodeCheck {
 /// before the first failures lock the account (each sees the counts of
 /// those before it).
 pub fn check_code(conn: &Connection, secret_b32: &str, code: &str, source: &str) -> Result<CodeCheck, String> {
-    conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| format!("DB error starting the code check: {e}"))?;
-    let outcome = (|| {
-        if is_locked_out_from(conn, source)? {
-            return Ok(CodeCheck::LockedOut);
-        }
-        if verify_and_record(conn, secret_b32, code)? {
-            record_success(conn, source)?;
-            Ok(CodeCheck::Accepted)
-        } else {
-            record_source_failure(conn, source)?;
-            Ok(CodeCheck::Rejected)
-        }
-    })();
-    match outcome {
-        Ok(v) => {
-            conn.execute_batch("COMMIT").map_err(|e| format!("DB error ending the code check: {e}"))?;
-            Ok(v)
-        }
-        Err(e) => {
-            let _ = conn.execute_batch("ROLLBACK");
-            Err(e)
-        }
-    }
+    // Dropped without a commit (an error, or a COMMIT that failed and left
+    // the transaction open), it rolls back: the pooled connection is never
+    // handed on inside a transaction.
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| format!("DB error starting the code check: {e}"))?;
+    let outcome = if is_locked_out_from(&tx, source)? {
+        CodeCheck::LockedOut
+    } else if verify_and_record(&tx, secret_b32, code)? {
+        record_success(&tx, source)?;
+        CodeCheck::Accepted
+    } else {
+        record_source_failure(&tx, source)?;
+        CodeCheck::Rejected
+    };
+    tx.commit().map_err(|e| format!("DB error ending the code check: {e}"))?;
+    Ok(outcome)
 }
 
 /// Constant-time string comparison to prevent timing oracles.
@@ -237,24 +231,30 @@ mod tests {
         assert!(!is_locked_out(&conn).unwrap());
     }
 
+    /// The account-wide lock (wrong codes after the right password) doubles
+    /// with each one in a row, up to a day; a source's lock never grows: the
+    /// source may be shared, and anyone there could otherwise lock the
+    /// owner out for a day with wrong passwords.
     #[test]
-    fn each_lock_in_a_row_lasts_twice_as_long_up_to_a_day() {
+    fn only_the_account_lock_grows() {
         let conn = open_test_db();
-        let until = |c: &Connection| -> i64 {
-            c.query_row("SELECT locked_until - unixepoch() FROM mfa_lockout_sources WHERE source = 's'", [], |r| r.get(0))
-                .unwrap()
-        };
-        let mut seen = Vec::new();
+        let left = |c: &Connection, sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+        let mut account = Vec::new();
+        let mut source = Vec::new();
         for _ in 0..9 {
             for _ in 0..MAX_FAILURES {
                 record_source_failure(&conn, "s").unwrap();
+                db::increment_lockout(&conn, MAX_FAILURES, LOCKOUT_SECONDS).unwrap();
             }
-            seen.push(until(&conn));
+            source.push(left(&conn, "SELECT locked_until - unixepoch() FROM mfa_lockout_sources WHERE source = 's'"));
+            account.push(left(&conn, "SELECT locked_until - unixepoch() FROM mfa_lockout"));
             conn.execute("UPDATE mfa_lockout_sources SET locked_until = unixepoch() - 1", []).unwrap();
+            conn.execute("UPDATE mfa_lockout SET locked_until = unixepoch() - 1", []).unwrap();
             assert!(!is_locked_out_from(&conn, "s").unwrap());
         }
-        let minutes: Vec<i64> = seen.iter().map(|s| (s + 30) / 60).collect();
-        assert_eq!(minutes, [15, 30, 60, 120, 240, 480, 960, 1440, 1440]);
+        let minutes = |v: &[i64]| v.iter().map(|s| (s + 30) / 60).collect::<Vec<i64>>();
+        assert_eq!(minutes(&account), [15, 30, 60, 120, 240, 480, 960, 1440, 1440]);
+        assert_eq!(minutes(&source), [15; 9]);
         // A success starts the account's over.
         for _ in 0..MAX_FAILURES {
             db::increment_lockout(&conn, MAX_FAILURES, LOCKOUT_SECONDS).unwrap();
@@ -263,8 +263,7 @@ mod tests {
         for _ in 0..MAX_FAILURES {
             db::increment_lockout(&conn, MAX_FAILURES, LOCKOUT_SECONDS).unwrap();
         }
-        let left: i64 =
-            conn.query_row("SELECT locked_until - unixepoch() FROM mfa_lockout", [], |r| r.get(0)).unwrap();
+        let left = left(&conn, "SELECT locked_until - unixepoch() FROM mfa_lockout");
         assert!((899..=900).contains(&left), "{left}");
     }
 
@@ -282,6 +281,30 @@ mod tests {
         record_source_failure(&conn, "other").unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM mfa_lockout_sources WHERE source = 'locked'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0, "pruned once the lock ran out");
+    }
+
+    /// A COMMIT that fails (here a deferred foreign key a trigger breaks)
+    /// leaves SQLite's transaction open; the connection goes back to the
+    /// pool, so it must be rolled back, not handed on inside it.
+    #[test]
+    fn a_failed_commit_rolls_back() {
+        let conn = open_test_db();
+        let secret = generate_secret().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TEMP TABLE parent (id INTEGER PRIMARY KEY);
+             CREATE TEMP TABLE child (p INTEGER REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED);
+             CREATE TEMP TRIGGER break_commit AFTER INSERT ON main.mfa_lockout_sources
+             BEGIN INSERT INTO child (p) VALUES (42); END;",
+        )
+        .unwrap();
+        let err = check_code(&conn, &secret, "000000", "192.0.2.1").unwrap_err();
+        assert!(err.contains("ending the code check"), "{err}");
+        assert!(conn.is_autocommit(), "no transaction left open");
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM mfa_lockout_sources", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0, "rolled back");
+        conn.execute_batch("DROP TRIGGER temp.break_commit").unwrap();
+        assert_eq!(check_code(&conn, &secret, "000000", "192.0.2.1").unwrap(), CodeCheck::Rejected, "usable again");
     }
 
     #[test]

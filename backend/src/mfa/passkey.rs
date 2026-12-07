@@ -34,8 +34,7 @@ pub const BUSY: &str = "Too many passkey ceremonies are waiting; try again later
 
 /// In-flight authentication ceremony state, keyed by client nonce.
 pub struct PendingAuthentication {
-    /// None for anti-enumeration fake challenges - finish_authentication rejects these immediately.
-    pub state: Option<PasskeyAuthentication>,
+    pub state: PasskeyAuthentication,
     pub email: String,
     /// Who asked for it (`mfa::totp::source_key`).
     pub source: String,
@@ -158,7 +157,7 @@ impl PasskeyService {
         });
 
         let nonce = Self::generate_nonce();
-        if !super::second_factor::make_room(&self.pending_reg, |p| p.user_hash == user_hash, |p| p.created_at, CEREMONY_TTL) {
+        if !super::second_factor::make_room(&self.pending_reg, |p| p.user_hash == user_hash, |_| false, |p| p.created_at, CEREMONY_TTL) {
             return Err(BUSY.to_string());
         }
         self.pending_reg.insert(nonce.clone(), PendingRegistration {
@@ -244,7 +243,7 @@ impl PasskeyService {
             return Err(BUSY.to_string());
         }
         self.pending_auth.insert(nonce.clone(), PendingAuthentication {
-            state: Some(state),
+            state,
             email,
             source: source.to_string(),
             cred_salts,
@@ -254,22 +253,18 @@ impl PasskeyService {
         Ok((nonce, options))
     }
 
-    /// Begin a fake authentication ceremony for anti-enumeration purposes.
+    /// A fake authentication ceremony for anti-enumeration purposes.
     ///
     /// Returns options with the same JSON shape as a real ceremony so callers
-    /// cannot distinguish accounts with passkeys from those without. The stored
-    /// state has `state: None`, so `finish_authentication` always rejects it.
+    /// cannot distinguish accounts with passkeys from those without. Nothing
+    /// is stored: `finish_authentication` refuses its unknown nonce as it
+    /// refuses any other, and asking for many addresses cannot fill the map.
     ///
     /// A synthetic credential ID and PRF salt are generated so that
     /// `allowCredentials` and `evalByCredential` are non-empty - identical in
     /// shape to a real response. Without this an attacker could trivially
     /// distinguish "no passkeys" from "has passkeys" by checking the field.
-    pub fn begin_authentication_fake(
-        &self,
-        email: String,
-        rp_id: &str,
-        source: &str,
-    ) -> (String, serde_json::Value) {
+    pub fn begin_authentication_fake(rp_id: &str) -> (String, serde_json::Value) {
         let mut challenge = [0u8; 32];
         rand::rng().fill_bytes(&mut challenge);
 
@@ -297,19 +292,7 @@ impl PasskeyService {
             }
         });
 
-        let nonce = Self::generate_nonce();
-        // When full, nothing is kept (complete refuses any answer to it anyway).
-        if self.make_room_for_login(&email, source) {
-            self.pending_auth.insert(nonce.clone(), PendingAuthentication {
-                state: None,
-                email,
-                source: source.to_string(),
-                cred_salts: HashMap::new(),
-                created_at: Instant::now(),
-            });
-        }
-
-        (nonce, options)
+        (Self::generate_nonce(), options)
     }
 
     /// Finish passkey authentication.
@@ -325,6 +308,7 @@ impl PasskeyService {
         super::second_factor::make_room(
             &self.pending_auth,
             |p| p.source == source && p.email.trim().to_lowercase() == email,
+            |p| p.source == source,
             |p| p.created_at,
             CEREMONY_TTL,
         )
@@ -338,7 +322,7 @@ impl PasskeyService {
             wbn.start_passkey_authentication(passkeys).map_err(|e| format!("start_passkey_authentication: {e}"))?;
         let options = serde_json::to_value(&rcr).map_err(|e| format!("serialize request options: {e}"))?;
         let nonce = Self::generate_nonce();
-        if !super::second_factor::make_room(&self.pending_reauth, |p| p.user_hash == user_hash, |p| p.created_at, CEREMONY_TTL) {
+        if !super::second_factor::make_room(&self.pending_reauth, |p| p.user_hash == user_hash, |_| false, |p| p.created_at, CEREMONY_TTL) {
             return Err(BUSY.to_string());
         }
         self.pending_reauth.insert(
@@ -379,8 +363,7 @@ impl PasskeyService {
             .ok_or("Ceremony expired or nonce invalid")?
             .1;
 
-        // Fake challenge: reject immediately without revealing why.
-        let state = pending.state.ok_or("Authentication failed")?;
+        let state = pending.state;
 
         let wbn = self.webauthn.as_ref().ok_or("Passkeys not configured")?;
 
@@ -528,45 +511,18 @@ mod tests {
         assert!(extract_prf_output(&json).is_none());
     }
 
-    /// Passwordless sign-in challenges are made for anyone before anything
-    /// is checked. Before: five per address, so others asking replaced the
-    /// owner's. Now five per address and source; others' are left alone, and
-    /// a full map refuses new ones instead of evicting.
+    /// A fake challenge (an unknown address, or one without passkeys) keeps
+    /// nothing: asking for many addresses cannot fill the map.
     #[test]
-    fn passwordless_sign_in_challenges_are_capped_per_address_and_source() {
+    fn fake_sign_in_challenges_store_nothing() {
         let config: AppConfig = figment::Figment::new().extract().unwrap();
         let svc = PasskeyService::from_config(&config).unwrap();
-        let (owner, _) = svc.begin_authentication_fake("erik@example.com".into(), "localhost", "192.0.2.1");
-        for n in 0..20 {
-            svc.begin_authentication_fake("Erik@example.com".into(), "localhost", "198.51.100.7");
-            svc.begin_authentication_fake("erik@example.com".into(), "localhost", &format!("203.0.113.{n}"));
+        for _ in 0..100 {
+            let (nonce, options) = PasskeyService::begin_authentication_fake("localhost");
+            assert!(!nonce.is_empty());
+            assert_eq!(options["publicKey"]["allowCredentials"].as_array().map(Vec::len), Some(1));
         }
-        svc.begin_authentication_fake("frida@example.com".into(), "localhost", "198.51.100.7");
-        let count = |who: &str, from: &str| {
-            svc.pending_auth.iter().filter(|e| e.email.eq_ignore_ascii_case(who) && e.source == from).count()
-        };
-        assert_eq!(count("erik@example.com", "198.51.100.7"), super::super::second_factor::MAX_PER_SOURCE);
-        assert!(svc.pending_auth.contains_key(&owner), "the owner's challenge is still there");
-        assert_eq!(count("frida@example.com", "198.51.100.7"), 1, "another address keeps its own");
-
-        // Full: a new one is refused, nobody's is evicted.
-        let before = svc.pending_auth.len();
-        let filler = svc.pending_auth.get(&owner).map(|e| e.created_at).unwrap();
-        for n in before..super::super::second_factor::MAX_PENDING {
-            svc.pending_auth.insert(
-                format!("filler-{n}"),
-                PendingAuthentication {
-                    state: None,
-                    email: format!("u{n}@example.com"),
-                    source: format!("s{n}"),
-                    cred_salts: HashMap::new(),
-                    created_at: filler,
-                },
-            );
-        }
-        let (refused, _) = svc.begin_authentication_fake("new@example.com".into(), "localhost", "192.0.2.99");
-        assert!(!svc.pending_auth.contains_key(&refused));
-        assert!(svc.pending_auth.contains_key(&owner));
+        assert!(svc.pending_auth.is_empty());
     }
 
     #[test]

@@ -648,7 +648,9 @@ USER_DIRECTORY_COMMAND=$HELPER
 DOVEADM_API_URL=http://127.0.0.1:8080/doveadm/v1
 DOVEADM_API_KEY_FILE=$KEY_FILE
 LOGIN_CASE=lower
-LOGIN_REQUIRE_ADDRESS=true
+# false: rave-admin adduser also takes bare names, and Dovecot here has no
+# auth_default_realm. Set true under your settings when every user is an address.
+LOGIN_REQUIRE_ADDRESS=false
 RAVE_ADMIN_REQUIRE_2FA=$RAVE_ADMIN_REQUIRE_2FA
 # ---- END managed by install.sh ----
 EOF

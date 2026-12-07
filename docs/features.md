@@ -235,15 +235,18 @@ account for 15 minutes, so a stranger sending wrong passwords cannot lock the ow
 wrong codes after the *right* password lock the account itself for 15 minutes, from anywhere:
 whoever does that knows the password. Codes sent side by side are checked one after the other,
 each seeing the failures before it, so no more than five are ever compared before the lock. Each
-lock in a row lasts twice as long as the one before (15 minutes, 30, 60 ... up to a day) until a
-sign-in succeeds. A lock that runs out starts the count over; an answer to a challenge that was
+lock of the account in a row lasts twice as long as the one before (15 minutes, 30, 60 ... up to
+a day) until a sign-in succeeds; a source's lock is always 15 minutes, as a source may be shared
+(a NAT, an office) and a growing lock would let anyone there keep the owner out. A lock that runs
+out starts the count over; an answer to a challenge that was
 never made for the account, and a mail server that cannot be reached, are not counted.
 Sign-in, re-authentication and starting a passkey ceremony are rate-limited per source too. Each
 passkey challenge works once, for the account and purpose (sign-in or re-authentication) it was
 made for, within five minutes; at most five wait per account, purpose and source, a new one
 replacing that source's oldest, so nobody can throw out the challenge someone else is answering.
-When too many wait altogether (10 000), new ones are refused for a while (503) rather than
-others' evicted.
+One source keeps at most 20 waiting across all accounts (its oldest replaced), and a made-up
+challenge for an unknown address is not kept at all. When too many wait altogether (20 000),
+new ones are refused for a while (503) rather than others' evicted.
 
 Adding or removing a factor (the authenticator app, either kind of passkey) and turning
 passkey-only on or off ask for the password again, and the second factor when one is enrolled,

@@ -20,7 +20,11 @@ What the proxy must do:
 - pass `Host`, `X-Forwarded-For` and `X-Forwarded-Proto`.
 
 Set `TRUSTED_PROXIES` to the proxy's address or subnet, so the login rate limit sees the real
-client and not the proxy. Rave sets its own `Cache-Control` headers (pages `no-cache`, hashed
+client and not the proxy. Make it as narrow as you can: the proxy's own address (`10.0.0.5/32`),
+or the Docker network it reaches Rave through, rather than every private range. Anything in the
+list may claim any client address in `X-Forwarded-For`, so with all of RFC 1918 trusted (the
+Docker stack's default, and the LXC install's in proxy mode) a machine on your LAN that talks to
+Rave directly can pick a new address for every guess and escape the per-source limits. Rave sets its own `Cache-Control` headers (pages `no-cache`, hashed
 assets immutable), so the proxy needs no cache rules.
 
 ## The client's address
@@ -32,6 +36,11 @@ entries to the left of the last one are whatever the client sent. The first addr
 right that is not a trusted proxy is the client. With several proxies in a row (a CDN in front
 of nginx, say), list all of them in `TRUSTED_PROXIES`, or Rave stops at the first one it does not
 know and counts everyone behind it as one client.
+
+Entries with a port (`192.0.2.1:5678`, `[2001:db8::1]:443`) or an IPv6 address in brackets are
+read as the address. A request from a trusted proxy with `X-Real-IP` but no usable
+`X-Forwarded-For` is logged once as a warning: every client would count as the proxy, so have
+the proxy set `X-Forwarded-For`, or set `CLIENT_IP_HEADER=X-Real-IP`.
 
 `X-Real-IP` is not read unless `CLIENT_IP_HEADER=X-Real-IP` (or another header, such as
 `CF-Connecting-IP`). Name a header there only if the proxy always **sets** it, replacing any the

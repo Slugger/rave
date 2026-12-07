@@ -90,15 +90,21 @@ version may change configuration or behaviour. Details of each change are in
 Fixes from a review of sign-in and two-step verification, and from a second review of those
 fixes. **Upgrade notes** first:
 
-- **Behind a reverse proxy, set `TRUSTED_PROXIES` to every proxy in front of Rave** (as before),
-  and know that **`X-Real-IP` is no longer read unless `CLIENT_IP_HEADER=X-Real-IP`**: the
+- **Behind a reverse proxy, set `TRUSTED_PROXIES` to every proxy in front of Rave, and to nothing
+  else**: narrow it to the proxy's own address or network. Every address listed may claim any
+  client address, so the Docker stack's default (all RFC 1918 ranges, as the LXC install's in
+  proxy mode) lets a LAN machine that reaches Rave directly choose a new address for every guess.
+  Know too that **`X-Real-IP` is no longer read unless `CLIENT_IP_HEADER=X-Real-IP`**: the
   client's address now comes from `X-Forwarded-For`, read from the right (the first address that
   is not a trusted proxy). A proxy that sets `X-Forwarded-For` the usual way (nginx's
   `$proxy_add_x_forwarded_for`, Caddy, Traefik) needs no change; one that sends only `X-Real-IP`
   needs `CLIENT_IP_HEADER=X-Real-IP`, and must then overwrite any `X-Real-IP` the client sent
   ([reverse-proxy.md](docs/reverse-proxy.md#the-clients-address)). The shipped Caddyfiles set
   `X-Real-IP` now too, for other software behind them (`rave-admin update` adds it to the LXC
-  install's Caddyfile; `./rave-stack update` brings the stack's).
+  install's Caddyfile; `./rave-stack update` brings the stack's). Entries with a port or an IPv6
+  address in brackets (`192.0.2.1:5678`, `[2001:db8::1]:443`) are read; a trusted proxy's request
+  with `X-Real-IP` but no usable `X-Forwarded-For` logs a one-time warning pointing at
+  `CLIENT_IP_HEADER`.
 - **`ALLOW_CUSTOM_MAIL_SERVERS` is now `false` by default** (breaking for installs that relied on
   the old default of `true`; the stack, the LXC install and the demo already set `false`). Set it
   to `true` to keep letting users sign in to mail servers of their own. A login on such a server
@@ -118,8 +124,11 @@ fixes. **Upgrade notes** first:
   `app_tokens` in `DATA_DIR/server.sqlite`) and look at who has data directories and
   administrator rights. Rave revokes once, at the first start, the tokens of directories the
   server database records as used with another server (logged, and in the administrators' log).
-- **`LOGIN_REQUIRE_ADDRESS`** (new, default `false`; the stack and new LXC installs set `true`):
-  logins must be full addresses. Without a user directory, Rave keeps one data directory per
+- **`LOGIN_REQUIRE_ADDRESS`** (new, default `false`, also in the Docker stack, which reads it from
+  `.env`, and the LXC install): logins must be full addresses. The stack and the LXC install leave
+  it off because their users may be bare names (`adduser owner`) and their Dovecot has no default
+  realm, so `owner` is one user there, not another spelling of an address; turn it on when every
+  user is an address. Without a user directory, Rave keeps one data directory per
   person only if the mail server accepts one spelling of each user; one that also takes `anna`
   for `anna@example.com` (a default realm) makes that a second person to Rave, without the first
   one's two-step verification. Set it for such a server
@@ -138,14 +147,19 @@ fixes. **Upgrade notes** first:
 - Settings → Security asks for the password (and second factor) again before a factor is added
   or removed or passkey-only is switched; removing the authenticator app no longer asks for a
   code in its own dialog.
-- Each two-step lockout in a row lasts twice as long as the one before (15 minutes, then 30, 60
-  ... up to a day; migration V094), until a sign-in succeeds.
+- Each lockout of the account in a row (wrong codes after the right password) lasts twice as long
+  as the one before (15 minutes, then 30, 60 ... up to a day; migration V094), until a sign-in
+  succeeds. A source's lockout (wrong passwords or answers from one address) is always 15
+  minutes: a source may be shared, and a growing lock would let anyone behind the same NAT keep
+  the owner out for a day.
 - Persisted sessions (`SESSION_PERSIST`) whose data directory is not the one sign-in would give
   their login now are not restored after the upgrade: those people sign in again.
 - Removing a user (`rave-stack`/`rave-admin deluser` and `purge`) removes every data directory of
   the login, other spellings' too (`rav-email-server user-dirs <login>` lists them). A directory
   left behind by an earlier removal (server migration V012) is never given to a new user of the
-  login: sign-in is refused (`ACCOUNT_NEEDS_ADMIN`) until it is removed.
+  login: sign-in is refused (`ACCOUNT_NEEDS_ADMIN`) until it is removed. Once removed, the new
+  user's directory of that name is no longer marked as left behind before it is made (not only
+  when the sign-in is recorded), so a failed record cannot lock the new user out.
 
 The fixes:
 
@@ -182,13 +196,17 @@ The fixes:
 - **Codes guessed in parallel**: requests sent side by side all passed the lock check before any
   failure was counted, so 60 requests with the right password compared 60 codes. The lock is now
   read again, and the attempt counted, in the same write transaction as the comparison (at most
-  five are compared), and locks in a row grow (15 minutes doubling, up to a day).
+  five are compared; a failed commit rolls back, so the pooled connection is never left inside the
+  transaction), and account locks in a row grow (15 minutes doubling, up to a day).
 - **Pending passkey challenges could be used up**: one pool of 10 000 for every account and
   purpose, filled by asking for sign-in challenges; then five per account and purpose, the oldest
   replaced, so five requests from anyone threw out the challenge the owner was answering. Now at
   most five wait per account, purpose and source (sign-in, re-authentication, passwordless
   sign-in per address), a new one replacing only that source's oldest; a full pool refuses new
-  challenges (503) instead of evicting others'. Starting a ceremony is rate-limited per source;
+  challenges (503) instead of evicting others'. One source keeps at most 20 waiting across all
+  accounts (its oldest replaced), the fake challenges of unknown or unenrolled addresses for
+  passwordless sign-in are not stored at all, and the pool holds 20 000: one source asking for
+  many addresses can no longer fill it and refuse everyone. Starting a ceremony is rate-limited per source;
   every per-IP limit counts an IPv6 address by its /64. A passwordless passkey's enrolment is
   bound to the user who began it.
 - **The configured server was told by its host alone**: with custom servers on, an IMAP server on

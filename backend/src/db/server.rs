@@ -122,15 +122,26 @@ fn sql(e: rusqlite::Error) -> String {
 /// A successful sign-in: add the user on their first, note the time on every one.
 /// A directory of that name left by an earlier, removed login was gone when
 /// the sign-in looked (`users::login_case`): this one is new, and the login's.
+/// One transaction: both or neither.
 pub fn record_login(conn: &Connection, login: &str, user_hash: &str, now: i64) -> Result<(), String> {
-    conn.execute("DELETE FROM orphaned_dirs WHERE user_hash = ?1", [user_hash]).map_err(sql)?;
-    conn.execute(
+    let tx = conn.unchecked_transaction().map_err(sql)?;
+    claim_dir(&tx, user_hash)?;
+    tx.execute(
         "INSERT INTO users (login, user_hash, created_at, last_login_at) VALUES (?1, ?2, ?3, ?3)
          ON CONFLICT (login) DO UPDATE SET user_hash = excluded.user_hash, last_login_at = excluded.last_login_at",
         params![login, user_hash, now],
     )
-    .map(|_| ())
-    .map_err(sql)
+    .map_err(sql)?;
+    tx.commit().map_err(sql)
+}
+
+/// A sign-in is about to make the directory `user_hash` for a new login: one
+/// of that name left by an earlier, removed login was gone when it looked
+/// (`users::login_case::resolve`), so the new one is not left behind. Done
+/// before the directory is made, so a sign-in whose record then fails does
+/// not leave a new user's directory marked as left behind.
+pub fn claim_dir(conn: &Connection, user_hash: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM orphaned_dirs WHERE user_hash = ?1", [user_hash]).map(|_| ()).map_err(sql)
 }
 
 const USER_COLUMNS: &str =

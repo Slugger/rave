@@ -686,6 +686,12 @@ async fn create_login_session(
     if !db_pool_manager.gate().reopen(&user_hash) {
         return server_config_error(StatusCode::SERVICE_UNAVAILABLE, "This account is being removed".to_string());
     }
+    if !resolved.exists
+        && let Err(e) = login_case::claim_new_dir(server_db, &resolved.scope, &user_hash).await
+    {
+        tracing::error!(error = %e, "Sign-in refused: the new data directory could not be recorded");
+        return sign_in_unavailable();
+    }
     if let Err(e) = user_data::provision_user_data(&config.data_dir, &user_hash) {
         tracing::error!(error = %e, "failed to provision user data directory");
         return internal_error_response();

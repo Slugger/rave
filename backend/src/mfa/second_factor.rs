@@ -25,8 +25,10 @@ use super::passkey::PasskeyService;
 pub const CEREMONY_TTL: Duration = Duration::from_secs(300);
 
 /// Most ceremonies waiting at once (each map). When full, a new one is
-/// refused: nobody's waiting challenge is thrown out for another's.
-pub const MAX_PENDING: usize = 10_000;
+/// refused: nobody's waiting challenge is thrown out for another's. With
+/// [`MAX_PER_SOURCE_TOTAL`], filling it takes a thousand sources (IPv6 counts
+/// by its /64); a waiting ceremony is a few kilobytes at most.
+pub const MAX_PENDING: usize = 20_000;
 
 /// Most ceremonies waiting per account, purpose and source (an address, see
 /// `mfa::totp::source_key`); a new one replaces that source's oldest.
@@ -35,25 +37,37 @@ pub const MAX_PENDING: usize = 10_000;
 /// challenge the account's owner is answering elsewhere.
 pub const MAX_PER_SOURCE: usize = 5;
 
+/// Most sign-in ceremonies waiting per source across all accounts; a new one
+/// replaces that source's oldest. Without it one source asking for many
+/// accounts could fill the map ([`MAX_PENDING`]) and so refuse everyone.
+pub const MAX_PER_SOURCE_TOTAL: usize = 20;
+
 /// Make room in `map` for one more ceremony of the account, purpose and
-/// source `mine` picks out: its oldest beyond [`MAX_PER_SOURCE`] go. When the
-/// map is full the stale ones go; if it is still full, `false`: the new one
-/// is refused (others' are never evicted for it).
+/// source `mine` picks out: its oldest beyond [`MAX_PER_SOURCE`] go, and of
+/// those `from_source` picks out (the same source, any account) the oldest
+/// beyond [`MAX_PER_SOURCE_TOTAL`]. When the map is full the stale ones go;
+/// if it is still full, `false`: the new one is refused (other sources' are
+/// never evicted for it).
 #[must_use]
 pub(crate) fn make_room<V>(
     map: &DashMap<String, V>,
     mine: impl Fn(&V) -> bool,
+    from_source: impl Fn(&V) -> bool,
     created: impl Fn(&V) -> Instant,
     ttl: Duration,
 ) -> bool {
-    let mut own: Vec<(String, Instant)> =
-        map.iter().filter(|e| mine(e.value())).map(|e| (e.key().clone(), created(e.value()))).collect();
-    if own.len() >= MAX_PER_SOURCE {
-        own.sort_by_key(|(_, at)| *at);
-        for (nonce, _) in own.iter().take(own.len() + 1 - MAX_PER_SOURCE) {
-            map.remove(nonce);
+    let evict_oldest = |pick: &dyn Fn(&V) -> bool, cap: usize| {
+        let mut own: Vec<(String, Instant)> =
+            map.iter().filter(|e| pick(e.value())).map(|e| (e.key().clone(), created(e.value()))).collect();
+        if own.len() >= cap {
+            own.sort_by_key(|(_, at)| *at);
+            for (nonce, _) in own.iter().take(own.len() + 1 - cap) {
+                map.remove(nonce);
+            }
         }
-    }
+    };
+    evict_oldest(&mine, MAX_PER_SOURCE);
+    evict_oldest(&from_source, MAX_PER_SOURCE_TOTAL);
     if map.len() >= MAX_PENDING {
         map.retain(|_, v| created(v).elapsed() < ttl);
     }
@@ -163,7 +177,7 @@ impl PasskeyService {
         let wbn = self.webauthn_or_err()?;
         let sf = &self.second_factor;
         // The signed-in user's own: counted per account.
-        if !make_room(&sf.reg, |p| p.user_hash == user_hash, |p| p.created_at, CEREMONY_TTL) {
+        if !make_room(&sf.reg, |p| p.user_hash == user_hash, |_| false, |p| p.created_at, CEREMONY_TTL) {
             return Err(SecondFactorError::Busy);
         }
         let exclude = credential_ids(existing);
@@ -230,7 +244,7 @@ impl PasskeyService {
         let wbn = self.webauthn_or_err()?;
         let sf = &self.second_factor;
         let mine = |p: &PendingAuthentication| p.user_hash == user_hash && p.purpose == purpose && p.source == source;
-        if !make_room(&sf.auth, mine, |p| p.created_at, CEREMONY_TTL) {
+        if !make_room(&sf.auth, mine, |p| p.source == source, |p| p.created_at, CEREMONY_TTL) {
             return Err(SecondFactorError::Busy);
         }
         let (rcr, state) = wbn
@@ -326,6 +340,57 @@ pub fn keys_from_rows(rows: &[(String, String)]) -> Vec<SecurityKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (account, source, created)
+    type Entry = (String, String, Instant);
+
+    fn ask(map: &DashMap<String, Entry>, account: &str, source: &str) -> Option<String> {
+        let ok = make_room(
+            map,
+            |e: &Entry| e.0 == account && e.1 == source,
+            |e: &Entry| e.1 == source,
+            |e: &Entry| e.2,
+            CEREMONY_TTL,
+        );
+        ok.then(|| {
+            let nonce = PasskeyService::generate_nonce();
+            map.insert(nonce.clone(), (account.to_string(), source.to_string(), Instant::now()));
+            nonce
+        })
+    }
+
+    /// One source asking for many accounts keeps at most
+    /// [`MAX_PER_SOURCE_TOTAL`] waiting, its own oldest replaced: it cannot
+    /// fill the map, and others still get their challenge.
+    #[test]
+    fn one_source_cannot_fill_the_pool_across_accounts() {
+        let map: DashMap<String, Entry> = DashMap::new();
+        let owner = ask(&map, "erik", "192.0.2.1").unwrap();
+        for n in 0..MAX_PENDING + 100 {
+            assert!(ask(&map, &format!("u{n}"), "198.51.100.7").is_some());
+        }
+        assert_eq!(map.iter().filter(|e| e.1 == "198.51.100.7").count(), MAX_PER_SOURCE_TOTAL);
+        assert!(map.contains_key(&owner), "another source's challenge stays");
+        assert!(ask(&map, "frida", "203.0.113.5").is_some(), "a legitimate user still gets one");
+        // Per account and source the tighter cap still holds.
+        for _ in 0..10 {
+            ask(&map, "erik", "203.0.113.9");
+        }
+        assert_eq!(map.iter().filter(|e| e.0 == "erik" && e.1 == "203.0.113.9").count(), MAX_PER_SOURCE);
+    }
+
+    /// When many sources fill the map, a new one is refused and nobody's
+    /// waiting challenge is evicted for it.
+    #[test]
+    fn a_full_pool_refuses_without_evicting() {
+        let map: DashMap<String, Entry> = DashMap::new();
+        let owner = ask(&map, "erik", "192.0.2.1").unwrap();
+        for n in 1..MAX_PENDING {
+            map.insert(format!("filler-{n}"), (format!("u{n}"), format!("s{n}"), Instant::now()));
+        }
+        assert!(ask(&map, "new", "192.0.2.99").is_none());
+        assert!(map.contains_key(&owner));
+    }
 
     #[test]
     fn options_are_opened_to_password_managers() {

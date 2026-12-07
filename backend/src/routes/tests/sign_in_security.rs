@@ -270,6 +270,39 @@ async fn a_passwordless_passkey_is_asked_for_and_counts_only_with_passkey_only()
     assert_eq!((status, code(&body)), (StatusCode::UNAUTHORIZED, "REAUTH_REQUIRED"), "a password-only session");
 }
 
+/// Passwordless sign-in challenges: one source asking for many unknown or
+/// unenrolled addresses stores nothing (their fake challenges are not kept),
+/// so it cannot fill the pool; the owner still gets a real one. Before: each
+/// fake was stored, and a full pool refused everyone.
+#[tokio::test]
+async fn fake_passwordless_challenges_cannot_fill_the_pool() {
+    let env = Env::with(|c| c.user_directory_command = None).await;
+    let erik = env.session(USER);
+    enrol_passwordless(&env, &erik, &SoftKey::new()).await;
+    let pk = &env.services.passkey_service;
+    pk.pending_auth.clear();
+    let mut asked = 0;
+    for n in 0..40 {
+        let login = if n % 2 == 0 { format!("nobody{n}@example.com") } else { OTHER.to_string() };
+        let (status, body) = env
+            .send_from("198.51.100.7", "POST", "/api/auth/mfa/passkey/login/begin", None, Some(serde_json::json!({ "email": login })))
+            .await;
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            break;
+        }
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body["nonce"].is_string() && body["options"]["publicKey"]["allowCredentials"].is_array());
+        asked += 1;
+    }
+    assert!(asked >= 2, "the rate limit let some through ({asked})");
+    assert_eq!(pk.pending_auth.len(), 0, "fake challenges are not stored");
+    let (status, body) = env
+        .send_from("192.0.2.10", "POST", "/api/auth/mfa/passkey/login/begin", None, Some(serde_json::json!({ "email": USER })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(pk.pending_auth.contains_key(body["nonce"].as_str().unwrap()), "the owner's challenge is real");
+}
+
 /// The session records how it was signed in.
 #[tokio::test]
 async fn the_session_records_how_it_was_signed_in() {
@@ -928,5 +961,42 @@ async fn a_directory_left_by_a_removed_login_is_never_a_new_users() {
     let (status, body) = env.login(USER, PASSWORD, serde_json::json!({})).await;
     assert_eq!(status, StatusCode::CREATED, "removed: a new user starts afresh: {body}");
     let (status, body) = env.login("Erik@example.com", PASSWORD, serde_json::json!({ "browser_id": "x" })).await;
+    assert_eq!(status, StatusCode::CREATED, "and keeps signing in: {body}");
+}
+
+/// A new user of a removed login gets a directory of the same name as the
+/// one left behind (removed since). The left-behind mark went only when the
+/// sign-in was recorded, after the directory was made: when that record
+/// failed, the next sign-in found the new user's own directory "left
+/// behind" and refused (`ACCOUNT_NEEDS_ADMIN`). Now the mark goes before the
+/// directory is made, and the record is one transaction.
+#[tokio::test]
+async fn a_new_users_directory_is_not_left_behind_when_the_record_fails() {
+    let env = Env::with(|c| c.user_directory_command = None).await;
+    let lower = hash_email(USER);
+    let data = std::path::Path::new(&env.data);
+    crate::users::record_login(&env.services.server_db, USER, &lower).await;
+    // The login removed while its directory stayed: recorded as left behind.
+    let args = ["forget".to_string(), USER.to_string()];
+    assert_eq!(crate::users::server_db_cli(&env.services.config, &args).await, 0);
+    let server_db = env.services.server_db.clone();
+    let orphaned = move |h: String| {
+        let server_db = server_db.clone();
+        async move { crate::db::server::with_server_db(&server_db, move |c| crate::db::server::is_orphaned(c, &h)).await.unwrap() }
+    };
+    assert!(orphaned(lower.clone()).await);
+    std::fs::remove_dir_all(data.join(&lower)).unwrap();
+    // Recording the sign-in fails (a stand-in for a busy or broken server database).
+    crate::db::server::with_server_db(&env.services.server_db, |c| {
+        c.execute_batch("CREATE TRIGGER fail_users BEFORE INSERT ON users BEGIN SELECT RAISE(ABORT, 'injected'); END;")
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .unwrap();
+    let (status, body) = env.login(USER, PASSWORD, serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(data.join(&lower).is_dir());
+    assert!(!orphaned(lower.clone()).await, "the new directory is the new user's");
+    let (status, body) = env.login(USER, PASSWORD, serde_json::json!({ "browser_id": "x" })).await;
     assert_eq!(status, StatusCode::CREATED, "and keeps signing in: {body}");
 }
