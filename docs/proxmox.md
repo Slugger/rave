@@ -71,6 +71,12 @@ pct exec <id> -- rave-admin list
 The login is the user's e-mail address. Administrators can also add users in the web
 (Settings → Administration → Users). All commands: `rave-admin help`.
 
+Two-step verification (an authenticator app or a passkey) is optional for everyone's mail. Only
+the Users tab asks administrators for it, if you answered `true` to the installer's question
+(the default). To turn that off, set `RAVE_ADMIN_REQUIRE_2FA=false` in `/etc/rave/rave.env` and
+restart: `pct exec <id> -- systemctl restart rave`. Do that only if Rave is reachable on a private
+network alone.
+
 ## Updating
 
 ```bash
