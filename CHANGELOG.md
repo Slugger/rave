@@ -6,6 +6,22 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Quick filters, your choice** ([features.md](docs/features.md#reading-and-writing)): Settings →
+  Reading → *Quick filters* switches the chip row above the message list off, or chooses which of
+  *Unread*, *Starred* and *Attachments* it shows; saved with the account (`quick_filters` in the
+  display preferences, migration V089: null = all, the default; `""` = none; otherwise a comma
+  list of `unread,flagged,attachments`, anything else refused with 400). With nothing to show the
+  row is not drawn. A filter that is on (say `filter=unread` from a link) keeps its chip even when
+  hidden, so it can be cleared. Also found by the settings search ("quick filters", "unread
+  filter", "chips").
+- **Quick filters over search results**: the same chips (as chosen in the settings) above the
+  results; a chip is on while its operator is in the query, and toggling it adds or takes out
+  `is:unread`, `is:starred` or `has:attachment` in the search field and searches again. Each
+  chip's tooltip teaches its operator ("Same as `is:starred` in search"). `is:unread` and
+  `is:read` (supported by the search all along) are now listed with the other operators.
+
 ## [0.7.0] – 2026-12-07
 
 ### Added

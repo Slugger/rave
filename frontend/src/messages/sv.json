@@ -148,6 +148,9 @@
       "markRead": "Markera som läst",
       "markReadDescription": "När ett öppnat meddelande markeras som läst. Går du vidare innan dess förblir det oläst.",
       "markReadOnOpen": "När det öppnas",
+      "quickFilters": "Snabbfilter",
+      "quickFiltersDescription": "Knapparna Olästa, Stjärnmärkta och Bilagor ovanför meddelandelistan och sökresultaten. Välj vilka som visas, eller dölj raden. Sparas med ditt konto.",
+      "quickFilterChips": "Knappar som visas",
       "seconds": "{count} s",
       "keyboard": "Tangentbord",
       "shortcutSet": "Kortkommandon",
@@ -973,6 +976,11 @@
         "description": "När ett öppnat meddelande markeras som läst",
         "keywords": "oläst, läst, fördröjning"
       },
+      "quickFilters": {
+        "label": "Snabbfilter",
+        "description": "Knappar ovanför meddelandelistan: olästa, stjärnmärkta, bilagor",
+        "keywords": "snabbfilter, filter olästa, filter stjärnmärkta, filter bilagor, knappar, filterrad"
+      },
       "composeFormat": {
         "label": "Skrivformat",
         "description": "Standardformat för nya meddelanden",
@@ -1668,6 +1676,7 @@
     "filterUnread": "Olästa",
     "filterStarred": "Stjärnmärkta",
     "filterAttachments": "Bilagor",
+    "filterHint": "Samma som {operator} i sökningen",
     "emptyFiltered": "Inga meddelanden matchar filtren",
     "clearFilters": "Rensa filter"
   },

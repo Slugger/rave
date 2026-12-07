@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { listScopeParams, messageListKey, messageListsFilter, shownListKey } from "@/lib/messageLists";
 import { useUiStore } from "@/stores/useUiStore";
+import { parseQuickFilterSetting, quickFilterSetting } from "@/lib/quickFilters";
+import { quickFiltersInQuery, removeQuickFilterFromQuery, toggleQuickFilterInQuery } from "@/lib/quickFilterSearch";
 
 describe("list scopes: per-account inbox and quick filters", () => {
   afterEach(() => useUiStore.getState().setActiveFolder("INBOX"));
@@ -47,5 +49,26 @@ describe("list scopes: per-account inbox and quick filters", () => {
     s().setListFilters(["flagged"]);
     s().setActiveFolder("Sent");
     expect(s()).toMatchObject({ activeSource: null, listFilters: [] });
+  });
+});
+
+describe("the quick filter setting and the chips' search operators", () => {
+  it("null is all chips, an empty string none, otherwise the chips listed", () => {
+    expect(parseQuickFilterSetting(null)).toEqual(["unread", "flagged", "attachments"]);
+    expect(parseQuickFilterSetting(undefined)).toEqual(["unread", "flagged", "attachments"]);
+    expect(parseQuickFilterSetting("")).toEqual([]);
+    expect(parseQuickFilterSetting("attachments,unread")).toEqual(["unread", "attachments"]);
+    expect(quickFilterSetting(["attachments", "flagged", "unread"])).toBeNull();
+    expect(quickFilterSetting([])).toBe("");
+    expect(quickFilterSetting(["attachments", "unread"])).toBe("unread,attachments");
+  });
+
+  it("finds the operators in a query (not negated ones) and toggles whole tokens", () => {
+    expect(quickFiltersInQuery("Has:Attachment IS:UNREAD is:flagged x")).toEqual(["unread", "flagged", "attachments"]);
+    expect(quickFiltersInQuery("-is:unread -has:attachment invoice")).toEqual([]);
+    expect(toggleQuickFilterInQuery("-is:unread invoice", "unread")).toBe("-is:unread invoice is:unread");
+    expect(toggleQuickFilterInQuery("-is:unread invoice is:unread", "unread")).toBe("-is:unread invoice");
+    expect(toggleQuickFilterInQuery("is:starred a is:starred", "flagged")).toBe("a");
+    expect(removeQuickFilterFromQuery("has:attachment filename:x", "attachments")).toBe("filename:x");
   });
 });

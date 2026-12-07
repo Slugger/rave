@@ -148,6 +148,9 @@
       "markRead": "Marquer comme lu",
       "markReadDescription": "Quand un message ouvert est marqué comme lu. Passer à un autre avant ce délai le laisse non lu.",
       "markReadOnOpen": "À l’ouverture",
+      "quickFilters": "Filtres rapides",
+      "quickFiltersDescription": "Les boutons Non lus, Suivis et Pièces jointes au-dessus de la liste des messages et des résultats de recherche. Choisissez ceux qui sont affichés, ou masquez la rangée. Enregistré avec votre compte.",
+      "quickFilterChips": "Boutons affichés",
       "seconds": "{count} s",
       "keyboard": "Clavier",
       "shortcutSet": "Jeu de raccourcis",
@@ -973,6 +976,11 @@
         "description": "Quand un message ouvert est marqué comme lu",
         "keywords": "non lu, lu, délai"
       },
+      "quickFilters": {
+        "label": "Filtres rapides",
+        "description": "Boutons au-dessus de la liste des messages : non lus, suivis, pièces jointes",
+        "keywords": "filtres rapides, filtre non lus, filtre suivis, filtre pièces jointes, puces, barre de filtres"
+      },
       "composeFormat": {
         "label": "Format de rédaction",
         "description": "Format par défaut des nouveaux messages",
@@ -1668,6 +1676,7 @@
     "filterUnread": "Non lus",
     "filterStarred": "Suivis",
     "filterAttachments": "Pièces jointes",
+    "filterHint": "Comme {operator} dans la recherche",
     "emptyFiltered": "Aucun message ne correspond aux filtres",
     "clearFilters": "Effacer les filtres"
   },

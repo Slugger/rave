@@ -43,6 +43,10 @@ vi.mock("@tanstack/react-virtual", () => ({
   }),
 }));
 
+vi.mock("@/hooks/useShownQuickFilters", () => ({
+  useShownQuickFilters: () => ["unread", "flagged", "attachments"],
+}));
+
 vi.mock("@/hooks/useFolderSources", () => ({
   useListScope: () => ({ year: null, source: null, filters: [] }),
   useListTitle: () => "List",

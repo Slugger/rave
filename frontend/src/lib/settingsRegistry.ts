@@ -181,6 +181,7 @@ export const SETTINGS_INDEX: IndexDef[] = [
   { tab: "reading", id: "setting-archive-by-year", key: "archiveByYear" },
   { tab: "reading", id: "setting-darken-light-emails", key: "darkenLightEmails" },
   { tab: "reading", id: "setting-mark-read", key: "markRead" },
+  { tab: "reading", id: "setting-quick-filters", key: "quickFilters" },
   // Composing
   { tab: "composing", id: "setting-compose-format", key: "composeFormat" },
   { tab: "composing", id: "setting-undo-send", key: "undoSend" },

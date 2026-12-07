@@ -148,6 +148,9 @@
       "markRead": "Markeren als gelezen",
       "markReadDescription": "Wanneer een geopend bericht als gelezen wordt gemarkeerd. Ga je eerder verder, dan blijft het ongelezen.",
       "markReadOnOpen": "Bij openen",
+      "quickFilters": "Snelfilters",
+      "quickFiltersDescription": "De knoppen Ongelezen, Met ster en Bijlagen boven de berichtenlijst en de zoekresultaten. Kies welke worden getoond, of verberg de rij. Opgeslagen bij je account.",
+      "quickFilterChips": "Getoonde knoppen",
       "seconds": "{count} s",
       "keyboard": "Toetsenbord",
       "shortcutSet": "Sneltoetsenset",
@@ -973,6 +976,11 @@
         "description": "Wanneer een geopend bericht als gelezen wordt gemarkeerd",
         "keywords": "ongelezen, gelezen, vertraging"
       },
+      "quickFilters": {
+        "label": "Snelfilters",
+        "description": "Knoppen boven de berichtenlijst: ongelezen, met ster, bijlagen",
+        "keywords": "snelfilters, filter ongelezen, filter met ster, filter bijlagen, knoppen, filterbalk"
+      },
       "composeFormat": {
         "label": "Opmaak bij opstellen",
         "description": "Standaardopmaak voor nieuwe berichten",
@@ -1668,6 +1676,7 @@
     "filterUnread": "Ongelezen",
     "filterStarred": "Met ster",
     "filterAttachments": "Bijlagen",
+    "filterHint": "Hetzelfde als {operator} bij zoeken",
     "emptyFiltered": "Geen berichten voldoen aan de filters",
     "clearFilters": "Filters wissen"
   },

@@ -23,6 +23,7 @@ import {
 import type { SearchResultItem } from "@/types/message";
 import { useTranslations } from "@/lib/i18n";
 import { formatFolderName } from "./FolderTree";
+import { SearchQuickFilterChips } from "./QuickFilterChips";
 
 const formatDate = (dateStr: string) => formatListDate(dateStr);
 
@@ -313,6 +314,9 @@ export function SearchResults() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {/* Quick filters: their operators in the query */}
+      {hasValidCommittedSearch && <SearchQuickFilterChips />}
+
       {/* Loading state (initial load only) */}
       {isLoading && (
         <div className="flex flex-1 items-center justify-center">
