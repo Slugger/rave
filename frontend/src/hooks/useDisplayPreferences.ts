@@ -44,6 +44,8 @@ export interface DisplayPreferences {
   light_emails_dark?: "dim" | "invert" | "show";
   /** Keyboard shortcut set: gmail (default), outlook, thunderbird or off. */
   keyboard_shortcuts?: ShortcutPresetId;
+  /** Quick filter chips shown above the list (lib/quickFilters.ts): null = all, "" = none, else a comma list. */
+  quick_filters?: string | null;
 }
 
 interface UpdateDisplayPreferences {
@@ -73,6 +75,8 @@ interface UpdateDisplayPreferences {
   /** Automatic email theme, light-designed mail in the dark app theme: dim (default), invert or show. */
   light_emails_dark?: "dim" | "invert" | "show";
   keyboard_shortcuts?: ShortcutPresetId;
+  /** null goes back to the default (all chips). */
+  quick_filters?: string | null;
 }
 
 /** Tabs shown next to Mail on phones until the user chooses (Settings › Mobile). */

@@ -148,6 +148,9 @@
       "markRead": "Segna come letto",
       "markReadDescription": "Quando un messaggio aperto viene segnato come letto. Se passi oltre prima, resta da leggere.",
       "markReadOnOpen": "All'apertura",
+      "quickFilters": "Filtri rapidi",
+      "quickFiltersDescription": "I pulsanti Da leggere, Speciali e Allegati sopra l'elenco dei messaggi e i risultati di ricerca. Scegli quali mostrare, oppure nascondi la riga. Salvato con il tuo account.",
+      "quickFilterChips": "Pulsanti mostrati",
       "seconds": "{count} s",
       "keyboard": "Tastiera",
       "shortcutSet": "Set di scorciatoie",
@@ -974,6 +977,11 @@
         "description": "Quando un messaggio aperto viene segnato come letto",
         "keywords": "da leggere, letto, ritardo"
       },
+      "quickFilters": {
+        "label": "Filtri rapidi",
+        "description": "Pulsanti sopra l'elenco dei messaggi: da leggere, speciali, allegati",
+        "keywords": "filtri rapidi, filtro da leggere, filtro non letti, filtro speciali, filtro allegati, pulsanti, barra dei filtri"
+      },
       "composeFormat": {
         "label": "Formato di scrittura",
         "description": "Formato predefinito per i nuovi messaggi",
@@ -1731,6 +1739,7 @@
     "filterUnread": "Da leggere",
     "filterStarred": "Speciali",
     "filterAttachments": "Allegati",
+    "filterHint": "Come {operator} nella ricerca",
     "emptyFiltered": "Nessun messaggio corrisponde ai filtri",
     "clearFilters": "Cancella filtri"
   },

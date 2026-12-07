@@ -1920,6 +1920,25 @@
         let (_, prefs) = t.call("GET", "/api/settings/display", None).await;
         assert_eq!(prefs["keyboard_shortcuts"], "thunderbird");
 
+        // Quick filter chips: null = all (the default), "" = none, a subset;
+        // an unknown chip is refused.
+        assert!(prefs["quick_filters"].is_null());
+        let (status, prefs) = t
+            .call("PUT", "/api/settings/display", Some(serde_json::json!({ "quick_filters": "flagged,unread" })))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(prefs["quick_filters"], "unread,flagged");
+        let (status, body) = t
+            .call("PUT", "/api/settings/display", Some(serde_json::json!({ "quick_filters": "unread,important" })))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let (_, prefs) = t.call("GET", "/api/settings/display", None).await;
+        assert_eq!(prefs["quick_filters"], "unread,flagged");
+        let (_, prefs) = t.call("PUT", "/api/settings/display", Some(serde_json::json!({ "quick_filters": "" }))).await;
+        assert_eq!(prefs["quick_filters"], "");
+        let (_, prefs) = t.call("PUT", "/api/settings/display", Some(serde_json::json!({ "quick_filters": null }))).await;
+        assert!(prefs["quick_filters"].is_null());
+
         let (status, prefs) = t
             .call("PUT", "/api/settings/display", Some(serde_json::json!({ "archive_by_year": false })))
             .await;

@@ -148,6 +148,9 @@
       "markRead": "Marcar como leído",
       "markReadDescription": "Cuándo se marca como leído un mensaje abierto. Si pasas a otro antes, sigue sin leer.",
       "markReadOnOpen": "Al abrir",
+      "quickFilters": "Filtros rápidos",
+      "quickFiltersDescription": "Los botones No leídos, Destacados y Adjuntos encima de la lista de mensajes y de los resultados de búsqueda. Elige cuáles se muestran u oculta la fila. Se guarda con tu cuenta.",
+      "quickFilterChips": "Botones mostrados",
       "seconds": "{count} s",
       "keyboard": "Teclado",
       "shortcutSet": "Conjunto de atajos",
@@ -974,6 +977,11 @@
         "description": "Cuándo se marca como leído un mensaje abierto",
         "keywords": "no leído, visto, retraso"
       },
+      "quickFilters": {
+        "label": "Filtros rápidos",
+        "description": "Botones encima de la lista de mensajes: no leídos, destacados, adjuntos",
+        "keywords": "filtros rápidos, filtro no leídos, filtro destacados, filtro adjuntos, botones, barra de filtros"
+      },
       "composeFormat": {
         "label": "Formato de redacción",
         "description": "Formato predeterminado de los mensajes nuevos",
@@ -1731,6 +1739,7 @@
     "filterUnread": "No leídos",
     "filterStarred": "Destacados",
     "filterAttachments": "Adjuntos",
+    "filterHint": "Igual que {operator} en la búsqueda",
     "emptyFiltered": "Ningún mensaje coincide con los filtros",
     "clearFilters": "Quitar filtros"
   },

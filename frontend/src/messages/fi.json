@@ -148,6 +148,9 @@
       "markRead": "Merkitse luetuksi",
       "markReadDescription": "Milloin avattu viesti merkitään luetuksi. Jos siirryt eteenpäin ennen sitä, viesti jää lukemattomaksi.",
       "markReadOnOpen": "Avattaessa",
+      "quickFilters": "Pikasuodattimet",
+      "quickFiltersDescription": "Lukemattomat-, Tähdelliset- ja Liitteet-painikkeet viestiluettelon ja hakutulosten yläpuolella. Valitse, mitkä näytetään, tai piilota rivi. Tallennetaan tiliisi.",
+      "quickFilterChips": "Näytettävät painikkeet",
       "seconds": "{count} s",
       "keyboard": "Näppäimistö",
       "shortcutSet": "Pikanäppäinsarja",
@@ -974,6 +977,11 @@
         "description": "Milloin avattu viesti merkitään luetuksi",
         "keywords": "lukematon, nähty, viive"
       },
+      "quickFilters": {
+        "label": "Pikasuodattimet",
+        "description": "Painikkeet viestiluettelon yläpuolella: lukemattomat, tähdelliset, liitteet",
+        "keywords": "pikasuodattimet, suodatin lukemattomat, suodatin tähdelliset, suodatin liitteet, painikkeet, suodatinpalkki"
+      },
       "composeFormat": {
         "label": "Kirjoitusmuoto",
         "description": "Uusien viestien oletusmuoto",
@@ -1731,6 +1739,7 @@
     "filterUnread": "Lukemattomat",
     "filterStarred": "Tähdelliset",
     "filterAttachments": "Liitteet",
+    "filterHint": "Sama kuin {operator} haussa",
     "emptyFiltered": "Mikään viesti ei vastaa suodattimia",
     "clearFilters": "Tyhjennä suodattimet"
   },

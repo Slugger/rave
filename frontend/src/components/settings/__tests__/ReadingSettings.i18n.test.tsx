@@ -6,9 +6,10 @@ import { ChangePasswordCard } from "../ChangePasswordCard";
 import { useUiStore } from "@/stores/useUiStore";
 
 const updatePrefs = vi.fn();
+const { quickFilters } = vi.hoisted(() => ({ quickFilters: { value: null as string | null } }));
 vi.mock("@/hooks/useDisplayPreferences", () => ({
   useDisplayPreferences: () => ({
-    data: { reading_pane: "right", conversation_view: true, mark_read_delay: 0 },
+    data: { reading_pane: "right", conversation_view: true, mark_read_delay: 0, quick_filters: quickFilters.value },
     isLoading: false,
   }),
   useUpdateDisplayPreferences: () => ({ mutate: updatePrefs }),
@@ -47,6 +48,45 @@ describe("settings in Swedish", () => {
     fireEvent.change(select, { target: { value: "thunderbird" } });
     expect(updatePrefs).toHaveBeenCalledWith({ keyboard_shortcuts: "thunderbird" });
     expect(useUiStore.getState().shortcutPreset).toBe("thunderbird");
+  });
+
+  it("quick filters: all chips by default, the row switched off or a chip left out is saved", () => {
+    renderWithIntl(<ReadingSettings />);
+    const toggle = screen.getByRole("switch", { name: "Quick filters" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    const box = (name: string) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
+    expect(["Unread", "Starred", "Attachments"].map((n) => box(n).checked)).toEqual([true, true, true]);
+    fireEvent.click(box("Starred"));
+    expect(updatePrefs).toHaveBeenLastCalledWith({ quick_filters: "unread,attachments" });
+    fireEvent.click(toggle);
+    expect(updatePrefs).toHaveBeenLastCalledWith({ quick_filters: "" });
+  });
+
+  it("quick filters switched off: no chips to tick; on again is all of them", () => {
+    quickFilters.value = "";
+    try {
+      renderWithIntl(<ReadingSettings />);
+      const toggle = screen.getByRole("switch", { name: "Quick filters" });
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      expect(screen.queryByRole("checkbox", { name: "Unread" })).toBeNull();
+      fireEvent.click(toggle);
+      expect(updatePrefs).toHaveBeenLastCalledWith({ quick_filters: null });
+    } finally {
+      quickFilters.value = null;
+    }
+  });
+
+  it("quick filters: a subset is ticked as saved, and the last chip ticked again is the default", () => {
+    quickFilters.value = "unread,attachments";
+    try {
+      renderWithIntl(<ReadingSettings />);
+      const box = (name: string) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
+      expect(["Unread", "Starred", "Attachments"].map((n) => box(n).checked)).toEqual([true, false, true]);
+      fireEvent.click(box("Starred"));
+      expect(updatePrefs).toHaveBeenLastCalledWith({ quick_filters: null });
+    } finally {
+      quickFilters.value = null;
+    }
   });
 
   it("Reading tab in English keeps its wording", () => {

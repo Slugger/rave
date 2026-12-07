@@ -70,6 +70,10 @@ vi.mock("@/stores/useUiStore", () => ({
   useUiStore: (selector: (state: typeof mockUiState) => unknown) => selector(mockUiState),
 }));
 
+vi.mock("@/hooks/useShownQuickFilters", () => ({
+  useShownQuickFilters: () => ["unread", "flagged", "attachments"],
+}));
+
 vi.mock("@/hooks/useSearch", () => ({
   useSearch: mockUseSearch,
 }))
@@ -208,6 +212,20 @@ describe("SearchResults motion transitions", () => {
 
     expect(mockUiState.setSearchQuery).toHaveBeenCalledWith("report");
     expect(mockUiState.setSearchActive).toHaveBeenCalledWith(true);
+  });
+
+  it("shows the quick filter chips over the results; a chip adds its operator to the query", () => {
+    mockUiState.effectiveAnimationMode = "medium";
+    mockUiState.searchQuery = "report has:attachment";
+    mockUiState.setSearchQuery.mockClear();
+    mockUseSearch.mockReturnValue(mockSearchResult([]));
+
+    render(<SearchResults />);
+
+    expect(screen.getByRole("toolbar", { name: "Quick filters" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Attachments" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Starred" }));
+    expect(mockUiState.setSearchQuery).toHaveBeenCalledWith("report has:attachment is:starred");
   });
 
   describe("keyboard scroll-to-selected", () => {

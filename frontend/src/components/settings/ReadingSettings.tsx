@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { useLayoutPrefs } from "@/hooks/useLayoutPrefs";
 import { useTranslations } from "@/lib/i18n";
 import { ResetButton, SegmentedControl, SettingsLoading, SettingsPage, SettingsRow, SettingsSection, selectClass } from "./SettingsUi";
+import { QUICK_FILTERS, parseQuickFilterSetting, quickFilterSetting } from "@/lib/quickFilters";
 import { DEFAULT_SHORTCUT_PRESET, SHORTCUT_PRESETS, isShortcutPreset, type ShortcutPresetId } from "@/lib/shortcuts/presets";
 
 /** Mark-as-read choices: seconds, 0 = when opened, -1 = never. */
@@ -24,6 +25,7 @@ export function ReadingSettings() {
   const tt = useTranslations("time");
   const tc = useTranslations("common");
   const ts = useTranslations("shortcuts");
+  const tm = useTranslations("mailList");
   const setShortcutPreset = (preset: ShortcutPresetId) => {
     // At once on this device; saved with the account for the others.
     useUiStore.getState().setShortcutPreset(preset);
@@ -42,11 +44,16 @@ export function ReadingSettings() {
     if (prefs?.archive_by_year === false) updatePrefs.mutate({ archive_by_year: true });
     if (prefs?.light_emails_dark && prefs.light_emails_dark !== "dim") updatePrefs.mutate({ light_emails_dark: "dim" });
     setEmailDim(DEFAULT_EMAIL_DIM);
+    if (prefs?.quick_filters != null) updatePrefs.mutate({ quick_filters: null });
     if (prefs?.keyboard_shortcuts && prefs.keyboard_shortcuts !== DEFAULT_SHORTCUT_PRESET) setShortcutPreset(DEFAULT_SHORTCUT_PRESET);
   };
 
   if (isLoading) return <SettingsLoading label={t("loading")} />;
   if (!prefs) return null;
+
+  // One setting: no chips = the row off; switched on again, all of them.
+  const quickFilters = parseQuickFilterSetting(prefs.quick_filters);
+  const quickFilterLabels = { unread: tm("filterUnread"), flagged: tm("filterStarred"), attachments: tm("filterAttachments") };
 
   return (
     <SettingsPage title={t("title")} description={t("description")}>
@@ -109,6 +116,37 @@ export function ReadingSettings() {
               <span className="w-10 text-right text-sm tabular-nums">{Math.round(emailDim * 100)} %</span>
             </div>
           </SettingsRow>
+        )}
+        <SettingsRow id="setting-quick-filters" label={t("quickFilters")} description={t("quickFiltersDescription")}>
+          <Switch
+            aria-label={t("quickFilters")}
+            checked={quickFilters.length > 0}
+            onChange={(on) => updatePrefs.mutate({ quick_filters: on ? null : "" })}
+          />
+        </SettingsRow>
+        {quickFilters.length > 0 && (
+          <fieldset className="-mt-2 px-4 pb-4">
+            <legend className="sr-only">{t("quickFilterChips")}</legend>
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
+              {QUICK_FILTERS.map((f) => (
+                <label key={f} className="inline-flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={quickFilters.includes(f)}
+                    onChange={(e) =>
+                      updatePrefs.mutate({
+                        quick_filters: quickFilterSetting(
+                          e.target.checked ? [...quickFilters, f] : quickFilters.filter((x) => x !== f),
+                        ),
+                      })
+                    }
+                    className="rounded border-border"
+                  />
+                  {quickFilterLabels[f]}
+                </label>
+              ))}
+            </div>
+          </fieldset>
         )}
         <SettingsRow id="setting-mark-read" label={t("markRead")} description={t("markReadDescription")}>
           <SegmentedControl

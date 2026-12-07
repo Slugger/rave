@@ -148,6 +148,9 @@
       "markRead": "Marcar como lida",
       "markReadDescription": "Quando uma mensagem aberta é marcada como lida. Se você passar para outra antes disso, ela continua não lida.",
       "markReadOnOpen": "Ao abrir",
+      "quickFilters": "Filtros rápidos",
+      "quickFiltersDescription": "Os botões Não lidas, Com estrela e Anexos acima da lista de mensagens e dos resultados da busca. Escolha quais aparecem ou oculte a linha. Salvo com sua conta.",
+      "quickFilterChips": "Botões exibidos",
       "seconds": "{count} s",
       "keyboard": "Teclado",
       "shortcutSet": "Conjunto de atalhos",
@@ -974,6 +977,11 @@
         "description": "Quando uma mensagem aberta é marcada como lida",
         "keywords": "não lida, vista, atraso"
       },
+      "quickFilters": {
+        "label": "Filtros rápidos",
+        "description": "Botões acima da lista de mensagens: não lidas, com estrela, anexos",
+        "keywords": "filtros rápidos, filtro não lidas, filtro com estrela, filtro anexos, botões, barra de filtros"
+      },
       "composeFormat": {
         "label": "Formato de escrita",
         "description": "Formato padrão para novas mensagens",
@@ -1731,6 +1739,7 @@
     "filterUnread": "Não lidas",
     "filterStarred": "Com estrela",
     "filterAttachments": "Anexos",
+    "filterHint": "O mesmo que {operator} na busca",
     "emptyFiltered": "Nenhuma mensagem corresponde aos filtros",
     "clearFilters": "Limpar filtros"
   },

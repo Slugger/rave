@@ -148,6 +148,9 @@
       "markRead": "Mark as read",
       "markReadDescription": "When an opened message is marked as read. Moving on before then leaves it unread.",
       "markReadOnOpen": "On open",
+      "quickFilters": "Quick filters",
+      "quickFiltersDescription": "Unread, Starred and Attachments chips above the message list and over search results. Choose which chips are shown, or hide the row. Saved with your account.",
+      "quickFilterChips": "Chips shown",
       "seconds": "{count}s",
       "keyboard": "Keyboard",
       "shortcutSet": "Shortcut set",
@@ -974,6 +977,11 @@
         "description": "When an opened message is marked as read",
         "keywords": "unread, seen, delay"
       },
+      "quickFilters": {
+        "label": "Quick filters",
+        "description": "Chips above the message list: unread, starred, attachments",
+        "keywords": "quick filters, unread filter, starred filter, attachments filter, chips, filter bar"
+      },
       "composeFormat": {
         "label": "Compose format",
         "description": "Default format for new messages",
@@ -1731,6 +1739,7 @@
     "filterUnread": "Unread",
     "filterStarred": "Starred",
     "filterAttachments": "Attachments",
+    "filterHint": "Same as {operator} in search",
     "emptyFiltered": "No messages match the filters",
     "clearFilters": "Clear filters"
   },

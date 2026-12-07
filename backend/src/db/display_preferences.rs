@@ -15,6 +15,25 @@ pub const DEFAULT_LANGUAGE: &str = "auto";
 /// Keyboard shortcut sets (frontend lib/shortcuts/presets.ts); "off" turns them off.
 pub const KEYBOARD_SHORTCUT_SETS: &[&str] = &["gmail", "outlook", "thunderbird", "off"];
 pub const DEFAULT_KEYBOARD_SHORTCUTS: &str = "gmail";
+/// Quick filter chips above the message list (frontend QuickFilterChips.tsx),
+/// in the order they are shown.
+pub const QUICK_FILTERS: &[&str] = &["unread", "flagged", "attachments"];
+
+/// Checks a quick filter list ("" = none, otherwise a comma list of
+/// QUICK_FILTERS) and returns it in canonical order without repeats.
+fn normalize_quick_filters(value: &str) -> Result<String, String> {
+    let mut chosen = Vec::new();
+    for part in value.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        if !QUICK_FILTERS.contains(&part) {
+            return Err(format!("Invalid quick_filters: {value}"));
+        }
+        chosen.push(part);
+    }
+    if !value.trim().is_empty() && chosen.is_empty() {
+        return Err(format!("Invalid quick_filters: {value}"));
+    }
+    Ok(QUICK_FILTERS.iter().copied().filter(|f| chosen.contains(f)).collect::<Vec<_>>().join(","))
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DisplayPreferences {
@@ -56,6 +75,9 @@ pub struct DisplayPreferences {
     pub light_emails_dark: String,
     /// The keyboard shortcut set (see KEYBOARD_SHORTCUT_SETS, V086).
     pub keyboard_shortcuts: String,
+    /// The quick filter chips shown (V089): None = the default (all of
+    /// QUICK_FILTERS), "" = none, otherwise a comma list of them.
+    pub quick_filters: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -98,6 +120,9 @@ pub struct UpdateDisplayPreferences {
     pub light_emails_dark: Option<String>,
     #[serde(default)]
     pub keyboard_shortcuts: Option<String>,
+    /// Some(None) (JSON null) goes back to the default.
+    #[serde(default, deserialize_with = "deserialize_animation_mode_field")]
+    pub quick_filters: Option<Option<String>>,
 }
 
 fn deserialize_animation_mode_field<'de, D>(
@@ -139,7 +164,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 palette, custom_accent, custom_tint,
                 reading_pane, conversation_view, mark_read_delay,
                 swipe_right, swipe_left, reader_swipe_right, reader_swipe_left,
-                archive_by_year, darken_light_emails, keyboard_shortcuts
+                archive_by_year, darken_light_emails, keyboard_shortcuts, quick_filters
          FROM display_preferences WHERE id = 1",
         [],
         |row| {
@@ -177,6 +202,9 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                     .get::<_, Option<String>>("keyboard_shortcuts")?
                     .filter(|v| KEYBOARD_SHORTCUT_SETS.contains(&v.as_str()))
                     .unwrap_or_else(|| DEFAULT_KEYBOARD_SHORTCUTS.to_string()),
+                quick_filters: row
+                    .get::<_, Option<String>>("quick_filters")?
+                    .and_then(|v| normalize_quick_filters(&v).ok()),
             })
         },
     );
@@ -211,6 +239,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             archive_by_year: true,
             light_emails_dark: "dim".to_string(),
             keyboard_shortcuts: DEFAULT_KEYBOARD_SHORTCUTS.to_string(),
+            quick_filters: None,
         }),
         Err(e) => Err(format!("Failed to get display preferences: {e}")),
     }
@@ -384,6 +413,12 @@ pub fn update_preferences(
         }
         sets.push(format!("keyboard_shortcuts = ?{idx}"));
         values.push(Box::new(v.clone()));
+        idx += 1;
+    }
+    if let Some(v) = &data.quick_filters {
+        let stored = v.as_deref().map(normalize_quick_filters).transpose()?;
+        sets.push(format!("quick_filters = ?{idx}"));
+        values.push(Box::new(stored));
         idx += 1;
     }
     if let Some(v) = data.mark_read_delay {
@@ -1145,5 +1180,28 @@ mod tests {
             assert!(update_preferences(&conn, &UpdateDisplayPreferences { keyboard_shortcuts: Some(bad.into()), ..Default::default() }).is_err(), "{bad}");
         }
         assert_eq!(get_preferences(&conn).unwrap().keyboard_shortcuts, "outlook", "a rejected value changes nothing");
+    }
+
+    #[test]
+    fn quick_filters_default_to_all_and_round_trip() {
+        let conn = crate::db::pool::open_test_db();
+        let set = |v: Option<&str>| {
+            update_preferences(&conn, &UpdateDisplayPreferences { quick_filters: Some(v.map(String::from)), ..Default::default() })
+        };
+        assert_eq!(get_preferences(&conn).unwrap().quick_filters, None, "no row yet: the default");
+        assert_eq!(set(Some("")).unwrap().quick_filters.as_deref(), Some(""), "none");
+        assert_eq!(set(Some("unread")).unwrap().quick_filters.as_deref(), Some("unread"));
+        assert_eq!(
+            set(Some("attachments, unread,attachments")).unwrap().quick_filters.as_deref(),
+            Some("unread,attachments"),
+            "canonical order, no repeats"
+        );
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { theme: Some("dark".into()), ..Default::default() }).unwrap();
+        assert_eq!(prefs.quick_filters.as_deref(), Some("unread,attachments"), "other updates leave it alone");
+        for bad in ["starred", "unread,bogus", ",", "Unread"] {
+            assert!(set(Some(bad)).is_err(), "{bad}");
+        }
+        assert_eq!(get_preferences(&conn).unwrap().quick_filters.as_deref(), Some("unread,attachments"), "a rejected value changes nothing");
+        assert_eq!(set(None).unwrap().quick_filters, None, "null goes back to the default");
     }
 }

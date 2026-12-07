@@ -52,6 +52,9 @@ describe("settings registry", () => {
       expect(searchSettings(q).some((e) => e.id === "setting-shortcut-set"), q).toBe(true);
     }
     expect(top("Reindex")).toBe("Status › Rebuild search index");
+    expect(top("quick filters")).toBe("Reading › Quick filters");
+    expect(top("unread filter")).toBe("Reading › Quick filters");
+    expect(top("chips")).toBe("Reading › Quick filters");
   });
 
   it("finds the tag settings", () => {

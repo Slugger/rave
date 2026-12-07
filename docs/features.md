@@ -62,7 +62,8 @@ More in [attachment search](attachment-search.md).
 - The search terms are marked in the results (subject, sender, the text around a body match,
   the attachment's text) and in the message opened from them.
 - `from:`, `to:`, `subject:`, `has:attachment`, `filename:`, `has:invite`, `is:starred`,
-  `after:`/`before:`, `-word` to exclude, `"a phrase"`, `word*`. Saved searches sit in the folder list.
+  `is:unread`, `is:read`, `after:`/`before:`, `-word` to exclude, `"a phrase"`, `word*`. Saved
+  searches sit in the folder list.
 
 <p align="center">
   <img src="screenshots/desktop-search.webp" alt="Search results for invoice across all folders, with the folder of each hit and the attachment that matched" width="100%">
@@ -80,7 +81,11 @@ More in [attachment search](attachment-search.md).
 - Print a message from the toolbar, also on phones and in the Android app (Android's print
   service, or *Save as PDF*).
 - Quick filters above the message list: *Unread*, *Starred* and *Attachments*, alone or together,
-  in any folder, year of the archive or account's inbox.
+  in any folder, year of the archive or account's inbox. Over search results the same chips add
+  or take out their search operator (`is:unread`, `is:starred`, `has:attachment`) in the search
+  field; each chip's tooltip names its operator. Settings → Reading → *Quick filters* hides the
+  row or chooses which chips it has (saved with your account); a filter that is on, say from a
+  link, still shows its chip so it can be cleared.
 - Stars, snooze, undo, and several accounts side by side.
 - [Keyboard shortcuts](keyboard-shortcuts.md) in three sets, like Outlook on the web offers:
   Gmail's (the default), Outlook's or Thunderbird's, or none. `?` shows the keys of the set in use.

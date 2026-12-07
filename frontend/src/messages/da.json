@@ -148,6 +148,9 @@
       "markRead": "Markér som læst",
       "markReadDescription": "Hvornår en åbnet besked markeres som læst. Går du videre før da, forbliver den ulæst.",
       "markReadOnOpen": "Ved åbning",
+      "quickFilters": "Hurtigfiltre",
+      "quickFiltersDescription": "Knapperne Ulæste, Stjernemarkeret og Vedhæftede filer over beskedlisten og søgeresultaterne. Vælg hvilke der vises, eller skjul rækken. Gemmes med din konto.",
+      "quickFilterChips": "Viste knapper",
       "seconds": "{count} s",
       "keyboard": "Tastatur",
       "shortcutSet": "Genvejssæt",
@@ -974,6 +977,11 @@
         "description": "Hvornår en åbnet besked markeres som læst",
         "keywords": "ulæst, læst, set, forsinkelse"
       },
+      "quickFilters": {
+        "label": "Hurtigfiltre",
+        "description": "Knapper over beskedlisten: ulæste, stjernemarkeret, vedhæftede filer",
+        "keywords": "hurtigfiltre, filter ulæste, filter stjernemarkeret, filter vedhæftede filer, knapper, filterlinje"
+      },
       "composeFormat": {
         "label": "Format",
         "description": "Standardformat for nye beskeder",
@@ -1731,6 +1739,7 @@
     "filterUnread": "Ulæste",
     "filterStarred": "Stjernemarkeret",
     "filterAttachments": "Vedhæftede filer",
+    "filterHint": "Det samme som {operator} i søgning",
     "emptyFiltered": "Ingen beskeder matcher filtrene",
     "clearFilters": "Ryd filtre"
   },

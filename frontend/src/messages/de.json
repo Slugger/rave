@@ -148,6 +148,9 @@
       "markRead": "Als gelesen markieren",
       "markReadDescription": "Wann eine geöffnete Nachricht als gelesen markiert wird. Wechselst du vorher weiter, bleibt sie ungelesen.",
       "markReadOnOpen": "Beim Öffnen",
+      "quickFilters": "Schnellfilter",
+      "quickFiltersDescription": "Die Schaltflächen Ungelesen, Markiert und Anhänge über der Nachrichtenliste und den Suchergebnissen. Wähle, welche angezeigt werden, oder blende die Zeile aus. Wird mit deinem Konto gespeichert.",
+      "quickFilterChips": "Angezeigte Schaltflächen",
       "seconds": "{count} s",
       "keyboard": "Tastatur",
       "shortcutSet": "Tastenkombinationen",
@@ -974,6 +977,11 @@
         "description": "Wann eine geöffnete Nachricht als gelesen markiert wird",
         "keywords": "ungelesen, gesehen, Verzögerung"
       },
+      "quickFilters": {
+        "label": "Schnellfilter",
+        "description": "Schaltflächen über der Nachrichtenliste: ungelesen, markiert, Anhänge",
+        "keywords": "schnellfilter, filter ungelesen, filter markiert, filter anhänge, chips, filterleiste"
+      },
       "composeFormat": {
         "label": "Format beim Verfassen",
         "description": "Standardformat für neue Nachrichten",
@@ -1731,6 +1739,7 @@
     "filterUnread": "Ungelesen",
     "filterStarred": "Markiert",
     "filterAttachments": "Anhänge",
+    "filterHint": "Wie {operator} in der Suche",
     "emptyFiltered": "Keine Nachrichten entsprechen den Filtern",
     "clearFilters": "Filter löschen"
   },

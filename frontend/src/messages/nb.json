@@ -148,6 +148,9 @@
       "markRead": "Merk som lest",
       "markReadDescription": "Når en åpnet melding merkes som lest. Går du videre før det, forblir den ulest.",
       "markReadOnOpen": "Ved åpning",
+      "quickFilters": "Hurtigfiltre",
+      "quickFiltersDescription": "Knappene Uleste, Stjernemerket og Vedlegg over meldingslisten og søkeresultatene. Velg hvilke som vises, eller skjul raden. Lagres med kontoen din.",
+      "quickFilterChips": "Knapper som vises",
       "seconds": "{count} s",
       "keyboard": "Tastatur",
       "shortcutSet": "Hurtigtastsett",
@@ -974,6 +977,11 @@
         "description": "Når en åpnet melding merkes som lest",
         "keywords": "ulest, sett, forsinkelse"
       },
+      "quickFilters": {
+        "label": "Hurtigfiltre",
+        "description": "Knapper over meldingslisten: uleste, stjernemerket, vedlegg",
+        "keywords": "hurtigfiltre, filter uleste, filter stjernemerket, filter vedlegg, knapper, filterlinje"
+      },
       "composeFormat": {
         "label": "Skriveformat",
         "description": "Standardformat for nye meldinger",
@@ -1731,6 +1739,7 @@
     "filterUnread": "Uleste",
     "filterStarred": "Stjernemerket",
     "filterAttachments": "Vedlegg",
+    "filterHint": "Det samme som {operator} i søk",
     "emptyFiltered": "Ingen meldinger samsvarer med filtrene",
     "clearFilters": "Fjern filtre"
   },

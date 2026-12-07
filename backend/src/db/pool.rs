@@ -319,6 +319,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (86, include_str!("../../migrations/V086__keyboard_shortcuts.sql")),
     (87, include_str!("../../migrations/V087__inbox_source_by_recipient.sql")),
     (88, include_str!("../../migrations/V088__mcp_audit.sql")),
+    (89, include_str!("../../migrations/V089__quick_filters.sql")),
 ];
 
 #[cfg(test)]
