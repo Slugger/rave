@@ -309,7 +309,8 @@ impl Tika {
                 Err(e) => return Err(TikaError::Failed(e.to_string())),
             }
         }
-        Ok(truncate_text(&String::from_utf8_lossy(&body), limit))
+        // Some extractors leave character references (`&#32;`) in the text.
+        Ok(truncate_text(&crate::snippet::decode_entities(&String::from_utf8_lossy(&body)), limit))
     }
 }
 
@@ -457,6 +458,14 @@ pub(crate) mod tests {
         // The reply is cut at the limit.
         let long = "x".repeat(5000);
         assert_eq!(t.extract(long.as_bytes(), "text/plain", 100).await.unwrap().len(), 100);
+    }
+
+    #[tokio::test]
+    async fn character_references_are_decoded() {
+        let (url, _) = fake_tika(FakeTika::Echo).await;
+        let t = tika(&url);
+        let got = t.extract("F&#246;rs&#xE4;kringsbrev&#32;2026 &amp; villkor&nbsp;&#32;&#32;s.&#160;3".as_bytes(), "application/pdf", 1000).await.unwrap();
+        assert_eq!(got, "extracted: Försäkringsbrev 2026 & villkor s. 3");
     }
 
     #[tokio::test]

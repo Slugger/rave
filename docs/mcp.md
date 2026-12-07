@@ -97,16 +97,26 @@ Folders are named as `list_folders` gives them (e.g. `INBOX`, `Archive`); messag
 UID.
 
 - **`search_mail`**: Rave's own search index with the same syntax as the search box: words,
-  `"phrases"`, `from:`, `to:`, `subject:`, `in:`, `has:attachment`, `filename:`, `is:unread`,
-  `is:starred`, `tag:`, `after:`, `before:`, `date:`, and `-` to negate. Up to 50 compact rows
-  per call (folder, uid, date, from, subject, snippet), paged with `offset`.
+  `"phrases"`, `word*`, `from:`, `to:`, `subject:`, `in:`, `has:attachment`, `has:invite`,
+  `filename:`, `is:unread`, `is:read`, `is:starred`, `tag:`, `after:`, `before:`, `date:`, and `-`
+  to exclude. Words also match the text extracted from attachments. Up to 50 compact rows per call
+  (folder, uid, date, from, subject, snippet; `attachment_match` with the file's name when an
+  attachment's text matched): the best matches, shown newest first, paged with `offset`. The
+  tool's description tells the agent how to search well: any word may match, so a broad word
+  ("insurance") also finds newsletters and ads; several specific terms, `word*` for compound words
+  and inflections (there is no stemming), and `has:attachment` or `filename:pdf` find documents.
 - **`get_message`**: headers, the body as plain text (HTML turned into text, at most 50 000
   characters) and the list of attachments. Does not mark the message read.
 - **`get_thread`**: the conversation (also your replies in Sent), up to 30 messages.
 - **`get_attachment_text`**: the text Rave extracted from an attachment for search (with Tika,
-  see [attachment search](attachment-search.md)). Never the file itself.
+  see [attachment search](attachment-search.md)). Never the file itself. `filename` is optional:
+  without it the message's only attachment with text is read; when several have text, the agent
+  gets their names (as untrusted data) and is asked to pick one, rather than Rave guessing.
+  Character references some extractors leave in the text (`&#32;`, `&amp;`) are decoded.
 - **`list_folders`**, **`list_accounts`** (your addresses and identities),
-  **`lookup_contact`**.
+  **`lookup_contact`**. `list_accounts` returns your own configuration, so its block says so
+  instead of calling it other people's writing; it stays inside the data markers, because names
+  are free text and a connected account's address comes from its provider's sign-in.
 - **`create_draft`**, **`draft_reply`**: plain-text drafts saved in Drafts for you to review and
   send. `draft_reply` works like Reply (or Reply all) in Rave: the sender as recipient, `Re:`,
   threading headers, the original quoted below, and the From address Rave would pick for the
@@ -175,7 +185,8 @@ text can do:
   `<<<END_UNTRUSTED_DATA id=…>>>` markers with a random id per result; content that contains the
   marker text is escaped, so it cannot close the block or fake a new one.
 - Errors that can quote mail (a handler's reason, an attachment name, a header) are wrapped the
-  same way.
+  same way. Your own addresses and names (`list_accounts`) use the same markers with a neutral
+  header.
 - The tools cannot forward mail. They send only with `mail.send`: drafts an agent made, which
   wait in the Outbox where you can cancel them, and invitation answers mailed to the organizer
   who sent the invitation. Both count against the send limit.

@@ -678,7 +678,12 @@ impl UserIndex {
         let texts = all(self.fields.attachment_text)
             .into_iter()
             .enumerate()
-            .map(|(i, text)| AttachmentText { name: sources.get(i).cloned().unwrap_or_default(), text })
+            // Decoded here too for text indexed before extraction decoded
+            // character references: read back and re-indexed clean.
+            .map(|(i, text)| AttachmentText {
+                name: sources.get(i).cloned().unwrap_or_default(),
+                text: crate::snippet::decode_entities(&text),
+            })
             .collect();
         AttachmentFields { names, texts: Some(texts) }
     }
@@ -1063,6 +1068,20 @@ mod tests {
         let (results, _) = idx.search(&query("attachments")).unwrap();
         assert_eq!(results.len(), 1);
         assert!(results[0].attachment.is_none());
+    }
+
+    #[test]
+    fn attachment_text_indexed_with_character_references_reads_back_decoded() {
+        let (_tmp, idx) = setup();
+        // Indexed before extraction decoded them.
+        idx.index_message(&with_attachment(1, "brev.pdf", "Policy&#32;no&#32;42 &amp; terms")).unwrap();
+        let texts = idx.attachment_texts(1, "INBOX");
+        assert_eq!(texts[0].text, "Policy no 42 & terms");
+        // Re-indexed with the attachments kept: stored clean from then on.
+        let mut reopened = make_message(1, "INBOX", "Quote attached", "New body text");
+        reopened.has_attachments = true;
+        idx.index_message(&reopened).unwrap();
+        assert_eq!(idx.attachment_texts(1, "INBOX")[0].text, "Policy no 42 & terms");
     }
 
     #[test]

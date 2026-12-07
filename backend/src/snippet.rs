@@ -36,8 +36,18 @@ pub fn html_to_text(html: &str) -> String {
     }
     let s = LINE_BREAKS.replace_all(&s, "\n");
     let s = TAGS.replace_all(&s, "");
+    decode_entities(&s)
+}
+
+/// `text` with HTML/XML character references decoded: numeric (`&#32;`,
+/// `&#xE4;`) and the common named ones. Unknown names stay as written; a
+/// numeric reference to a control character becomes a space.
+pub fn decode_entities(text: &str) -> String {
+    if !text.contains('&') {
+        return text.to_string();
+    }
     ENTITIES
-        .replace_all(&s, |c: &regex::Captures<'_>| decode_entity(&c[1]).unwrap_or_else(|| c[0].to_string()))
+        .replace_all(text, |c: &regex::Captures<'_>| decode_entity(&c[1]).unwrap_or_else(|| c[0].to_string()))
         .into_owned()
 }
 
@@ -47,7 +57,9 @@ fn decode_entity(name: &str) -> Option<String> {
             Some(hex) => u32::from_str_radix(hex, 16).ok()?,
             None => num.parse().ok()?,
         };
-        return char::from_u32(code).map(String::from);
+        let c = char::from_u32(code)?;
+        let c = if c.is_control() && !matches!(c, '\t' | '\n' | '\r') { ' ' } else { c };
+        return Some(c.to_string());
     }
     let c = match name {
         "nbsp" => ' ',
@@ -135,6 +147,14 @@ pub fn make_snippet(text_plain: Option<&str>, html: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn character_references_are_decoded() {
+        assert_eq!(decode_entities("a&#32;b&#x20;c &amp; &lt;d&gt; &quot;e&quot; &auml;"), "a b c & <d> \"e\" ä");
+        // Unknown names, bare ampersands and controls.
+        assert_eq!(decode_entities("&bogus; AT&T &#0;x &#99999999;"), "&bogus; AT&T  x &#99999999;");
+        assert_eq!(decode_entities("no entities"), "no entities");
+    }
 
     #[test]
     fn html_is_made_plain() {

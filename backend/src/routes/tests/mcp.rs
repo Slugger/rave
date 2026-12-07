@@ -412,6 +412,10 @@ async fn without_a_kept_login_only_index_tools_work() {
 // ---------------------------------------------------------------------------
 
 fn index(e: &Env, uid: u32, subject: &str, body: &str, attachment: Option<(&str, &str)>) {
+    index_with(e, uid, subject, body, attachment.as_slice());
+}
+
+fn index_with(e: &Env, uid: u32, subject: &str, body: &str, attachments: &[(&str, &str)]) {
     test_search_engine(e.data())
         .open_user_index(&e.user_hash)
         .unwrap()
@@ -424,10 +428,15 @@ fn index(e: &Env, uid: u32, subject: &str, body: &str, attachment: Option<(&str,
             to_addresses: "[]".into(),
             body_text: body.into(),
             date_epoch: 1_793_000_000 + i64::from(uid),
-            has_attachments: attachment.is_some(),
-            attachments: attachment.map(|(name, text)| crate::search::engine::AttachmentFields {
-                names: vec![name.into()],
-                texts: Some(vec![crate::search::engine::AttachmentText { name: name.into(), text: text.into() }]),
+            has_attachments: !attachments.is_empty(),
+            attachments: (!attachments.is_empty()).then(|| crate::search::engine::AttachmentFields {
+                names: attachments.iter().map(|(name, _)| name.to_string()).collect(),
+                texts: Some(
+                    attachments
+                        .iter()
+                        .map(|(name, text)| crate::search::engine::AttachmentText { name: name.to_string(), text: text.to_string() })
+                        .collect(),
+                ),
             }),
         })
         .unwrap();
@@ -511,6 +520,29 @@ async fn attachment_text_comes_from_the_index_only() {
 }
 
 #[tokio::test]
+async fn attachment_text_without_a_name_reads_the_only_one_or_asks() {
+    let e = env(Setup::default()).await;
+    // Character references left by the extractor reach the agent decoded.
+    index(&e, 1, "Policy", "Attached", Some(("brev.pdf", "Policy&#32;no&#32;42 &amp; terms")));
+    // Indexed before the first call: the app's index reader is opened then.
+    index_with(&e, 2, "Two files", "Attached", &[("a.pdf", "First"), ("b.docx", "Second")]);
+    let (err, text) = tool(&e, "get_attachment_text", json!({ "folder": "INBOX", "uid": 1 })).await;
+    assert!(!err, "{text}");
+    let d = data_of(&text);
+    assert_eq!((d["filename"].as_str(), d["text"].as_str()), (Some("brev.pdf"), Some("Policy no 42 & terms")));
+
+    let (err, text) = tool(&e, "get_attachment_text", json!({ "folder": "INBOX", "uid": 2 })).await;
+    assert!(err && text.contains("filename"), "{text}");
+    assert_eq!(data_of(&text)["attachments_with_text"], json!(["a.pdf", "b.docx"]));
+    assert!(!outside_untrusted(&text).contains("a.pdf"), "the names are mail data: {text}");
+    let (err, text) = tool(&e, "get_attachment_text", json!({ "folder": "INBOX", "uid": 2, "filename": "B.docx" })).await;
+    assert!(!err && data_of(&text)["text"] == "Second", "{text}");
+
+    let (err, text) = tool(&e, "get_attachment_text", json!({ "folder": "INBOX", "uid": 9 })).await;
+    assert!(err && text.contains("no extracted text"), "{text}");
+}
+
+#[tokio::test]
 async fn folders_accounts_and_contacts() {
     let e = env(Setup::default()).await;
     let (_, text) = tool(&e, "list_folders", json!({})).await;
@@ -526,6 +558,10 @@ async fn folders_accounts_and_contacts() {
     let d = data_of(&text);
     assert_eq!(d["login"], LOGIN);
     assert_eq!(d["identities"].as_array().unwrap().len(), 2);
+    // The user's own configuration: still inside the markers (names are free
+    // text), but not called other people's writing.
+    assert!(text.contains("the user's own configuration") && !text.contains("written by other people"), "{text}");
+    assert!(!outside_untrusted(&text).contains(LOGIN), "{text}");
 
     let (_, text) = tool(&e, "lookup_contact", json!({ "query": "zoe" })).await;
     assert_eq!(data_of(&text)["people"][0]["address"], "zoe@example.com");

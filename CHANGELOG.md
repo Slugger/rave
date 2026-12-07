@@ -38,6 +38,13 @@ version may change configuration or behaviour. Details of each change are in
   are throttled per address (a valid token passes; badge tokens too). The `Origin` check compares
   scheme, host and port and believes `X-Forwarded-Host` only from `TRUSTED_PROXIES`. The Claude
   Code snippet reads the token at a hidden prompt instead of putting it on the command line.
+  After a test against a real mailbox: `search_mail`'s description teaches the query syntax
+  (`word*`, `has:invite`, `is:read` added to the list) and how to search well (any word may match,
+  so broad words find newsletters; use several specific terms, `word*` for compounds, and
+  `has:attachment` or `filename:` for documents; attachment text is searched and `attachment_match`
+  names the file). `get_attachment_text`'s `filename` is optional: the message's only attachment
+  with text is read, and with several the names are listed to pick from. `list_accounts` keeps its
+  data markers but says it is the user's own configuration, not other people's writing.
 - Drafts keep their From identity: saving a draft writes the chosen identity as its From, and
   reopening it from Drafts picks that identity again.
 
@@ -67,6 +74,11 @@ version may change configuration or behaviour. Details of each change are in
   also asking the server for `Delivered-To` and `X-Original-To`). Adding or removing an account, or
   changing its address, folder or an identity's address, does the same for the direct mail and
   that account's mail.
+
+- **Attachment text without character references.** Text extracted by Tika could hold `&#32;`,
+  `&amp;` and the like; they are decoded (numeric and the common named ones) before indexing, and
+  text indexed before is decoded when read back (by AI agents) and when the message is indexed
+  again. No reindex needed.
 
 ### Security
 
