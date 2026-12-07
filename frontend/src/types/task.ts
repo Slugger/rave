@@ -1,0 +1,98 @@
+/** Tasks (backend routes/tasks.rs): Rave's own lists, CalDAV (VTODO) and Google Tasks lists. */
+
+export type TaskListKind = "local" | "caldav" | "google";
+
+export interface TaskListFeatures {
+  /** VTODO PRIORITY (not in Google Tasks). */
+  priority: boolean;
+  /** A time of day on the due date (Google Tasks keeps dates only). */
+  due_time: boolean;
+  /** Reminders (VALARM; not in Google Tasks). */
+  reminders: boolean;
+}
+
+export interface TaskList {
+  id: number;
+  name: string;
+  /** Palette name, as the calendar's colours ("blue", "green"...). */
+  color: string;
+  kind: TaskListKind;
+  account_id: number | null;
+  /** The account's name, or the Google address. */
+  account: string | null;
+  can_write: boolean;
+  /** Open (not completed) tasks. */
+  open: number;
+  /** A list that was synced and is kept in Rave on its own now ("X (from Y)"). */
+  detached: boolean;
+  features: TaskListFeatures;
+}
+
+export interface TaskMailLink {
+  /** Raw IMAP folder name. */
+  folder: string;
+  uid: number;
+  message_id: string | null;
+}
+
+export interface Task {
+  id: string;
+  list_id: number;
+  uid: string;
+  title: string;
+  notes: string;
+  /** "YYYY-MM-DD" when due_all_day, else the wall time "YYYY-MM-DDTHH:MM:SS" in due_zone. */
+  due: string | null;
+  due_all_day: boolean;
+  due_zone: string | null;
+  /** 0 none; 1-4 high, 5 medium, 6-9 low. */
+  priority: number;
+  completed: boolean;
+  completed_at: string | null;
+  parent_id: string | null;
+  /** Minutes before due (all-day: before 00:00 of that day). */
+  reminder_minutes: number | null;
+  mail: TaskMailLink | null;
+  created_at: string | null;
+  updated_at: string | null;
+  can_write: boolean;
+  position: number;
+}
+
+export interface TaskInput {
+  list_id: number;
+  title: string;
+  notes?: string;
+  due?: string | null;
+  due_all_day?: boolean;
+  due_zone?: string | null;
+  priority?: number;
+  parent_id?: string | null;
+  reminder_minutes?: number | null;
+  mail?: { folder_id: string; uid: number };
+}
+
+export type TaskPatch = Partial<
+  Pick<
+    Task,
+    "title" | "notes" | "due" | "due_all_day" | "due_zone" | "priority" | "completed" | "parent_id" | "reminder_minutes" | "list_id"
+  >
+>;
+
+/** One list on an account's card (CalDAV or Google). */
+export interface AccountTaskList {
+  id: number;
+  name: string;
+  can_write?: boolean;
+  tasks: number;
+  enabled: boolean;
+}
+
+export interface AccountTasksView {
+  enabled: boolean;
+  status: "pending" | "ok" | "error" | "needs_scope" | null;
+  error: string | null;
+  error_detail?: string | null;
+  last_ok_at: number | null;
+  lists: AccountTaskList[];
+}

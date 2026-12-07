@@ -5,6 +5,7 @@ import { useMailtoLaunch } from "@/hooks/useMailtoLaunch";
 import { useShareLaunch } from "@/hooks/useShareLaunch";
 import { useWebcalLaunch } from "@/hooks/useWebcalLaunch";
 import { SubscriptionDialog } from "@/components/calendar/SubscriptionDialog";
+import { MakeTaskDialog } from "@/components/tasks/MakeTaskDialog";
 import { useNativeCompose } from "@/hooks/useNativeBridge";
 import { useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -20,6 +21,7 @@ import {
   CommandPalette,
   ContactsPanel,
   SettingsPanel,
+  TasksPanel,
   usePreloadLazyPanels,
 } from "@/components/shared/LazyPanels";
 import { useUiStore } from "@/stores/useUiStore";
@@ -72,6 +74,12 @@ export default function MailPage() {
     viewContent = (
       <div className="flex h-full min-h-0 w-full overflow-hidden">
         <CalendarPanel />
+      </div>
+    );
+  } else if (viewMode === "tasks") {
+    viewContent = (
+      <div className="flex h-full min-h-0 w-full overflow-hidden">
+        <TasksPanel />
       </div>
     );
   } else if (viewMode === "settings") {
@@ -131,6 +139,7 @@ export default function MailPage() {
       <KeyboardShortcuts />
       <CommandPalette />
       <SubscriptionDialog />
+      <MakeTaskDialog />
     </WsContext.Provider>
   );
 }

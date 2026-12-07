@@ -106,7 +106,8 @@
     "lightMode": "Light mode",
     "mail": "Mail",
     "search": "Search",
-    "settings": "Settings"
+    "settings": "Settings",
+    "tasks": "Tasks"
   },
   "swipe": {
     "actions": {
@@ -1483,7 +1484,20 @@
       "olderMailHint": "New mail is fetched as it arrives. Here you can bring in what was already in the account; what is here already is skipped.",
       "olderMailDays": "The last few days",
       "olderMailAll": "The whole account",
-      "addCalDav": "Add calendar & contacts account"
+      "addCalDav": "Add calendar & contacts account",
+      "googleTasks": {
+        "title": "Tasks",
+        "on": "Google Tasks are synced both ways",
+        "off": "Show this account's Google Tasks in Rave",
+        "needsScope": "Google has not given Rave access to your tasks yet.",
+        "approve": "Approve access at Google",
+        "error": "Tasks not synced: {reason}",
+        "offQuestion": "Stop syncing the tasks of {name}?",
+        "limits": "Google Tasks keep a due date without a time, and no priority or reminders: those are not offered for Google lists."
+      },
+      "removeTasks": "Its tasks",
+      "removeTasksKeep": "Keep the tasks in Rave",
+      "removeTasksRemove": "Remove them from Rave (they stay at Google)"
     },
     "admin": {
       "title": "Users",
@@ -1613,7 +1627,11 @@
         "calendarRead": "Read calendar",
         "calendarReadHint": "List events and find free time",
         "calendarWrite": "Change calendar",
-        "calendarWriteHint": "Add events and answer invitations; an answer that goes by mail also needs the permission to send"
+        "calendarWriteHint": "Add events and answer invitations; an answer that goes by mail also needs the permission to send",
+        "tasksRead": "Read tasks",
+        "tasksReadHint": "List your task lists and tasks",
+        "tasksWrite": "Change tasks",
+        "tasksWriteHint": "Create tasks (also from an email), change them and mark them done"
       },
       "sendWarning": "An agent that may send can send mail in your name without you reading it first, and mail it reads may try to trick it. Only tick this for an agent you trust; reviewing its drafts yourself is safer.",
       "noScope": "Tick at least one permission.",
@@ -1915,7 +1933,9 @@
       "markAsRead": "Mark as read",
       "unread": "Unread",
       "read": "Read",
-      "print": "Print"
+      "print": "Print",
+      "makeTask": "Make task",
+      "makeTaskHint": "Make a task with a link back to this email"
     },
     "toasts": {
       "movedToTrash": "Moved to trash",
@@ -2018,7 +2038,8 @@
     "goToDrafts": "Go to Drafts",
     "goToTrash": "Go to Trash",
     "openSettings": "Open Settings",
-    "openContacts": "Open Contacts"
+    "openContacts": "Open Contacts",
+    "openTasks": "Open Tasks"
   },
   "shortcuts": {
     "title": "Keyboard Shortcuts",
@@ -2085,7 +2106,8 @@
       "goArchive": "Go to Archive",
       "goMail": "Go to Mail",
       "goContacts": "Go to Contacts",
-      "goCalendar": "Go to Calendar"
+      "goCalendar": "Go to Calendar",
+      "makeTask": "Make a task from the message"
     }
   },
   "shell": {
@@ -2929,7 +2951,8 @@
         "notCalendar": "the server's calendar data could not be read",
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong",
-        "noCarddav": "no address books were found for this account"
+        "noCarddav": "no address books were found for this account",
+        "noTasks": "no task lists were found for this account"
       },
       "contacts": {
         "title": "Contacts",
@@ -2956,7 +2979,24 @@
       "calendarsHintOn": "The account's calendars appear in Rave's calendar.",
       "calendarsOff": "Calendars off. Their events were removed from Rave; nothing was changed on the server.",
       "calendarsNotFound": "Calendars could not be turned on: {reason}",
-      "renamed": "Renamed"
+      "renamed": "Renamed",
+      "serviceTasks": "Tasks (VTODO)",
+      "tasks": {
+        "title": "Tasks",
+        "chip": "Tasks",
+        "toggle": "Sync tasks (VTODO)",
+        "hint": "Show this account's task lists in Tasks. Tasks you change or create in Rave are saved there too.",
+        "hintOn": "Lists that hold tasks on the server are shown in Tasks; changes in Rave are written back.",
+        "notSynced": "Tasks not synced: {reason}",
+        "notFound": "Tasks could not be turned on: {reason}",
+        "turnedOn": "Tasks on: {count, plural, =0 {no task lists} one {# task list} other {# task lists}}",
+        "turnedOff": "Tasks off. Nothing was changed on the server.",
+        "offQuestion": "Stop syncing the tasks of {name}?",
+        "listOffQuestion": "Stop syncing the list {name}?",
+        "switchOff": "Stop syncing",
+        "syncList": "Sync {name}",
+        "count": "{count, plural, one {# task} other {# tasks}}"
+      }
     },
     "microsoft": {
       "calendarOff": "Show this Microsoft account's calendars in Rave. You sign in once more to allow calendar access.",
@@ -2964,7 +3004,8 @@
       "needsMicrosoftSignIn": "The calendar needs the account signed in with Microsoft (not an app password).",
       "needsConsent": "Calendar access has not been granted (or was withdrawn). Sign in again to allow it; a work account may need an administrator's approval.",
       "confirmOff": "Turn off the calendar of {email}? Its calendars disappear from Rave; nothing changes in Outlook."
-    }
+    },
+    "moreTasks": "+{count} {count, plural, one {task} other {tasks}}"
   },
   "demo": {
     "banner": "Demo: made-up mail, resets every hour, nothing leaves this server",
@@ -3021,5 +3062,71 @@
     "emptyRow": "Every folder needs at least one tag",
     "start": "Archive as tags",
     "started": "Archiving started{count, plural, =0 {} one {, # new tag} other {, # new tags}}{filters, plural, =0 {} one {, # filter changed} other {, # filters changed}}. Progress: Settings → Tags."
+  },
+  "tasks": {
+    "heading": "Tasks",
+    "lists": "Lists",
+    "raveLists": "In Rave",
+    "newList": "New list",
+    "listName": "List name",
+    "renameList": "Rename list",
+    "deleteList": "Delete list",
+    "confirmDeleteList": "Delete the list and its tasks?",
+    "add": "Add",
+    "newTask": "Add a task",
+    "empty": "No open tasks",
+    "readOnlyList": "Read-only: the server does not let you change this list.",
+    "completedCount": "Completed ({count})",
+    "markDone": "Mark {title} as done",
+    "markOpen": "Mark {title} as not done",
+    "markDoneShort": "Done",
+    "completed": "Completed",
+    "untitled": "(No title)",
+    "details": "Task",
+    "title": "Title",
+    "notes": "Notes",
+    "due": "Due",
+    "overdue": "Overdue",
+    "time": "Time",
+    "dateOnly": "This list keeps the date only (no time of day).",
+    "priority": "Priority",
+    "priorities": {
+      "none": "None",
+      "high": "High",
+      "medium": "Medium",
+      "low": "Low"
+    },
+    "reminder": "Reminder",
+    "reminders": {
+      "none": "No reminder",
+      "custom": "As set elsewhere",
+      "atDue": "At the due time",
+      "minutes": "{count, plural, one {# minute before} other {# minutes before}}",
+      "dayBeforeTime": "A day before",
+      "onDay": "On the day at 09:00",
+      "dayBefore": "The day before at 09:00"
+    },
+    "list": "List",
+    "parent": "Subtask of",
+    "noParent": "Not a subtask",
+    "openEmail": "Open email",
+    "fromEmail": "Made from an email",
+    "delete": "Delete task",
+    "confirmDelete": "Delete this task?",
+    "readOnly": "You cannot change this task: its list is read-only.",
+    "conflict": "The task was changed elsewhere at the same time. Its latest version is shown; try again.",
+    "mailGone": "The email is no longer there.",
+    "mailUnknown": "The email's folder is not known yet; try again in a moment.",
+    "makeTask": "Make task",
+    "linksBack": "The task links back to this email.",
+    "created": "Task made",
+    "show": "Show",
+    "detach": {
+      "legend": "What happens to the tasks in Rave",
+      "keep": "Keep the tasks in Rave",
+      "keepHint": "They become a list of Rave's own, named after the list and the account.",
+      "remove": "Remove them from Rave (they stay on the server)",
+      "removeHint": "Nothing is deleted on the server either way."
+    }
   }
 }

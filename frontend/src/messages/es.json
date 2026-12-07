@@ -106,7 +106,8 @@
     "lightMode": "Modo claro",
     "mail": "Correo",
     "search": "Buscar",
-    "settings": "Configuración"
+    "settings": "Configuración",
+    "tasks": "Tareas"
   },
   "swipe": {
     "actions": {
@@ -1483,7 +1484,20 @@
       "olderMailHint": "El correo nuevo se recoge a medida que llega. Aquí puedes traer lo que ya había en la cuenta; lo que ya está aquí se omite.",
       "olderMailDays": "Los últimos días",
       "olderMailAll": "Toda la cuenta",
-      "addCalDav": "Añadir cuenta de calendario y contactos"
+      "addCalDav": "Añadir cuenta de calendario y contactos",
+      "googleTasks": {
+        "title": "Tareas",
+        "on": "Google Tasks se sincroniza en ambos sentidos",
+        "off": "Mostrar las Google Tasks de esta cuenta en Rave",
+        "needsScope": "Google aún no ha dado a Rave acceso a tus tareas.",
+        "approve": "Autorizar el acceso en Google",
+        "error": "Tareas sin sincronizar: {reason}",
+        "offQuestion": "¿Dejar de sincronizar las tareas de {name}?",
+        "limits": "Google Tasks guarda una fecha de vencimiento sin hora, y no prioridad ni recordatorios: no se ofrecen en las listas de Google."
+      },
+      "removeTasks": "Sus tareas",
+      "removeTasksKeep": "Conservar las tareas en Rave",
+      "removeTasksRemove": "Quitarlas de Rave (siguen en Google)"
     },
     "admin": {
       "title": "Usuarios",
@@ -1613,7 +1627,11 @@
         "calendarRead": "Leer el calendario",
         "calendarReadHint": "Listar eventos y buscar tiempo libre",
         "calendarWrite": "Cambiar el calendario",
-        "calendarWriteHint": "Añadir eventos y responder a invitaciones; una respuesta que va por correo también necesita Enviar borradores"
+        "calendarWriteHint": "Añadir eventos y responder a invitaciones; una respuesta que va por correo también necesita Enviar borradores",
+        "tasksRead": "Leer tareas",
+        "tasksReadHint": "Listar tus listas de tareas y tareas",
+        "tasksWrite": "Cambiar tareas",
+        "tasksWriteHint": "Crear tareas (también desde un correo), cambiarlas y completarlas"
       },
       "sendWarning": "Un agente que puede enviar puede mandar correo en tu nombre sin que lo leas antes, y el correo que lee puede intentar engañarlo. Marca esto solo para un agente de confianza; revisar tú mismo sus borradores es más seguro.",
       "noScope": "Marca al menos un permiso.",
@@ -1915,7 +1933,9 @@
       "markAsRead": "Marcar como leído",
       "unread": "No leído",
       "read": "Leído",
-      "print": "Imprimir"
+      "print": "Imprimir",
+      "makeTask": "Crear tarea",
+      "makeTaskHint": "Crear una tarea con un enlace a este correo"
     },
     "toasts": {
       "movedToTrash": "Movido a la papelera",
@@ -2018,7 +2038,8 @@
     "goToDrafts": "Ir a Borradores",
     "goToTrash": "Ir a la Papelera",
     "openSettings": "Abrir Configuración",
-    "openContacts": "Abrir Contactos"
+    "openContacts": "Abrir Contactos",
+    "openTasks": "Abrir Tareas"
   },
   "shortcuts": {
     "title": "Combinaciones de teclas",
@@ -2085,7 +2106,8 @@
       "goArchive": "Ir a Archivo",
       "goMail": "Ir a Correo",
       "goContacts": "Ir a Contactos",
-      "goCalendar": "Ir a Calendario"
+      "goCalendar": "Ir a Calendario",
+      "makeTask": "Crear una tarea a partir del mensaje"
     }
   },
   "shell": {
@@ -2929,7 +2951,8 @@
         "notCalendar": "the server's calendar data could not be read",
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong",
-        "noCarddav": "no se encontraron libretas de direcciones para esta cuenta"
+        "noCarddav": "no se encontraron libretas de direcciones para esta cuenta",
+        "noTasks": "no se encontraron listas de tareas para esta cuenta"
       },
       "contacts": {
         "title": "Contactos",
@@ -2956,7 +2979,24 @@
       "calendarsHintOn": "Los calendarios de la cuenta aparecen en el calendario de Rave.",
       "calendarsOff": "Calendarios desactivados. Sus eventos se quitaron de Rave; no se cambió nada en el servidor.",
       "calendarsNotFound": "No se pudieron activar los calendarios: {reason}",
-      "renamed": "Nombre cambiado"
+      "renamed": "Nombre cambiado",
+      "serviceTasks": "Tareas (VTODO)",
+      "tasks": {
+        "title": "Tareas",
+        "chip": "Tareas",
+        "toggle": "Sincronizar tareas (VTODO)",
+        "hint": "Mostrar las listas de tareas de esta cuenta en Tareas. Las tareas que cambies o crees en Rave también se guardan allí.",
+        "hintOn": "Las listas con tareas del servidor aparecen en Tareas; los cambios en Rave se escriben de vuelta.",
+        "notSynced": "Tareas sin sincronizar: {reason}",
+        "notFound": "No se pudieron activar las tareas: {reason}",
+        "turnedOn": "Tareas activadas: {count, plural, =0 {ninguna lista} one {# lista de tareas} other {# listas de tareas}}",
+        "turnedOff": "Tareas desactivadas. No se cambió nada en el servidor.",
+        "offQuestion": "¿Dejar de sincronizar las tareas de {name}?",
+        "listOffQuestion": "¿Dejar de sincronizar la lista {name}?",
+        "switchOff": "Dejar de sincronizar",
+        "syncList": "Sincronizar {name}",
+        "count": "{count, plural, one {# tarea} other {# tareas}}"
+      }
     },
     "microsoft": {
       "calendarOff": "Mostrar los calendarios de esta cuenta de Microsoft en Rave. Inicias sesión una vez más para permitir el acceso al calendario.",
@@ -2964,7 +3004,8 @@
       "needsMicrosoftSignIn": "El calendario necesita que la cuenta inicie sesión con Microsoft (no con una contraseña de aplicación).",
       "needsConsent": "No se ha concedido el acceso al calendario (o se ha retirado). Inicia sesión de nuevo para permitirlo; una cuenta de trabajo puede necesitar la aprobación de un administrador.",
       "confirmOff": "¿Desactivar el calendario de {email}? Sus calendarios desaparecen de Rave; nada cambia en Outlook."
-    }
+    },
+    "moreTasks": "+{count} {count, plural, one {tarea} other {tareas}}"
   },
   "demo": {
     "banner": "Demo: correo inventado, se restablece cada hora, nada sale de este servidor",
@@ -3021,5 +3062,71 @@
     "emptyRow": "Cada carpeta necesita al menos una etiqueta",
     "start": "Archivar como etiquetas",
     "started": "Archivado iniciado{count, plural, =0 {} one {, # etiqueta nueva} other {, # etiquetas nuevas}}{filters, plural, =0 {} one {, # filtro cambiado} other {, # filtros cambiados}}. Progreso: Configuración → Etiquetas."
+  },
+  "tasks": {
+    "heading": "Tareas",
+    "lists": "Listas",
+    "raveLists": "En Rave",
+    "newList": "Nueva lista",
+    "listName": "Nombre de la lista",
+    "renameList": "Cambiar nombre de la lista",
+    "deleteList": "Eliminar lista",
+    "confirmDeleteList": "¿Eliminar la lista y sus tareas?",
+    "add": "Añadir",
+    "newTask": "Añadir una tarea",
+    "empty": "No hay tareas pendientes",
+    "readOnlyList": "Solo lectura: el servidor no te deja cambiar esta lista.",
+    "completedCount": "Completadas ({count})",
+    "markDone": "Marcar {title} como completada",
+    "markOpen": "Marcar {title} como pendiente",
+    "markDoneShort": "Completada",
+    "completed": "Completada",
+    "untitled": "(Sin título)",
+    "details": "Tarea",
+    "title": "Título",
+    "notes": "Notas",
+    "due": "Vence",
+    "overdue": "Vencida",
+    "time": "Hora",
+    "dateOnly": "Esta lista solo guarda la fecha (sin hora).",
+    "priority": "Prioridad",
+    "priorities": {
+      "none": "Ninguna",
+      "high": "Alta",
+      "medium": "Media",
+      "low": "Baja"
+    },
+    "reminder": "Recordatorio",
+    "reminders": {
+      "none": "Sin recordatorio",
+      "custom": "Como se fijó en otro sitio",
+      "atDue": "A la hora de vencimiento",
+      "minutes": "{count, plural, one {# minuto antes} other {# minutos antes}}",
+      "dayBeforeTime": "Un día antes",
+      "onDay": "El mismo día a las 09:00",
+      "dayBefore": "El día anterior a las 09:00"
+    },
+    "list": "Lista",
+    "parent": "Subtarea de",
+    "noParent": "No es una subtarea",
+    "openEmail": "Abrir correo",
+    "fromEmail": "Creada a partir de un correo",
+    "delete": "Eliminar tarea",
+    "confirmDelete": "¿Eliminar esta tarea?",
+    "readOnly": "No puedes cambiar esta tarea: su lista es de solo lectura.",
+    "conflict": "La tarea se cambió en otro sitio al mismo tiempo. Se muestra su última versión; inténtalo de nuevo.",
+    "mailGone": "El correo ya no está.",
+    "mailUnknown": "Aún no se conoce la carpeta del correo; inténtalo en un momento.",
+    "makeTask": "Crear tarea",
+    "linksBack": "La tarea enlaza a este correo.",
+    "created": "Tarea creada",
+    "show": "Ver",
+    "detach": {
+      "legend": "Qué pasa con las tareas en Rave",
+      "keep": "Conservar las tareas en Rave",
+      "keepHint": "Pasan a ser una lista propia de Rave, con el nombre de la lista y la cuenta.",
+      "remove": "Quitarlas de Rave (siguen en el servidor)",
+      "removeHint": "En ningún caso se borra nada del servidor."
+    }
   }
 }

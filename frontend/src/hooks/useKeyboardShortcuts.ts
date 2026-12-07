@@ -40,7 +40,7 @@ function isPressable(el: Element | null): boolean {
 const MAIL_ONLY = new Set<ShortcutAction>([
   "reply", "replyAll", "forward", "next", "prev", "nextInThread", "prevInThread", "open", "archive",
   "archivePrev", "archiveNext", "delete", "spam", "star", "markRead", "markUnread", "toggleRead",
-  "moveTo", "label", "snooze", "select", "selectAll", "selectNone", "selectRead", "selectUnread",
+  "moveTo", "label", "snooze", "makeTask", "select", "selectAll", "selectNone", "selectRead", "selectUnread",
   "selectStarred", "selectUnstarred",
 ]);
 
@@ -296,6 +296,7 @@ export function useKeyboardShortcuts() {
           if (runShortcutHandler("reader", "reply")) return true;
           reply?.();
           return !!reply;
+        case "makeTask":
         case "replyAll":
         case "forward":
         case "archive":

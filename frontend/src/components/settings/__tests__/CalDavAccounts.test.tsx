@@ -93,6 +93,75 @@ describe("CalDAV helpers", () => {
   });
 });
 
+const withTasks: CalDavAccount = {
+  ...account,
+  tasks: {
+    enabled: true,
+    status: "ok",
+    error: null,
+    error_detail: null,
+    last_ok_at: now - 60,
+    lists: [
+      { id: 31, name: "Chores", can_write: true, tasks: 4, enabled: true },
+      { id: 32, name: "Archive", can_write: false, tasks: 0, enabled: false },
+    ],
+  },
+};
+
+describe("CalDAV account card: tasks", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("turns tasks on, and lists one by one", async () => {
+    api.put.mockResolvedValue(withTasks);
+    renderCard(account);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Sync tasks/ }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/calendar/caldav/4/tasks", { enabled: true }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Tasks on: 2 task lists"));
+  });
+
+  it("switching tasks or a list off asks, keeping the tasks in Rave by default", async () => {
+    api.put.mockResolvedValue(withTasks);
+    renderCard(withTasks);
+    const lists = screen.getByTestId("caldav-task-lists");
+    expect(within(lists).getByText("4 tasks")).toBeDefined();
+    fireEvent.click(within(lists).getByRole("checkbox", { name: "Sync Archive" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/calendar/caldav/4/task-lists/32", { enabled: true }));
+
+    fireEvent.click(within(lists).getByRole("checkbox", { name: "Sync Chores" }));
+    expect(api.put).toHaveBeenCalledTimes(1);
+    let choice = screen.getByTestId("detach-choice");
+    fireEvent.click(within(choice).getByRole("button", { name: "Stop syncing" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/calendar/caldav/4/task-lists/31", { enabled: false, keep: true }));
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /Sync tasks/ }));
+    choice = await screen.findByTestId("detach-choice");
+    fireEvent.click(within(choice).getByRole("radio", { name: /Remove them from Rave/ }));
+    fireEvent.click(within(choice).getByRole("button", { name: "Stop syncing" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/calendar/caldav/4/tasks", { enabled: false, keep: false }));
+  });
+
+  it("removing the account asks about its tasks; keep is the default", async () => {
+    api.del.mockResolvedValue({ status: "deleted" });
+    renderCard(withTasks);
+    fireEvent.click(screen.getByRole("button", { name: /^Remove Home server/ }));
+    let choice = screen.getByTestId("detach-choice");
+    fireEvent.click(within(choice).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith("/calendar/caldav/4"));
+    fireEvent.click(screen.getByRole("button", { name: /^Remove Home server/ }));
+    choice = await screen.findByTestId("detach-choice");
+    fireEvent.click(within(choice).getByRole("radio", { name: /Remove them from Rave/ }));
+    fireEvent.click(within(choice).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith("/calendar/caldav/4?tasks=remove"));
+  });
+
+  it("names a server without task lists", async () => {
+    api.put.mockRejectedValue(new ApiRequestError({ code: "TASKS_DISCOVERY", detail: "no_tasks", message: "x" }, 400));
+    renderCard(account);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Sync tasks/ }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Tasks could not be turned on: no task lists were found for this account"));
+  });
+});
+
 describe("CalDAV account card", () => {
   beforeEach(() => vi.clearAllMocks());
 
@@ -258,6 +327,7 @@ describe("Add a CalDAV account", () => {
         refresh_minutes: 15,
         calendars: true,
         contacts: true,
+        tasks: true,
       }),
     );
     expect(toast.success).toHaveBeenCalledWith("Connected: 2 calendars found");

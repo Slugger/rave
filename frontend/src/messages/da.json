@@ -106,7 +106,8 @@
     "lightMode": "Lys tilstand",
     "mail": "Mail",
     "search": "Søg",
-    "settings": "Indstillinger"
+    "settings": "Indstillinger",
+    "tasks": "Opgaver"
   },
   "swipe": {
     "actions": {
@@ -1483,7 +1484,20 @@
       "olderMailHint": "Ny mail hentes, efterhånden som den kommer. Her kan du hente det, der allerede var på kontoen; det, der allerede er her, springes over.",
       "olderMailDays": "De seneste dage",
       "olderMailAll": "Hele kontoen",
-      "addCalDav": "Tilføj kalender- og kontaktkonto"
+      "addCalDav": "Tilføj kalender- og kontaktkonto",
+      "googleTasks": {
+        "title": "Opgaver",
+        "on": "Google Tasks synkroniseres begge veje",
+        "off": "Vis kontoens Google Tasks i Rave",
+        "needsScope": "Google har endnu ikke givet Rave adgang til dine opgaver.",
+        "approve": "Godkend adgang hos Google",
+        "error": "Opgaver ikke synkroniseret: {reason}",
+        "offQuestion": "Stop synkronisering af opgaverne for {name}?",
+        "limits": "Google Tasks gemmer en forfaldsdato uden klokkeslæt og ingen prioritet eller påmindelser: de tilbydes ikke for Google-lister."
+      },
+      "removeTasks": "Dens opgaver",
+      "removeTasksKeep": "Behold opgaverne i Rave",
+      "removeTasksRemove": "Fjern dem fra Rave (de bliver hos Google)"
     },
     "admin": {
       "title": "Brugere",
@@ -1613,7 +1627,11 @@
         "calendarRead": "Læse kalenderen",
         "calendarReadHint": "Vise begivenheder og finde ledig tid",
         "calendarWrite": "Ændre kalenderen",
-        "calendarWriteHint": "Tilføje begivenheder og besvare invitationer; et svar, der går med mail, kræver også Sende kladder"
+        "calendarWriteHint": "Tilføje begivenheder og besvare invitationer; et svar, der går med mail, kræver også Sende kladder",
+        "tasksRead": "Læse opgaver",
+        "tasksReadHint": "Vise dine opgavelister og opgaver",
+        "tasksWrite": "Ændre opgaver",
+        "tasksWriteHint": "Oprette opgaver (også fra en e-mail), ændre dem og markere dem som udført"
       },
       "sendWarning": "En agent, der må sende, kan sende post i dit navn, uden at du har læst den først, og post, den læser, kan forsøge at narre den. Sæt kun flueben for en agent, du stoler på; det er mere sikkert selv at gennemse kladderne.",
       "noScope": "Sæt flueben ved mindst én tilladelse.",
@@ -1915,7 +1933,9 @@
       "markAsRead": "Markér som læst",
       "unread": "Ulæst",
       "read": "Læst",
-      "print": "Udskriv"
+      "print": "Udskriv",
+      "makeTask": "Lav opgave",
+      "makeTaskHint": "Lav en opgave med et link tilbage til e-mailen"
     },
     "toasts": {
       "movedToTrash": "Flyttet til papirkurven",
@@ -2018,7 +2038,8 @@
     "goToDrafts": "Gå til Kladder",
     "goToTrash": "Gå til Papirkurv",
     "openSettings": "Åbn Indstillinger",
-    "openContacts": "Åbn Kontakter"
+    "openContacts": "Åbn Kontakter",
+    "openTasks": "Åbn Opgaver"
   },
   "shortcuts": {
     "title": "Tastaturgenveje",
@@ -2085,7 +2106,8 @@
       "goArchive": "Gå til Arkiv",
       "goMail": "Gå til Mail",
       "goContacts": "Gå til Kontakter",
-      "goCalendar": "Gå til Kalender"
+      "goCalendar": "Gå til Kalender",
+      "makeTask": "Lav en opgave af beskeden"
     }
   },
   "shell": {
@@ -2929,7 +2951,8 @@
         "notCalendar": "the server's calendar data could not be read",
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong",
-        "noCarddav": "der blev ikke fundet nogen adressebøger for denne konto"
+        "noCarddav": "der blev ikke fundet nogen adressebøger for denne konto",
+        "noTasks": "der blev ikke fundet nogen opgavelister for denne konto"
       },
       "contacts": {
         "title": "Kontakter",
@@ -2956,7 +2979,24 @@
       "calendarsHintOn": "Kontoens kalendere vises i Raves kalender.",
       "calendarsOff": "Kalendere fra. Deres begivenheder blev fjernet fra Rave; intet blev ændret på serveren.",
       "calendarsNotFound": "Kalendere kunne ikke slås til: {reason}",
-      "renamed": "Omdøbt"
+      "renamed": "Omdøbt",
+      "serviceTasks": "Opgaver (VTODO)",
+      "tasks": {
+        "title": "Opgaver",
+        "chip": "Opgaver",
+        "toggle": "Synkroniser opgaver (VTODO)",
+        "hint": "Vis kontoens opgavelister under Opgaver. Opgaver, du ændrer eller opretter i Rave, gemmes også der.",
+        "hintOn": "Lister med opgaver på serveren vises under Opgaver; ændringer i Rave skrives tilbage.",
+        "notSynced": "Opgaver ikke synkroniseret: {reason}",
+        "notFound": "Opgaver kunne ikke slås til: {reason}",
+        "turnedOn": "Opgaver slået til: {count, plural, =0 {ingen opgavelister} one {# opgaveliste} other {# opgavelister}}",
+        "turnedOff": "Opgaver slået fra. Intet blev ændret på serveren.",
+        "offQuestion": "Stop synkronisering af opgaverne for {name}?",
+        "listOffQuestion": "Stop synkronisering af listen {name}?",
+        "switchOff": "Stop synkronisering",
+        "syncList": "Synkroniser {name}",
+        "count": "{count, plural, one {# opgave} other {# opgaver}}"
+      }
     },
     "microsoft": {
       "calendarOff": "Vis denne Microsoft-kontos kalendere i Rave. Du logger ind én gang til for at give adgang til kalenderen.",
@@ -2964,7 +3004,8 @@
       "needsMicrosoftSignIn": "Kalenderen kræver, at kontoen er logget ind med Microsoft (ikke en app-adgangskode).",
       "needsConsent": "Adgang til kalenderen er ikke givet (eller er trukket tilbage). Log ind igen for at tillade den; en arbejdskonto kan kræve godkendelse fra en administrator.",
       "confirmOff": "Slå kalenderen for {email} fra? Dens kalendere forsvinder fra Rave; intet ændres i Outlook."
-    }
+    },
+    "moreTasks": "+{count} {count, plural, one {opgave} other {opgaver}}"
   },
   "demo": {
     "banner": "Demo: opdigtede mails, nulstilles hver time, intet forlader denne server",
@@ -3021,5 +3062,71 @@
     "emptyRow": "Hver mappe skal have mindst én etiket",
     "start": "Arkivér som etiketter",
     "started": "Arkivering startet{count, plural, =0 {} one {, # ny etiket} other {, # nye etiketter}}{filters, plural, =0 {} one {, # filter ændret} other {, # filtre ændret}}. Fremskridt: Indstillinger → Etiketter."
+  },
+  "tasks": {
+    "heading": "Opgaver",
+    "lists": "Lister",
+    "raveLists": "I Rave",
+    "newList": "Ny liste",
+    "listName": "Listens navn",
+    "renameList": "Omdøb listen",
+    "deleteList": "Slet listen",
+    "confirmDeleteList": "Slet listen og dens opgaver?",
+    "add": "Tilføj",
+    "newTask": "Tilføj en opgave",
+    "empty": "Ingen åbne opgaver",
+    "readOnlyList": "Skrivebeskyttet: serveren lader dig ikke ændre listen.",
+    "completedCount": "Udført ({count})",
+    "markDone": "Markér {title} som udført",
+    "markOpen": "Markér {title} som ikke udført",
+    "markDoneShort": "Udført",
+    "completed": "Udført",
+    "untitled": "(Ingen titel)",
+    "details": "Opgave",
+    "title": "Titel",
+    "notes": "Noter",
+    "due": "Forfalder",
+    "overdue": "Forsinket",
+    "time": "Tid",
+    "dateOnly": "Listen gemmer kun datoen (intet klokkeslæt).",
+    "priority": "Prioritet",
+    "priorities": {
+      "none": "Ingen",
+      "high": "Høj",
+      "medium": "Middel",
+      "low": "Lav"
+    },
+    "reminder": "Påmindelse",
+    "reminders": {
+      "none": "Ingen påmindelse",
+      "custom": "Som sat et andet sted",
+      "atDue": "På forfaldstidspunktet",
+      "minutes": "{count, plural, one {# minut før} other {# minutter før}}",
+      "dayBeforeTime": "En dag før",
+      "onDay": "Samme dag kl. 09.00",
+      "dayBefore": "Dagen før kl. 09.00"
+    },
+    "list": "Liste",
+    "parent": "Delopgave af",
+    "noParent": "Ikke en delopgave",
+    "openEmail": "Åbn e-mailen",
+    "fromEmail": "Lavet ud fra en e-mail",
+    "delete": "Slet opgaven",
+    "confirmDelete": "Slet opgaven?",
+    "readOnly": "Du kan ikke ændre opgaven: listen er skrivebeskyttet.",
+    "conflict": "Opgaven blev ændret et andet sted samtidig. Den seneste version vises; prøv igen.",
+    "mailGone": "E-mailen findes ikke længere.",
+    "mailUnknown": "E-mailens mappe kendes ikke endnu; prøv igen om lidt.",
+    "makeTask": "Lav opgave",
+    "linksBack": "Opgaven linker tilbage til e-mailen.",
+    "created": "Opgaven er oprettet",
+    "show": "Vis",
+    "detach": {
+      "legend": "Hvad der sker med opgaverne i Rave",
+      "keep": "Behold opgaverne i Rave",
+      "keepHint": "De bliver en egen liste i Rave med listens og kontoens navn.",
+      "remove": "Fjern dem fra Rave (de bliver på serveren)",
+      "removeHint": "Intet slettes på serveren i nogen af tilfældene."
+    }
   }
 }

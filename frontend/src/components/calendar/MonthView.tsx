@@ -23,6 +23,7 @@ import { StickerCell } from "./StickerCell";
 import { StickerPicker } from "./StickerPicker";
 import type { StickerDef } from "@/types/sticker";
 import { EventChip } from "./EventChip";
+import { TaskChip, useTasksByDay } from "./TaskChip";
 import { CalendarContextMenu, type CalendarContextMenuState } from "./CalendarContextMenu";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
@@ -70,6 +71,7 @@ export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, s
     FEATURES.stickers ? fromDate : "",
     FEATURES.stickers ? toDate : "",
   );
+  const tasksByDay = useTasksByDay(fromDate, toDate, background);
   const putSticker = usePutSticker();
   const deleteSticker = useDeleteSticker();
   const [stickerPickerDate, setStickerPickerDate] = useState<Date | null>(null);
@@ -162,6 +164,7 @@ export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, s
         {days.map((day, idx) => {
           const dayKey = `${day.getFullYear()}-${day.getMonth()}-${day.getDate()}`;
           const dayEvents = eventsByDay.get(dayKey) ?? [];
+          const dayTasks = tasksByDay.get(formatDateISO(day)) ?? [];
           const isCurrentMonth = day.getMonth() === month;
           const isSelected = isSameDay(day, selectedDate);
           const isTodayDate = isToday(day);
@@ -209,8 +212,14 @@ export function MonthView({ weekStartsOn, showWeekNumbers = false, timeFormat, s
                 />
               )}
 
-              {/* Event chips */}
+              {/* Event chips (tasks due that day first, with a checkbox) */}
               <div className="space-y-0.5 overflow-hidden">
+                {dayTasks.slice(0, maxChips).map((task) => (
+                  <TaskChip key={task.id} task={task} timeFormat={timeFormat} />
+                ))}
+                {dayTasks.length > maxChips && (
+                  <p className="text-[10px] text-muted-foreground">{t("moreTasks", { count: dayTasks.length - maxChips })}</p>
+                )}
                 {dayEvents.slice(0, maxChips).map((event) => {
                   const colors = getEventColorClasses(event.color);
                   return (

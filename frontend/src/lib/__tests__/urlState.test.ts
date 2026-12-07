@@ -81,4 +81,14 @@ describe("urlState", () => {
   it("drops a non-numeric uid", () => {
     expect(hashToView("#/mail/INBOX/abc")?.uid).toBeNull();
   });
+  it("round-trips the Tasks view, its list and task", () => {
+    expect(viewToHash({ ...DEFAULT_VIEW, viewMode: "tasks" })).toBe("#/tasks");
+    expect(viewToHash({ ...DEFAULT_VIEW, viewMode: "tasks", taskListId: 3 })).toBe("#/tasks/3");
+    const h = viewToHash({ ...DEFAULT_VIEW, viewMode: "tasks", taskListId: 3, taskId: "a b/c" });
+    expect(h).toBe("#/tasks/3/a%20b%2Fc");
+    expect(hashToView(h)).toEqual({ ...DEFAULT_VIEW, viewMode: "tasks", taskListId: 3, taskId: "a b/c" });
+    expect(hashToView("#/tasks")).toEqual({ ...DEFAULT_VIEW, viewMode: "tasks" });
+    // Not a list id: the Tasks view with its default list.
+    expect(hashToView("#/tasks/x/y")).toEqual({ ...DEFAULT_VIEW, viewMode: "tasks" });
+  });
 });

@@ -106,7 +106,8 @@
     "lightMode": "Vaalea tila",
     "mail": "Sähköposti",
     "search": "Haku",
-    "settings": "Asetukset"
+    "settings": "Asetukset",
+    "tasks": "Tehtävät"
   },
   "swipe": {
     "actions": {
@@ -1483,7 +1484,20 @@
       "olderMailHint": "Uusi posti noudetaan sen saapuessa. Täällä voit tuoda sen, mitä tilillä oli jo ennestään; täällä jo oleva ohitetaan.",
       "olderMailDays": "Muutama viime päivä",
       "olderMailAll": "Koko tili",
-      "addCalDav": "Lisää kalenteri- ja yhteystietotili"
+      "addCalDav": "Lisää kalenteri- ja yhteystietotili",
+      "googleTasks": {
+        "title": "Tehtävät",
+        "on": "Google Tasks synkronoidaan molempiin suuntiin",
+        "off": "Näytä tilin Google Tasks Ravessa",
+        "needsScope": "Google ei ole vielä antanut Raven käyttää tehtäviäsi.",
+        "approve": "Hyväksy käyttö Googlessa",
+        "error": "Tehtäviä ei synkronoitu: {reason}",
+        "offQuestion": "Lopetetaanko tilin {name} tehtävien synkronointi?",
+        "limits": "Google Tasks tallentaa määräpäivän ilman kellonaikaa eikä prioriteettia tai muistutuksia: niitä ei tarjota Google-listoille."
+      },
+      "removeTasks": "Sen tehtävät",
+      "removeTasksKeep": "Säilytä tehtävät Ravessa",
+      "removeTasksRemove": "Poista ne Ravesta (ne säilyvät Googlella)"
     },
     "admin": {
       "title": "Käyttäjät",
@@ -1613,7 +1627,11 @@
         "calendarRead": "Lukea kalenteria",
         "calendarReadHint": "Näyttää tapahtumia ja etsiä vapaata aikaa",
         "calendarWrite": "Muuttaa kalenteria",
-        "calendarWriteHint": "Lisätä tapahtumia ja vastata kutsuihin; sähköpostilla lähtevä vastaus vaatii myös Lähettää luonnoksia -oikeuden"
+        "calendarWriteHint": "Lisätä tapahtumia ja vastata kutsuihin; sähköpostilla lähtevä vastaus vaatii myös Lähettää luonnoksia -oikeuden",
+        "tasksRead": "Lukea tehtäviä",
+        "tasksReadHint": "Listata tehtävälistasi ja tehtäväsi",
+        "tasksWrite": "Muuttaa tehtäviä",
+        "tasksWriteHint": "Luoda tehtäviä (myös viestistä), muuttaa niitä ja merkitä ne tehdyiksi"
       },
       "sendWarning": "Agentti, joka saa lähettää, voi lähettää postia nimissäsi ilman että luet sitä ensin, ja sen lukema posti voi yrittää huijata sitä. Valitse tämä vain agentille, johon luotat; luonnosten tarkistaminen itse on turvallisempaa.",
       "noScope": "Valitse vähintään yksi oikeus.",
@@ -1915,7 +1933,9 @@
       "markAsRead": "Merkitse luetuksi",
       "unread": "Lukematon",
       "read": "Luettu",
-      "print": "Tulosta"
+      "print": "Tulosta",
+      "makeTask": "Tee tehtävä",
+      "makeTaskHint": "Tee tehtävä, jossa on linkki takaisin tähän viestiin"
     },
     "toasts": {
       "movedToTrash": "Siirretty roskakoriin",
@@ -2018,7 +2038,8 @@
     "goToDrafts": "Siirry: Luonnokset",
     "goToTrash": "Siirry: Roskakori",
     "openSettings": "Avaa asetukset",
-    "openContacts": "Avaa yhteystiedot"
+    "openContacts": "Avaa yhteystiedot",
+    "openTasks": "Avaa Tehtävät"
   },
   "shortcuts": {
     "title": "Pikanäppäimet",
@@ -2085,7 +2106,8 @@
       "goArchive": "Siirry: Arkisto",
       "goMail": "Siirry: Sähköposti",
       "goContacts": "Siirry: Yhteystiedot",
-      "goCalendar": "Siirry: Kalenteri"
+      "goCalendar": "Siirry: Kalenteri",
+      "makeTask": "Tee viestistä tehtävä"
     }
   },
   "shell": {
@@ -2929,7 +2951,8 @@
         "notCalendar": "the server's calendar data could not be read",
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong",
-        "noCarddav": "tälle tilille ei löytynyt osoitekirjoja"
+        "noCarddav": "tälle tilille ei löytynyt osoitekirjoja",
+        "noTasks": "tililtä ei löytynyt tehtävälistoja"
       },
       "contacts": {
         "title": "Yhteystiedot",
@@ -2956,7 +2979,24 @@
       "calendarsHintOn": "Tilin kalenterit näkyvät Raven kalenterissa.",
       "calendarsOff": "Kalenterit pois. Niiden tapahtumat poistettiin Ravesta; palvelimella ei muutettu mitään.",
       "calendarsNotFound": "Kalentereita ei voitu ottaa käyttöön: {reason}",
-      "renamed": "Nimetty uudelleen"
+      "renamed": "Nimetty uudelleen",
+      "serviceTasks": "Tehtävät (VTODO)",
+      "tasks": {
+        "title": "Tehtävät",
+        "chip": "Tehtävät",
+        "toggle": "Synkronoi tehtävät (VTODO)",
+        "hint": "Näytä tilin tehtävälistat Tehtävissä. Ravessa muuttamasi tai luomasi tehtävät tallennetaan myös sinne.",
+        "hintOn": "Palvelimen tehtävälistat näkyvät Tehtävissä; Ravessa tehdyt muutokset kirjoitetaan takaisin.",
+        "notSynced": "Tehtäviä ei synkronoitu: {reason}",
+        "notFound": "Tehtäviä ei voitu ottaa käyttöön: {reason}",
+        "turnedOn": "Tehtävät käytössä: {count, plural, =0 {ei tehtävälistoja} one {# tehtävälista} other {# tehtävälistaa}}",
+        "turnedOff": "Tehtävät pois käytöstä. Palvelimella ei muutettu mitään.",
+        "offQuestion": "Lopetetaanko tilin {name} tehtävien synkronointi?",
+        "listOffQuestion": "Lopetetaanko listan {name} synkronointi?",
+        "switchOff": "Lopeta synkronointi",
+        "syncList": "Synkronoi {name}",
+        "count": "{count, plural, one {# tehtävä} other {# tehtävää}}"
+      }
     },
     "microsoft": {
       "calendarOff": "Näytä tämän Microsoft-tilin kalenterit Ravessa. Kirjaudut vielä kerran sisään salliaksesi kalenterin käytön.",
@@ -2964,7 +3004,8 @@
       "needsMicrosoftSignIn": "Kalenteri edellyttää, että tili on kirjautunut Microsoftilla (ei sovellussalasanalla).",
       "needsConsent": "Kalenterin käyttöä ei ole sallittu (tai lupa on peruttu). Kirjaudu uudelleen salliaksesi sen; työtili voi tarvita ylläpitäjän hyväksynnän.",
       "confirmOff": "Poistetaanko tilin {email} kalenteri käytöstä? Sen kalenterit katoavat Ravesta; Outlookissa mikään ei muutu."
-    }
+    },
+    "moreTasks": "+{count} {count, plural, one {tehtävä} other {tehtävää}}"
   },
   "demo": {
     "banner": "Demo: keksittyä postia, nollautuu tunnin välein, mikään ei lähde tältä palvelimelta",
@@ -3021,5 +3062,71 @@
     "emptyRow": "Jokainen kansio tarvitsee vähintään yhden tunnisteen",
     "start": "Arkistoi tunnisteina",
     "started": "Arkistointi aloitettu{count, plural, =0 {} one {, # uusi tunniste} other {, # uutta tunnistetta}}{filters, plural, =0 {} one {, # suodatin muutettu} other {, # suodatinta muutettu}}. Edistyminen: Asetukset → Tunnisteet."
+  },
+  "tasks": {
+    "heading": "Tehtävät",
+    "lists": "Listat",
+    "raveLists": "Ravessa",
+    "newList": "Uusi lista",
+    "listName": "Listan nimi",
+    "renameList": "Nimeä lista uudelleen",
+    "deleteList": "Poista lista",
+    "confirmDeleteList": "Poistetaanko lista tehtävineen?",
+    "add": "Lisää",
+    "newTask": "Lisää tehtävä",
+    "empty": "Ei avoimia tehtäviä",
+    "readOnlyList": "Vain luku: palvelin ei anna muuttaa tätä listaa.",
+    "completedCount": "Tehdyt ({count})",
+    "markDone": "Merkitse {title} tehdyksi",
+    "markOpen": "Merkitse {title} tekemättömäksi",
+    "markDoneShort": "Tehty",
+    "completed": "Tehty",
+    "untitled": "(Ei otsikkoa)",
+    "details": "Tehtävä",
+    "title": "Otsikko",
+    "notes": "Muistiinpanot",
+    "due": "Määräpäivä",
+    "overdue": "Myöhässä",
+    "time": "Aika",
+    "dateOnly": "Tämä lista tallentaa vain päivämäärän (ei kellonaikaa).",
+    "priority": "Prioriteetti",
+    "priorities": {
+      "none": "Ei mitään",
+      "high": "Korkea",
+      "medium": "Keskitaso",
+      "low": "Matala"
+    },
+    "reminder": "Muistutus",
+    "reminders": {
+      "none": "Ei muistutusta",
+      "custom": "Kuten muualla asetettu",
+      "atDue": "Määräaikana",
+      "minutes": "{count, plural, one {# minuutti ennen} other {# minuuttia ennen}}",
+      "dayBeforeTime": "Päivää ennen",
+      "onDay": "Samana päivänä klo 9.00",
+      "dayBefore": "Edellisenä päivänä klo 9.00"
+    },
+    "list": "Lista",
+    "parent": "Alitehtävä tehtävälle",
+    "noParent": "Ei alitehtävä",
+    "openEmail": "Avaa viesti",
+    "fromEmail": "Tehty viestistä",
+    "delete": "Poista tehtävä",
+    "confirmDelete": "Poistetaanko tehtävä?",
+    "readOnly": "Et voi muuttaa tehtävää: sen lista on vain luku.",
+    "conflict": "Tehtävää muutettiin samaan aikaan muualla. Uusin versio näytetään; yritä uudelleen.",
+    "mailGone": "Viestiä ei enää ole.",
+    "mailUnknown": "Viestin kansio ei ole vielä tiedossa; yritä hetken päästä uudelleen.",
+    "makeTask": "Tee tehtävä",
+    "linksBack": "Tehtävässä on linkki takaisin tähän viestiin.",
+    "created": "Tehtävä tehty",
+    "show": "Näytä",
+    "detach": {
+      "legend": "Mitä tehtäville tapahtuu Ravessa",
+      "keep": "Säilytä tehtävät Ravessa",
+      "keepHint": "Niistä tulee Raven oma lista, jonka nimessä on listan ja tilin nimi.",
+      "remove": "Poista ne Ravesta (ne säilyvät palvelimella)",
+      "removeHint": "Palvelimelta ei poisteta mitään kummassakaan tapauksessa."
+    }
   }
 }

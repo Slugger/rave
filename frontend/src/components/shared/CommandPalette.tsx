@@ -16,6 +16,7 @@ import {
   Settings,
   Users,
   Keyboard,
+  ListTodo,
 } from "lucide-react";
 import { useUiStore } from "@/stores/useUiStore";
 import { useComposeStore } from "@/stores/useComposeStore";
@@ -198,6 +199,14 @@ export function CommandPalette() {
                   }
                 >
                   {t("openContacts")}
+                </CommandItem>
+                <CommandItem
+                  icon={<ListTodo className="size-4" />}
+                  onSelect={() =>
+                    runAndClose(() => useUiStore.getState().setViewMode("tasks"))
+                  }
+                >
+                  {t("openTasks")}
                 </CommandItem>
               </Command.Group>
             </Command.List>

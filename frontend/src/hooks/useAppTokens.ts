@@ -22,7 +22,16 @@ export interface CreatedAppToken extends AppToken {
 }
 
 /** The scopes of MCP tokens (Settings → AI agents); see docs/mcp.md. */
-export const MCP_SCOPES = ["mail.read", "mail.draft", "mail.organize", "mail.send", "calendar.read", "calendar.write"] as const;
+export const MCP_SCOPES = [
+  "mail.read",
+  "mail.draft",
+  "mail.organize",
+  "mail.send",
+  "calendar.read",
+  "calendar.write",
+  "tasks.read",
+  "tasks.write",
+] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
 
 /** Whether a token is an AI agent's (MCP scopes) rather than a badge token. */

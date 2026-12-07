@@ -16,6 +16,7 @@ import {
   Loader2,
   Printer,
   AlarmClockOff,
+  ListTodo,
 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { toast } from "sonner";
@@ -350,6 +351,11 @@ export function MessageActionBar() {
     });
   };
 
+  // "Make task": a small form prefilled with the subject and a link back here.
+  const handleMakeTask = () => {
+    if (data) useUiStore.getState().setMakeTaskFor({ folder: activeFolder, uid: data.uid, subject: data.subject ?? "" });
+  };
+
   // The keyboard shortcuts for the open message do what these buttons do.
   const moveMenuOpen = useUiStore((s) => s.moveMenuOpen);
   const setMoveMenuOpen = useUiStore((s) => s.setMoveMenuOpen);
@@ -367,6 +373,7 @@ export function MessageActionBar() {
       if (activeFolder !== "Spam") handleJunk();
     },
     star: handleToggleStar,
+    makeTask: handleMakeTask,
   });
 
   return (
@@ -628,6 +635,21 @@ export function MessageActionBar() {
       >
         <Printer className="size-4" />
         <span className="hidden xl:inline">{t("print")}</span>
+      </Button>
+      </ActionTooltip>
+
+      {/* Make a task from this message */}
+      <ActionTooltip label={t("makeTaskHint")}>
+      <Button
+        aria-label={t("makeTask")}
+        variant="ghost"
+        size="sm"
+        className="shrink-0 gap-1.5"
+        disabled={disabled}
+        onClick={handleMakeTask}
+      >
+        <ListTodo className="size-4" />
+        <span className="hidden xl:inline">{t("makeTask")}</span>
       </Button>
       </ActionTooltip>
 

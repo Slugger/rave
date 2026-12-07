@@ -76,6 +76,8 @@ describe("AgentsSettings", () => {
     expect(box("Read mail").getAttribute("aria-checked")).toBe("true");
     expect(box("Write drafts").getAttribute("aria-checked")).toBe("true");
     expect(box("Read calendar").getAttribute("aria-checked")).toBe("true");
+    expect(box("Read tasks").getAttribute("aria-checked")).toBe("true");
+    expect(box("Change tasks").getAttribute("aria-checked")).toBe("false");
     expect(box("Organise mail").getAttribute("aria-checked")).toBe("false");
     expect(box("Send drafts").getAttribute("aria-checked")).toBe("false");
     expect(screen.queryByRole("alert")).toBeNull();
@@ -83,6 +85,7 @@ describe("AgentsSettings", () => {
     fireEvent.click(box("Send drafts"));
     expect(screen.getByRole("alert").textContent).toMatch(/send mail in your name/);
     fireEvent.click(box("Read calendar"));
+    fireEvent.click(box("Read tasks"));
 
     fireEvent.change(screen.getByLabelText("Token name"), { target: { value: " Claude " } });
     fireEvent.click(within(form).getByRole("button", { name: "Create" }));
@@ -112,7 +115,7 @@ describe("AgentsSettings", () => {
     expect(create.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Token name"), { target: { value: "x" } });
     expect(create.disabled).toBe(false);
-    for (const label of ["Read mail", "Write drafts", "Read calendar"]) {
+    for (const label of ["Read mail", "Write drafts", "Read calendar", "Read tasks"]) {
       fireEvent.click(within(form).getByRole("checkbox", { name: new RegExp(label) }));
     }
     expect(create.disabled).toBe(true);

@@ -55,6 +55,7 @@ function CalDavForm({ onClose }: { onClose: () => void }) {
   const [refresh, setRefresh] = useState(15);
   const [calendars, setCalendars] = useState(true);
   const [contacts, setContacts] = useState(true);
+  const [tasks, setTasks] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const firstRef = useRef<HTMLSelectElement>(null);
 
@@ -91,6 +92,7 @@ function CalDavForm({ onClose }: { onClose: () => void }) {
         refresh_minutes: refresh,
         calendars,
         contacts,
+        tasks,
         ...(name.trim() ? { name: name.trim() } : {}),
       },
       {
@@ -282,6 +284,10 @@ function CalDavForm({ onClose }: { onClose: () => void }) {
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={contacts} onChange={(e) => setContacts(e.target.checked)} />
                 {t("serviceContacts")}
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={tasks} onChange={(e) => setTasks(e.target.checked)} />
+                {t("serviceTasks")}
               </label>
               {!calendars && !contacts && <p className="text-xs text-destructive">{t("needOne")}</p>}
             </fieldset>

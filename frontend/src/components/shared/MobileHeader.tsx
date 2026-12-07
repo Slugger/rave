@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { ChevronLeft, Menu, Reply, MoreHorizontal, Trash2, Archive, Forward, Type, FileCode, Search, AlarmClock, AlarmClockOff, Printer } from "lucide-react";
+import { ChevronLeft, Menu, Reply, MoreHorizontal, Trash2, Archive, Forward, Type, FileCode, Search, AlarmClock, AlarmClockOff, Printer, ListTodo } from "lucide-react";
 import { SnoozePicker, useSnoozeWithUndo, useUnsnoozeNow } from "@/components/mail/SnoozeMenu";
 import { useSnoozedFolder } from "@/hooks/useSnooze";
 import { SearchBar } from "@/components/mail/SearchBar";
@@ -307,6 +307,18 @@ function ReadingHeader() {
             >
               <Printer className="size-3.5" />
               {ta("print")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                if (data) useUiStore.getState().setMakeTaskFor({ folder: activeFolder, uid: data.uid, subject: data.subject ?? "" });
+              }}
+              disabled={!data}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70 disabled:pointer-events-none disabled:opacity-40"
+            >
+              <ListTodo className="size-3.5" />
+              {ta("makeTask")}
             </button>
             <div className="my-1 border-t border-border" />
             <button

@@ -18,7 +18,9 @@ import {
   getEventColorClasses,
   isoWeek,
   isReadOnlyEvent,
+  formatDateISO,
 } from "./calendarUtils";
+import { TaskChip, useTasksByDay } from "./TaskChip";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { EventListPopover, type EventListPopoverState } from "./EventListPopover";
 import { EventChip } from "./EventChip";
@@ -60,6 +62,8 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat, da
     [selectedDate, weekStartsOn, isMobile],
   );
   const { data } = useCalendarEvents(range.start, range.end, { background });
+  const tasksByDay = useTasksByDay(range.start.slice(0, 10), range.end.slice(0, 10), background);
+  const hasTasks = days.some((d) => (tasksByDay.get(formatDateISO(d))?.length ?? 0) > 0);
   const events = useMemo(() => data?.events ?? [], [data]);
 
   const hours = getHours();
@@ -185,7 +189,7 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat, da
       </div>
 
       {/* All-day events row */}
-      {allDayEvents.length > 0 && (
+      {(allDayEvents.length > 0 || hasTasks) && (
         <div
           className="grid border-b border-border"
           style={{ gridTemplateColumns: `60px repeat(${days.length}, 1fr)` }}
@@ -204,7 +208,10 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat, da
               return dayStart >= start && dayStart <= end;
             });
             return (
-              <div key={i} className="border-r border-border p-0.5">
+              <div key={i} className="space-y-0.5 border-r border-border p-0.5">
+                {(tasksByDay.get(formatDateISO(day)) ?? []).map((task) => (
+                  <TaskChip key={task.id} task={task} timeFormat={timeFormat} />
+                ))}
                 {dayAllDay.map((ev) => {
                   const colors = getEventColorClasses(ev.color);
                   return (

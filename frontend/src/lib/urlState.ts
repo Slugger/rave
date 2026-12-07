@@ -7,6 +7,7 @@
  *   #/settings/<tab>
  *   #/contacts
  *   #/calendar
+ *   #/tasks[/<listId>[/<taskId>]]
  *
  * Folder names are the raw IMAP names, URI-encoded (a "/" in a path becomes %2F).
  * `year` is one year of the archive (archive by year); it is a parameter, not a
@@ -18,7 +19,7 @@
 import { normalizeSettingsTab } from "@/lib/settingsRegistry";
 import { parseQuickFilters, type QuickFilter } from "@/lib/quickFilters";
 
-export type ViewMode = "mail" | "contacts" | "settings" | "calendar";
+export type ViewMode = "mail" | "contacts" | "settings" | "calendar" | "tasks";
 
 export interface UrlView {
   viewMode: ViewMode;
@@ -33,6 +34,9 @@ export interface UrlView {
   uid: number | null;
   query: string | null;
   settingsTab: string | null;
+  /** Tasks view: the open list and task. */
+  taskListId: number | null;
+  taskId: string | null;
 }
 
 export const DEFAULT_VIEW: UrlView = {
@@ -45,6 +49,8 @@ export const DEFAULT_VIEW: UrlView = {
   uid: null,
   query: null,
   settingsTab: null,
+  taskListId: null,
+  taskId: null,
 };
 
 export function viewToHash(v: UrlView): string {
@@ -55,6 +61,10 @@ export function viewToHash(v: UrlView): string {
       return "#/contacts";
     case "calendar":
       return "#/calendar";
+    case "tasks": {
+      if (v.taskListId === null) return "#/tasks";
+      return v.taskId ? `#/tasks/${v.taskListId}/${encodeURIComponent(v.taskId)}` : `#/tasks/${v.taskListId}`;
+    }
     default: {
       let h = v.tagId ? `#/tag/${encodeURIComponent(v.tagId)}` : `#/mail/${encodeURIComponent(v.folder)}`;
       if (v.uid !== null) h += `/${v.uid}`;
@@ -97,6 +107,11 @@ export function hashToView(hash: string): UrlView | null {
       return { ...DEFAULT_VIEW, viewMode: "contacts" };
     case "calendar":
       return { ...DEFAULT_VIEW, viewMode: "calendar" };
+    case "tasks": {
+      const listId = decoded[1] !== undefined && /^[1-9]\d{0,15}$/.test(decoded[1]) ? Number(decoded[1]) : null;
+      const taskId = listId !== null && decoded[2] ? decoded[2] : null;
+      return { ...DEFAULT_VIEW, viewMode: "tasks", taskListId: listId, taskId };
+    }
     case "mail":
     case "tag": {
       if (!decoded[1]) return null;

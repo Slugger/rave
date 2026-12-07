@@ -106,7 +106,8 @@
     "lightMode": "Heller Modus",
     "mail": "E-Mail",
     "search": "Suche",
-    "settings": "Einstellungen"
+    "settings": "Einstellungen",
+    "tasks": "Aufgaben"
   },
   "swipe": {
     "actions": {
@@ -1483,7 +1484,20 @@
       "olderMailHint": "Neue E-Mails werden abgerufen, sobald sie ankommen. Hier kannst du holen, was bereits im Konto war; was schon hier ist, wird übersprungen.",
       "olderMailDays": "Die letzten Tage",
       "olderMailAll": "Das ganze Konto",
-      "addCalDav": "Kalender- & Kontaktkonto hinzufügen"
+      "addCalDav": "Kalender- & Kontaktkonto hinzufügen",
+      "googleTasks": {
+        "title": "Aufgaben",
+        "on": "Google Tasks werden in beide Richtungen synchronisiert",
+        "off": "Google Tasks dieses Kontos in Rave anzeigen",
+        "needsScope": "Google hat Rave noch keinen Zugriff auf Ihre Aufgaben gegeben.",
+        "approve": "Zugriff bei Google erlauben",
+        "error": "Aufgaben nicht synchronisiert: {reason}",
+        "offQuestion": "Die Aufgaben von {name} nicht mehr synchronisieren?",
+        "limits": "Google Tasks speichert ein Fälligkeitsdatum ohne Uhrzeit und keine Priorität oder Erinnerungen: Diese gibt es bei Google-Listen nicht."
+      },
+      "removeTasks": "Seine Aufgaben",
+      "removeTasksKeep": "Aufgaben in Rave behalten",
+      "removeTasksRemove": "Aus Rave entfernen (sie bleiben bei Google)"
     },
     "admin": {
       "title": "Benutzer",
@@ -1613,7 +1627,11 @@
         "calendarRead": "Kalender lesen",
         "calendarReadHint": "Termine auflisten und freie Zeit finden",
         "calendarWrite": "Kalender ändern",
-        "calendarWriteHint": "Termine hinzufügen und Einladungen beantworten; eine Antwort per E-Mail braucht auch „Entwürfe senden“"
+        "calendarWriteHint": "Termine hinzufügen und Einladungen beantworten; eine Antwort per E-Mail braucht auch „Entwürfe senden“",
+        "tasksRead": "Aufgaben lesen",
+        "tasksReadHint": "Ihre Aufgabenlisten und Aufgaben auflisten",
+        "tasksWrite": "Aufgaben ändern",
+        "tasksWriteHint": "Aufgaben erstellen (auch aus einer E-Mail), ändern und abhaken"
       },
       "sendWarning": "Ein Agent, der senden darf, kann in deinem Namen E-Mails senden, ohne dass du sie vorher liest, und E-Mails, die er liest, können versuchen, ihn zu täuschen. Kreuze das nur für einen Agenten an, dem du vertraust; die Entwürfe selbst zu prüfen ist sicherer.",
       "noScope": "Kreuze mindestens eine Berechtigung an.",
@@ -1915,7 +1933,9 @@
       "markAsRead": "Als gelesen markieren",
       "unread": "Ungelesen",
       "read": "Gelesen",
-      "print": "Drucken"
+      "print": "Drucken",
+      "makeTask": "Aufgabe erstellen",
+      "makeTaskHint": "Aufgabe mit einem Link zurück zu dieser E-Mail erstellen"
     },
     "toasts": {
       "movedToTrash": "In den Papierkorb verschoben",
@@ -2018,7 +2038,8 @@
     "goToDrafts": "Zu Entwürfe",
     "goToTrash": "Zum Papierkorb",
     "openSettings": "Einstellungen öffnen",
-    "openContacts": "Kontakte öffnen"
+    "openContacts": "Kontakte öffnen",
+    "openTasks": "Aufgaben öffnen"
   },
   "shortcuts": {
     "title": "Tastenkombinationen",
@@ -2085,7 +2106,8 @@
       "goArchive": "Zu Archiv",
       "goMail": "Zu E-Mail",
       "goContacts": "Zu Kontakte",
-      "goCalendar": "Zu Kalender"
+      "goCalendar": "Zu Kalender",
+      "makeTask": "Aufgabe aus der Nachricht erstellen"
     }
   },
   "shell": {
@@ -2929,7 +2951,8 @@
         "notCalendar": "die Kalenderdaten des Servers konnten nicht gelesen werden",
         "tooManyEvents": "die Kalender haben zu viele Termine",
         "unknown": "etwas ist schiefgegangen",
-        "noCarddav": "für dieses Konto wurden keine Adressbücher gefunden"
+        "noCarddav": "für dieses Konto wurden keine Adressbücher gefunden",
+        "noTasks": "für dieses Konto wurden keine Aufgabenlisten gefunden"
       },
       "contacts": {
         "title": "Kontakte",
@@ -2956,7 +2979,24 @@
       "calendarsHintOn": "Die Kalender des Kontos erscheinen im Kalender von Rave.",
       "calendarsOff": "Kalender aus. Ihre Termine wurden aus Rave entfernt; auf dem Server wurde nichts geändert.",
       "calendarsNotFound": "Kalender konnten nicht eingeschaltet werden: {reason}",
-      "renamed": "Umbenannt"
+      "renamed": "Umbenannt",
+      "serviceTasks": "Aufgaben (VTODO)",
+      "tasks": {
+        "title": "Aufgaben",
+        "chip": "Aufgaben",
+        "toggle": "Aufgaben synchronisieren (VTODO)",
+        "hint": "Die Aufgabenlisten dieses Kontos unter Aufgaben anzeigen. Aufgaben, die Sie in Rave ändern oder anlegen, werden auch dort gespeichert.",
+        "hintOn": "Listen mit Aufgaben auf dem Server erscheinen unter Aufgaben; Änderungen in Rave werden zurückgeschrieben.",
+        "notSynced": "Aufgaben nicht synchronisiert: {reason}",
+        "notFound": "Aufgaben konnten nicht eingeschaltet werden: {reason}",
+        "turnedOn": "Aufgaben an: {count, plural, =0 {keine Aufgabenlisten} one {# Aufgabenliste} other {# Aufgabenlisten}}",
+        "turnedOff": "Aufgaben aus. Auf dem Server wurde nichts geändert.",
+        "offQuestion": "Die Aufgaben von {name} nicht mehr synchronisieren?",
+        "listOffQuestion": "Die Liste {name} nicht mehr synchronisieren?",
+        "switchOff": "Nicht mehr synchronisieren",
+        "syncList": "{name} synchronisieren",
+        "count": "{count, plural, one {# Aufgabe} other {# Aufgaben}}"
+      }
     },
     "microsoft": {
       "calendarOff": "Die Kalender dieses Microsoft-Kontos in Rave anzeigen. Du meldest dich noch einmal an, um den Kalenderzugriff zu erlauben.",
@@ -2964,7 +3004,8 @@
       "needsMicrosoftSignIn": "Für den Kalender muss das Konto mit Microsoft angemeldet sein (nicht mit einem App-Passwort).",
       "needsConsent": "Der Kalenderzugriff wurde nicht erteilt (oder widerrufen). Melde dich erneut an, um ihn zu erlauben; ein Arbeitskonto braucht eventuell die Zustimmung eines Administrators.",
       "confirmOff": "Den Kalender von {email} ausschalten? Seine Kalender verschwinden aus Rave; in Outlook ändert sich nichts."
-    }
+    },
+    "moreTasks": "+{count} {count, plural, one {Aufgabe} other {Aufgaben}}"
   },
   "demo": {
     "banner": "Demo: erfundene E-Mails, wird stündlich zurückgesetzt, nichts verlässt diesen Server",
@@ -3021,5 +3062,71 @@
     "emptyRow": "Jeder Ordner braucht mindestens einen Tag",
     "start": "Als Tags archivieren",
     "started": "Archivierung gestartet{count, plural, =0 {} one {, # neuer Tag} other {, # neue Tags}}{filters, plural, =0 {} one {, # Filter geändert} other {, # Filter geändert}}. Fortschritt: Einstellungen → Tags."
+  },
+  "tasks": {
+    "heading": "Aufgaben",
+    "lists": "Listen",
+    "raveLists": "In Rave",
+    "newList": "Neue Liste",
+    "listName": "Name der Liste",
+    "renameList": "Liste umbenennen",
+    "deleteList": "Liste löschen",
+    "confirmDeleteList": "Liste mit ihren Aufgaben löschen?",
+    "add": "Hinzufügen",
+    "newTask": "Aufgabe hinzufügen",
+    "empty": "Keine offenen Aufgaben",
+    "readOnlyList": "Schreibgeschützt: Der Server lässt Sie diese Liste nicht ändern.",
+    "completedCount": "Erledigt ({count})",
+    "markDone": "{title} als erledigt markieren",
+    "markOpen": "{title} als nicht erledigt markieren",
+    "markDoneShort": "Erledigt",
+    "completed": "Erledigt",
+    "untitled": "(Ohne Titel)",
+    "details": "Aufgabe",
+    "title": "Titel",
+    "notes": "Notizen",
+    "due": "Fällig",
+    "overdue": "Überfällig",
+    "time": "Uhrzeit",
+    "dateOnly": "Diese Liste speichert nur das Datum (keine Uhrzeit).",
+    "priority": "Priorität",
+    "priorities": {
+      "none": "Keine",
+      "high": "Hoch",
+      "medium": "Mittel",
+      "low": "Niedrig"
+    },
+    "reminder": "Erinnerung",
+    "reminders": {
+      "none": "Keine Erinnerung",
+      "custom": "Wie anderswo eingestellt",
+      "atDue": "Zur Fälligkeit",
+      "minutes": "{count, plural, one {# Minute vorher} other {# Minuten vorher}}",
+      "dayBeforeTime": "Einen Tag vorher",
+      "onDay": "Am Tag um 09:00",
+      "dayBefore": "Am Vortag um 09:00"
+    },
+    "list": "Liste",
+    "parent": "Unteraufgabe von",
+    "noParent": "Keine Unteraufgabe",
+    "openEmail": "E-Mail öffnen",
+    "fromEmail": "Aus einer E-Mail erstellt",
+    "delete": "Aufgabe löschen",
+    "confirmDelete": "Diese Aufgabe löschen?",
+    "readOnly": "Sie können diese Aufgabe nicht ändern: Ihre Liste ist schreibgeschützt.",
+    "conflict": "Die Aufgabe wurde gleichzeitig anderswo geändert. Die neueste Fassung wird angezeigt; versuchen Sie es erneut.",
+    "mailGone": "Die E-Mail ist nicht mehr vorhanden.",
+    "mailUnknown": "Der Ordner der E-Mail ist noch nicht bekannt; versuchen Sie es gleich noch einmal.",
+    "makeTask": "Aufgabe erstellen",
+    "linksBack": "Die Aufgabe verweist zurück auf diese E-Mail.",
+    "created": "Aufgabe erstellt",
+    "show": "Anzeigen",
+    "detach": {
+      "legend": "Was mit den Aufgaben in Rave geschieht",
+      "keep": "Aufgaben in Rave behalten",
+      "keepHint": "Sie werden zu einer eigenen Liste in Rave, benannt nach Liste und Konto.",
+      "remove": "Aus Rave entfernen (sie bleiben auf dem Server)",
+      "removeHint": "Auf dem Server wird in keinem Fall etwas gelöscht."
+    }
   }
 }

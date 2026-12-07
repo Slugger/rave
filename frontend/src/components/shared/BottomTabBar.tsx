@@ -1,6 +1,6 @@
 "use client";
 
-import { Mail, Calendar, Users, Search, PenSquare } from "lucide-react";
+import { Mail, Calendar, Users, Search, PenSquare, ListTodo } from "lucide-react";
 import { useUiStore } from "@/stores/useUiStore";
 import { useMobileNav } from "@/hooks/useMobileNav";
 import { useDisplayPreferences, parseMobileNavTabs } from "@/hooks/useDisplayPreferences";
@@ -8,7 +8,7 @@ import { useComposeStore } from "@/stores/useComposeStore";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
 
-const OPTIONAL_TAB_ORDER = ["calendar", "contacts", "search", "compose"] as const;
+const OPTIONAL_TAB_ORDER = ["calendar", "contacts", "tasks", "search", "compose"] as const;
 
 type OptionalTab = (typeof OPTIONAL_TAB_ORDER)[number];
 
@@ -17,6 +17,7 @@ function tabIcon(tab: string) {
     case "mail": return <Mail className="size-5" />;
     case "calendar": return <Calendar className="size-5" />;
     case "contacts": return <Users className="size-5" />;
+    case "tasks": return <ListTodo className="size-5" />;
     case "search": return <Search className="size-5" />;
     case "compose": return <PenSquare className="size-5" />;
     default: return null;
@@ -27,6 +28,7 @@ const TAB_LABELS = {
   mail: "mail",
   calendar: "calendar",
   contacts: "contacts",
+  tasks: "tasks",
   search: "search",
   compose: "compose",
 } as const;
@@ -73,6 +75,9 @@ export function BottomTabBar() {
       case "contacts":
         setViewMode("contacts");
         break;
+      case "tasks":
+        setViewMode("tasks");
+        break;
       case "search":
         setViewMode("mail");
         navigateTo("list");
@@ -88,6 +93,7 @@ export function BottomTabBar() {
     if (tab === "mail") return viewMode === "mail";
     if (tab === "calendar") return viewMode === "calendar";
     if (tab === "contacts") return viewMode === "contacts";
+    if (tab === "tasks") return viewMode === "tasks";
     // search and compose are never highlighted as active destinations
     return false;
   };

@@ -6,6 +6,7 @@ import {
   PenSquare,
   Users,
   Calendar,
+  ListTodo,
   Settings,
   Moon,
   Sun,
@@ -173,6 +174,12 @@ export function NavRail() {
             label={t("calendar")}
             active={viewMode === "calendar"}
             onClick={() => setViewMode(viewMode === "calendar" ? "mail" : "calendar")}
+          />
+          <NavButton
+            icon={<ListTodo className="size-5" />}
+            label={t("tasks")}
+            active={viewMode === "tasks"}
+            onClick={() => setViewMode(viewMode === "tasks" ? "mail" : "tasks")}
           />
         </div>
 

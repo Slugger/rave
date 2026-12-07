@@ -13,7 +13,9 @@ import {
   formatTime,
   getEventColorClasses,
   isReadOnlyEvent,
+  formatDateISO,
 } from "./calendarUtils";
+import { TaskChip, useTasksByDay } from "./TaskChip";
 import { EventListPopover, type EventListPopoverState } from "./EventListPopover";
 import { EventChip } from "./EventChip";
 import { CalendarContextMenu, type CalendarContextMenuState } from "./CalendarContextMenu";
@@ -43,6 +45,7 @@ export function DayView({ timeFormat, date, background = false }: DayViewProps) 
     [selectedDate],
   );
   const { data } = useCalendarEvents(range.start, range.end, { background });
+  const dayTasks = useTasksByDay(formatDateISO(selectedDate), formatDateISO(selectedDate), background).get(formatDateISO(selectedDate)) ?? [];
   const events = useMemo(() => data?.events ?? [], [data]);
 
   const hours = getHours();
@@ -119,12 +122,15 @@ export function DayView({ timeFormat, date, background = false }: DayViewProps) 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
       {/* All-day events */}
-      {allDayEvents.length > 0 && (
+      {(allDayEvents.length > 0 || dayTasks.length > 0) && (
         <div className="flex border-b border-border">
           <div className="w-[60px] shrink-0 border-r border-border px-1 py-1 text-[10px] text-muted-foreground">
             {t("allDay")}
           </div>
           <div className="flex-1 p-1 space-y-0.5">
+            {dayTasks.map((task) => (
+              <TaskChip key={task.id} task={task} size="md" timeFormat={timeFormat} />
+            ))}
             {allDayEvents.map((ev) => {
               const colors = getEventColorClasses(ev.color);
               return (

@@ -22,10 +22,10 @@ import { cn } from "@/lib/utils";
 import { formatAgo, formatDateTime } from "./format";
 import { CheckRow, SettingsBlock, SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
 
-/** Ticked when the form opens: reading, drafting, the calendar. Never sending. */
-export const DEFAULT_SCOPES: McpScope[] = ["mail.read", "mail.draft", "calendar.read"];
+/** Ticked when the form opens: reading, drafting, the calendar and tasks (read). Never sending or writing tasks. */
+export const DEFAULT_SCOPES: McpScope[] = ["mail.read", "mail.draft", "calendar.read", "tasks.read"];
 
-type ScopeKey = "mailRead" | "mailDraft" | "mailOrganize" | "mailSend" | "calendarRead" | "calendarWrite";
+type ScopeKey = "mailRead" | "mailDraft" | "mailOrganize" | "mailSend" | "calendarRead" | "calendarWrite" | "tasksRead" | "tasksWrite";
 
 /** Message keys of the scopes (settings.agents.scopes.*). */
 const SCOPE_KEYS: Record<McpScope, ScopeKey> = {
@@ -35,6 +35,8 @@ const SCOPE_KEYS: Record<McpScope, ScopeKey> = {
   "mail.send": "mailSend",
   "calendar.read": "calendarRead",
   "calendar.write": "calendarWrite",
+  "tasks.read": "tasksRead",
+  "tasks.write": "tasksWrite",
 };
 
 /** Where AI clients reach this server: `<origin><BASE_PATH>/api/mcp`. */

@@ -15,6 +15,8 @@ function currentView(s: UiState): UrlView {
     uid: s.selectedMessageUid,
     query: s.searchActive && s.searchQuery ? s.searchQuery : null,
     settingsTab: s.settingsTab,
+    taskListId: s.taskListId,
+    taskId: s.taskId,
   };
 }
 
@@ -36,6 +38,10 @@ function applyView(v: UrlView) {
     // No tab: the list of tabs (phones), or the first tab.
     const tab = v.settingsTab ?? "";
     if (tab !== s.settingsTab) s.setSettingsTab(tab);
+    return;
+  }
+  if (v.viewMode === "tasks") {
+    if (v.taskListId !== s.taskListId || v.taskId !== s.taskId) s.setTaskSelection(v.taskListId, v.taskId);
     return;
   }
   if (v.viewMode !== "mail") return;
@@ -105,6 +111,8 @@ export function useUrlSync() {
         before.tagId === after.tagId &&
         before.uid === after.uid &&
         before.settingsTab === after.settingsTab &&
+        before.taskListId === after.taskListId &&
+        before.taskId === after.taskId &&
         before.query !== null &&
         after.query !== null;
       if (onlySearch) {

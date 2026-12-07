@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { CalendarDays, Loader2, RefreshCw, Trash2, AlertTriangle, Users } from "lucide-react";
+import { CalendarDays, Loader2, RefreshCw, Trash2, AlertTriangle, Users, ListTodo } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,6 +12,8 @@ import {
   useCalDavCalendarsSwitch,
   useCalDavBook,
   useCalDavContacts,
+  useCalDavTaskList,
+  useCalDavTasks,
   useRefreshCalDav,
   useRemoveCalDav,
   useUpdateCalDav,
@@ -24,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { formatAgo } from "../format";
 import { subscriptionWarnings } from "./CalendarSubscriptions";
 import { CardShell, ServiceChip } from "./CardShell";
+import { DetachChoice } from "@/components/tasks/DetachChoice";
 
 type T = ReturnType<typeof useTranslations<"calendar.caldav">>;
 
@@ -50,6 +53,7 @@ const ERROR_KEYS: Record<string, string> = {
   not_calendar: "notCalendar",
   too_many_events: "tooManyEvents",
   no_carddav: "noCarddav",
+  no_tasks: "noTasks",
 };
 
 /** A CalDAV error code in words. */
@@ -117,8 +121,8 @@ function ContactsSection({ account }: { account: CalDavAccount }) {
           type="checkbox"
           className="mt-0.5"
           checked={on}
-          disabled={toggle.isPending || (on && !account.calendars_enabled)}
-          title={on && !account.calendars_enabled ? t("lastService") : undefined}
+          disabled={toggle.isPending || (on && !account.calendars_enabled && !account.tasks?.enabled)}
+          title={on && !account.calendars_enabled && !account.tasks?.enabled ? t("lastService") : undefined}
           onChange={(e) => flip(e.target.checked)}
         />
         <span className="min-w-0 flex-1">
@@ -168,12 +172,126 @@ function ContactsSection({ account }: { account: CalDavAccount }) {
   );
 }
 
+/** How the task lists last synced, in words (null: nothing to say). */
+export function tasksStatus(t: T, a: CalDavAccount): string | null {
+  const c = a.tasks;
+  if (!c?.enabled) return null;
+  if (c.status === "pending") return t("pending");
+  if (c.status === "error") {
+    const reason = t("tasks.notSynced", { reason: caldavError(t, c.error, c.error_detail ?? null) });
+    return c.last_ok_at ? `${reason}; ${t("lastGood", { time: formatAgo(c.last_ok_at) })}` : reason;
+  }
+  return c.last_ok_at ? t("synced", { time: formatAgo(c.last_ok_at) }) : t("pending");
+}
+
+/**
+ * The account's task lists (VTODO collections): the Sync tasks switch, how
+ * they synced, each list with its own switch. Switching off asks whether the
+ * tasks stay in Rave (the default) or leave it.
+ */
+export function TasksSection({ account }: { account: CalDavAccount }) {
+  const t = useTranslations("calendar.caldav");
+  const toggle = useCalDavTasks();
+  const list = useCalDavTaskList();
+  const c = account.tasks;
+  const on = !!c?.enabled;
+  const last = on && !account.calendars_enabled && !account.contacts?.enabled;
+  const status = tasksStatus(t, account);
+  // What is waiting for the keep/remove choice: the whole switch, or one list.
+  const [asking, setAsking] = useState<{ list: number | null; name: string } | null>(null);
+  const onError = (err: unknown) => {
+    if (err instanceof ApiRequestError && err.code === "TASKS_DISCOVERY") {
+      toast.error(t("tasks.notFound", { reason: caldavError(t, err.detail ?? null, null) }));
+    } else if (err instanceof ApiRequestError && err.code === "CALDAV_NEEDS_AUTH") {
+      toast.error(t("needsAuth"));
+    } else if (err instanceof ApiRequestError && err.code === "CALDAV_LAST_SERVICE") {
+      toast.error(t("lastService"));
+    } else {
+      toast.error(errorMessage(err));
+    }
+  };
+  const switchOn = () =>
+    toggle.mutate(
+      { id: account.id, enabled: true },
+      { onSuccess: (a) => toast.success(t("tasks.turnedOn", { count: a.tasks?.lists.length ?? 0 })), onError },
+    );
+  const confirmOff = (keep: boolean) => {
+    if (!asking) return;
+    const done = { onSettled: () => setAsking(null), onError };
+    if (asking.list === null) {
+      toggle.mutate({ id: account.id, enabled: false, keep }, { ...done, onSuccess: () => toast.success(t("tasks.turnedOff")) });
+    } else {
+      list.mutate({ id: account.id, list: asking.list, enabled: false, keep }, done);
+    }
+  };
+  return (
+    <div className="space-y-2" data-testid="caldav-tasks-section">
+      <label className="flex cursor-pointer items-start gap-3 text-sm">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={on}
+          disabled={toggle.isPending || last}
+          title={last ? t("lastService") : undefined}
+          onChange={(e) => (e.target.checked ? switchOn() : setAsking({ list: null, name: account.name }))}
+        />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5 font-medium">
+            {t("tasks.toggle")}
+            {toggle.isPending && <Loader2 className="size-3.5 animate-spin" />}
+          </span>
+          <span className="block text-xs text-muted-foreground">{on ? t("tasks.hintOn") : t("tasks.hint")}</span>
+        </span>
+      </label>
+      {asking && (
+        <DetachChoice
+          message={asking.list === null ? t("tasks.offQuestion", { name: asking.name }) : t("tasks.listOffQuestion", { name: asking.name })}
+          confirmLabel={t("tasks.switchOff")}
+          pending={toggle.isPending || list.isPending}
+          onConfirm={confirmOff}
+          onCancel={() => setAsking(null)}
+        />
+      )}
+      {status && (
+        <p className={cn("text-xs", c?.status === "error" ? "text-destructive" : "text-muted-foreground")} role="status" data-testid="caldav-tasks-status">
+          {status}
+        </p>
+      )}
+      {on && c.lists.length > 0 && (
+        <ul className="divide-y divide-border rounded-md border border-border bg-background" data-testid="caldav-task-lists">
+          {c.lists.map((l) => (
+            <li key={l.id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
+              <label className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2", !l.enabled && "text-muted-foreground")}>
+                <input
+                  type="checkbox"
+                  checked={l.enabled}
+                  disabled={list.isPending}
+                  aria-label={t("tasks.syncList", { name: l.name })}
+                  onChange={(e) =>
+                    e.target.checked
+                      ? list.mutate({ id: account.id, list: l.id, enabled: true }, { onError })
+                      : setAsking({ list: l.id, name: l.name })
+                  }
+                />
+                <ListTodo className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0 flex-1 truncate">{l.name}</span>
+              </label>
+              {l.can_write === false && <span className="text-[11px] text-muted-foreground">{t("readOnlyCalendar")}</span>}
+              {l.enabled && <span className="text-[11px] text-muted-foreground">{t("tasks.count", { count: l.tasks })}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** The account's Calendars switch (off: only its address books are used). */
 function CalendarsSwitch({ account }: { account: CalDavAccount }) {
   const t = useTranslations("calendar.caldav");
   const toggle = useCalDavCalendarsSwitch();
   const on = account.calendars_enabled;
-  const last = on && !account.contacts?.enabled;
+  const last = on && !account.contacts?.enabled && !account.tasks?.enabled;
   const flip = (enabled: boolean) =>
     toggle.mutate(
       { id: account.id, enabled },
@@ -311,6 +429,8 @@ export function CalDavAccountCard({ account, open, onToggle }: { account: CalDav
   const failing = account.status === "error" || account.status === "needs_auth";
   const warnings = subscriptionWarnings(ts, account.warning);
   const busy = refresh.isPending || account.refreshing;
+  // Removing an account with synced tasks asks whether they stay in Rave.
+  const hasTasks = !!account.tasks?.enabled && account.tasks.lists.some((l) => l.enabled);
 
   const syncNow = () =>
     refresh.mutate(account.id, {
@@ -323,6 +443,9 @@ export function CalDavAccountCard({ account, open, onToggle }: { account: CalDav
         {account.calendars_enabled && <ServiceChip tone={failing ? "error" : "ok"}>{t("chip")}</ServiceChip>}
         {account.contacts?.enabled && (
           <ServiceChip tone={failing || account.contacts.status === "error" ? "error" : "ok"}>{t("contacts.chip")}</ServiceChip>
+        )}
+        {account.tasks?.enabled && (
+          <ServiceChip tone={failing || account.tasks.status === "error" ? "error" : "ok"}>{t("tasks.chip")}</ServiceChip>
         )}
       </div>
       <p className={cn("text-xs", failing ? "text-destructive" : "text-muted-foreground")} role="status" data-testid="caldav-status">
@@ -370,7 +493,28 @@ export function CalDavAccountCard({ account, open, onToggle }: { account: CalDav
         </>
       }
       panel={
-        confirming && (
+        confirming &&
+        (hasTasks ? (
+          <div className="border-t border-border p-4">
+            <DetachChoice
+              message={t("confirmRemove", { name: account.name })}
+              confirmLabel={tc("remove")}
+              destructive
+              pending={remove.isPending}
+              onCancel={() => setConfirming(false)}
+              onConfirm={(keepTasks) =>
+                remove.mutate(
+                  { id: account.id, keepTasks },
+                  {
+                    onSuccess: () => toast.success(t("removed")),
+                    onError: (err) => toast.error(errorMessage(err)),
+                    onSettled: () => setConfirming(false),
+                  },
+                )
+              }
+            />
+          </div>
+        ) : (
           <div role="alertdialog" aria-label={tc("remove")} className="flex flex-wrap items-center gap-2 border-t border-border bg-muted/60 p-4 text-sm">
             <p className="min-w-48 flex-1">{t("confirmRemove", { name: account.name })}</p>
             <Button variant="outline" size="sm" onClick={() => setConfirming(false)}>
@@ -391,7 +535,7 @@ export function CalDavAccountCard({ account, open, onToggle }: { account: CalDav
               {tc("remove")}
             </Button>
           </div>
-        )
+        ))
       }
     >
       <div className="space-y-3 border-t border-border p-4">
@@ -435,6 +579,8 @@ export function CalDavAccountCard({ account, open, onToggle }: { account: CalDav
         )}
         <div className="text-sm font-medium">{t("contacts.title")}</div>
         <ContactsSection account={account} />
+        <div className="text-sm font-medium">{t("tasks.title")}</div>
+        <TasksSection account={account} />
         <div className="flex flex-wrap items-center gap-2">
           <Label htmlFor={`caldav-refresh-${account.id}`} className="text-xs">
             {t("refresh")}

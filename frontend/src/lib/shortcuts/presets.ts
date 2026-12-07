@@ -40,6 +40,7 @@ export const SHORTCUT_ACTIONS = [
   "moveTo",
   "label",
   "snooze",
+  "makeTask",
   // Selection
   "select",
   "selectAll",
@@ -105,6 +106,8 @@ const GMAIL: ShortcutBindings = {
   moveTo: ["v"],
   label: ["l"],
   snooze: ["b"],
+  // Gmail: Shift+T adds the conversation to Tasks.
+  makeTask: ["Shift+T"],
   select: ["x"],
   selectAll: ["* a"],
   selectNone: ["* n"],
@@ -148,6 +151,9 @@ const OUTLOOK: ShortcutBindings = {
   markRead: ["q", "Ctrl+q"],
   markUnread: ["u", "Ctrl+u"],
   moveTo: ["Ctrl+Shift+V"],
+  // Outlook's own key for a new task (Ctrl+Shift+K) opens the browser's
+  // console in Firefox; Shift+T is free in this set and the same as Gmail's.
+  makeTask: ["Shift+T"],
   selectAll: ["Ctrl+a"],
   goMail: ["Ctrl+Alt+1"],
   goCalendar: ["Ctrl+Alt+2"],
@@ -178,6 +184,9 @@ const THUNDERBIRD: ShortcutBindings = {
   undo: ["Ctrl+z"],
   star: ["s"],
   toggleRead: ["m"],
+  // Thunderbird has no default key for a task from a message (its new-task
+  // key, Ctrl+D, bookmarks the page in a browser); Shift+T as in Gmail.
+  makeTask: ["Shift+T"],
   selectAll: ["Ctrl+a"],
   goContacts: ["Ctrl+Shift+B"],
 };
@@ -227,6 +236,7 @@ export const SHORTCUT_GROUPS: { id: ShortcutGroupId; actions: ShortcutAction[] }
       "moveTo",
       "label",
       "snooze",
+      "makeTask",
     ],
   },
   {

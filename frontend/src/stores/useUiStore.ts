@@ -71,6 +71,13 @@ function saveSettings(settings: Partial<PersistedSettings>) {
   }
 }
 
+/** The message a task is made from ("Make task"). `folder` is the raw IMAP name. */
+export interface MakeTaskTarget {
+  folder: string;
+  uid: number;
+  subject: string;
+}
+
 export type ThemeMode = "light" | "dark" | "system";
 
 const DEFAULT_EFFECTIVE_ANIMATION_MODE: AnimationMode = "medium";
@@ -109,7 +116,12 @@ export interface UiState {
   theme: ThemeMode;
   searchQuery: string;
   searchActive: boolean;
-  viewMode: "mail" | "contacts" | "settings" | "calendar";
+  viewMode: "mail" | "contacts" | "settings" | "calendar" | "tasks";
+  /** Tasks view: the open list (null: the default one) and task (mirrored in the URL). */
+  taskListId: number | null;
+  taskId: string | null;
+  /** The "Make task" dialog for this message (null: closed). */
+  makeTaskFor: MakeTaskTarget | null;
   /** Active tab of the settings view (mirrored in the URL); "" is the list of
    *  tabs on a phone (a wide screen shows the first tab). */
   settingsTab: string;
@@ -167,8 +179,11 @@ export interface UiState {
   setSearchActive: (active: boolean) => void;
   setMobileSearchOpen: (open: boolean) => void;
   clearSearch: () => void;
-  setViewMode: (mode: "mail" | "contacts" | "settings" | "calendar") => void;
+  setViewMode: (mode: "mail" | "contacts" | "settings" | "calendar" | "tasks") => void;
   setSettingsTab: (tab: string) => void;
+  /** Open a list (and a task in it) in the Tasks view. */
+  setTaskSelection: (listId: number | null, taskId: string | null) => void;
+  setMakeTaskFor: (target: MakeTaskTarget | null) => void;
   toggleBulkSelect: (uid: number) => void;
   selectAllMessages: (uids: number[]) => void;
   clearBulkSelection: () => void;
@@ -300,6 +315,11 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
         : { viewMode: mode },
     ),
   setSettingsTab: (tab) => set({ settingsTab: tab }),
+  taskListId: null,
+  taskId: null,
+  makeTaskFor: null,
+  setTaskSelection: (listId, taskId) => set({ taskListId: listId, taskId }),
+  setMakeTaskFor: (target) => set({ makeTaskFor: target }),
   toggleBulkSelect: (uid) =>
     set((state) => {
       const exists = state.selectedMessageUids.includes(uid);

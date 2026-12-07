@@ -106,7 +106,8 @@
     "lightMode": "Lichte modus",
     "mail": "E-mail",
     "search": "Zoeken",
-    "settings": "Instellingen"
+    "settings": "Instellingen",
+    "tasks": "Taken"
   },
   "swipe": {
     "actions": {
@@ -1483,7 +1484,20 @@
       "olderMailHint": "Nieuwe e-mail wordt opgehaald zodra hij binnenkomt. Hier kun je ophalen wat al in het account stond; wat hier al is, wordt overgeslagen.",
       "olderMailDays": "De laatste paar dagen",
       "olderMailAll": "Het hele account",
-      "addCalDav": "Agenda- en contactenaccount toevoegen"
+      "addCalDav": "Agenda- en contactenaccount toevoegen",
+      "googleTasks": {
+        "title": "Taken",
+        "on": "Google Tasks wordt in beide richtingen gesynchroniseerd",
+        "off": "De Google Tasks van dit account in Rave tonen",
+        "needsScope": "Google heeft Rave nog geen toegang tot je taken gegeven.",
+        "approve": "Toegang goedkeuren bij Google",
+        "error": "Taken niet gesynchroniseerd: {reason}",
+        "offQuestion": "Stoppen met het synchroniseren van de taken van {name}?",
+        "limits": "Google Tasks bewaart een vervaldatum zonder tijd en geen prioriteit of herinneringen: die worden voor Google-lijsten niet aangeboden."
+      },
+      "removeTasks": "De taken",
+      "removeTasksKeep": "De taken in Rave houden",
+      "removeTasksRemove": "Uit Rave verwijderen (ze blijven bij Google)"
     },
     "admin": {
       "title": "Gebruikers",
@@ -1613,7 +1627,11 @@
         "calendarRead": "Agenda lezen",
         "calendarReadHint": "Afspraken tonen en vrije tijd vinden",
         "calendarWrite": "Agenda wijzigen",
-        "calendarWriteHint": "Afspraken toevoegen en uitnodigingen beantwoorden; een antwoord per e-mail vraagt ook Concepten versturen"
+        "calendarWriteHint": "Afspraken toevoegen en uitnodigingen beantwoorden; een antwoord per e-mail vraagt ook Concepten versturen",
+        "tasksRead": "Taken lezen",
+        "tasksReadHint": "Je takenlijsten en taken opvragen",
+        "tasksWrite": "Taken wijzigen",
+        "tasksWriteHint": "Taken maken (ook vanuit een e-mail), wijzigen en afvinken"
       },
       "sendWarning": "Een agent die mag versturen, kan mail versturen uit jouw naam zonder dat je die eerst leest, en mail die hij leest kan proberen hem te misleiden. Vink dit alleen aan voor een agent die je vertrouwt; zelf de concepten nakijken is veiliger.",
       "noScope": "Vink minstens één recht aan.",
@@ -1915,7 +1933,9 @@
       "markAsRead": "Markeren als gelezen",
       "unread": "Ongelezen",
       "read": "Gelezen",
-      "print": "Afdrukken"
+      "print": "Afdrukken",
+      "makeTask": "Taak maken",
+      "makeTaskHint": "Taak maken met een link terug naar deze e-mail"
     },
     "toasts": {
       "movedToTrash": "Naar prullenbak verplaatst",
@@ -2018,7 +2038,8 @@
     "goToDrafts": "Naar Concepten",
     "goToTrash": "Naar Prullenbak",
     "openSettings": "Instellingen openen",
-    "openContacts": "Contacten openen"
+    "openContacts": "Contacten openen",
+    "openTasks": "Taken openen"
   },
   "shortcuts": {
     "title": "Sneltoetsen",
@@ -2085,7 +2106,8 @@
       "goArchive": "Naar Archief",
       "goMail": "Naar E-mail",
       "goContacts": "Naar Contacten",
-      "goCalendar": "Naar Agenda"
+      "goCalendar": "Naar Agenda",
+      "makeTask": "Taak maken van het bericht"
     }
   },
   "shell": {
@@ -2929,7 +2951,8 @@
         "notCalendar": "the server's calendar data could not be read",
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong",
-        "noCarddav": "er zijn geen adresboeken gevonden voor dit account"
+        "noCarddav": "er zijn geen adresboeken gevonden voor dit account",
+        "noTasks": "er zijn geen takenlijsten gevonden voor dit account"
       },
       "contacts": {
         "title": "Contacten",
@@ -2956,7 +2979,24 @@
       "calendarsHintOn": "De agenda's van het account verschijnen in de agenda van Rave.",
       "calendarsOff": "Agenda's uit. Hun afspraken zijn uit Rave verwijderd; op de server is niets gewijzigd.",
       "calendarsNotFound": "Agenda's konden niet worden aangezet: {reason}",
-      "renamed": "Naam gewijzigd"
+      "renamed": "Naam gewijzigd",
+      "serviceTasks": "Taken (VTODO)",
+      "tasks": {
+        "title": "Taken",
+        "chip": "Taken",
+        "toggle": "Taken synchroniseren (VTODO)",
+        "hint": "De takenlijsten van dit account in Taken tonen. Taken die je in Rave wijzigt of maakt, worden daar ook bewaard.",
+        "hintOn": "Lijsten met taken op de server staan in Taken; wijzigingen in Rave worden teruggeschreven.",
+        "notSynced": "Taken niet gesynchroniseerd: {reason}",
+        "notFound": "Taken konden niet worden ingeschakeld: {reason}",
+        "turnedOn": "Taken aan: {count, plural, =0 {geen takenlijsten} one {# takenlijst} other {# takenlijsten}}",
+        "turnedOff": "Taken uit. Er is niets op de server gewijzigd.",
+        "offQuestion": "Stoppen met het synchroniseren van de taken van {name}?",
+        "listOffQuestion": "Stoppen met het synchroniseren van de lijst {name}?",
+        "switchOff": "Stoppen met synchroniseren",
+        "syncList": "{name} synchroniseren",
+        "count": "{count, plural, one {# taak} other {# taken}}"
+      }
     },
     "microsoft": {
       "calendarOff": "De agenda's van dit Microsoft-account in Rave tonen. Je meldt je nog een keer aan om toegang tot de agenda te geven.",
@@ -2964,7 +3004,8 @@
       "needsMicrosoftSignIn": "Voor de agenda moet het account met Microsoft zijn aangemeld (niet met een app-wachtwoord).",
       "needsConsent": "Toegang tot de agenda is niet gegeven (of ingetrokken). Meld je opnieuw aan om die toe te staan; een werkaccount heeft mogelijk goedkeuring van een beheerder nodig.",
       "confirmOff": "De agenda van {email} uitschakelen? De agenda's verdwijnen uit Rave; in Outlook verandert niets."
-    }
+    },
+    "moreTasks": "+{count} {count, plural, one {taak} other {taken}}"
   },
   "demo": {
     "banner": "Demo: verzonnen e-mail, wordt elk uur gereset, niets verlaat deze server",
@@ -3021,5 +3062,71 @@
     "emptyRow": "Elke map heeft minstens één label nodig",
     "start": "Archiveren als labels",
     "started": "Archiveren gestart{count, plural, =0 {} one {, # nieuw label} other {, # nieuwe labels}}{filters, plural, =0 {} one {, # filter gewijzigd} other {, # filters gewijzigd}}. Voortgang: Instellingen → Labels."
+  },
+  "tasks": {
+    "heading": "Taken",
+    "lists": "Lijsten",
+    "raveLists": "In Rave",
+    "newList": "Nieuwe lijst",
+    "listName": "Naam van de lijst",
+    "renameList": "Lijst hernoemen",
+    "deleteList": "Lijst verwijderen",
+    "confirmDeleteList": "Lijst en de taken erin verwijderen?",
+    "add": "Toevoegen",
+    "newTask": "Taak toevoegen",
+    "empty": "Geen open taken",
+    "readOnlyList": "Alleen-lezen: de server laat je deze lijst niet wijzigen.",
+    "completedCount": "Voltooid ({count})",
+    "markDone": "{title} als voltooid markeren",
+    "markOpen": "{title} als niet voltooid markeren",
+    "markDoneShort": "Voltooid",
+    "completed": "Voltooid",
+    "untitled": "(Geen titel)",
+    "details": "Taak",
+    "title": "Titel",
+    "notes": "Notities",
+    "due": "Deadline",
+    "overdue": "Te laat",
+    "time": "Tijd",
+    "dateOnly": "Deze lijst bewaart alleen de datum (geen tijd).",
+    "priority": "Prioriteit",
+    "priorities": {
+      "none": "Geen",
+      "high": "Hoog",
+      "medium": "Gemiddeld",
+      "low": "Laag"
+    },
+    "reminder": "Herinnering",
+    "reminders": {
+      "none": "Geen herinnering",
+      "custom": "Zoals elders ingesteld",
+      "atDue": "Op het deadlinetijdstip",
+      "minutes": "{count, plural, one {# minuut ervoor} other {# minuten ervoor}}",
+      "dayBeforeTime": "Een dag ervoor",
+      "onDay": "Op de dag om 09:00",
+      "dayBefore": "De dag ervoor om 09:00"
+    },
+    "list": "Lijst",
+    "parent": "Subtaak van",
+    "noParent": "Geen subtaak",
+    "openEmail": "E-mail openen",
+    "fromEmail": "Gemaakt van een e-mail",
+    "delete": "Taak verwijderen",
+    "confirmDelete": "Deze taak verwijderen?",
+    "readOnly": "Je kunt deze taak niet wijzigen: de lijst is alleen-lezen.",
+    "conflict": "De taak is tegelijk ergens anders gewijzigd. De nieuwste versie wordt getoond; probeer het opnieuw.",
+    "mailGone": "De e-mail is er niet meer.",
+    "mailUnknown": "De map van de e-mail is nog niet bekend; probeer het zo opnieuw.",
+    "makeTask": "Taak maken",
+    "linksBack": "De taak linkt terug naar deze e-mail.",
+    "created": "Taak gemaakt",
+    "show": "Tonen",
+    "detach": {
+      "legend": "Wat er met de taken in Rave gebeurt",
+      "keep": "De taken in Rave houden",
+      "keepHint": "Ze worden een eigen lijst in Rave, genoemd naar de lijst en het account.",
+      "remove": "Uit Rave verwijderen (ze blijven op de server)",
+      "removeHint": "In geen van beide gevallen wordt er iets op de server verwijderd."
+    }
   }
 }

@@ -1,0 +1,161 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from "@/lib/api";
+import { ApiRequestError, errorMessage } from "@/lib/apiErrors";
+import { translate } from "@/lib/i18n";
+import type { Task, TaskInput, TaskList, TaskPatch } from "@/types/task";
+
+const LISTS = ["task-lists"];
+
+export function useTaskLists() {
+  return useQuery({ queryKey: LISTS, queryFn: () => apiGet<{ lists: TaskList[] }>("/tasks/lists") });
+}
+
+export interface TaskQuery {
+  list_id?: number;
+  status?: "open" | "completed" | "all";
+  due_from?: string;
+  due_to?: string;
+}
+
+function taskQueryString(q: TaskQuery): string {
+  const p = new URLSearchParams();
+  if (q.list_id !== undefined) p.set("list_id", String(q.list_id));
+  if (q.status) p.set("status", q.status);
+  if (q.due_from) p.set("due_from", q.due_from);
+  if (q.due_to) p.set("due_to", q.due_to);
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+/** Tasks of one list, or those due in a range (the calendar). */
+export function useTasks(q: TaskQuery, enabled = true) {
+  return useQuery({
+    queryKey: ["tasks", q],
+    queryFn: () => apiGet<{ tasks: Task[] }>(`/tasks${taskQueryString(q)}`),
+    enabled,
+  });
+}
+
+function invalidate(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: ["tasks"] });
+  void qc.invalidateQueries({ queryKey: LISTS });
+}
+
+/** What a refused task write says: a conflict (changed elsewhere) in words of its own. */
+export function taskErrorMessage(err: unknown): string {
+  if (err instanceof ApiRequestError) {
+    if (err.code === "TASK_CONFLICT") return translate("tasks")("conflict");
+    if (err.code === "TASK_READ_ONLY") return translate("tasks")("readOnly");
+    if (err.code === "TASK_MAIL_GONE") return translate("tasks")("mailGone");
+  }
+  return errorMessage(err);
+}
+
+export function useCreateTask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: TaskInput) => apiPost<Task>("/tasks", { ...input }),
+    onError: (err) => toast.error(taskErrorMessage(err)),
+    onSettled: () => invalidate(qc),
+  });
+}
+
+/**
+ * Change a task: only the fields the user changed are sent (the server merges
+ * them into a copy changed elsewhere meanwhile). Optimistic in every cached
+ * list of tasks; a refusal reloads them.
+ */
+export function useUpdateTask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: TaskPatch }) => apiPatch<Task>(`/tasks/${encodeURIComponent(id)}`, { ...patch }),
+    onMutate: async ({ id, patch }) => {
+      await qc.cancelQueries({ queryKey: ["tasks"] });
+      qc.setQueriesData<{ tasks: Task[] }>({ queryKey: ["tasks"] }, (old) =>
+        old ? { tasks: old.tasks.map((t) => (t.id === id ? { ...t, ...patch } : t)) } : old,
+      );
+    },
+    onError: (err) => toast.error(taskErrorMessage(err)),
+    onSettled: () => invalidate(qc),
+  });
+}
+
+export function useDeleteTask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiDelete(`/tasks/${encodeURIComponent(id)}`),
+    onError: (err) => toast.error(taskErrorMessage(err)),
+    onSettled: () => invalidate(qc),
+  });
+}
+
+export function useCreateTaskList() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { name: string; color?: string }) => apiPost<TaskList>("/tasks/lists", body),
+    onError: (err) => toast.error(errorMessage(err)),
+    onSettled: () => invalidate(qc),
+  });
+}
+
+export function useUpdateTaskList() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: { id: number; name?: string; color?: string }) => apiPut<TaskList>(`/tasks/lists/${id}`, body),
+    onError: (err) => toast.error(errorMessage(err)),
+    onSettled: () => invalidate(qc),
+  });
+}
+
+export function useDeleteTaskList() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => apiDelete(`/tasks/lists/${id}`),
+    onError: (err) => toast.error(errorMessage(err)),
+    onSettled: () => invalidate(qc),
+  });
+}
+
+/** Where the email a task was made from is now (moved mail is found by its Message-ID). */
+export function fetchTaskMail(id: string): Promise<{ folder: string; uid: number }> {
+  return apiGet<{ folder: string; uid: number }>(`/tasks/${encodeURIComponent(id)}/mail`);
+}
+
+/** Open the email of a task in the mail view (by the URL hash, as a link would). */
+export async function openTaskMail(id: string): Promise<void> {
+  try {
+    const { folder, uid } = await fetchTaskMail(id);
+    window.location.hash = `#/mail/${encodeURIComponent(folder)}/${uid}`;
+  } catch (err) {
+    toast.error(taskErrorMessage(err));
+  }
+}
+
+/** The list new tasks go to: the last one used if it is still writable, else the first local one. */
+const LAST_LIST_KEY = "rave-last-task-list";
+
+export function rememberTaskList(id: number): void {
+  try {
+    localStorage.setItem(LAST_LIST_KEY, String(id));
+  } catch {
+    // No storage: the default list next time.
+  }
+}
+
+export function defaultTaskList(lists: TaskList[]): TaskList | undefined {
+  let last: number | null = null;
+  try {
+    const v = localStorage.getItem(LAST_LIST_KEY);
+    last = v ? Number(v) : null;
+  } catch {
+    last = null;
+  }
+  return (
+    lists.find((l) => l.id === last && l.can_write) ??
+    lists.find((l) => l.kind === "local" && l.can_write) ??
+    lists.find((l) => l.can_write)
+  );
+}

@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
 import { useServerCapability } from "@/hooks/usePgp";
+import type { AccountTasksView } from "@/types/task";
 
 /** A calendar of a CalDAV account (its events are `cal:<id>:...`). */
 export interface CalDavCalendar {
@@ -61,6 +62,8 @@ export interface CalDavAccount {
   calendars_enabled: boolean;
   calendars: CalDavCalendar[];
   contacts: CardDavState;
+  /** The account's task lists (VTODO); absent from servers before Tasks. */
+  tasks?: AccountTasksView;
 }
 
 export interface CalDavResponse {
@@ -81,6 +84,8 @@ export interface CalDavAddInput {
   /** Sync the calendars (CalDAV) and/or the address books (CardDAV); at least one. */
   calendars?: boolean;
   contacts?: boolean;
+  /** Sync its task lists (VTODO) too. */
+  tasks?: boolean;
 }
 
 /** Providers offered when adding, with what the user has to know. */
@@ -115,7 +120,7 @@ export function useCalDavAccounts() {
     queryFn: () => apiGet<CalDavResponse>("/calendar/caldav"),
     enabled,
     refetchInterval: (q) =>
-      q.state.data?.accounts.some((a) => a.status === "pending" || a.refreshing || a.contacts?.status === "pending") ? 3000 : false,
+      q.state.data?.accounts.some((a) => a.status === "pending" || a.refreshing || a.contacts?.status === "pending" || a.tasks?.status === "pending") ? 3000 : false,
   });
 }
 
@@ -127,6 +132,8 @@ function useRefresh() {
     void qc.invalidateQueries({ queryKey: ["contacts"] });
     void qc.invalidateQueries({ queryKey: ["contact-books"] });
     void qc.invalidateQueries({ queryKey: ["contacts-all-for-autocomplete"] });
+    void qc.invalidateQueries({ queryKey: ["task-lists"] });
+    void qc.invalidateQueries({ queryKey: ["tasks"] });
   };
 }
 
@@ -199,9 +206,40 @@ export function useCalDavCalendarsSwitch() {
   });
 }
 
+/**
+ * Turn an account's task lists on (found first) or off. Off: `keep` (the
+ * default) keeps the tasks in Rave as local lists; false removes them from
+ * Rave (they stay on the server).
+ */
+export function useCalDavTasks() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: ({ id, enabled, keep }: { id: number; enabled: boolean; keep?: boolean }) =>
+      apiPut<CalDavAccount>(`/calendar/caldav/${id}/tasks`, keep === undefined ? { enabled } : { enabled, keep }),
+    onSettled: refresh,
+  });
+}
+
+/** Turn one task list of an account on (synced now) or off (`keep` as for the account). */
+export function useCalDavTaskList() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: ({ id, list, enabled, keep }: { id: number; list: number; enabled: boolean; keep?: boolean }) =>
+      apiPut<CalDavAccount>(`/calendar/caldav/${id}/task-lists/${list}`, keep === undefined ? { enabled } : { enabled, keep }),
+    onSettled: refresh,
+  });
+}
+
+/** Remove an account; `keepTasks` (the default) keeps its tasks in Rave as local lists. */
 export function useRemoveCalDav() {
   const refresh = useRefresh();
-  return useMutation({ mutationFn: (id: number) => apiDelete(`/calendar/caldav/${id}`), onSuccess: refresh });
+  return useMutation({
+    mutationFn: (arg: number | { id: number; keepTasks?: boolean }) => {
+      const { id, keepTasks = true } = typeof arg === "number" ? { id: arg } : arg;
+      return apiDelete(`/calendar/caldav/${id}${keepTasks ? "" : "?tasks=remove"}`);
+    },
+    onSuccess: refresh,
+  });
 }
 
 export function useRefreshCalDav() {

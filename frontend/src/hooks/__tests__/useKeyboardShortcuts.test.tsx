@@ -242,6 +242,23 @@ describe("useKeyboardShortcuts", () => {
       expect(updateFlags).toHaveBeenLastCalledWith({ folder: "INBOX", uid: 7, flags: ["\\Seen"], add: false });
     });
 
+    it("Shift+T makes a task of the open message through the action bar, in every set", () => {
+      const makeTask = vi.fn();
+      renderHook(() => useShortcutHandlers("reader", { makeTask }));
+      for (const preset of ["gmail", "outlook", "thunderbird"] as const) {
+        mockUiState.shortcutPreset = preset;
+        const { unmount } = renderHook(() => useKeyboardShortcuts());
+        press("T", { shiftKey: true });
+        unmount();
+      }
+      mockUiState.shortcutPreset = "gmail";
+      expect(makeTask).toHaveBeenCalledTimes(3);
+      // A plain t is something else (or nothing).
+      renderHook(() => useKeyboardShortcuts());
+      press("t");
+      expect(makeTask).toHaveBeenCalledTimes(3);
+    });
+
     it("# deletes and a replies to all through the action bar", () => {
       const del = vi.fn();
       const replyAll = vi.fn();

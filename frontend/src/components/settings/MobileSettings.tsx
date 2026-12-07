@@ -17,7 +17,7 @@ import { CheckRow, ResetButton, SettingsBlock, SettingsLoading, SettingsPage, Se
 import { useSavePrefs, type PrefsPatch } from "./useSavePrefs";
 import { useTranslations } from "@/lib/i18n";
 
-const OPTIONAL_TABS = ["calendar", "contacts", "search"] as const;
+const OPTIONAL_TABS = ["calendar", "contacts", "tasks", "search"] as const;
 
 /** Settings → Mobile: swipes and the bottom navigation on phones. */
 export function MobileSettings() {

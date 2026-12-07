@@ -1,0 +1,337 @@
+"use client";
+
+import { useMemo, useState, type FormEvent } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight, Flag, ListTodo, Loader2, Mail, Pencil, Plus, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useIsMobile } from "@/hooks/useIsMobile";
+import {
+  rememberTaskList,
+  useCreateTask,
+  useCreateTaskList,
+  useDeleteTaskList,
+  useTaskLists,
+  useTasks,
+  useUpdateTask,
+  useUpdateTaskList,
+} from "@/hooks/useTasks";
+import { useUiStore } from "@/stores/useUiStore";
+import { getEventColorClasses } from "@/components/calendar/calendarUtils";
+import { useTranslations } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import type { Task, TaskList } from "@/types/task";
+import { TaskDetail } from "./TaskDetail";
+import { dueTime, isOverdue, priorityLevel, taskRows } from "./taskUtils";
+
+/** Rave's own lists first, then each account's lists under its name. */
+export function groupLists(lists: TaskList[]): { account: string | null; lists: TaskList[] }[] {
+  const own = lists.filter((l) => l.kind === "local");
+  const groups = new Map<string, TaskList[]>();
+  for (const l of lists.filter((l) => l.kind !== "local")) {
+    const key = l.account ?? "";
+    groups.set(key, [...(groups.get(key) ?? []), l]);
+  }
+  return [{ account: null, lists: own }, ...[...groups.entries()].map(([account, lists]) => ({ account, lists }))].filter(
+    (g) => g.lists.length > 0,
+  );
+}
+
+function DueChip({ task }: { task: Task }) {
+  const t = useTranslations("tasks");
+  if (!task.due) return null;
+  const day = new Date(`${task.due.slice(0, 10)}T00:00:00`);
+  const time = dueTime(task);
+  const label = `${day.toLocaleDateString(undefined, { day: "numeric", month: "short" })}${time ? ` ${time}` : ""}`;
+  const overdue = isOverdue(task);
+  return (
+    <span
+      className={cn("shrink-0 rounded px-1.5 py-0.5 text-[11px]", overdue ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground")}
+      title={overdue ? t("overdue") : t("due")}
+      data-testid="task-due"
+    >
+      {label}
+    </span>
+  );
+}
+
+function PriorityMark({ priority }: { priority: number }) {
+  const t = useTranslations("tasks.priorities");
+  const level = priorityLevel(priority);
+  if (!level) return null;
+  const color = level === "high" ? "text-red-600 dark:text-red-400" : level === "medium" ? "text-amber-600 dark:text-amber-400" : "text-sky-600 dark:text-sky-400";
+  return <Flag className={cn("size-3.5 shrink-0", color)} aria-label={t(level)} />;
+}
+
+function TaskRow({ task, depth, active, onOpen }: { task: Task; depth: 0 | 1; active: boolean; onOpen: () => void }) {
+  const t = useTranslations("tasks");
+  const update = useUpdateTask();
+  return (
+    <li
+      className={cn("flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent/50", active && "bg-accent", depth === 1 && "pl-9")}
+      data-testid="task-row"
+    >
+      <input
+        type="checkbox"
+        checked={task.completed}
+        disabled={!task.can_write}
+        aria-label={task.completed ? t("markOpen", { title: task.title }) : t("markDone", { title: task.title })}
+        onChange={(e) => update.mutate({ id: task.id, patch: { completed: e.target.checked } })}
+      />
+      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+        <span className={cn("min-w-0 flex-1 truncate", task.completed && "text-muted-foreground line-through")}>{task.title || t("untitled")}</span>
+        {task.mail && <Mail className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("fromEmail")} />}
+        <PriorityMark priority={task.priority} />
+        <DueChip task={task} />
+      </button>
+    </li>
+  );
+}
+
+function ListsNav({
+  lists,
+  selected,
+  onSelect,
+}: {
+  lists: TaskList[];
+  selected: number | null;
+  onSelect: (id: number) => void;
+}) {
+  const t = useTranslations("tasks");
+  const create = useCreateTaskList();
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    create.mutate(
+      { name: name.trim() },
+      {
+        onSuccess: (l) => {
+          setName("");
+          setAdding(false);
+          onSelect(l.id);
+        },
+      },
+    );
+  };
+  return (
+    <nav aria-label={t("lists")} className="flex h-full min-h-0 flex-col" data-testid="task-lists-nav">
+      <div className="flex items-center justify-between border-b border-border px-4 py-3">
+        <h2 className="text-sm font-semibold">{t("lists")}</h2>
+        <Button variant="ghost" size="icon" aria-label={t("newList")} onClick={() => setAdding((a) => !a)}>
+          <Plus className="size-4" />
+        </Button>
+      </div>
+      {adding && (
+        <form onSubmit={submit} className="flex gap-2 border-b border-border p-2">
+          <Input autoFocus aria-label={t("listName")} placeholder={t("listName")} value={name} maxLength={200} onChange={(e) => setName(e.target.value)} />
+          <Button type="submit" size="sm" disabled={!name.trim() || create.isPending}>
+            {t("add")}
+          </Button>
+        </form>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto py-1">
+        {groupLists(lists).map((g) => (
+          <div key={g.account ?? "rave"} className="py-1">
+            <div className="px-4 py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{g.account ?? t("raveLists")}</div>
+            <ul>
+              {g.lists.map((l) => (
+                <li key={l.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelect(l.id)}
+                    aria-current={selected === l.id ? "true" : undefined}
+                    className={cn("flex w-full items-center gap-2 px-4 py-1.5 text-left text-sm hover:bg-accent/50", selected === l.id && "bg-accent font-medium")}
+                  >
+                    <span className={cn("size-2.5 shrink-0 rounded-full", getEventColorClasses(l.color).dot)} aria-hidden />
+                    <span className="min-w-0 flex-1 truncate">{l.name}</span>
+                    {l.open > 0 && <span className="text-xs text-muted-foreground">{l.open}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
+/** Rename or delete a list of Rave's own (synced lists are managed on the account's card). */
+function ListActions({ list, onDeleted }: { list: TaskList; onDeleted: () => void }) {
+  const t = useTranslations("tasks");
+  const tc = useTranslations("common");
+  const update = useUpdateTaskList();
+  const remove = useDeleteTaskList();
+  const [renaming, setRenaming] = useState(false);
+  const [name, setName] = useState(list.name);
+  const [confirm, setConfirm] = useState(false);
+  if (list.kind !== "local") return null;
+  if (renaming) {
+    return (
+      <form
+        className="flex gap-1"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim()) update.mutate({ id: list.id, name: name.trim() }, { onSuccess: () => setRenaming(false) });
+        }}
+      >
+        <Input autoFocus aria-label={t("listName")} value={name} maxLength={200} onChange={(e) => setName(e.target.value)} className="h-8" />
+        <Button type="submit" size="sm" disabled={!name.trim()}>
+          {tc("save")}
+        </Button>
+      </form>
+    );
+  }
+  if (confirm) {
+    return (
+      <div className="flex items-center gap-1 text-xs">
+        <span>{t("confirmDeleteList")}</span>
+        <Button variant="destructive" size="sm" onClick={() => remove.mutate(list.id, { onSuccess: onDeleted })}>
+          {tc("delete")}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => setConfirm(false)}>
+          {tc("cancel")}
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <>
+      <Button variant="ghost" size="icon" aria-label={t("renameList")} onClick={() => setRenaming(true)}>
+        <Pencil className="size-4" />
+      </Button>
+      <Button variant="ghost" size="icon" aria-label={t("deleteList")} onClick={() => setConfirm(true)}>
+        <Trash2 className="size-4" />
+      </Button>
+    </>
+  );
+}
+
+/**
+ * The Tasks view: lists (Rave's own, then each account's), the open list's
+ * tasks (open first by due date, subtasks under their parent, a folded
+ * Completed section) with a quick-add field, and the open task's details.
+ * On a phone one of the three at a time: lists → tasks → task.
+ */
+export function TasksPanel() {
+  const t = useTranslations("tasks");
+  const isMobile = useIsMobile();
+  const listParam = useUiStore((s) => s.taskListId);
+  const taskId = useUiStore((s) => s.taskId);
+  const setSelection = useUiStore((s) => s.setTaskSelection);
+  const { data: listsData, isLoading: listsLoading } = useTaskLists();
+  const lists = useMemo(() => listsData?.lists ?? [], [listsData]);
+  // Wide screens open the first list when none is chosen; phones show the lists.
+  const listId = listParam ?? (isMobile ? null : (lists[0]?.id ?? null));
+  const list = lists.find((l) => l.id === listId);
+  const { data: tasksData, isLoading: tasksLoading } = useTasks({ list_id: listId ?? 0, status: "all" }, listId !== null);
+  const tasks = useMemo(() => tasksData?.tasks ?? [], [tasksData]);
+  const open = useMemo(() => taskRows(tasks.filter((t) => !t.completed)), [tasks]);
+  const done = useMemo(() => taskRows(tasks.filter((t) => t.completed)), [tasks]);
+  const [showDone, setShowDone] = useState(false);
+  const [title, setTitle] = useState("");
+  const create = useCreateTask();
+  const task = tasks.find((x) => x.id === taskId);
+
+  const add = (e: FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || listId === null) return;
+    rememberTaskList(listId);
+    create.mutate({ list_id: listId, title: title.trim() }, { onSuccess: () => setTitle("") });
+  };
+
+  const showLists = !isMobile || listId === null;
+  const showTasks = listId !== null && (!isMobile || !task);
+  const showDetail = !!task;
+
+  return (
+    <div className="flex h-full min-w-0 flex-1" data-testid="tasks-panel">
+      {showLists && (
+        <div className={cn("flex min-h-0 flex-col border-r border-border", isMobile ? "w-full" : "w-[240px] shrink-0")}>
+          {listsLoading ? (
+            <div className="flex flex-1 items-center justify-center">
+              <Loader2 className="size-5 animate-spin text-muted-foreground" />
+            </div>
+          ) : (
+            <ListsNav lists={lists} selected={listId} onSelect={(id) => setSelection(id, null)} />
+          )}
+        </div>
+      )}
+      {showTasks && (
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={list?.name ?? t("heading")} data-testid="task-list-view">
+          <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+            {isMobile && (
+              <Button variant="ghost" size="icon" aria-label={t("lists")} onClick={() => setSelection(null, null)}>
+                <ChevronLeft className="size-5" />
+              </Button>
+            )}
+            <ListTodo className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{list?.name ?? ""}</h1>
+            {list?.account && <span className="hidden truncate text-xs text-muted-foreground sm:inline">{list.account}</span>}
+            {list && <ListActions key={list.id} list={list} onDeleted={() => setSelection(null, null)} />}
+          </div>
+          {list?.can_write !== false && (
+            <form onSubmit={add} className="flex gap-2 border-b border-border p-2">
+              <Input aria-label={t("newTask")} placeholder={t("newTask")} value={title} maxLength={1000} onChange={(e) => setTitle(e.target.value)} />
+              <Button type="submit" size="sm" disabled={!title.trim() || create.isPending}>
+                <Plus className="size-4" />
+                {t("add")}
+              </Button>
+            </form>
+          )}
+          {list?.can_write === false && <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">{t("readOnlyList")}</p>}
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {tasksLoading ? (
+              <div className="flex justify-center p-6">
+                <Loader2 className="size-5 animate-spin text-muted-foreground" />
+              </div>
+            ) : (
+              <>
+                {open.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">{t("empty")}</p>}
+                <ul className="divide-y divide-border" data-testid="open-tasks">
+                  {open.map(({ task: x, depth }) => (
+                    <TaskRow key={x.id} task={x} depth={depth} active={x.id === taskId} onOpen={() => setSelection(listId, x.id)} />
+                  ))}
+                </ul>
+                {done.length > 0 && (
+                  <div className="border-t border-border">
+                    <button
+                      type="button"
+                      onClick={() => setShowDone((s) => !s)}
+                      aria-expanded={showDone}
+                      className="flex w-full items-center gap-1 px-3 py-2 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
+                    >
+                      {showDone ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                      {t("completedCount", { count: done.length })}
+                    </button>
+                    {showDone && (
+                      <ul className="divide-y divide-border" data-testid="completed-tasks">
+                        {done.map(({ task: x, depth }) => (
+                          <TaskRow key={x.id} task={x} depth={depth} active={x.id === taskId} onOpen={() => setSelection(listId, x.id)} />
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </section>
+      )}
+      {showDetail && (
+        <aside className={cn("min-h-0 border-l border-border bg-background", isMobile ? "w-full" : "w-[360px] shrink-0")}>
+          <TaskDetail
+            key={`${task.id}|${task.updated_at ?? ""}|${task.completed}`}
+            task={task}
+            list={list}
+            lists={lists}
+            siblings={tasks}
+            isMobile={isMobile}
+            onClose={() => setSelection(listId, null)}
+          />
+        </aside>
+      )}
+    </div>
+  );
+}

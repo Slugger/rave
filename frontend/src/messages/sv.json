@@ -106,7 +106,8 @@
     "lightMode": "Ljust läge",
     "mail": "E-post",
     "search": "Sök",
-    "settings": "Inställningar"
+    "settings": "Inställningar",
+    "tasks": "Uppgifter"
   },
   "swipe": {
     "actions": {
@@ -1483,7 +1484,20 @@
       "olderMailHint": "Ny e-post hämtas när den kommer. Här kan du hämta det som redan fanns i kontot; det som redan finns här hoppas över.",
       "olderMailDays": "De senaste dagarna",
       "olderMailAll": "Hela kontot",
-      "addCalDav": "Lägg till kalender- och kontaktkonto"
+      "addCalDav": "Lägg till kalender- och kontaktkonto",
+      "googleTasks": {
+        "title": "Uppgifter",
+        "on": "Google Tasks synkas åt båda hållen",
+        "off": "Visa kontots Google Tasks i Rave",
+        "needsScope": "Google har inte gett Rave tillgång till dina uppgifter än.",
+        "approve": "Godkänn åtkomst hos Google",
+        "error": "Uppgifter inte synkade: {reason}",
+        "offQuestion": "Sluta synka uppgifterna för {name}?",
+        "limits": "Google Tasks sparar ett förfallodatum utan klockslag och ingen prioritet eller påminnelse: de erbjuds inte för Google-listor."
+      },
+      "removeTasks": "Dess uppgifter",
+      "removeTasksKeep": "Behåll uppgifterna i Rave",
+      "removeTasksRemove": "Ta bort dem från Rave (de finns kvar hos Google)"
     },
     "admin": {
       "title": "Användare",
@@ -1613,7 +1627,11 @@
         "calendarRead": "Läsa kalendern",
         "calendarReadHint": "Lista händelser och hitta lediga tider",
         "calendarWrite": "Ändra kalendern",
-        "calendarWriteHint": "Lägga till händelser och svara på inbjudningar; ett svar som går med e-post kräver också Skicka utkast"
+        "calendarWriteHint": "Lägga till händelser och svara på inbjudningar; ett svar som går med e-post kräver också Skicka utkast",
+        "tasksRead": "Läsa uppgifter",
+        "tasksReadHint": "Lista dina uppgiftslistor och uppgifter",
+        "tasksWrite": "Ändra uppgifter",
+        "tasksWriteHint": "Skapa uppgifter (även från ett mejl), ändra dem och bocka av dem"
       },
       "sendWarning": "En agent som får skicka kan skicka post i ditt namn utan att du läst den först, och post den läser kan försöka lura den. Kryssa bara i detta för en agent du litar på; att själv granska utkasten är säkrare.",
       "noScope": "Kryssa i minst en behörighet.",
@@ -1915,7 +1933,9 @@
       "markAsRead": "Markera som läst",
       "unread": "Oläst",
       "read": "Läst",
-      "print": "Skriv ut"
+      "print": "Skriv ut",
+      "makeTask": "Gör uppgift",
+      "makeTaskHint": "Gör en uppgift med en länk tillbaka till mejlet"
     },
     "toasts": {
       "movedToTrash": "Flyttat till papperskorgen",
@@ -2018,7 +2038,8 @@
     "goToDrafts": "Gå till Utkast",
     "goToTrash": "Gå till Papperskorgen",
     "openSettings": "Öppna Inställningar",
-    "openContacts": "Öppna Kontakter"
+    "openContacts": "Öppna Kontakter",
+    "openTasks": "Öppna Uppgifter"
   },
   "shortcuts": {
     "title": "Kortkommandon",
@@ -2085,7 +2106,8 @@
       "goArchive": "Gå till Arkiv",
       "goMail": "Gå till E-post",
       "goContacts": "Gå till Kontakter",
-      "goCalendar": "Gå till Kalender"
+      "goCalendar": "Gå till Kalender",
+      "makeTask": "Gör en uppgift av meddelandet"
     }
   },
   "shell": {
@@ -2929,7 +2951,8 @@
         "notCalendar": "serverns kalenderdata gick inte att läsa",
         "tooManyEvents": "kalendrarna har för många händelser",
         "unknown": "något gick fel",
-        "noCarddav": "inga adressböcker hittades för det här kontot"
+        "noCarddav": "inga adressböcker hittades för det här kontot",
+        "noTasks": "inga uppgiftslistor hittades för det här kontot"
       },
       "contacts": {
         "title": "Kontakter",
@@ -2956,7 +2979,24 @@
       "calendarsHintOn": "Kontots kalendrar visas i Raves kalender.",
       "calendarsOff": "Kalendrar av. Deras händelser togs bort från Rave; inget ändrades på servern.",
       "calendarsNotFound": "Kalendrarna kunde inte slås på: {reason}",
-      "renamed": "Namnet ändrat"
+      "renamed": "Namnet ändrat",
+      "serviceTasks": "Uppgifter (VTODO)",
+      "tasks": {
+        "title": "Uppgifter",
+        "chip": "Uppgifter",
+        "toggle": "Synka uppgifter (VTODO)",
+        "hint": "Visa kontots uppgiftslistor i Uppgifter. Uppgifter du ändrar eller skapar i Rave sparas där också.",
+        "hintOn": "Listor med uppgifter på servern visas i Uppgifter; ändringar i Rave skrivs tillbaka.",
+        "notSynced": "Uppgifter inte synkade: {reason}",
+        "notFound": "Uppgifter kunde inte slås på: {reason}",
+        "turnedOn": "Uppgifter på: {count, plural, =0 {inga uppgiftslistor} one {# uppgiftslista} other {# uppgiftslistor}}",
+        "turnedOff": "Uppgifter av. Inget ändrades på servern.",
+        "offQuestion": "Sluta synka uppgifterna för {name}?",
+        "listOffQuestion": "Sluta synka listan {name}?",
+        "switchOff": "Sluta synka",
+        "syncList": "Synka {name}",
+        "count": "{count, plural, one {# uppgift} other {# uppgifter}}"
+      }
     },
     "microsoft": {
       "calendarOff": "Visa det här Microsoft-kontots kalendrar i Rave. Du loggar in en gång till för att ge åtkomst till kalendern.",
@@ -2964,7 +3004,8 @@
       "needsMicrosoftSignIn": "Kalendern kräver att kontot är inloggat med Microsoft (inte ett applösenord).",
       "needsConsent": "Åtkomst till kalendern har inte getts (eller har dragits tillbaka). Logga in igen för att tillåta den; ett jobbkonto kan behöva godkännas av en administratör.",
       "confirmOff": "Stänga av kalendern för {email}? Dess kalendrar försvinner från Rave; inget ändras i Outlook."
-    }
+    },
+    "moreTasks": "+{count} {count, plural, one {uppgift} other {uppgifter}}"
   },
   "demo": {
     "banner": "Demo: påhittad e-post, återställs varje timme, inget lämnar den här servern",
@@ -3021,5 +3062,71 @@
     "emptyRow": "Varje mapp behöver minst en tagg",
     "start": "Arkivera som taggar",
     "started": "Arkiveringen har börjat{count, plural, =0 {} one {, # ny tagg} other {, # nya taggar}}{filters, plural, =0 {} one {, # filter ändrat} other {, # filter ändrade}}. Förlopp: Inställningar → Taggar."
+  },
+  "tasks": {
+    "heading": "Uppgifter",
+    "lists": "Listor",
+    "raveLists": "I Rave",
+    "newList": "Ny lista",
+    "listName": "Listans namn",
+    "renameList": "Byt namn på listan",
+    "deleteList": "Ta bort listan",
+    "confirmDeleteList": "Ta bort listan och dess uppgifter?",
+    "add": "Lägg till",
+    "newTask": "Lägg till en uppgift",
+    "empty": "Inga öppna uppgifter",
+    "readOnlyList": "Skrivskyddad: servern låter dig inte ändra listan.",
+    "completedCount": "Klara ({count})",
+    "markDone": "Markera {title} som klar",
+    "markOpen": "Markera {title} som ej klar",
+    "markDoneShort": "Klar",
+    "completed": "Klar",
+    "untitled": "(Ingen titel)",
+    "details": "Uppgift",
+    "title": "Titel",
+    "notes": "Anteckningar",
+    "due": "Förfaller",
+    "overdue": "Försenad",
+    "time": "Tid",
+    "dateOnly": "Listan sparar bara datum (inget klockslag).",
+    "priority": "Prioritet",
+    "priorities": {
+      "none": "Ingen",
+      "high": "Hög",
+      "medium": "Medel",
+      "low": "Låg"
+    },
+    "reminder": "Påminnelse",
+    "reminders": {
+      "none": "Ingen påminnelse",
+      "custom": "Som satt någon annanstans",
+      "atDue": "Vid förfallotiden",
+      "minutes": "{count, plural, one {# minut före} other {# minuter före}}",
+      "dayBeforeTime": "En dag före",
+      "onDay": "Samma dag kl. 09:00",
+      "dayBefore": "Dagen före kl. 09:00"
+    },
+    "list": "Lista",
+    "parent": "Deluppgift till",
+    "noParent": "Ingen deluppgift",
+    "openEmail": "Öppna mejlet",
+    "fromEmail": "Gjord från ett mejl",
+    "delete": "Ta bort uppgiften",
+    "confirmDelete": "Ta bort uppgiften?",
+    "readOnly": "Du kan inte ändra uppgiften: listan är skrivskyddad.",
+    "conflict": "Uppgiften ändrades samtidigt någon annanstans. Den senaste versionen visas; försök igen.",
+    "mailGone": "Mejlet finns inte längre kvar.",
+    "mailUnknown": "Mejlets mapp är inte känd än; försök igen om en stund.",
+    "makeTask": "Gör uppgift",
+    "linksBack": "Uppgiften länkar tillbaka till mejlet.",
+    "created": "Uppgiften skapad",
+    "show": "Visa",
+    "detach": {
+      "legend": "Vad som händer med uppgifterna i Rave",
+      "keep": "Behåll uppgifterna i Rave",
+      "keepHint": "De blir en egen lista i Rave, med listans och kontots namn.",
+      "remove": "Ta bort dem från Rave (de finns kvar på servern)",
+      "removeHint": "Inget tas bort på servern i något av fallen."
+    }
   }
 }

@@ -106,7 +106,8 @@
     "lightMode": "Tema chiaro",
     "mail": "Posta",
     "search": "Cerca",
-    "settings": "Impostazioni"
+    "settings": "Impostazioni",
+    "tasks": "Attività"
   },
   "swipe": {
     "actions": {
@@ -1483,7 +1484,20 @@
       "olderMailHint": "La nuova posta viene recuperata appena arriva. Qui puoi importare ciò che era già nell'account; ciò che è già qui viene saltato.",
       "olderMailDays": "Gli ultimi giorni",
       "olderMailAll": "L'intero account",
-      "addCalDav": "Aggiungi account calendario e contatti"
+      "addCalDav": "Aggiungi account calendario e contatti",
+      "googleTasks": {
+        "title": "Attività",
+        "on": "Google Tasks viene sincronizzato in entrambe le direzioni",
+        "off": "Mostra le Google Tasks di questo account in Rave",
+        "needsScope": "Google non ha ancora concesso a Rave l'accesso alle tue attività.",
+        "approve": "Autorizza l'accesso su Google",
+        "error": "Attività non sincronizzate: {reason}",
+        "offQuestion": "Interrompere la sincronizzazione delle attività di {name}?",
+        "limits": "Google Tasks conserva una scadenza senza orario e nessuna priorità o promemoria: non sono disponibili per gli elenchi Google."
+      },
+      "removeTasks": "Le sue attività",
+      "removeTasksKeep": "Mantieni le attività in Rave",
+      "removeTasksRemove": "Rimuovile da Rave (restano su Google)"
     },
     "admin": {
       "title": "Utenti",
@@ -1613,7 +1627,11 @@
         "calendarRead": "Leggere il calendario",
         "calendarReadHint": "Elencare eventi e trovare tempo libero",
         "calendarWrite": "Modificare il calendario",
-        "calendarWriteHint": "Aggiungere eventi e rispondere agli inviti; una risposta inviata per e-mail richiede anche Inviare bozze"
+        "calendarWriteHint": "Aggiungere eventi e rispondere agli inviti; una risposta inviata per e-mail richiede anche Inviare bozze",
+        "tasksRead": "Leggere le attività",
+        "tasksReadHint": "Elencare le tue liste e attività",
+        "tasksWrite": "Modificare le attività",
+        "tasksWriteHint": "Creare attività (anche da un'email), modificarle e completarle"
       },
       "sendWarning": "Un agente che può inviare può spedire posta a tuo nome senza che tu la legga prima, e la posta che legge può cercare di ingannarlo. Spunta questa voce solo per un agente di cui ti fidi; rivedere tu stesso le bozze è più sicuro.",
       "noScope": "Spunta almeno un permesso.",
@@ -1915,7 +1933,9 @@
       "markAsRead": "Segna come letto",
       "unread": "Da leggere",
       "read": "Letto",
-      "print": "Stampa"
+      "print": "Stampa",
+      "makeTask": "Crea attività",
+      "makeTaskHint": "Crea un'attività con un collegamento a questa email"
     },
     "toasts": {
       "movedToTrash": "Spostato nel cestino",
@@ -2018,7 +2038,8 @@
     "goToDrafts": "Vai a Bozze",
     "goToTrash": "Vai al Cestino",
     "openSettings": "Apri Impostazioni",
-    "openContacts": "Apri Contatti"
+    "openContacts": "Apri Contatti",
+    "openTasks": "Apri Attività"
   },
   "shortcuts": {
     "title": "Scorciatoie da tastiera",
@@ -2085,7 +2106,8 @@
       "goArchive": "Vai a Archivio",
       "goMail": "Vai a Posta",
       "goContacts": "Vai a Contatti",
-      "goCalendar": "Vai a Calendario"
+      "goCalendar": "Vai a Calendario",
+      "makeTask": "Crea un'attività dal messaggio"
     }
   },
   "shell": {
@@ -2929,7 +2951,8 @@
         "notCalendar": "the server's calendar data could not be read",
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong",
-        "noCarddav": "non sono state trovate rubriche per questo account"
+        "noCarddav": "non sono state trovate rubriche per questo account",
+        "noTasks": "non sono stati trovati elenchi di attività per questo account"
       },
       "contacts": {
         "title": "Contatti",
@@ -2956,7 +2979,24 @@
       "calendarsHintOn": "I calendari dell'account compaiono nel calendario di Rave.",
       "calendarsOff": "Calendari disattivati. I loro eventi sono stati rimossi da Rave; sul server non è cambiato nulla.",
       "calendarsNotFound": "Impossibile attivare i calendari: {reason}",
-      "renamed": "Rinominato"
+      "renamed": "Rinominato",
+      "serviceTasks": "Attività (VTODO)",
+      "tasks": {
+        "title": "Attività",
+        "chip": "Attività",
+        "toggle": "Sincronizza attività (VTODO)",
+        "hint": "Mostra gli elenchi di attività di questo account in Attività. Le attività modificate o create in Rave vengono salvate anche lì.",
+        "hintOn": "Gli elenchi di attività del server compaiono in Attività; le modifiche in Rave vengono riscritte.",
+        "notSynced": "Attività non sincronizzate: {reason}",
+        "notFound": "Impossibile attivare le attività: {reason}",
+        "turnedOn": "Attività attive: {count, plural, =0 {nessun elenco} one {# elenco di attività} other {# elenchi di attività}}",
+        "turnedOff": "Attività disattivate. Sul server non è stato modificato nulla.",
+        "offQuestion": "Interrompere la sincronizzazione delle attività di {name}?",
+        "listOffQuestion": "Interrompere la sincronizzazione dell'elenco {name}?",
+        "switchOff": "Interrompi la sincronizzazione",
+        "syncList": "Sincronizza {name}",
+        "count": "{count, plural, one {# attività} other {# attività}}"
+      }
     },
     "microsoft": {
       "calendarOff": "Mostra i calendari di questo account Microsoft in Rave. Accedi ancora una volta per consentire l'accesso al calendario.",
@@ -2964,7 +3004,8 @@
       "needsMicrosoftSignIn": "Il calendario richiede che l'account abbia eseguito l'accesso con Microsoft (non con una password per le app).",
       "needsConsent": "L'accesso al calendario non è stato concesso (o è stato revocato). Accedi di nuovo per consentirlo; un account di lavoro può richiedere l'approvazione di un amministratore.",
       "confirmOff": "Disattivare il calendario di {email}? I suoi calendari scompaiono da Rave; in Outlook non cambia nulla."
-    }
+    },
+    "moreTasks": "+{count} {count, plural, one {attività} other {attività}}"
   },
   "demo": {
     "banner": "Demo: posta inventata, si azzera ogni ora, nulla lascia questo server",
@@ -3021,5 +3062,71 @@
     "emptyRow": "Ogni cartella deve avere almeno un'etichetta",
     "start": "Archivia come etichette",
     "started": "Archiviazione avviata{count, plural, =0 {} one {, # nuova etichetta} other {, # nuove etichette}}{filters, plural, =0 {} one {, # filtro modificato} other {, # filtri modificati}}. Avanzamento: Impostazioni → Etichette."
+  },
+  "tasks": {
+    "heading": "Attività",
+    "lists": "Elenchi",
+    "raveLists": "In Rave",
+    "newList": "Nuovo elenco",
+    "listName": "Nome dell'elenco",
+    "renameList": "Rinomina elenco",
+    "deleteList": "Elimina elenco",
+    "confirmDeleteList": "Eliminare l'elenco e le sue attività?",
+    "add": "Aggiungi",
+    "newTask": "Aggiungi un'attività",
+    "empty": "Nessuna attività aperta",
+    "readOnlyList": "Sola lettura: il server non consente di modificare questo elenco.",
+    "completedCount": "Completate ({count})",
+    "markDone": "Segna {title} come completata",
+    "markOpen": "Segna {title} come da fare",
+    "markDoneShort": "Completata",
+    "completed": "Completata",
+    "untitled": "(Senza titolo)",
+    "details": "Attività",
+    "title": "Titolo",
+    "notes": "Note",
+    "due": "Scadenza",
+    "overdue": "Scaduta",
+    "time": "Ora",
+    "dateOnly": "Questo elenco conserva solo la data (senza orario).",
+    "priority": "Priorità",
+    "priorities": {
+      "none": "Nessuna",
+      "high": "Alta",
+      "medium": "Media",
+      "low": "Bassa"
+    },
+    "reminder": "Promemoria",
+    "reminders": {
+      "none": "Nessun promemoria",
+      "custom": "Come impostato altrove",
+      "atDue": "All'ora di scadenza",
+      "minutes": "{count, plural, one {# minuto prima} other {# minuti prima}}",
+      "dayBeforeTime": "Un giorno prima",
+      "onDay": "Il giorno stesso alle 09:00",
+      "dayBefore": "Il giorno prima alle 09:00"
+    },
+    "list": "Elenco",
+    "parent": "Sottoattività di",
+    "noParent": "Non è una sottoattività",
+    "openEmail": "Apri email",
+    "fromEmail": "Creata da un'email",
+    "delete": "Elimina attività",
+    "confirmDelete": "Eliminare questa attività?",
+    "readOnly": "Non puoi modificare questa attività: il suo elenco è di sola lettura.",
+    "conflict": "L'attività è stata modificata altrove nello stesso momento. Viene mostrata l'ultima versione; riprova.",
+    "mailGone": "L'email non esiste più.",
+    "mailUnknown": "La cartella dell'email non è ancora nota; riprova tra poco.",
+    "makeTask": "Crea attività",
+    "linksBack": "L'attività rimanda a questa email.",
+    "created": "Attività creata",
+    "show": "Mostra",
+    "detach": {
+      "legend": "Cosa succede alle attività in Rave",
+      "keep": "Mantieni le attività in Rave",
+      "keepHint": "Diventano un elenco di Rave, con il nome dell'elenco e dell'account.",
+      "remove": "Rimuovile da Rave (restano sul server)",
+      "removeHint": "In nessun caso viene eliminato qualcosa dal server."
+    }
   }
 }

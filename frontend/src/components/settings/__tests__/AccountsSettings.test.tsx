@@ -475,6 +475,54 @@ describe("Accounts", () => {
     }
   });
 
+  it("Google Tasks: switched on asks Google for the Tasks scope when it is missing; off asks to keep the tasks", async () => {
+    api.put.mockResolvedValueOnce({ tasks: { enabled: true, status: "needs_scope", error: null, last_ok_at: null, lists: [] }, needs_scope: true });
+    api.get.mockImplementation(async (path: string) => {
+      if (path === "/health") return { status: "ok", capabilities };
+      if (path === "/account/export-notice") return { exportedAt };
+      if (path === "/fetch-accounts") return { accounts, lmtp: true, allow_plain: false, oauth };
+      if (path === "/identities") return { identities };
+      if (path === "/calendar/google") return { configured: true, accounts: calendars };
+      if (path === "/calendar/microsoft") return graph;
+      if (path.startsWith("/calendar/google/connect")) return { url: "https://accounts.google.com/o/oauth2/v2/auth?tasks=1" };
+      throw new Error(`unexpected GET ${path}`);
+    });
+    const assign = vi.fn();
+    const loc = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...loc, search: "", set href(v: string) { assign(v); } } });
+    try {
+      const view = renderIt();
+      const g = await card("Gmail");
+      const sw = within(g).getByRole("switch", { name: "Tasks" });
+      expect(sw.getAttribute("aria-checked")).toBe("false");
+      fireEvent.click(sw);
+      await waitFor(() => expect(api.put).toHaveBeenCalledWith("/tasks/google/5", { enabled: true }));
+      await waitFor(() => expect(api.get).toHaveBeenCalledWith("/calendar/google/connect?hint=anna%40gmail.com&tasks=1"));
+      await waitFor(() => expect(assign).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth?tasks=1"));
+      view.unmount();
+
+      calendars = [
+        {
+          ...gmailCalendar,
+          tasks_scope: true,
+          tasks: { enabled: true, status: "ok", error: null, last_ok_at: null, lists: [{ id: 41, name: "My Tasks", tasks: 2, enabled: true }] },
+        },
+        workCalendar,
+      ];
+      api.put.mockResolvedValue({});
+      renderIt();
+      const g2 = await card("Gmail");
+      expect(within(g2).getByText("Google Tasks keep a due date without a time, and no priority or reminders: those are not offered for Google lists.")).toBeDefined();
+      fireEvent.click(within(g2).getByRole("switch", { name: "Tasks" }));
+      const choice = within(g2).getByTestId("detach-choice");
+      expect((within(choice).getByRole("radio", { name: /Keep the tasks in Rave/ }) as HTMLInputElement).checked).toBe(true);
+      fireEvent.click(within(choice).getByRole("button", { name: "Stop syncing" }));
+      await waitFor(() => expect(api.put).toHaveBeenCalledWith("/tasks/google/5", { enabled: false, keep: true }));
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: loc });
+    }
+  });
+
   it("asks what to do with the identity and calendar when removing, keeping mail", async () => {
     api.del.mockResolvedValue({ deleted: true });
     renderIt();
