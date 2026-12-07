@@ -36,16 +36,21 @@ function openLayers(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>(OPEN_LAYERS));
 }
 
+/** Messages selected in the list (or the list in selection mode): Back ends it, as in Gmail. */
+function selecting(ui: ReturnType<typeof useUiStore.getState>): boolean {
+  return ui.viewMode === "mail" && (ui.selectedMessageUids.length > 0 || ui.bulkSelectMode);
+}
+
 /** Whether Back would close something in the page (see handleBack). */
 export function canGoBack(): boolean {
   if (openLayers().length > 0 || useComposeStore.getState().isOpen) return true;
   const ui = useUiStore.getState();
-  return ui.mobileSearchOpen || (isPhone() && ui.viewMode === "mail" && ui.selectedMessageUid !== null);
+  return selecting(ui) || ui.mobileSearchOpen || (isPhone() && ui.viewMode === "mail" && ui.selectedMessageUid !== null);
 }
 
 /**
  * The app's Back: close the top-most thing — a dialog or menu (as Escape
- * does, so compose saves its draft), the search on phones, the open message
+ * does, so compose saves its draft), the selection, the search on phones, the open message
  * on phones (back to the list). False when there is nothing to close.
  */
 const COMPOSE_WINDOW = '[data-testid="compose-dialog-content-transition"]';
@@ -70,6 +75,10 @@ export function handleBack(): boolean {
     return true;
   }
   const ui = useUiStore.getState();
+  if (selecting(ui)) {
+    ui.clearBulkSelection();
+    return true;
+  }
   if (ui.mobileSearchOpen) {
     ui.setMobileSearchOpen(false);
     return true;

@@ -5,6 +5,8 @@ import { ChevronLeft, Menu, Reply, MoreHorizontal, Trash2, Archive, Forward, Typ
 import { SnoozePicker, useSnoozeWithUndo, useUnsnoozeNow } from "@/components/mail/SnoozeMenu";
 import { useSnoozedFolder } from "@/hooks/useSnooze";
 import { SearchBar } from "@/components/mail/SearchBar";
+import { SelectionAppBar } from "@/components/mail/SelectionAppBar";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { useUiStore } from "@/stores/useUiStore";
 import { toast } from "sonner";
 import { useMobileNav } from "@/hooks/useMobileNav";
@@ -41,9 +43,14 @@ function ListHeader() {
   const clearSearch = useUiStore((s) => s.clearSearch);
   const { data } = useFolderMessages(activeFolder, scope);
   const total = data?.pages[0]?.total_count;
+  // While messages are selected the bar turns into the selection bar in place.
+  const isMobile = useIsMobile();
+  const selecting = useUiStore((s) => s.selectedMessageUids.length > 0);
 
   const buttonClass =
     "flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground";
+
+  if (selecting && isMobile) return <SelectionAppBar />;
 
   if (searchOpen) {
     return (
