@@ -38,12 +38,41 @@ into the same inbox and loop). Both networks are
 | `compose.yml` | The services, with memory, CPU and process limits, read-only root filesystems and no published ports. |
 | `compose.local.yml` | For a workstation: publishes Rave on `127.0.0.1:3011` (adds an ordinary bridge network; see the file). |
 | `dovecot/` | The demo's Dovecot configuration and start script. |
-| `seed/generate.py` | Makes the mailbox: ~2000 messages over three years (threads, newsletters, receipts with small generated PDF/DOCX/XLSX attachments, invitations, junk, drafts), 40 contacts and 40 calendar events. The PDFs are drawn with vector shapes and the PDF base fonts (2–7 KB each): invoices and receipts with a header band, addresses, an itemised table with VAT and totals and payment details, hosting invoices with a second page of usage as a bar chart, e-tickets, and 4–6 page A5 print proofs with crop marks. Python standard library only; the same `--seed` and `--end-date` give byte-identical output. Only made-up people and reserved domains (`example.com/org/net`, `*.example`). |
-| `seed/seed_api.py` | Signs in through the API, adds the contacts and events, names the identity and waits until Rave has synced and indexed the mailbox. |
+| `seed/generate.py` | Makes the mailbox: ~2000 messages over three years (threads, newsletters, receipts with small generated PDF/DOCX/XLSX attachments, invitations, junk, drafts), 40 contacts and 40 calendar events. The PDFs are drawn with vector shapes and the PDF base fonts (2–7 KB each): invoices and receipts with a header band, addresses, an itemised table with VAT and totals and payment details, hosting invoices with a second page of usage as a bar chart, e-tickets, and 4–6 page A5 print proofs with crop marks. Python standard library only; the same `--seed` and `--end-date` give byte-identical output. Only made-up people and reserved domains (`example.com/org/net`, `*.example`). Most inbox mail is addressed to two example connected accounts (see [Connected accounts](#connected-accounts)), listed in `accounts.json`. |
+| `seed/seed_api.py` | Signs in through the API (the first sign-in, which also adds the example connected accounts), adds the contacts and events, names the identity and waits until Rave has synced and indexed the mailbox. |
 | `seed/warm_previews.py` | Converts every office attachment of the seed mailbox with the seed-time Gotenberg and writes the PDFs into the demo user's preview cache under Rave's keys. |
 | `demo.sh` | `setup` (once, as root: the state's own disk image), `seed`, `reset`, `guard`, `up`, `down`. `seed`, `reset`, `guard` and `up` hold a lock, so they never overlap; every start is followed by a check that Rave reports `demo` in `/api/health` (else Rave is stopped). |
 | `systemd/` | Timers: reset every hour on the hour, disk guard every 5 minutes at :02, :07, ... |
 | `test/iframe.html` | A local page that frames the demo twice (phone and desktop), as the docs site will. |
+
+## Connected accounts
+
+The inbox shows Rave's per-account inbox: under *Inbox*, the demo login's own address and each
+connected account that delivers into it, with their unread counts. The seed has two made-up
+accounts (for the default `DEMO_USER` and `DEMO_NAME`):
+
+| Account | Address | Shown as | How its mail is recognised |
+|---|---|---|---|
+| Gmail | `alex.morgan@gmail.example` (from `DEMO_NAME`) | Google icon (`auth` = `google`, host `imap.gmail.example`) | `Delivered-To` (as Gmail's forwarding leaves it) and `To` |
+| Lumen & Pine | `alex@lumenpine.example` (the studio's domain, `DEMO_USER`'s local part) | generic icon (password login, host `imap.lumenpine.example`) | `X-Rave-Fetched-From` on the last 60 days (as if Rave fetched it), `To`/`Cc` only on older mail |
+
+`generate.py` addresses work mail (colleagues, clients, vendors, the studio's tools) to the work
+address and personal mail (friends, family, the dentist, travel) to the Gmail-style one, in every
+folder, so threads and sent mail stay consistent; newsletters, shops, billing, sign-in notices and
+junk stay on `DEMO_USER`. Which mail goes where is decided from the people and domains, not from
+the random generator, so the rest of the mailbox is the same as without accounts.
+
+The accounts cannot be added through the API in `DEMO_MODE`. Instead `demo.sh seed` passes
+`accounts.json` to Rave as `DEMO_ACCOUNTS` (`name|address|auth|host`, `;` between accounts) for the
+seed's start only, and Rave adds them at the demo login's **first** sign-in (`seed_api.py`'s), each
+with an identity of its address. The snapshot keeps them; the running demo starts without
+`DEMO_ACCOUNTS`, and a later sign-in never adds any.
+
+They never connect anywhere: other accounts are off in `DEMO_MODE` (no fetching, IDLE, OAuth or
+token refresh is ever started), the accounts are stored switched off and without a password or
+token, and the demo's networks have no way out. Settings → Accounts lists them read-only (the
+list is the one `fetch-accounts` read the demo lets through), marked *Off* with "Fetching mail
+from other accounts is turned off on this server" and the sign-in and remove buttons locked.
 
 ## Resources
 
@@ -272,7 +301,7 @@ Assume visitors are hostile and automated.
 | Threat | What stops it |
 |---|---|
 | Uploading malware, illegal or large files to a public site | Every upload route is refused (draft attachments, inline images, contact and calendar imports, PGP keys, share target); bodies over 32 KB are refused (413) before a handler reads them, and text values over 1 KB (bodies 8 KB). |
-| Using the demo to send spam or reach other servers | No SMTP in demo mode (in-process sink, LMTP to the demo domain only); identity SMTP, other accounts, OAuth, WKD, the image and link proxies, push relays and unsubscribing are off or refused; both Docker networks are internal (no egress). |
+| Using the demo to send spam or reach other servers | No SMTP in demo mode (in-process sink, LMTP to the demo domain only); identity SMTP, other accounts, OAuth, WKD, the image and link proxies, push relays and unsubscribing are off or refused (the seed's example accounts are stored switched off and never fetched); both Docker networks are internal (no egress). |
 | Mail loops | Filters cannot forward in the demo; everywhere, a filter never forwards mail from the account's own addresses or mail a filter forwarded already (`X-Rave-Forwarded`). |
 | Taking over or locking the shared account | Password change, two-step verification, passkeys, app tokens, sign-out of other sessions, administration, password sign-in, new, deleted or renamed identities: refused. Browser ids the server did not hand out are ignored; at most 300 sessions are kept. The Dovecot password is public but changes nothing outside the demo. |
 | Seeing other visitors | The sessions and push-device lists (addresses, browsers) are refused. What visitors write into the shared mailbox (drafts, sent mail, contacts, signatures, folder names) **is** visible to others until the next reset; that is the main residual risk (abusive text). Mail delivered into the inbox is plain text from the demo identity, marked `[Demo visitor]`; the privacy page says so. |

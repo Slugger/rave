@@ -5,6 +5,7 @@ import { CalendarDays, Contact, Download, KeyRound, Loader2, Mail, RefreshCw, Se
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { DemoLocked, LOCKED_CLASS, useDemo } from "@/components/shared/DemoLocked";
 import {
   useAutoconfig,
   useDeleteFetchAccount,
@@ -761,6 +762,7 @@ export function AccountCard({
   const t = useTranslations("settings.accounts");
   const to = useTranslations("settings.otherAccounts");
   const [panel, setPanel] = useState<"remove" | "signin" | null>(null);
+  const demo = useDemo();
   const mail = account.mail;
   const failing = accountProblem(account) != null;
   const sending = sendsThrough(account, ctx.identities);
@@ -798,16 +800,36 @@ export function AccountCard({
       subtitle={account.name !== account.email ? account.email : undefined}
       summary={summary}
       actions={
-        <>
-          {mail && (
-            <Button type="button" size="icon" variant="ghost" aria-label={t("signInSettings", { name: account.name })} title={t("signInSettingsShort")} onClick={() => setPanel(panel === "signin" ? null : "signin")}>
-              <KeyRound className="size-4" />
+        demo ? (
+          // The demo's example accounts: shown, never changed.
+          <>
+            <DemoLocked reason="lockedServers" note="popover">
+              {(locked) => (
+                <Button type="button" size="icon" variant="ghost" className={LOCKED_CLASS} aria-label={t("signInSettings", { name: account.name })} {...locked}>
+                  <KeyRound className="size-4" />
+                </Button>
+              )}
+            </DemoLocked>
+            <DemoLocked reason="lockedServers" note="popover">
+              {(locked) => (
+                <Button type="button" size="icon" variant="ghost" className={LOCKED_CLASS} aria-label={t("removeTitle", { name: account.name })} {...locked}>
+                  <Trash2 className="size-4" />
+                </Button>
+              )}
+            </DemoLocked>
+          </>
+        ) : (
+          <>
+            {mail && (
+              <Button type="button" size="icon" variant="ghost" aria-label={t("signInSettings", { name: account.name })} title={t("signInSettingsShort")} onClick={() => setPanel(panel === "signin" ? null : "signin")}>
+                <KeyRound className="size-4" />
+              </Button>
+            )}
+            <Button type="button" size="icon" variant="ghost" aria-label={t("removeTitle", { name: account.name })} title={t("remove")} onClick={() => setPanel(panel === "remove" ? null : "remove")}>
+              <Trash2 className="size-4" />
             </Button>
-          )}
-          <Button type="button" size="icon" variant="ghost" aria-label={t("removeTitle", { name: account.name })} title={t("remove")} onClick={() => setPanel(panel === "remove" ? null : "remove")}>
-            <Trash2 className="size-4" />
-          </Button>
-        </>
+          </>
+        )
       }
       panel={
         <>

@@ -7112,6 +7112,46 @@ exit 0
         }
 
         #[tokio::test]
+        async fn demo_first_sign_in_adds_the_example_accounts_switched_off() {
+            let mut env = Env::new().await;
+            let mut config = (*env.config).clone();
+            config.imap_port = env.imap_port;
+            config.tls_enabled = false;
+            config.demo = crate::config::DemoConfig {
+                mode: true,
+                user: Some("carol@example.com".into()),
+                password: Some(crate::test_support::FAKE_PASSWORD.into()),
+                name: Some("Carol Demo".into()),
+                accounts: "Gmail|carol.demo@gmail.example|google|imap.gmail.example; Work|carol@work.example|password|imap.work.example".into(),
+                ..Default::default()
+            };
+            config.apply_demo_mode();
+            let hash = config.user_hash("carol@example.com");
+            env.config = Arc::new(config);
+            env.rebuild_app();
+            // Signed in twice: added once.
+            for _ in 0..2 {
+                assert_eq!(sign_in_with(&env, "/api/auth/demo", serde_json::json!({})).await.0, StatusCode::CREATED);
+            }
+            let (accounts, identities) = crate::db::pool::with_user_db(&env.pool, &hash, |c| {
+                Ok((crate::db::fetch_accounts::list_accounts(c)?, crate::db::identities::list_identities(c)?))
+            })
+            .await
+            .unwrap();
+            let summary: Vec<_> = accounts.iter().map(|a| (a.name.as_str(), a.username.as_str(), a.auth.as_str(), a.enabled, a.password_enc.is_empty())).collect();
+            assert_eq!(summary, [("Gmail", "carol.demo@gmail.example", "google", false, true), ("Work", "carol@work.example", "password", false, true)]);
+            let linked: Vec<_> = identities.iter().map(|i| (i.email.as_str(), i.display_name.as_str(), i.account_id, i.is_default)).collect();
+            assert_eq!(
+                linked,
+                [
+                    ("carol@example.com", "Carol Demo", None, true),
+                    ("carol.demo@gmail.example", "Carol Demo", Some(accounts[0].id), false),
+                    ("carol@work.example", "Carol Demo", Some(accounts[1].id), false),
+                ]
+            );
+        }
+
+        #[tokio::test]
         async fn login_case_lower_gives_one_directory_and_one_row() {
             let env = Env::build_with(true, |c| c.login_case = "lower".to_string()).await;
             let lower = crate::auth::user_data::hash_email("carol@example.com");
@@ -8203,6 +8243,48 @@ exit 0
             for (method, uri) in [("POST", "/api/identities"), ("DELETE", uri.as_str()), ("POST", "/api/auth/login")] {
                 let (status, body, _) = send(&app, method, uri, b"{}".to_vec()).await;
                 assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "DEMO_MODE"), "{method} {uri}");
+            }
+        }
+
+        #[tokio::test]
+        async fn the_example_accounts_are_listed_but_nothing_else_about_them() {
+            let dir = setup_static_dir();
+            let data = TempDir::new().unwrap();
+            let data_dir = data.path().to_str().unwrap();
+            let store = test_store();
+            let (b, a, t) = setup_test_account(&store, "alex@example.com");
+            let mut config = (*test_config(dir.path().to_str().unwrap())).clone();
+            config.imap_host = Some("imap.example.com".into());
+            config.data_dir = data_dir.to_string();
+            config.demo = crate::config::DemoConfig { mode: true, user: Some("alex@example.com".into()), password: Some("demo".into()), ..Default::default() };
+            config.apply_demo_mode();
+            let pool = test_db_pool_manager(data_dir);
+            let hash = crate::auth::user_data::hash_email("alex@example.com");
+            provision_user_db(data_dir, &hash);
+            let examples = crate::demo::DemoAccount::parse_list("Gmail|alex.morgan@gmail.example|google|imap.gmail.example").unwrap();
+            crate::db::pool::with_user_db(&pool, &hash, move |c| crate::demo::add_example_accounts(c, &examples, "alex@example.com", "Alex Morgan", 1))
+                .await
+                .unwrap();
+            // No fetch service: the feature is off in the demo.
+            let app = create_router(AppServices { config: Arc::new(config), store: store.clone(), db_pool_manager: pool, fetch: None, ..test_services(data_dir) });
+            let get = |uri: &str| {
+                let mut req = Request::builder().uri(uri);
+                for (name, value) in auth_headers(&b, &a, &t) {
+                    req = req.header(name, value);
+                }
+                app.clone().oneshot(req.body(Body::empty()).unwrap())
+            };
+            let res = get("/api/fetch-accounts").await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let body: serde_json::Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+            let accounts = body["accounts"].as_array().unwrap();
+            assert_eq!(accounts.len(), 1, "{body}");
+            assert_eq!((&accounts[0]["name"], &accounts[0]["auth"], &accounts[0]["enabled"]), (&serde_json::json!("Gmail"), &serde_json::json!("google"), &serde_json::json!(false)));
+            assert!(accounts[0]["last_error"].is_null() && body["oauth"].as_array().unwrap().is_empty());
+            // Looking things up on other servers, or an account's import, stays refused.
+            for uri in ["/api/fetch-accounts/autoconfig?email=a@example.org", "/api/fetch-accounts/1/import"] {
+                let res = get(uri).await.unwrap();
+                assert_eq!(res.status(), StatusCode::FORBIDDEN, "{uri}");
             }
         }
 
