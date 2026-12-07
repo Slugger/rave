@@ -37,6 +37,10 @@ Every question can be answered beforehand in the environment (`RAVE_DOMAIN`, `RA
 DRY_RUN=1 RAVE_DOMAIN=mail.example.com bash proxmox-rave.sh
 ```
 
+If a step fails, the script names it, shows the end of its log (`/tmp/rave-lxc-<date>.log` on the
+host; `RAVE_LXC_LOG` picks another path) and keeps the container so you can look inside with
+`pct enter <CTID>`. Please attach that output and the log to an issue.
+
 ## What is in the container
 
 | Service | Port | |
