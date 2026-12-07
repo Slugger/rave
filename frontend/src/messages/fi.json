@@ -1784,6 +1784,7 @@
     "scheduledInOutbox": "Tämä viesti on ajastettu Lähtevät-kansioon. Lähetä se nyt tai peruuta se siellä, jos haluat muokata sitä.",
     "select": "Valitse",
     "selectAll": "Valitse kaikki",
+    "selectHint": "Valitse (Ctrl-napsautus tai Vaihto-napsautus valitsee useampia)",
     "showReadingPane": "Näytä lukuruutu",
     "snooze": "Torkuta",
     "snoozedUntil": "asti: {time}",

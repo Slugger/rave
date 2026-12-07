@@ -3,6 +3,7 @@
 import { useState, useRef, useCallback, useMemo } from "react";
 import { AnimatePresence } from "framer-motion";
 import {
+  Archive,
   Mail,
   MailOpen,
   Star,
@@ -16,9 +17,9 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
-import { useIsMobile } from "@/hooks/useIsMobile";
 import { useClickOutside } from "@/hooks/useClickOutside";
-import { createFadeSlideVariants } from "@/lib/motion/variants";
+import { createFadeSlideVariants, type MotionVariants } from "@/lib/motion/variants";
+import { getMotionTokens } from "@/lib/motion/config";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { ActionTooltip, ActionTooltipProvider } from "./ActionTooltip";
 import { SnoozePicker } from "./SnoozeMenu";
@@ -27,17 +28,22 @@ import { formatFolderName } from "./FolderTree";
 import { useMenuKeyboard } from "@/hooks/useMenuKeyboard";
 import { useBulkActions } from "./useBulkActions";
 
+const actionClass = cn(
+  "flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-foreground",
+  "disabled:pointer-events-none disabled:opacity-50",
+);
+
 /**
- * The selection's actions above the list on wider screens. Phones show them in
- * the top app bar instead (SelectionAppBar), so the list never moves down.
+ * The selection's actions in wider layouts: the content of the list's header
+ * row while messages are selected (MessageList swaps the folder name, count
+ * and buttons for this, next to the select-all box), at the header's height,
+ * so the list never moves down. Phones show the actions in the top app bar
+ * instead (SelectionAppBar); only one of the two is mounted at a time, as both
+ * answer the selection shortcuts through useBulkActions.
  */
 export function BulkActionBar() {
-  const isMobile = useIsMobile();
-  return isMobile ? null : <DesktopBulkActionBar />;
-}
-
-function DesktopBulkActionBar() {
   const t = useTranslations("bulk");
+  const tl = useTranslations("mailList");
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
   const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
@@ -57,6 +63,8 @@ function DesktopBulkActionBar() {
     handleStar,
     handleDelete,
     handleMoveTo: moveTo,
+    handleArchive,
+    canArchive,
     handleBulkTag: addTag,
     canSnooze,
     canUnsnooze,
@@ -69,7 +77,13 @@ function DesktopBulkActionBar() {
   });
 
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
-  const barMotionProps = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
+  // Fades in over the fast duration, like the phone's selection bar; no slide,
+  // as it takes the place of the header's own content.
+  const fade = useMemo<MotionVariants>(() => {
+    const { duration } = getMotionTokens(effectiveAnimationMode);
+    const transition = { type: "tween" as const, duration: duration.fast, ease: [0.2, 0, 0, 1] as const };
+    return { initial: { opacity: 0 }, animate: { opacity: 1, transition }, exit: { opacity: 0, transition } };
+  }, [effectiveAnimationMode]);
   const menuVariants = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
 
   const closeMoveMenu = useCallback(() => setMoveMenuOpen(false), []);
@@ -90,17 +104,26 @@ function DesktopBulkActionBar() {
     addTag(tagId);
   };
 
-  const hasSelection = selectedUids.length > 0;
+  if (selectedUids.length === 0) return null;
 
   const actionContent = (
     <>
       {/* Selection count */}
-      <span className="mr-2 text-sm font-medium text-foreground">
+      <span role="status" className="mr-2 truncate text-sm font-medium text-foreground">
         {t("selected", { count: selectedUids.length })}
       </span>
 
       {isBusy && (
         <Loader2 className="mr-1 size-4 animate-spin text-muted-foreground" />
+      )}
+
+      {/* Archive */}
+      {canArchive && (
+        <ActionTooltip label={tl("archive")}>
+          <button type="button" aria-label={tl("archive")} disabled={isBusy} onClick={handleArchive} className={actionClass}>
+            <Archive className="size-4" />
+          </button>
+        </ActionTooltip>
       )}
 
       {/* Mark read */}
@@ -111,8 +134,7 @@ function DesktopBulkActionBar() {
           disabled={isBusy}
           onClick={handleMarkRead}
           className={cn(
-            "rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-foreground",
-            "disabled:pointer-events-none disabled:opacity-50",
+            actionClass,
           )}
         >
           <Mail className="size-4" />
@@ -127,8 +149,7 @@ function DesktopBulkActionBar() {
           disabled={isBusy}
           onClick={handleMarkUnread}
           className={cn(
-            "rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-foreground",
-            "disabled:pointer-events-none disabled:opacity-50",
+            actionClass,
           )}
         >
           <MailOpen className="size-4" />
@@ -143,8 +164,7 @@ function DesktopBulkActionBar() {
           disabled={isBusy}
           onClick={handleStar}
           className={cn(
-            "rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-foreground",
-            "disabled:pointer-events-none disabled:opacity-50",
+            actionClass,
           )}
         >
           <Star className="size-4" />
@@ -159,8 +179,8 @@ function DesktopBulkActionBar() {
           disabled={isBusy}
           onClick={handleDelete}
           className={cn(
-            "rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-destructive",
-            "disabled:pointer-events-none disabled:opacity-50",
+            actionClass,
+            "hover:text-destructive",
           )}
         >
           <Trash2 className="size-4" />
@@ -176,8 +196,7 @@ function DesktopBulkActionBar() {
           disabled={isBusy}
           onClick={() => setMoveMenuOpen((prev) => !prev)}
           className={cn(
-            "rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-foreground",
-            "disabled:pointer-events-none disabled:opacity-50",
+            actionClass,
             moveMenuOpen && "bg-accent text-foreground",
           )}
         >
@@ -192,7 +211,7 @@ function DesktopBulkActionBar() {
             initial="initial"
             animate="animate"
             exit="exit"
-            className="absolute left-0 top-full z-50 mt-1 min-w-[160px] rounded-md border border-border bg-popover py-1 shadow-md"
+            className="absolute left-0 top-full z-50 mt-2 min-w-[160px] rounded-md border border-border bg-popover py-1 shadow-md"
           >
             {folders
               .filter((f) => f.name !== activeFolder)
@@ -227,8 +246,7 @@ function DesktopBulkActionBar() {
               disabled={isBusy}
               onClick={() => setSnoozeMenuOpen((prev) => !prev)}
               className={cn(
-                "rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-foreground",
-                "disabled:pointer-events-none disabled:opacity-50",
+                actionClass,
                 snoozeMenuOpen && "bg-accent text-foreground",
               )}
             >
@@ -236,7 +254,7 @@ function DesktopBulkActionBar() {
             </button>
           </ActionTooltip>
           {snoozeMenuOpen && (
-            <div className="absolute left-0 top-full z-50 mt-1 min-w-[220px] rounded-md border border-border bg-popover shadow-md">
+            <div className="absolute left-0 top-full z-50 mt-2 min-w-[220px] rounded-md border border-border bg-popover shadow-md">
               <SnoozePicker
                 onPick={(at) => {
                   setSnoozeMenuOpen(false);
@@ -257,8 +275,7 @@ function DesktopBulkActionBar() {
             disabled={isBusy}
             onClick={handleUnsnooze}
             className={cn(
-              "rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-foreground",
-              "disabled:pointer-events-none disabled:opacity-50",
+              actionClass,
             )}
           >
             <AlarmClockOff className="size-4" />
@@ -275,8 +292,7 @@ function DesktopBulkActionBar() {
           disabled={isBusy}
           onClick={() => setTagMenuOpen((prev) => !prev)}
           className={cn(
-            "rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-foreground",
-            "disabled:pointer-events-none disabled:opacity-50",
+            actionClass,
             tagMenuOpen && "bg-accent text-foreground",
           )}
         >
@@ -291,7 +307,7 @@ function DesktopBulkActionBar() {
             initial="initial"
             animate="animate"
             exit="exit"
-            className="absolute left-0 top-full z-50 mt-1 min-w-[160px] rounded-md border border-border bg-popover py-1 shadow-md"
+            className="absolute left-0 top-full z-50 mt-2 min-w-[160px] rounded-md border border-border bg-popover py-1 shadow-md"
           >
             {allTags.map((tag) => (
               <button
@@ -327,7 +343,7 @@ function DesktopBulkActionBar() {
           type="button"
           aria-label={t("clearSelection")}
           onClick={clearBulkSelection}
-          className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-foreground"
+          className={actionClass}
         >
           <X className="size-4" />
         </button>
@@ -336,22 +352,16 @@ function DesktopBulkActionBar() {
   );
 
   return (
-    <AnimatePresence>
-      {hasSelection ? (
-        <ActionTooltipProvider>
-          <AnimatedDiv
-            key="bulk-action-bar"
-            data-testid="bulk-action-bar-transition"
-            variants={barMotionProps}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            className="flex shrink-0 items-center gap-1 border-b border-border bg-muted/50 px-3 py-1.5"
-          >
-            {actionContent}
-          </AnimatedDiv>
-        </ActionTooltipProvider>
-      ) : null}
-    </AnimatePresence>
+    <ActionTooltipProvider>
+      <AnimatedDiv
+        data-testid="bulk-action-bar-transition"
+        variants={fade}
+        initial="initial"
+        animate="animate"
+        className="flex h-6 min-w-0 flex-1 items-center gap-1"
+      >
+        {actionContent}
+      </AnimatedDiv>
+    </ActionTooltipProvider>
   );
 }

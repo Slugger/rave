@@ -25,7 +25,8 @@ interface MessageListItemProps {
   onClick: (e: React.MouseEvent) => void;
   bulkSelectMode: boolean;
   isBulkSelected: boolean;
-  onBulkToggle: (uid: number) => void;
+  /** Select or deselect this row; `shift` asks for the range from the last one. */
+  onBulkToggle: (uid: number, shift: boolean) => void;
   suppressHover?: boolean;
   effectiveAnimationMode: AnimationMode;
   /** Phone layout: letter avatar and three lines (sender, subject, preview). */
@@ -42,6 +43,64 @@ interface MessageListItemProps {
 }
 
 const formatDate = (dateStr: string) => formatListDate(dateStr);
+
+const CHECK_PATH = "M2.5 6l2.5 2.5 4.5-5";
+
+/**
+ * The row's selection checkbox at its left edge (rows without sender circles),
+ * always there as in Gmail: a click toggles the row, Shift-click selects the
+ * range from the last toggled row, and neither opens the message.
+ */
+function RowCheckbox({
+  selected,
+  onToggle,
+  title,
+}: {
+  selected: boolean;
+  onToggle: (shift: boolean) => void;
+  title?: string;
+}) {
+  const t = useTranslations("mailList");
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={selected}
+      aria-label={selected ? t("deselect") : t("select")}
+      title={title}
+      data-testid="row-checkbox"
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle(e.shiftKey);
+      }}
+      // Shift-click would otherwise select the text between the two rows.
+      onMouseDown={(e) => {
+        if (e.shiftKey) e.preventDefault();
+      }}
+      // The row opens the message on Enter/Space; the checkbox's own click toggles.
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+      }}
+      draggable={false}
+      className="-m-1 flex size-6 shrink-0 items-center justify-center rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <span
+        className={cn(
+          "flex size-4 items-center justify-center rounded border transition-colors",
+          selected
+            ? "border-primary bg-primary text-primary-foreground"
+            : "border-muted-foreground/40 bg-transparent group-hover/row:border-muted-foreground/70 hover:border-primary!",
+        )}
+      >
+        {selected && (
+          <svg className="size-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d={CHECK_PATH} />
+          </svg>
+        )}
+      </span>
+    </button>
+  );
+}
 
 
 export const MessageListItem = memo(function MessageListItem({
@@ -94,9 +153,12 @@ export const MessageListItem = memo(function MessageListItem({
     });
   };
 
-  const toggleBulk = useCallback(() => onBulkToggle(message.uid), [onBulkToggle, message.uid]);
-  // Wider layouts with circles: the circle is the selection toggle, so no checkbox.
-  const showCheckbox = bulkSelectMode && !showAvatar;
+  const toggleBulk = useCallback((shift: boolean) => onBulkToggle(message.uid, shift), [onBulkToggle, message.uid]);
+  // Without circles every row has a checkbox at its left edge; with circles the
+  // circle is the selection toggle.
+  const showCheckbox = !showAvatar;
+  // How to select more than one, on hover (no tooltips on a phone).
+  const selectHint = mobile ? undefined : t("selectHint");
 
   const toggleRead = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -176,47 +238,32 @@ export const MessageListItem = memo(function MessageListItem({
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
         className={cn(
-          "flex h-9 cursor-pointer items-center gap-2 border-b border-border px-3 text-sm outline-none transition-colors",
+          "group/row flex h-9 cursor-pointer items-center gap-2 border-b border-border px-3 text-sm outline-none transition-colors",
           !suppressHover && "hover:bg-accent active:bg-accent/70",
           isUnread ? "bg-background font-semibold" : "bg-transparent font-normal",
           isSelected && "bg-primary/10 hover:bg-primary/10 active:bg-primary/15",
           isDragging && "opacity-50",
         )}
       >
-        {/* Bulk checkbox or unread indicator dot */}
-        {showCheckbox ? (
-          <button
-            type="button"
-            aria-label={isBulkSelected ? t("deselect") : t("select")}
-            onClick={(e) => { e.stopPropagation(); onBulkToggle(message.uid); }}
-            className={cn(
-              "flex size-4 shrink-0 items-center justify-center rounded border transition-colors",
-              isBulkSelected
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-muted-foreground/40 bg-transparent hover:border-primary",
-            )}
-          >
-            {isBulkSelected && (
-              <svg className="size-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M2.5 6l2.5 2.5 4.5-5" />
-              </svg>
-            )}
-          </button>
-        ) : (
-          <button
-            type="button"
-            aria-label={isUnread ? t("markAsRead") : t("markAsUnread")}
-            onClick={toggleRead}
-            className="flex size-4 shrink-0 items-center justify-center rounded-full hover:bg-muted-foreground/20"
-          >
-            <span
-              className={cn(
-                "size-2 rounded-full",
-                isUnread ? "bg-primary" : "bg-border",
-              )}
-            />
-          </button>
+        {/* Selection checkbox (rows without circles) */}
+        {showCheckbox && (
+          <RowCheckbox selected={isBulkSelected} onToggle={toggleBulk} title={selectHint} />
         )}
+
+        {/* Unread indicator dot */}
+        <button
+          type="button"
+          aria-label={isUnread ? t("markAsRead") : t("markAsUnread")}
+          onClick={toggleRead}
+          className="flex size-4 shrink-0 items-center justify-center rounded-full hover:bg-muted-foreground/20"
+        >
+          <span
+            className={cn(
+              "size-2 rounded-full",
+              isUnread ? "bg-primary" : "bg-border",
+            )}
+          />
+        </button>
 
         {/* Star */}
         <button
@@ -239,6 +286,7 @@ export const MessageListItem = memo(function MessageListItem({
             selected={isBulkSelected}
             onToggle={toggleBulk}
             animationMode={effectiveAnimationMode}
+            title={selectHint}
             className="size-6 text-[11px]"
             checkClassName="size-3.5"
           />
@@ -309,7 +357,7 @@ export const MessageListItem = memo(function MessageListItem({
         onClick={onClick}
       {...prefetchHandlers}
         className={cn(
-          "flex h-[84px] cursor-pointer items-start gap-3 border-b border-border px-3 py-2.5 outline-none transition-colors",
+          "group/row flex h-[84px] cursor-pointer items-start gap-3 border-b border-border px-3 py-2.5 outline-none transition-colors",
           !suppressHover && "active:bg-accent/70",
           isSelected && "bg-primary/10",
         )}
@@ -328,7 +376,7 @@ export const MessageListItem = memo(function MessageListItem({
           <button
             type="button"
             aria-label={isBulkSelected ? t("deselect") : t("select")}
-            onClick={(e) => { e.stopPropagation(); onBulkToggle(message.uid); }}
+            onClick={(e) => { e.stopPropagation(); onBulkToggle(message.uid, e.shiftKey); }}
             className="-ml-1 flex size-7 shrink-0 items-center justify-center"
           >
             <span
@@ -339,7 +387,7 @@ export const MessageListItem = memo(function MessageListItem({
             >
               {isBulkSelected && (
                 <svg className="size-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M2.5 6l2.5 2.5 4.5-5" />
+                  <path d={CHECK_PATH} />
                 </svg>
               )}
             </span>
@@ -423,8 +471,7 @@ export const MessageListItem = memo(function MessageListItem({
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
       className={cn(
-        "flex h-16 cursor-pointer border-b border-border px-3 py-1.5 outline-none transition-colors",
-        showAvatar ? "flex-row items-center gap-3" : "flex-col justify-center",
+        "group/row flex h-16 cursor-pointer items-center gap-3 border-b border-border px-3 py-1.5 outline-none transition-colors",
         !suppressHover && "hover:bg-accent active:bg-accent/70",
         isUnread ? "bg-background" : "bg-transparent",
         isSelected && "bg-primary/10 hover:bg-primary/10 active:bg-primary/15",
@@ -438,11 +485,13 @@ export const MessageListItem = memo(function MessageListItem({
           selected={isBulkSelected}
           onToggle={toggleBulk}
           animationMode={effectiveAnimationMode}
+          title={selectHint}
           className="size-9 text-sm"
           checkClassName="size-4"
         />
       )}
-      <div className={cn(showAvatar && "min-w-0 flex-1")}>
+      {showCheckbox && <RowCheckbox selected={isBulkSelected} onToggle={toggleBulk} title={selectHint} />}
+      <div className="min-w-0 flex-1">
       {/* Top row: sender + date + star */}
       <div className="flex items-center gap-2 pl-6">
         {/* Sender name */}
@@ -470,40 +519,20 @@ export const MessageListItem = memo(function MessageListItem({
 
       {/* Bottom row: checkbox/dot + subject + snippet */}
       <div className="flex items-center gap-2">
-        {/* Bulk checkbox or unread indicator dot */}
-        {showCheckbox ? (
-          <button
-            type="button"
-            aria-label={isBulkSelected ? t("deselect") : t("select")}
-            onClick={(e) => { e.stopPropagation(); onBulkToggle(message.uid); }}
+        {/* Unread indicator dot */}
+        <button
+          type="button"
+          aria-label={isUnread ? t("markAsRead") : t("markAsUnread")}
+          onClick={toggleRead}
+          className="flex size-4 shrink-0 items-center justify-center rounded-full hover:bg-muted-foreground/20"
+        >
+          <span
             className={cn(
-              "flex size-4 shrink-0 items-center justify-center rounded border transition-colors",
-              isBulkSelected
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-muted-foreground/40 bg-transparent hover:border-primary",
+              "size-2 rounded-full",
+              isUnread ? "bg-primary" : "bg-border",
             )}
-          >
-            {isBulkSelected && (
-              <svg className="size-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M2.5 6l2.5 2.5 4.5-5" />
-              </svg>
-            )}
-          </button>
-        ) : (
-          <button
-            type="button"
-            aria-label={isUnread ? t("markAsRead") : t("markAsUnread")}
-            onClick={toggleRead}
-            className="flex size-4 shrink-0 items-center justify-center rounded-full hover:bg-muted-foreground/20"
-          >
-            <span
-              className={cn(
-                "size-2 rounded-full",
-                isUnread ? "bg-primary" : "bg-border",
-              )}
-            />
-          </button>
-        )}
+          />
+        </button>
 
         <span className="min-w-0 flex-1 truncate text-sm">
           <span className={cn(isUnread ? "font-medium" : "font-normal", isFlagged ? "text-primary" : "text-foreground")}>

@@ -1784,6 +1784,7 @@
     "scheduledInOutbox": "Denne meldingen er planlagt i Utboks. Send den nå, eller avbryt den der for å redigere den.",
     "select": "Velg",
     "selectAll": "Velg alle",
+    "selectHint": "Velg (Ctrl-klikk eller Skift-klikk for flere)",
     "showReadingPane": "Vis leseruten",
     "snooze": "Utsett",
     "snoozedUntil": "til {time}",

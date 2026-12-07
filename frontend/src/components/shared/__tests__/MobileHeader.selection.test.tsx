@@ -48,12 +48,13 @@ function screenWidth(phone: boolean) {
   }));
 }
 
-/** The phone's list column: the top bar, the (desktop-only) bulk bar, then the list. */
+/** The phone's list column: the top bar, then the list (the list's own header
+ *  row, which holds the wider layouts' selection bar, is hidden on phones and
+ *  does not mount it there; see MessageList.selection.test). */
 function Column() {
   return (
     <div data-testid="column">
       <MobileHeader panel="list" />
-      <BulkActionBar />
       <div data-testid="list" />
     </div>
   );
@@ -202,11 +203,15 @@ describe("reading a message during a selection on a phone", () => {
 });
 
 describe("selecting messages on a wide screen", () => {
-  it("keeps the bar above the list", () => {
+  it("the bulk actions are the list header's content, not a bar of their own", () => {
     screenWidth(false);
     render(<BulkActionBar />);
+    expect(screen.queryByTestId("bulk-action-bar-transition")).toBeNull();
     select([1, 2]);
-    expect(screen.getByTestId("bulk-action-bar-transition")).toBeTruthy();
+    const content = screen.getByTestId("bulk-action-bar-transition");
+    // No border or padding of its own, and no taller than the header's buttons.
+    expect(content.className.split(" ")).toEqual(expect.arrayContaining(["h-6", "flex-1"]));
+    expect(content.className).not.toMatch(/border|py-/);
     expect(screen.getByText("2 selected")).toBeTruthy();
     expect(screen.queryByTestId("selection-app-bar")).toBeNull();
   });

@@ -446,9 +446,40 @@ export function MessageList() {
     [selectMessage, toggleBulkSelect, selectAllMessages, messages, selectedMessageUid, selectedMessageUids],
   );
 
+  // The row's checkbox or circle: toggles it, or with Shift adds the range from
+  // the last toggled (or clicked) row. Reads the list and the selection when
+  // called, so the memoized rows keep the same callback.
+  const messagesRef = useRef(messages);
+  useEffect(() => {
+    messagesRef.current = messages;
+  });
+  const handleBulkToggle = useCallback(
+    (uid: number, shift: boolean) => {
+      const anchor = anchorUidRef.current;
+      anchorUidRef.current = uid;
+      if (shift && anchor != null && anchor !== uid) {
+        const uids = messagesRef.current.map((m) => m.uid);
+        const a = uids.indexOf(anchor);
+        const b = uids.indexOf(uid);
+        if (a !== -1 && b !== -1) {
+          const range = uids.slice(Math.min(a, b), Math.max(a, b) + 1);
+          const current = useUiStore.getState().selectedMessageUids;
+          selectAllMessages([...current, ...range.filter((u) => !current.includes(u))]);
+          return;
+        }
+      }
+      toggleBulkSelect(uid);
+    },
+    [selectAllMessages, toggleBulkSelect],
+  );
+
   const allUids = messages.map((m) => m.uid);
   const allSelected =
     messages.length > 0 && selectedMessageUids.length === messages.length;
+  const someSelected = selectedMessageUids.length > 0 && !allSelected;
+  // Wider layouts: the header row turns into the selection bar in place (phones
+  // use the top app bar), so nothing below it moves.
+  const desktopSelecting = !isMobile && selectedMessageUids.length > 0;
 
   const handleSelectAllToggle = useCallback(() => {
     if (allSelected) {
@@ -460,20 +491,30 @@ export function MessageList() {
 
   return (
     <div className="flex h-full flex-col">
-      {/* Header bar (phones show the folder name and count in the top bar instead) */}
-      <div className="hidden shrink-0 items-center justify-between border-b border-border px-4 py-2 md:flex">
-        <div className="flex items-center gap-2">
+      {/* Header bar (phones show the folder name and count in the top bar instead).
+          While messages are selected it is the selection bar, at the same height. */}
+      <div
+        data-testid="list-header"
+        data-selecting={desktopSelecting ? "true" : undefined}
+        className={cn(
+          "hidden h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-4 md:flex",
+          desktopSelecting && "bg-muted/50",
+        )}
+      >
+        <div className={cn("flex items-center gap-2", desktopSelecting && "min-w-0 flex-1")}>
           {/* Select all checkbox */}
           {!isLoading && !isError && (
             <button
               type="button"
+              role="checkbox"
+              aria-checked={allSelected ? true : someSelected ? "mixed" : false}
               aria-label={allSelected ? t("deselectAll") : t("selectAll")}
               disabled={messages.length === 0}
               onClick={handleSelectAllToggle}
               className={cn(
                 "flex size-4 shrink-0 items-center justify-center rounded border transition-colors transition-opacity",
                 messages.length === 0 ? 'opacity-50'
-                  : allSelected
+                  : allSelected || someSelected
                     ? "border-primary bg-primary text-primary-foreground"
                     : "border-muted-foreground/40 bg-transparent hover:border-primary",
               )}
@@ -491,13 +532,23 @@ export function MessageList() {
                   <path d="M2.5 6l2.5 2.5 4.5-5" />
                 </svg>
               )}
+              {someSelected && (
+                <svg className="size-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                  <path d="M3 6h6" />
+                </svg>
+              )}
             </button>
           )}
-          <h2 className="text-sm font-semibold">
-            {isTagView ? t("tagTitle", { name: activeTagName ?? "…" }) : listTitle}
-          </h2>
+          {desktopSelecting ? (
+            <BulkActionBar />
+          ) : (
+            <h2 className="truncate text-sm font-semibold">
+              {isTagView ? t("tagTitle", { name: activeTagName ?? "…" }) : listTitle}
+            </h2>
+          )}
         </div>
-        <div className="flex items-center gap-1.5">
+        {!desktopSelecting && (
+        <div className="flex shrink-0 items-center gap-1.5">
           <span className="text-xs text-muted-foreground">
             {isLoading && !data ? "\u2026" : t("messageCount", { count: totalCount })}
           </span>
@@ -512,13 +563,11 @@ export function MessageList() {
           </button>
           <ToggleReadingPaneButton />
         </div>
+        )}
       </div>
 
       {/* Quick filters (not on a tag's list) */}
       {!isTagView && <QuickFilterChips />}
-
-      {/* Bulk action bar */}
-      <BulkActionBar />
 
       {/* Non-blocking refetch indicator */}
       <div className="relative h-0">
@@ -659,7 +708,7 @@ export function MessageList() {
                       scheduledFor={isDraftMessage ? scheduledDrafts.get(message.uid) : undefined}
                       bulkSelectMode={isMobile ? phoneSelecting : bulkSelectMode}
                       isBulkSelected={selectedMessageUids.includes(message.uid)}
-                      onBulkToggle={toggleBulkSelect}
+                      onBulkToggle={handleBulkToggle}
                       suppressHover={keyboardNav}
                       effectiveAnimationMode={effectiveAnimationMode}
                       swipe={swipe}

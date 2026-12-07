@@ -20,6 +20,11 @@ version may change configuration or behaviour. Details of each change are in
   off for the server; never in the demo. No migration: the settings are kept in `user_meta`.
 - **A long subject unfolds**: the reading pane shows a subject in two lines at most; a tap or click on a
   cut-off one shows all of it, and another folds it again.
+- **Selecting messages without the list jumping, and with the mouse**: the bar with the selection's
+  actions takes the place of the list's header (on phones, of the top bar) at the same height
+  instead of appearing above the list. Without sender circles every row has a checkbox at its left
+  edge, with them the circle shows a faint check on hover; a click adds the row, Shift-click the
+  range from the last one, and the tooltip says so.
 
 ## [0.8.2] – 2026-12-07
 

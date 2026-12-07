@@ -232,3 +232,98 @@ describe("opening a message while messages are selected", () => {
     expect(mockUiState.selectMessage).not.toHaveBeenCalled();
   });
 });
+
+describe("selecting on a wide screen", () => {
+  beforeEach(() => {
+    mobile.value = false;
+    mockUiState.listAvatarsWide = false;
+    mockUiState.selectAllMessages.mockReset();
+  });
+
+  /** Everything between the list header and the rows: if this does not change, nothing below moves. */
+  function layoutAboveRows() {
+    const scroller = screen.getByText("Subject 1").closest(".overflow-y-auto")!;
+    const out: string[] = [];
+    for (let el = scroller.previousElementSibling; el; el = el.previousElementSibling) out.unshift(el.className);
+    return out;
+  }
+
+  it("the list header turns into the selection bar in place, at the same height", () => {
+    const { rerender } = render(<MessageList />);
+    const header = screen.getByTestId("list-header");
+    expect(header.dataset.selecting).toBeUndefined();
+    expect(header.textContent).toContain("List");
+    expect(screen.queryByTestId("bulk-action-bar")).toBeNull();
+    const before = layoutAboveRows();
+
+    mockUiState.selectedMessageUids = [1, 2];
+    mockUiState.bulkSelectMode = true;
+    rerender(<MessageList />);
+
+    // The same element, with a muted background and the same fixed height.
+    expect(screen.getByTestId("list-header")).toBe(header);
+    expect(header.dataset.selecting).toBe("true");
+    expect(header.className.split(" ")).toEqual(expect.arrayContaining(["h-10", "bg-muted/50"]));
+    // The actions sit inside it, next to the select-all box (now half-checked).
+    expect(header.contains(screen.getByTestId("bulk-action-bar"))).toBe(true);
+    const selectAll = screen.getByRole("checkbox", { name: "Select all" });
+    expect(header.contains(selectAll)).toBe(true);
+    expect(selectAll.getAttribute("aria-checked")).toBe("mixed");
+    expect(header.textContent).not.toContain("List");
+    // No bar of its own above the list: what sits above the rows is unchanged
+    // apart from the header's background.
+    const after = layoutAboveRows();
+    expect(after).toHaveLength(before.length);
+    expect(after.slice(1)).toEqual(before.slice(1));
+
+    mockUiState.selectedMessageUids = [];
+    mockUiState.bulkSelectMode = false;
+    rerender(<MessageList />);
+    expect(screen.getByTestId("list-header")).toBe(header);
+    expect(header.className).not.toContain("bg-muted/50");
+    expect(header.textContent).toContain("List");
+  });
+
+  it.each(["comfortable", "compact"] as const)("%s rows without circles each have a checkbox that selects without opening", (density) => {
+    mockUiState.density = density;
+    try {
+      render(<MessageList />);
+      const boxes = screen.getAllByRole("checkbox", { name: "Select" });
+      expect(boxes).toHaveLength(3);
+      fireEvent.click(boxes[1]);
+      expect(mockUiState.toggleBulkSelect).toHaveBeenCalledWith(2);
+      expect(mockUiState.selectMessage).not.toHaveBeenCalled();
+    } finally {
+      mockUiState.density = "comfortable";
+    }
+  });
+
+  it("Shift-click on a checkbox adds the range from the last one toggled", () => {
+    setMessages([1, 2, 3, 4, 5]);
+    const { rerender } = render(<MessageList />);
+    fireEvent.click(screen.getAllByRole("checkbox", { name: "Select" })[1]);
+    expect(mockUiState.toggleBulkSelect).toHaveBeenCalledWith(2);
+
+    // The store now holds 5 (selected earlier) and 2.
+    mockUiState.selectedMessageUids = [5, 2];
+    mockUiState.bulkSelectMode = true;
+    rerender(<MessageList />);
+    fireEvent.click(screen.getAllByRole("checkbox", { name: "Select" })[2], { shiftKey: true });
+    expect(mockUiState.selectAllMessages).toHaveBeenCalledWith([5, 2, 3, 4]);
+    expect(mockUiState.toggleBulkSelect).toHaveBeenCalledTimes(1);
+    expect(mockUiState.selectMessage).not.toHaveBeenCalled();
+  });
+
+  it("Shift-click on a circle selects the range too", () => {
+    mockUiState.listAvatarsWide = true;
+    try {
+      render(<MessageList />);
+      expect(screen.queryAllByTestId("row-checkbox")).toHaveLength(0);
+      fireEvent.click(screen.getAllByRole("button", { name: "Select" })[2]);
+      fireEvent.click(screen.getAllByRole("button", { name: "Select" })[0], { shiftKey: true });
+      expect(mockUiState.selectAllMessages).toHaveBeenCalledWith([1, 2, 3]);
+    } finally {
+      mockUiState.listAvatarsWide = false;
+    }
+  });
+});

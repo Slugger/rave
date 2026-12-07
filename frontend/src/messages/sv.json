@@ -1784,6 +1784,7 @@
     "scheduledInOutbox": "Meddelandet är schemalagt i utkorgen. Skicka det nu, eller avbryt det där för att redigera det.",
     "select": "Markera",
     "selectAll": "Markera alla",
+    "selectHint": "Markera (Ctrl-klicka eller Skift-klicka för fler)",
     "showReadingPane": "Visa läsfönstret",
     "snooze": "Snooza",
     "snoozedUntil": "till {time}",

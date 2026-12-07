@@ -462,16 +462,17 @@ describe("Modal and action motion transitions", () => {
     expect(screen.queryByTestId("message-action-move-feedback-transition")).toBeNull();
   });
 
-  it("applies BulkActionBar mount/unmount transitions and keeps static off-mode path", () => {
+  it("fades the BulkActionBar in (it replaces the header's content, so no exit) and keeps static off-mode path", () => {
     mockUiState.effectiveAnimationMode = "medium";
     mockUiState.selectedMessageUids = [...mockBulkUids];
     const { rerender } = render(<BulkActionBar />);
 
-    expect(screen.getByTestId("bulk-action-bar-transition")).toBeTruthy();
+    const bar = screen.getByTestId("bulk-action-bar-transition");
+    expect(JSON.parse(bar.getAttribute("data-motion-props") ?? "{}").initial).toEqual({ opacity: 0 });
 
     mockUiState.selectedMessageUids = [];
     rerender(<BulkActionBar />);
-    expect(screen.queryAllByTestId("bulk-action-bar-transition").length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByTestId("bulk-action-bar-transition")).toBeNull();
 
     mockUiState.effectiveAnimationMode = "off";
     mockUiState.selectedMessageUids = [...mockBulkUids];

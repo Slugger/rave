@@ -1784,6 +1784,7 @@
     "scheduledInOutbox": "Este mensaje está programado en la Bandeja de salida. Envíalo ahora o cancélalo allí para editarlo.",
     "select": "Seleccionar",
     "selectAll": "Seleccionar todo",
+    "selectHint": "Seleccionar (Ctrl+clic o Mayús+clic para más)",
     "showReadingPane": "Mostrar panel de lectura",
     "snooze": "Posponer",
     "snoozedUntil": "hasta {time}",

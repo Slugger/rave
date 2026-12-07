@@ -1784,6 +1784,7 @@
     "scheduledInOutbox": "This message is scheduled in the Outbox. Send it now, or cancel it there to edit it.",
     "select": "Select",
     "selectAll": "Select all",
+    "selectHint": "Select (Ctrl-click or Shift-click for more)",
     "showReadingPane": "Show reading pane",
     "snooze": "Snooze",
     "snoozedUntil": "until {time}",

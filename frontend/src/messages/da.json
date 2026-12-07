@@ -1784,6 +1784,7 @@
     "scheduledInOutbox": "Denne besked er planlagt i Udbakke. Send den nu, eller annuller den der for at redigere den.",
     "select": "Vælg",
     "selectAll": "Vælg alle",
+    "selectHint": "Vælg (Ctrl-klik eller Skift-klik for flere)",
     "showReadingPane": "Vis læseruden",
     "snooze": "Udsæt",
     "snoozedUntil": "indtil {time}",

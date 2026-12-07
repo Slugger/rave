@@ -1784,6 +1784,7 @@
     "scheduledInOutbox": "Ce message est programmé dans la boîte d’envoi. Envoyez-le maintenant, ou annulez-le depuis celle-ci pour le modifier.",
     "select": "Sélectionner",
     "selectAll": "Tout sélectionner",
+    "selectHint": "Sélectionner (Ctrl-clic ou Maj-clic pour en ajouter)",
     "showReadingPane": "Afficher le volet de lecture",
     "snooze": "Mettre en attente",
     "snoozedUntil": "jusqu’à {time}",

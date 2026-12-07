@@ -1784,6 +1784,7 @@
     "scheduledInOutbox": "Questo messaggio è programmato nella Posta in uscita. Invialo ora o annullalo lì per modificarlo.",
     "select": "Seleziona",
     "selectAll": "Seleziona tutto",
+    "selectHint": "Seleziona (Ctrl-clic o Maiusc-clic per altri)",
     "showReadingPane": "Mostra riquadro di lettura",
     "snooze": "Posticipa",
     "snoozedUntil": "fino a {time}",
