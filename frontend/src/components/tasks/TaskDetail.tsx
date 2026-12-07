@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { ChevronLeft, Mail, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { DateTimeField } from "@/components/calendar/DateTimeField";
 import { Label } from "@/components/ui/label";
 import { openTaskMail, useDeleteTask, useUpdateTask } from "@/hooks/useTasks";
 import { useTranslations } from "@/lib/i18n";
@@ -170,18 +171,17 @@ export function TaskDetail({
         <div className="flex flex-wrap gap-2">
           <div className="min-w-36 flex-1 space-y-1">
             <Label htmlFor="task-date">{t("due")}</Label>
-            <input id="task-date" type="date" className={fieldClass} value={form.date} disabled={readOnly} onChange={(e) => set("date", e.target.value)} />
+            <DateTimeField id="task-date" dateOnly value={form.date} disabled={readOnly} onChange={(v) => set("date", v)} />
           </div>
           {features.due_time && (
             <div className="w-32 space-y-1">
               <Label htmlFor="task-time">{t("time")}</Label>
-              <input
+              <DateTimeField
                 id="task-time"
-                type="time"
-                className={fieldClass}
+                timeOnly
                 value={form.time}
                 disabled={readOnly || !form.date}
-                onChange={(e) => set("time", e.target.value)}
+                onChange={(v) => set("time", v)}
               />
             </div>
           )}

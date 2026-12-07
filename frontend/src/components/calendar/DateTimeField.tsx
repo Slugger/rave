@@ -25,6 +25,8 @@ export function DateTimeField({
   ariaLabel,
   autoFocus,
   className,
+  disabled,
+  min,
 }: {
   id?: string;
   value: string;
@@ -35,6 +37,9 @@ export function DateTimeField({
   ariaLabel?: string;
   autoFocus?: boolean;
   className?: string;
+  disabled?: boolean;
+  /** Earliest value, in the same form as `value` (passed to the browser's picker). */
+  min?: string;
 }) {
   const t = useTranslations("calendar.dateField");
   const iso = getDateFormat() === "iso";
@@ -56,6 +61,8 @@ export function DateTimeField({
         required={required}
         aria-label={ariaLabel}
         autoFocus={autoFocus}
+        disabled={disabled}
+        min={min}
         className={className}
       />
     );
@@ -68,6 +75,10 @@ export function DateTimeField({
       : /^\d{4}-\d{2}-\d{2}[ T]\d{1,2}:\d{2}$/;
   const commit = (text: string) => {
     const t = text.trim();
+    if (t === "" && !required) {
+      onChange("");
+      return;
+    }
     if (!pattern.test(t)) return;
     if (timeOnly) {
       onChange(t.padStart(5, "0"));
@@ -92,11 +103,13 @@ export function DateTimeField({
         }}
         onBlur={() => setDraft(shown)}
         required={required}
+        disabled={disabled}
         className={cn("pr-9", className)}
       />
       <button
         type="button"
         aria-label={timeOnly ? t("pickTime") : t("pickDate")}
+        disabled={disabled}
         onClick={() => pickerRef.current?.showPicker?.()}
         className="absolute right-1 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent"
       >
@@ -106,6 +119,7 @@ export function DateTimeField({
         ref={pickerRef}
         type={nativeType}
         value={value}
+        min={min}
         onChange={(e) => e.target.value && onChange(e.target.value)}
         tabIndex={-1}
         aria-hidden

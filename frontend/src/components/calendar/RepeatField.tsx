@@ -1,5 +1,6 @@
 "use client";
 
+import { DateTimeField } from "./DateTimeField";
 import { useEffect, useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
@@ -221,13 +222,14 @@ export function RepeatField({ value, start, onChange }: RepeatFieldProps) {
               />
               {tf("endsOn")}
               {spec.end.kind === "until" && (
-                <input
-                  type="date"
+                <DateTimeField
+                  dateOnly
+                  required
                   value={spec.end.date}
                   min={startKey}
-                  onChange={(e) => update({ end: { kind: "until", date: e.target.value } })}
-                  aria-label={tf("endsOn")}
-                  className={cn(numberClass, "w-auto")}
+                  onChange={(v) => update({ end: { kind: "until", date: v } })}
+                  ariaLabel={tf("endsOn")}
+                  className="h-8 w-36"
                 />
               )}
             </label>

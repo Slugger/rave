@@ -6,6 +6,7 @@ import { Loader2, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { DateTimeField } from "@/components/calendar/DateTimeField";
 import { Label } from "@/components/ui/label";
 import { defaultTaskList, rememberTaskList, useCreateTask, useTaskLists } from "@/hooks/useTasks";
 import { resolveFolderId } from "@/lib/folders";
@@ -91,7 +92,7 @@ function MakeTaskForm({ target, onClose }: { target: MakeTaskTarget; onClose: ()
           <div className="flex flex-wrap gap-2">
             <div className="min-w-36 flex-1 space-y-1">
               <Label htmlFor="make-task-due">{t("due")}</Label>
-              <input id="make-task-due" type="date" className={fieldClass} value={due} onChange={(e) => setDue(e.target.value)} />
+              <DateTimeField id="make-task-due" dateOnly value={due} onChange={setDue} />
             </div>
             <div className="min-w-36 flex-1 space-y-1">
               <Label htmlFor="make-task-list">{t("list")}</Label>
