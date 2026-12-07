@@ -885,8 +885,9 @@ ensure_rave_flags() {
   grep -Eq "$RAVE_FLAGS_RE" "$release" || return 0
   grep -Eq "$RAVE_FLAGS_RE" "$conf" && return 0
   echo
-  if [[ $(head -n 1 "$conf") != "$DOVECOT_MARKER"* ]]; then
-    warn "$path is not the stack's own file (no '$DOVECOT_MARKER' line on top), so it is not edited."
+  # The stack's marker near the top (an admin may have put a note above it).
+  if ! head -n 20 "$conf" | grep -qF "$DOVECOT_MARKER"; then
+    warn "$path is not the stack's own file (no '$DOVECOT_MARKER' line near the top), so it is not edited."
     warn "fetched mail does NOT keep its read, starred and answered state (LMTP flags) until you add this block to it, then: docker compose restart dovecot"
     rave_flags_block | sed 's/^/    /' >&2
     return 0

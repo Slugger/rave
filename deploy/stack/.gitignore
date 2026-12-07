@@ -2,3 +2,6 @@
 /.rave-stack.applied
 /.rave-stack.sums
 /dovecot/dovecot.conf.before-rave-flags-*
+/*.new
+/dovecot/*.new
+/tika/*.new

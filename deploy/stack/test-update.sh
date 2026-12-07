@@ -216,6 +216,14 @@ check "flags, foreign file: says the fix stays off" bash -c "grep -q 'is not edi
 check "flags, foreign file: prints the block" grep -q '^    sieve_script rave_flags {' "$TMP/out"
 check "flags, foreign file: no backup" bash -c "! ls '$S7'/dovecot/*.before-rave-flags-* >/dev/null 2>&1"
 
+# The admin's own note above the stack's first line: still the stack's file, the block is added.
+S7b=$TMP/stack7b
+flags_stack "$S7b"
+sed -i '1i # local admin note' "$S7b/dovecot/dovecot.conf"
+check "flags, note on top: update runs" bash -c "bash '$S7b/rave-stack' update 0.9.0 >'$TMP/out' 2>&1"
+check "flags, note on top: block added" test "$(grep -c '^sieve_script rave_flags {' "$S7b/dovecot/dovecot.conf")" = 1
+check "flags, note on top: note kept first" test "$(head -n 1 "$S7b/dovecot/dovecot.conf")" = "# local admin note"
+
 # --- Earlier releases from a tags list in compact JSON (one line) ---------------------
 R95=$(release v0.9.5)
 mkdir -p "$R95"
