@@ -77,7 +77,7 @@ Gmail: the [stack guide](deploy/stack/README.md). Rave alone in front of your ow
 Also on the web at **[rave.sensnology.se/docs](https://rave.sensnology.se/docs/)**.
 
 - [Install the stack](deploy/stack/README.md) · [Getting started and running it](docs/getting-started.md) · [Proxmox LXC / Debian without Docker](docs/proxmox.md)
-- [Features](docs/features.md) · [Configuration](docs/configuration.md)
+- [Features](docs/features.md) · [Keyboard shortcuts](docs/keyboard-shortcuts.md) · [Configuration](docs/configuration.md)
 - [Browser, PWA and Android app](docs/apps.md) · [Android app and push](docs/android.md)
 - [Other accounts and sending](docs/other-accounts.md) · [Calendar](docs/calendar.md)
 - [Reverse proxy](docs/reverse-proxy.md) · [Existing mail server](docs/mail-server.md)
