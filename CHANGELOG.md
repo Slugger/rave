@@ -15,6 +15,18 @@ version may change configuration or behaviour. Details of each change are in
   The Mailbox card's *Add address* shows only while there is no overview. An address of an account
   whose *Send* is on goes out through it like the account's own address, unless it has a route of
   its own.
+- **Contacts from CalDAV accounts (CardDAV), both ways** ([calendar.md](docs/calendar.md)): a
+  *Sync contacts* switch on the account's card finds its address books (iCloud, Fastmail,
+  Nextcloud, Radicale, Baïkal...) with the same app password. Cards with an email address become
+  contacts (name, addresses, phones, company, notes; a contact of Rave's own with the same address
+  is linked); changes, new contacts (*Save in* an address book) and deletions are written back,
+  editing only what changed in the card and retrying once on a concurrent change. Contacts gain
+  phone numbers and more email addresses. `PUT /api/calendar/caldav/{id}/contacts`,
+  `GET /api/contacts/books`, `book_id`/`phones`/`emails` on contacts; migration V092.
+
+### Changed
+
+- CalDAV accounts are now called **calendar & contacts accounts** in the interface.
 
 ## [0.8.0] – 2026-12-07
 
