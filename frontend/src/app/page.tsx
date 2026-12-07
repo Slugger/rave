@@ -14,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { LOGIN_INPUT_PROPS } from "@/lib/loginInput";
 import { apiGet, apiPost, fetchAccounts } from "@/lib/api";
 import type { HealthResponse } from "@/types/pgp";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -399,9 +400,9 @@ export default function Home() {
                   <Label htmlFor="email">{t("email")}</Label>
                   <Input
                     id="email"
-                    type="email"
+                    {...LOGIN_INPUT_PROPS}
                     placeholder={t("emailPlaceholder")}
-                    autoComplete="email"
+                    autoComplete="username"
                     required
                     disabled={loading}
                     value={email}

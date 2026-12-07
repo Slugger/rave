@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useTranslations } from "@/lib/i18n";
 import type { OneTimePassword } from "@/types/admin";
+import { LOGIN_INPUT_PROPS } from "@/lib/loginInput";
 
 /**
  * Asked for when an admin call answers REAUTH_REQUIRED (see `adminCall`):
@@ -64,7 +65,7 @@ export function AddUserDialog({
           <Label htmlFor="admin-add-login">{t("login")}</Label>
           <Input
             id="admin-add-login"
-            type="email"
+            {...LOGIN_INPUT_PROPS}
             autoComplete="off"
             autoFocus
             placeholder="anna@example.com"

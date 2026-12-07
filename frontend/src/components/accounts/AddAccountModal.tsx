@@ -26,6 +26,7 @@ import {
   fetchPasskeyChallenge,
 } from "@/lib/secondFactorSignIn";
 import type { LoginResponse, LoginSuccess, SecondFactorChallenge, SecondFactorMethod } from "@/types/mfa";
+import { LOGIN_INPUT_PROPS } from "@/lib/loginInput";
 
 function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
@@ -240,9 +241,9 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
               <Input
                 ref={emailInputRef}
                 id="add-email"
-                type="email"
+                {...LOGIN_INPUT_PROPS}
                 placeholder={t("emailPlaceholder")}
-                autoComplete="email"
+                autoComplete="username"
                 required
                 disabled={loading}
                 value={email}

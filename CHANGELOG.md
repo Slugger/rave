@@ -39,6 +39,10 @@ version may change configuration or behaviour. Details of each change are in
   away, and a page that connects just after a sync is told to reload its lists; before, such mail
   appeared only at the next sync round, about 30 seconds later. A reconnecting page also syncs at
   once instead of after a round.
+- **Logins without @ can sign in**: the sign-in field (and Add account, and the administrators'
+  Add user) was an email field, so the browser refused `anna` or `anna.example` ("Please include an
+  '@'") although the server accepts them with `LOGIN_REQUIRE_ADDRESS=false`. It is a text field with
+  the email keyboard now.
 - **`TLS_CA_CERT_PATH` reads a whole bundle**: only the first certificate of the PEM file was
   trusted, so a server signed by the second (an intermediate and its root in one file) failed. All
   certificates are trusted now (main mail server, other accounts, identity SMTP, ManageSieve), and
