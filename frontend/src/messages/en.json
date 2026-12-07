@@ -1799,7 +1799,8 @@
       "fromPrefix": "From",
       "from": "From:",
       "to": "To:",
-      "cc": "Cc:"
+      "cc": "Cc:",
+      "undisclosed": "undisclosed recipients"
     },
     "view": {
       "collapseHeader": "Collapse header",

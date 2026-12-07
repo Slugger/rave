@@ -1799,7 +1799,8 @@
       "fromPrefix": "Da",
       "from": "Da:",
       "to": "A:",
-      "cc": "Cc:"
+      "cc": "Cc:",
+      "undisclosed": "destinatari nascosti"
     },
     "view": {
       "collapseHeader": "Comprimi intestazione",

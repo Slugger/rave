@@ -1799,7 +1799,8 @@
       "fromPrefix": "Lähettäjä",
       "from": "Lähettäjä:",
       "to": "Vastaanottaja:",
-      "cc": "Kopio:"
+      "cc": "Kopio:",
+      "undisclosed": "piilotetut vastaanottajat"
     },
     "view": {
       "collapseHeader": "Pienennä otsikkotiedot",

@@ -1799,7 +1799,8 @@
       "fromPrefix": "Von",
       "from": "Von:",
       "to": "An:",
-      "cc": "Cc:"
+      "cc": "Cc:",
+      "undisclosed": "nicht genannte Empfänger"
     },
     "view": {
       "collapseHeader": "Kopfzeile einklappen",

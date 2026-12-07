@@ -1799,7 +1799,8 @@
       "fromPrefix": "Van",
       "from": "Van:",
       "to": "Aan:",
-      "cc": "Cc:"
+      "cc": "Cc:",
+      "undisclosed": "verborgen ontvangers"
     },
     "view": {
       "collapseHeader": "Header samenvouwen",

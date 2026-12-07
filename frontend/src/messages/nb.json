@@ -1799,7 +1799,8 @@
       "fromPrefix": "Fra",
       "from": "Fra:",
       "to": "Til:",
-      "cc": "Kopi:"
+      "cc": "Kopi:",
+      "undisclosed": "skjulte mottakere"
     },
     "view": {
       "collapseHeader": "Skjul topptekst",

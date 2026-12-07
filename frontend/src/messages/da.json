@@ -1799,7 +1799,8 @@
       "fromPrefix": "Fra",
       "from": "Fra:",
       "to": "Til:",
-      "cc": "Cc:"
+      "cc": "Cc:",
+      "undisclosed": "skjulte modtagere"
     },
     "view": {
       "collapseHeader": "Skjul header",

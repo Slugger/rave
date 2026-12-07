@@ -1799,7 +1799,8 @@
       "fromPrefix": "Från",
       "from": "Från:",
       "to": "Till:",
-      "cc": "Kopia:"
+      "cc": "Kopia:",
+      "undisclosed": "dolda mottagare"
     },
     "view": {
       "collapseHeader": "Dölj detaljer",

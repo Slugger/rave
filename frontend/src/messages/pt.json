@@ -1799,7 +1799,8 @@
       "fromPrefix": "De",
       "from": "De:",
       "to": "Para:",
-      "cc": "Cc:"
+      "cc": "Cc:",
+      "undisclosed": "destinatários ocultos"
     },
     "view": {
       "collapseHeader": "Recolher cabeçalho",
