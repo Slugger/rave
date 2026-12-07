@@ -1808,6 +1808,20 @@
         assert_eq!(prefs["conversation_view"], true);
         assert_eq!(prefs["mark_read_delay"], 0);
         assert_eq!(prefs["archive_by_year"], true);
+        assert_eq!(prefs["keyboard_shortcuts"], "gmail");
+
+        // The shortcut set follows the account; an unknown one is refused.
+        let (status, prefs) = t
+            .call("PUT", "/api/settings/display", Some(serde_json::json!({ "keyboard_shortcuts": "thunderbird" })))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(prefs["keyboard_shortcuts"], "thunderbird");
+        let (status, _) = t
+            .call("PUT", "/api/settings/display", Some(serde_json::json!({ "keyboard_shortcuts": "emacs" })))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (_, prefs) = t.call("GET", "/api/settings/display", None).await;
+        assert_eq!(prefs["keyboard_shortcuts"], "thunderbird");
 
         let (status, prefs) = t
             .call("PUT", "/api/settings/display", Some(serde_json::json!({ "archive_by_year": false })))

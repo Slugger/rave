@@ -1,7 +1,7 @@
 import { renderHook, act } from "@testing-library/react";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
-const { mockUiState, mockSearchData } = vi.hoisted(() => ({
+const { mockUiState, mockSearchData, mockMessages, updateFlags } = vi.hoisted(() => ({
   mockUiState: {
     activeFolder: "INBOX",
     selectedMessageUid: null as number | null,
@@ -18,7 +18,20 @@ const { mockUiState, mockSearchData } = vi.hoisted(() => ({
     readingPane: "right" as "right" | "bottom" | "off",
     viewMode: "mail" as "mail" | "settings",
     setSettingsTab: vi.fn(),
+    shortcutPreset: "gmail" as "gmail" | "outlook" | "thunderbird" | "off",
+    selectedMessageUids: [] as number[],
+    shortcutsOpen: false,
+    commandPaletteOpen: false,
+    setViewMode: vi.fn(),
+    toggleBulkSelect: vi.fn(),
+    selectAllMessages: vi.fn(),
+    clearBulkSelection: vi.fn(),
+    setMoveMenuOpen: vi.fn(),
+    setTagMenuOpen: vi.fn(),
+    setSnoozeMenuOpen: vi.fn(),
   },
+  mockMessages: [] as { uid: number; flags: string }[],
+  updateFlags: vi.fn(),
   mockSearchData: {
     results: [],
   },
@@ -32,10 +45,10 @@ vi.mock("@/stores/useUiStore", () => {
 
 vi.mock("@/hooks/useMessages", () => ({
   useMessage: vi.fn().mockReturnValue({ data: null }),
-  useUpdateFlags: () => ({ mutate: vi.fn() }),
+  useUpdateFlags: () => ({ mutate: updateFlags }),
   useMoveMessage: () => ({ mutate: vi.fn() }),
   useDeleteMessage: () => ({ mutate: vi.fn() }),
-  useMessages: () => ({ data: { pages: [] } }),
+  useMessages: () => ({ data: { pages: [{ messages: mockMessages }] } }),
 }));
 
 vi.mock("@/hooks/useSearch", () => ({
@@ -51,6 +64,12 @@ vi.mock("@/hooks/useReplyIdentity", () => ({
 }));
 
 import { useKeyboardShortcuts } from "../useKeyboardShortcuts";
+import { useShortcutHandlers } from "@/lib/shortcuts/handlers";
+
+const press = (key: string, init: KeyboardEventInit = {}) =>
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }));
+  });
 
 describe("useKeyboardShortcuts", () => {
   beforeEach(() => {
@@ -186,5 +205,146 @@ describe("useKeyboardShortcuts", () => {
     mockUiState.selectedMessageUid = null;
     mockUiState.searchActive = false;
     mockUiState.searchQuery = "";
+  });
+
+  describe("Gmail set", () => {
+    beforeEach(() => {
+      mockUiState.shortcutPreset = "gmail";
+      mockUiState.selectedMessageUid = 7;
+      mockUiState.selectedMessageUids = [];
+      mockMessages.splice(0, mockMessages.length, { uid: 7, flags: "\\Seen" }, { uid: 8, flags: "" }, { uid: 9, flags: "\\Flagged" });
+      for (const fn of Object.values(mockUiState)) if (typeof fn === "function" && "mockClear" in fn) fn.mockClear();
+      updateFlags.mockClear();
+    });
+    afterEach(() => {
+      mockUiState.selectedMessageUid = null;
+      mockUiState.selectedMessageUids = [];
+      mockMessages.splice(0);
+    });
+
+    it("u goes back to the list (it no longer toggles read)", () => {
+      renderHook(() => useKeyboardShortcuts());
+      press("u");
+      expect(mockUiState.selectMessage).toHaveBeenCalledWith(null);
+      expect(updateFlags).not.toHaveBeenCalled();
+    });
+
+    it("Shift+I and Shift+U mark the open message read and unread", () => {
+      renderHook(() => useKeyboardShortcuts());
+      press("I", { shiftKey: true });
+      expect(updateFlags).toHaveBeenLastCalledWith({ folder: "INBOX", uid: 7, flags: ["\\Seen"], add: true });
+      press("U", { shiftKey: true });
+      expect(updateFlags).toHaveBeenLastCalledWith({ folder: "INBOX", uid: 7, flags: ["\\Seen"], add: false });
+    });
+
+    it("# deletes and a replies to all through the action bar", () => {
+      const del = vi.fn();
+      const replyAll = vi.fn();
+      renderHook(() => useShortcutHandlers("reader", { delete: del, replyAll }));
+      renderHook(() => useKeyboardShortcuts());
+      press("#", { shiftKey: true });
+      expect(del).toHaveBeenCalledTimes(1);
+      press("a");
+      expect(replyAll).toHaveBeenCalledTimes(1);
+      // Delete and Backspace too.
+      press("Delete");
+      expect(del).toHaveBeenCalledTimes(2);
+    });
+
+    it("with messages selected, e archives the selection", () => {
+      const bulkArchive = vi.fn();
+      const readerArchive = vi.fn();
+      renderHook(() => useShortcutHandlers("bulk", { archive: bulkArchive }));
+      renderHook(() => useShortcutHandlers("reader", { archive: readerArchive }));
+      mockUiState.selectedMessageUids = [8, 9];
+      renderHook(() => useKeyboardShortcuts());
+      press("e");
+      expect(bulkArchive).toHaveBeenCalled();
+      expect(readerArchive).not.toHaveBeenCalled();
+    });
+
+    it("g then i goes to the Inbox; g alone does nothing yet", () => {
+      renderHook(() => useKeyboardShortcuts());
+      press("g");
+      expect(mockUiState.setActiveFolder).not.toHaveBeenCalled();
+      press("i");
+      expect(mockUiState.setViewMode).toHaveBeenCalledWith("mail");
+      expect(mockUiState.setActiveFolder).toHaveBeenCalledWith("INBOX");
+    });
+
+    it("x selects the open message; * a selects all, * u the unread", () => {
+      renderHook(() => useKeyboardShortcuts());
+      press("x");
+      expect(mockUiState.toggleBulkSelect).toHaveBeenCalledWith(7);
+      press("*", { shiftKey: true });
+      press("a");
+      expect(mockUiState.selectAllMessages).toHaveBeenLastCalledWith([7, 8, 9]);
+      press("*", { shiftKey: true });
+      press("u");
+      expect(mockUiState.selectAllMessages).toHaveBeenLastCalledWith([8, 9]);
+      expect(mockUiState.selectMessage).not.toHaveBeenCalled();
+    });
+
+    it("v and l open the move and tag menus", () => {
+      renderHook(() => useKeyboardShortcuts());
+      press("v");
+      expect(mockUiState.setMoveMenuOpen).toHaveBeenCalledWith(true);
+      press("l");
+      expect(mockUiState.setTagMenuOpen).toHaveBeenCalledWith(true);
+    });
+
+    it("keys typed in a text field are left alone", () => {
+      const input = document.createElement("input");
+      document.body.appendChild(input);
+      input.focus();
+      renderHook(() => useKeyboardShortcuts());
+      press("u");
+      press("x");
+      expect(mockUiState.selectMessage).not.toHaveBeenCalled();
+      expect(mockUiState.toggleBulkSelect).not.toHaveBeenCalled();
+      input.remove();
+    });
+  });
+
+  describe("other sets", () => {
+    beforeEach(() => {
+      mockUiState.selectedMessageUid = 7;
+      mockMessages.splice(0, mockMessages.length, { uid: 7, flags: "" });
+      updateFlags.mockClear();
+      mockUiState.selectMessage.mockClear();
+    });
+    afterEach(() => {
+      mockUiState.shortcutPreset = "gmail";
+      mockUiState.selectedMessageUid = null;
+      mockMessages.splice(0);
+    });
+
+    it("Outlook: q marks read, u unread", () => {
+      mockUiState.shortcutPreset = "outlook";
+      renderHook(() => useKeyboardShortcuts());
+      press("q");
+      expect(updateFlags).toHaveBeenLastCalledWith({ folder: "INBOX", uid: 7, flags: ["\\Seen"], add: true });
+      press("u");
+      expect(updateFlags).toHaveBeenLastCalledWith({ folder: "INBOX", uid: 7, flags: ["\\Seen"], add: false });
+      expect(mockUiState.selectMessage).not.toHaveBeenCalled();
+    });
+
+    it("Thunderbird: m toggles read", () => {
+      mockUiState.shortcutPreset = "thunderbird";
+      renderHook(() => useKeyboardShortcuts());
+      press("m");
+      expect(updateFlags).toHaveBeenLastCalledWith({ folder: "INBOX", uid: 7, flags: ["\\Seen"], add: true });
+    });
+
+    it("Off: no keys at all", () => {
+      mockUiState.shortcutPreset = "off";
+      renderHook(() => useKeyboardShortcuts());
+      press("Escape");
+      press("?");
+      press("I", { shiftKey: true });
+      expect(mockUiState.selectMessage).not.toHaveBeenCalled();
+      expect(mockUiState.setShortcutsOpen).not.toHaveBeenCalled();
+      expect(updateFlags).not.toHaveBeenCalled();
+    });
   });
 });

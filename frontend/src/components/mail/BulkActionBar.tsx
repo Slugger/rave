@@ -33,6 +33,9 @@ import { SnoozePicker, useSnoozeWithUndo, useUnsnoozeNow } from "./SnoozeMenu";
 import { useSnoozedFolder } from "@/hooks/useSnooze";
 import { useTranslations } from "@/lib/i18n";
 import { formatFolderName } from "./FolderTree";
+import { useMenuKeyboard } from "@/hooks/useMenuKeyboard";
+import { useShortcutHandlers } from "@/lib/shortcuts/handlers";
+import { findSpecialFolder } from "@/lib/swipe";
 
 export function BulkActionBar() {
   const t = useTranslations("bulk");
@@ -162,6 +165,25 @@ export function BulkActionBar() {
   );
 
   const hasSelection = selectedUids.length > 0;
+
+  // The keyboard shortcuts act on the selection while there is one.
+  useMenuKeyboard(moveMenuRef, moveMenuOpen, closeMoveMenu);
+  useMenuKeyboard(tagMenuRef, tagMenuOpen, closeTagMenu);
+  const archiveFolder = findSpecialFolder(folders, "archive");
+  useShortcutHandlers("bulk", {
+    markRead: handleMarkRead,
+    markUnread: handleMarkUnread,
+    star: handleStar,
+    delete: handleDelete,
+    archive: () => {
+      if (archiveFolder && activeFolder !== archiveFolder) handleMoveTo(archiveFolder);
+    },
+    moveTo: () => setMoveMenuOpen(true),
+    label: () => setTagMenuOpen(true),
+    snooze: () => {
+      if (activeFolder !== "Trash") setSnoozeMenuOpen(true);
+    },
+  });
   const actionContent = (
     <>
       {/* Selection count */}
@@ -270,6 +292,7 @@ export function BulkActionBar() {
                 <button
                   key={f.name}
                   type="button"
+                  data-menu-item
                   onClick={() => handleMoveTo(f.name)}
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70"
                 >
@@ -369,6 +392,7 @@ export function BulkActionBar() {
               <button
                 key={tag.id}
                 type="button"
+                data-menu-item
                 onClick={() => handleBulkTag(tag.id)}
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70"
               >

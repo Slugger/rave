@@ -331,17 +331,8 @@ export function SearchBar({ embedded = false, autoFocus = false }: { embedded?: 
     [inputValue],
   );
 
-  // Global Cmd/Ctrl+K shortcut to focus search
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
-        e.preventDefault();
-        inputRef.current?.focus();
-      }
-    };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
-  }, []);
+  // Ctrl/⌘+K (and the search key of the shortcut set) focus this field through
+  // useKeyboardShortcuts, which finds it by data-search-input.
 
   // On mobile, focus search input 230ms after becoming active (after panel slide completes)
   useEffect(() => {

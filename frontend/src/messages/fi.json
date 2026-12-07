@@ -150,6 +150,8 @@
       "markReadOnOpen": "Avattaessa",
       "seconds": "{count} s",
       "keyboard": "Näppäimistö",
+      "shortcutSet": "Pikanäppäinsarja",
+      "shortcutSetDescription": "Mitkä näppäimet tekevät mitäkin: kuten Gmailissa, Outlookissa tai Thunderbirdissä, tai ei pikanäppäimiä lainkaan. Tallennetaan tiliisi.",
       "shortcuts": "Pikanäppäimet",
       "shortcutsDescription": "Näytetään myös ?-näppäimellä.",
       "darkenLightEmails": "Vaalea posti tummassa teemassa",
@@ -1096,6 +1098,11 @@
         "label": "Kirjaudu ulos",
         "keywords": "uloskirjautuminen, kirjaudu ulos, poistu"
       },
+      "shortcutSet": {
+        "label": "Pikanäppäinsarja",
+        "description": "Gmailin, Outlookin tai Thunderbirdin näppäimet, tai pois",
+        "keywords": "pikanäppäimet, näppäimistö, näppäimet, thunderbird, pois"
+      },
       "shortcuts": {
         "label": "Pikanäppäimet",
         "keywords": "pikanäppäimet, näppäimet, näppäimistö"
@@ -1697,7 +1704,7 @@
     "undoFailed": "Kumoaminen epäonnistui: {error}",
     "unsnoozeFailed": "Torkutuksen peruminen epäonnistui: {error}",
     "unsnoozed": "Torkutus peruttu",
-    "withShortcut": "{label} (B)"
+    "withShortcut": "{label} ({key})"
   },
   "tags": {
     "localOnly": "Tämä postipalvelin ei salli tunnisteita (IMAP-avainsanoja) tässä kansiossa. Tunniste säilytetään vain Ravessa; muut sähköpostiohjelmat eivät näe sitä.",
@@ -1902,22 +1909,69 @@
   "shortcuts": {
     "title": "Pikanäppäimet",
     "description": "Pikanäppäimet sähköpostissa liikkumiseen ja viestien käsittelyyn.",
+    "activeSet": "Sarja: {name}",
+    "changeSet": "Vaihda",
+    "offTitle": "Pikanäppäimet ovat pois päältä.",
+    "offHint": "Ota ne käyttöön kohdassa Asetukset → Lukeminen → Pikanäppäinsarja: valitse Gmail, Outlook tai Thunderbird.",
+    "then": "sitten",
+    "or": "tai",
+    "presets": {
+      "gmail": "Gmail",
+      "outlook": "Outlook",
+      "thunderbird": "Thunderbird",
+      "off": "Pois"
+    },
+    "groups": {
+      "compose": "Kirjoittaminen",
+      "navigation": "Siirtyminen",
+      "actions": "Toiminnot",
+      "selection": "Valinta",
+      "jumping": "Siirry"
+    },
     "actions": {
-      "search": "Haku",
-      "commandPalette": "Komentopaletti",
-      "searchSettings": "Asetuksissa: hae asetuksia (myös /-näppäin)",
       "compose": "Kirjoita uusi viesti",
-      "reply": "Vastaa viestiin",
-      "forward": "Välitä viesti",
-      "nextMessage": "Seuraava viesti",
-      "previousMessage": "Edellinen viesti",
-      "archive": "Arkistoi viesti",
+      "reply": "Vastaa",
+      "replyAll": "Vastaa kaikille",
+      "forward": "Välitä",
+      "send": "Lähetä (kirjoitettaessa)",
+      "next": "Seuraava viesti (vanhempi)",
+      "prev": "Edellinen viesti (uudempi)",
+      "nextInThread": "Keskustelun seuraava viesti",
+      "prevInThread": "Keskustelun edellinen viesti",
+      "open": "Avaa viesti",
+      "backToList": "Takaisin luetteloon / tyhjennä haku",
+      "search": "Hae viesteistä (Asetuksissa: hae asetuksia)",
+      "commandPalette": "Komentopaletti",
+      "help": "Näytä pikanäppäimet",
+      "archive": "Arkistoi",
+      "archivePrev": "Arkistoi ja avaa uudempi viesti",
+      "archiveNext": "Arkistoi ja avaa vanhempi viesti",
+      "delete": "Poista (siirrä roskakoriin)",
+      "spam": "Ilmoita roskapostiksi",
+      "undo": "Kumoa viimeisin toiminto",
+      "star": "Lisää / poista tähti",
+      "markRead": "Merkitse luetuksi",
+      "markUnread": "Merkitse lukemattomaksi",
+      "toggleRead": "Merkitse luetuksi / lukemattomaksi",
+      "moveTo": "Siirrä kansioon",
+      "label": "Tunnisteet",
       "snooze": "Torkuta",
-      "toggleStar": "Lisää tai poista tähti",
-      "toggleRead": "Vaihda luettu/lukematon",
-      "delete": "Poista / siirrä roskakoriin",
-      "close": "Sulje paneeli / tyhjennä haku",
-      "showReference": "Näytä tämä ohje"
+      "select": "Valitse viesti",
+      "selectAll": "Valitse kaikki",
+      "selectNone": "Poista valinnat",
+      "selectRead": "Valitse luetut",
+      "selectUnread": "Valitse lukemattomat",
+      "selectStarred": "Valitse tähdelliset",
+      "selectUnstarred": "Valitse tähdettömät",
+      "goInbox": "Siirry: Saapuneet",
+      "goStarred": "Siirry: Tähdelliset",
+      "goSnoozed": "Siirry: Torkutetut",
+      "goSent": "Siirry: Lähetetyt",
+      "goDrafts": "Siirry: Luonnokset",
+      "goArchive": "Siirry: Arkisto",
+      "goMail": "Siirry: Sähköposti",
+      "goContacts": "Siirry: Yhteystiedot",
+      "goCalendar": "Siirry: Kalenteri"
     }
   },
   "shell": {

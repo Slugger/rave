@@ -1,0 +1,115 @@
+# Keyboard shortcuts
+
+Rave has three sets of keyboard shortcuts, like Outlook on the web: **Gmail** (the default),
+**Outlook** and **Thunderbird**, or **Off**. Choose one in Settings → Reading → *Shortcut set*; the
+choice is saved with your account, so every browser and device you sign in on follows it. Press
+`?` to see the keys of the set in use (the list has a *Change* link to the setting).
+
+Shortcuts do nothing while you type in a text field, except Ctrl+K (⌘K on a Mac) for search and
+Ctrl+P (⌘P) for the command palette. On a Mac, Ctrl+Enter, Ctrl+K and Ctrl+P also work with ⌘ (the
+? list shows ⌘); the other Ctrl keys of the Outlook and Thunderbird sets are the Control key on a
+Mac as well, since several ⌘ keys (⌘Q, ⌘M, ⌘N) belong to the browser there.
+
+While messages are selected (with `x`, the `*` keys or the checkboxes), archive, delete, star,
+read/unread, move, tags and snooze act on the selection instead of the open message.
+
+## Gmail (default)
+
+The keys of [Gmail's list](https://support.google.com/mail/answer/6594), for what Rave has.
+
+### Compose
+
+| Key | Action |
+|---|---|
+| `c` | Compose a new message |
+| `r` | Reply |
+| `a` | Reply all |
+| `f` | Forward |
+| Ctrl+Enter | Send (while writing) |
+
+### Navigation
+
+| Key | Action |
+|---|---|
+| `j` or ↓ | Next message (older) |
+| `k` or ↑ | Previous message (newer) |
+| `n` / `p` | Next / previous message in the conversation (conversation view) |
+| `o` or Enter | Open message |
+| `u` or Esc | Back to the list (Esc also clears a search) |
+| `/` or Ctrl+K | Search mail; in Settings, search the settings |
+| Ctrl+P | Command palette |
+| `?` | Show the keyboard shortcuts |
+
+### Actions
+
+| Key | Action |
+|---|---|
+| `e` | Archive |
+| `[` / `]` | Archive and open the newer / older message |
+| `#`, Delete or Backspace | Delete (move to Trash; in Trash, delete for good) |
+| `!` | Report spam |
+| `z` | Undo the last action (that offered Undo, while its notice shows) |
+| `s` | Star / unstar |
+| Shift+I | Mark as read |
+| Shift+U | Mark as unread |
+| `v` | Move to folder (opens the menu; arrow keys and Enter pick) |
+| `l` | Tags (opens the tag menu) |
+| `b` | Snooze |
+
+### Selection
+
+| Key | Action |
+|---|---|
+| `x` | Select the open message |
+| `*` then `a` | Select all |
+| `*` then `n` | Select none |
+| `*` then `r` / `u` | Select read / unread |
+| `*` then `s` / `t` | Select starred / unstarred |
+
+### Jumping
+
+| Key | Action |
+|---|---|
+| `g` then `i` | Inbox |
+| `g` then `s` | Starred (a search for starred mail in every folder) |
+| `g` then `b` | Snoozed |
+| `g` then `t` | Sent |
+| `g` then `d` | Drafts |
+| `g` then `a` | Archive (Rave has no All Mail) |
+| `g` then `c` | Contacts |
+| `g` then `k` | Calendar (Gmail's `g k` opens Tasks) |
+
+Press the second key of a pair within 1.5 seconds.
+
+Not in Rave, so not in the set: mute (`m`), importance (`+`, `-`), chat and Tasks, the toolbar and
+"more actions" keys (`,`, `.`), compose in a new tab (`d`), reply or forward in a new window
+(Shift+R, Shift+A, Shift+F), next/previous page (`g n`, `g p`) and labels by name (`g l`).
+
+## Outlook
+
+The keys of Outlook on the web and the new Outlook (Microsoft's "Keyboard shortcuts for
+Outlook", Outlook set), for what Rave has: `n` new message, `r` or Ctrl+R reply, Shift+R or
+Ctrl+Shift+R reply all, Shift+F or Ctrl+Shift+F forward, Ctrl+Enter send, ↓ or Ctrl+. next, ↑ or
+Ctrl+, previous, Enter open, Esc back to the list, Alt+Q search, `e` archive, Delete delete,
+Ctrl+Z undo, Insert flag (star), `q` or Ctrl+Q read, `u` or Ctrl+U unread, Ctrl+Shift+V move to
+folder, Ctrl+A select all, Ctrl+Alt+1 / 2 / 4 Mail / Calendar / People.
+
+Ctrl+N is left out (the browser opens a new window and does not let a page have it), so New
+message is `n` only.
+
+## Thunderbird
+
+Thunderbird's keys, for what Rave has: Ctrl+M write, Ctrl+R reply, Ctrl+Shift+R reply all, Ctrl+L
+forward, Ctrl+Enter send, `f` or ↓ next message, `b` or ↑ previous, Enter open, Esc back to the
+list, Ctrl+Shift+K or Ctrl+K search, `a` archive, Delete delete, `j` junk, Ctrl+Z undo, `s` star,
+`m` read/unread, Ctrl+A select all, Ctrl+Shift+B address book (Contacts).
+
+Ctrl+N is left out (the browser keeps it), so Write is Ctrl+M, Thunderbird's other key for it.
+Ctrl+Shift+C (calendar) is left out: it opens the browser's developer tools. Ctrl+R, Ctrl+Shift+R
+and Ctrl+L are the browser's reload and address bar keys; with the Thunderbird set they reply and
+forward while Rave has the focus (click the address bar first to use them for the browser).
+
+## Off
+
+No shortcuts at all, also not `?`, Esc in the message list or Ctrl+Enter in compose. Turn them
+back on in Settings → Reading.

@@ -46,6 +46,11 @@ describe("settings registry", () => {
     expect(top("relay")).toBe("Accounts › Outgoing servers");
     expect(top("deliver folder")).toBe("Accounts › Deliver to folder");
     expect(top("shortcuts")).toBe("Reading › Keyboard shortcuts");
+    expect(top("shortcut set")).toBe("Reading › Shortcut set");
+    expect(top("thunderbird")).toBe("Reading › Shortcut set");
+    for (const q of ["keyboard", "gmail", "outlook"]) {
+      expect(searchSettings(q).some((e) => e.id === "setting-shortcut-set"), q).toBe(true);
+    }
     expect(top("Reindex")).toBe("Status › Rebuild search index");
   });
 

@@ -1,0 +1,240 @@
+/**
+ * Keyboard shortcut sets ("presets"): what each action is and which keys do it
+ * in the Gmail, Outlook and Thunderbird sets. The keydown handler
+ * (hooks/useKeyboardShortcuts) and the ? dialog both read these, so the dialog
+ * always shows the keys that work. Binding syntax: lib/shortcuts/engine.ts.
+ *
+ * An action Rave has no feature for is left out of every set (mute,
+ * importance, chat). A set without a key for an action simply has none.
+ */
+import type { BindingMap } from "./engine";
+
+export const SHORTCUT_ACTIONS = [
+  // Compose
+  "compose",
+  "reply",
+  "replyAll",
+  "forward",
+  "send",
+  // Navigation
+  "next",
+  "prev",
+  "nextInThread",
+  "prevInThread",
+  "open",
+  "backToList",
+  "search",
+  "commandPalette",
+  "help",
+  // Actions
+  "archive",
+  "archivePrev",
+  "archiveNext",
+  "delete",
+  "spam",
+  "undo",
+  "star",
+  "markRead",
+  "markUnread",
+  "toggleRead",
+  "moveTo",
+  "label",
+  "snooze",
+  // Selection
+  "select",
+  "selectAll",
+  "selectNone",
+  "selectRead",
+  "selectUnread",
+  "selectStarred",
+  "selectUnstarred",
+  // Jumping
+  "goInbox",
+  "goStarred",
+  "goSnoozed",
+  "goSent",
+  "goDrafts",
+  "goArchive",
+  "goContacts",
+  "goCalendar",
+  "goMail",
+] as const;
+
+export type ShortcutAction = (typeof SHORTCUT_ACTIONS)[number];
+
+export const SHORTCUT_PRESETS = ["gmail", "outlook", "thunderbird", "off"] as const;
+export type ShortcutPresetId = (typeof SHORTCUT_PRESETS)[number];
+export const DEFAULT_SHORTCUT_PRESET: ShortcutPresetId = "gmail";
+
+export function isShortcutPreset(v: unknown): v is ShortcutPresetId {
+  return typeof v === "string" && (SHORTCUT_PRESETS as readonly string[]).includes(v);
+}
+
+export type ShortcutBindings = BindingMap<ShortcutAction>;
+
+/**
+ * Gmail (support.google.com/mail/answer/6594), as far as Rave has the
+ * feature. Ctrl/⌘+K and Ctrl/⌘+P (search, command palette) and the arrow keys
+ * are Rave's own and in every set.
+ */
+const GMAIL: ShortcutBindings = {
+  compose: ["c"],
+  reply: ["r"],
+  replyAll: ["a"],
+  forward: ["f"],
+  send: ["Mod+Enter"],
+  next: ["j", "ArrowDown"],
+  prev: ["k", "ArrowUp"],
+  nextInThread: ["n"],
+  prevInThread: ["p"],
+  open: ["o", "Enter"],
+  backToList: ["u", "Escape"],
+  search: ["/", "Mod+k"],
+  commandPalette: ["Mod+p"],
+  help: ["?"],
+  archive: ["e"],
+  // Gmail: [ archives and goes to the newer conversation, ] to the older.
+  archivePrev: ["["],
+  archiveNext: ["]"],
+  delete: ["#", "Delete", "Backspace"],
+  spam: ["!"],
+  undo: ["z"],
+  star: ["s"],
+  markRead: ["Shift+I"],
+  markUnread: ["Shift+U"],
+  moveTo: ["v"],
+  label: ["l"],
+  snooze: ["b"],
+  select: ["x"],
+  selectAll: ["* a"],
+  selectNone: ["* n"],
+  selectRead: ["* r"],
+  selectUnread: ["* u"],
+  selectStarred: ["* s"],
+  selectUnstarred: ["* t"],
+  goInbox: ["g i"],
+  goStarred: ["g s"],
+  goSnoozed: ["g b"],
+  goSent: ["g t"],
+  goDrafts: ["g d"],
+  goArchive: ["g a"],
+  goContacts: ["g c"],
+  goCalendar: ["g k"],
+};
+
+/**
+ * Outlook on the web / new Outlook (support.microsoft.com, "Keyboard shortcuts
+ * for Outlook", the Outlook set). Ctrl+N cannot be taken from the browser (it
+ * opens a window), so New message is N only. Ctrl+R stays: Outlook on the web
+ * uses it in the browser too.
+ */
+const OUTLOOK: ShortcutBindings = {
+  compose: ["n"],
+  reply: ["r", "Ctrl+r"],
+  replyAll: ["Shift+R", "Ctrl+Shift+R"],
+  forward: ["Shift+F", "Ctrl+Shift+F"],
+  send: ["Mod+Enter"],
+  next: ["ArrowDown", "Ctrl+."],
+  prev: ["ArrowUp", "Ctrl+,"],
+  open: ["Enter"],
+  backToList: ["Escape"],
+  search: ["Alt+q", "Mod+k"],
+  commandPalette: ["Mod+p"],
+  help: ["?"],
+  archive: ["e"],
+  delete: ["Delete", "Backspace"],
+  undo: ["Ctrl+z"],
+  star: ["Insert"],
+  markRead: ["q", "Ctrl+q"],
+  markUnread: ["u", "Ctrl+u"],
+  moveTo: ["Ctrl+Shift+V"],
+  selectAll: ["Ctrl+a"],
+  goMail: ["Ctrl+Alt+1"],
+  goCalendar: ["Ctrl+Alt+2"],
+  goContacts: ["Ctrl+Alt+4"],
+};
+
+/**
+ * Thunderbird (support.mozilla.org, "Keyboard shortcuts"). Ctrl+N cannot be
+ * taken from the browser, so Write is Ctrl+M (Thunderbird's other key for it).
+ * Ctrl+Shift+C (calendar) opens the browser's inspector and is left out.
+ */
+const THUNDERBIRD: ShortcutBindings = {
+  compose: ["Ctrl+m"],
+  reply: ["Ctrl+r"],
+  replyAll: ["Ctrl+Shift+R"],
+  forward: ["Ctrl+l"],
+  send: ["Mod+Enter"],
+  next: ["f", "ArrowDown"],
+  prev: ["b", "ArrowUp"],
+  open: ["Enter"],
+  backToList: ["Escape"],
+  search: ["Ctrl+Shift+K", "Mod+k"],
+  commandPalette: ["Mod+p"],
+  help: ["?"],
+  archive: ["a"],
+  delete: ["Delete", "Backspace"],
+  spam: ["j"],
+  undo: ["Ctrl+z"],
+  star: ["s"],
+  toggleRead: ["m"],
+  selectAll: ["Ctrl+a"],
+  goContacts: ["Ctrl+Shift+B"],
+};
+
+const PRESETS: Record<ShortcutPresetId, ShortcutBindings> = {
+  gmail: GMAIL,
+  outlook: OUTLOOK,
+  thunderbird: THUNDERBIRD,
+  off: {},
+};
+
+/** Per-action changes to a set (for rebinding later): [] removes an action's keys. */
+export type ShortcutOverrides = Partial<Record<ShortcutAction, readonly string[]>>;
+
+/** The keys of a set, with the user's own changes on top. */
+export function resolveBindings(preset: ShortcutPresetId, overrides?: ShortcutOverrides): ShortcutBindings {
+  const base = PRESETS[preset] ?? PRESETS[DEFAULT_SHORTCUT_PRESET];
+  if (preset === "off") return {};
+  return { ...base, ...(overrides ?? {}) };
+}
+
+/** Actions that may run from a text field (with Ctrl/⌘/Alt): search and the command palette. */
+export const ALLOWED_WHILE_TYPING: ReadonlySet<ShortcutAction> = new Set<ShortcutAction>(["search", "commandPalette"]);
+
+export type ShortcutGroupId = "compose" | "navigation" | "actions" | "selection" | "jumping";
+
+/** How the ? dialog groups the actions (like Gmail's own list). */
+export const SHORTCUT_GROUPS: { id: ShortcutGroupId; actions: ShortcutAction[] }[] = [
+  { id: "compose", actions: ["compose", "reply", "replyAll", "forward", "send"] },
+  {
+    id: "navigation",
+    actions: ["next", "prev", "nextInThread", "prevInThread", "open", "backToList", "search", "commandPalette", "help"],
+  },
+  {
+    id: "actions",
+    actions: [
+      "archive",
+      "archivePrev",
+      "archiveNext",
+      "delete",
+      "spam",
+      "undo",
+      "star",
+      "markRead",
+      "markUnread",
+      "toggleRead",
+      "moveTo",
+      "label",
+      "snooze",
+    ],
+  },
+  {
+    id: "selection",
+    actions: ["select", "selectAll", "selectNone", "selectRead", "selectUnread", "selectStarred", "selectUnstarred"],
+  },
+  {
+    id: "jumping",
+    actions: ["goInbox", "goStarred", "goSnoozed", "goSent", "goDrafts", "goArchive", "goMail", "goContacts", "goCalendar"],
+  },
+];

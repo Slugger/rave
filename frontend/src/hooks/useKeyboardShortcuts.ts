@@ -1,41 +1,18 @@
 "use client";
 
-import { useEffect, useCallback, useMemo } from "react";
+import { useEffect, useCallback, useMemo, useRef } from "react";
 import { useUiStore } from "@/stores/useUiStore";
-import {
-  useUpdateFlags,
-  useMoveMessage,
-  useDeleteMessage,
-  useMessages,
-  useMessage,
-} from "@/hooks/useMessages";
+import { useUpdateFlags, useMessages } from "@/hooks/useMessages";
 import { useSearch } from "@/hooks/useSearch";
 import { useListScope } from "@/hooks/useFolderSources";
-import {
-  isValidCommittedSearch,
-  normalizeSearchQuery,
-} from "@/lib/search-parser";
-import type { SearchResultItem } from "@/types/message";
+import { useReplyToOpenMessage } from "@/hooks/useReplyToOpenMessage";
+import { isValidCommittedSearch, normalizeSearchQuery } from "@/lib/search-parser";
+import type { MessageHeader, SearchResultItem } from "@/types/message";
 import { useComposeStore } from "@/stores/useComposeStore";
-import { useReplyIdentity } from "@/hooks/useReplyIdentity";
-import {
-  extractHeader,
-  buildReplySubject,
-  buildForwardSubject,
-  buildReplyQuoteHtml,
-  buildReplyQuoteText,
-  buildForwardBody,
-  buildForwardBodyHtml,
-  buildReferences,
-} from "@/lib/email-utils";
-function isInputFocused(): boolean {
-  const el = document.activeElement;
-  if (!el) return false;
-  const tag = el.tagName.toLowerCase();
-  if (tag === "input" || tag === "textarea" || tag === "select") return true;
-  if ((el as HTMLElement).isContentEditable) return true;
-  return false;
-}
+import { createMatcher, isTypingTarget } from "@/lib/shortcuts/engine";
+import { ALLOWED_WHILE_TYPING, resolveBindings, type ShortcutAction } from "@/lib/shortcuts/presets";
+import { runLastUndo, runShortcutHandler } from "@/lib/shortcuts/handlers";
+import { snoozedFolderName } from "@/lib/snoozedFolder";
 
 /** Focus the settings search on screen; on a phone's tab page, go to the list first. */
 function focusSettingsSearch() {
@@ -51,7 +28,34 @@ function focusSettingsSearch() {
   setTimeout(() => visible()?.focus(), 50);
 }
 
+const hasFlag = (m: MessageHeader, flag: string) => m.flags.includes(flag);
+
+/** A focused control that Enter or Space presses (a button, a link, a menu item). */
+function isPressable(el: Element | null): boolean {
+  if (!el || el === document.body) return false;
+  return !!el.closest("button, a[href], summary, [role=button], [role=link], [role=menuitem], [role=option], [role=tab], [role=checkbox], [role=switch]");
+}
+
+/** Actions on the open message or the list only make sense in the mail view. */
+const MAIL_ONLY = new Set<ShortcutAction>([
+  "reply", "replyAll", "forward", "next", "prev", "nextInThread", "prevInThread", "open", "archive",
+  "archivePrev", "archiveNext", "delete", "spam", "star", "markRead", "markUnread", "toggleRead",
+  "moveTo", "label", "snooze", "select", "selectAll", "selectNone", "selectRead", "selectUnread",
+  "selectStarred", "selectUnstarred",
+]);
+
+/** While messages are selected, these act on the selection instead of the open message. */
+const BULK_ACTIONS = new Set<ShortcutAction>(["archive", "delete", "star", "markRead", "markUnread", "moveTo", "label", "snooze"]);
+
+type Target = { folder: string; uid: number };
+
+/**
+ * The app's keyboard shortcuts: one keydown handler, driven by the shortcut
+ * set chosen in Settings → Reading (lib/shortcuts/presets.ts). Keys for what
+ * an action bar does run that bar's own code (lib/shortcuts/handlers.ts).
+ */
 export function useKeyboardShortcuts() {
+  const preset = useUiStore((s) => s.shortcutPreset);
   const activeFolder = useUiStore((s) => s.activeFolder);
   const scope = useListScope();
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
@@ -60,41 +64,16 @@ export function useKeyboardShortcuts() {
   const searchActive = useUiStore((s) => s.searchActive);
   const searchQuery = useUiStore((s) => s.searchQuery);
   const searchSortOrder = useUiStore((s) => s.searchSortOrder);
-  const clearSearch = useUiStore((s) => s.clearSearch);
-  const setShortcutsOpen = useUiStore((s) => s.setShortcutsOpen);
-  const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
 
   const updateFlags = useUpdateFlags();
-  const moveMessage = useMoveMessage();
-  const deleteMessage = useDeleteMessage();
   const { data } = useMessages(activeFolder, scope);
-  const { data: messageData } = useMessage(activeFolder, selectedMessageUid ?? 0);
-  const replyIdentity = useReplyIdentity();
+  const reply = useReplyToOpenMessage();
 
-  const normalizedQuery = normalizeSearchQuery(searchQuery);
-  const hasActiveSearch = searchActive && isValidCommittedSearch(normalizedQuery);
+  const hasActiveSearch = searchActive && isValidCommittedSearch(normalizeSearchQuery(searchQuery));
 
-  const { data: searchData } = useSearch(
-    hasActiveSearch ? searchQuery : "",
-    undefined,
-    searchSortOrder,
-  );
-  const searchResults = useMemo(
-    () => searchData?.pages.flatMap((p) => p.results) ?? [],
-    [searchData?.pages],
-  );
-
-  const folderMessages = useMemo(
-    () => data?.pages.flatMap((page) => page.messages) ?? [],
-    [data?.pages],
-  );
-
-  const findCurrentSearchIndex = useCallback((): number => {
-    if (selectedMessageUid === null) return -1;
-    return searchResults.findIndex(
-      (r) => r.folder_name === activeFolder && r.uid === selectedMessageUid,
-    );
-  }, [searchResults, activeFolder, selectedMessageUid]);
+  const { data: searchData } = useSearch(hasActiveSearch ? searchQuery : "", undefined, searchSortOrder);
+  const searchResults = useMemo(() => searchData?.pages.flatMap((p) => p.results) ?? [], [searchData?.pages]);
+  const folderMessages = useMemo(() => data?.pages.flatMap((page) => page.messages) ?? [], [data?.pages]);
 
   const selectSearchResult = useCallback(
     (result: SearchResultItem) => {
@@ -106,303 +85,287 @@ export function useKeyboardShortcuts() {
     [setActiveFolder, selectMessage],
   );
 
-  const getSearchNavigationTarget = useCallback(
-    (direction: "next" | "prev"): SearchResultItem | null => {
-      if (searchResults.length === 0) return null;
-
-      const currentIndex = findCurrentSearchIndex();
-
-      if (currentIndex === -1) {
-        return direction === "next"
-          ? searchResults[0]
-          : searchResults[searchResults.length - 1];
+  /**
+   * The message after / before the open one in the list on screen (search
+   * results or the folder). With none open: the first (next) or, in search
+   * results, the last (previous); in a folder the first either way.
+   */
+  const neighbour = useCallback(
+    (direction: "next" | "prev"): Target | null => {
+      if (hasActiveSearch) {
+        if (searchResults.length === 0) return null;
+        const i =
+          selectedMessageUid === null
+            ? -1
+            : searchResults.findIndex((r) => r.folder_name === activeFolder && r.uid === selectedMessageUid);
+        const r =
+          i === -1
+            ? direction === "next"
+              ? searchResults[0]
+              : searchResults[searchResults.length - 1]
+            : searchResults[direction === "next" ? i + 1 : i - 1];
+        return r ? { folder: r.folder_name, uid: r.uid } : null;
       }
-
-      const nextIndex =
-        direction === "next" ? currentIndex + 1 : currentIndex - 1;
-
-      if (nextIndex < 0 || nextIndex >= searchResults.length) {
-        return null;
-      }
-
-      return searchResults[nextIndex];
+      if (folderMessages.length === 0) return null;
+      const i = selectedMessageUid === null ? -1 : folderMessages.findIndex((m) => m.uid === selectedMessageUid);
+      if (i === -1) return { folder: activeFolder, uid: folderMessages[0].uid };
+      const m = folderMessages[direction === "next" ? i + 1 : i - 1];
+      return m ? { folder: activeFolder, uid: m.uid } : null;
     },
-    [searchResults, findCurrentSearchIndex],
+    [hasActiveSearch, searchResults, folderMessages, selectedMessageUid, activeFolder],
+  );
+
+  const goTo = useCallback(
+    (target: Target | null) => {
+      if (!target) return;
+      if (hasActiveSearch) {
+        const r = searchResults.find((x) => x.folder_name === target.folder && x.uid === target.uid);
+        if (r) selectSearchResult(r);
+        return;
+      }
+      selectMessage(target.uid);
+      (document.activeElement as HTMLElement)?.blur?.();
+      useUiStore.getState().setKeyboardNav(true);
+    },
+    [hasActiveSearch, searchResults, selectSearchResult, selectMessage],
+  );
+
+  // What the handler reads, current when the key is pressed.
+  const current = { activeFolder, selectedMessageUid, folderMessages, neighbour, goTo, reply, updateFlags };
+  const state = useRef(current);
+  useEffect(() => {
+    state.current = current;
+  });
+
+  const matcher = useMemo(
+    () => createMatcher(resolveBindings(preset), { allowWhileTyping: ALLOWED_WHILE_TYPING }),
+    [preset],
   );
 
   useEffect(() => {
-    const hasModifier = (e: KeyboardEvent) => e.metaKey || e.ctrlKey || e.altKey;
+    function setFlag(uid: number, flag: string, add: boolean) {
+      const { updateFlags, activeFolder } = state.current;
+      updateFlags.mutate({ folder: activeFolder, uid, flags: [flag], add });
+    }
 
-    function handleKeyDown(e: KeyboardEvent) {
-      // In Settings, / and Ctrl+K go to the settings search (the mail
-      // search is not on screen there).
-      if (useUiStore.getState().viewMode === "settings") {
-        const ctrlK = (e.metaKey || e.ctrlKey) && e.key === "k";
-        const slash = e.key === "/" && !hasModifier(e) && !isInputFocused();
-        if (ctrlK || slash) {
-          e.preventDefault();
-          focusSettingsSearch();
-          return;
+    function goFolder(folder: string) {
+      const ui = useUiStore.getState();
+      ui.setViewMode("mail");
+      ui.setActiveFolder(folder);
+    }
+
+    function selectWhere(pred: (m: MessageHeader) => boolean) {
+      const uids = state.current.folderMessages.filter(pred).map((m) => m.uid);
+      const ui = useUiStore.getState();
+      if (uids.length) ui.selectAllMessages(uids);
+      else ui.clearBulkSelection();
+    }
+
+    /** Carry out an action; false when it did nothing (the key then keeps its usual meaning). */
+    function run(action: ShortcutAction): boolean {
+      const ui = useUiStore.getState();
+      const { activeFolder, selectedMessageUid: uid, folderMessages, neighbour, goTo, reply } = state.current;
+      if (MAIL_ONLY.has(action) && ui.viewMode !== "mail") return false;
+
+      if (BULK_ACTIONS.has(action) && ui.selectedMessageUids.length > 0) {
+        return runShortcutHandler("bulk", action);
+      }
+
+      switch (action) {
+        case "help":
+          ui.setShortcutsOpen(true);
+          return true;
+        case "commandPalette":
+          ui.setCommandPaletteOpen(true);
+          return true;
+        case "search":
+          // In Settings the mail search is not on screen; the settings search is.
+          if (ui.viewMode === "settings") {
+            focusSettingsSearch();
+            return true;
+          }
+          setTimeout(() => (document.querySelector("[data-search-input]") as HTMLElement | null)?.focus(), 0);
+          return true;
+        case "compose":
+          useComposeStore.getState().openCompose();
+          return true;
+        case "undo":
+          return runLastUndo();
+
+        case "goInbox":
+          goFolder("INBOX");
+          return true;
+        case "goSent":
+          goFolder("Sent");
+          return true;
+        case "goDrafts":
+          goFolder("Drafts");
+          return true;
+        case "goArchive":
+          goFolder("Archive");
+          return true;
+        case "goSnoozed":
+          goFolder(snoozedFolderName());
+          return true;
+        case "goMail":
+          ui.setViewMode("mail");
+          return true;
+        case "goStarred":
+          // Starred mail of every folder, like Gmail's Starred: a search.
+          ui.setViewMode("mail");
+          ui.setActiveTag(null);
+          ui.setSearchQuery("is:starred");
+          ui.setSearchActive(true);
+          ui.setMobileSearchOpen(true);
+          ui.setMobilePanelView("list");
+          return true;
+        case "goContacts":
+          ui.setViewMode("contacts");
+          return true;
+        case "goCalendar":
+          ui.setViewMode("calendar");
+          return true;
+
+        case "next":
+        case "prev": {
+          const target = neighbour(action);
+          goTo(target);
+          return target !== null;
         }
+        case "open":
+          if (uid === null) {
+            const first = neighbour("next");
+            goTo(first);
+            return first !== null;
+          }
+          // Picked by the user: a message shown automatically now counts as opened.
+          ui.selectMessage(uid);
+          return true;
+        case "backToList":
+          // Without a reading pane the open message covers the list (or the
+          // search results): back to them first.
+          if (uid !== null && ui.readingPane === "off") ui.selectMessage(null);
+          else if (ui.searchActive) ui.clearSearch();
+          else if (uid !== null) ui.selectMessage(null);
+          else return false;
+          return true;
+
+        case "selectAll":
+          selectWhere(() => true);
+          return true;
+        case "selectNone":
+          ui.clearBulkSelection();
+          return true;
+        case "selectRead":
+          selectWhere((m) => hasFlag(m, "\\Seen"));
+          return true;
+        case "selectUnread":
+          selectWhere((m) => !hasFlag(m, "\\Seen"));
+          return true;
+        case "selectStarred":
+          selectWhere((m) => hasFlag(m, "\\Flagged"));
+          return true;
+        case "selectUnstarred":
+          selectWhere((m) => !hasFlag(m, "\\Flagged"));
+          return true;
+        default:
+          break;
       }
 
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
-        e.preventDefault();
-        setTimeout(() => {
-          const searchInput = document.querySelector(
-            "[data-search-input]",
-          ) as HTMLElement;
-          searchInput?.focus();
-        }, 0);
-        return;
-      }
+      // The rest act on the open message.
+      if (uid === null) return false;
+      const row = folderMessages.find((m) => m.uid === uid);
 
-      if ((e.metaKey || e.ctrlKey) && e.key === "p") {
-        e.preventDefault();
-        setCommandPaletteOpen(true);
-        return;
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key === "a" && searchActive) {
-        e.preventDefault();
-        const searchInput = document.querySelector("[data-search-input]") as HTMLInputElement;
-        if (searchInput) {
-          searchInput.focus();
-          searchInput.select();
+      switch (action) {
+        case "reply":
+          if (runShortcutHandler("reader", "reply")) return true;
+          reply?.();
+          return !!reply;
+        case "replyAll":
+        case "forward":
+        case "archive":
+        case "delete":
+        case "spam":
+          return runShortcutHandler("reader", action);
+        case "archivePrev":
+        case "archiveNext": {
+          // Gmail: archive, then on to the newer ([) or older (]) conversation.
+          const target = neighbour(action === "archiveNext" ? "next" : "prev");
+          if (!runShortcutHandler("reader", "archive")) return false;
+          if (target) goTo(target);
+          return true;
         }
-        return;
-      }
-
-      const searchInput = document.querySelector("[data-search-input]");
-      const isArrowKey = e.key === "ArrowDown" || e.key === "ArrowUp";
-
-      if (hasActiveSearch && isArrowKey && document.activeElement === searchInput) {
-        (document.activeElement as HTMLElement)?.blur?.();
-      }
-
-      if (hasActiveSearch && document.activeElement === searchInput) {
-        return;
-      }
-
-      if (isInputFocused() || hasModifier(e)) {
-        return;
-      }
-
-      if (e.key === "?") {
-        e.preventDefault();
-        setShortcutsOpen(true);
-        return;
-      }
-
-      if (e.key === "Escape") {
-        // Without a reading pane the open message covers the list (or the
-        // search results): back to them first.
-        if (selectedMessageUid !== null && useUiStore.getState().readingPane === "off") {
-          selectMessage(null);
-        } else if (searchActive) {
-          clearSearch();
-        } else if (selectedMessageUid !== null) {
-          selectMessage(null);
-        }
-        return;
-      }
-
-      if (e.key === "c") {
-        e.preventDefault();
-        useComposeStore.getState().openCompose();
-        return;
-      }
-
-      if (selectedMessageUid === null) {
-        if (e.key === "j" || e.key === "ArrowDown") {
-          if (hasActiveSearch && searchResults.length > 0) {
-            e.preventDefault();
-            selectSearchResult(searchResults[0]);
-          } else if (folderMessages.length > 0) {
-            e.preventDefault();
-            selectMessage(folderMessages[0].uid);
-          }
-        }
-        if (e.key === "k" || e.key === "ArrowUp") {
-          if (hasActiveSearch && searchResults.length > 0) {
-            e.preventDefault();
-            selectSearchResult(searchResults[searchResults.length - 1]);
-          } else if (folderMessages.length > 0) {
-            e.preventDefault();
-            selectMessage(folderMessages[0].uid);
-          }
-        }
-        return;
-      }
-
-      switch (e.key) {
-        case "r":
-          if (!messageData) break;
-          e.preventDefault();
-          {
-            const messageId = extractHeader(messageData.raw_headers, "Message-ID");
-            const refs = extractHeader(messageData.raw_headers, "References");
-            const hasHtml = !!(messageData.html && messageData.html.trim());
-            const matchedIdentity = replyIdentity(messageData);
-            useComposeStore.getState().openReply({
-              to: messageData.from_address,
-              cc: "",
-              subject: buildReplySubject(messageData.subject),
-              body: hasHtml ? "<p></p>" : "",
-              quotedHtml: hasHtml ? buildReplyQuoteHtml(messageData.html!, messageData.from_address, messageData.date) : null,
-              quotedText: buildReplyQuoteText(messageData.text, messageData.from_address, messageData.date),
-              inReplyTo: messageId,
-              references: buildReferences(refs, messageId),
-              fromIdentityId: matchedIdentity,
-              isHtml: hasHtml,
-            });
-          }
-          break;
-
-        case "f":
-          if (!messageData) break;
-          e.preventDefault();
-          {
-            const toList = messageData.to_addresses
-              .map((a) => (a.name ? `${a.name} <${a.address}>` : a.address))
-              .join(", ");
-            const hasHtml = !!(messageData.html && messageData.html.trim());
-            useComposeStore.getState().openForward({
-              subject: buildForwardSubject(messageData.subject),
-              body: hasHtml
-                ? buildForwardBodyHtml(messageData.html!, messageData.from_address, messageData.date, messageData.subject, toList)
-                : buildForwardBody(messageData.text, messageData.from_address, messageData.date, messageData.subject, toList),
-              isHtml: hasHtml,
-            });
-          }
-          break;
-
-        case "e":
-          if (activeFolder !== "Archive") {
-            e.preventDefault();
-            moveMessage.mutate({
-              fromFolder: activeFolder,
-              toFolder: "Archive",
-              uid: selectedMessageUid,
-            });
-          }
-          break;
-
-        case "Delete":
-        case "Backspace":
-          e.preventDefault();
-          if (activeFolder === "Trash") {
-            deleteMessage.mutate(
-              { folder: activeFolder, uid: selectedMessageUid },
-            );
-          } else {
-            moveMessage.mutate(
-              {
-                fromFolder: activeFolder,
-                toFolder: "Trash",
-                uid: selectedMessageUid,
-              },
-            );
-          }
-          break;
-
-        case "b":
-          // Snooze: opens the picker in the reading pane's action bar.
-          if (activeFolder !== "Trash") {
-            e.preventDefault();
-            useUiStore.getState().setSnoozeMenuOpen(true);
-          }
-          break;
-
-        case "s": {
-          const currentMsg = folderMessages.find(
-            (m) => m.uid === selectedMessageUid,
-          );
-          if (currentMsg) {
-            const flagged = currentMsg.flags.includes("\\Flagged");
-            updateFlags.mutate({
-              folder: activeFolder,
-              uid: selectedMessageUid,
-              flags: ["\\Flagged"],
-              add: !flagged,
-            });
-          }
-          break;
-        }
-
-        case "u": {
-          const currentMsg = folderMessages.find(
-            (m) => m.uid === selectedMessageUid,
-          );
-          if (currentMsg) {
-            const seen = currentMsg.flags.includes("\\Seen");
-            updateFlags.mutate({
-              folder: activeFolder,
-              uid: selectedMessageUid,
-              flags: ["\\Seen"],
-              add: !seen,
-            });
-          }
-          break;
-        }
-
-        case "j":
-        case "ArrowDown":
-          e.preventDefault();
-          if (hasActiveSearch) {
-            const target = getSearchNavigationTarget("next");
-            if (target) selectSearchResult(target);
-          } else {
-            const currentIndex = folderMessages.findIndex(
-              (m) => m.uid === selectedMessageUid,
-            );
-            if (currentIndex >= 0 && currentIndex < folderMessages.length - 1) {
-              selectMessage(folderMessages[currentIndex + 1].uid);
-              (document.activeElement as HTMLElement)?.blur?.();
-              useUiStore.getState().setKeyboardNav(true);
-            }
-          }
-          break;
-
-        case "k":
-        case "ArrowUp":
-          e.preventDefault();
-          if (hasActiveSearch) {
-            const target = getSearchNavigationTarget("prev");
-            if (target) selectSearchResult(target);
-          } else {
-            const currentIndex = folderMessages.findIndex(
-              (m) => m.uid === selectedMessageUid,
-            );
-            if (currentIndex > 0) {
-              selectMessage(folderMessages[currentIndex - 1].uid);
-              (document.activeElement as HTMLElement)?.blur?.();
-              useUiStore.getState().setKeyboardNav(true);
-            }
-          }
-          break;
+        case "nextInThread":
+        case "prevInThread":
+          return runShortcutHandler("thread", action);
+        case "star":
+          if (runShortcutHandler("reader", "star")) return true;
+          if (row) setFlag(uid, "\\Flagged", !hasFlag(row, "\\Flagged"));
+          return !!row;
+        case "markRead":
+          setFlag(uid, "\\Seen", true);
+          return true;
+        case "markUnread":
+          setFlag(uid, "\\Seen", false);
+          return true;
+        case "toggleRead":
+          if (row) setFlag(uid, "\\Seen", !hasFlag(row, "\\Seen"));
+          return !!row;
+        case "moveTo":
+          ui.setMoveMenuOpen(true);
+          return true;
+        case "label":
+          ui.setTagMenuOpen(true);
+          return true;
+        case "snooze":
+          if (activeFolder === "Trash") return false;
+          ui.setSnoozeMenuOpen(true);
+          return true;
+        case "select":
+          ui.toggleBulkSelect(uid);
+          return true;
+        default:
+          return false;
       }
     }
 
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.defaultPrevented) return;
+      const ui = useUiStore.getState();
+      const searchInput = document.querySelector("[data-search-input]") as HTMLInputElement | null;
+      const inSearchField = !!searchInput && document.activeElement === searchInput;
+      const hasActiveSearch = ui.searchActive && isValidCommittedSearch(normalizeSearchQuery(ui.searchQuery));
+
+      // Arrow keys leave the search field for the results.
+      if (hasActiveSearch && inSearchField && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        searchInput.blur();
+      }
+
+      // Ctrl/⌘+A in search results selects the search text (Rave's own, in every set).
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === "a" && ui.searchActive && searchInput) {
+        e.preventDefault();
+        searchInput.focus();
+        searchInput.select();
+        return;
+      }
+
+      // The shortcut list and the command palette take the keys while open.
+      if (ui.shortcutsOpen || ui.commandPaletteOpen) return;
+      // Enter and Space on a focused button or link press it.
+      if ((e.key === "Enter" || e.key === " ") && isPressable(document.activeElement)) return;
+
+      const result = matcher.match(e, isTypingTarget(document.activeElement));
+      if (result.kind === "pending") {
+        e.preventDefault();
+        return;
+      }
+      if (result.kind === "action" && run(result.action)) e.preventDefault();
+    }
+
     document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [
-    activeFolder,
-    selectedMessageUid,
-    selectMessage,
-    searchActive,
-    clearSearch,
-    setShortcutsOpen,
-    setCommandPaletteOpen,
-    updateFlags,
-    moveMessage,
-    deleteMessage,
-    folderMessages,
-    hasActiveSearch,
-    searchResults,
-    selectSearchResult,
-    getSearchNavigationTarget,
-    messageData,
-    replyIdentity,
-  ]);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      matcher.reset();
+    };
+  }, [matcher]);
 }

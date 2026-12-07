@@ -150,6 +150,8 @@
       "markReadOnOpen": "On open",
       "seconds": "{count}s",
       "keyboard": "Keyboard",
+      "shortcutSet": "Shortcut set",
+      "shortcutSetDescription": "Which keys do what: like Gmail, Outlook or Thunderbird, or no shortcuts at all. Saved with your account.",
       "shortcuts": "Keyboard shortcuts",
       "shortcutsDescription": "Also shown with the ? key.",
       "darkenLightEmails": "Light mail in the dark theme",
@@ -1096,6 +1098,11 @@
         "label": "Sign out",
         "keywords": "log out, logout, sign off"
       },
+      "shortcutSet": {
+        "label": "Shortcut set",
+        "description": "Gmail, Outlook or Thunderbird keys, or off",
+        "keywords": "shortcuts, keyboard, keys, hotkeys, thunderbird, off"
+      },
       "shortcuts": {
         "label": "Keyboard shortcuts",
         "keywords": "hotkeys, keys, keyboard"
@@ -1697,7 +1704,7 @@
     "undoFailed": "Undo failed: {error}",
     "unsnoozeFailed": "Could not unsnooze: {error}",
     "unsnoozed": "Unsnoozed",
-    "withShortcut": "{label} (B)"
+    "withShortcut": "{label} ({key})"
   },
   "tags": {
     "localOnly": "This mail server does not allow tags (IMAP keywords) in this folder. The tag is kept in Rave only; other mail programs won't see it.",
@@ -1902,22 +1909,69 @@
   "shortcuts": {
     "title": "Keyboard Shortcuts",
     "description": "Available keyboard shortcuts for navigating and acting on mail.",
+    "activeSet": "Shortcut set: {name}",
+    "changeSet": "Change",
+    "offTitle": "Keyboard shortcuts are off.",
+    "offHint": "Turn them on in Settings → Reading → Shortcut set: choose Gmail, Outlook or Thunderbird.",
+    "then": "then",
+    "or": "or",
+    "presets": {
+      "gmail": "Gmail",
+      "outlook": "Outlook",
+      "thunderbird": "Thunderbird",
+      "off": "Off"
+    },
+    "groups": {
+      "compose": "Compose",
+      "navigation": "Navigation",
+      "actions": "Actions",
+      "selection": "Selection",
+      "jumping": "Jumping"
+    },
     "actions": {
-      "search": "Search",
+      "compose": "Compose a new message",
+      "reply": "Reply",
+      "replyAll": "Reply all",
+      "forward": "Forward",
+      "send": "Send (while writing)",
+      "next": "Next message (older)",
+      "prev": "Previous message (newer)",
+      "nextInThread": "Next message in the conversation",
+      "prevInThread": "Previous message in the conversation",
+      "open": "Open message",
+      "backToList": "Back to the list / clear search",
+      "search": "Search mail (in Settings: search settings)",
       "commandPalette": "Command palette",
-      "searchSettings": "In Settings: search settings (also the / key)",
-      "compose": "Compose new message",
-      "reply": "Reply to message",
-      "forward": "Forward message",
-      "nextMessage": "Next message",
-      "previousMessage": "Previous message",
-      "archive": "Archive message",
+      "help": "Show keyboard shortcuts",
+      "archive": "Archive",
+      "archivePrev": "Archive and open the newer message",
+      "archiveNext": "Archive and open the older message",
+      "delete": "Delete (move to Trash)",
+      "spam": "Report spam",
+      "undo": "Undo the last action",
+      "star": "Star / unstar",
+      "markRead": "Mark as read",
+      "markUnread": "Mark as unread",
+      "toggleRead": "Mark as read / unread",
+      "moveTo": "Move to folder",
+      "label": "Tags",
       "snooze": "Snooze",
-      "toggleStar": "Toggle star",
-      "toggleRead": "Toggle read/unread",
-      "delete": "Delete / move to trash",
-      "close": "Close panel / clear search",
-      "showReference": "Show this reference"
+      "select": "Select message",
+      "selectAll": "Select all",
+      "selectNone": "Select none",
+      "selectRead": "Select read",
+      "selectUnread": "Select unread",
+      "selectStarred": "Select starred",
+      "selectUnstarred": "Select unstarred",
+      "goInbox": "Go to Inbox",
+      "goStarred": "Go to Starred",
+      "goSnoozed": "Go to Snoozed",
+      "goSent": "Go to Sent",
+      "goDrafts": "Go to Drafts",
+      "goArchive": "Go to Archive",
+      "goMail": "Go to Mail",
+      "goContacts": "Go to Contacts",
+      "goCalendar": "Go to Calendar"
     }
   },
   "shell": {

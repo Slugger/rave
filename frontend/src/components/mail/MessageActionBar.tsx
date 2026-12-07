@@ -54,6 +54,7 @@ import { useJunkSender } from "@/hooks/useFilters";
 import { useSnoozedFolder } from "@/hooks/useSnooze";
 import { SnoozeMenu, useSnoozeWithUndo, useUnsnoozeNow } from "./SnoozeMenu";
 import { useTranslations } from "@/lib/i18n";
+import { rememberUndo, useShortcutHandlers } from "@/lib/shortcuts/handlers";
 
 /** Find the identity whose email matches one of the To/CC addresses. */
 function formatAddressList(addresses: EmailAddress[]): string {
@@ -237,18 +238,16 @@ export function MessageActionBar() {
         onSettled: () => setActionFeedback(null),
         onSuccess: (res) => {
           const newUid = res?.new_uid;
+          const undo = () =>
+            newUid &&
+            moveMessage.mutate(
+              { fromFolder: toFolder, toFolder: folder, uid: newUid },
+              { onError: (e) => toast.error(tt("undoFailed", { error: e.message })) },
+            );
+          if (newUid) rememberUndo(undo);
           toast(label, {
             duration: 5000,
-            action: newUid
-              ? {
-                  label: tc("undo"),
-                  onClick: () =>
-                    moveMessage.mutate(
-                      { fromFolder: toFolder, toFolder: folder, uid: newUid },
-                      { onError: (e) => toast.error(tt("undoFailed", { error: e.message })) },
-                    ),
-                }
-              : undefined,
+            action: newUid ? { label: tc("undo"), onClick: undo } : undefined,
           });
         },
         onError: (e) => toast.error(tt("failed", { error: e.message })),
@@ -267,12 +266,11 @@ export function MessageActionBar() {
     const uid = data.uid;
     const folder = activeFolder;
     let cancelled = false;
+    const undo = () => { cancelled = true; setActionFeedback(null); };
+    rememberUndo(undo);
     toast(tt("permanentlyDeleted"), {
       duration: 5000,
-      action: {
-        label: tc("undo"),
-        onClick: () => { cancelled = true; setActionFeedback(null); },
-      },
+      action: { label: tc("undo"), onClick: undo },
     });
     setTimeout(() => {
       if (cancelled) return;
@@ -351,6 +349,25 @@ export function MessageActionBar() {
       add: !isSeen,
     });
   };
+
+  // The keyboard shortcuts for the open message do what these buttons do.
+  const moveMenuOpen = useUiStore((s) => s.moveMenuOpen);
+  const setMoveMenuOpen = useUiStore((s) => s.setMoveMenuOpen);
+  const tagMenuOpen = useUiStore((s) => s.tagMenuOpen);
+  const setTagMenuOpen = useUiStore((s) => s.setTagMenuOpen);
+  useShortcutHandlers("reader", {
+    reply: () => void handleReply(),
+    replyAll: () => void handleReplyAll(),
+    forward: handleForward,
+    archive: () => {
+      if (data && archiveFolder && activeFolder !== archiveFolder) handleArchive();
+    },
+    delete: handleDelete,
+    spam: () => {
+      if (activeFolder !== "Spam") handleJunk();
+    },
+    star: handleToggleStar,
+  });
 
   return (
     <ActionTooltipProvider>
@@ -490,6 +507,8 @@ export function MessageActionBar() {
             ) : (
               <MoveToFolderMenu
                 currentFolder={activeFolder}
+                open={moveMenuOpen}
+                onOpenChange={setMoveMenuOpen}
                 onMove={(toFolder) => {
                   setActionFeedback("move");
                   moveMessage.mutate(
@@ -508,6 +527,8 @@ export function MessageActionBar() {
       ) : (
         <MoveToFolderMenu
           currentFolder={activeFolder}
+          open={moveMenuOpen}
+          onOpenChange={setMoveMenuOpen}
           onMove={(toFolder) => {
             moveMessage.mutate({ fromFolder: activeFolder, toFolder, uid: data.uid });
           }}
@@ -612,7 +633,7 @@ export function MessageActionBar() {
 
       {/* Tags */}
       {data && (
-        <TagPicker folder={activeFolder} uid={data.uid} />
+        <TagPicker folder={activeFolder} uid={data.uid} open={tagMenuOpen} onOpenChange={setTagMenuOpen} />
       )}
     </AnimatedDiv>
     </ActionTooltipProvider>

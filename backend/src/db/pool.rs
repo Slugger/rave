@@ -316,6 +316,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (83, include_str!("../../migrations/V083__caldav_write.sql")),
     (84, include_str!("../../migrations/V084__graph_calendars.sql")),
     (85, include_str!("../../migrations/V085__message_source_and_quick_filters.sql")),
+    (86, include_str!("../../migrations/V086__keyboard_shortcuts.sql")),
 ];
 
 #[cfg(test)]

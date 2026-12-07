@@ -150,6 +150,8 @@
       "markReadOnOpen": "Bij openen",
       "seconds": "{count} s",
       "keyboard": "Toetsenbord",
+      "shortcutSet": "Sneltoetsenset",
+      "shortcutSetDescription": "Welke toetsen wat doen: zoals in Gmail, Outlook of Thunderbird, of helemaal geen sneltoetsen. Opgeslagen bij je account.",
       "shortcuts": "Sneltoetsen",
       "shortcutsDescription": "Ook te zien met de toets ?.",
       "darkenLightEmails": "Lichte e-mail in het donkere thema",
@@ -1096,6 +1098,11 @@
         "label": "Uitloggen",
         "keywords": "uitloggen, afmelden, log out"
       },
+      "shortcutSet": {
+        "label": "Sneltoetsenset",
+        "description": "Toetsen van Gmail, Outlook of Thunderbird, of uit",
+        "keywords": "sneltoetsen, toetsenbord, toetsen, thunderbird, uit"
+      },
       "shortcuts": {
         "label": "Sneltoetsen",
         "keywords": "sneltoetsen, toetsen, toetsenbord"
@@ -1697,7 +1704,7 @@
     "undoFailed": "Ongedaan maken mislukt: {error}",
     "unsnoozeFailed": "Kan uitstellen niet opheffen: {error}",
     "unsnoozed": "Niet meer uitgesteld",
-    "withShortcut": "{label} (B)"
+    "withShortcut": "{label} ({key})"
   },
   "tags": {
     "localOnly": "Deze mailserver staat geen labels (IMAP-trefwoorden) toe in deze map. Het label wordt alleen in Rave bewaard; andere e-mailprogramma's zien het niet.",
@@ -1902,22 +1909,69 @@
   "shortcuts": {
     "title": "Sneltoetsen",
     "description": "Beschikbare sneltoetsen om te navigeren en met e-mail te werken.",
+    "activeSet": "Set: {name}",
+    "changeSet": "Wijzigen",
+    "offTitle": "Sneltoetsen staan uit.",
+    "offHint": "Zet ze aan in Instellingen → Lezen → Sneltoetsenset: kies Gmail, Outlook of Thunderbird.",
+    "then": "dan",
+    "or": "of",
+    "presets": {
+      "gmail": "Gmail",
+      "outlook": "Outlook",
+      "thunderbird": "Thunderbird",
+      "off": "Uit"
+    },
+    "groups": {
+      "compose": "Opstellen",
+      "navigation": "Navigatie",
+      "actions": "Acties",
+      "selection": "Selectie",
+      "jumping": "Naar"
+    },
     "actions": {
-      "search": "Zoeken",
-      "commandPalette": "Opdrachtpalet",
-      "searchSettings": "In Instellingen: instellingen zoeken (ook de toets /)",
       "compose": "Nieuw bericht opstellen",
-      "reply": "Bericht beantwoorden",
-      "forward": "Bericht doorsturen",
-      "nextMessage": "Volgend bericht",
-      "previousMessage": "Vorig bericht",
-      "archive": "Bericht archiveren",
+      "reply": "Beantwoorden",
+      "replyAll": "Allen beantwoorden",
+      "forward": "Doorsturen",
+      "send": "Verzenden (tijdens het schrijven)",
+      "next": "Volgend bericht (ouder)",
+      "prev": "Vorig bericht (nieuwer)",
+      "nextInThread": "Volgend bericht in het gesprek",
+      "prevInThread": "Vorig bericht in het gesprek",
+      "open": "Bericht openen",
+      "backToList": "Terug naar de lijst / zoekopdracht wissen",
+      "search": "E-mail zoeken (in Instellingen: instellingen zoeken)",
+      "commandPalette": "Opdrachtpalet",
+      "help": "Sneltoetsen tonen",
+      "archive": "Archiveren",
+      "archivePrev": "Archiveren en het nieuwere bericht openen",
+      "archiveNext": "Archiveren en het oudere bericht openen",
+      "delete": "Verwijderen (naar de prullenbak)",
+      "spam": "Als spam melden",
+      "undo": "Laatste actie ongedaan maken",
+      "star": "Ster toevoegen / verwijderen",
+      "markRead": "Markeren als gelezen",
+      "markUnread": "Markeren als ongelezen",
+      "toggleRead": "Markeren als gelezen / ongelezen",
+      "moveTo": "Verplaatsen naar map",
+      "label": "Labels",
       "snooze": "Uitstellen",
-      "toggleStar": "Ster aan/uit",
-      "toggleRead": "Gelezen/ongelezen wisselen",
-      "delete": "Verwijderen / naar prullenbak",
-      "close": "Paneel sluiten / zoekopdracht wissen",
-      "showReference": "Dit overzicht tonen"
+      "select": "Bericht selecteren",
+      "selectAll": "Alles selecteren",
+      "selectNone": "Niets selecteren",
+      "selectRead": "Gelezen selecteren",
+      "selectUnread": "Ongelezen selecteren",
+      "selectStarred": "Met ster selecteren",
+      "selectUnstarred": "Zonder ster selecteren",
+      "goInbox": "Naar Inbox",
+      "goStarred": "Naar Met ster",
+      "goSnoozed": "Naar Uitgesteld",
+      "goSent": "Naar Verzonden",
+      "goDrafts": "Naar Concepten",
+      "goArchive": "Naar Archief",
+      "goMail": "Naar E-mail",
+      "goContacts": "Naar Contacten",
+      "goCalendar": "Naar Agenda"
     }
   },
   "shell": {

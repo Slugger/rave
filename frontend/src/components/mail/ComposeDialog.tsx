@@ -50,6 +50,8 @@ import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { cn } from "@/lib/utils";
 import { useFloatingWindow } from "@/hooks/useFloatingWindow";
 import { useUiStore } from "@/stores/useUiStore";
+import { eventMatchesAny } from "@/lib/shortcuts/engine";
+import { resolveBindings } from "@/lib/shortcuts/presets";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { getMotionTokens } from "@/lib/motion/config";
@@ -740,7 +742,9 @@ export function ComposeDialog() {
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      // Send: the key of the shortcut set (Ctrl/⌘+Enter in all of them; none when shortcuts are off).
+      const preset = useUiStore.getState().shortcutPreset;
+      if (eventMatchesAny(resolveBindings(preset).send, e.nativeEvent)) {
         e.preventDefault();
         handleSend();
       }

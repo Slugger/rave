@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useRef, useEffect, useMemo } from "react";
+import { useCallback, useState, useRef, useEffect, useMemo } from "react";
+import { useMenuKeyboard } from "@/hooks/useMenuKeyboard";
 import { AnimatePresence } from "framer-motion";
 import { FolderInput } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -14,15 +15,27 @@ import { useTranslations } from "@/lib/i18n";
 interface MoveToFolderMenuProps {
   currentFolder: string;
   onMove: (toFolder: string) => void;
+  /** Controlled open state (the move shortcut opens the reading pane's menu). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 export function MoveToFolderMenu({
   currentFolder,
   onMove,
+  open: openProp,
+  onOpenChange,
 }: MoveToFolderMenuProps) {
   const t = useTranslations("moveTo");
-  const [open, setOpen] = useState(false);
+  const [openState, setOpenState] = useState(false);
+  const open = openProp ?? openState;
+  const setOpen = useCallback(
+    (next: boolean) => (onOpenChange ? onOpenChange(next) : setOpenState(next)),
+    [onOpenChange],
+  );
   const containerRef = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setOpen(false), [setOpen]);
+  useMenuKeyboard(containerRef, open, close);
   const { data } = useFolders();
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const menuMotionProps = useMemo(() => createScaleFadeVariants(effectiveAnimationMode), [effectiveAnimationMode]);
@@ -43,14 +56,14 @@ export function MoveToFolderMenu({
     }
     document.addEventListener("mousedown", handleClick);
     return () => document.removeEventListener("mousedown", handleClick);
-  }, [open]);
+  }, [open, setOpen]);
 
   return (
     <div ref={containerRef} className="relative">
       <Button
         variant="ghost"
         size="sm"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => setOpen(!open)}
         className="gap-1.5"
       >
         <FolderInput className="size-4" />
@@ -77,6 +90,7 @@ export function MoveToFolderMenu({
                 <button
                   key={folder.name}
                   type="button"
+                  data-menu-item
                   onClick={() => {
                     onMove(folder.name);
                     setOpen(false);

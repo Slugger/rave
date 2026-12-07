@@ -150,6 +150,8 @@
       "markReadOnOpen": "All'apertura",
       "seconds": "{count} s",
       "keyboard": "Tastiera",
+      "shortcutSet": "Set di scorciatoie",
+      "shortcutSetDescription": "Quali tasti fanno cosa: come in Gmail, Outlook o Thunderbird, oppure nessuna scorciatoia. Salvato con il tuo account.",
       "shortcuts": "Scorciatoie da tastiera",
       "shortcutsDescription": "Mostrate anche con il tasto ?.",
       "darkenLightEmails": "Email chiare nel tema scuro",
@@ -1096,6 +1098,11 @@
         "label": "Esci",
         "keywords": "esci, disconnetti, logout"
       },
+      "shortcutSet": {
+        "label": "Set di scorciatoie",
+        "description": "Tasti di Gmail, Outlook o Thunderbird, oppure disattivate",
+        "keywords": "scorciatoie, tasti rapidi, tastiera, tasti, thunderbird, disattiva"
+      },
       "shortcuts": {
         "label": "Scorciatoie da tastiera",
         "keywords": "tasti rapidi, tasti, tastiera"
@@ -1697,7 +1704,7 @@
     "undoFailed": "Impossibile annullare: {error}",
     "unsnoozeFailed": "Impossibile annullare il posticipo: {error}",
     "unsnoozed": "Posticipo annullato",
-    "withShortcut": "{label} (B)"
+    "withShortcut": "{label} ({key})"
   },
   "tags": {
     "localOnly": "Questo server di posta non consente etichette (parole chiave IMAP) in questa cartella. L'etichetta viene salvata solo in Rave; gli altri programmi di posta non la vedranno.",
@@ -1902,22 +1909,69 @@
   "shortcuts": {
     "title": "Scorciatoie da tastiera",
     "description": "Scorciatoie da tastiera disponibili per navigare e gestire la posta.",
+    "activeSet": "Set: {name}",
+    "changeSet": "Cambia",
+    "offTitle": "Le scorciatoie da tastiera sono disattivate.",
+    "offHint": "Attivale in Impostazioni → Lettura → Set di scorciatoie: scegli Gmail, Outlook o Thunderbird.",
+    "then": "poi",
+    "or": "o",
+    "presets": {
+      "gmail": "Gmail",
+      "outlook": "Outlook",
+      "thunderbird": "Thunderbird",
+      "off": "Disattivate"
+    },
+    "groups": {
+      "compose": "Scrittura",
+      "navigation": "Navigazione",
+      "actions": "Azioni",
+      "selection": "Selezione",
+      "jumping": "Vai a"
+    },
     "actions": {
-      "search": "Cerca",
-      "commandPalette": "Tavolozza comandi",
-      "searchSettings": "In Impostazioni: cerca nelle impostazioni (anche il tasto /)",
-      "compose": "Scrivi nuovo messaggio",
-      "reply": "Rispondi al messaggio",
-      "forward": "Inoltra messaggio",
-      "nextMessage": "Messaggio successivo",
-      "previousMessage": "Messaggio precedente",
-      "archive": "Archivia messaggio",
+      "compose": "Scrivi un nuovo messaggio",
+      "reply": "Rispondi",
+      "replyAll": "Rispondi a tutti",
+      "forward": "Inoltra",
+      "send": "Invia (durante la scrittura)",
+      "next": "Messaggio successivo (più vecchio)",
+      "prev": "Messaggio precedente (più recente)",
+      "nextInThread": "Messaggio successivo della conversazione",
+      "prevInThread": "Messaggio precedente della conversazione",
+      "open": "Apri il messaggio",
+      "backToList": "Torna all'elenco / cancella la ricerca",
+      "search": "Cerca nella posta (in Impostazioni: cerca impostazioni)",
+      "commandPalette": "Tavolozza dei comandi",
+      "help": "Mostra le scorciatoie da tastiera",
+      "archive": "Archivia",
+      "archivePrev": "Archivia e apri il messaggio più recente",
+      "archiveNext": "Archivia e apri il messaggio più vecchio",
+      "delete": "Elimina (sposta nel cestino)",
+      "spam": "Segnala come spam",
+      "undo": "Annulla l'ultima azione",
+      "star": "Aggiungi / rimuovi speciale",
+      "markRead": "Segna come letto",
+      "markUnread": "Segna come da leggere",
+      "toggleRead": "Segna come letto / da leggere",
+      "moveTo": "Sposta nella cartella",
+      "label": "Etichette",
       "snooze": "Posticipa",
-      "toggleStar": "Aggiungi/rimuovi stella",
-      "toggleRead": "Segna come letto/da leggere",
-      "delete": "Elimina / sposta nel cestino",
-      "close": "Chiudi riquadro / cancella ricerca",
-      "showReference": "Mostra questo elenco"
+      "select": "Seleziona il messaggio",
+      "selectAll": "Seleziona tutti",
+      "selectNone": "Deseleziona tutti",
+      "selectRead": "Seleziona letti",
+      "selectUnread": "Seleziona da leggere",
+      "selectStarred": "Seleziona speciali",
+      "selectUnstarred": "Seleziona non speciali",
+      "goInbox": "Vai a Posta in arrivo",
+      "goStarred": "Vai a Speciali",
+      "goSnoozed": "Vai a Posticipata",
+      "goSent": "Vai a Inviata",
+      "goDrafts": "Vai a Bozze",
+      "goArchive": "Vai a Archivio",
+      "goMail": "Vai a Posta",
+      "goContacts": "Vai a Contatti",
+      "goCalendar": "Vai a Calendario"
     }
   },
   "shell": {

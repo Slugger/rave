@@ -12,6 +12,9 @@ pub const DEFAULT_READER_SWIPE_LEFT: &str = "next";
 /// Interface languages: "auto" follows the browser (frontend lib/i18n/languages.ts).
 pub const LANGUAGES: &[&str] = &["auto", "en", "sv", "da", "de", "es", "fi", "fr", "it", "nb", "nl", "pt"];
 pub const DEFAULT_LANGUAGE: &str = "auto";
+/// Keyboard shortcut sets (frontend lib/shortcuts/presets.ts); "off" turns them off.
+pub const KEYBOARD_SHORTCUT_SETS: &[&str] = &["gmail", "outlook", "thunderbird", "off"];
+pub const DEFAULT_KEYBOARD_SHORTCUTS: &str = "gmail";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DisplayPreferences {
@@ -51,6 +54,8 @@ pub struct DisplayPreferences {
     /// Mail designed for a light background in the dark theme, with the
     /// automatic email theme: "dim" (default), "invert" or "show".
     pub light_emails_dark: String,
+    /// The keyboard shortcut set (see KEYBOARD_SHORTCUT_SETS, V086).
+    pub keyboard_shortcuts: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -91,6 +96,8 @@ pub struct UpdateDisplayPreferences {
     #[serde(default)]
     pub archive_by_year: Option<bool>,
     pub light_emails_dark: Option<String>,
+    #[serde(default)]
+    pub keyboard_shortcuts: Option<String>,
 }
 
 fn deserialize_animation_mode_field<'de, D>(
@@ -132,7 +139,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 palette, custom_accent, custom_tint,
                 reading_pane, conversation_view, mark_read_delay,
                 swipe_right, swipe_left, reader_swipe_right, reader_swipe_left,
-                archive_by_year, darken_light_emails
+                archive_by_year, darken_light_emails, keyboard_shortcuts
          FROM display_preferences WHERE id = 1",
         [],
         |row| {
@@ -166,6 +173,10 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 mark_read_delay: row.get::<_, Option<i64>>(17)?.unwrap_or(0),
                 archive_by_year: row.get::<_, Option<i64>>("archive_by_year")?.unwrap_or(1) != 0,
                 light_emails_dark: light_emails_dark_name(row.get::<_, Option<i64>>("darken_light_emails")?.unwrap_or(0)).to_string(),
+                keyboard_shortcuts: row
+                    .get::<_, Option<String>>("keyboard_shortcuts")?
+                    .filter(|v| KEYBOARD_SHORTCUT_SETS.contains(&v.as_str()))
+                    .unwrap_or_else(|| DEFAULT_KEYBOARD_SHORTCUTS.to_string()),
             })
         },
     );
@@ -199,6 +210,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             mark_read_delay: 0,
             archive_by_year: true,
             light_emails_dark: "dim".to_string(),
+            keyboard_shortcuts: DEFAULT_KEYBOARD_SHORTCUTS.to_string(),
         }),
         Err(e) => Err(format!("Failed to get display preferences: {e}")),
     }
@@ -364,6 +376,14 @@ pub fn update_preferences(
         let code = light_emails_dark_code(v).ok_or_else(|| format!("Invalid light_emails_dark: {v}"))?;
         sets.push(format!("darken_light_emails = ?{idx}"));
         values.push(Box::new(code));
+        idx += 1;
+    }
+    if let Some(v) = &data.keyboard_shortcuts {
+        if !KEYBOARD_SHORTCUT_SETS.contains(&v.as_str()) {
+            return Err(format!("Invalid keyboard_shortcuts: {v}"));
+        }
+        sets.push(format!("keyboard_shortcuts = ?{idx}"));
+        values.push(Box::new(v.clone()));
         idx += 1;
     }
     if let Some(v) = data.mark_read_delay {
@@ -1110,4 +1130,20 @@ mod tests {
         assert!(update_preferences(&conn, &UpdateDisplayPreferences { light_emails_dark: Some("bright".into()), ..Default::default() }).is_err());
     }
 
+    #[test]
+    fn keyboard_shortcuts_default_to_gmail_and_round_trip() {
+        let conn = crate::db::pool::open_test_db();
+        assert_eq!(get_preferences(&conn).unwrap().keyboard_shortcuts, "gmail");
+        for v in ["outlook", "thunderbird", "off", "gmail"] {
+            let prefs = update_preferences(&conn, &UpdateDisplayPreferences { keyboard_shortcuts: Some(v.into()), ..Default::default() }).unwrap();
+            assert_eq!(prefs.keyboard_shortcuts, v);
+        }
+        update_preferences(&conn, &UpdateDisplayPreferences { keyboard_shortcuts: Some("outlook".into()), ..Default::default() }).unwrap();
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { theme: Some("dark".into()), ..Default::default() }).unwrap();
+        assert_eq!(prefs.keyboard_shortcuts, "outlook", "other updates leave it alone");
+        for bad in ["vim", "", "Gmail"] {
+            assert!(update_preferences(&conn, &UpdateDisplayPreferences { keyboard_shortcuts: Some(bad.into()), ..Default::default() }).is_err(), "{bad}");
+        }
+        assert_eq!(get_preferences(&conn).unwrap().keyboard_shortcuts, "outlook", "a rejected value changes nothing");
+    }
 }

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderWithIntl } from "@/test/intl";
 import { ReadingSettings } from "../ReadingSettings";
 import { ChangePasswordCard } from "../ChangePasswordCard";
+import { useUiStore } from "@/stores/useUiStore";
 
 const updatePrefs = vi.fn();
 vi.mock("@/hooks/useDisplayPreferences", () => ({
@@ -36,6 +37,16 @@ describe("settings in Swedish", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(toggle);
     expect(updatePrefs).toHaveBeenCalledWith({ archive_by_year: false });
+  });
+
+  it("the shortcut set is a choice saved with the account", () => {
+    renderWithIntl(<ReadingSettings />);
+    const select = screen.getByRole("combobox", { name: "Shortcut set" }) as HTMLSelectElement;
+    expect(select.value).toBe("gmail");
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["Gmail", "Outlook", "Thunderbird", "Off"]);
+    fireEvent.change(select, { target: { value: "thunderbird" } });
+    expect(updatePrefs).toHaveBeenCalledWith({ keyboard_shortcuts: "thunderbird" });
+    expect(useUiStore.getState().shortcutPreset).toBe("thunderbird");
   });
 
   it("Reading tab in English keeps its wording", () => {

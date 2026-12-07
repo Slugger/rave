@@ -5,6 +5,7 @@ import { apiGet, apiPut } from "@/lib/api";
 import type { AnimationMode } from "@/lib/motion/config";
 import type { ReadingPanePosition } from "@/stores/useUiStore";
 import type { ReaderSwipeAction, SwipeAction } from "@/lib/swipe";
+import type { ShortcutPresetId } from "@/lib/shortcuts/presets";
 
 export interface DisplayPreferences {
   density: "compact" | "comfortable";
@@ -40,6 +41,8 @@ export interface DisplayPreferences {
   archive_by_year?: boolean;
   /** Automatic email theme, light-designed mail in the dark app theme: dim (default), invert or show. */
   light_emails_dark?: "dim" | "invert" | "show";
+  /** Keyboard shortcut set: gmail (default), outlook, thunderbird or off. */
+  keyboard_shortcuts?: ShortcutPresetId;
 }
 
 interface UpdateDisplayPreferences {
@@ -68,6 +71,7 @@ interface UpdateDisplayPreferences {
   archive_by_year?: boolean;
   /** Automatic email theme, light-designed mail in the dark app theme: dim (default), invert or show. */
   light_emails_dark?: "dim" | "invert" | "show";
+  keyboard_shortcuts?: ShortcutPresetId;
 }
 
 /** Tabs shown next to Mail on phones until the user chooses (Settings › Mobile). */

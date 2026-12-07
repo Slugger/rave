@@ -1,6 +1,7 @@
 "use client";
 
 import { appLocale } from "@/lib/dateLocale";
+import { useShortcutHandlers } from "@/lib/shortcuts/handlers";
 import { useTranslations } from "@/lib/i18n";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { ChevronDown, ChevronRight, Paperclip } from "lucide-react";
@@ -125,6 +126,17 @@ export function ThreadView({ thread, currentUid, currentFolder }: ThreadViewProp
   };
   const scrollRef = useRef<HTMLDivElement>(null);
   const currentRef = useRef<HTMLButtonElement>(null);
+
+  // n / p (Gmail): the next or previous message of the conversation, in the order shown.
+  const stepInThread = (step: 1 | -1) => {
+    const i = tree.findIndex(({ msg }) => isCurrentMsg(msg));
+    const target = i >= 0 ? tree[i + step]?.msg : undefined;
+    if (target) openMessage(target);
+  };
+  useShortcutHandlers("thread", {
+    nextInThread: () => stepInThread(1),
+    prevInThread: () => stepInThread(-1),
+  });
 
   // Auto-scroll to the current message when the thread loads.
   useEffect(() => {

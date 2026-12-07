@@ -150,6 +150,8 @@
       "markReadOnOpen": "Ved åbning",
       "seconds": "{count} s",
       "keyboard": "Tastatur",
+      "shortcutSet": "Genvejssæt",
+      "shortcutSetDescription": "Hvilke taster der gør hvad: som i Gmail, Outlook eller Thunderbird, eller ingen genveje. Gemmes med din konto.",
       "shortcuts": "Tastaturgenveje",
       "shortcutsDescription": "Vises også med tasten ?.",
       "darkenLightEmails": "Lyse mails i det mørke tema",
@@ -1096,6 +1098,11 @@
         "label": "Log ud",
         "keywords": "log ud, logout, afmeld"
       },
+      "shortcutSet": {
+        "label": "Genvejssæt",
+        "description": "Taster som i Gmail, Outlook eller Thunderbird, eller fra",
+        "keywords": "genveje, tastaturgenveje, tastatur, taster, thunderbird, fra"
+      },
       "shortcuts": {
         "label": "Tastaturgenveje",
         "keywords": "genvejstaster, taster, tastatur"
@@ -1697,7 +1704,7 @@
     "undoFailed": "Kunne ikke fortryde: {error}",
     "unsnoozeFailed": "Kunne ikke fortryde udsættelse: {error}",
     "unsnoozed": "Udsættelse fortrudt",
-    "withShortcut": "{label} (B)"
+    "withShortcut": "{label} ({key})"
   },
   "tags": {
     "localOnly": "Denne mailserver tillader ikke etiketter (IMAP-nøgleord) i denne mappe. Etiketten gemmes kun i Rave; andre mailprogrammer kan ikke se den.",
@@ -1902,22 +1909,69 @@
   "shortcuts": {
     "title": "Tastaturgenveje",
     "description": "Tastaturgenveje til at navigere og håndtere mail.",
+    "activeSet": "Sæt: {name}",
+    "changeSet": "Skift",
+    "offTitle": "Tastaturgenvejene er slået fra.",
+    "offHint": "Slå dem til under Indstillinger → Læsning → Genvejssæt: vælg Gmail, Outlook eller Thunderbird.",
+    "then": "derefter",
+    "or": "eller",
+    "presets": {
+      "gmail": "Gmail",
+      "outlook": "Outlook",
+      "thunderbird": "Thunderbird",
+      "off": "Fra"
+    },
+    "groups": {
+      "compose": "Skriv",
+      "navigation": "Navigation",
+      "actions": "Handlinger",
+      "selection": "Markering",
+      "jumping": "Gå til"
+    },
     "actions": {
-      "search": "Søg",
+      "compose": "Skriv en ny besked",
+      "reply": "Svar",
+      "replyAll": "Svar alle",
+      "forward": "Videresend",
+      "send": "Send (mens du skriver)",
+      "next": "Næste besked (ældre)",
+      "prev": "Forrige besked (nyere)",
+      "nextInThread": "Næste besked i samtalen",
+      "prevInThread": "Forrige besked i samtalen",
+      "open": "Åbn beskeden",
+      "backToList": "Tilbage til listen / ryd søgningen",
+      "search": "Søg i mail (i Indstillinger: søg i indstillinger)",
       "commandPalette": "Kommandopalet",
-      "searchSettings": "I Indstillinger: søg i indstillinger (også tasten /)",
-      "compose": "Skriv ny besked",
-      "reply": "Besvar besked",
-      "forward": "Videresend besked",
-      "nextMessage": "Næste besked",
-      "previousMessage": "Forrige besked",
-      "archive": "Arkivér besked",
+      "help": "Vis tastaturgenveje",
+      "archive": "Arkivér",
+      "archivePrev": "Arkivér og åbn den nyere besked",
+      "archiveNext": "Arkivér og åbn den ældre besked",
+      "delete": "Slet (flyt til papirkurven)",
+      "spam": "Rapportér spam",
+      "undo": "Fortryd den seneste handling",
+      "star": "Stjernemarkér / fjern stjerne",
+      "markRead": "Markér som læst",
+      "markUnread": "Markér som ulæst",
+      "toggleRead": "Markér som læst / ulæst",
+      "moveTo": "Flyt til mappe",
+      "label": "Etiketter",
       "snooze": "Udsæt",
-      "toggleStar": "Stjernemarkér/fjern stjerne",
-      "toggleRead": "Markér som læst/ulæst",
-      "delete": "Slet/flyt til papirkurven",
-      "close": "Luk panel/ryd søgning",
-      "showReference": "Vis denne oversigt"
+      "select": "Markér beskeden",
+      "selectAll": "Markér alle",
+      "selectNone": "Fjern markering",
+      "selectRead": "Markér læste",
+      "selectUnread": "Markér ulæste",
+      "selectStarred": "Markér stjernemarkerede",
+      "selectUnstarred": "Markér ikke-stjernemarkerede",
+      "goInbox": "Gå til Indbakke",
+      "goStarred": "Gå til Stjernemarkeret",
+      "goSnoozed": "Gå til Udsat",
+      "goSent": "Gå til Sendt",
+      "goDrafts": "Gå til Kladder",
+      "goArchive": "Gå til Arkiv",
+      "goMail": "Gå til Mail",
+      "goContacts": "Gå til Kontakter",
+      "goCalendar": "Gå til Kalender"
     }
   },
   "shell": {

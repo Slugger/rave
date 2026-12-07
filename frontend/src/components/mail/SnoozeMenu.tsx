@@ -16,6 +16,8 @@ import {
 import { cn } from "@/lib/utils";
 import { DateTimeField } from "@/components/calendar/DateTimeField";
 import { translate, useTranslations } from "@/lib/i18n";
+import { rememberUndo } from "@/lib/shortcuts/handlers";
+import { shortcutHint, useShortcutBindings } from "@/lib/shortcuts/useShortcutBindings";
 
 /** The quick picks and a custom date and time. */
 export function SnoozePicker({ onPick }: { onPick: (at: Date) => void }) {
@@ -99,6 +101,7 @@ export function SnoozeMenu({
 }) {
   const t = useTranslations("snooze");
   const label = labelProp ?? t("snooze");
+  const snoozeKey = shortcutHint(useShortcutBindings(), "snooze");
   const ref = useRef<HTMLDivElement>(null);
   const button = (
     <Button
@@ -136,7 +139,7 @@ export function SnoozeMenu({
 
   return (
     <div ref={ref} className="relative">
-      {withTooltip ? <ActionTooltip label={t("withShortcut", { label })}>{button}</ActionTooltip> : button}
+      {withTooltip ? <ActionTooltip label={snoozeKey ? t("withShortcut", { label, key: snoozeKey }) : label}>{button}</ActionTooltip> : button}
       {open && !disabled ? (
         <div className="absolute left-0 top-full z-50 mt-1 min-w-[220px] rounded-md border border-border bg-popover shadow-md">
           <SnoozePicker
@@ -166,18 +169,15 @@ export function useSnoozeWithUndo(): (folder: string, uids: number[], until: Dat
           onSuccess: (res) => {
             onDone?.();
             const t = translate("snooze");
+            const undo = () =>
+              unsnooze.mutate(
+                { messageIds: res.message_ids },
+                { onError: (e) => toast.error(translate("snooze")("undoFailed", { error: e.message })) },
+              );
+            if (res.message_ids.length) rememberUndo(undo);
             toast(t("snoozedUntil", { time: formatSnoozeTime(until) }), {
               duration: 5000,
-              action: res.message_ids.length
-                ? {
-                    label: translate("common")("undo"),
-                    onClick: () =>
-                      unsnooze.mutate(
-                        { messageIds: res.message_ids },
-                        { onError: (e) => toast.error(translate("snooze")("undoFailed", { error: e.message })) },
-                      ),
-                  }
-                : undefined,
+              action: res.message_ids.length ? { label: translate("common")("undo"), onClick: undo } : undefined,
             });
           },
           onError: (e) => toast.error(translate("snooze")("snoozeFailed", { error: e.message })),

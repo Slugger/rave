@@ -12,6 +12,7 @@ import { applyPalette, type PaletteId, type Tint } from "@/lib/palette";
 import { applyConversationView } from "@/lib/layoutPrefs";
 import { getI18nState, setLanguagePref } from "@/lib/i18n/runtime";
 import { isLanguagePref } from "@/lib/i18n/languages";
+import { DEFAULT_SHORTCUT_PRESET, isShortcutPreset } from "@/lib/shortcuts/presets";
 
 function applyTheme(theme: ThemeMode) {
   const root = document.documentElement;
@@ -81,6 +82,13 @@ export function PreferencesLoader() {
   useEffect(() => {
     if (markReadDelay !== undefined) useUiStore.getState().setMarkReadDelay(markReadDelay);
   }, [markReadDelay]);
+
+  // The keyboard shortcut set follows the account to every device.
+  const shortcutPreset = data?.keyboard_shortcuts;
+  useEffect(() => {
+    if (shortcutPreset === undefined) return;
+    useUiStore.getState().setShortcutPreset(isShortcutPreset(shortcutPreset) ? shortcutPreset : DEFAULT_SHORTCUT_PRESET);
+  }, [shortcutPreset]);
 
   useEffect(() => {
     if (!data) return;

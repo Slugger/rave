@@ -150,6 +150,8 @@
       "markReadOnOpen": "À l’ouverture",
       "seconds": "{count} s",
       "keyboard": "Clavier",
+      "shortcutSet": "Jeu de raccourcis",
+      "shortcutSetDescription": "Quelles touches font quoi : comme dans Gmail, Outlook ou Thunderbird, ou aucun raccourci. Enregistré avec votre compte.",
       "shortcuts": "Raccourcis clavier",
       "shortcutsDescription": "Également affichés avec la touche ?.",
       "darkenLightEmails": "E-mails clairs en thème sombre",
@@ -1096,6 +1098,11 @@
         "label": "Se déconnecter",
         "keywords": "déconnexion, se déconnecter, quitter"
       },
+      "shortcutSet": {
+        "label": "Jeu de raccourcis",
+        "description": "Touches de Gmail, Outlook ou Thunderbird, ou désactivés",
+        "keywords": "raccourcis, clavier, touches, thunderbird, désactiver"
+      },
       "shortcuts": {
         "label": "Raccourcis clavier",
         "keywords": "raccourcis, touches, clavier"
@@ -1697,7 +1704,7 @@
     "undoFailed": "Échec de l’annulation : {error}",
     "unsnoozeFailed": "Impossible de sortir de l’attente : {error}",
     "unsnoozed": "Sorti de l’attente",
-    "withShortcut": "{label} (B)"
+    "withShortcut": "{label} ({key})"
   },
   "tags": {
     "localOnly": "Ce serveur de messagerie n’autorise pas les étiquettes (mots-clés IMAP) dans ce dossier. L’étiquette est conservée uniquement dans Rave ; les autres logiciels de messagerie ne la verront pas.",
@@ -1902,22 +1909,69 @@
   "shortcuts": {
     "title": "Raccourcis clavier",
     "description": "Raccourcis clavier disponibles pour naviguer et agir sur les e-mails.",
+    "activeSet": "Jeu : {name}",
+    "changeSet": "Modifier",
+    "offTitle": "Les raccourcis clavier sont désactivés.",
+    "offHint": "Activez-les dans Paramètres → Lecture → Jeu de raccourcis : choisissez Gmail, Outlook ou Thunderbird.",
+    "then": "puis",
+    "or": "ou",
+    "presets": {
+      "gmail": "Gmail",
+      "outlook": "Outlook",
+      "thunderbird": "Thunderbird",
+      "off": "Désactivés"
+    },
+    "groups": {
+      "compose": "Rédaction",
+      "navigation": "Navigation",
+      "actions": "Actions",
+      "selection": "Sélection",
+      "jumping": "Accès rapide"
+    },
     "actions": {
-      "search": "Rechercher",
+      "compose": "Nouveau message",
+      "reply": "Répondre",
+      "replyAll": "Répondre à tous",
+      "forward": "Transférer",
+      "send": "Envoyer (pendant la rédaction)",
+      "next": "Message suivant (plus ancien)",
+      "prev": "Message précédent (plus récent)",
+      "nextInThread": "Message suivant de la conversation",
+      "prevInThread": "Message précédent de la conversation",
+      "open": "Ouvrir le message",
+      "backToList": "Retour à la liste / effacer la recherche",
+      "search": "Rechercher dans les e-mails (dans les Paramètres : rechercher un paramètre)",
       "commandPalette": "Palette de commandes",
-      "searchSettings": "Dans les Paramètres : rechercher un paramètre (aussi la touche /)",
-      "compose": "Écrire un nouveau message",
-      "reply": "Répondre au message",
-      "forward": "Transférer le message",
-      "nextMessage": "Message suivant",
-      "previousMessage": "Message précédent",
-      "archive": "Archiver le message",
+      "help": "Afficher les raccourcis clavier",
+      "archive": "Archiver",
+      "archivePrev": "Archiver et ouvrir le message plus récent",
+      "archiveNext": "Archiver et ouvrir le message plus ancien",
+      "delete": "Supprimer (mettre à la corbeille)",
+      "spam": "Signaler comme spam",
+      "undo": "Annuler la dernière action",
+      "star": "Suivre / ne plus suivre",
+      "markRead": "Marquer comme lu",
+      "markUnread": "Marquer comme non lu",
+      "toggleRead": "Marquer comme lu / non lu",
+      "moveTo": "Déplacer vers un dossier",
+      "label": "Étiquettes",
       "snooze": "Mettre en attente",
-      "toggleStar": "Suivre / ne plus suivre",
-      "toggleRead": "Marquer comme lu/non lu",
-      "delete": "Supprimer / placer dans la corbeille",
-      "close": "Fermer le panneau / effacer la recherche",
-      "showReference": "Afficher cette aide"
+      "select": "Sélectionner le message",
+      "selectAll": "Tout sélectionner",
+      "selectNone": "Ne rien sélectionner",
+      "selectRead": "Sélectionner les lus",
+      "selectUnread": "Sélectionner les non lus",
+      "selectStarred": "Sélectionner les suivis",
+      "selectUnstarred": "Sélectionner les non suivis",
+      "goInbox": "Aller à Boîte de réception",
+      "goStarred": "Aller à Suivis",
+      "goSnoozed": "Aller à En attente",
+      "goSent": "Aller à Envoyés",
+      "goDrafts": "Aller à Brouillons",
+      "goArchive": "Aller à Archives",
+      "goMail": "Aller à E-mails",
+      "goContacts": "Aller à Contacts",
+      "goCalendar": "Aller à Agenda"
     }
   },
   "shell": {

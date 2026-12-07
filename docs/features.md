@@ -77,7 +77,9 @@ More in [attachment search](attachment-search.md).
   service, or *Save as PDF*).
 - Quick filters above the message list: *Unread*, *Starred* and *Attachments*, alone or together,
   in any folder, year of the archive or account's inbox.
-- Stars, snooze, undo, keyboard shortcuts, and several accounts side by side.
+- Stars, snooze, undo, and several accounts side by side.
+- [Keyboard shortcuts](keyboard-shortcuts.md) in three sets, like Outlook on the web offers:
+  Gmail's (the default), Outlook's or Thunderbird's, or none. `?` shows the keys of the set in use.
 - Light and dark themes in seven colour palettes (Rave, Nordic, Forest, Ocean, Rosé, Graphite and
   High contrast), or a custom one from your own accent colour and a warm, neutral or cool tone.
 

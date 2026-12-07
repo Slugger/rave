@@ -150,6 +150,8 @@
       "markReadOnOpen": "När det öppnas",
       "seconds": "{count} s",
       "keyboard": "Tangentbord",
+      "shortcutSet": "Kortkommandon",
+      "shortcutSetDescription": "Vilka tangenter som gör vad: som i Gmail, Outlook eller Thunderbird, eller inga kortkommandon alls. Sparas med ditt konto.",
       "shortcuts": "Kortkommandon",
       "shortcutsDescription": "Visas också med tangenten ?.",
       "darkenLightEmails": "Ljusa mejl i mörkt tema",
@@ -1096,6 +1098,11 @@
         "label": "Logga ut",
         "keywords": "logga ut, utloggning"
       },
+      "shortcutSet": {
+        "label": "Kortkommandon",
+        "description": "Tangenter som i Gmail, Outlook eller Thunderbird, eller av",
+        "keywords": "kortkommandon, snabbkommandon, tangentbord, tangenter, thunderbird, av"
+      },
       "shortcuts": {
         "label": "Kortkommandon",
         "keywords": "snabbkommandon, tangenter, tangentbord"
@@ -1697,7 +1704,7 @@
     "undoFailed": "Det gick inte att ångra: {error}",
     "unsnoozeFailed": "Det gick inte att avsluta snooze: {error}",
     "unsnoozed": "Snooze avslutad",
-    "withShortcut": "{label} (B)"
+    "withShortcut": "{label} ({key})"
   },
   "tags": {
     "localOnly": "E-postservern tillåter inte etiketter (IMAP-nyckelord) i den här mappen. Etiketten sparas bara i Rave; andra e-postprogram ser den inte.",
@@ -1902,22 +1909,69 @@
   "shortcuts": {
     "title": "Kortkommandon",
     "description": "Kortkommandon för att navigera och hantera e-post.",
+    "activeSet": "Uppsättning: {name}",
+    "changeSet": "Ändra",
+    "offTitle": "Kortkommandona är avstängda.",
+    "offHint": "Slå på dem i Inställningar → Läsning → Kortkommandon: välj Gmail, Outlook eller Thunderbird.",
+    "then": "sedan",
+    "or": "eller",
+    "presets": {
+      "gmail": "Gmail",
+      "outlook": "Outlook",
+      "thunderbird": "Thunderbird",
+      "off": "Av"
+    },
+    "groups": {
+      "compose": "Skriva",
+      "navigation": "Navigering",
+      "actions": "Åtgärder",
+      "selection": "Markering",
+      "jumping": "Gå till"
+    },
     "actions": {
-      "search": "Sök",
+      "compose": "Skriv ett nytt meddelande",
+      "reply": "Svara",
+      "replyAll": "Svara alla",
+      "forward": "Vidarebefordra",
+      "send": "Skicka (när du skriver)",
+      "next": "Nästa meddelande (äldre)",
+      "prev": "Föregående meddelande (nyare)",
+      "nextInThread": "Nästa meddelande i konversationen",
+      "prevInThread": "Föregående meddelande i konversationen",
+      "open": "Öppna meddelandet",
+      "backToList": "Tillbaka till listan / rensa sökningen",
+      "search": "Sök e-post (i Inställningar: sök inställningar)",
       "commandPalette": "Kommandopalett",
-      "searchSettings": "I Inställningar: sök bland inställningarna (även tangenten /)",
-      "compose": "Skriv nytt meddelande",
-      "reply": "Svara på meddelandet",
-      "forward": "Vidarebefordra meddelandet",
-      "nextMessage": "Nästa meddelande",
-      "previousMessage": "Föregående meddelande",
-      "archive": "Arkivera meddelandet",
+      "help": "Visa kortkommandon",
+      "archive": "Arkivera",
+      "archivePrev": "Arkivera och öppna det nyare meddelandet",
+      "archiveNext": "Arkivera och öppna det äldre meddelandet",
+      "delete": "Ta bort (flytta till papperskorgen)",
+      "spam": "Rapportera skräppost",
+      "undo": "Ångra senaste åtgärden",
+      "star": "Stjärnmärk / ta bort stjärna",
+      "markRead": "Markera som läst",
+      "markUnread": "Markera som oläst",
+      "toggleRead": "Markera som läst / oläst",
+      "moveTo": "Flytta till mapp",
+      "label": "Etiketter",
       "snooze": "Snooza",
-      "toggleStar": "Stjärnmärk/ta bort stjärna",
-      "toggleRead": "Markera som läst/oläst",
-      "delete": "Ta bort/flytta till papperskorgen",
-      "close": "Stäng panelen/rensa sökningen",
-      "showReference": "Visa den här listan"
+      "select": "Markera meddelandet",
+      "selectAll": "Markera alla",
+      "selectNone": "Avmarkera alla",
+      "selectRead": "Markera lästa",
+      "selectUnread": "Markera olästa",
+      "selectStarred": "Markera stjärnmärkta",
+      "selectUnstarred": "Markera ej stjärnmärkta",
+      "goInbox": "Gå till Inkorg",
+      "goStarred": "Gå till Stjärnmärkta",
+      "goSnoozed": "Gå till Snoozade",
+      "goSent": "Gå till Skickat",
+      "goDrafts": "Gå till Utkast",
+      "goArchive": "Gå till Arkiv",
+      "goMail": "Gå till E-post",
+      "goContacts": "Gå till Kontakter",
+      "goCalendar": "Gå till Kalender"
     }
   },
   "shell": {

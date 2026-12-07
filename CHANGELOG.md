@@ -8,6 +8,20 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Keyboard shortcut sets** ([keyboard-shortcuts.md](docs/keyboard-shortcuts.md)): Settings →
+  Reading → *Shortcut set*: **Gmail** (default), **Outlook**, **Thunderbird** or **Off**, saved with
+  the account (`keyboard_shortcuts` in the display preferences, migration V086), so every device
+  follows it. The Gmail set follows Gmail's list where Rave has the feature: `a` reply all, `#`
+  delete, `!` spam, `z` undo (the last action that offered Undo), Shift+I / Shift+U read and
+  unread, `o`/Enter open, `u` back to the list, `/` search, `v` move, `l` tags, `[` / `]` archive
+  and go on, `n` / `p` within a conversation, `x` and `*a`, `*n`, `*r`, `*u`, `*s`, `*t` selection,
+  `g i/s/b/t/d/a/c/k` to jump. With messages selected, the action keys act on the selection. The
+  actions are defined once and each set is a map of keys (two-key sequences with a 1.5 s timeout,
+  modifiers), which drives both the key handler and the `?` list, so the list always shows the
+  real keys (grouped like Gmail's, scrollable, Ctrl or ⌘ by platform, the set's name and a link to
+  change it; under Off it says how to turn them on). The Move to and Tags menus open from the
+  keyboard and are used with the arrow keys. Room for per-action overrides is there; no rebinding
+  UI yet.
 - **Inbox per account** ([features.md](docs/features.md#connected-accounts)): Inbox in the folder
   list gets an expander (only when connected accounts deliver into the inbox) with the mailbox's
   own address (mail that arrived directly) and each such account (short name and provider icon),
@@ -24,7 +38,6 @@ version may change configuration or behaviour. Details of each change are in
   server (`unread=1`, `flagged=1`, `has_attachment=1` on the list endpoint) with paging and counts
   right, from the cached flags and the BODYSTRUCTURE attachment flag (partial indexes for Starred
   and Attachments). In the URL (`filter=unread,flagged`); opening another folder clears them.
-  (`u` already toggles read, so there is no shortcut.)
 - **Self-signed servers for other accounts, e.g. Proton Mail Bridge** ([other-accounts.md](docs/other-accounts.md#proton-mail-bridge)):
   `TLS_CA_CERT_PATH` is now also trusted (besides the system roots, host names still checked) for
   fetching from other accounts (TLS and STARTTLS) and for identities sending through another SMTP
@@ -113,6 +126,9 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- **`u` goes back to the list in the Gmail set** (as in Gmail) instead of toggling read; read
+  and unread are Shift+I and Shift+U. The Thunderbird set toggles read with `m`. The `?` list no
+  longer has the separate "In Settings: search settings" row: the search row says it.
 - **The public demo shows what it refuses instead of hiding it**: Add account on Settings →
   Accounts, Add calendar account (CalDAV) and Add subscription, Attach files and Insert image in
   compose, vCard import, signing in to another mailbox in the account switcher, and the tag jobs

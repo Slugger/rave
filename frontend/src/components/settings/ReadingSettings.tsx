@@ -8,7 +8,8 @@ import { useDisplayPreferences, useUpdateDisplayPreferences } from "@/hooks/useD
 import { Switch } from "@/components/ui/switch";
 import { useLayoutPrefs } from "@/hooks/useLayoutPrefs";
 import { useTranslations } from "@/lib/i18n";
-import { ResetButton, SegmentedControl, SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
+import { ResetButton, SegmentedControl, SettingsLoading, SettingsPage, SettingsRow, SettingsSection, selectClass } from "./SettingsUi";
+import { DEFAULT_SHORTCUT_PRESET, SHORTCUT_PRESETS, isShortcutPreset, type ShortcutPresetId } from "@/lib/shortcuts/presets";
 
 /** Mark-as-read choices: seconds, 0 = when opened, -1 = never. */
 const MARK_READ_SECONDS = [2, 5, 10];
@@ -22,6 +23,12 @@ export function ReadingSettings() {
   const emailDim = useEmailDim();
   const tt = useTranslations("time");
   const tc = useTranslations("common");
+  const ts = useTranslations("shortcuts");
+  const setShortcutPreset = (preset: ShortcutPresetId) => {
+    // At once on this device; saved with the account for the others.
+    useUiStore.getState().setShortcutPreset(preset);
+    updatePrefs.mutate({ keyboard_shortcuts: preset });
+  };
   const markReadOptions = [
     { value: "0", label: t("markReadOnOpen") },
     ...MARK_READ_SECONDS.map((s) => ({ value: String(s), label: t("seconds", { count: s }) })),
@@ -35,6 +42,7 @@ export function ReadingSettings() {
     if (prefs?.archive_by_year === false) updatePrefs.mutate({ archive_by_year: true });
     if (prefs?.light_emails_dark && prefs.light_emails_dark !== "dim") updatePrefs.mutate({ light_emails_dark: "dim" });
     setEmailDim(DEFAULT_EMAIL_DIM);
+    if (prefs?.keyboard_shortcuts && prefs.keyboard_shortcuts !== DEFAULT_SHORTCUT_PRESET) setShortcutPreset(DEFAULT_SHORTCUT_PRESET);
   };
 
   if (isLoading) return <SettingsLoading label={t("loading")} />;
@@ -113,6 +121,22 @@ export function ReadingSettings() {
       </SettingsSection>
 
       <SettingsSection title={t("keyboard")}>
+        <SettingsRow id="setting-shortcut-set" label={t("shortcutSet")} description={t("shortcutSetDescription")}>
+          <select
+            aria-label={t("shortcutSet")}
+            value={isShortcutPreset(prefs.keyboard_shortcuts) ? prefs.keyboard_shortcuts : DEFAULT_SHORTCUT_PRESET}
+            onChange={(e) => {
+              if (isShortcutPreset(e.target.value)) setShortcutPreset(e.target.value);
+            }}
+            className={selectClass}
+          >
+            {SHORTCUT_PRESETS.map((p) => (
+              <option key={p} value={p}>
+                {ts(`presets.${p}`)}
+              </option>
+            ))}
+          </select>
+        </SettingsRow>
         <SettingsRow id="setting-shortcuts" label={t("shortcuts")} description={t("shortcutsDescription")}>
           <Button variant="outline" size="sm" onClick={() => useUiStore.getState().setShortcutsOpen(true)}>
             <Keyboard className="size-4" /> {tc("show")}

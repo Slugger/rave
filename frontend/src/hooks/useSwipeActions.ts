@@ -11,6 +11,7 @@ import { useReportHam, useReportSpam } from "@/hooks/useSpamReport";
 import { useSnoozedFolder } from "@/hooks/useSnooze";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { useSnoozeWithUndo } from "@/components/mail/SnoozeMenu";
+import { rememberUndo } from "@/lib/shortcuts/handlers";
 import {
   DEFAULT_SWIPE_LEFT,
   DEFAULT_SWIPE_RIGHT,
@@ -105,21 +106,18 @@ export function useSwipeActions(): {
       }
       const newUids = results.flatMap((r) => (r.status === "fulfilled" && r.value?.new_uid ? [r.value.new_uid] : []));
       if (newUids.length === 0 && failed) return;
+      const undo = () => {
+        for (const uid of newUids) {
+          undoExtra?.(uid);
+          move({ fromFolder: toFolder, toFolder: from, uid }).catch((e: Error) =>
+            toast.error(translate("mailList")("undoFailed", { error: e.message })),
+          );
+        }
+      };
+      if (newUids.length) rememberUndo(undo);
       toast(label, {
         duration: 5000,
-        action: newUids.length
-          ? {
-              label: translate("common")("undo"),
-              onClick: () => {
-                for (const uid of newUids) {
-                  undoExtra?.(uid);
-                  move({ fromFolder: toFolder, toFolder: from, uid }).catch((e: Error) =>
-                    toast.error(translate("mailList")("undoFailed", { error: e.message })),
-                  );
-                }
-              },
-            }
-          : undefined,
+        action: newUids.length ? { label: translate("common")("undo"), onClick: undo } : undefined,
       });
     },
     [move],

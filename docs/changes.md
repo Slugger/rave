@@ -118,6 +118,12 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 
 *In the app*
 
+- **Keyboard shortcut sets** ([keyboard-shortcuts.md](keyboard-shortcuts.md)): Gmail (default),
+  Outlook or Thunderbird keys, or none (Settings → Reading, saved with the account). Actions are
+  defined once (`lib/shortcuts/presets.ts`); a set maps them to keys, including two-key sequences
+  (`lib/shortcuts/engine.ts`), and drives both the key handler and the `?` list. Keys for what an
+  action bar does run that bar's own code (`lib/shortcuts/handlers.ts`), so a key and its button
+  behave the same, Undo included.
 - **Unread count on the app icon on Linux**: Chrome ignores web app badges there;
   [`contrib/linux-badge`](../contrib/linux-badge) shows it on the icon in Dash to Panel, Dash to
   Dock, Plank or KDE. It asks Rave with an app token (`--rave`), or counts over IMAP (IDLE) itself.

@@ -1,0 +1,74 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { mockUiState } = vi.hoisted(() => ({
+  mockUiState: {
+    shortcutsOpen: true,
+    effectiveAnimationMode: "off" as const,
+    shortcutPreset: "gmail" as "gmail" | "outlook" | "thunderbird" | "off",
+    setShortcutsOpen: vi.fn(),
+    setViewMode: vi.fn(),
+    setSettingsTab: vi.fn(),
+  },
+}));
+
+vi.mock("@/stores/useUiStore", () => {
+  const useUiStore = (selector: (state: typeof mockUiState) => unknown) => selector(mockUiState);
+  useUiStore.getState = () => mockUiState;
+  return { useUiStore };
+});
+
+import { KeyboardShortcuts } from "../KeyboardShortcuts";
+
+const row = (action: string) => document.querySelector(`[data-shortcut-action="${action}"]`) as HTMLElement | null;
+const keysOf = (action: string) => Array.from(row(action)?.querySelectorAll("kbd") ?? []).map((k) => k.textContent);
+
+describe("KeyboardShortcuts dialog", () => {
+  beforeEach(() => {
+    mockUiState.shortcutPreset = "gmail";
+    mockUiState.setShortcutsOpen.mockClear();
+  });
+
+  it("shows the Gmail set's keys, grouped", () => {
+    render(<KeyboardShortcuts />);
+    expect(screen.getByTestId("shortcut-set-name").textContent).toBe("Shortcut set: Gmail");
+    for (const group of ["Compose", "Navigation", "Actions", "Selection", "Jumping"]) {
+      expect(screen.getByRole("heading", { name: group })).toBeTruthy();
+    }
+    expect(keysOf("backToList")).toEqual(["U", "Esc"]);
+    expect(keysOf("markRead")).toEqual(["Shift", "I"]);
+    expect(keysOf("goInbox")).toEqual(["G", "I"]);
+    expect(within(row("goInbox")!).getByText("then")).toBeTruthy();
+    expect(keysOf("send")).toEqual(["Ctrl", "Enter"]);
+    // The settings search is part of the search row now.
+    expect(within(row("search")!).getByText(/in Settings: search settings/)).toBeTruthy();
+    // Thunderbird's toggle-read key is not in Gmail's set.
+    expect(row("toggleRead")).toBeNull();
+  });
+
+  it("follows the set in use", () => {
+    mockUiState.shortcutPreset = "outlook";
+    render(<KeyboardShortcuts />);
+    expect(screen.getByTestId("shortcut-set-name").textContent).toBe("Shortcut set: Outlook");
+    expect(keysOf("compose")).toEqual(["N"]);
+    expect(keysOf("markRead")).toEqual(["Q", "Ctrl", "Q"]);
+    expect(row("select")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Selection" })).toBeTruthy();
+  });
+
+  it("says when shortcuts are off and how to turn them on", () => {
+    mockUiState.shortcutPreset = "off";
+    render(<KeyboardShortcuts />);
+    expect(screen.getByText("Keyboard shortcuts are off.")).toBeTruthy();
+    expect(screen.getByText(/Turn them on in Settings/)).toBeTruthy();
+    expect(document.querySelector("[data-shortcut-action]")).toBeNull();
+  });
+
+  it("Change opens Settings → Reading", () => {
+    render(<KeyboardShortcuts />);
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect(mockUiState.setShortcutsOpen).toHaveBeenCalledWith(false);
+    expect(mockUiState.setViewMode).toHaveBeenCalledWith("settings");
+    expect(mockUiState.setSettingsTab).toHaveBeenCalledWith("reading");
+  });
+});

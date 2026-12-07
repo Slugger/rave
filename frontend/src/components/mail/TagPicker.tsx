@@ -6,6 +6,7 @@ import { Tag, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
 import { useClickOutside } from "@/hooks/useClickOutside";
+import { useMenuKeyboard } from "@/hooks/useMenuKeyboard";
 import { useUiStore } from "@/stores/useUiStore";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { createFadeSlideVariants } from "@/lib/motion/variants";
@@ -19,11 +20,19 @@ import {
 interface TagPickerProps {
   folder: string;
   uid: number;
+  /** Controlled open state (the label shortcut opens the reading pane's picker). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
-export function TagPicker({ folder, uid }: TagPickerProps) {
+export function TagPicker({ folder, uid, open, onOpenChange }: TagPickerProps) {
   const tr = useTranslations("tags");
-  const [isOpen, setIsOpen] = useState(false);
+  const [openState, setOpenState] = useState(false);
+  const isOpen = open ?? openState;
+  const setIsOpen = useCallback(
+    (next: boolean) => (onOpenChange ? onOpenChange(next) : setOpenState(next)),
+    [onOpenChange],
+  );
   const menuRef = useRef<HTMLDivElement>(null);
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const menuVariants = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "y"), [effectiveAnimationMode]);
@@ -38,8 +47,9 @@ export function TagPicker({ folder, uid }: TagPickerProps) {
     (messageTagsData?.tags ?? []).map((t) => t.id),
   );
 
-  const closeMenu = useCallback(() => setIsOpen(false), []);
+  const closeMenu = useCallback(() => setIsOpen(false), [setIsOpen]);
   useClickOutside(menuRef, closeMenu, isOpen);
+  useMenuKeyboard(menuRef, isOpen, closeMenu);
 
   const handleToggle = (tagId: string) => {
     if (appliedTagIds.has(tagId)) {
@@ -53,7 +63,7 @@ export function TagPicker({ folder, uid }: TagPickerProps) {
     <div className="relative" ref={menuRef}>
       <button
         type="button"
-        onClick={() => setIsOpen((prev) => !prev)}
+        onClick={() => setIsOpen(!isOpen)}
         className={cn(
           "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
           "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
@@ -84,6 +94,7 @@ export function TagPicker({ folder, uid }: TagPickerProps) {
               <button
                 key={tag.id}
                 type="button"
+                data-menu-item
                 onClick={() => handleToggle(tag.id)}
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70"
               >

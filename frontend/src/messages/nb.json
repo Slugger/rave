@@ -150,6 +150,8 @@
       "markReadOnOpen": "Ved åpning",
       "seconds": "{count} s",
       "keyboard": "Tastatur",
+      "shortcutSet": "Hurtigtastsett",
+      "shortcutSetDescription": "Hvilke taster som gjør hva: som i Gmail, Outlook eller Thunderbird, eller ingen hurtigtaster. Lagres med kontoen din.",
       "shortcuts": "Hurtigtaster",
       "shortcutsDescription": "Vises også med ?-tasten.",
       "darkenLightEmails": "Lys e-post i mørkt tema",
@@ -1096,6 +1098,11 @@
         "label": "Logg av",
         "keywords": "logg ut, avlogging, logg av"
       },
+      "shortcutSet": {
+        "label": "Hurtigtastsett",
+        "description": "Taster som i Gmail, Outlook eller Thunderbird, eller av",
+        "keywords": "hurtigtaster, snarveier, tastatur, taster, thunderbird, av"
+      },
       "shortcuts": {
         "label": "Hurtigtaster",
         "keywords": "snarveier, taster, tastatur"
@@ -1697,7 +1704,7 @@
     "undoFailed": "Kunne ikke angre: {error}",
     "unsnoozeFailed": "Kunne ikke avbryte utsettelsen: {error}",
     "unsnoozed": "Utsettelse avbrutt",
-    "withShortcut": "{label} (B)"
+    "withShortcut": "{label} ({key})"
   },
   "tags": {
     "localOnly": "Denne e-postserveren tillater ikke etiketter (IMAP-nøkkelord) i denne mappen. Etiketten lagres bare i Rave; andre e-postprogrammer ser den ikke.",
@@ -1902,22 +1909,69 @@
   "shortcuts": {
     "title": "Hurtigtaster",
     "description": "Tilgjengelige hurtigtaster for å navigere og håndtere e-post.",
+    "activeSet": "Sett: {name}",
+    "changeSet": "Endre",
+    "offTitle": "Hurtigtastene er slått av.",
+    "offHint": "Slå dem på under Innstillinger → Lesing → Hurtigtastsett: velg Gmail, Outlook eller Thunderbird.",
+    "then": "deretter",
+    "or": "eller",
+    "presets": {
+      "gmail": "Gmail",
+      "outlook": "Outlook",
+      "thunderbird": "Thunderbird",
+      "off": "Av"
+    },
+    "groups": {
+      "compose": "Skriv",
+      "navigation": "Navigering",
+      "actions": "Handlinger",
+      "selection": "Merking",
+      "jumping": "Gå til"
+    },
     "actions": {
-      "search": "Søk",
+      "compose": "Skriv en ny melding",
+      "reply": "Svar",
+      "replyAll": "Svar alle",
+      "forward": "Videresend",
+      "send": "Send (mens du skriver)",
+      "next": "Neste melding (eldre)",
+      "prev": "Forrige melding (nyere)",
+      "nextInThread": "Neste melding i samtalen",
+      "prevInThread": "Forrige melding i samtalen",
+      "open": "Åpne meldingen",
+      "backToList": "Tilbake til listen / tøm søket",
+      "search": "Søk i e-post (i Innstillinger: søk i innstillinger)",
       "commandPalette": "Kommandopalett",
-      "searchSettings": "I Innstillinger: søk i innstillingene (også /-tasten)",
-      "compose": "Skriv ny melding",
-      "reply": "Svar på meldingen",
-      "forward": "Videresend meldingen",
-      "nextMessage": "Neste melding",
-      "previousMessage": "Forrige melding",
-      "archive": "Arkiver meldingen",
+      "help": "Vis hurtigtaster",
+      "archive": "Arkiver",
+      "archivePrev": "Arkiver og åpne den nyere meldingen",
+      "archiveNext": "Arkiver og åpne den eldre meldingen",
+      "delete": "Slett (flytt til papirkurven)",
+      "spam": "Rapporter søppelpost",
+      "undo": "Angre den siste handlingen",
+      "star": "Stjernemerk / fjern stjerne",
+      "markRead": "Merk som lest",
+      "markUnread": "Merk som ulest",
+      "toggleRead": "Merk som lest / ulest",
+      "moveTo": "Flytt til mappe",
+      "label": "Etiketter",
       "snooze": "Utsett",
-      "toggleStar": "Stjernemerk / fjern stjerne",
-      "toggleRead": "Merk som lest/ulest",
-      "delete": "Slett / flytt til papirkurven",
-      "close": "Lukk panelet / tøm søket",
-      "showReference": "Vis denne oversikten"
+      "select": "Merk meldingen",
+      "selectAll": "Merk alle",
+      "selectNone": "Fjern merking",
+      "selectRead": "Merk leste",
+      "selectUnread": "Merk uleste",
+      "selectStarred": "Merk stjernemerkede",
+      "selectUnstarred": "Merk ikke stjernemerkede",
+      "goInbox": "Gå til Innboks",
+      "goStarred": "Gå til Stjernemerket",
+      "goSnoozed": "Gå til Utsatt",
+      "goSent": "Gå til Sendt",
+      "goDrafts": "Gå til Utkast",
+      "goArchive": "Gå til Arkiv",
+      "goMail": "Gå til E-post",
+      "goContacts": "Gå til Kontakter",
+      "goCalendar": "Gå til Kalender"
     }
   },
   "shell": {

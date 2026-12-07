@@ -150,6 +150,8 @@
       "markReadOnOpen": "Beim Öffnen",
       "seconds": "{count} s",
       "keyboard": "Tastatur",
+      "shortcutSet": "Tastenkombinationen",
+      "shortcutSetDescription": "Welche Tasten was tun: wie in Gmail, Outlook oder Thunderbird, oder gar keine. Wird mit deinem Konto gespeichert.",
       "shortcuts": "Tastenkombinationen",
       "shortcutsDescription": "Auch mit der Taste ? anzeigen.",
       "darkenLightEmails": "Helle E-Mails im dunklen Design",
@@ -1096,6 +1098,11 @@
         "label": "Abmelden",
         "keywords": "abmelden, ausloggen, Logout"
       },
+      "shortcutSet": {
+        "label": "Tastenkombinationen",
+        "description": "Tasten wie in Gmail, Outlook oder Thunderbird, oder aus",
+        "keywords": "Tastenkürzel, Tastatur, Tasten, Hotkeys, thunderbird, aus"
+      },
       "shortcuts": {
         "label": "Tastenkombinationen",
         "keywords": "Tastenkürzel, Tasten, Tastatur, Hotkeys"
@@ -1697,7 +1704,7 @@
     "undoFailed": "Rückgängig machen fehlgeschlagen: {error}",
     "unsnoozeFailed": "Zurückholen fehlgeschlagen: {error}",
     "unsnoozed": "Zurückgeholt",
-    "withShortcut": "{label} (B)"
+    "withShortcut": "{label} ({key})"
   },
   "tags": {
     "localOnly": "Dieser Mailserver erlaubt in diesem Ordner keine Tags (IMAP-Schlüsselwörter). Der Tag wird nur in Rave gespeichert; andere Mailprogramme sehen ihn nicht.",
@@ -1902,22 +1909,69 @@
   "shortcuts": {
     "title": "Tastenkombinationen",
     "description": "Verfügbare Tastenkombinationen zum Navigieren und Bearbeiten von E-Mails.",
+    "activeSet": "Satz: {name}",
+    "changeSet": "Ändern",
+    "offTitle": "Tastenkombinationen sind ausgeschaltet.",
+    "offHint": "Einschalten unter Einstellungen → Lesen → Tastenkombinationen: Gmail, Outlook oder Thunderbird wählen.",
+    "then": "dann",
+    "or": "oder",
+    "presets": {
+      "gmail": "Gmail",
+      "outlook": "Outlook",
+      "thunderbird": "Thunderbird",
+      "off": "Aus"
+    },
+    "groups": {
+      "compose": "Verfassen",
+      "navigation": "Navigation",
+      "actions": "Aktionen",
+      "selection": "Auswahl",
+      "jumping": "Springen"
+    },
     "actions": {
-      "search": "Suchen",
+      "compose": "Neue Nachricht verfassen",
+      "reply": "Antworten",
+      "replyAll": "Allen antworten",
+      "forward": "Weiterleiten",
+      "send": "Senden (beim Schreiben)",
+      "next": "Nächste Nachricht (älter)",
+      "prev": "Vorherige Nachricht (neuer)",
+      "nextInThread": "Nächste Nachricht der Konversation",
+      "prevInThread": "Vorherige Nachricht der Konversation",
+      "open": "Nachricht öffnen",
+      "backToList": "Zurück zur Liste / Suche leeren",
+      "search": "E-Mails suchen (in den Einstellungen: Einstellungen suchen)",
       "commandPalette": "Befehlspalette",
-      "searchSettings": "In den Einstellungen: Einstellungen durchsuchen (auch mit der Taste /)",
-      "compose": "Neue Nachricht schreiben",
-      "reply": "Auf Nachricht antworten",
-      "forward": "Nachricht weiterleiten",
-      "nextMessage": "Nächste Nachricht",
-      "previousMessage": "Vorherige Nachricht",
-      "archive": "Nachricht archivieren",
+      "help": "Tastenkombinationen anzeigen",
+      "archive": "Archivieren",
+      "archivePrev": "Archivieren und neuere Nachricht öffnen",
+      "archiveNext": "Archivieren und ältere Nachricht öffnen",
+      "delete": "Löschen (in den Papierkorb)",
+      "spam": "Als Spam melden",
+      "undo": "Letzte Aktion rückgängig machen",
+      "star": "Markieren / Markierung entfernen",
+      "markRead": "Als gelesen markieren",
+      "markUnread": "Als ungelesen markieren",
+      "toggleRead": "Als gelesen / ungelesen markieren",
+      "moveTo": "In Ordner verschieben",
+      "label": "Tags",
       "snooze": "Zurückstellen",
-      "toggleStar": "Markierung umschalten",
-      "toggleRead": "Gelesen/ungelesen umschalten",
-      "delete": "Löschen / in den Papierkorb",
-      "close": "Bereich schließen / Suche leeren",
-      "showReference": "Diese Übersicht anzeigen"
+      "select": "Nachricht auswählen",
+      "selectAll": "Alle auswählen",
+      "selectNone": "Keine auswählen",
+      "selectRead": "Gelesene auswählen",
+      "selectUnread": "Ungelesene auswählen",
+      "selectStarred": "Markierte auswählen",
+      "selectUnstarred": "Nicht markierte auswählen",
+      "goInbox": "Zu Posteingang",
+      "goStarred": "Zu Markiert",
+      "goSnoozed": "Zu Zurückgestellt",
+      "goSent": "Zu Gesendet",
+      "goDrafts": "Zu Entwürfe",
+      "goArchive": "Zu Archiv",
+      "goMail": "Zu E-Mail",
+      "goContacts": "Zu Kontakte",
+      "goCalendar": "Zu Kalender"
     }
   },
   "shell": {

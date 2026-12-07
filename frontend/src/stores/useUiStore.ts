@@ -4,6 +4,7 @@ import { create, type UseBoundStore, type StoreApi } from "zustand";
 
 import type { AnimationMode } from "@/lib/motion/config";
 import { QUICK_FILTERS, type QuickFilter } from "@/lib/quickFilters";
+import { DEFAULT_SHORTCUT_PRESET, type ShortcutPresetId } from "@/lib/shortcuts/presets";
 
 const STORAGE_KEY = "rav-ui-settings";
 
@@ -112,8 +113,13 @@ export interface UiState {
   bulkSelectMode: boolean;
   activeTagId: string | null;
   shortcutsOpen: boolean;
-  /** The reading pane's Snooze picker is open (the B shortcut opens it). */
+  /** The reading pane's Snooze picker is open (the snooze shortcut opens it). */
   snoozeMenuOpen: boolean;
+  /** The reading pane's Move to and Tags menus are open (their shortcuts open them). */
+  moveMenuOpen: boolean;
+  tagMenuOpen: boolean;
+  /** The keyboard shortcut set (Settings → Reading, saved with the account). */
+  shortcutPreset: ShortcutPresetId;
   /** The sidebar's Outbox panel is open (also opened by clicking a scheduled draft). */
   outboxOpen: boolean;
   commandPaletteOpen: boolean;
@@ -163,6 +169,9 @@ export interface UiState {
   setBulkSelectMode: (mode: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
   setSnoozeMenuOpen: (open: boolean) => void;
+  setMoveMenuOpen: (open: boolean) => void;
+  setTagMenuOpen: (open: boolean) => void;
+  setShortcutPreset: (preset: ShortcutPresetId) => void;
   setOutboxOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setKeyboardNav: (active: boolean) => void;
@@ -204,6 +213,9 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   activeTagId: null,
   shortcutsOpen: false,
   snoozeMenuOpen: false,
+  moveMenuOpen: false,
+  tagMenuOpen: false,
+  shortcutPreset: DEFAULT_SHORTCUT_PRESET,
   outboxOpen: false,
   commandPaletteOpen: false,
   keyboardNav: false,
@@ -233,7 +245,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
     }),
   setListFilters: (filters) =>
     set({ listFilters: QUICK_FILTERS.filter((f) => filters.includes(f)), selectedMessageUids: [], bulkSelectMode: false }),
-  selectMessage: (uid) => set({ selectedMessageUid: uid, selectedAutoOpened: false, mobilePanelView: uid !== null ? "reading" : "list", readingShowHeaders: false }),
+  selectMessage: (uid) => set({ selectedMessageUid: uid, selectedAutoOpened: false, mobilePanelView: uid !== null ? "reading" : "list", readingShowHeaders: false, moveMenuOpen: false, tagMenuOpen: false }),
   autoOpenMessage: (uid) => set({ selectedMessageUid: uid, selectedAutoOpened: true, readingShowHeaders: false }),
   setSidebarWidth: (width) => {
     saveSettings({ sidebarWidth: width });
@@ -288,6 +300,9 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
     set({ bulkSelectMode: mode, selectedMessageUids: mode ? [] : [] }),
   setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
   setSnoozeMenuOpen: (open) => set({ snoozeMenuOpen: open }),
+  setMoveMenuOpen: (open) => set({ moveMenuOpen: open }),
+  setTagMenuOpen: (open) => set({ tagMenuOpen: open }),
+  setShortcutPreset: (preset) => set({ shortcutPreset: preset }),
   setOutboxOpen: (open) => set({ outboxOpen: open }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   setKeyboardNav: (active) => set({ keyboardNav: active }),
