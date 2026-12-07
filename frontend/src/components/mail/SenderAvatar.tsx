@@ -68,8 +68,11 @@ interface AvatarSelectToggleProps {
   name: string;
   address: string;
   selected: boolean;
-  onToggle: () => void;
+  /** Called with whether Shift was held (a range selection in the list). */
+  onToggle: (shift: boolean) => void;
   animationMode: AnimationMode;
+  /** Tooltip, e.g. how to select more than one (wider layouts). */
+  title?: string;
   /** Size, margins and text size of the circle, e.g. "size-10 text-base". */
   className?: string;
   /** Size of the check, e.g. "size-5". */
@@ -81,7 +84,9 @@ interface AvatarSelectToggleProps {
  * its Y axis to the check on its back (CSS 3D, no layout change). The flip
  * takes the animation level's time and is instant with animations off or
  * reduced motion. A click or Enter/Space here never reaches the row, so it
- * does not open the message.
+ * does not open the message. Where there is a pointer that hovers, hovering
+ * the row (a `group/row` parent) or the circle shows a faint check over the
+ * letter or image, so the circle reads as something to click.
  */
 export function AvatarSelectToggle({
   name,
@@ -91,6 +96,7 @@ export function AvatarSelectToggle({
   animationMode,
   className,
   checkClassName = "size-5",
+  title,
 }: AvatarSelectToggleProps) {
   const t = useTranslations("mailList");
   const ms = flipDurationMs(animationMode);
@@ -99,9 +105,10 @@ export function AvatarSelectToggle({
       type="button"
       aria-label={selected ? t("deselect") : t("select")}
       aria-pressed={selected}
+      title={title}
       onClick={(e) => {
         e.stopPropagation();
-        onToggle();
+        onToggle(e.shiftKey);
       }}
       // The row opens the message on Enter/Space; the button's own click toggles.
       onKeyDown={(e) => {
@@ -109,7 +116,7 @@ export function AvatarSelectToggle({
       }}
       draggable={false}
       className={cn(
-        "relative shrink-0 rounded-full outline-none [perspective:400px] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+        "group/avatar relative shrink-0 rounded-full outline-none [perspective:400px] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
         className,
       )}
       data-testid="avatar-toggle"
@@ -131,6 +138,17 @@ export function AvatarSelectToggle({
         >
           {avatarInitial(name, address)}
           <SenderImageFill address={address} />
+          {/* The hover hint: a faint check over the face (group-hover only applies
+              where the pointer can hover, so not on touch screens). */}
+          <span
+            aria-hidden="true"
+            data-testid="avatar-hover-check"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-black/35 text-white opacity-0 transition-opacity group-hover/row:opacity-60 group-hover/avatar:opacity-100"
+          >
+            <svg className={checkClassName} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2.5 6l2.5 2.5 4.5-5" />
+            </svg>
+          </span>
         </span>
         <span
           data-testid="avatar-check"

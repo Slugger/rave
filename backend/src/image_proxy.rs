@@ -80,6 +80,24 @@ pub fn global() -> Option<&'static Arc<ImageProxy>> {
     GLOBAL.get()
 }
 
+/// A request that failed on the way (no answer, broken off): what happened,
+/// without the URL (it may carry an address's hash), e.g. "timed out: ...".
+fn request_failed(e: reqwest::Error) -> FetchError {
+    let kind = if e.is_timeout() {
+        "timed out"
+    } else if e.is_connect() {
+        "connect failed"
+    } else {
+        "request failed"
+    };
+    let e = e.without_url();
+    let mut cause: &dyn std::error::Error = &e;
+    while let Some(next) = cause.source() {
+        cause = next;
+    }
+    FetchError::Failed(format!("{kind}: {cause}"))
+}
+
 #[derive(Debug)]
 pub enum FetchError {
     NotAllowed(String),
@@ -245,7 +263,7 @@ impl ImageProxy {
                 .header("Sec-Fetch-Site", "cross-site")
                 .send()
                 .await
-                .map_err(|e| FetchError::Failed(e.to_string()))?;
+                .map_err(request_failed)?;
 
             if resp.status().is_redirection() {
                 let location = resp
@@ -282,7 +300,7 @@ impl ImageProxy {
 
             let mut resp = resp;
             let mut bytes = Vec::new();
-            while let Some(chunk) = resp.chunk().await.map_err(|e| FetchError::Failed(e.to_string()))? {
+            while let Some(chunk) = resp.chunk().await.map_err(request_failed)? {
                 if bytes.len() + chunk.len() > max_bytes {
                     return Err(FetchError::NotAllowed("too large".into()));
                 }

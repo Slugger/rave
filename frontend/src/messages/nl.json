@@ -1802,6 +1802,7 @@
     "scheduledInOutbox": "Dit bericht staat gepland in Postvak UIT. Verzend het nu, of annuleer het daar om het te bewerken.",
     "select": "Selecteren",
     "selectAll": "Alles selecteren",
+    "selectHint": "Selecteren (Ctrl-klik of Shift-klik voor meer)",
     "showReadingPane": "Leesvenster tonen",
     "snooze": "Uitstellen",
     "snoozedUntil": "tot {time}",

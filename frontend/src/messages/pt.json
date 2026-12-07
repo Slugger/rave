@@ -1802,6 +1802,7 @@
     "scheduledInOutbox": "Esta mensagem está programada na Caixa de saída. Envie agora ou cancele lá para editá-la.",
     "select": "Selecionar",
     "selectAll": "Selecionar tudo",
+    "selectHint": "Selecionar (Ctrl+clique ou Shift+clique para mais)",
     "showReadingPane": "Mostrar painel de leitura",
     "snooze": "Adiar",
     "snoozedUntil": "até {time}",

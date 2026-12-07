@@ -58,7 +58,7 @@ describe("sender circles in the message list", () => {
     row({ mobile: true, showAvatar: false, onBulkToggle: toggle });
     expect(screen.queryByTestId("avatar-flipper")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Select" }));
-    expect(toggle).toHaveBeenCalledWith(7);
+    expect(toggle).toHaveBeenCalledWith(7, false);
   });
 
   it("wider layouts show none by default, and the avatar when switched on (both densities)", () => {
@@ -214,7 +214,7 @@ describe("wider layouts: the circle selects", () => {
     const button = screen.getByRole("button", { name: "Select" });
     expect(button.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(button);
-    expect(toggle).toHaveBeenCalledWith(7);
+    expect(toggle).toHaveBeenCalledWith(7, false);
     expect(open).not.toHaveBeenCalled();
 
     // Keyboard: Enter and Space on the circle stay with it (the row would open the message).
@@ -235,6 +235,56 @@ describe("wider layouts: the circle selects", () => {
   it("without circles the checkbox stays", () => {
     row({ bulkSelectMode: true, isBulkSelected: true });
     expect(screen.queryByTestId("avatar-toggle")).toBeNull();
-    expect(screen.getByRole("button", { name: "Deselect" })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Deselect" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it.each(["comfortable", "compact"] as const)("%s: the circle shows a faint check on hover and explains how to select more", (density) => {
+    row({ density, showAvatar: true });
+    const button = screen.getByRole("button", { name: "Select" });
+    expect(button.getAttribute("title")).toBe("Select (Ctrl-click or Shift-click for more)");
+    const hint = screen.getByTestId("avatar-hover-check");
+    expect(hint.className).toContain("opacity-0");
+    expect(hint.className).toContain("group-hover/row:opacity-60");
+    expect(hint.className).toContain("group-hover/avatar:opacity-100");
+    expect(screen.getByTestId(`avatar-toggle`).closest("[role=row]")?.className).toContain("group/row");
+  });
+
+  it("the circle passes Shift on for a range", () => {
+    const toggle = vi.fn();
+    row({ showAvatar: true, onBulkToggle: toggle });
+    fireEvent.click(screen.getByRole("button", { name: "Select" }), { shiftKey: true });
+    expect(toggle).toHaveBeenCalledWith(7, true);
+  });
+});
+
+describe("wider layouts without circles: a checkbox on every row", () => {
+  it.each(["comfortable", "compact"] as const)("%s: always there at the left edge, before selection mode", (density) => {
+    const toggle = vi.fn();
+    const open = vi.fn();
+    row({ density, onBulkToggle: toggle, onClick: open });
+    const box = screen.getByRole("checkbox", { name: "Select" });
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    expect(box.getAttribute("title")).toBe("Select (Ctrl-click or Shift-click for more)");
+    // The first control in the row.
+    expect(box.closest("[role=row]")?.querySelector("button")).toBe(box);
+    // The unread dot is still there next to it.
+    expect(screen.getByRole("button", { name: "Mark as unread" })).toBeTruthy();
+
+    fireEvent.click(box);
+    expect(toggle).toHaveBeenLastCalledWith(7, false);
+    fireEvent.click(box, { shiftKey: true });
+    expect(toggle).toHaveBeenLastCalledWith(7, true);
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("a selected row's box is checked", () => {
+    row({ density: "compact", bulkSelectMode: true, isBulkSelected: true });
+    expect(screen.getByRole("checkbox", { name: "Deselect" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("phones get no tooltip", () => {
+    row({ mobile: true, density: "compact", showAvatar: false });
+    expect(screen.getByRole("checkbox", { name: "Select" }).getAttribute("title")).toBeNull();
   });
 });

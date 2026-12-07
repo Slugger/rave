@@ -21,6 +21,10 @@
 //! cached per user and per address under the image cache: images for
 //! [`POSITIVE_TTL`], "none" for [`NEGATIVE_TTL`] ([`RETRY_TTL`] when a lookup
 //! failed rather than found nothing).
+//!
+//! Why an address got no image is logged at debug level, per source, with the
+//! domain only (never the address; Gravatar lookups add the first characters
+//! of the address's hash): `RUST_LOG=info,rav_email_server::avatars=debug`.
 
 pub mod bimi;
 pub mod svg;
@@ -138,12 +142,30 @@ pub enum Miss {
     Transient,
 }
 
+/// A request that gave nothing: whether to try again sooner, and why (for
+/// the debug log: "HTTP 404 Not Found", "too large", "timed out: ...").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub miss: Miss,
+    pub reason: String,
+}
+
+impl From<Miss> for Failure {
+    fn from(miss: Miss) -> Self {
+        let reason = match miss {
+            Miss::Missing => "missing",
+            Miss::Transient => "failed",
+        };
+        Self { miss, reason: reason.into() }
+    }
+}
+
 /// The network as the lookups see it (a fake one in tests).
 #[async_trait::async_trait]
 pub trait Net: Send + Sync {
-    async fn txt(&self, name: &str) -> Result<Vec<String>, Miss>;
+    async fn txt(&self, name: &str) -> Result<Vec<String>, Failure>;
     async fn srv(&self, name: &str) -> Option<(String, u16)>;
-    async fn get(&self, url: &str) -> Result<(Vec<u8>, String), Miss>;
+    async fn get(&self, url: &str) -> Result<(Vec<u8>, String), Failure>;
 }
 
 /// The real network: DNS through the system resolver, HTTP through the image proxy's client.
@@ -153,18 +175,23 @@ struct LiveNet {
 
 #[async_trait::async_trait]
 impl Net for LiveNet {
-    async fn txt(&self, name: &str) -> Result<Vec<String>, Miss> {
-        crate::fetch::autoconfig::srv::txt(name).await.map_err(|_| Miss::Transient)
+    async fn txt(&self, name: &str) -> Result<Vec<String>, Failure> {
+        crate::fetch::autoconfig::srv::txt(name).await.map_err(|_| Failure {
+            miss: Miss::Transient,
+            reason: "DNS lookup failed (no answer, timeout or SERVFAIL)".into(),
+        })
     }
 
     async fn srv(&self, name: &str) -> Option<(String, u16)> {
         crate::fetch::autoconfig::srv::lookup(name).await
     }
 
-    async fn get(&self, url: &str) -> Result<(Vec<u8>, String), Miss> {
+    async fn get(&self, url: &str) -> Result<(Vec<u8>, String), Failure> {
         self.proxy.fetch_capped(url, MAX_IMAGE_BYTES).await.map_err(|e| match e {
-            FetchError::Failed(m) if m.starts_with("HTTP 5") || m.starts_with("HTTP 429") => Miss::Transient,
-            _ => Miss::Missing,
+            FetchError::Failed(m) if m.starts_with("HTTP 5") || m.starts_with("HTTP 429") => {
+                Failure { miss: Miss::Transient, reason: m }
+            }
+            FetchError::Failed(m) | FetchError::NotAllowed(m) => Failure { miss: Miss::Missing, reason: m },
         })
     }
 }
@@ -228,6 +255,30 @@ fn png_from_ico(bytes: &[u8]) -> Option<Vec<u8>> {
     best.map(|(_, d)| d.to_vec())
 }
 
+/// Debug log: a source gave no image for an address at `domain`, and why.
+fn no_image(domain: &str, source: Source, reason: &str) {
+    tracing::debug!(domain, source = source.as_str(), reason, "sender image: none from this source");
+}
+
+/// Debug log: a fetch for `source` gave nothing. `at` is where it was asked
+/// (a host, or host and path; never anything with the address in it).
+fn fetch_failed(domain: &str, source: Source, at: &str, f: &Failure) {
+    tracing::debug!(
+        domain,
+        source = source.as_str(),
+        at,
+        reason = %f.reason,
+        retry_soon = f.miss == Miss::Transient,
+        "sender image: fetch failed"
+    );
+}
+
+/// Debug log: a fetched file is not usable as an image (`accept_raster`).
+fn not_an_image(domain: &str, source: Source, at: &str, len: usize, content_type: &str) {
+    let reason = if len > MAX_IMAGE_BYTES { "too large" } else { "not a PNG, JPEG, GIF, WebP or PNG icon" };
+    tracing::debug!(domain, source = source.as_str(), at, reason, content_type, bytes = len, "sender image: not used");
+}
+
 /// Look up an image for `email` (normalised) from `sources`, in order.
 pub async fn resolve(net: &dyn Net, email: &str, sources: Sources) -> Resolved {
     let Some((_, domain)) = email.rsplit_once('@') else { return Resolved::Nothing { retry_soon: false } };
@@ -235,15 +286,24 @@ pub async fn resolve(net: &dyn Net, email: &str, sources: Sources) -> Resolved {
     let org = crate::smtp::identity::registrable_domain(domain).filter(|o| o != domain);
     let mut retry_soon = false;
 
-    if sources.bimi && !freemail {
-        match bimi_logo(net, domain, org.as_deref()).await {
-            Ok(Some(bytes)) => return Resolved::Image { bytes, content_type: "image/svg+xml", source: Source::Bimi },
-            Ok(None) => {}
-            Err(_) => retry_soon = true,
+    if sources.bimi {
+        if freemail {
+            no_image(domain, Source::Bimi, "freemail domain skipped");
+        } else {
+            match bimi_logo(net, domain, org.as_deref()).await {
+                Ok(Some(bytes)) => {
+                    tracing::debug!(domain, source = "bimi", "sender image: found");
+                    return Resolved::Image { bytes, content_type: "image/svg+xml", source: Source::Bimi };
+                }
+                Ok(None) => {}
+                Err(_) => retry_soon = true,
+            }
         }
     }
     if sources.gravatar {
         let hash = avatar_hash(email);
+        // Enough to tell addresses apart in the log, not to look one up.
+        let short = &hash[..8];
         let query = format!("s={AVATAR_PIXELS}&d=404");
         // A domain running its own Libravatar server answers for its addresses.
         let urls = match net.srv(&format!("_avatars-sec._tcp.{domain}")).await {
@@ -256,64 +316,140 @@ pub async fn resolve(net: &dyn Net, email: &str, sources: Sources) -> Resolved {
             ],
         };
         for url in urls {
+            let host = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
             match net.get(&url).await {
-                Ok((bytes, _)) => {
+                Ok((bytes, ct)) => {
+                    let len = bytes.len();
                     if let Some((bytes, content_type)) = accept_raster(bytes) {
+                        tracing::debug!(domain, source = "gravatar", hash = short, at = %host, "sender image: found");
                         return Resolved::Image { bytes, content_type, source: Source::Gravatar };
                     }
+                    tracing::debug!(
+                        domain,
+                        source = "gravatar",
+                        hash = short,
+                        at = %host,
+                        reason = if len > MAX_IMAGE_BYTES { "too large" } else { "not a PNG, JPEG, GIF or WebP" },
+                        content_type = %ct,
+                        "sender image: not used"
+                    );
                 }
-                Err(Miss::Transient) => retry_soon = true,
-                Err(Miss::Missing) => {}
+                Err(f) => {
+                    // A 404 is Gravatar's (and Libravatar's) "no image for this address".
+                    tracing::debug!(
+                        domain,
+                        source = "gravatar",
+                        hash = short,
+                        at = %host,
+                        reason = %f.reason,
+                        retry_soon = f.miss == Miss::Transient,
+                        "sender image: fetch failed"
+                    );
+                    if f.miss == Miss::Transient {
+                        retry_soon = true;
+                    }
+                }
             }
         }
     }
-    if sources.favicon && !freemail {
-        for host in std::iter::once(domain).chain(org.as_deref()) {
-            for path in ["/apple-touch-icon.png", "/favicon.ico"] {
-                match net.get(&format!("https://{host}{path}")).await {
-                    Ok((bytes, _)) => {
-                        if let Some((bytes, content_type)) = accept_raster(bytes) {
-                            return Resolved::Image { bytes, content_type, source: Source::Favicon };
+    if sources.favicon {
+        if freemail {
+            no_image(domain, Source::Favicon, "freemail domain skipped");
+        } else {
+            for host in std::iter::once(domain).chain(org.as_deref()) {
+                for path in ["/apple-touch-icon.png", "/favicon.ico"] {
+                    let at = format!("{host}{path}");
+                    match net.get(&format!("https://{at}")).await {
+                        Ok((bytes, ct)) => {
+                            let len = bytes.len();
+                            if let Some((bytes, content_type)) = accept_raster(bytes) {
+                                tracing::debug!(domain, source = "favicon", at, "sender image: found");
+                                return Resolved::Image { bytes, content_type, source: Source::Favicon };
+                            }
+                            not_an_image(domain, Source::Favicon, &at, len, &ct);
+                        }
+                        Err(f) => {
+                            fetch_failed(domain, Source::Favicon, &at, &f);
+                            if f.miss == Miss::Transient {
+                                retry_soon = true;
+                            }
                         }
                     }
-                    Err(Miss::Transient) => retry_soon = true,
-                    Err(Miss::Missing) => {}
                 }
             }
         }
     }
+    tracing::debug!(domain, retry_soon, "sender image: none found");
     Resolved::Nothing { retry_soon }
 }
 
-/// The domain's BIMI logo, sanitised; `Err` when a DNS lookup failed.
+/// A TXT lookup for BIMI; a failure is logged (with the name asked) as a miss
+/// to retry soon.
+async fn bimi_txt(net: &dyn Net, domain: &str, name: &str) -> Result<Vec<String>, Miss> {
+    net.txt(name).await.map_err(|f| {
+        fetch_failed(domain, Source::Bimi, name, &f);
+        Miss::Transient
+    })
+}
+
+/// The domain's BIMI logo, sanitised; `Err` when a lookup failed. Why there
+/// is none is logged at debug level.
 async fn bimi_logo(net: &dyn Net, domain: &str, org: Option<&str>) -> Result<Option<Vec<u8>>, Miss> {
     // DMARC: the domain's own record, else its organisational domain's (sp=).
-    let enforcing = match bimi::dmarc_of(&net.txt(&format!("_dmarc.{domain}")).await?) {
-        Some(d) => d.enforcing(false),
+    let (dmarc, subdomain) = match bimi::dmarc_of(&bimi_txt(net, domain, &format!("_dmarc.{domain}")).await?) {
+        Some(d) => (Some(d), false),
         None => match org {
-            Some(org) => bimi::dmarc_of(&net.txt(&format!("_dmarc.{org}")).await?).is_some_and(|d| d.enforcing(true)),
-            None => false,
+            Some(org) => (bimi::dmarc_of(&bimi_txt(net, domain, &format!("_dmarc.{org}")).await?), true),
+            None => (None, false),
         },
     };
-    if !enforcing {
-        return Ok(None);
+    match dmarc {
+        None => {
+            no_image(domain, Source::Bimi, "no DMARC record");
+            return Ok(None);
+        }
+        Some(d) if !d.enforcing(subdomain) => {
+            let policy = if subdomain { d.sp.as_deref().unwrap_or(&d.p) } else { &d.p };
+            let reason = format!("DMARC not enforcing (policy {policy}, pct {})", d.pct);
+            no_image(domain, Source::Bimi, &reason);
+            return Ok(None);
+        }
+        Some(_) => {}
     }
-    let mut record = bimi::bimi_of(&net.txt(&format!("default._bimi.{domain}")).await?);
+    let mut record = bimi::bimi_of(&bimi_txt(net, domain, &format!("default._bimi.{domain}")).await?);
     if record.is_none()
         && let Some(org) = org
     {
-        record = bimi::bimi_of(&net.txt(&format!("default._bimi.{org}")).await?);
+        record = bimi::bimi_of(&bimi_txt(net, domain, &format!("default._bimi.{org}")).await?);
     }
-    let Some(bimi::Bimi::Logo(url)) = record else { return Ok(None) };
+    let url = match record {
+        Some(bimi::Bimi::Logo(url)) => url,
+        Some(bimi::Bimi::Declined) => {
+            no_image(domain, Source::Bimi, "BIMI record declines a logo (empty l=)");
+            return Ok(None);
+        }
+        None => {
+            no_image(domain, Source::Bimi, "no BIMI record (or not a valid one)");
+            return Ok(None);
+        }
+    };
+    let at = url::Url::parse(&url).map(|u| format!("{}{}", u.host_str().unwrap_or(""), u.path())).unwrap_or_default();
     let (bytes, content_type) = match net.get(&url).await {
         Ok(found) => found,
-        Err(Miss::Missing) => return Ok(None),
-        Err(Miss::Transient) => return Err(Miss::Transient),
+        Err(f) => {
+            fetch_failed(domain, Source::Bimi, &at, &f);
+            return if f.miss == Miss::Transient { Err(Miss::Transient) } else { Ok(None) };
+        }
     };
     if content_type != "image/svg+xml" {
+        no_image(domain, Source::Bimi, &format!("logo has the wrong content type ({content_type}, not image/svg+xml)"));
         return Ok(None);
     }
-    Ok(svg::sanitize(&bytes))
+    let logo = svg::sanitize(&bytes);
+    if logo.is_none() {
+        no_image(domain, Source::Bimi, "logo is not an SVG the sanitiser accepts");
+    }
+    Ok(logo)
 }
 
 /// What is remembered about one address (next to its image, if any).
@@ -451,7 +587,11 @@ impl AvatarService {
             let _permit = self.slots.acquire().await.ok()?;
             tokio::time::timeout(LOOKUP_TIMEOUT, resolve(self.net.as_ref(), email, sources))
                 .await
-                .unwrap_or(Resolved::Nothing { retry_soon: true })
+                .unwrap_or_else(|_| {
+                    let domain = email.rsplit_once('@').map_or("", |(_, d)| d);
+                    tracing::debug!(domain, reason = "timeout", secs = LOOKUP_TIMEOUT.as_secs(), "sender image: lookup timed out");
+                    Resolved::Nothing { retry_soon: true }
+                })
         };
         let entry = entry_for(&resolved, now);
         let image = match &resolved {
@@ -510,17 +650,17 @@ pub mod tests {
 
     #[async_trait::async_trait]
     impl Net for FakeNet {
-        async fn txt(&self, name: &str) -> Result<Vec<String>, Miss> {
+        async fn txt(&self, name: &str) -> Result<Vec<String>, Failure> {
             self.asked.lock().unwrap().push(format!("txt {name}"));
-            self.txt.get(name).cloned().unwrap_or(Ok(Vec::new()))
+            self.txt.get(name).cloned().unwrap_or(Ok(Vec::new())).map_err(Failure::from)
         }
         async fn srv(&self, name: &str) -> Option<(String, u16)> {
             self.asked.lock().unwrap().push(format!("srv {name}"));
             self.srv.get(name).cloned()
         }
-        async fn get(&self, url: &str) -> Result<(Vec<u8>, String), Miss> {
+        async fn get(&self, url: &str) -> Result<(Vec<u8>, String), Failure> {
             self.asked.lock().unwrap().push(url.to_string());
-            self.http.get(url).cloned().unwrap_or(Err(Miss::Missing))
+            self.http.get(url).cloned().unwrap_or(Err(Miss::Missing)).map_err(Failure::from)
         }
     }
 

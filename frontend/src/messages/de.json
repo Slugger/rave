@@ -1802,6 +1802,7 @@
     "scheduledInOutbox": "Diese Nachricht ist im Postausgang geplant. Sende sie jetzt oder brich sie dort ab, um sie zu bearbeiten.",
     "select": "Auswählen",
     "selectAll": "Alle auswählen",
+    "selectHint": "Auswählen (Strg-Klick oder Umschalt-Klick für mehrere)",
     "showReadingPane": "Lesebereich anzeigen",
     "snooze": "Zurückstellen",
     "snoozedUntil": "bis {time}",
