@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkifiedText } from "@/components/mail/LinkifiedText";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import type { LightEmailsDark } from "./EmailRenderer";
 import { InviteCard } from "./InviteCard";
@@ -9,7 +10,6 @@ import { AnimatePresence } from "framer-motion";
 import {
   ChevronDown,
   ChevronUp,
-  Code,
   Type,
   FileCode,
   ShieldAlert,
@@ -567,18 +567,16 @@ export function ReadingPane() {
           <button
             type="button"
             onClick={toggleBodyMode}
+            aria-pressed={bodyMode === "plain"}
             className={`md:inline-flex hidden items-center gap-1 rounded px-2 py-0.5 text-xs transition-colors ${
               bodyMode === "plain"
                 ? "bg-primary text-primary-foreground"
                 : "text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground"
             }`}
           >
-            {bodyMode === "html" ? (
-              <Type className="size-3" />
-            ) : (
-              <Code className="size-3" />
-            )}
-            {bodyMode === "html" ? t("view.plainText") : t("view.html")}
+            {/* One label, lit while on (like Headers): a lit "HTML" read as HTML being shown. */}
+            <Type className="size-3" />
+            {t("view.plainText")}
           </button>
 
           {/* Headers toggle - hidden on mobile (accessible via ... menu) */}
@@ -714,7 +712,7 @@ export function ReadingPane() {
           </pre>
         ) : bodyMode === "plain" ? (
           <pre className="h-full overflow-auto whitespace-pre-wrap break-words p-4 text-sm leading-relaxed text-foreground">
-            {data.text || t("view.noPlainText")}
+            {data.text ? <LinkifiedText text={data.text} /> : t("view.noPlainText")}
           </pre>
         ) : (
           <PgpBodyView

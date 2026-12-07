@@ -216,4 +216,16 @@ describe("ReadingPane mark as read", () => {
     render(<ReadingPane />);
     expect(screen.getByTestId("thread-view")).toBeTruthy();
   });
+
+  it("plain text mode makes web addresses links, and the toggle is a lit Plain text button", () => {
+    mockUiState.readingBodyMode = "plain";
+    show(1);
+    mockUseMessage.mockReturnValue({ ...mockUseMessage(), data: { ...mockUseMessage().data, text: "Review it at https://www.example.com/view/1" } });
+    render(<ReadingPane />);
+    const link = screen.getByRole("link", { name: "https://www.example.com/view/1" });
+    expect(link.getAttribute("href")).toBe("https://www.example.com/view/1");
+    const toggle = document.querySelector('button[aria-pressed="true"]');
+    expect(toggle?.textContent).toMatch(/plain text/i);
+    mockUiState.readingBodyMode = "html";
+  });
 });
