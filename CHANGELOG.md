@@ -35,6 +35,10 @@ version may change configuration or behaviour. Details of each change are in
   `HEALTHCHECK` uses it. The published image is OCI, which carries no `HEALTHCHECK`, so a Podman
   Quadlet unit sets `HealthCmd=/app/rav-email-server healthcheck` itself
   ([docs/virtualmin.md](docs/virtualmin.md)).
+- **Mail that came while signed out shows at once after sign-in**: signing in starts a sync right
+  away, and a page that connects just after a sync is told to reload its lists; before, such mail
+  appeared only at the next sync round, about 30 seconds later. A reconnecting page also syncs at
+  once instead of after a round.
 - **Accounts keep the name you give them, and two never look alike**
   ([#5](https://github.com/henrikekblad/rave/issues/5)): an account named after its own address
   was shown as "Gmail" (or "Outlook", or its domain), so two Gmail accounts were both "Gmail" under

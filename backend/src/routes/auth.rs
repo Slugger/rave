@@ -778,6 +778,20 @@ async fn create_login_session(
         "login: creating session"
     );
 
+    // Sync now: mail that came while signed out is in the list the client
+    // asks for next (or reaches it as an event), not only at the next 30 s
+    // round. Not before a forced password change (nothing syncs until then).
+    if !db_pool_manager.flags().must_change(&body.email) {
+        let creds = crate::imap::client::ImapCredentials {
+            host: server.imap_host.clone(),
+            port: server.imap_port,
+            tls: server.imap_tls,
+            email: body.email.clone(),
+            password: body.password.clone(),
+        };
+        services.sync_worker_manager.ensure_worker(user_hash.clone(), creds).notify_one();
+    }
+
     let (token, account_id) = store.add_account_to_browser(&browser_id, body.email.clone(), body.password, user_hash.clone(), ServerEndpoint { host: server.imap_host.clone(), port: server.imap_port, tls: server.imap_tls }, ServerEndpoint { host: server.smtp_host.clone(), port: server.smtp_port, tls: server.smtp_tls });
     store.set_auth_method(&account_id, method);
     super::sessions::record_sign_in(store, db_pool_manager, &user_hash, &token, client).await;

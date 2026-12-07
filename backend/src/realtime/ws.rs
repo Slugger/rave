@@ -28,6 +28,16 @@ fn extract_browser_id(cookie_header: &str) -> Option<String> {
     None
 }
 
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Whether the user's last sync cycle finished within one sync round, so a
+/// client connecting now may have missed its events.
+fn synced_recently(state: &super::worker::SyncState, now: i64) -> bool {
+    state.last_ok.is_some_and(|t| now - t <= super::sync::SYNC_INTERVAL_SECS as i64)
+}
+
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
     headers: axum::http::HeaderMap,
@@ -123,6 +133,12 @@ async fn handle_socket_multi_account(
         let mut rx = event_bus.subscribe(&user_hash).await;
         let tx = event_tx.clone();
         let aid = account_id.clone();
+        // A sync that finished just before this socket subscribed (the one
+        // sign-in starts, while the page loaded) sent its events to nobody:
+        // have the client reload what it shows.
+        if synced_recently(&super::worker::sync_state(&user_hash), unix_now()) {
+            let _ = tx.try_send((aid.clone(), crate::realtime::events::MailEvent::FolderUpdated { folder: None }));
+        }
 
         let forward_handle = tokio::spawn(async move {
             loop {
@@ -172,8 +188,8 @@ async fn handle_socket_multi_account(
             let mut interval = tokio::time::interval(
                 std::time::Duration::from_secs(super::sync::SYNC_INTERVAL_SECS),
             );
-            // Skip the first immediate tick — IDLE + initial list_messages handles that.
-            interval.tick().await;
+            // The first tick is immediate: a sync at once, so a reconnect
+            // (or a page opened after a while) does not wait a whole round.
             loop {
                 interval.tick().await;
                 bell.notify_one();
@@ -253,5 +269,23 @@ async fn handle_socket_multi_account(
     for session in &accounts {
         idle_manager.stop_idle(&session.user_hash, "INBOX").await;
         event_bus.cleanup(&session.user_hash).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::worker::SyncState;
+    use super::synced_recently;
+
+    /// A client connecting right after a sync (the one sign-in starts) is told
+    /// to reload; after a quiet round it is not.
+    #[test]
+    fn a_sync_within_one_round_counts_as_recent() {
+        let now = 1_000_000;
+        let at = |t: i64| SyncState { last_ok: Some(t), last_error: None };
+        assert!(synced_recently(&at(now - 2), now));
+        assert!(synced_recently(&at(now - 30), now));
+        assert!(!synced_recently(&at(now - 31), now));
+        assert!(!synced_recently(&SyncState::default(), now));
     }
 }
