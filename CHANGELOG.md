@@ -6,6 +6,11 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **A long subject unfolds**: the reading pane shows a subject in two lines at most; a tap or click on a
+  cut-off one shows all of it, and another folds it again.
+
 ## [0.8.2] – 2026-12-07
 
 ### Added

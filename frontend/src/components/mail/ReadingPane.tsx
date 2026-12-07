@@ -498,7 +498,7 @@ export function ReadingPane() {
     >
       {/* Header area */}
       <div className="shrink-0 space-y-1 overflow-x-hidden border-b border-border px-4 py-3 md:p-4">
-        <h2 className="text-lg font-bold leading-tight line-clamp-2 break-words [overflow-wrap:anywhere]">{data.subject}</h2>
+        <SubjectHeading key={`${data.folder_name}-${data.uid}`} subject={data.subject} />
 
         {headerMode === "summary" ? (
           <div className="flex items-center gap-1 text-sm text-foreground">
@@ -744,5 +744,49 @@ export function ReadingPane() {
         {paneContent}
       </AnimatedDiv>
     </AnimatePresence>
+  );
+}
+
+/**
+ * The message's subject: two lines at most, a tap or click shows the whole of a
+ * longer one (and folds it again). Only a cut-off subject reacts.
+ */
+function SubjectHeading({ subject }: { subject: string }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [clamped, setClamped] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || expanded) return;
+    const measure = () => setClamped(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, [subject, expanded]);
+  const interactive = clamped || expanded;
+  return (
+    <h2
+      ref={ref}
+      data-testid="reading-subject"
+      className={`text-lg font-bold leading-tight break-words [overflow-wrap:anywhere] ${expanded ? "" : "line-clamp-2"} ${interactive ? "cursor-pointer" : ""}`}
+      title={clamped && !expanded ? subject : undefined}
+      aria-expanded={interactive ? expanded : undefined}
+      role={interactive ? "button" : undefined}
+      tabIndex={interactive ? 0 : undefined}
+      onClick={interactive ? () => setExpanded((v) => !v) : undefined}
+      onKeyDown={
+        interactive
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setExpanded((v) => !v);
+              }
+            }
+          : undefined
+      }
+    >
+      {subject}
+    </h2>
   );
 }

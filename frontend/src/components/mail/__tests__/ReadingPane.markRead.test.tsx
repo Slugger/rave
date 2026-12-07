@@ -228,4 +228,26 @@ describe("ReadingPane mark as read", () => {
     expect(toggle?.textContent).toMatch(/plain text/i);
     mockUiState.readingBodyMode = "html";
   });
+
+  it("a cut-off subject expands on a tap and folds again", () => {
+    show(1);
+    const sh = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+    const ch = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get() { return this.dataset?.testid === "reading-subject" ? 90 : 0; } });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get() { return this.dataset?.testid === "reading-subject" ? 48 : 0; } });
+    try {
+      render(<ReadingPane />);
+      const h = screen.getByTestId("reading-subject");
+      expect(h.className).toContain("line-clamp-2");
+      expect(h.getAttribute("aria-expanded")).toBe("false");
+      act(() => h.click());
+      expect(h.className).not.toContain("line-clamp-2");
+      expect(h.getAttribute("aria-expanded")).toBe("true");
+      act(() => h.click());
+      expect(h.className).toContain("line-clamp-2");
+    } finally {
+      if (sh) Object.defineProperty(HTMLElement.prototype, "scrollHeight", sh);
+      if (ch) Object.defineProperty(HTMLElement.prototype, "clientHeight", ch);
+    }
+  });
 });
