@@ -36,6 +36,14 @@ echo "docker $* | COMPOSE_FILE=${COMPOSE_FILE-unset}" >>"$FAKE_LOG"
 case " $* " in
   *" ps --services --status running "*) printf 'rave\ndovecot\ntika\n' ;;
   *" ps --format "*) echo "SERVICE IMAGE STATUS" ;;
+  *" pull "*)
+    # A RAVE_IMAGE that only exists here (built by hand): compose exits 18.
+    if [[ ${FAKE_PULL_DENIED:-0} == 1 ]]; then
+      echo "Error response from daemon: pull access denied for rav-local, repository does not exist or may require 'docker login'" >&2
+      exit 18
+    fi
+    ;;
+  *" exec "*" doveconf "*) [[ ${FAKE_DOVECONF_FAIL:-0} == 1 ]] && exit 1 ;;
 esac
 exit 0
 EOF
@@ -106,7 +114,7 @@ check "update: edited file kept" grep -q '# my own change' "$S/docker-compose.ym
 check "update: the release's beside it" cmp -s "$R9/docker-compose.yml" "$S/docker-compose.yml.new"
 check "update: scripts stay executable" test -x "$S/dovecot/start.sh" -a -x "$S/rave-stack"
 check "update: manifest written" grep -q "  dovecot/dovecot.conf$" "$S/.rave-stack.sums"
-check "update: pulled with .env's COMPOSE_FILE" grep -q 'pull --ignore-buildable | COMPOSE_FILE=docker-compose.yml:compose.ocr.yml$' "$FAKE_LOG"
+check "update: pulled with .env's COMPOSE_FILE" grep -q 'pull --ignore-buildable --ignore-pull-failures | COMPOSE_FILE=docker-compose.yml:compose.ocr.yml$' "$FAKE_LOG"
 check "update: up -d" grep -q 'up -d --build | COMPOSE_FILE=docker-compose.yml:compose.ocr.yml$' "$FAKE_LOG"
 check "update: dovecot restarted" grep -q 'restart dovecot' "$FAKE_LOG"
 check "update: tika not restarted (only its OCR image changed)" bash -c "! grep -q 'restart tika' '$FAKE_LOG'"
@@ -118,7 +126,7 @@ rm "$S/docker-compose.yml.new"
 before=$(tree_sum "$S")
 : >"$FAKE_LOG"
 check "again: runs" bash -c "bash '$S/rave-stack' update 0.9.0 >'$TMP/out' 2>&1"
-check "again: nothing changed (but the manifest's date)" diff <(grep -v 'rave-stack.sums$' <<<"$before") <(tree_sum "$S" | grep -v 'rave-stack.sums$')
+check "again: nothing changed (but the records' dates)" diff <(grep -Ev 'rave-stack.(sums|applied)$' <<<"$before") <(tree_sum "$S" | grep -Ev 'rave-stack.(sums|applied)$')
 check "again: edited file kept without a new .new" bash -c "grep -q '# my own change' '$S/docker-compose.yml' && grep -q '1 changed here that v0.9.0 does not change' '$TMP/out'"
 check "again: no restart" bash -c "! grep -q ' restart ' '$FAKE_LOG'"
 
@@ -126,7 +134,8 @@ check "again: no restart" bash -c "! grep -q ' restart ' '$FAKE_LOG'"
 echo "# tuned" >>"$S/tika/tika-config.xml"
 check "after an update: dry run" bash -c "bash '$S/rave-stack' update v0.8.0 --dry-run >'$TMP/out' 2>&1"
 check "after an update: dovecot.conf back to 0.8.0 would be updated" grep -q 'dovecot/dovecot.conf: would be updated' "$TMP/out"
-check "after an update: own change the release does not touch: kept quietly" bash -c "! grep -q 'tika-config.xml' '$TMP/out' && grep -q '1 changed here that v0.8.0 does not change' '$TMP/out'"
+check "after an update: own change the release does not touch: kept quietly" bash -c "! grep -q 'tika-config.xml: changed here' '$TMP/out' && grep -q '1 changed here that v0.8.0 does not change' '$TMP/out'"
+check "after an update: own change not applied yet: tika would restart" grep -q 'tika/tika-config.xml: changed since the last update applied it; tika would restart' "$TMP/out"
 
 # A release with a newer rave-stack: that one runs the update.
 R10=$(release v1.0.0)
@@ -140,6 +149,86 @@ check "newer rave-stack: would replace this one" grep -q 'rave-stack: would be u
 check "newer rave-stack: no temporary copy left" bash -c "! ls '${TMPDIR:-/tmp}'/rave-stack.* 2>/dev/null | xargs -r grep -l 'THE NEW RAVE-STACK RUNS' | grep -q ."
 check "no such release: fails" bash -c "! bash '$S/rave-stack' update 7.7.7 --dry-run >/dev/null 2>&1"
 check "not a version: fails" bash -c "! bash '$S/rave-stack' update banana --dry-run >/dev/null 2>&1"
+
+# --- The update goes on when an image cannot be pulled ------------------------------
+: >"$FAKE_LOG"
+check "pull denied: update still succeeds" bash -c "FAKE_PULL_DENIED=1 bash '$S/rave-stack' update 0.9.0 >'$TMP/out' 2>&1"
+check "pull denied: up -d after it" grep -q 'up -d --build' "$FAKE_LOG"
+check "pull denied: warning names the image" grep -q 'warning: could not pull rav-local' "$TMP/out"
+check "pull denied: done" grep -q 'done: the stack is at v0.9.0' "$TMP/out"
+
+# --- A changed dovecot.conf without the rave_flags block (0.8.0 and older) ----------
+shipped_block() { # the block as the stack's dovecot.conf has it (or the given file)
+  awk '/^# Before the user.s own script: fetched mail/ { on = 1 } on { print } on && /^}$/ { exit }' "${1:-$HERE/dovecot/dovecot.conf}"
+}
+script_block() { # rave-stack's rave_flags_block
+  bash -c "$(awk '$0 == "rave_flags_block() {" { on = 1 } on { print } on && /^EOF$/ { eof = 1 } eof && /^}$/ { exit }' "$HERE/rave-stack"); rave_flags_block"
+}
+check "rave_flags block: rave-stack's is the shipped dovecot.conf's" diff <(shipped_block) <(script_block)
+check "rave_flags block: not empty" test "$(shipped_block | wc -l)" -ge 5
+no_block() { # dovecot.conf of 0.8.0: without the block, plus the admin's change
+  awk '/^# Before the user.s own script: fetched mail/ { skip = 1 } !skip { print } skip && /^}$/ { skip = 0 }' "$HERE/dovecot/dovecot.conf"
+  echo "# my dovecot tweak"
+}
+flags_stack() { # flags_stack <dir>: a 0.8.0 stack whose dovecot.conf was changed here
+  mkdir -p "$1"
+  cp -R "$R8/." "$1/"
+  cp "$S/.env" "$1/.env"
+  no_block >"$1/dovecot/dovecot.conf"
+}
+S5=$TMP/stack5
+flags_stack "$S5"
+conf_before=$(cat "$S5/dovecot/dovecot.conf")
+check "flags dry run: runs" bash -c "bash '$S5/rave-stack' update 0.9.0 --dry-run >'$TMP/out' 2>&1"
+check "flags dry run: says it would add the block" grep -q 'dovecot/dovecot.conf: it lacks the rave_flags script.*would be added' "$TMP/out"
+check "flags dry run: file unchanged" test "$conf_before" = "$(cat "$S5/dovecot/dovecot.conf")"
+: >"$FAKE_LOG"
+check "flags: update runs" bash -c "bash '$S5/rave-stack' update 0.9.0 >'$TMP/out' 2>&1"
+check "flags: the release's beside it" cmp -s "$R9/dovecot/dovecot.conf" "$S5/dovecot/dovecot.conf.new"
+check "flags: block added once" test "$(grep -c '^sieve_script rave_flags {' "$S5/dovecot/dovecot.conf")" = 1
+check "flags: block is the shipped text" diff <(shipped_block) <(shipped_block "$S5/dovecot/dovecot.conf")
+check "flags: right after sieve_script personal" bash -c "awk '/^sieve_script personal/ { p = 1 } p && /^}\$/ { getline a; getline b; print a \"|\" b; exit }' '$S5/dovecot/dovecot.conf' | grep -qx '|# Before the user.s own script: fetched mail keeps its read, starred and'"
+check "flags: own change kept" grep -qx '# my dovecot tweak' "$S5/dovecot/dovecot.conf"
+check "flags: rest of the file as it was (but blank lines)" diff <(grep -v '^$' <<<"$conf_before") <(awk '/^# Before the user.s own script: fetched mail/ { skip = 1 } !skip { print } skip && /^}$/ { skip = 0 }' "$S5/dovecot/dovecot.conf" | grep -v '^$')
+check "flags: backup of the file before" bash -c "for f in '$S5'/dovecot/dovecot.conf.before-rave-flags-*; do test \"\$(cat \"\$f\")\" = \"\$1\"; done" _ "$conf_before"
+check "flags: dovecot restarted" grep -q 'restart dovecot' "$FAKE_LOG"
+check "flags: validated with doveconf -n" grep -q 'exec -T dovecot doveconf -n' "$FAKE_LOG"
+check "flags: says so" grep -q 'Dovecot accepts dovecot/dovecot.conf with the rave_flags block' "$TMP/out"
+check "flags: record has the new dovecot.conf" grep -q "^$(sha256sum <"$S5/dovecot/dovecot.conf" | cut -d' ' -f1)  dovecot/dovecot.conf$" "$S5/.rave-stack.applied"
+
+# Dovecot refuses it: the file before goes back, Dovecot restarts again.
+S6=$TMP/stack6
+flags_stack "$S6"
+: >"$FAKE_LOG"
+check "flags refused: update fails" bash -c "! FAKE_DOVECONF_FAIL=1 bash '$S6/rave-stack' update 0.9.0 >'$TMP/out' 2>&1"
+check "flags refused: file put back" test "$conf_before" = "$(cat "$S6/dovecot/dovecot.conf")"
+check "flags refused: dovecot restarted again" test "$(grep -c 'restart dovecot' "$FAKE_LOG")" = 2
+check "flags refused: says the fix is off" bash -c "grep -q 'putting your file back' '$TMP/out' && grep -q 'does NOT keep its read' '$TMP/out'"
+
+# Not the stack's own file: left alone, the block printed.
+S7=$TMP/stack7
+flags_stack "$S7"
+sed -i 1d "$S7/dovecot/dovecot.conf"
+conf7=$(cat "$S7/dovecot/dovecot.conf")
+check "flags, foreign file: update runs" bash -c "bash '$S7/rave-stack' update 0.9.0 >'$TMP/out' 2>&1"
+check "flags, foreign file: not edited" test "$conf7" = "$(cat "$S7/dovecot/dovecot.conf")"
+check "flags, foreign file: says the fix stays off" bash -c "grep -q 'is not edited' '$TMP/out' && grep -q 'does NOT keep its read, starred and answered state' '$TMP/out'"
+check "flags, foreign file: prints the block" grep -q '^    sieve_script rave_flags {' "$TMP/out"
+check "flags, foreign file: no backup" bash -c "! ls '$S7'/dovecot/*.before-rave-flags-* >/dev/null 2>&1"
+
+# --- Earlier releases from a tags list in compact JSON (one line) ---------------------
+R95=$(release v0.9.5)
+mkdir -p "$R95"
+cp -R "$R9/." "$R95/"
+echo "# changed in 0.9.5" >>"$R95/dovecot/dovecot.conf"
+S3=$TMP/stack3
+mkdir -p "$S3"
+cp -R "$R9/." "$S3/" # 0.9.0's files, no manifest
+cp "$API/tags" "$TMP/tags.saved"
+printf '%s' '[{"name":"v0.9.5","commit":{"sha":"c"}},{"name":"v0.9.0","commit":{"sha":"b"}},{"name":"v0.8.0","commit":{"sha":"a"}}]' >"$API/tags"
+check "compact tags: runs" bash -c "bash '$S3/rave-stack' update 0.9.5 --dry-run >'$TMP/out' 2>&1"
+check "compact tags: 0.9.0's file known as a release's" grep -q 'dovecot/dovecot.conf: would be updated' "$TMP/out"
+cp "$TMP/tags.saved" "$API/tags"
 
 # --- A git checkout of the repository at 0.8.0 ---------------------------------------
 if command -v git >/dev/null; then
@@ -184,6 +273,53 @@ if command -v git >/dev/null; then
   git -C "$C" -c user.name=t -c user.email=t@example.com commit -qam "local commit"
   git -C "$O" commit -q --allow-empty -m 1.0.0 && git -C "$O" tag v1.0.0
   check "git, local commits: refused with advice" bash -c "! bash '$G/rave-stack' update 1.0.0 >'$TMP/out' 2>&1 && grep -q 'git merge v1.0.0' '$TMP/out'"
+
+  # Pulled by hand (git pull) past the tag: the files are there, the running
+  # services must still be restarted; .rave-stack.applied records what they read.
+  C2=$TMP/clone2
+  git clone -q "$O" "$C2"
+  G2=$C2/deploy/stack
+  cp "$S/.env" "$G2/.env"
+  : >"$FAKE_LOG"
+  check "git pulled by hand: runs" bash -c "bash '$G2/rave-stack' update 0.9.0 >'$TMP/out' 2>&1"
+  check "git pulled by hand: at the tag" grep -q 'at v0.9.0 or newer' "$TMP/out"
+  check "git pulled by hand, no record: dovecot restarted" grep -q 'restart dovecot' "$FAKE_LOG"
+  check "git pulled by hand, no record: tika restarted" grep -q 'restart tika' "$FAKE_LOG"
+  check "git pulled by hand: record written" grep -q '^tag v0.9.0 ' "$G2/.rave-stack.applied"
+  check "git pulled by hand: record has dovecot.conf" grep -q "^$(sha256sum <"$G2/dovecot/dovecot.conf" | cut -d' ' -f1)  dovecot/dovecot.conf$" "$G2/.rave-stack.applied"
+  : >"$FAKE_LOG"
+  check "git pulled by hand, again: runs" bash -c "bash '$G2/rave-stack' update 0.9.0 >'$TMP/out' 2>&1"
+  check "git pulled by hand, again: no restart" bash -c "! grep -q ' restart ' '$FAKE_LOG'"
+  echo '<!-- changed in 1.1.0 -->' >>"$O/deploy/stack/tika/tika-config.xml"
+  git -C "$O" commit -qam 1.1.0 && git -C "$O" tag v1.1.0
+  git -C "$C2" pull -q --ff-only
+  : >"$FAKE_LOG"
+  check "git pulled by hand, tika changed: runs" bash -c "bash '$G2/rave-stack' update 1.1.0 >'$TMP/out' 2>&1"
+  check "git pulled by hand, tika changed: says why" grep -q 'tika/tika-config.xml: changed since the last update applied it; tika restarts' "$TMP/out"
+  check "git pulled by hand, tika changed: tika restarted" grep -q 'restart tika' "$FAKE_LOG"
+  check "git pulled by hand, tika changed: dovecot not restarted" bash -c "! grep -q 'restart dovecot' '$FAKE_LOG'"
+  check "git pulled by hand, tika changed: record at v1.1.0" grep -q '^tag v1.1.0 ' "$G2/.rave-stack.applied"
+
+  # A rave-stack fetched with curl into the checkout: the tag's own file, no conflict.
+  echo "# changed in 1.2.0" >>"$O/deploy/stack/rave-stack"
+  git -C "$O" commit -qam 1.2.0 && git -C "$O" tag v1.2.0
+  git -C "$O" show v1.2.0:deploy/stack/rave-stack >"$G2/rave-stack"
+  check "curled rave-stack: update runs" bash -c "bash '$G2/rave-stack' update 1.2.0 >'$TMP/out' 2>&1"
+  check "curled rave-stack: main at v1.2.0" test "$(git -C "$C2" rev-parse HEAD)" = "$(git -C "$C2" rev-parse 'v1.2.0^{commit}')"
+  check "curled rave-stack: no .new" test ! -e "$G2/rave-stack.new"
+  check "curled rave-stack: no warning" bash -c "! grep -q 'warning' '$TMP/out'"
+  check "curled rave-stack: checkout clean" git -C "$C2" diff --quiet HEAD
+
+  # main's rave-stack, newer than the release, as the README's curl fetches it.
+  echo "# changed in 1.3.0" >>"$O/deploy/stack/rave-stack"
+  git -C "$O" commit -qam 1.3.0 && git -C "$O" tag v1.3.0
+  echo "# changed on main after 1.3.0" >>"$O/deploy/stack/rave-stack"
+  git -C "$O" commit -qam "main after 1.3.0"
+  git -C "$O" show main:deploy/stack/rave-stack >"$G2/rave-stack"
+  check "rave-stack from main: update runs" bash -c "bash '$G2/rave-stack' update 1.3.0 >'$TMP/out' 2>&1"
+  check "rave-stack from main: main at v1.3.0" test "$(git -C "$C2" rev-parse HEAD)" = "$(git -C "$C2" rev-parse 'v1.3.0^{commit}')"
+  check "rave-stack from main: no .new" test ! -e "$G2/rave-stack.new"
+  check "rave-stack from main: the release's rave-stack" bash -c "git -C '$O' show v1.3.0:deploy/stack/rave-stack | cmp -s - '$G2/rave-stack'"
 fi
 
 echo

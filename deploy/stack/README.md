@@ -606,16 +606,44 @@ from this directory, so `docker compose pull` alone never brings them. `update` 
      update tells your changes from a release's.
 
    Merge a `.new` file into yours (`diff -u <file> <file>.new`) and delete it.
+
+   A `dovecot/dovecot.conf` you changed that lacks the release's `sieve_script rave_flags` block
+   (from 0.8.0 and older: it makes fetched mail keep its read, starred and answered state) gets
+   that block anyway, right after your `sieve_script personal { … }` (or at the end). Your file is
+   saved first as `dovecot/dovecot.conf.before-rave-flags-<time>`; after Dovecot's restart
+   `doveconf -n` checks the result, and if Dovecot refuses it your file is put back and Dovecot
+   restarted again. A `dovecot.conf` that is not the stack's own (its first line is not
+   `# Dovecot 2.4 for the Rave stack…`) is not edited: `update` prints the block, and the fix stays
+   off until you add it.
 3. It never touches `.env`. New settings in `.env.example` are listed, with those you have set
    already marked.
 4. It runs `docker compose pull` and `docker compose up -d` (with `COMPOSE_FILE` as `.env` sets it;
    services you build, such as Rave with `compose.build.yml` or Tika with OCR, are built), restarts
-   Dovecot, Tika or Caddy when their files changed, and shows the services' status.
+   Dovecot, Tika or Caddy when their files changed, and shows the services' status. An image that
+   cannot be pulled, such as a `RAVE_IMAGE` you built yourself, is named in a warning and used as
+   it is.
+5. It records in `.rave-stack.applied` the release and the files the running services read
+   (`dovecot/`, `tika/`, `Caddyfile`, the compose files). The next `update` compares them with it,
+   so files that changed in between, for instance by a `git pull` of your own, still restart their
+   service. With no record yet and nothing for the update to move (a checkout you pulled yourself
+   before its first `update`), it restarts Dovecot, Tika and Caddy to be sure.
 
 `--dry-run` prints all of that without changing anything (in a git checkout it does fetch the
-tags). A `rave-stack` from before `update` existed (0.8.0 and older) gets it with `git pull` in a
-git checkout, or with
-`curl -fsSLO https://raw.githubusercontent.com/henrikekblad/rave/main/deploy/stack/rave-stack && chmod +x rave-stack`.
+tags).
+
+**From 0.8.0 and older**, whose `rave-stack` has no `update` yet, fetch the new `rave-stack` first,
+in a git checkout too, then update:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/henrikekblad/rave/main/deploy/stack/rave-stack && chmod +x rave-stack
+./rave-stack update
+```
+
+In a git checkout this leaves `rave-stack` changed as far as git is concerned, but it is the
+release's own file, so `update` moves the checkout as above. (A `git pull` first works too, unless
+you changed a file the release also changes: then git refuses with "Your local changes … would be
+overwritten by merge", and you need `git stash`, `git pull`, `git stash pop` and to resolve any
+conflict yourself.)
 
 The manual way, for a git checkout that follows `main`:
 
@@ -824,8 +852,12 @@ releases in a directory, a stand-in for `docker`, a downloaded stack and a git c
 covers the dry run changing nothing; changed, unchanged, missing and locally edited files
 (kept, with `.new`); `.env` untouched and new `.env.example` settings listed; `COMPOSE_FILE`
 from `.env`; Dovecot restarted when its files change; a release's newer `rave-stack` running the
-update; and in git: the branch moved to the tag, local changes carried or kept with `.new`, and a
-checkout with its own commits refused.
+update; an image that cannot be pulled; a changed `dovecot.conf` getting the `rave_flags` block
+(the same text as the shipped file; put back when `doveconf -n` refuses it, left alone when it is
+not the stack's own); the tags list in compact JSON; and in git: the branch moved to the tag,
+local changes carried or kept with `.new`, a `rave-stack` fetched with `curl` (the tag's or
+main's) not counted as a change, a checkout pulled by hand restarting what `.rave-stack.applied`
+says changed, and a checkout with its own commits refused.
 
 `./test.sh` builds Rave from this checkout, starts the stack under a throwaway project name
 (your `.env` and volumes are not touched), checks it, and removes everything it made, including
@@ -865,5 +897,6 @@ search, the text PDF still is, and a new mail's scanned PDF and PNG are found di
 | `Caddyfile` | The optional HTTPS proxy. |
 | `rave-stack` | User management, export, backup and updates. |
 | `.rave-stack.sums` | Written by `./rave-stack update` outside a git checkout: the files as the last update installed them. |
+| `.rave-stack.applied` | Written by `./rave-stack update`: the release and the files the running services read, as it last applied them. |
 | `test.sh`, `test/` | The end-to-end test. |
 | `test-update.sh` | Offline test of `./rave-stack update`. |

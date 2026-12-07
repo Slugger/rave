@@ -32,8 +32,15 @@ version may change configuration or behaviour. Details of each change are in
   own files (compose files, `dovecot/`, `tika/`, `Caddyfile`) to a release: in a git checkout by
   moving it to the release's tag, otherwise by downloading them; a file you changed is kept and the
   release's is written beside it as `.new`; `.env` is never touched and new settings in
-  `.env.example` are listed; then it pulls, starts and restarts what changed (`--dry-run` shows
-  it all first). `rave-admin update` now brings the release's `rave-admin` and applies the
+  `.env.example` are listed; then it pulls (an image it cannot pull, such as a `RAVE_IMAGE` built
+  by hand, is named in a warning and used as it is), starts and restarts what changed
+  (`--dry-run` shows it all first). It records what it applied in `.rave-stack.applied`, so files
+  changed since, for instance by a `git pull` of your own, still restart Dovecot, Tika or Caddy on
+  the next `update`. A `dovecot.conf` you changed gets the LMTP flags block added (with a backup,
+  checked with `doveconf -n` and put back if Dovecot refuses it); one that is not the stack's own is
+  left alone, with the block printed to add by hand. From 0.8.0 and older, fetch the new
+  `rave-stack` with `curl` first, in a git checkout too, then run `./rave-stack update`.
+  `rave-admin update` now brings the release's `rave-admin` and applies the
   configuration changes the release needs (`rave-admin migrate` by hand): each adds only what it
   needs to a configuration you may have edited, validates it and puts the old file back if it is
   refused. Until now an update replaced only Rave (LXC) or the images (stack), so changes such as

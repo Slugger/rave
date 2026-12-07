@@ -487,6 +487,15 @@ STACK_FILES=(
 # SHA-256 of each file as the last update wrote it: a file that still has it
 # was not changed here, and may be replaced.
 MANIFEST=.rave-stack.sums
+# What the last update applied to the running services: its tag and the
+# SHA-256 of the files they read (see SERVICE_FILES). A file that differs
+# from it was changed since (a git pull, an edit) and its service restarts.
+APPLIED=.rave-stack.applied
+# Set by the update steps: paths (relative to the stack) of files changed
+# here that the release changes too, so they were kept.
+KEPT=()
+# The backup of dovecot.conf when this update added the rave_flags block.
+FLAGS_BACKUP=""
 
 say() { echo "rave-stack: $*"; }
 warn() { echo "rave-stack: warning: $*" >&2; }
@@ -540,8 +549,9 @@ report_new_variables() {
 # The previous releases' tags, newest first (GitHub lists 30), then main.
 known_refs() {
   if [[ -z ${KNOWN_REFS+x} ]]; then
+    # Every "name" of the list, however the JSON is laid out (one line or many).
     KNOWN_REFS=$(curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' "$RAVE_STACK_API/tags" 2>/dev/null |
-      sed -n 's/.*"name": *"\(v[0-9][^"]*\)".*/\1/p' || true)
+      grep -oE '"name": *"v[0-9][^"]*"' | sed -E 's/^"name": *"([^"]*)"$/\1/' || true)
     KNOWN_REFS+=$'\n'main
   fi
   printf '%s\n' "$KNOWN_REFS"
@@ -620,6 +630,7 @@ update_files() {
       n_own=$((n_own + 1))
     else
       kept+=("$path")
+      KEPT+=("$path")
       warn "$path: changed here, so kept; $tag's version $(w "is written to" "would be written to") $path.new"
       ((DRY_RUN)) || put "$new" "$path.new"
     fi
@@ -663,7 +674,7 @@ git_remote() {
 # The update by moving the git checkout to the tag. Sets CHANGED.
 update_git() {
   local tag=$1 top=$2 branch remote head f
-  local -a dirty=() conflict=()
+  local -a dirty=() conflict=() as_tag=()
   g() { git -C "$top" "$@"; }
   branch=$(g symbolic-ref -q --short HEAD || true)
   remote=$(git_remote "$top")
@@ -672,7 +683,13 @@ update_git() {
   g rev-parse -q --verify "refs/tags/$tag^{commit}" >/dev/null ||
     die "$remote has no tag $tag (is it a fork without the releases?); use --no-git to download the files from GitHub"
   head=$(g rev-parse HEAD)
+  # The release's dovecot.conf (ensure_rave_flags compares with it).
+  mkdir -p "$WORK/new/dovecot"
+  g show "$tag:deploy/stack/dovecot/dovecot.conf" >"$WORK/new/dovecot/dovecot.conf" 2>/dev/null || true
   if g merge-base --is-ancestor "$tag" HEAD; then
+    # Moved by hand (git pull): the files are there, but the running services
+    # may not have them yet; note_unapplied looks at that.
+    AT_TAG=1
     say "the checkout is at $tag or newer ($(g describe --tags --always HEAD)); its files stay as they are"
     return 0
   fi
@@ -680,11 +697,23 @@ update_git() {
     die "the checkout has commits that $tag does not have (${branch:-detached HEAD}). Merge it yourself (git merge $tag) and run ./rave-stack update again, or use --no-git"
   # Files of the stack that differ between here and the tag.
   while IFS= read -r f; do CHANGED+=("${f#deploy/stack/}"); done < <(g diff --name-only HEAD "$tag" -- deploy/stack)
-  # Local changes: carried along, unless the tag changes the same file.
+  # Local changes: carried along, unless the tag changes the same file. A file
+  # that already is as the tag has it (a rave-stack fetched with curl) is no
+  # conflict: git gets it back from the tag. Nor is a rave-stack as main has
+  # it (the README's curl for 0.8.0 and older fetches main's).
   while IFS= read -r f; do
     [[ -n $f ]] || continue
-    dirty+=("$f")
-    g diff --quiet HEAD "$tag" -- "$f" || conflict+=("$f")
+    if g diff --quiet HEAD "$tag" -- "$f"; then
+      dirty+=("$f")
+    elif [[ -f $top/$f ]] && g cat-file -e "$tag:$f" 2>/dev/null && g show "$tag:$f" | cmp -s - "$top/$f"; then
+      as_tag+=("$f")
+    elif [[ $f == deploy/stack/rave-stack && -f $top/$f ]] && g cat-file -e "refs/remotes/$remote/main:$f" 2>/dev/null &&
+      g show "refs/remotes/$remote/main:$f" | cmp -s - "$top/$f"; then
+      as_tag+=("$f")
+    else
+      conflict+=("$f")
+      KEPT+=("${f#deploy/stack/}")
+    fi
   done < <(g diff --name-only HEAD)
   local -a changed=()
   for f in "${CHANGED[@]+"${CHANGED[@]}"}"; do
@@ -696,8 +725,11 @@ update_git() {
   for f in "${conflict[@]+"${conflict[@]}"}"; do
     warn "$f: changed here, so kept; $tag's version $(w "is written to" "would be written to") $f.new"
   done
-  if ((${#dirty[@]} > ${#conflict[@]})); then
+  if ((${#dirty[@]})); then
     say "local changes git carries along (the release does not change these files): ${dirty[*]}"
+  fi
+  if ((${#as_tag[@]})); then
+    say "fetched by hand as a release has it, so no conflict (git brings $tag's): ${as_tag[*]}"
   fi
   g show "HEAD:deploy/stack/.env.example" >"$WORK/env.example.old" 2>/dev/null || true
   g show "$tag:deploy/stack/.env.example" >"$WORK/env.example.new" 2>/dev/null || true
@@ -706,6 +738,9 @@ update_git() {
     say "would move ${branch:-the detached HEAD} from $(g rev-parse --short HEAD) to $tag"
     return 0
   fi
+  for f in "${as_tag[@]+"${as_tag[@]}"}"; do
+    g checkout -q HEAD -- "$f"
+  done
   mkdir -p "$WORK/kept"
   for f in "${conflict[@]+"${conflict[@]}"}"; do
     mkdir -p "$WORK/kept/$(dirname "$f")"
@@ -742,6 +777,172 @@ compose_file_from_env() {
   if [[ -n $v ]]; then export COMPOSE_FILE=$v; else unset COMPOSE_FILE; fi
 }
 
+# The service that reads a stack file at start, if any (the compose files and
+# Tika's build files are applied by up -d --build).
+service_of() {
+  case $1 in
+    dovecot/*) echo dovecot ;;
+    tika/tika-config.xml) echo tika ;;
+    Caddyfile) echo caddy ;;
+  esac
+}
+
+# The services to restart for CHANGED, one per line.
+restarts() {
+  local f
+  for f in "${CHANGED[@]+"${CHANGED[@]}"}"; do service_of "$f"; done | sort -u
+}
+
+# The files the services read (bind mounts, build contexts, compose files).
+service_files() {
+  local p
+  for p in "${STACK_FILES[@]}"; do
+    case $p in
+      docker-compose.yml | compose.*.yml | Caddyfile | dovecot/* | tika/*) echo "$p" ;;
+    esac
+  done
+}
+
+# Service files that differ from what the last update applied (each one when
+# there is no record).
+since_applied() {
+  local path rec cur
+  while read -r path; do
+    rec=""
+    [[ -f $STACK_DIR/$APPLIED ]] &&
+      rec=$(awk -v p="$path" '$1 ~ /^[0-9a-f]{64}$/ && $2 == p { print $1 }' "$STACK_DIR/$APPLIED")
+    cur=""
+    [[ -f $STACK_DIR/$path ]] && cur=$(sha "$STACK_DIR/$path")
+    if [[ -f $STACK_DIR/$APPLIED ]]; then
+      [[ $rec == "$cur" ]] || echo "$path"
+    else
+      [[ -n $cur ]] && echo "$path"
+    fi
+  done < <(service_files)
+}
+
+# Files changed since the last update applied them (a git pull, an edit), or
+# all of them when nothing records it and this update moved nothing: the
+# running services may still read the old ones. Adds them to CHANGED.
+note_unapplied() {
+  local f
+  [[ -f $STACK_DIR/$APPLIED ]] || ((AT_TAG || ${#CHANGED[@]} == 0)) || return 0
+  while read -r f; do
+    [[ -n $f ]] || continue
+    [[ " ${CHANGED[*]+"${CHANGED[*]}"} " == *" $f "* ]] && continue
+    CHANGED+=("$f")
+    if [[ -f $STACK_DIR/$APPLIED ]]; then
+      [[ -n $(service_of "$f") ]] && say "$f: changed since the last update applied it; $(service_of "$f") $(w restarts "would restart")"
+    fi
+  done < <(since_applied)
+  if [[ ! -f $STACK_DIR/$APPLIED ]] && [[ -n $(restarts) ]]; then
+    say "no record of what the running services read ($APPLIED); $(w restarting "would restart") $(restarts | paste -sd, - | sed 's/,/, /g') to be sure"
+  fi
+}
+
+# write_applied <tag>: record what this update applied.
+write_applied() {
+  local path
+  {
+    echo "# Written by ./rave-stack update: the files the running services read, as it applied them."
+    echo "tag $1 $(date -Is)"
+    while read -r path; do
+      [[ -f $STACK_DIR/$path ]] && printf '%s  %s\n' "$(sha "$STACK_DIR/$path")" "$path"
+    done < <(service_files)
+  } >"$STACK_DIR/$APPLIED.tmp"
+  mv -f "$STACK_DIR/$APPLIED.tmp" "$STACK_DIR/$APPLIED"
+}
+
+# The sieve_before block of the stack's dovecot.conf, word for word
+# (test-update.sh checks that it is the same text).
+rave_flags_block() {
+  cat <<'EOF'
+# Before the user's own script: fetched mail keeps its read, starred and
+# answered state from the other account. Rave puts `X-Rave-Flags: seen
+# flagged answered` (those the mail had there) on what it delivers over LMTP,
+# after removing any copy the message came with; the flags set here are kept
+# by the user's fileinto and keep. start.sh writes and compiles the script.
+sieve_script rave_flags {
+  type = before
+  driver = file
+  path = /etc/dovecot/sieve/rave-flags.sieve
+}
+EOF
+}
+
+# The first line of the stack's dovecot.conf: a file without it is not ours.
+DOVECOT_MARKER='# Dovecot 2.4 for the Rave stack'
+RAVE_FLAGS_RE='^[[:space:]]*sieve_script[[:space:]]+rave_flags([[:space:]{]|$)'
+
+# ensure_rave_flags <release's dovecot.conf>: a dovecot.conf changed here and
+# kept by this update gets the release's rave_flags block when it lacks it
+# (as rave-admin's dovecot-rave-flags migration does on the LXC install),
+# else fetched mail would lose its read state until the .new is merged.
+ensure_rave_flags() {
+  local release=$1 path=dovecot/dovecot.conf conf=$STACK_DIR/dovecot/dovecot.conf tmp
+  [[ " ${KEPT[*]+"${KEPT[*]}"} " == *" $path "* ]] || return 0
+  [[ -f $conf && -s $release ]] || return 0
+  grep -Eq "$RAVE_FLAGS_RE" "$release" || return 0
+  grep -Eq "$RAVE_FLAGS_RE" "$conf" && return 0
+  echo
+  if [[ $(head -n 1 "$conf") != "$DOVECOT_MARKER"* ]]; then
+    warn "$path is not the stack's own file (no '$DOVECOT_MARKER' line on top), so it is not edited."
+    warn "fetched mail does NOT keep its read, starred and answered state (LMTP flags) until you add this block to it, then: docker compose restart dovecot"
+    rave_flags_block | sed 's/^/    /' >&2
+    return 0
+  fi
+  if ((DRY_RUN)); then
+    say "$path: it lacks the rave_flags script (fetched mail's read, starred and answered state); the block would be added after 'sieve_script personal', with a backup, and checked with doveconf -n"
+    CHANGED+=("$path")
+    return 0
+  fi
+  FLAGS_BACKUP=$conf.before-rave-flags-$(date +%Y%m%d-%H%M%S)
+  cp -p "$conf" "$FLAGS_BACKUP"
+  tmp=$(mktemp "$STACK_DIR/dovecot/.dovecot.conf.XXXXXX")
+  cp -p "$conf" "$tmp"
+  BLOCK=$(rave_flags_block) awk '
+    { print }
+    !done && /^[[:space:]]*sieve_script[[:space:]]+personal[[:space:]]*\{/ { inside = 1; next }
+    inside && /^[[:space:]]*}[[:space:]]*$/ { print ""; print ENVIRON["BLOCK"]; inside = 0; done = 1 }
+    END { if (!done) { print ""; print ENVIRON["BLOCK"] } }' "$conf" >"$tmp"
+  mv -f "$tmp" "$conf"
+  CHANGED+=("$path")
+  say "$path: added the rave_flags block (fetched mail keeps its read, starred and answered state); your file before: ${FLAGS_BACKUP#"$STACK_DIR"/}"
+}
+
+# After the restart: Dovecot must accept the dovecot.conf with the added
+# block, else the file before goes back. Returns 1 then.
+check_rave_flags() {
+  local conf=$STACK_DIR/dovecot/dovecot.conf
+  [[ -n $FLAGS_BACKUP ]] || return 0
+  if dc exec -T dovecot doveconf -n </dev/null >/dev/null 2>&1; then
+    say "Dovecot accepts dovecot/dovecot.conf with the rave_flags block: fetched mail now keeps its read, starred and answered state"
+    return 0
+  fi
+  warn "Dovecot does not accept dovecot/dovecot.conf with the added rave_flags block (doveconf -n); putting your file back and restarting it"
+  cp "$FLAGS_BACKUP" "$conf"
+  dc restart dovecot </dev/null >/dev/null || warn "docker compose restart dovecot failed"
+  warn "fetched mail does NOT keep its read, starred and answered state until this block is in dovecot/dovecot.conf (see dovecot/dovecot.conf.new):"
+  rave_flags_block | sed 's/^/    /' >&2
+  return 1
+}
+
+# Pull the images. One that cannot be pulled (a local image such as a
+# RAVE_IMAGE built by hand) is used as it is: a warning, not the end.
+pull_images() {
+  local log=$WORK/pull.log rc names
+  rm -f "$WORK/pull.rc"
+  { docker compose --project-directory "$STACK_DIR" "$@" pull --ignore-buildable --ignore-pull-failures </dev/null 2>&1 ||
+    echo $? >"$WORK/pull.rc"; } | tee "$log"
+  rc=$(cat "$WORK/pull.rc" 2>/dev/null || echo 0)
+  names=$(grep -oE 'pull access denied for [^ ,]+' "$log" | sed 's/^pull access denied for //' | sort -u | paste -sd, - | sed 's/,/, /g' || true)
+  if [[ -n $names ]]; then
+    warn "could not pull $names (a local image, such as a RAVE_IMAGE you built?); going on with the image(s) as they are here"
+  elif [[ $rc != 0 ]]; then
+    warn "docker compose pull failed (exit $rc, above); going on with the images there are here"
+  fi
+}
+
 # Pull, start and restart what reads a changed file.
 apply_stack() {
   local running f
@@ -750,21 +951,15 @@ apply_stack() {
   [[ -f $STACK_DIR/.env ]] || warn "no .env in $STACK_DIR (cp .env.example .env, then set RAVE_DOMAIN)"
   running=$(dc ps --services --status running 2>/dev/null </dev/null || true)
   grep -qx caddy <<<"$running" && profile=(--profile caddy)
-  for f in "${CHANGED[@]+"${CHANGED[@]}"}"; do
-    case $f in
-      dovecot/*) restart+=(dovecot) ;;
-      tika/tika-config.xml) restart+=(tika) ;;
-      Caddyfile) restart+=(caddy) ;;
-    esac
-  done
+  mapfile -t restart < <(restarts)
   say "docker compose pull"
-  docker compose --project-directory "$STACK_DIR" "${profile[@]}" pull --ignore-buildable </dev/null
+  pull_images "${profile[@]+"${profile[@]}"}"
   say "docker compose up -d"
-  docker compose --project-directory "$STACK_DIR" "${profile[@]}" up -d --build </dev/null
+  docker compose --project-directory "$STACK_DIR" "${profile[@]+"${profile[@]}"}" up -d --build </dev/null
   if ((${#restart[@]})); then
     running=$(dc ps --services --status running </dev/null || true)
-    mapfile -t restart < <(printf '%s\n' "${restart[@]}" | sort -u)
     for f in "${restart[@]}"; do
+      [[ -n $f ]] || continue
       grep -qx "$f" <<<"$running" || continue
       say "restarting $f (its files changed)"
       dc restart "$f" </dev/null >/dev/null
@@ -792,6 +987,7 @@ cmd_update() {
   # The rave-stack that started the update, after it ran this one.
   if [[ -n ${RAVE_STACK_REEXEC:-} ]]; then rm -f "$RAVE_STACK_REEXEC"; fi
   CHANGED=()
+  AT_TAG=0
   top=""
   ((NO_GIT)) || top=$(git_top) || top=""
 
@@ -816,15 +1012,21 @@ cmd_update() {
     if [[ -f $STACK_DIR/.env.example ]]; then cp "$STACK_DIR/.env.example" "$WORK/env.example.old"; fi
     update_files "$tag"
   fi
+  ensure_rave_flags "$WORK/new/dovecot/dovecot.conf"
+  note_unapplied
   if ((DRY_RUN)); then
     echo
-    local then="docker compose pull, up -d"
-    [[ " ${CHANGED[*]+"${CHANGED[*]}"}" == *" dovecot/"* ]] && then+=", restart dovecot"
+    local then="docker compose pull, up -d" r
+    while read -r r; do [[ -n $r ]] && then+=", restart $r"; done < <(restarts)
     say "dry run: nothing changed. Without --dry-run, then: $then"
     return 0
   fi
+  local flags_ok=1
   apply_stack
+  check_rave_flags || flags_ok=0
+  write_applied "$tag"
   echo
+  ((flags_ok)) || die "the stack is at $tag, but dovecot/dovecot.conf lacks the rave_flags block (above)"
   say "done: the stack is at $tag. Read the changelog: https://github.com/$REPO/blob/main/CHANGELOG.md"
 }
 
