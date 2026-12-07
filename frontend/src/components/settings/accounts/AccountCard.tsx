@@ -426,16 +426,29 @@ function MailService({ account, ctx }: { account: ConnectedAccount; ctx: Account
           </div>
         )}
       </ServiceRow>
-      <ServiceRow icon={UserRound} title={t("addressesHeading")} description={account.identities.length === 0 ? t("noAddressesHere") : undefined}>
-        {account.identities.length > 0 && (
-          <div className="divide-y divide-border rounded-md border border-border bg-background">
-            {account.identities.map((i) => (
-              <IdentityRow key={i.id} identity={i} fixedEmail={i.email.toLowerCase() === account.email.toLowerCase()} />
-            ))}
-          </div>
-        )}
-      </ServiceRow>
+      <AccountAddresses account={account} />
     </>
+  );
+}
+
+/** The account's addresses (added and moved here from the overview on top, by where their mail arrives). */
+function AccountAddresses({ account }: { account: ConnectedAccount }) {
+  const t = useTranslations("settings.accounts");
+  return (
+    <ServiceRow
+      icon={UserRound}
+      title={t("addressesHeading")}
+      description={account.identities.length === 0 ? t("noAddressesHere") : undefined}
+      testId="service-addresses"
+    >
+      {account.identities.length > 0 && (
+        <div className="divide-y divide-border rounded-md border border-border bg-background">
+          {account.identities.map((i) => (
+            <IdentityRow key={i.id} identity={i} fixedEmail={i.email.toLowerCase() === account.email.toLowerCase()} />
+          ))}
+        </div>
+      )}
+    </ServiceRow>
   );
 }
 

@@ -78,6 +78,9 @@ pub async fn create_identity_handler(
         }
         let identity = db::identities::create_identity_with(conn, &data, account_id, &reply_to)?;
         reclassify_for(conn, identity.id)?;
+        if let Some(account) = account_id {
+            inherit_account_route(conn, identity.id, account)?;
+        }
         Ok(Some(identity))
     })
     .await
@@ -90,6 +93,19 @@ pub async fn create_identity_handler(
         Some(identity) => Ok((axum::http::StatusCode::CREATED, Json(identity)).into_response()),
         None => Err(email_exists()),
     }
+}
+
+/// A new address of a connected account that sends (*Send* on), or one moved
+/// to it without a route of its own, goes out the same way as the account's
+/// other addresses: through the account's own login, so it needs no settings
+/// of its own.
+fn inherit_account_route(conn: &rusqlite::Connection, identity_id: i64, account_id: i64) -> Result<(), String> {
+    let sibling = db::identities::account_identity_routes(conn, account_id)?
+        .into_iter()
+        .find(|(id, _, route)| *id != identity_id && matches!(route, Some((mode, via, _)) if mode == "account" && *via == Some(account_id)));
+    let Some((sibling, _, _)) = sibling else { return Ok(()) };
+    let Some(settings) = crate::smtp::identity::get(conn, sibling)? else { return Ok(()) };
+    crate::smtp::identity::set(conn, identity_id, Some(&crate::smtp::identity::Settings { identity_id, ..settings }))
 }
 
 /// An identity with this address already exists (case-insensitive).
@@ -109,21 +125,77 @@ fn reclassify_for(conn: &rusqlite::Connection, identity_id: i64) -> Result<bool,
     }
 }
 
+/// What `PUT /api/identities/:id` takes: the changed fields, and optionally
+/// where the address's mail arrives (`account_id`: a connected account, or
+/// null for the mailbox), which moves it to that account's card.
+#[derive(serde::Deserialize)]
+pub struct UpdateInput {
+    #[serde(flatten)]
+    data: UpdateIdentity,
+    #[serde(default, deserialize_with = "present")]
+    account_id: Option<Option<i64>>,
+}
+
+/// A field that is present, even as null, is `Some`; a missing one stays `None` (default).
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<i64>>, D::Error> {
+    serde::Deserialize::deserialize(d).map(Some)
+}
+
+/// Why an update was refused (other than a missing identity).
+enum Refused {
+    EmailExists,
+    NoAccount,
+    OwnAddress,
+}
+
 /// `PUT /api/identities/:id` — update an identity.
 pub async fn update_identity_handler(
     Extension(session): Extension<SessionState>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<i64>,
-    Json(data): Json<UpdateIdentity>,
+    Json(input): Json<UpdateInput>,
 ) -> Result<Response, AppError> {
+    let UpdateInput { data, account_id } = input;
     let identity = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         if let Some(email) = data.email.as_deref()
             && db::identities::email_taken(conn, email, Some(id))?
         {
-            return Ok(Err(()));
+            return Ok(Err(Refused::EmailExists));
         }
-        let identity = db::identities::update_identity(conn, id, &data)?;
-        let reset = data.email.is_some() && reclassify_for(conn, id)?;
+        let Some(before) = db::identities::get_identity(conn, id)? else { return Ok(Ok((None, false))) };
+        let moving = account_id.filter(|to| *to != before.account_id);
+        if let Some(to) = moving {
+            if let Some(to) = to
+                && db::fetch_accounts::get_account(conn, to)?.is_none()
+            {
+                return Ok(Err(Refused::NoAccount));
+            }
+            // A connected account's own address stays with it.
+            if let Some(from) = before.account_id
+                && db::fetch_accounts::get_account(conn, from)?.is_some_and(|a| a.username.eq_ignore_ascii_case(&before.email))
+            {
+                return Ok(Err(Refused::OwnAddress));
+            }
+        }
+        let mut identity = db::identities::update_identity(conn, id, &data)?;
+        if let Some(to) = moving {
+            db::identities::set_account(conn, id, to)?;
+            if let Some(to) = to
+                && crate::smtp::identity::get(conn, id)?.is_none()
+            {
+                inherit_account_route(conn, id, to)?;
+            }
+            identity = db::identities::get_identity(conn, id)?;
+        }
+        // The inbox by account goes by which account an address belongs to:
+        // a changed address, or one that joined or left an account, classifies
+        // the inbox again (the old account counts too when it was moved away).
+        let reset = if moving.is_some() && before.account_id.is_some() {
+            crate::fetch::source::reclassify(conn, &[])?;
+            true
+        } else {
+            (data.email.is_some() || moving.is_some()) && reclassify_for(conn, id)?
+        };
         Ok(Ok((identity, reset)))
     })
     .await
@@ -136,7 +208,9 @@ pub async fn update_identity_handler(
     });
 
     match identity {
-        Err(()) => Err(email_exists()),
+        Err(Refused::EmailExists) => Err(email_exists()),
+        Err(Refused::NoAccount) => Err(AppError::BadRequest("No such account".to_string())),
+        Err(Refused::OwnAddress) => Err(AppError::BadRequest("A connected account's own address stays with the account".to_string())),
         Ok(Some(identity)) => Ok(Json(identity).into_response()),
         Ok(None) => Err(AppError::NotFound("Identity not found".to_string())),
     }
