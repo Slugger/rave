@@ -681,7 +681,20 @@
       "passkeyOnlyDescription": "Disattiva l'accesso con password e TOTP. Per il recupero serve che un amministratore reimposti il tuo account.",
       "disableTotpTitle": "Disattiva app di autenticazione",
       "disableTotpDescription": "Inserisci il codice a 6 cifre attuale per confermare. Dopo, il tuo account sarà protetto solo dalla password.",
-      "verificationCode": "Codice di verifica"
+      "verificationCode": "Codice di verifica",
+      "passkeysPrfHint": "L’accesso senza password richiede un fornitore di passkey che supporti l’estensione PRF: Rave la usa per sbloccare la password della tua posta. Molti autenticatori integrati e chiavi hardware la supportano, alcuni gestori di password no.",
+      "prfUnsupportedNotice": "Questo browser indica di non poter fornire a Rave ciò che serve a una passkey senza password (l’estensione PRF), quindi aggiungerne una qui non funzionerebbe. Aggiungi invece una passkey per la verifica in due passaggi: accedi con la password e confermi con la passkey.",
+      "prfFailed": "Il tuo fornitore di passkey o il tuo browser non supporta l’estensione PRF necessaria per l’accesso senza password, quindi Rave non può usare questa passkey. Potrebbe averla salvata comunque: cerca una passkey inutilizzabile per questo sito nel tuo gestore di password o nel browser ed eliminala da lì. Puoi invece aggiungere una passkey per la verifica in due passaggi.",
+      "useSecondFactorInstead": "Aggiungi una passkey per la verifica in due passaggi",
+      "tryAnyway": "Prova comunque",
+      "secondFactorPasskeys": "Passkey per la verifica in due passaggi",
+      "secondFactorActiveDescription": "Dopo la password, confermi l’accesso con una di queste passkey.",
+      "secondFactorOffDescription": "Conferma ogni accesso con una passkey dopo la password, al posto dell’app di autenticazione o in aggiunta. Funziona con gestori di password come Bitwarden e 1Password, con il tuo dispositivo e con le chiavi hardware.",
+      "addSecondFactorPasskey": "Aggiungi passkey",
+      "secondFactorAdded": "Passkey \"{name}\" aggiunta per la verifica in due passaggi",
+      "removeSecondFactorWarning": "Non potrai più confermare gli accessi con questa passkey.",
+      "removeLastSecondFactorWarning": "È il tuo unico secondo passaggio: dopo questa operazione basterà la password per accedere.",
+      "lastUsedOn": "ultimo utilizzo {date}"
     },
     "pgp": {
       "title": "Chiavi PGP",
@@ -1267,6 +1280,11 @@
         "label": "Licenza e riconoscimenti",
         "description": "Licenza MIT, da dove viene Rave, informativa sulla privacy",
         "keywords": "licenza, mit, riconoscimenti, open source, privacy, codice sorgente"
+      },
+      "secondFactorPasskeys": {
+        "label": "Passkey per la verifica in due passaggi",
+        "description": "Conferma gli accessi con una passkey dopo la password",
+        "keywords": "2fa, due fattori, due passaggi, mfa, webauthn, fido, bitwarden, 1password, chiave di sicurezza, chiave hardware, yubikey"
       }
     },
     "mailbox": {
@@ -1520,7 +1538,8 @@
         "deleteUser": "Utente eliminato",
         "exportUser": "Casella di posta esportata",
         "restoreUser": "Utente ripristinato",
-        "purgeUser": "Utente e posta rimossi"
+        "purgeUser": "Utente e posta rimossi",
+        "resetTwoStep": "Verifica in due passaggi reimpostata"
       },
       "twoStepTitle": "Attiva la verifica in due passaggi",
       "twoStepDescription": "Gli amministratori possono modificare gli account degli altri utenti. Un codice da un'app di autenticazione fa sì che una password rubata non basti.",
@@ -1532,8 +1551,13 @@
         "title": "Conferma la tua identità",
         "description": "Inserisci di nuovo la password per gestire gli utenti. Non ti verrà richiesta di nuovo per dieci minuti.",
         "password": "La tua password",
-        "code": "Codice della tua app di autenticazione"
-      }
+        "code": "Codice della tua app di autenticazione",
+        "usePasskey": "Conferma con passkey",
+        "passkeyNotCompleted": "La passkey non è stata usata. Riprova."
+      },
+      "resetTwoStep": "Reimposta due passaggi",
+      "confirmResetTwoStep": "Rimuovere la verifica in due passaggi di {login} (app di autenticazione e passkey)? Potrà quindi accedere con la sola password e configurarla di nuovo. Fallo solo se sei sicuro che sia davvero lui a chiederlo.",
+      "twoStepResetToast": "Verifica in due passaggi di {login} rimossa"
     },
     "appTokens": {
       "title": "Token per app",
@@ -2265,7 +2289,8 @@
       "calendarRecurrenceInvalid": "Le impostazioni di ripetizione sono state rifiutate: {detail}",
       "calendarNotOrganizer": "Solo l'organizzatore può modificare questo evento.",
       "calendarConflict": "L'evento è stato modificato altrove ed è stato ricaricato. Controllalo e riprova.",
-      "calendarServerFailed": "Il server del calendario non ha accettato la modifica ({detail})."
+      "calendarServerFailed": "Il server del calendario non ha accettato la modifica ({detail}).",
+      "passkeyRequired": "Conferma con la tua passkey"
     }
   },
   "compose": {
@@ -2544,7 +2569,14 @@
       "current": "Password con cui hai effettuato l'accesso",
       "submit": "Salva password",
       "signOut": "Esci"
-    }
+    },
+    "confirmWithPasskey": "Conferma l’accesso con la tua passkey.",
+    "usePasskey": "Usa passkey",
+    "waitingForPasskey": "In attesa della tua passkey…",
+    "passkeyNotCompleted": "La passkey non è stata usata. Riprova o scegli un altro metodo qui sotto.",
+    "useAuthenticatorApp": "Usa invece l’app di autenticazione",
+    "usePasskeyInstead": "Usa invece una passkey",
+    "wrongPasswordOrPasskey": "Password errata, o la passkey non è stata accettata"
   },
   "calendar": {
     "title": "Calendario",

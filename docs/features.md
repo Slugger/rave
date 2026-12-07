@@ -180,6 +180,40 @@ More in [browser, PWA and app](apps.md).
 - Several users: an administrator page to add users, reset passwords, disable, export a
   mailbox (Maildir) and delete with a 30-day grace period (in the stack).
 
+#### Two-step verification and passkeys
+
+Settings → My account → Security offers three ways to protect the Rave sign-in. They protect
+Rave only: mail apps that connect over IMAP and SMTP are not affected.
+
+- **Authenticator app (TOTP)**: after the password, a six-digit code from an app such as
+  Google Authenticator or Aegis.
+- **Passkeys for two-step verification**: after the password, confirm with a passkey instead of
+  (or besides) the code. Any passkey provider works: password managers such as Bitwarden and
+  1Password, the device's own passkeys (Touch ID, Face ID, Windows Hello, Android) and security
+  keys. User verification (PIN or biometric) is *preferred*, not required: the password is the
+  other factor. Each passkey has a name and is listed and removed one by one.
+- **Passwordless passkeys**: sign in with the passkey alone, without the password. Rave signs in
+  to your mailbox over IMAP with your mail password, which it does not keep in usable form: at
+  enrolment it encrypts the password with a key only the passkey can produce, through the
+  WebAuthn **PRF extension**, and a passwordless sign-in decrypts it with the same output. So a
+  passwordless passkey needs a provider and browser that support PRF (most built-in
+  authenticators and FIDO2 security keys do; some password managers do not, and some save the
+  passkey anyway, leaving an unusable entry you can delete there). Where the browser reports
+  through `PublicKeyCredential.getClientCapabilities()` that it has no PRF, Rave says so before
+  starting and suggests a passkey for two-step verification instead. A password change removes
+  passwordless passkeys (they wrap the old password); passkeys for two-step verification stay.
+  *Passkey-only sign-in* turns password sign-in off for the account.
+
+With both TOTP and passkeys for two-step verification, sign-in asks for the passkey first and
+offers the code instead. A second factor is asked for before the password is checked, so the
+question does not tell whether the password was right; five wrong codes or passkey answers in a
+row lock the second step for 15 minutes, and sign-in is rate-limited per IP. Each passkey
+challenge works once, for the account it was made for, within five minutes. Rave has no recovery
+codes: a user who lost every second factor asks an administrator to reset their two-step
+verification (Administration → Users → *Reset two-step*), which removes the authenticator app and
+all their passkeys. Passkeys need `WEBAUTHN_RP_ID` and `WEBAUTHN_RP_ORIGIN`
+([configuration.md](configuration.md)). The public demo turns the Security settings off.
+
 ## How fast is search?
 
 A search request takes **about 40 ms** on the server, measured on a mailbox of 82,000 messages

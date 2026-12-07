@@ -113,8 +113,9 @@ The helper runs with an empty environment apart from `PATH` and systemd's
 `CREDENTIALS_DIRECTORY`, so database secrets can be supplied with
 `LoadCredential=`.
 
-After a change, the user's other sessions are signed out and their passkeys,
-which wrap the old password, are removed. Accounts on custom mail servers
+After a change, the user's other sessions are signed out and their
+passwordless passkeys, which wrap the old password, are removed (passkeys for
+two-step verification stay). Accounts on custom mail servers
 cannot change their password.
 
 [`contrib/password-helpers/dovecot-sql`](../contrib/password-helpers/dovecot-sql)
@@ -134,13 +135,18 @@ taken), the logins in `RAVE_ADMINS` get Settings → Administration → Users:
 the users with their Rave data size, last sign-in and two-step status; *Add
 user* and *Reset password* with a generated one-time password shown once (the
 user must choose their own at the next sign-in, and is signed out
-everywhere on a reset); *Disable* and *Enable*; and a log of every action.
+everywhere on a reset); *Reset two-step* for a user who lost their
+authenticator (removes their TOTP, all their passkeys and passkey-only mode,
+so they sign in with the password alone and enrol again; their sessions are
+kept); *Disable* and *Enable*; and a log of every action.
 Every admin call checks `RAVE_ADMINS` again and wants the administrator's
-password (and two-step code) re-entered within the last ten minutes. With
+password (and second factor: the TOTP code or a passkey for two-step
+verification) re-entered within the last ten minutes. With
 `RAVE_ADMIN_REQUIRE_2FA` (the default) an administrator without two-step
-verification (TOTP or a passkey) is refused every admin call, re-authentication
-included, and the Users tab points them to Settings → My account → Security.
-Administrators cannot reset or disable themselves or each other in the web.
+verification (TOTP or a passkey of either kind) is refused every admin call,
+re-authentication included, and the Users tab points them to Settings → My account → Security.
+Administrators cannot reset or disable themselves or each other in the web
+(that includes *Reset two-step*).
 A disabled user stays disabled across restarts (Rave's own record in
 `DATA_DIR/server.sqlite`), even if the mail server would let them in.
 

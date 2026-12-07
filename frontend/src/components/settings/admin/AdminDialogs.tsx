@@ -4,7 +4,7 @@ import { useEffect, useId, useState, type FormEvent, type ReactNode } from "reac
 import { createPortal } from "react-dom";
 import { Check, Copy, Loader2, X } from "lucide-react";
 import { ApiRequestError, errorMessage } from "@/lib/apiErrors";
-import { reauthenticate, useReauthStore } from "@/hooks/useAdmin";
+import { reauthenticate, reauthenticateWithPasskey, useReauthStore } from "@/hooks/useAdmin";
 import { useMfaStatus } from "@/hooks/useMfa";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -50,7 +50,8 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
 
 /**
  * Asked for when an admin call answers REAUTH_REQUIRED (see `adminCall`):
- * the password, and the two-step code when the administrator has one.
+ * the password, and the second factor when the administrator has one (the
+ * authenticator app's code, or a passkey for two-step verification).
  */
 export function ReauthDialog() {
   const t = useTranslations("settings.admin.reauth");
@@ -64,6 +65,10 @@ export function ReauthDialog() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const needCode = askCode || (mfa?.totp_enabled ?? false);
+  const [askPasskey, setAskPasskey] = useState(false);
+  const canPasskey = askPasskey || (mfa?.second_factor_count ?? 0) > 0;
+  // With only a passkey, Continue confirms with it.
+  const passkeyOnly = canPasskey && !needCode;
 
   const close = (ok: boolean) => {
     setPassword("");
@@ -72,20 +77,26 @@ export function ReauthDialog() {
     finish(ok);
   };
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  async function confirm(withPasskey: boolean) {
     if (!password || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await reauthenticate(password, needCode ? code : undefined);
+      if (withPasskey) await reauthenticateWithPasskey(password);
+      else await reauthenticate(password, needCode ? code : undefined);
       close(true);
     } catch (err) {
       if (err instanceof ApiRequestError && err.code === "TOTP_REQUIRED") setAskCode(true);
-      setError(errorMessage(err));
+      if (err instanceof ApiRequestError && err.code === "PASSKEY_REQUIRED") setAskPasskey(true);
+      setError(err instanceof ApiRequestError || !withPasskey ? errorMessage(err) : t("passkeyNotCompleted"));
     } finally {
       setBusy(false);
     }
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    void confirm(passkeyOnly);
   }
 
   if (!open) return null;
@@ -131,9 +142,14 @@ export function ReauthDialog() {
           <Button type="button" variant="outline" size="sm" onClick={() => close(false)} disabled={busy}>
             {tc("cancel")}
           </Button>
+          {canPasskey && !passkeyOnly && (
+            <Button type="button" variant="outline" size="sm" disabled={!password || busy} onClick={() => void confirm(true)}>
+              {t("usePasskey")}
+            </Button>
+          )}
           <Button type="submit" size="sm" disabled={!password || (needCode && code.length !== 6) || busy}>
             {busy && <Loader2 className="size-3.5 animate-spin" />}
-            {tc("continue")}
+            {passkeyOnly ? t("usePasskey") : tc("continue")}
           </Button>
         </div>
       </form>

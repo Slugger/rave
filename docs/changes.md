@@ -12,6 +12,21 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 
 *Server side*
 
+- **Passkeys for two-step verification** ([features.md](features.md#two-step-verification-and-passkeys)):
+  a second kind of passkey, asked for after the password like TOTP (webauthn-rs `SecurityKey`,
+  user verification preferred, no PRF), in its own table `mfa_second_factor_keys` (V092). The
+  login answers `mfa_required` with `mfa_methods` (`passkey`, `totp`) and a challenge before the
+  password is checked; the login is sent again with `passkey_assertion`. Challenges are bound to
+  the account's data directory and to sign-in or re-authentication, used once, valid five
+  minutes, and at most 10 000 wait at a time; wrong answers count towards the TOTP lockout (5 in a
+  row, 15 minutes). Settings → Security lists, names and removes them
+  (`/api/mfa/second-factor/*`); a password change keeps them. Administrators' re-authentication
+  takes one (`/api/mfa/second-factor/challenge`, `PASSKEY_REQUIRED` without it), they count for
+  `RAVE_ADMIN_REQUIRE_2FA` and the users list's two-step column (now `twoStep`), and
+  `POST /api/admin/users/{login}/reset-two-step` removes a user's TOTP, passkeys and passkey-only
+  mode (logged). Refused in the demo. Passwordless passkeys check
+  `getClientCapabilities()["extension:prf"]` before enrolment and explain a `PRF_NOT_SUPPORTED`
+  failure.
 - **Message bodies are no longer kept for ever** ([body-cache.md](body-cache.md)): the
   database keeps the bodies of the last 30 days' mail and of mail opened in the last 14 days
   (`BODY_CACHE_DAYS`, `BODY_CACHE_RECENT_OPEN_DAYS`); the rest is dropped once it is in the search

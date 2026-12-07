@@ -681,7 +681,20 @@
       "passkeyOnlyDescription": "Desativa o login com senha e TOTP. A recuperação exige que um administrador redefina sua conta.",
       "disableTotpTitle": "Desativar app autenticador",
       "disableTotpDescription": "Digite seu código atual de 6 dígitos para confirmar. Depois disso, sua conta será protegida só pela sua senha.",
-      "verificationCode": "Código de verificação"
+      "verificationCode": "Código de verificação",
+      "passkeysPrfHint": "O login sem senha precisa de um provedor de chaves de acesso compatível com a extensão PRF: o Rave a usa para desbloquear a senha do seu e-mail. Muitos autenticadores integrados e chaves físicas são compatíveis; alguns gerenciadores de senhas não.",
+      "prfUnsupportedNotice": "Este navegador informa que não consegue fornecer ao Rave o que uma chave de acesso sem senha precisa (a extensão PRF), então adicionar uma aqui falharia. Adicione uma chave de acesso para a verificação em duas etapas: você faz login com sua senha e confirma com a chave de acesso.",
+      "prfFailed": "Seu provedor de chaves de acesso ou navegador não é compatível com a extensão PRF de que o login sem senha precisa, então o Rave não pode usar esta chave de acesso. Ela pode ter sido salva mesmo assim: procure uma chave de acesso inutilizável para este site no seu gerenciador de senhas ou navegador e exclua-a lá. Você pode adicionar uma chave de acesso para a verificação em duas etapas.",
+      "useSecondFactorInstead": "Adicionar uma chave de acesso para a verificação em duas etapas",
+      "tryAnyway": "Tentar mesmo assim",
+      "secondFactorPasskeys": "Chaves de acesso para a verificação em duas etapas",
+      "secondFactorActiveDescription": "Depois da sua senha, você confirma o login com uma destas chaves de acesso.",
+      "secondFactorOffDescription": "Confirme cada login com uma chave de acesso depois da sua senha, no lugar do app autenticador ou além dele. Funciona com gerenciadores de senhas como Bitwarden e 1Password, com seu dispositivo e com chaves físicas.",
+      "addSecondFactorPasskey": "Adicionar chave de acesso",
+      "secondFactorAdded": "Chave de acesso \"{name}\" adicionada para a verificação em duas etapas",
+      "removeSecondFactorWarning": "Você não poderá mais confirmar logins com esta chave de acesso.",
+      "removeLastSecondFactorWarning": "É sua única segunda etapa: depois disso, só a senha bastará para fazer login.",
+      "lastUsedOn": "usada pela última vez {date}"
     },
     "pgp": {
       "title": "Chaves PGP",
@@ -1267,6 +1280,11 @@
         "label": "Licença e créditos",
         "description": "Licença MIT, de onde vem o Rave, política de privacidade",
         "keywords": "licença, mit, créditos, código aberto, privacidade, código-fonte"
+      },
+      "secondFactorPasskeys": {
+        "label": "Chaves de acesso para a verificação em duas etapas",
+        "description": "Confirme logins com uma chave de acesso depois da sua senha",
+        "keywords": "2fa, dois fatores, duas etapas, mfa, webauthn, fido, bitwarden, 1password, chave de segurança, chave física, yubikey, passkey"
       }
     },
     "mailbox": {
@@ -1520,7 +1538,8 @@
         "deleteUser": "Usuário excluído",
         "exportUser": "Caixa de e-mail exportada",
         "restoreUser": "Usuário restaurado",
-        "purgeUser": "Usuário e e-mails removidos"
+        "purgeUser": "Usuário e e-mails removidos",
+        "resetTwoStep": "Verificação em duas etapas redefinida"
       },
       "twoStepTitle": "Ative a verificação em duas etapas",
       "twoStepDescription": "Administradores podem alterar as contas de outros usuários. Um código de um app autenticador impede que uma senha roubada seja suficiente.",
@@ -1532,8 +1551,13 @@
         "title": "Confirme que é você",
         "description": "Digite sua senha novamente para gerenciar usuários. Você não será solicitado de novo por dez minutos.",
         "password": "Sua senha",
-        "code": "Código do seu app autenticador"
-      }
+        "code": "Código do seu app autenticador",
+        "usePasskey": "Confirmar com chave de acesso",
+        "passkeyNotCompleted": "A chave de acesso não foi usada. Tente novamente."
+      },
+      "resetTwoStep": "Redefinir duas etapas",
+      "confirmResetTwoStep": "Remover a verificação em duas etapas de {login} (app autenticador e chaves de acesso)? O usuário poderá fazer login só com a senha e configurá-la de novo. Faça isso apenas quando tiver certeza de que é ele mesmo quem está pedindo.",
+      "twoStepResetToast": "Verificação em duas etapas de {login} removida"
     },
     "appTokens": {
       "title": "Tokens de app",
@@ -2265,7 +2289,8 @@
       "calendarRecurrenceInvalid": "As configurações de repetição foram recusadas: {detail}",
       "calendarNotOrganizer": "Somente o organizador pode alterar este evento.",
       "calendarConflict": "O evento foi alterado em outro lugar e foi recarregado. Confira e tente de novo.",
-      "calendarServerFailed": "O servidor de agenda não aceitou a alteração ({detail})."
+      "calendarServerFailed": "O servidor de agenda não aceitou a alteração ({detail}).",
+      "passkeyRequired": "Confirme com sua chave de acesso"
     }
   },
   "compose": {
@@ -2544,7 +2569,14 @@
       "current": "Senha com que você fez login",
       "submit": "Salvar senha",
       "signOut": "Sair"
-    }
+    },
+    "confirmWithPasskey": "Confirme seu login com sua chave de acesso.",
+    "usePasskey": "Usar chave de acesso",
+    "waitingForPasskey": "Aguardando sua chave de acesso…",
+    "passkeyNotCompleted": "A chave de acesso não foi usada. Tente novamente ou escolha outra forma abaixo.",
+    "useAuthenticatorApp": "Usar o app autenticador",
+    "usePasskeyInstead": "Usar uma chave de acesso",
+    "wrongPasswordOrPasskey": "Senha incorreta, ou a chave de acesso não foi aceita"
   },
   "calendar": {
     "title": "Agenda",

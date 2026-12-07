@@ -10,8 +10,9 @@ export interface AdminUser {
   mustChangePassword: boolean;
   /** Bytes of Rave's own data for the user; null when they have none yet. */
   dataBytes: number | null;
-  /** Two-step verification enrolled; null when it could not be read. */
-  totp: boolean | null;
+  /** Two-step verification (authenticator app, or a passkey for two-step or
+   *  passwordless sign-in) enrolled; null when it could not be read. */
+  twoStep: boolean | null;
   /** Deleted at this time: sign-in off, mail kept until `purgeAt`. */
   deletionPendingAt?: number | null;
   purgeAt?: number | null;

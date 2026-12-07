@@ -8,6 +8,7 @@ import type {
   TotpToggleResponse,
   PasskeyListResponse,
   PasskeyOnlyResponse,
+  SecondFactorKeyListResponse,
 } from "@/types/mfa";
 
 export function useMfaStatus() {
@@ -68,6 +69,25 @@ export function usePasskeySetOnly() {
     mutationFn: (enabled: boolean) =>
       apiPut<PasskeyOnlyResponse>("/mfa/settings/passkey-only", { enabled }),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["mfa", "status"] });
+    },
+  });
+}
+
+/** Passkeys for two-step verification (after the password). */
+export function useSecondFactorKeys() {
+  return useQuery({
+    queryKey: ["mfa", "second-factor"],
+    queryFn: () => apiGet<SecondFactorKeyListResponse>("/mfa/second-factor/keys"),
+  });
+}
+
+export function useSecondFactorKeyDelete() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiDelete<{ deleted: boolean }>(`/mfa/second-factor/keys/${encodeURIComponent(id)}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["mfa", "second-factor"] });
       queryClient.invalidateQueries({ queryKey: ["mfa", "status"] });
     },
   });

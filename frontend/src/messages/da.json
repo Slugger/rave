@@ -681,7 +681,20 @@
       "passkeyOnlyDescription": "Deaktiverer login med adgangskode og TOTP. Gendannelse kræver, at en administrator nulstiller din konto.",
       "disableTotpTitle": "Deaktiver godkendelsesapp",
       "disableTotpDescription": "Indtast din nuværende 6-cifrede kode for at bekræfte. Herefter beskyttes din konto kun af din adgangskode.",
-      "verificationCode": "Bekræftelseskode"
+      "verificationCode": "Bekræftelseskode",
+      "passkeysPrfHint": "Login uden adgangskode kræver en udbyder af adgangsnøgler, der understøtter PRF-udvidelsen: Rave bruger den til at låse din mailadgangskode op. Mange indbyggede godkendere og hardwarenøgler gør det, nogle adgangskodeadministratorer gør ikke.",
+      "prfUnsupportedNotice": "Denne browser siger, at den ikke kan give Rave det, en adgangsnøgle uden adgangskode kræver (PRF-udvidelsen), så det ville mislykkes at tilføje en her. Tilføj i stedet en adgangsnøgle til totrinsbekræftelse: du logger ind med din adgangskode og bekræfter med adgangsnøglen.",
+      "prfFailed": "Din udbyder af adgangsnøgler eller din browser understøtter ikke PRF-udvidelsen, som login uden adgangskode kræver, så Rave kan ikke bruge denne adgangsnøgle. Den kan alligevel være blevet gemt: kig efter en ubrugelig adgangsnøgle til dette websted i din adgangskodeadministrator eller browser, og slet den der. Du kan i stedet tilføje en adgangsnøgle til totrinsbekræftelse.",
+      "useSecondFactorInstead": "Tilføj en adgangsnøgle til totrinsbekræftelse",
+      "tryAnyway": "Prøv alligevel",
+      "secondFactorPasskeys": "Adgangsnøgler til totrinsbekræftelse",
+      "secondFactorActiveDescription": "Efter din adgangskode bekræfter du login med en af disse adgangsnøgler.",
+      "secondFactorOffDescription": "Bekræft hvert login med en adgangsnøgle efter din adgangskode, i stedet for eller ud over godkendelsesappen. Virker med adgangskodeadministratorer som Bitwarden og 1Password, med din enhed og med hardwarenøgler.",
+      "addSecondFactorPasskey": "Tilføj adgangsnøgle",
+      "secondFactorAdded": "Adgangsnøglen \"{name}\" er tilføjet til totrinsbekræftelse",
+      "removeSecondFactorWarning": "Du vil ikke længere kunne bekræfte login med denne adgangsnøgle.",
+      "removeLastSecondFactorWarning": "Det er dit eneste andet trin: herefter er din adgangskode alene nok til at logge ind.",
+      "lastUsedOn": "senest brugt {date}"
     },
     "pgp": {
       "title": "PGP-nøgler",
@@ -1267,6 +1280,11 @@
         "label": "Licens og tak",
         "description": "MIT-licens, hvor Rave kommer fra, privatlivspolitik",
         "keywords": "licens, mit, tak, open source, privatliv, kildekode"
+      },
+      "secondFactorPasskeys": {
+        "label": "Adgangsnøgler til totrinsbekræftelse",
+        "description": "Bekræft login med en adgangsnøgle efter din adgangskode",
+        "keywords": "2fa, to-faktor, totrins, mfa, webauthn, fido, bitwarden, 1password, hardwarenøgle, sikkerhedsnøgle, yubikey, passkey"
       }
     },
     "mailbox": {
@@ -1520,7 +1538,8 @@
         "deleteUser": "Bruger slettet",
         "exportUser": "Postkasse eksporteret",
         "restoreUser": "Bruger gendannet",
-        "purgeUser": "Bruger og mail fjernet"
+        "purgeUser": "Bruger og mail fjernet",
+        "resetTwoStep": "Totrinsbekræftelse nulstillet"
       },
       "twoStepTitle": "Slå totrinsbekræftelse til",
       "twoStepDescription": "Administratorer kan ændre andre brugeres konti. En kode fra en godkendelsesapp betyder, at en stjålet adgangskode ikke er nok.",
@@ -1532,8 +1551,13 @@
         "title": "Bekræft, at det er dig",
         "description": "Indtast din adgangskode igen for at administrere brugere. Du bliver ikke spurgt igen de næste ti minutter.",
         "password": "Din adgangskode",
-        "code": "Kode fra din godkendelsesapp"
-      }
+        "code": "Kode fra din godkendelsesapp",
+        "usePasskey": "Bekræft med adgangsnøgle",
+        "passkeyNotCompleted": "Adgangsnøglen blev ikke brugt. Prøv igen."
+      },
+      "resetTwoStep": "Nulstil totrins",
+      "confirmResetTwoStep": "Fjern totrinsbekræftelsen for {login} (godkendelsesapp og adgangsnøgler)? Brugeren kan så logge ind med adgangskoden alene og sætte den op igen. Gør det kun, når du er sikker på, at det virkelig er brugeren, der spørger.",
+      "twoStepResetToast": "Totrinsbekræftelsen for {login} er fjernet"
     },
     "appTokens": {
       "title": "App-tokens",
@@ -2265,7 +2289,8 @@
       "calendarRecurrenceInvalid": "Gentagelsesindstillingerne blev afvist: {detail}",
       "calendarNotOrganizer": "Kun arrangøren kan ændre denne begivenhed.",
       "calendarConflict": "Begivenheden blev ændret et andet sted og er genindlæst. Tjek den, og prøv igen.",
-      "calendarServerFailed": "Kalenderserveren accepterede ikke ændringen ({detail})."
+      "calendarServerFailed": "Kalenderserveren accepterede ikke ændringen ({detail}).",
+      "passkeyRequired": "Bekræft med din adgangsnøgle"
     }
   },
   "compose": {
@@ -2544,7 +2569,14 @@
       "current": "Adgangskoden, du loggede ind med",
       "submit": "Gem adgangskode",
       "signOut": "Log ud"
-    }
+    },
+    "confirmWithPasskey": "Bekræft dit login med din adgangsnøgle.",
+    "usePasskey": "Brug adgangsnøgle",
+    "waitingForPasskey": "Venter på din adgangsnøgle…",
+    "passkeyNotCompleted": "Adgangsnøglen blev ikke brugt. Prøv igen, eller vælg en anden måde nedenfor.",
+    "useAuthenticatorApp": "Brug godkendelsesappen i stedet",
+    "usePasskeyInstead": "Brug en adgangsnøgle i stedet",
+    "wrongPasswordOrPasskey": "Forkert adgangskode, eller adgangsnøglen blev ikke godkendt"
   },
   "calendar": {
     "title": "Kalender",

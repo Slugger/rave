@@ -41,103 +41,14 @@ import { useUiStore } from "@/stores/useUiStore";
 import type {
   TotpSetupResponse,
   PasskeyRegisterBeginResponse,
-  PasskeyCreationCredential,
   PasskeyRegisterCompleteResponse,
 } from "@/types/mfa";
+import { ApiRequestError } from "@/lib/apiErrors";
+import { prepareCreationOptions, prfSupport, serializeCreationCredential } from "@/lib/webauthn";
+import { SecondFactorPasskeysCard } from "./SecondFactorPasskeysCard";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
 import { formatDate } from "@/lib/i18n/format";
-
-// ---------------------------------------------------------------------------
-// WebAuthn helpers for registration ceremony
-// ---------------------------------------------------------------------------
-
-function base64urlToBuffer(b64: string): ArrayBuffer {
-  const padded = b64.padEnd(b64.length + ((4 - (b64.length % 4)) % 4), "=");
-  const binary = atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes.buffer;
-}
-
-function bufferToBase64url(buf: ArrayBuffer): string {
-  const bytes = new Uint8Array(buf);
-  let s = "";
-  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
-}
-
-// PRF salt arrives base64url-encoded; WebAuthn expects it as binary.
-function prepareExtensions(
-  ext: Record<string, unknown> | undefined,
-): AuthenticationExtensionsClientInputs | undefined {
-  const prf = ext?.prf as { eval?: { first: string } } | undefined;
-  if (!prf?.eval) return ext as AuthenticationExtensionsClientInputs | undefined;
-  return {
-    ...ext,
-    prf: { eval: { first: base64urlToBuffer(prf.eval.first) } },
-  } as AuthenticationExtensionsClientInputs;
-}
-
-function prepareCreationOptions(
-  opts: PasskeyRegisterBeginResponse["options"]["publicKey"],
-): PublicKeyCredentialCreationOptions {
-  return {
-    challenge: base64urlToBuffer(opts.challenge),
-    rp: opts.rp,
-    user: {
-      id: base64urlToBuffer(opts.user.id),
-      name: opts.user.name,
-      displayName: opts.user.displayName,
-    },
-    pubKeyCredParams: opts.pubKeyCredParams.map((p) => ({
-      type: p.type as PublicKeyCredentialType,
-      alg: p.alg,
-    })),
-    timeout: opts.timeout,
-    excludeCredentials: (opts.excludeCredentials ?? []).map((c) => ({
-      type: c.type as PublicKeyCredentialType,
-      id: base64urlToBuffer(c.id),
-    })),
-    authenticatorSelection: opts.authenticatorSelection as AuthenticatorSelectionCriteria | undefined,
-    attestation: opts.attestation as AttestationConveyancePreference | undefined,
-    extensions: prepareExtensions(opts.extensions),
-  };
-}
-
-function serializeCreationCredential(cred: PublicKeyCredential): PasskeyCreationCredential {
-  const attestation = cred.response as AuthenticatorAttestationResponse;
-  const ext = cred.getClientExtensionResults() as {
-    prf?: { results?: { first?: ArrayBuffer } };
-  };
-  const transports =
-    typeof attestation.getTransports === "function" ? attestation.getTransports() : undefined;
-  return {
-    id: cred.id,
-    rawId: bufferToBase64url(cred.rawId),
-    type: cred.type,
-    response: {
-      clientDataJSON: bufferToBase64url(attestation.clientDataJSON),
-      attestationObject: bufferToBase64url(attestation.attestationObject),
-      ...(transports ? { transports } : {}),
-    },
-    clientExtensionResults: {
-      prf: ext.prf
-        ? {
-            results: ext.prf.results
-              ? {
-                  first: ext.prf.results.first
-                    ? bufferToBase64url(ext.prf.results.first)
-                    : undefined,
-                }
-              : undefined,
-          }
-        : undefined,
-    },
-  };
-}
-
-// ---------------------------------------------------------------------------
 
 type TotpStep = "idle" | "setup";
 type PkStep = "idle" | "naming" | "confirm_delete";
@@ -178,7 +89,30 @@ export function SecuritySettings() {
   const [newKeyName, setNewKeyName] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [pkError, setPkError] = useState<string | null>(null);
+  // The passkey could not be used for lack of PRF: offer the second-factor kind.
+  const [pkOfferSecondFactor, setPkOfferSecondFactor] = useState(false);
   const [pkLoading, setPkLoading] = useState(false);
+  // What the browser says about PRF (passwordless passkeys need it).
+  const [prf, setPrf] = useState<"supported" | "unsupported" | "unknown">("unknown");
+  const [prfOverride, setPrfOverride] = useState(false);
+  const [sfNaming, setSfNaming] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void prfSupport().then((r) => {
+      if (!cancelled) setPrf(r);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function switchToSecondFactor() {
+    setPkStep("idle");
+    setPkError(null);
+    setPkOfferSecondFactor(false);
+    setSfNaming(true);
+  }
 
   useEffect(() => {
     if (step === "setup" && codeInputRef.current) {
@@ -248,6 +182,7 @@ export function SecuritySettings() {
   async function handleEnrollPasskey() {
     setPkLoading(true);
     setPkError(null);
+    setPkOfferSecondFactor(false);
     try {
       const begin = await apiPost<PasskeyRegisterBeginResponse>("/mfa/passkey/register/begin", {
         name: newKeyName.trim(),
@@ -281,7 +216,12 @@ export function SecuritySettings() {
       queryClient.invalidateQueries({ queryKey: ["mfa", "passkeys"] });
       queryClient.invalidateQueries({ queryKey: ["mfa", "status"] });
     } catch (err) {
-      setPkError(err instanceof Error ? err.message : t("passkeyAddFailed"));
+      if (err instanceof ApiRequestError && err.code === "PRF_NOT_SUPPORTED") {
+        setPkError(t("prfFailed"));
+        setPkOfferSecondFactor(true);
+      } else {
+        setPkError(err instanceof Error ? err.message : t("passkeyAddFailed"));
+      }
     } finally {
       setPkLoading(false);
     }
@@ -461,6 +401,7 @@ export function SecuritySettings() {
                 ? t("passkeysActiveDescription")
                 : t("passkeysOffDescription")}
             </p>
+            <p className="mt-1 text-xs text-muted-foreground">{t("passkeysPrfHint")}</p>
           </div>
           <StatusBadge tone={passkeyCount > 0 ? "ok" : "muted"}>{passkeyCount > 0 ? t("passkeysActiveCount", { count: passkeyCount }) : tc("none")}</StatusBadge>
         </div>
@@ -474,7 +415,7 @@ export function SecuritySettings() {
                   <div className="flex flex-col gap-0.5">
                     <span className="text-sm font-medium">{pk.name}</span>
                     <span className="text-xs text-muted-foreground">
-                      {t("enrolledOn", { date: formatDate(pk.created_at) })}
+                      {t("enrolledOn", { date: formatDate(pk.created_at * 1000) })}
                     </span>
                   </div>
                   <Button
@@ -528,8 +469,15 @@ export function SecuritySettings() {
 
         {/* Error */}
         {pkError && (
-          <div className="mt-3 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          <div role="alert" className="mt-3 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
             {pkError}
+            {pkOfferSecondFactor && (
+              <div className="mt-2">
+                <Button variant="outline" size="xs" onClick={switchToSecondFactor}>
+                  {t("useSecondFactorInstead")}
+                </Button>
+              </div>
+            )}
           </div>
         )}
 
@@ -547,7 +495,24 @@ export function SecuritySettings() {
           </div>
         )}
 
-        {pkStep === "naming" && (
+        {pkStep === "naming" && prf === "unsupported" && !prfOverride && (
+          <div role="status" className="mt-4 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs">
+            <p>{t("prfUnsupportedNotice")}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="xs" onClick={switchToSecondFactor}>
+                {t("useSecondFactorInstead")}
+              </Button>
+              <Button variant="ghost" size="xs" onClick={() => setPrfOverride(true)}>
+                {t("tryAnyway")}
+              </Button>
+              <Button variant="ghost" size="xs" onClick={() => setPkStep("idle")}>
+                {tc("cancel")}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {pkStep === "naming" && (prf !== "unsupported" || prfOverride) && (
           <div className="mt-4 flex gap-2">
             <input
               type="text"
@@ -600,6 +565,8 @@ export function SecuritySettings() {
           </div>
         )}
       </div>
+
+      <SecondFactorPasskeysCard naming={sfNaming} onNamingChange={setSfNaming} totpEnabled={totpEnabled} />
 
       </SettingsSection>
 

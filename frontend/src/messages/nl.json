@@ -681,7 +681,20 @@
       "passkeyOnlyDescription": "Schakelt inloggen met wachtwoord en TOTP uit. Voor herstel moet een beheerder je account resetten.",
       "disableTotpTitle": "Authenticator-app uitschakelen",
       "disableTotpDescription": "Voer je huidige 6-cijferige code in om te bevestigen. Je account wordt daarna alleen nog door je wachtwoord beschermd.",
-      "verificationCode": "Verificatiecode"
+      "verificationCode": "Verificatiecode",
+      "passkeysPrfHint": "Inloggen zonder wachtwoord vereist een toegangssleutelprovider die de PRF-extensie ondersteunt: Rave gebruikt die om je mailwachtwoord te ontgrendelen. Veel ingebouwde authenticators en hardwaresleutels doen dat, sommige wachtwoordmanagers niet.",
+      "prfUnsupportedNotice": "Deze browser geeft aan dat hij Rave niet kan geven wat een toegangssleutel zonder wachtwoord nodig heeft (de PRF-extensie), dus er hier een toevoegen zou mislukken. Voeg in plaats daarvan een toegangssleutel voor tweestapsverificatie toe: je logt in met je wachtwoord en bevestigt met de toegangssleutel.",
+      "prfFailed": "Je toegangssleutelprovider of browser ondersteunt de PRF-extensie niet die inloggen zonder wachtwoord nodig heeft, dus Rave kan deze toegangssleutel niet gebruiken. Mogelijk is de toegangssleutel toch opgeslagen: zoek in je wachtwoordmanager of browser naar een onbruikbare toegangssleutel voor deze site en verwijder die daar. Je kunt in plaats daarvan een toegangssleutel voor tweestapsverificatie toevoegen.",
+      "useSecondFactorInstead": "Toegangssleutel voor tweestapsverificatie toevoegen",
+      "tryAnyway": "Toch proberen",
+      "secondFactorPasskeys": "Toegangssleutels voor tweestapsverificatie",
+      "secondFactorActiveDescription": "Na je wachtwoord bevestig je het inloggen met een van deze toegangssleutels.",
+      "secondFactorOffDescription": "Bevestig elke inlog na je wachtwoord met een toegangssleutel, in plaats van of naast de authenticator-app. Werkt met wachtwoordmanagers zoals Bitwarden en 1Password, met je apparaat en met hardwaresleutels.",
+      "addSecondFactorPasskey": "Toegangssleutel toevoegen",
+      "secondFactorAdded": "Toegangssleutel ‘{name}’ toegevoegd voor tweestapsverificatie",
+      "removeSecondFactorWarning": "Je kunt inloggen dan niet meer bevestigen met deze toegangssleutel.",
+      "removeLastSecondFactorWarning": "Het is je enige tweede stap: hierna log je in met alleen je wachtwoord.",
+      "lastUsedOn": "laatst gebruikt {date}"
     },
     "pgp": {
       "title": "PGP-sleutels",
@@ -1267,6 +1280,11 @@
         "label": "Licentie en credits",
         "description": "MIT-licentie, waar Rave vandaan komt, privacybeleid",
         "keywords": "licentie, mit, credits, open source, privacy, broncode"
+      },
+      "secondFactorPasskeys": {
+        "label": "Toegangssleutels voor tweestapsverificatie",
+        "description": "Inloggen na je wachtwoord bevestigen met een toegangssleutel",
+        "keywords": "2fa, tweefactor, tweestaps, mfa, webauthn, fido, bitwarden, 1password, beveiligingssleutel, hardwaresleutel, yubikey, passkey"
       }
     },
     "mailbox": {
@@ -1520,7 +1538,8 @@
         "deleteUser": "Gebruiker verwijderd",
         "exportUser": "Mailbox geëxporteerd",
         "restoreUser": "Gebruiker hersteld",
-        "purgeUser": "Gebruiker en e-mail verwijderd"
+        "purgeUser": "Gebruiker en e-mail verwijderd",
+        "resetTwoStep": "Tweestapsverificatie gereset"
       },
       "twoStepTitle": "Tweestapsverificatie inschakelen",
       "twoStepDescription": "Beheerders kunnen de accounts van andere gebruikers wijzigen. Met een code uit een authenticator-app is een gestolen wachtwoord niet genoeg.",
@@ -1532,8 +1551,13 @@
         "title": "Bevestig dat jij het bent",
         "description": "Voer je wachtwoord opnieuw in om gebruikers te beheren. Je wordt tien minuten lang niet opnieuw gevraagd.",
         "password": "Je wachtwoord",
-        "code": "Code uit je authenticator-app"
-      }
+        "code": "Code uit je authenticator-app",
+        "usePasskey": "Bevestigen met toegangssleutel",
+        "passkeyNotCompleted": "De toegangssleutel is niet gebruikt. Probeer het opnieuw."
+      },
+      "resetTwoStep": "Tweestaps resetten",
+      "confirmResetTwoStep": "De tweestapsverificatie van {login} verwijderen (authenticator-app en toegangssleutels)? De gebruiker kan dan inloggen met alleen het wachtwoord en het opnieuw instellen. Doe dit alleen als je zeker weet dat de gebruiker het zelf vraagt.",
+      "twoStepResetToast": "Tweestapsverificatie van {login} verwijderd"
     },
     "appTokens": {
       "title": "App-tokens",
@@ -2265,7 +2289,8 @@
       "calendarRecurrenceInvalid": "De herhalingsinstellingen zijn geweigerd: {detail}",
       "calendarNotOrganizer": "Alleen de organisator kan deze afspraak wijzigen.",
       "calendarConflict": "De afspraak is elders gewijzigd en opnieuw geladen. Controleer hem en probeer het opnieuw.",
-      "calendarServerFailed": "De agendaserver heeft de wijziging niet geaccepteerd ({detail})."
+      "calendarServerFailed": "De agendaserver heeft de wijziging niet geaccepteerd ({detail}).",
+      "passkeyRequired": "Bevestig met je toegangssleutel"
     }
   },
   "compose": {
@@ -2544,7 +2569,14 @@
       "current": "Wachtwoord waarmee je bent ingelogd",
       "submit": "Wachtwoord opslaan",
       "signOut": "Uitloggen"
-    }
+    },
+    "confirmWithPasskey": "Bevestig je inlog met je toegangssleutel.",
+    "usePasskey": "Toegangssleutel gebruiken",
+    "waitingForPasskey": "Wachten op je toegangssleutel…",
+    "passkeyNotCompleted": "De toegangssleutel is niet gebruikt. Probeer het opnieuw of kies hieronder een andere manier.",
+    "useAuthenticatorApp": "In plaats daarvan de authenticator-app gebruiken",
+    "usePasskeyInstead": "In plaats daarvan een toegangssleutel gebruiken",
+    "wrongPasswordOrPasskey": "Onjuist wachtwoord, of de toegangssleutel is niet geaccepteerd"
   },
   "calendar": {
     "title": "Agenda",

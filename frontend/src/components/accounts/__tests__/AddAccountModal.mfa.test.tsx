@@ -10,6 +10,11 @@ vi.mock("@/lib/api", () => ({
   fetchAccounts: () => fetchAccounts(),
 }));
 vi.mock("@/lib/persistCache", () => ({ dropCache: vi.fn(async () => {}) }));
+const answerSecondFactor = vi.fn();
+vi.mock("@/lib/webauthn", () => ({
+  webauthnAvailable: () => true,
+  answerSecondFactor: (...a: unknown[]) => answerSecondFactor(...a),
+}));
 const setActiveAccount = vi.fn();
 vi.mock("@/stores/useAuthStore", () => ({
   useAuthStore: (sel: (s: unknown) => unknown) => sel({ setAccounts: vi.fn(), setActiveAccount }),
@@ -21,6 +26,7 @@ beforeEach(() => {
   apiPost.mockReset();
   fetchAccounts.mockReset().mockResolvedValue({ accounts: [] });
   setActiveAccount.mockReset();
+  answerSecondFactor.mockReset();
 });
 
 function wrapper({ children }: { children: React.ReactNode }) {
@@ -60,5 +66,38 @@ describe("adding an account with two-factor authentication", () => {
     fireEvent.change(code, { target: { value: "000000" } });
     fireEvent.submit(code.closest("form")!);
     expect(await screen.findByText("Wrong password or verification code")).toBeTruthy();
+  });
+});
+
+describe("adding an account with a passkey as the second step", () => {
+  const challenge = { nonce: "n1", options: { publicKey: { challenge: "AQ" } } };
+
+  it("confirms with the passkey and sends the login again with its answer", async () => {
+    apiPost
+      .mockResolvedValueOnce({ mfa_required: true, mfa_type: "passkey", mfa_methods: ["passkey"], passkey: challenge })
+      .mockResolvedValueOnce({ account: { id: "acc2" } });
+    answerSecondFactor.mockResolvedValueOnce({ nonce: "n1", credential: { id: "c" } });
+    const onClose = vi.fn();
+    render(<AddAccountModal open onClose={onClose} />, { wrapper });
+    signIn();
+
+    await waitFor(() => expect(setActiveAccount).toHaveBeenCalledWith("acc2"));
+    expect(apiPost.mock.calls[1][1]).toMatchObject({ email: "a@b.se", password: "pw", passkey_assertion: { nonce: "n1" } });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("falls back to the authenticator app", async () => {
+    apiPost.mockResolvedValueOnce({ mfa_required: true, mfa_type: "passkey", mfa_methods: ["passkey", "totp"], passkey: challenge });
+    answerSecondFactor.mockRejectedValueOnce(new Error("NotAllowedError"));
+    render(<AddAccountModal open onClose={vi.fn()} />, { wrapper });
+    signIn();
+    expect(await screen.findByText("The passkey was not used. Try again, or choose another way below.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Use the authenticator app instead" }));
+    const code = await screen.findByLabelText("Verification code");
+    apiPost.mockResolvedValueOnce({ account: { id: "acc3" } });
+    fireEvent.change(code, { target: { value: "654321" } });
+    fireEvent.submit(code.closest("form")!);
+    await waitFor(() => expect(setActiveAccount).toHaveBeenCalledWith("acc3"));
+    expect(apiPost.mock.calls.at(-1)?.[1]).toMatchObject({ totp_code: "654321" });
   });
 });

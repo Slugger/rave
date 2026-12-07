@@ -24,95 +24,18 @@ import { useTranslations } from "@/lib/i18n";
 import type {
   LoginResponse,
   LoginSuccess,
-  PasskeyAssertionResponse,
   PasskeyLoginBeginResponse,
+  SecondFactorChallenge,
+  SecondFactorMethod,
 } from "@/types/mfa";
-
-// ---------------------------------------------------------------------------
-// WebAuthn helpers
-// ---------------------------------------------------------------------------
-
-function base64urlToBuffer(b64: string): ArrayBuffer {
-  const padded = b64.padEnd(b64.length + ((4 - (b64.length % 4)) % 4), "=");
-  const binary = atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes.buffer;
-}
-
-function bufferToBase64url(buf: ArrayBuffer): string {
-  const bytes = new Uint8Array(buf);
-  let s = "";
-  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
-}
-
-// PRF salts arrive base64url-encoded; WebAuthn expects them as binary.
-// Without the PRF extension the server cannot decrypt the IMAP password.
-function prepareExtensions(
-  ext: Record<string, unknown> | undefined,
-): AuthenticationExtensionsClientInputs | undefined {
-  const prf = ext?.prf as
-    | { evalByCredential?: Record<string, { first: string }> }
-    | undefined;
-  if (!prf?.evalByCredential) return undefined;
-  const byCred: Record<string, { first: ArrayBuffer }> = {};
-  for (const [credId, values] of Object.entries(prf.evalByCredential)) {
-    byCred[credId] = { first: base64urlToBuffer(values.first) };
-  }
-  return { prf: { evalByCredential: byCred } } as AuthenticationExtensionsClientInputs;
-}
-
-function preparePublicKeyOptions(
-  opts: PasskeyLoginBeginResponse["options"]["publicKey"],
-): PublicKeyCredentialRequestOptions {
-  return {
-    challenge: base64urlToBuffer(opts.challenge),
-    timeout: opts.timeout,
-    rpId: opts.rpId,
-    allowCredentials: (opts.allowCredentials ?? []).map((c) => ({
-      type: c.type as PublicKeyCredentialType,
-      id: base64urlToBuffer(c.id),
-    })),
-    userVerification:
-      (opts.userVerification as UserVerificationRequirement) ?? "required",
-    extensions: prepareExtensions(opts.extensions),
-  };
-}
-
-function serializeCredential(cred: PublicKeyCredential): PasskeyAssertionResponse {
-  const assertion = cred.response as AuthenticatorAssertionResponse;
-  const ext = cred.getClientExtensionResults() as {
-    prf?: { results?: { first?: ArrayBuffer } };
-  };
-
-  return {
-    id: cred.id,
-    rawId: bufferToBase64url(cred.rawId),
-    type: cred.type,
-    response: {
-      authenticatorData: bufferToBase64url(assertion.authenticatorData),
-      clientDataJSON: bufferToBase64url(assertion.clientDataJSON),
-      signature: bufferToBase64url(assertion.signature),
-      userHandle: assertion.userHandle
-        ? bufferToBase64url(assertion.userHandle)
-        : null,
-    },
-    clientExtensionResults: {
-      prf: ext.prf
-        ? {
-            results: ext.prf.results
-              ? {
-                  first: ext.prf.results.first
-                    ? bufferToBase64url(ext.prf.results.first)
-                    : undefined,
-                }
-              : undefined,
-          }
-        : undefined,
-    },
-  };
-}
+import { prepareRequestOptions, serializeAssertion, webauthnAvailable } from "@/lib/webauthn";
+import {
+  fetchPasskeyChallenge,
+  isMfaRequired,
+  mfaMethods,
+  PasskeyNotCompleted,
+  signInWithPasskey,
+} from "@/lib/secondFactorSignIn";
 
 // ---------------------------------------------------------------------------
 // Misc
@@ -124,7 +47,7 @@ function getCookie(name: string): string | null {
   return match ? match[2] : null;
 }
 
-type LoginStep = "email" | "password" | "totp";
+type LoginStep = "email" | "password" | "totp" | "passkey";
 
 // ---------------------------------------------------------------------------
 // Page
@@ -149,12 +72,9 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [totpCode, setTotpCode] = useState("");
-  const [supportsPasskey] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      typeof navigator.credentials !== "undefined" &&
-      typeof window.PublicKeyCredential !== "undefined",
-  );
+  const [supportsPasskey] = useState(webauthnAvailable);
+  // The second factors the account offers (passkey, totp) once the server asked.
+  const [methods, setMethods] = useState<SecondFactorMethod[]>([]);
 
   const totpInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -247,7 +167,7 @@ export default function Home() {
       let cred: PublicKeyCredential;
       try {
         cred = (await navigator.credentials.get({
-          publicKey: preparePublicKeyOptions(begin.options.publicKey),
+          publicKey: prepareRequestOptions(begin.options.publicKey),
           signal: abort.signal,
         })) as PublicKeyCredential;
       } catch {
@@ -263,7 +183,7 @@ export default function Home() {
       }
 
       const browserId = getCookie("rav_browser");
-      const serialized = serializeCredential(cred);
+      const serialized = serializeAssertion(cred);
 
       const response = await apiPost<LoginSuccess>(
         "/auth/mfa/passkey/login/complete",
@@ -302,33 +222,72 @@ export default function Home() {
     await attemptPasskey(email);
   }
 
+  function loginPayload(): Record<string, unknown> {
+    const browserId = getCookie("rav_browser");
+    const payload: Record<string, unknown> = { email, password, remember };
+    if (browserId) payload.browser_id = browserId;
+    return payload;
+  }
+
+  async function finishSignIn(success: LoginSuccess) {
+    const accountsData = await fetchAccounts();
+    setAccounts(accountsData.accounts);
+    await dropCache(success.account.id);
+    setActiveAccount(success.account.id);
+    queryClient.clear();
+    applyViewFromHash();
+    router.push(mailUrlKeepingView());
+  }
+
+  /** The server asks for a second factor: the passkey first when there is one. */
+  function askSecondFactor(response: LoginResponse) {
+    if (!isMfaRequired(response)) return false;
+    const offered = mfaMethods(response).filter((m) => m !== "passkey" || supportsPasskey);
+    setMethods(offered);
+    if (offered[0] === "passkey" && response.passkey) {
+      setStep("passkey");
+      void runPasskey(response.passkey);
+    } else {
+      setStep("totp");
+      setLoading(false);
+    }
+    return true;
+  }
+
+  /** Confirm with a passkey: `challenge`, or a fresh one from the server. */
+  async function runPasskey(challenge?: SecondFactorChallenge) {
+    setLoading(true);
+    setError(null);
+    try {
+      const current = challenge ?? (await fetchPasskeyChallenge(loginPayload()));
+      if (!current) throw new PasskeyNotCompleted();
+      const response = await signInWithPasskey(loginPayload(), current);
+      if (isMfaRequired(response)) throw new PasskeyNotCompleted();
+      await finishSignIn(response as LoginSuccess);
+    } catch (err) {
+      setError(
+        err instanceof PasskeyNotCompleted
+          ? t("passkeyNotCompleted")
+          : err instanceof ApiRequestError && err.code === "INVALID_CREDENTIALS"
+            ? t("wrongPasswordOrPasskey")
+            : errorMessage(err),
+      );
+      setLoading(false);
+    }
+  }
+
   async function handlePasswordSubmit(e: FormEvent) {
     e.preventDefault();
     setLoading(true);
     setError(null);
 
-    const browserId = getCookie("rav_browser");
-    const payload: Record<string, unknown> = { email, password, remember };
-    if (browserId) payload.browser_id = browserId;
-    if (totpCode.trim()) payload.totp_code = totpCode.replace(/\s/g, "");
+    const payload = loginPayload();
+    if (step === "totp" && totpCode.trim()) payload.totp_code = totpCode.replace(/\s/g, "");
 
     try {
       const response = await apiPost<LoginResponse>("/auth/login", payload);
-
-      if ("mfa_required" in response && response.mfa_required) {
-        setStep("totp");
-        setLoading(false);
-        return;
-      }
-
-      const success = response as LoginSuccess;
-      const accountsData = await fetchAccounts();
-      setAccounts(accountsData.accounts);
-      await dropCache(success.account.id);
-      setActiveAccount(success.account.id);
-      queryClient.clear();
-      applyViewFromHash();
-      router.push(mailUrlKeepingView());
+      if (askSecondFactor(response)) return;
+      await finishSignIn(response as LoginSuccess);
     } catch (err) {
       // On the code step a rejection is the password or the code: the server
       // does not say which.
@@ -339,6 +298,14 @@ export default function Home() {
       );
       setLoading(false);
     }
+  }
+
+  function backToEmail() {
+    setStep("email");
+    setPassword("");
+    setTotpCode("");
+    setMethods([]);
+    setError(null);
   }
 
   if (demo !== "no" && !checking) {
@@ -383,11 +350,12 @@ export default function Home() {
         <Card className="rounded-lg">
           <CardHeader>
             <CardTitle className="text-lg">
-              {step === "totp" ? t("twoFactorTitle") : t("welcome")}
+              {step === "totp" || step === "passkey" ? t("twoFactorTitle") : t("welcome")}
             </CardTitle>
             <CardDescription>
               {step === "email" && t("enterEmail")}
               {step === "totp" && t("enterCode")}
+              {step === "passkey" && t("confirmWithPasskey")}
               {step === "password" && (
                 <>
                   {t.rich("signingInAs", {
@@ -539,19 +507,66 @@ export default function Home() {
                   {loading ? t("verifying") : t("verify")}
                 </Button>
 
+                {methods.includes("passkey") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep("passkey");
+                      void runPasskey();
+                    }}
+                    disabled={loading}
+                    className="text-sm text-primary hover:underline text-center"
+                  >
+                    {t("usePasskeyInstead")}
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => {
-                    setStep("email");
-                    setPassword("");
-                    setTotpCode("");
-                    setError(null);
-                  }}
+                  onClick={backToEmail}
                   className="text-sm text-muted-foreground hover:text-foreground text-center transition-colors"
                 >
                   {t("useDifferentAccount")}
                 </button>
               </form>
+            )}
+
+            {/* ---- Passkey step (two-step verification) ---- */}
+            {step === "passkey" && (
+              <div className="flex flex-col gap-4">
+                <Button
+                  type="button"
+                  className="w-full"
+                  size="lg"
+                  disabled={loading}
+                  onClick={() => void runPasskey()}
+                >
+                  {loading ? t("waitingForPasskey") : t("usePasskey")}
+                </Button>
+
+                {methods.includes("totp") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep("totp");
+                      setError(null);
+                    }}
+                    disabled={loading}
+                    className="text-sm text-primary hover:underline text-center"
+                  >
+                    {t("useAuthenticatorApp")}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={backToEmail}
+                  disabled={loading}
+                  className="text-sm text-muted-foreground hover:text-foreground text-center transition-colors"
+                >
+                  {t("useDifferentAccount")}
+                </button>
+              </div>
             )}
           </CardContent>
         </Card>

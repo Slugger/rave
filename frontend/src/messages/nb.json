@@ -681,7 +681,20 @@
       "passkeyOnlyDescription": "Slår av pålogging med passord og TOTP. Gjenoppretting krever at en administrator tilbakestiller kontoen din.",
       "disableTotpTitle": "Slå av autentiseringsappen",
       "disableTotpDescription": "Skriv inn den gjeldende sekssifrede koden for å bekrefte. Kontoen din vil deretter bare være beskyttet av passordet.",
-      "verificationCode": "Bekreftelseskode"
+      "verificationCode": "Bekreftelseskode",
+      "passkeysPrfHint": "Pålogging uten passord krever en leverandør av tilgangsnøkler som støtter PRF-utvidelsen: Rave bruker den til å låse opp e-postpassordet ditt. Mange innebygde autentiseringsenheter og maskinvarenøkler gjør det, noen passordbehandlere gjør det ikke.",
+      "prfUnsupportedNotice": "Denne nettleseren sier at den ikke kan gi Rave det en tilgangsnøkkel uten passord trenger (PRF-utvidelsen), så det ville mislykkes å legge til en her. Legg heller til en tilgangsnøkkel for totrinnsbekreftelse: du logger på med passordet ditt og bekrefter med tilgangsnøkkelen.",
+      "prfFailed": "Leverandøren av tilgangsnøkler eller nettleseren din støtter ikke PRF-utvidelsen som pålogging uten passord krever, så Rave kan ikke bruke denne tilgangsnøkkelen. Den kan likevel ha blitt lagret: se etter en ubrukelig tilgangsnøkkel for dette nettstedet i passordbehandleren eller nettleseren din, og slett den der. Du kan heller legge til en tilgangsnøkkel for totrinnsbekreftelse.",
+      "useSecondFactorInstead": "Legg til en tilgangsnøkkel for totrinnsbekreftelse",
+      "tryAnyway": "Prøv likevel",
+      "secondFactorPasskeys": "Tilgangsnøkler for totrinnsbekreftelse",
+      "secondFactorActiveDescription": "Etter passordet bekrefter du påloggingen med en av disse tilgangsnøklene.",
+      "secondFactorOffDescription": "Bekreft hver pålogging med en tilgangsnøkkel etter passordet, i stedet for eller i tillegg til autentiseringsappen. Fungerer med passordbehandlere som Bitwarden og 1Password, med enheten din og med maskinvarenøkler.",
+      "addSecondFactorPasskey": "Legg til tilgangsnøkkel",
+      "secondFactorAdded": "Tilgangsnøkkelen «{name}» er lagt til for totrinnsbekreftelse",
+      "removeSecondFactorWarning": "Du vil ikke lenger kunne bekrefte pålogginger med denne tilgangsnøkkelen.",
+      "removeLastSecondFactorWarning": "Det er ditt eneste andre trinn: etter dette holder passordet alene for å logge på.",
+      "lastUsedOn": "sist brukt {date}"
     },
     "pgp": {
       "title": "PGP-nøkler",
@@ -1267,6 +1280,11 @@
         "label": "Lisens og bidragsytere",
         "description": "MIT-lisens, hvor Rave kommer fra, personvernerklæring",
         "keywords": "lisens, mit, bidragsytere, åpen kildekode, personvern, kildekode"
+      },
+      "secondFactorPasskeys": {
+        "label": "Tilgangsnøkler for totrinnsbekreftelse",
+        "description": "Bekreft pålogginger med en tilgangsnøkkel etter passordet",
+        "keywords": "2fa, tofaktor, totrinnsbekreftelse, mfa, webauthn, fido, bitwarden, 1password, sikkerhetsnøkkel, maskinvarenøkkel, yubikey, passkey"
       }
     },
     "mailbox": {
@@ -1520,7 +1538,8 @@
         "deleteUser": "Bruker slettet",
         "exportUser": "Postkasse eksportert",
         "restoreUser": "Bruker gjenopprettet",
-        "purgeUser": "Bruker og e-post fjernet"
+        "purgeUser": "Bruker og e-post fjernet",
+        "resetTwoStep": "Totrinnsbekreftelse tilbakestilt"
       },
       "twoStepTitle": "Slå på totrinnsbekreftelse",
       "twoStepDescription": "Administratorer kan endre andre brukeres kontoer. En kode fra en autentiseringsapp gjør at et stjålet passord ikke er nok.",
@@ -1532,8 +1551,13 @@
         "title": "Bekreft at det er deg",
         "description": "Skriv inn passordet ditt på nytt for å administrere brukere. Du blir ikke spurt igjen på ti minutter.",
         "password": "Passordet ditt",
-        "code": "Kode fra autentiseringsappen"
-      }
+        "code": "Kode fra autentiseringsappen",
+        "usePasskey": "Bekreft med tilgangsnøkkel",
+        "passkeyNotCompleted": "Tilgangsnøkkelen ble ikke brukt. Prøv igjen."
+      },
+      "resetTwoStep": "Tilbakestill totrinns",
+      "confirmResetTwoStep": "Fjerne totrinnsbekreftelsen til {login} (autentiseringsapp og tilgangsnøkler)? Brukeren kan da logge på med bare passordet og sette den opp på nytt. Gjør dette bare når du er sikker på at det virkelig er brukeren som spør.",
+      "twoStepResetToast": "Totrinnsbekreftelsen til {login} er fjernet"
     },
     "appTokens": {
       "title": "App-tokener",
@@ -2265,7 +2289,8 @@
       "calendarRecurrenceInvalid": "Gjentakelsesinnstillingene ble avvist: {detail}",
       "calendarNotOrganizer": "Bare arrangøren kan endre denne hendelsen.",
       "calendarConflict": "Hendelsen ble endret et annet sted og er lastet inn på nytt. Sjekk den og prøv igjen.",
-      "calendarServerFailed": "Kalenderserveren godtok ikke endringen ({detail})."
+      "calendarServerFailed": "Kalenderserveren godtok ikke endringen ({detail}).",
+      "passkeyRequired": "Bekreft med tilgangsnøkkelen din"
     }
   },
   "compose": {
@@ -2544,7 +2569,14 @@
       "current": "Passordet du logget på med",
       "submit": "Lagre passordet",
       "signOut": "Logg av"
-    }
+    },
+    "confirmWithPasskey": "Bekreft påloggingen med tilgangsnøkkelen din.",
+    "usePasskey": "Bruk tilgangsnøkkel",
+    "waitingForPasskey": "Venter på tilgangsnøkkelen din…",
+    "passkeyNotCompleted": "Tilgangsnøkkelen ble ikke brukt. Prøv igjen, eller velg en annen måte nedenfor.",
+    "useAuthenticatorApp": "Bruk autentiseringsappen i stedet",
+    "usePasskeyInstead": "Bruk en tilgangsnøkkel i stedet",
+    "wrongPasswordOrPasskey": "Feil passord, eller tilgangsnøkkelen ble ikke godtatt"
   },
   "calendar": {
     "title": "Kalender",

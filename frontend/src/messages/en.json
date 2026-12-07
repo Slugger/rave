@@ -681,7 +681,20 @@
       "passkeyOnlyDescription": "Disables password and TOTP login. Recovery requires an admin to reset your account.",
       "disableTotpTitle": "Disable authenticator app",
       "disableTotpDescription": "Enter your current 6-digit code to confirm. Your account will only be protected by your password after this.",
-      "verificationCode": "Verification code"
+      "verificationCode": "Verification code",
+      "passkeysPrfHint": "Passwordless sign-in needs a passkey provider that supports the PRF extension: Rave uses it to unlock your mail password. Many built-in authenticators and security keys do; some password managers do not.",
+      "prfUnsupportedNotice": "This browser says it cannot give Rave what a passwordless passkey needs (the PRF extension), so adding one here would fail. Add a passkey for two-step verification instead: you sign in with your password and confirm with the passkey.",
+      "prfFailed": "Your passkey provider or browser does not support the PRF extension that passwordless sign-in needs, so Rave cannot use this passkey. It may have saved the passkey anyway: look for an unusable passkey for this site in your password manager or browser and delete it there. You can add a passkey for two-step verification instead.",
+      "useSecondFactorInstead": "Add a passkey for two-step verification",
+      "tryAnyway": "Try anyway",
+      "secondFactorPasskeys": "Passkeys for two-step verification",
+      "secondFactorActiveDescription": "After your password, you confirm the sign-in with one of these passkeys.",
+      "secondFactorOffDescription": "Confirm each sign-in with a passkey after your password, instead of or besides the authenticator app. Works with password managers such as Bitwarden and 1Password, with your device and with security keys.",
+      "addSecondFactorPasskey": "Add passkey",
+      "secondFactorAdded": "Passkey \"{name}\" added for two-step verification",
+      "removeSecondFactorWarning": "You will no longer be able to confirm sign-ins with this passkey.",
+      "removeLastSecondFactorWarning": "It is your only second step: after this your password alone signs you in.",
+      "lastUsedOn": "last used {date}"
     },
     "pgp": {
       "title": "PGP keys",
@@ -1267,6 +1280,11 @@
         "label": "License and credits",
         "description": "MIT license, where Rave comes from, privacy policy",
         "keywords": "license, mit, credits, open source, privacy, source code"
+      },
+      "secondFactorPasskeys": {
+        "label": "Passkeys for two-step verification",
+        "description": "Confirm each sign-in with a passkey as a second step",
+        "keywords": "2fa, two-factor, two-step, mfa, webauthn, fido, bitwarden, 1password, security key, yubikey"
       }
     },
     "mailbox": {
@@ -1520,7 +1538,8 @@
         "deleteUser": "User deleted",
         "exportUser": "Mailbox exported",
         "restoreUser": "User restored",
-        "purgeUser": "User and mail removed"
+        "purgeUser": "User and mail removed",
+        "resetTwoStep": "Two-step verification reset"
       },
       "twoStepTitle": "Turn on two-step verification",
       "twoStepDescription": "Administrators can change other users' accounts. A code from an authenticator app keeps a stolen password from being enough.",
@@ -1532,8 +1551,13 @@
         "title": "Confirm it is you",
         "description": "Enter your password again to manage users. You will not be asked again for ten minutes.",
         "password": "Your password",
-        "code": "Code from your authenticator app"
-      }
+        "code": "Code from your authenticator app",
+        "usePasskey": "Confirm with passkey",
+        "passkeyNotCompleted": "The passkey was not used. Try again."
+      },
+      "resetTwoStep": "Reset two-step",
+      "confirmResetTwoStep": "Remove the two-step verification of {login} (authenticator app and passkeys)? They can then sign in with their password alone and set it up again. Do this only when you are sure it is them asking.",
+      "twoStepResetToast": "Two-step verification of {login} removed"
     },
     "appTokens": {
       "title": "App tokens",
@@ -2265,7 +2289,8 @@
       "calendarRecurrenceInvalid": "The repeat settings were refused: {detail}",
       "calendarNotOrganizer": "Only the organizer can change this event.",
       "calendarConflict": "The event was changed elsewhere and has been reloaded. Check it and try again.",
-      "calendarServerFailed": "The calendar server did not accept the change ({detail})."
+      "calendarServerFailed": "The calendar server did not accept the change ({detail}).",
+      "passkeyRequired": "Confirm with your passkey"
     }
   },
   "compose": {
@@ -2544,7 +2569,14 @@
       "current": "Password you signed in with",
       "submit": "Save password",
       "signOut": "Sign out"
-    }
+    },
+    "confirmWithPasskey": "Confirm your sign-in with your passkey.",
+    "usePasskey": "Use passkey",
+    "waitingForPasskey": "Waiting for your passkey…",
+    "passkeyNotCompleted": "The passkey was not used. Try again, or choose another way below.",
+    "useAuthenticatorApp": "Use the authenticator app instead",
+    "usePasskeyInstead": "Use a passkey instead",
+    "wrongPasswordOrPasskey": "Wrong password, or the passkey was not accepted"
   },
   "calendar": {
     "title": "Calendar",

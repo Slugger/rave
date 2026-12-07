@@ -5,6 +5,8 @@ import { create } from "zustand";
 import { apiGet, apiPost, downloadViaLink } from "@/lib/api";
 import { ApiRequestError } from "@/lib/apiErrors";
 import type { AdminLogEntry, AdminUsers, ExportTicket, OneTimePassword } from "@/types/admin";
+import type { SecondFactorAssertion, SecondFactorChallenge } from "@/types/mfa";
+import { answerSecondFactor } from "@/lib/webauthn";
 
 /**
  * The admin routes want the password entered again every ten minutes
@@ -49,8 +51,18 @@ export async function adminCall<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-export function reauthenticate(password: string, totpCode?: string) {
-  return apiPost<{ status: string }>("/admin/reauth", { password, ...(totpCode ? { totp_code: totpCode } : {}) });
+export function reauthenticate(password: string, totpCode?: string, passkey?: SecondFactorAssertion) {
+  return apiPost<{ status: string }>("/admin/reauth", {
+    password,
+    ...(totpCode ? { totp_code: totpCode } : {}),
+    ...(passkey ? { passkey_assertion: passkey } : {}),
+  });
+}
+
+/** Re-authenticate with the password and a second-factor passkey. */
+export async function reauthenticateWithPasskey(password: string) {
+  const challenge = await apiPost<SecondFactorChallenge>("/mfa/second-factor/challenge", {});
+  return reauthenticate(password, undefined, await answerSecondFactor(challenge));
 }
 
 const USERS = ["admin", "users"];
@@ -88,6 +100,11 @@ const userPath = (login: string, action: string) => `/admin/users/${encodeURICom
 export const useAddUser = () => useAdminMutation((login: string) => apiPost<OneTimePassword>("/admin/users", { login }));
 export const useResetPassword = () =>
   useAdminMutation((login: string) => apiPost<OneTimePassword>(userPath(login, "reset-password"), {}));
+/** Remove a user's two-step verification (they lost their authenticator). */
+export const useResetTwoStep = () =>
+  useAdminMutation((login: string) =>
+    apiPost<{ status: string; totp: boolean; secondFactorPasskeys: number; passkeys: number }>(userPath(login, "reset-two-step"), {}),
+  );
 export const useSetUserDisabled = () =>
   useAdminMutation(({ login, disabled }: { login: string; disabled: boolean }) =>
     apiPost<{ status: string }>(userPath(login, disabled ? "disable" : "enable"), {}),

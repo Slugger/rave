@@ -8,6 +8,18 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Passkeys for two-step verification** ([features.md](docs/features.md#two-step-verification-and-passkeys)):
+  after the password, confirm the sign-in with a passkey instead of, or besides, the authenticator
+  app. Unlike passwordless passkeys they need no PRF extension, so they work with password
+  managers such as Bitwarden and 1Password, the device's own passkeys and security keys (user
+  verification preferred). Settings → Security lists them by name; sign-in asks for the passkey
+  first and offers the code instead; they count as two-step verification for administrators, who
+  can also confirm their re-authentication with one (migration V092). Administration → Users has
+  *Reset two-step* for a user who lost their authenticator.
+- **Clearer passwordless passkey errors**: where the browser reports that it cannot return a PRF
+  result (`getClientCapabilities()`), Settings → Security says so before starting and suggests a
+  passkey for two-step verification; a passkey refused for lack of PRF now explains that the
+  password manager or browser may have saved an unusable passkey for the site, to delete there.
 - **Several addresses per connected account** ([other-accounts.md](docs/other-accounts.md)):
   addresses are added in one place, the Addresses overview on top of Accounts, whose form asks
   where the mail arrives (*Receives in*: the mailbox or a connected account); editing an address

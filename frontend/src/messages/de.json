@@ -681,7 +681,20 @@
       "passkeyOnlyDescription": "Deaktiviert die Anmeldung mit Passwort und TOTP. Zur Wiederherstellung muss ein Administrator dein Konto zurücksetzen.",
       "disableTotpTitle": "Authenticator-App deaktivieren",
       "disableTotpDescription": "Gib zur Bestätigung deinen aktuellen 6-stelligen Code ein. Dein Konto ist danach nur noch durch dein Passwort geschützt.",
-      "verificationCode": "Bestätigungscode"
+      "verificationCode": "Bestätigungscode",
+      "passkeysPrfHint": "Die Anmeldung ohne Passwort braucht einen Passkey-Anbieter, der die PRF-Erweiterung unterstützt: Rave entsperrt damit dein E-Mail-Passwort. Viele integrierte Authentifikatoren und Hardwareschlüssel können das, manche Passwortmanager nicht.",
+      "prfUnsupportedNotice": "Dieser Browser meldet, dass er Rave nicht geben kann, was ein Passkey ohne Passwort braucht (die PRF-Erweiterung). Ihn hier hinzuzufügen würde daher fehlschlagen. Füge stattdessen einen Passkey für die Bestätigung in zwei Schritten hinzu: Du meldest dich mit deinem Passwort an und bestätigst mit dem Passkey.",
+      "prfFailed": "Dein Passkey-Anbieter oder Browser unterstützt die PRF-Erweiterung nicht, die die Anmeldung ohne Passwort braucht, daher kann Rave diesen Passkey nicht verwenden. Möglicherweise wurde der Passkey trotzdem gespeichert: Suche in deinem Passwortmanager oder Browser nach einem unbrauchbaren Passkey für diese Website und lösche ihn dort. Du kannst stattdessen einen Passkey für die Bestätigung in zwei Schritten hinzufügen.",
+      "useSecondFactorInstead": "Passkey für die Bestätigung in zwei Schritten hinzufügen",
+      "tryAnyway": "Trotzdem versuchen",
+      "secondFactorPasskeys": "Passkeys für die Bestätigung in zwei Schritten",
+      "secondFactorActiveDescription": "Nach deinem Passwort bestätigst du die Anmeldung mit einem dieser Passkeys.",
+      "secondFactorOffDescription": "Bestätige jede Anmeldung nach deinem Passwort mit einem Passkey, statt oder zusätzlich zur Authenticator-App. Funktioniert mit Passwortmanagern wie Bitwarden und 1Password, mit deinem Gerät und mit Hardwareschlüsseln.",
+      "addSecondFactorPasskey": "Passkey hinzufügen",
+      "secondFactorAdded": "Passkey „{name}“ für die Bestätigung in zwei Schritten hinzugefügt",
+      "removeSecondFactorWarning": "Du kannst Anmeldungen dann nicht mehr mit diesem Passkey bestätigen.",
+      "removeLastSecondFactorWarning": "Das ist dein einziger zweiter Schritt: Danach meldet dich dein Passwort allein an.",
+      "lastUsedOn": "zuletzt verwendet {date}"
     },
     "pgp": {
       "title": "PGP-Schlüssel",
@@ -1267,6 +1280,11 @@
         "label": "Lizenz und Danksagungen",
         "description": "MIT-Lizenz, woher Rave stammt, Datenschutzerklärung",
         "keywords": "Lizenz, MIT, Danksagungen, Open Source, Datenschutz, Quellcode"
+      },
+      "secondFactorPasskeys": {
+        "label": "Passkeys für die Bestätigung in zwei Schritten",
+        "description": "Anmeldungen nach dem Passwort mit einem Passkey bestätigen",
+        "keywords": "2fa, Zwei-Faktor, zwei Schritte, mfa, webauthn, fido, bitwarden, 1password, Sicherheitsschlüssel, Hardwareschlüssel, yubikey"
       }
     },
     "mailbox": {
@@ -1520,7 +1538,8 @@
         "deleteUser": "Benutzer gelöscht",
         "exportUser": "Postfach exportiert",
         "restoreUser": "Benutzer wiederhergestellt",
-        "purgeUser": "Benutzer und E-Mails entfernt"
+        "purgeUser": "Benutzer und E-Mails entfernt",
+        "resetTwoStep": "Bestätigung in zwei Schritten zurückgesetzt"
       },
       "twoStepTitle": "Bestätigung in zwei Schritten einschalten",
       "twoStepDescription": "Administratoren können die Konten anderer Benutzer ändern. Ein Code aus einer Authenticator-App sorgt dafür, dass ein gestohlenes Passwort nicht reicht.",
@@ -1532,8 +1551,13 @@
         "title": "Bestätige, dass du es bist",
         "description": "Gib dein Passwort erneut ein, um Benutzer zu verwalten. Für zehn Minuten wirst du nicht erneut gefragt.",
         "password": "Dein Passwort",
-        "code": "Code aus deiner Authenticator-App"
-      }
+        "code": "Code aus deiner Authenticator-App",
+        "usePasskey": "Mit Passkey bestätigen",
+        "passkeyNotCompleted": "Der Passkey wurde nicht verwendet. Versuche es erneut."
+      },
+      "resetTwoStep": "Zwei Schritte zurücksetzen",
+      "confirmResetTwoStep": "Die Bestätigung in zwei Schritten von {login} entfernen (Authenticator-App und Passkeys)? Der Benutzer kann sich dann nur mit dem Passwort anmelden und sie neu einrichten. Tu das nur, wenn du sicher bist, dass die Anfrage wirklich von ihm kommt.",
+      "twoStepResetToast": "Bestätigung in zwei Schritten von {login} entfernt"
     },
     "appTokens": {
       "title": "App-Tokens",
@@ -2265,7 +2289,8 @@
       "calendarRecurrenceInvalid": "Die Wiederholungseinstellungen wurden abgelehnt: {detail}",
       "calendarNotOrganizer": "Nur der Organisator kann diesen Termin ändern.",
       "calendarConflict": "Der Termin wurde anderswo geändert und neu geladen. Prüfe ihn und versuche es erneut.",
-      "calendarServerFailed": "Der Kalenderserver hat die Änderung nicht angenommen ({detail})."
+      "calendarServerFailed": "Der Kalenderserver hat die Änderung nicht angenommen ({detail}).",
+      "passkeyRequired": "Mit deinem Passkey bestätigen"
     }
   },
   "compose": {
@@ -2544,7 +2569,14 @@
       "current": "Passwort, mit dem du dich angemeldet hast",
       "submit": "Passwort speichern",
       "signOut": "Abmelden"
-    }
+    },
+    "confirmWithPasskey": "Bestätige deine Anmeldung mit deinem Passkey.",
+    "usePasskey": "Passkey verwenden",
+    "waitingForPasskey": "Warte auf deinen Passkey…",
+    "passkeyNotCompleted": "Der Passkey wurde nicht verwendet. Versuche es erneut oder wähle unten einen anderen Weg.",
+    "useAuthenticatorApp": "Stattdessen die Authenticator-App verwenden",
+    "usePasskeyInstead": "Stattdessen einen Passkey verwenden",
+    "wrongPasswordOrPasskey": "Falsches Passwort, oder der Passkey wurde nicht akzeptiert"
   },
   "calendar": {
     "title": "Kalender",

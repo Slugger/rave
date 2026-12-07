@@ -236,6 +236,7 @@ export const SETTINGS_INDEX: IndexDef[] = [
   { tab: "security", id: "setting-password", key: "password", requires: "password_change" },
   { tab: "security", id: "setting-authenticator", key: "authenticator" },
   { tab: "security", id: "setting-passkeys", key: "passkeys" },
+  { tab: "security", id: "setting-second-factor-passkeys", key: "secondFactorPasskeys" },
   { tab: "security", id: "setting-sessions", key: "sessions" },
   { tab: "security", id: "setting-push-devices", key: "pushDevices" },
   { tab: "security", id: "setting-app-tokens", key: "appTokens" },

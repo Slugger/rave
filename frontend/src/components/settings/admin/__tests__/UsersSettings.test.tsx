@@ -16,8 +16,8 @@ const reauthRequired = () =>
   json(401, { error: { code: "REAUTH_REQUIRED", message: "Enter your password again to continue", status: 401 } });
 
 const USERS = [
-  { login: "anna@example.com", isAdmin: true, disabled: false, disabledAt: null, createdAt: null, createdBy: null, lastLoginAt: 1700000000, mustChangePassword: false, dataBytes: 2048, totp: false },
-  { login: "carol@example.com", isAdmin: false, disabled: false, disabledAt: null, createdAt: 1700000000, createdBy: "anna@example.com", lastLoginAt: null, mustChangePassword: true, dataBytes: null, totp: null },
+  { login: "anna@example.com", isAdmin: true, disabled: false, disabledAt: null, createdAt: null, createdBy: null, lastLoginAt: 1700000000, mustChangePassword: false, dataBytes: 2048, twoStep: false },
+  { login: "carol@example.com", isAdmin: false, disabled: false, disabledAt: null, createdAt: 1700000000, createdBy: "anna@example.com", lastLoginAt: null, mustChangePassword: true, dataBytes: null, twoStep: null },
 ];
 
 /** A server whose admin routes want a re-authentication until /admin/reauth got the password. */
@@ -257,5 +257,44 @@ describe("UsersSettings", () => {
       expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
     });
+  });
+});
+
+describe("UsersSettings: resetting two-step verification", () => {
+  beforeEach(() => {
+    useAuthStore.setState({ accounts: [ANNA], activeAccountId: ANNA.id });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("offers it for a user with two-step verification and asks first", async () => {
+    const users = [USERS[0], { ...USERS[1], twoStep: true }, { ...USERS[1], login: "dave@example.com", twoStep: false }];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*\/api/, "");
+      if (path === "/mfa/status") return json(200, { totp_enabled: false, passkey_count: 0, passkey_only: false, second_factor_count: 1 });
+      if (path === "/admin/users") return json(200, { users });
+      if (path.startsWith("/admin/log")) return json(200, { entries: [{ id: 1, at: 1700000000, admin: "anna@example.com", action: "reset_two_step", target: "carol@example.com", detail: null }] });
+      if (path === "/admin/users/carol%40example.com/reset-two-step" && init?.method === "POST") {
+        return json(200, { status: "reset", totp: true, secondFactorPasskeys: 1, passkeys: 0 });
+      }
+      return json(404, { error: { code: "NOT_FOUND", message: path, status: 404 } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    renderUsers();
+
+    // Logged with its own text; no banner: a second-factor passkey counts.
+    expect(await screen.findByText("Two-step verification reset")).toBeTruthy();
+    expect(screen.queryByText("Turn on two-step verification")).toBeNull();
+    const buttons = await screen.findAllByRole("button", { name: "Reset two-step" });
+    expect(buttons).toHaveLength(1);
+
+    fireEvent.click(buttons[0]);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("carol@example.com"));
+    expect(calls(fetchMock, "/admin/users/carol%40example.com/reset-two-step")).toBe(0);
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(calls(fetchMock, "/admin/users/carol%40example.com/reset-two-step")).toBe(1));
   });
 });
