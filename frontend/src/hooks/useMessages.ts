@@ -32,6 +32,16 @@ import {
 
 const PER_PAGE = 50;
 
+/**
+ * The offset of the row after a list's last loaded page, or undefined at the
+ * end. A page covers the rows up to `(page + 1) * per_page`, whatever its
+ * `per_page` (a folder preview's is shorter than PER_PAGE).
+ */
+export function nextListOffset(lastPage: MessagesResponse): number | undefined {
+  const next = (lastPage.page + 1) * lastPage.per_page;
+  return next < lastPage.total_count ? next : undefined;
+}
+
 /** Whether a loaded list holds the message. */
 function listHolds(list: InfiniteData<MessagesResponse>, uid: number): boolean {
   return list.pages.some((p) => p.messages.some((m) => m.uid === uid));
@@ -52,21 +62,26 @@ export function useMessages(folder: string, scope: ListScope | number | null = n
     queryKey: messageListKey(folder, scope),
     // Conversation view off: one row per message. Read when fetching; a
     // change of the setting drops the cached lists (applyConversationView).
+    //
+    // The page param is the offset of the first row wanted, not a page
+    // number: the folder list seeds a list with a shorter first page (its
+    // preview, useFolders), and counting pages of PER_PAGE after it skipped
+    // the rows between the preview's end and PER_PAGE. An offset inside a
+    // page asks for that page and drops the rows already shown.
     queryFn: async ({ pageParam = 0 }) => {
-      const page = await apiGet<MessagesResponse>(
-        `/folders/${encodeURIComponent(resolveFolderId(queryClient, folder))}/messages?page=${pageParam}&per_page=${PER_PAGE}${
+      const page = Math.floor(pageParam / PER_PAGE);
+      const skip = pageParam - page * PER_PAGE;
+      const res = await apiGet<MessagesResponse>(
+        `/folders/${encodeURIComponent(resolveFolderId(queryClient, folder))}/messages?page=${page}&per_page=${PER_PAGE}${
           useUiStore.getState().conversationView ? "" : "&threads=false"
         }${listScopeParams(scope)}`,
       );
       // The folder's count agrees with the rows' unread dots.
-      applyFolderUnread(queryClient, folder, page.folder_unread);
-      return page;
+      applyFolderUnread(queryClient, folder, res.folder_unread);
+      return skip > 0 ? { ...res, messages: res.messages.slice(skip) } : res;
     },
     initialPageParam: 0,
-    getNextPageParam: (lastPage) => {
-      const fetched = (lastPage.page + 1) * lastPage.per_page;
-      return fetched < lastPage.total_count ? lastPage.page + 1 : undefined;
-    },
+    getNextPageParam: nextListOffset,
     enabled: !!folder && foldersLoaded,
     refetchInterval: status === "connected" ? false : 60_000,
     placeholderData: keepPreviousData,

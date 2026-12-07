@@ -20,6 +20,12 @@ version may change configuration or behaviour. Details of each change are in
   folder list had not heard of (synced while the folder was opened, with no event to refresh the
   folder list) showed unread rows under a folder without a count. The list now brings the folder's
   count, counted from the same cache.
+- **Scrolling a conversation list skipped conversations**: a folder opened right after the app
+  loaded showed the folder list's preview (its newest 20 conversations) as the list's first page,
+  and the next page was counted in pages of 50 after it, so conversations 21 to 50 never appeared
+  (in the demo, everything between Friday and 10 November). The list now asks for the rows after
+  the ones it shows. The quick filters, search and lists loaded without the preview were not
+  affected.
 
 ## [0.8.0] – 2026-12-07
 
