@@ -98,6 +98,9 @@ describe("FolderTree: per-account inbox", () => {
       "work.example",
     ]);
     expect(rows[1].querySelector("[data-provider='google']")).not.toBeNull();
+    // The address's local part fits the sidebar; the whole address is the tooltip.
+    expect(rows[0].textContent).toBe("me12");
+    expect(rows[0].getAttribute("title")).toBe("me@mailbox.example");
     // Remembered on this device.
     expect(window.localStorage.getItem("rav-inbox-accounts-open")).toBe("1");
     fireEvent.click(screen.getByRole("button", { name: "Collapse folder" }));

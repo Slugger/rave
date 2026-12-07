@@ -77,7 +77,7 @@ export function KeyboardShortcuts() {
                   initial="initial"
                   animate="animate"
                   exit="exit"
-                  className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-border bg-background p-6 shadow-2xl"
+                  className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-border bg-background p-6 shadow-2xl"
                 >
                   <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
                     <Dialog.Title className="text-lg font-semibold">{t("title")}</Dialog.Title>
@@ -107,8 +107,11 @@ export function KeyboardShortcuts() {
                             </h3>
                             {g.actions.map((action) => (
                               <div key={action} data-shortcut-action={action} className="flex items-center justify-between gap-3 py-1">
-                                <span className="text-sm text-foreground">{t(`actions.${action}`)}</span>
-                                <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                                {/* The keys wrap before the name does: with three
+                                    alternatives (Delete) the name was squeezed
+                                    onto three lines. */}
+                                <span className="max-w-[60%] shrink-0 text-sm text-foreground">{t(`actions.${action}`)}</span>
+                                <span className="flex min-w-0 flex-wrap items-center justify-end gap-1">
                                   {(bindings[action] ?? []).map((b, i) => (
                                     <Fragment key={b}>
                                       {i > 0 && <span className="px-0.5 text-xs text-muted-foreground">{t("or")}</span>}

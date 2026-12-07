@@ -752,10 +752,14 @@ function InboxSources({ folder, depth }: { folder: string; depth: number }) {
   const indentPx = 8 + depth * 8;
   if (!data) return null;
 
-  const rows: { key: string; label: string; unread: number; icon: React.ReactNode }[] = [
+  // The mailbox's own mail by its address: the local part shown (the whole
+  // address was cut off in the sidebar's width), all of it in the tooltip
+  // and for screen readers.
+  const rows: { key: string; label: string; shown?: string; unread: number; icon: React.ReactNode }[] = [
     {
       key: "direct",
       label: mailbox ?? t("thisMailbox"),
+      shown: mailbox?.split("@")[0] || undefined,
       unread: data.direct_unread,
       icon: <AtSign className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />,
     },
@@ -769,7 +773,7 @@ function InboxSources({ folder, depth }: { folder: string; depth: number }) {
 
   return (
     <div role="group" aria-label={t("inboxAccounts", { folder: formatFolderName(folder) })} className="flex flex-col gap-0.5">
-      {rows.map(({ key, label, unread, icon }) => {
+      {rows.map(({ key, label, shown, unread, icon }) => {
         const isActive = activeFolder === folder && activeSource === key;
         return (
           <button
@@ -778,6 +782,7 @@ function InboxSources({ folder, depth }: { folder: string; depth: number }) {
             data-source={key}
             aria-label={unread > 0 ? `${label}, ${t("yearUnread", { count: unread })}` : label}
             aria-current={isActive ? "page" : undefined}
+            title={label}
             onClick={() => {
               clearSearch();
               setActiveSource(folder, key);
@@ -791,7 +796,7 @@ function InboxSources({ folder, depth }: { folder: string; depth: number }) {
             style={{ paddingLeft: `${indentPx + 24}px` }}
           >
             {icon}
-            <span className="flex-1 truncate text-left">{label}</span>
+            <span className="flex-1 truncate text-left">{shown ?? label}</span>
             {unread > 0 && (
               <span className="text-[11px] font-semibold tabular-nums text-primary" aria-hidden>
                 {formatNumber(unread)}
