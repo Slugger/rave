@@ -25,6 +25,16 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **`docker stop` / `podman stop` no longer take 10 seconds**: the server runs as PID 1 in the
+  image and ignored SIGTERM, so every stop waited for the SIGKILL. It now shuts down on SIGTERM and
+  SIGINT: no new connections, WebSockets closed ("going away", the page reconnects), requests,
+  a running sync cycle or scheduled send get up to 5 seconds to finish, the databases' WAL is
+  checkpointed, exit code 0 (a few milliseconds when idle). systemd (`rave.service`) benefits too.
+- **Health check without curl, also under Podman**: `rav-email-server healthcheck` asks the server's
+  own `/api/health` (HOST, PORT, BASE_PATH as the server reads them) and exits 0 or 1. The image's
+  `HEALTHCHECK` uses it. The published image is OCI, which carries no `HEALTHCHECK`, so a Podman
+  Quadlet unit sets `HealthCmd=/app/rav-email-server healthcheck` itself
+  ([docs/virtualmin.md](docs/virtualmin.md)).
 - **Accounts keep the name you give them, and two never look alike**
   ([#5](https://github.com/henrikekblad/rave/issues/5)): an account named after its own address
   was shown as "Gmail" (or "Outlook", or its domain), so two Gmail accounts were both "Gmail" under

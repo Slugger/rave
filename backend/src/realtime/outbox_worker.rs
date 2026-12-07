@@ -203,6 +203,11 @@ async fn worker_loop(shared_creds: Arc<RwLock<SendCredentials>>, deps: OutboxDep
 
         let creds = shared_creds.read().unwrap_or_else(|e| e.into_inner()).clone();
         for entry in due {
+            // Stopping: what is not yet sending goes at the next start.
+            if crate::shutdown::is_requested() {
+                return;
+            }
+            let _busy = crate::shutdown::busy();
             process_entry(&entry, &creds, &deps).await;
         }
 

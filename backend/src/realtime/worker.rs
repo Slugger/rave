@@ -244,6 +244,13 @@ async fn worker_loop(user_hash: String, shared_creds: Arc<RwLock<ImapCredentials
             }
         }
 
+        // Stopping: no new cycle; one running holds the shutdown until done
+        // (or the grace period is over).
+        if crate::shutdown::is_requested() {
+            return;
+        }
+        let _busy = crate::shutdown::busy();
+
         let creds = shared_creds.read().unwrap_or_else(|e| e.into_inner()).clone();
         // An index made by an older version (other fields) is recreated empty
         // when opened; fill it again (and finish a rebuild a restart cut short).

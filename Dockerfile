@@ -92,7 +92,13 @@ ENV BASE_PATH=
 
 EXPOSE 3001
 
+# The binary asks its own /api/health (HOST, PORT, BASE_PATH as the server
+# reads them). Docker only: an OCI image (what CI publishes) drops HEALTHCHECK,
+# so Podman needs `HealthCmd=/app/rav-email-server healthcheck` in the Quadlet
+# file (docs/virtualmin.md).
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
-    CMD curl -f http://localhost:3001${BASE_PATH}/api/health || exit 1
+    CMD ["/app/rav-email-server", "healthcheck"]
 
+# Exec form: the server is PID 1 and gets SIGTERM itself (it shuts down
+# gracefully, see backend/src/shutdown.rs); no shell or init in between.
 CMD ["./rav-email-server"]

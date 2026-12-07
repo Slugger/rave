@@ -11,6 +11,7 @@ mod fetch;
 mod email_theme;
 mod folder_cipher;
 mod folder_kind;
+mod healthcheck;
 mod image_proxy;
 mod inline_parts;
 mod imap;
@@ -34,6 +35,7 @@ mod snippet;
 mod unsubscribe;
 mod users;
 mod mcp;
+mod shutdown;
 mod snooze;
 mod unread_badge;
 mod native_push;
@@ -41,6 +43,7 @@ mod web_push;
 #[cfg(test)]
 mod test_support;
 
+use std::future::IntoFuture;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -61,6 +64,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // (DATA_DIR/<hash of the login>) and exits; used by deploy/stack/rave-stack
     // to export or remove one user's data.
     let args: Vec<String> = std::env::args().collect();
+    // `rav-email-server healthcheck`: exit 0 when this host's server answers
+    // /api/health (the image's HEALTHCHECK, Podman Quadlet's HealthCmd=).
+    if args.get(1).map(String::as_str) == Some("healthcheck") {
+        std::process::exit(healthcheck::run().await);
+    }
     // `rav-email-server user-directory passwd-file <path>` is the built-in
     // user directory helper (users/directory.rs): one JSON request on stdin.
     if args.get(1).map(String::as_str) == Some("user-directory") {
@@ -122,6 +130,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
         .with(fmt::layer().json())
         .init();
+
+    // SIGTERM / SIGINT from here on start a graceful shutdown (see shutdown.rs)
+    // instead of killing the process; in a container the binary is PID 1,
+    // which the kernel gives no default handling, so without this
+    // `docker stop` / `podman stop` waited for the SIGKILL.
+    let signal = shutdown::listen()?;
+    tokio::spawn(async move {
+        let name = signal.await;
+        tracing::info!(signal = name, "Shutting down");
+        shutdown::global().begin();
+    });
 
     // Load configuration via figment (serde defaults + env vars).
     let config = Arc::new(AppConfig::load()?);
@@ -413,6 +432,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         p.spawn_age_sweep();
     }
 
+    let pools_at_exit = Arc::clone(&db_pool_manager);
     let app = routes::create_router(AppServices {
         config: config.clone(),
         transport,
@@ -448,11 +468,49 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "rav-email server starting"
     );
 
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .await?;
+    let started = std::time::Instant::now();
+    let mut server = tokio::spawn(
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        // Stops accepting connections and waits for the open ones (WebSockets
+        // close themselves on the same signal, see realtime::ws).
+        .with_graceful_shutdown(shutdown::global().requested())
+        .into_future(),
+    );
+    tokio::select! {
+        result = &mut server => {
+            // Ended without a signal: an accept error.
+            result??;
+            return Ok(());
+        }
+        _ = shutdown::global().requested() => {}
+    }
 
-    Ok(())
+    // Requests in flight and running sync cycles or sends get GRACE in all.
+    let stop_started = std::time::Instant::now();
+    match tokio::time::timeout(shutdown::GRACE, &mut server).await {
+        Ok(_) => tracing::info!("HTTP connections closed"),
+        Err(_) => tracing::warn!(grace_secs = shutdown::GRACE.as_secs(), "Connections still open at the end of the grace period, closed"),
+    }
+    let left = shutdown::GRACE.saturating_sub(stop_started.elapsed());
+    if !shutdown::global().drained(left).await {
+        tracing::warn!("Sync or send still running at the end of the grace period, stopped (it resumes at the next start)");
+    }
+    // Fold the WAL files back into the databases.
+    let checkpointed = tokio::time::timeout(
+        Duration::from_secs(2),
+        tokio::task::spawn_blocking(move || pools_at_exit.close_all()),
+    )
+    .await;
+    tracing::info!(
+        databases = checkpointed.ok().and_then(Result::ok).unwrap_or(0),
+        stop_ms = stop_started.elapsed().as_millis() as u64,
+        uptime_secs = started.elapsed().as_secs(),
+        "rav-email server stopped"
+    );
+    // Not a return from main: the runtime would wait for blocking tasks
+    // (IMAP sessions, indexing) that have no reason to finish.
+    std::process::exit(0);
 }

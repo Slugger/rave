@@ -184,6 +184,26 @@ impl DbPoolManager {
         pools.retain(|_, entry| entry.last_accessed.elapsed() < idle_timeout);
     }
 
+    /// At shutdown: fold each open database's WAL back into the main file
+    /// (`wal_checkpoint(TRUNCATE)`) and close the pools. A connection still in
+    /// use is not waited for long; the WAL is crash-safe either way, this only
+    /// leaves the files tidy. Blocking: call from `spawn_blocking`. Returns
+    /// how many databases were checkpointed.
+    pub fn close_all(&self) -> usize {
+        let pools: Vec<(String, PoolEntry)> = self.pools.lock().expect("db pool map poisoned").drain().collect();
+        let mut done = 0;
+        for (user_hash, entry) in pools {
+            match entry.pool.get_timeout(Duration::from_millis(500)) {
+                Ok(conn) => match conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
+                    Ok(()) => done += 1,
+                    Err(e) => tracing::warn!(user_hash = %user_hash, error = %e, "WAL checkpoint at shutdown failed"),
+                },
+                Err(e) => tracing::warn!(user_hash = %user_hash, error = %e, "Database busy at shutdown, not checkpointed"),
+            }
+        }
+        done
+    }
+
     /// Spawns a background task that periodically evicts idle pools. The
     /// sweep runs every minute regardless of the configured timeout, so
     /// timeouts as short as ~1 minute are still enforced promptly.
@@ -713,5 +733,22 @@ mod tests {
         manager.evict_idle();
 
         assert_eq!(manager.pools.lock().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn close_all_checkpoints_the_wal_and_drops_the_pools() {
+        let tmp = tempfile::tempdir().unwrap();
+        let manager = DbPoolManager::new(tmp.path().to_str().unwrap().to_string(), 4, Duration::from_secs(600), 500);
+        with_user_db(&manager, "abc123", |conn| {
+            conn.execute_batch("CREATE TABLE t (x); INSERT INTO t VALUES (1);").map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap();
+        let wal = tmp.path().join("abc123").join("db.sqlite-wal");
+        assert!(wal.metadata().unwrap().len() > 0, "the write is in the WAL");
+
+        assert_eq!(manager.close_all(), 1);
+        assert!(manager.pools.lock().unwrap().is_empty());
+        assert_eq!(wal.metadata().map(|m| m.len()).unwrap_or(0), 0, "WAL folded into the database");
     }
 }

@@ -186,9 +186,19 @@ async fn handle_socket_multi_account(
 
     let (mut ws_tx, mut ws_rx) = socket.split();
     let mut ping_interval = tokio::time::interval(std::time::Duration::from_secs(30));
+    // The server is stopping: close with "going away", so the client
+    // reconnects (to the restarted server) instead of holding up the shutdown.
+    let going_away = crate::shutdown::global().requested();
+    tokio::pin!(going_away);
 
     loop {
         tokio::select! {
+            _ = &mut going_away => {
+                let frame = axum::extract::ws::CloseFrame { code: axum::extract::ws::close_code::AWAY, reason: "".into() };
+                let _ = ws_tx.send(Message::Close(Some(frame))).await;
+                break;
+            }
+
             Some((account_id, mail_event)) = event_rx.recv() => {
                 let msg = serde_json::json!({
                     "accountId": account_id,
