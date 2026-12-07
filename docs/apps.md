@@ -17,7 +17,7 @@ platform documents, not something Rave has been tried on.
 
 | | Desktop browser tab | Installed PWA on desktop | PWA on Android | PWA on iPhone / iPad | Android app |
 |---|---|---|---|---|---|
-| **Get it** | open your server's address | Chrome, Edge or Chromium: *Install* [^install-desktop] | Chrome: *Install app* | Safari: *Add to Home Screen* | Google Play (coming soon) |
+| **Get it** | open your server's address | Chrome, Edge or Chromium: *Install* [^install-desktop] | Chrome: *Install app* | Safari: *Add to Home Screen* | [Google Play](https://play.google.com/store/apps/details?id=se.sensnology.rave) |
 | **Updates** | with your server | with your server [^updates] | with your server | with your server | Rave itself with your server; the app shell through Play |
 | **Notifications with Rave closed** | ✓ while the browser runs [^push-desktop] | ✓ while the browser runs [^push-desktop] | ✓ Web Push | ✓ iOS/iPadOS 16.4+, home-screen app only *(not yet tested)* | ✓ needs `NATIVE_PUSH_RELAY` on the server [^relay] |
 | **Notifications off on one device only** | ✓ *On this device* in Settings › Notifications | ✓ | ✓ | ✓ | ✓ the app's own switch |
@@ -139,7 +139,7 @@ iOS: long-press the icon).
 
 ## Android app
 
-Rave Mail for Android is coming to Google Play (package `se.sensnology.rave`). It does not
+Rave Mail for Android is [on Google Play](https://play.google.com/store/apps/details?id=se.sensnology.rave) (package `se.sensnology.rave`). It does not
 include a mail service: it connects to your Rave server.
 
 1. Install Rave Mail and open it.
