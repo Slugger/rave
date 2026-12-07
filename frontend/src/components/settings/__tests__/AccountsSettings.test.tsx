@@ -326,7 +326,31 @@ describe("Accounts", () => {
       const b = screen.getAllByRole("button", { name }).find((el) => el.hasAttribute("data-demo-locked"));
       expect(b?.getAttribute("aria-disabled")).toBe("true");
     }
-    expect(api.get).not.toHaveBeenCalledWith("/fetch-accounts");
+  });
+
+  it("shows the demo's example accounts switched off, with nothing to change and no errors", async () => {
+    capabilities = ["demo", "smtp_default"];
+    googleConfigured = false;
+    calendars = [];
+    accounts = [
+      { ...gmail, host: "imap.gmail.example", username: "anna@gmail.example", enabled: false, last_ok_at: null, fetched_today: 0 },
+      { ...work, enabled: false, last_ok_at: null, deliver_folder: null },
+    ];
+    identities = [ownIdentity, { ...gmailIdentity, email: "anna@gmail.example", smtp: null }];
+    renderIt();
+    const g = await card("Gmail");
+    expect(g.querySelector("[data-provider]")?.getAttribute("data-provider")).toBe("google");
+    expect(within(g).getByText("Off")).toBeTruthy();
+    expect(within(g).queryByTestId("summary-error")).toBeNull();
+    expect(within(g).queryByTestId("account-status")).toBeNull();
+    expect(within(g).getByText("Fetching mail from other accounts is turned off on this server.")).toBeTruthy();
+    for (const name of [/Sign-in settings/i, /Remove/i]) {
+      const b = within(g).getAllByRole("button", { name }).find((el) => el.hasAttribute("data-demo-locked"));
+      expect(b?.getAttribute("aria-disabled"), String(name)).toBe("true");
+      fireEvent.click(b!);
+    }
+    expect(within(g).queryByRole("button", { name: /Fetch now|Check now/ })).toBeNull();
+    expect(await screen.findByRole("article", { name: "Work" })).toBeTruthy();
   });
 
   it("has no demo notes outside the demo", async () => {

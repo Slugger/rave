@@ -160,9 +160,14 @@ seed() {
   dir=$(user_dir)
   on_state "mkdir -p /state/live/data /state/live/$dir && cp -a /state/build/Maildir /state/live/$dir/ \
     && chown -R 1000:1000 /state/live/vmail && chmod -R go-rwx /state/live/vmail"
+  # The example connected accounts (Gmail-style and work, see generate.py):
+  # Rave adds them, switched off, at the demo login's first sign-in, which is
+  # seed_api.py's below. The demo itself starts without DEMO_ACCOUNTS.
+  accounts=$(python3 -I -c 'import json, sys
+print(";".join("|".join(a[k] for k in ("name", "address", "auth", "host")) for a in json.load(open(sys.argv[1]))))' "$out/accounts.json")
   # Routing off while seeding: the proxy must not send visitors to a
   # half-filled demo (the router follows DEMO_TRAEFIK, see README.md).
-  DEMO_TRAEFIK=false compose up -d dovecot rave
+  DEMO_TRAEFIK=false DEMO_ACCOUNTS="$accounts" compose up -d dovecot rave
   check_demo
   # The API part runs on the proxy network (Rave has no published port).
   docker run --rm --network "$PROXY_NETWORK" -v "$PWD/seed:/seed:ro" -v "$out:/build:ro" "$PYTHON_IMAGE" \
@@ -174,8 +179,8 @@ seed() {
   fi
   on_state 'rm -rf /state/snapshot /state/build && cp -a /state/live /state/snapshot'
   echo "Snapshot taken: $(on_state 'du -sh /state/snapshot | cut -f1')"
-  # Now with routing as configured.
-  start
+  # Now with routing as configured (and no DEMO_ACCOUNTS: they are in the snapshot).
+  DEMO_ACCOUNTS= start
 }
 
 # The demo serves office previews from Rave's cache only

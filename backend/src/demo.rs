@@ -262,7 +262,15 @@ fn write_class(method: &Method, path: &[&str]) -> Option<Class> {
     WRITES.iter().find(|(m, p, _)| m == method && matches(p, path)).map(|(_, _, c)| *c)
 }
 
+/// Reads let through below a refused prefix: the list of connected accounts
+/// (the seed's examples, see [`DemoAccount`]; nothing under it that looks
+/// up or signs in to another server).
+const READS_ALLOWED: &[&str] = &["fetch-accounts"];
+
 fn read_refused(path: &[&str]) -> bool {
+    if READS_ALLOWED.iter().any(|p| matches(p, path)) {
+        return false;
+    }
     READS_REFUSED.iter().any(|prefix| {
         let p: Vec<&str> = prefix.split('/').collect();
         path.len() >= p.len() && p.iter().zip(path).all(|(a, b)| a == b)
@@ -627,6 +635,90 @@ pub async fn demo_login(
 }
 
 // ---------------------------------------------------------------------------
+// Example connected accounts
+// ---------------------------------------------------------------------------
+
+/// An example connected account of the demo login (`DEMO_ACCOUNTS`): its
+/// mail is in the seed mailbox, addressed to it, so the inbox shows it as
+/// its own entry. It is stored switched off with no password and is never
+/// fetched (other accounts are off in DEMO_MODE, see
+/// [`AppConfig::apply_demo_mode`](crate::config::AppConfig::apply_demo_mode)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DemoAccount {
+    pub name: String,
+    pub address: String,
+    /// "password", "google" or "microsoft" (the icon it is shown with).
+    pub auth: String,
+    pub host: String,
+}
+
+impl DemoAccount {
+    /// `name|address|auth|host` entries separated by `;` (blank: none).
+    pub fn parse_list(raw: &str) -> Result<Vec<DemoAccount>, String> {
+        raw.split(';')
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+            .map(|entry| {
+                let fields: Vec<&str> = entry.split('|').map(str::trim).collect();
+                let [name, address, auth, host] = fields[..] else {
+                    return Err(format!("DEMO_ACCOUNTS: `{entry}` is not name|address|auth|host"));
+                };
+                let plain = |s: &str| !s.is_empty() && s.len() <= 200 && !s.chars().any(|c| c.is_control());
+                if !plain(name) || !plain(host) || address.parse::<lettre::Address>().is_err() {
+                    return Err(format!("DEMO_ACCOUNTS: `{entry}` needs a name, an address and a host"));
+                }
+                if !matches!(auth, "password" | "google" | "microsoft") {
+                    return Err(format!("DEMO_ACCOUNTS: auth must be password, google or microsoft, not `{auth}`"));
+                }
+                Ok(DemoAccount { name: name.into(), address: address.into(), auth: auth.into(), host: host.into() })
+            })
+            .collect()
+    }
+}
+
+/// The demo login's first sign-in: add the example accounts, each with an
+/// identity of its address named `display_name`. Nothing when the login has
+/// connected accounts already. Returns how many were added.
+pub fn add_example_accounts(
+    conn: &rusqlite::Connection,
+    accounts: &[DemoAccount],
+    local_login: &str,
+    display_name: &str,
+    now: i64,
+) -> Result<usize, String> {
+    use crate::db::fetch_accounts::{insert_account, list_accounts, AccountFields};
+    if accounts.is_empty() || !list_accounts(conn)?.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.unchecked_transaction().map_err(|e| format!("Failed to add the demo accounts: {e}"))?;
+    for a in accounts {
+        let fields = AccountFields {
+            name: a.name.clone(),
+            host: a.host.clone(),
+            port: 993,
+            security: "tls".into(),
+            username: a.address.clone(),
+            auth: a.auth.clone(),
+            fetch_spam: false,
+            // Never fetched: off here too, whatever the server's settings.
+            enabled: false,
+            apply_filters: false,
+            cleanup_days: None,
+            backfill_days: None,
+            local_login: local_login.into(),
+            deliver_folder: None,
+        };
+        let id = insert_account(&tx, &fields, &[], now)?;
+        crate::db::identities::ensure_account_identity(&tx, id, &a.address, display_name)?;
+    }
+    // Inbox mail already cached is classified again (the sync worker's backfill).
+    let names: Vec<&str> = accounts.iter().map(|a| a.name.as_str()).collect();
+    crate::fetch::source::reclassify(&tx, &names)?;
+    tx.commit().map_err(|e| format!("Failed to add the demo accounts: {e}"))?;
+    Ok(accounts.len())
+}
+
+// ---------------------------------------------------------------------------
 // Outgoing mail
 // ---------------------------------------------------------------------------
 
@@ -749,6 +841,38 @@ mod tests {
     }
 
     #[test]
+    fn example_accounts_are_parsed_strictly() {
+        let list = DemoAccount::parse_list(" Gmail|a.b@gmail.example|google|imap.gmail.example ;Lumen & Pine | a@lumenpine.example | password | imap.lumenpine.example;").unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[1], DemoAccount { name: "Lumen & Pine".into(), address: "a@lumenpine.example".into(), auth: "password".into(), host: "imap.lumenpine.example".into() });
+        assert!(DemoAccount::parse_list("").unwrap().is_empty());
+        for bad in ["Gmail|a@b.example|google", "Gmail|not-an-address|google|h.example", "Gmail|a@b.example|oauth|h.example", "|a@b.example|password|h.example"] {
+            assert!(DemoAccount::parse_list(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn example_accounts_are_added_once_switched_off_with_their_identities() {
+        let conn = crate::db::pool::open_test_db();
+        let list = DemoAccount::parse_list("Work|alex@work.example|password|imap.work.example").unwrap();
+        // Inbox mail already cached as direct mail becomes unknown, to be classified again.
+        crate::db::folders::upsert_folder(&conn, crate::db::folders::UpsertFolderParams { name: "INBOX", delimiter: Some("/"), parent: None, flags_csv: "", is_subscribed: true, total_count: 0, unread_count: 0, uid_validity: 1, highest_modseq: 0 }).unwrap();
+        conn.execute("INSERT INTO messages (folder, uid, subject, date, fetched_from) VALUES ('INBOX', 1, 's', '', '')", []).unwrap();
+        assert_eq!(add_example_accounts(&conn, &list, "alex@example.com", "Alex Morgan", 5).unwrap(), 1);
+        assert_eq!(add_example_accounts(&conn, &list, "alex@example.com", "Alex Morgan", 6).unwrap(), 0, "only when there are none");
+        let accounts = crate::db::fetch_accounts::list_accounts(&conn).unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert!(!accounts[0].enabled && accounts[0].password_enc.is_empty() && accounts[0].delivers_into("INBOX"));
+        assert!(!crate::db::fetch_accounts::has_enabled(&conn), "the fetcher would leave it alone even if it ran");
+        let identity: (String, Option<i64>) = conn
+            .query_row("SELECT display_name, account_id FROM identities WHERE email = 'alex@work.example'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(identity, ("Alex Morgan".to_string(), Some(accounts[0].id)));
+        let source: Option<String> = conn.query_row("SELECT fetched_from FROM messages WHERE uid = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(source, None);
+    }
+
+    #[test]
     fn only_listed_changes_are_allowed() {
         assert_eq!(write_class(&Method::POST, &seg("messages/send")), Some(Class::Send));
         assert_eq!(write_class(&Method::POST, &seg("drafts/abc")), Some(Class::Draft));
@@ -761,6 +885,8 @@ mod tests {
         assert!(read_refused(&seg("auth/sessions")));
         assert!(!read_refused(&seg("auth/session")));
         assert!(read_refused(&seg("fetch-accounts/autoconfig")));
+        assert!(read_refused(&seg("fetch-accounts/3/import")));
+        assert!(!read_refused(&seg("fetch-accounts")), "the example accounts are listed");
         // Calendar subscriptions would fetch from other servers: refused, reads too.
         assert_eq!(write_class(&Method::POST, &seg("calendar/subscriptions")), None);
         assert_eq!(write_class(&Method::PUT, &seg("calendar/subscriptions/1")), None);

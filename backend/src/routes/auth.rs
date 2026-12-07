@@ -573,17 +573,24 @@ async fn create_login_session(
         let email = body.email.clone();
         // DEMO_MODE: the demo identity's name (visitors cannot change it).
         let display_name = if config.demo.mode { config.demo.name.clone().unwrap_or_default() } else { String::new() };
+        // DEMO_MODE: the example connected accounts (DEMO_ACCOUNTS, set while seeding).
+        let demo_accounts = if config.demo.mode { crate::demo::DemoAccount::parse_list(&config.demo.accounts).unwrap_or_default() } else { Vec::new() };
         move |conn| {
             match db::identities::has_identities(conn) {
                 Ok(false) => {
                     let default_identity = db::identities::CreateIdentity {
-                        email,
-                        display_name,
+                        email: email.clone(),
+                        display_name: display_name.clone(),
                         signature_html: String::new(),
                         is_default: true,
                     };
                     if let Err(e) = db::identities::create_identity(conn, &default_identity) {
                         tracing::warn!(error = %e, "Failed to auto-create default identity");
+                    }
+                    match crate::demo::add_example_accounts(conn, &demo_accounts, &email, &display_name, crate::fetch::now()) {
+                        Ok(0) => {}
+                        Ok(added) => tracing::info!(added, "Demo: example connected accounts added"),
+                        Err(e) => tracing::warn!(error = %e, "Demo: could not add the example connected accounts"),
                     }
                 }
                 Err(e) => {

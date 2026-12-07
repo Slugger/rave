@@ -77,7 +77,9 @@ export function AccountsSettings() {
   // shown disabled with why, and a line on top says what this page is for.
   const demo = useDemo();
   const td = useTranslations("demo");
-  const fetch = useFetchAccounts({ enabled: fetchEnabled });
+  // The demo lists its example accounts (never fetched; the feature is off there).
+  const listAccounts = fetchEnabled || demo;
+  const fetch = useFetchAccounts({ enabled: listAccounts });
   const identities = useIdentities();
   const google = useGoogleCalendars();
   const caldav = useCalDavAccounts();
@@ -103,9 +105,9 @@ export function AccountsSettings() {
     };
   }, [refetchCalendars]);
 
-  const loading = (fetchEnabled && fetch.isLoading) || identities.isLoading || google.isLoading;
+  const loading = (listAccounts && fetch.isLoading) || identities.isLoading || google.isLoading;
   const allIdentities = identities.data ?? [];
-  const accounts = connectedAccounts(fetchEnabled ? (fetch.data?.accounts ?? []) : [], allIdentities, google.data?.accounts ?? []);
+  const accounts = connectedAccounts(listAccounts ? (fetch.data?.accounts ?? []) : [], allIdentities, google.data?.accounts ?? []);
   const servers = identitySmtp ? outgoingServers(allIdentities) : [];
   const mailboxIdentities = allIdentities.filter((i) => ownerKey(i, accounts) === MAILBOX_KEY);
   const showOverview = allIdentities.length >= 2 || accounts.length > 0;

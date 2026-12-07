@@ -507,6 +507,14 @@ pub struct DemoConfig {
     /// to ("About Rave"), e.g. the docs site. Empty: no link.
     #[serde(default)]
     pub home_url: String,
+    /// `DEMO_ACCOUNTS`: example connected accounts the demo login gets at
+    /// its first sign-in (`demo.sh seed` sets it while seeding), so the
+    /// per-account inbox has something to show. Entries separated by `;`,
+    /// each `name|address|auth|host` (auth `password`, `google` or
+    /// `microsoft`). They are stored switched off and never fetched: other
+    /// accounts are off in the demo. See [`crate::demo::DemoAccount`].
+    #[serde(default)]
+    pub accounts: String,
 }
 
 impl Default for DemoConfig {
@@ -527,6 +535,7 @@ impl Default for DemoConfig {
             max_sessions: default_demo_max_sessions(),
             name: None,
             home_url: String::new(),
+            accounts: String::new(),
         }
     }
 }
@@ -616,6 +625,7 @@ impl AppConfig {
             return Err(format!("DEMO_COOKIE_SAMESITE must be strict, lax or none, not `{}`", d.cookie_samesite));
         }
         d.home_url()?;
+        crate::demo::DemoAccount::parse_list(&d.accounts)?;
         crate::demo::frame_ancestors(&d.frame_ancestors).map(|_| ())
     }
 }
@@ -1039,6 +1049,10 @@ mod tests {
         assert!(config.check_demo().unwrap_err().contains("DEMO_USER"));
         config.demo.user = Some("alex@example.com".into());
         config.demo.password = Some("demo".into());
+        assert!(config.check_demo().is_ok());
+        config.demo.accounts = "Gmail|alex@gmail.example".into();
+        assert!(config.check_demo().unwrap_err().contains("DEMO_ACCOUNTS"));
+        config.demo.accounts = "Gmail|alex@gmail.example|google|imap.gmail.example".into();
         assert!(config.check_demo().is_ok());
         config.demo.frame_ancestors = "https://*.example.com".into();
         assert!(config.check_demo().is_err());

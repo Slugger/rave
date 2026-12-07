@@ -52,6 +52,9 @@ services:
       DEMO_WRITES_PER_MINUTE: ${DEMO_WRITES_PER_MINUTE:-120}
       DEMO_GLOBAL_FACTOR: ${DEMO_GLOBAL_FACTOR:-10}
       DEMO_MAX_SESSIONS: ${DEMO_MAX_SESSIONS:-300}
+      # The example connected accounts, added at the demo login's first
+      # sign-in; `demo.sh seed` sets them from the generator's accounts.json.
+      DEMO_ACCOUNTS: ${DEMO_ACCOUNTS:-}
       IMAP_HOST: dovecot
       IMAP_PORT: "143"
       TLS_ENABLED: "false"

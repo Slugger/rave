@@ -158,8 +158,17 @@ pub struct ListResponse {
     pub oauth: Vec<&'static str>,
 }
 
-/// `GET /api/fetch-accounts`
-pub async fn list(Extension(session): Extension<SessionState>, Extension(fetch): Fetch) -> Result<Response, AppError> {
+/// `GET /api/fetch-accounts`. In DEMO_MODE (where the feature is off) the
+/// demo's example accounts, read-only: nothing fetches them.
+pub async fn list(
+    Extension(session): Extension<SessionState>,
+    Extension(fetch): Fetch,
+    services: super::AppServices,
+) -> Result<Response, AppError> {
+    if fetch.is_none() && services.config.demo.mode {
+        let accounts = list_views(&services.db_pool_manager, &session.user_hash).await.map_err(AppError::InternalError)?;
+        return Ok(Json(ListResponse { accounts, lmtp: false, allow_plain: false, oauth: Vec::new() }).into_response());
+    }
     let svc = service(fetch)?;
     note(&svc, &session);
     let accounts = list_views(&svc.db, &session.user_hash).await.map_err(AppError::InternalError)?;
