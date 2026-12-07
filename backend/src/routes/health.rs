@@ -90,7 +90,7 @@ pub fn capabilities(config: &AppConfig, fetch: bool, office_preview: bool) -> Ve
         capabilities.push("calendar_caldav");
     }
     // DEMO_MODE: the web shows the demo banner, signs in by itself and
-    // hides what the demo refuses.
+    // shows what the demo refuses disabled, with a note on why.
     if config.demo.mode {
         capabilities.push("demo");
     }
