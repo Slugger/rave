@@ -516,14 +516,57 @@ fn reread_where(conn: &Connection, filter: &str, id: i64) -> Result<(), String> 
         .map_err(|e| e.to_string())?
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())?;
-    if rows.is_empty() {
-        return Ok(());
+    if !rows.is_empty() {
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        for (book, href, raw) in rows {
+            apply_card(&tx, book, &href, vcard::parse(&raw).as_ref())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
     }
-    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    for (book, href, raw) in rows {
-        apply_card(&tx, book, &href, vcard::parse(&raw).as_ref())?;
+    apply_cards_without_contact(conn, filter, id)
+}
+
+/// `user_meta` key (with the book's id) set once a book's stored cards
+/// without a contact were applied ([`apply_cards_without_contact`]).
+const CARDS_APPLIED_KEY: &str = "card_book_applied_v106:";
+
+/// Cards stored before contacts without an address were read (V106) made
+/// no contact, and an incremental sync does not bring them again: each
+/// book's stored cards that have no contact are applied once, at its next
+/// sync. Those that still make none (groups, blank cards, an address
+/// another card has) are not applied again: the book is marked in
+/// `user_meta`.
+fn apply_cards_without_contact(conn: &Connection, filter: &str, id: i64) -> Result<(), String> {
+    let books: Vec<i64> = {
+        let mut st = conn
+            .prepare(&format!(
+                "SELECT b.id FROM card_books b WHERE {filter}
+                   AND NOT EXISTS (SELECT 1 FROM user_meta m WHERE m.key = ?2 || b.id)"
+            ))
+            .map_err(|e| e.to_string())?;
+        st.query_map(params![id, CARDS_APPLIED_KEY], |r| r.get(0)).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?
+    };
+    for book in books {
+        let cards: Vec<(String, String)> = {
+            let mut st = conn
+                .prepare(
+                    "SELECT o.href, o.raw FROM card_objects o
+                     WHERE o.book_id = ?1 AND NOT EXISTS (SELECT 1 FROM contacts c WHERE c.book_id = o.book_id AND c.card_href = o.href)",
+                )
+                .map_err(|e| e.to_string())?;
+            st.query_map([book], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?
+        };
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        for (href, raw) in &cards {
+            apply_card(&tx, book, href, vcard::parse(raw).as_ref())?;
+        }
+        tx.execute("INSERT OR REPLACE INTO user_meta (key, value) VALUES (?1 || ?2, '1')", params![CARDS_APPLIED_KEY, book]).map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        if !cards.is_empty() {
+            tracing::info!(book, cards = cards.len(), "Stored cards without a contact applied once");
+        }
     }
-    tx.commit().map_err(|e| e.to_string())
+    Ok(())
 }
 
 /// The photo of a contact: from its stored vCard (a contact from an address

@@ -993,3 +993,50 @@ fn groups_and_cards_with_nothing_to_know_them_by_are_no_contacts() {
     apply_raw(&conn, book, "n", "BEGIN:VCARD\r\nVERSION:3.0\r\nNOTE:only a note\r\nEND:VCARD\r\n");
     assert_eq!(crate::db::contacts::count_contacts(&conn, None).unwrap(), 0);
 }
+
+#[tokio::test]
+async fn cards_stored_without_a_contact_before_the_upgrade_get_one_at_the_next_sync_once() {
+    let (base, _fake) = serve().await;
+    let f = fixture(&base).await;
+    f.svc.set_contacts(USER, f.id, true).await.unwrap();
+    f.sync().await;
+    // As before V106: the card without an address stored, no contact made,
+    // and the book not marked yet. Nothing changed on the server since.
+    let gone = |f: &Fixture| {
+        let pool = Arc::clone(&f.pool);
+        async move {
+            db::pool::with_user_db(&pool, USER, |c| {
+                c.execute("DELETE FROM contacts WHERE email = ''", []).map_err(|e| e.to_string())?;
+                Ok(())
+            })
+            .await
+            .unwrap()
+        }
+    };
+    gone(&f).await;
+    db::pool::with_user_db(&f.pool, USER, |c| c.execute("DELETE FROM user_meta WHERE key LIKE 'card_book_applied_v106:%'", []).map(|_| ()).map_err(|e| e.to_string())).await.unwrap();
+    assert!(f.contacts().await.iter().all(|c| c.name != "The Plumber"));
+    f.sync().await;
+    assert!(f.contacts().await.iter().any(|c| c.name == "The Plumber" && c.email.is_empty()), "applied from the stored card");
+    // Once only: a card still without a contact is not applied at every sync.
+    gone(&f).await;
+    f.sync().await;
+    assert!(f.contacts().await.iter().all(|c| c.name != "The Plumber"));
+}
+
+#[test]
+fn stored_cards_without_a_contact_are_applied_once_per_book_google_too() {
+    for google in [false, true] {
+        let (conn, book) = book_db(google, false);
+        for (href, raw) in [("p1", phone_card("p1", "The Plumber", &[], "+46 8 555")), ("g", "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Family\r\nKIND:group\r\nEND:VCARD\r\n".to_string())] {
+            conn.execute("INSERT INTO card_objects (book_id, href, url_path, raw) VALUES (?1, ?2, ?2, ?3)", rusqlite::params![book, href, raw]).unwrap();
+        }
+        reread_book(&conn, book).unwrap();
+        let c = contact_of_card(&conn, book, "p1").unwrap().expect("applied");
+        assert_eq!((c.email.as_str(), c.name.as_str()), ("", "The Plumber"));
+        assert!(contact_of_card(&conn, book, "g").unwrap().is_none());
+        conn.execute("DELETE FROM contacts", []).unwrap();
+        reread_book(&conn, book).unwrap();
+        assert_eq!(crate::db::contacts::count_contacts(&conn, None).unwrap(), 0, "not applied again ({google})");
+    }
+}
