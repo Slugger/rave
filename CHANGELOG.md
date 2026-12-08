@@ -6,6 +6,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.9.0] – 2026-12-08
+
 Tasks, contacts synced both ways with CardDAV servers and Google, a new Contacts view, and
 pictures of senders in the message list.
 
