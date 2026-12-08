@@ -45,6 +45,12 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- Foldable inner screens and small tablets get the desktop layout: it now starts at 768 × 480 px or
+  700 × 700 px (was 768 px wide, any height), so a ~750 × 825 inner screen shows the list beside the
+  reading pane, and a phone turned sideways (wide but short) keeps the phone layout. Below 1024 px
+  the folder tree is a drawer (the button before the search field; Back, Escape or a tap outside
+  closes it), the list takes at most 45 % and the reading pane's bar shrinks its icons to stay one
+  row. Tailwind's `md:`/`max-md:` and `useIsMobile` share the same media queries.
 - A tag's badge in the folder list counts its unread messages, like a folder's: a tagged message
   stops counting when it is read and counts again when marked unread (single, bulk, swipe and
   "Mark all as read"). Settings → Tags keeps the total.

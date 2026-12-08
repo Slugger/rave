@@ -38,10 +38,11 @@ import { MobileHeader } from "../MobileHeader";
 import { BulkActionBar } from "@/components/mail/BulkActionBar";
 import { handleBack } from "@/hooks/useNativeBridge";
 import { runShortcutHandler } from "@/lib/shortcuts/handlers";
+import { PHONE_QUERY } from "@/lib/breakpoints";
 
 function screenWidth(phone: boolean) {
   vi.stubGlobal("matchMedia", (q: string) => ({
-    matches: phone && q.includes("max-width"),
+    matches: phone && q === PHONE_QUERY,
     media: q,
     addEventListener() {},
     removeEventListener() {},

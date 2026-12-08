@@ -7,6 +7,7 @@ import { apiPost, fetchAccounts } from "@/lib/api";
 import { ApiRequestError } from "@/lib/apiErrors";
 import { translate } from "@/lib/i18n";
 import { textToHtml } from "@/lib/mailto";
+import { COMPACT_DESKTOP_QUERY, isPhoneLayout, matchesQuery } from "@/lib/breakpoints";
 import {
   attachmentToFile,
   clearPendingCompose,
@@ -27,8 +28,11 @@ import { useUiStore } from "@/stores/useUiStore";
 
 const OPEN_LAYERS = ['[role="dialog"][data-state="open"]', '[role="alertdialog"][data-state="open"]', '[role="menu"][data-state="open"]'].join(",");
 
-function isPhone(): boolean {
-  return typeof window.matchMedia === "function" && window.matchMedia("(max-width: 767px)").matches;
+const isPhone = isPhoneLayout;
+
+/** The folder tree is open as a drawer over the list (phones and the compact desktop layout). */
+function folderDrawerOpen(ui: ReturnType<typeof useUiStore.getState>): boolean {
+  return ui.viewMode === "mail" && ui.mobilePanelView === "sidebar" && (isPhone() || matchesQuery(COMPACT_DESKTOP_QUERY));
 }
 
 /** Open dialogs, menus and the compose window, the top-most (last opened) last. */
@@ -45,13 +49,13 @@ function selecting(ui: ReturnType<typeof useUiStore.getState>): boolean {
 export function canGoBack(): boolean {
   if (openLayers().length > 0 || useComposeStore.getState().isOpen) return true;
   const ui = useUiStore.getState();
-  return selecting(ui) || ui.mobileSearchOpen || (isPhone() && ui.viewMode === "mail" && ui.selectedMessageUid !== null);
+  return folderDrawerOpen(ui) || selecting(ui) || ui.mobileSearchOpen || (isPhone() && ui.viewMode === "mail" && ui.selectedMessageUid !== null);
 }
 
 /**
  * The app's Back: close the top-most thing — a dialog or menu (as Escape
  * does, so compose saves its draft), the open message on phones (back to the
- * list, keeping any selection), the selection, the search on phones. False when there is nothing to close.
+ * list, keeping any selection), the folder drawer, the selection, the search on phones. False when there is nothing to close.
  */
 const COMPOSE_WINDOW = '[data-testid="compose-dialog-content-transition"]';
 
@@ -75,6 +79,10 @@ export function handleBack(): boolean {
     return true;
   }
   const ui = useUiStore.getState();
+  if (folderDrawerOpen(ui)) {
+    ui.setMobilePanelView("list");
+    return true;
+  }
   // A message open on a phone (from a notification or a link while messages were
   // selected) closes first: back in the list the selection is still there.
   if (isPhone() && ui.viewMode === "mail" && ui.selectedMessageUid !== null && ui.mobilePanelView === "reading") {

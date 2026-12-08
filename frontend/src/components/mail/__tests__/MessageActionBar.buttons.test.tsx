@@ -55,7 +55,7 @@ vi.mock("@/hooks/useTags", () => ({
   useRemoveTagFromMessage: () => ({ mutate: vi.fn() }),
 }));
 
-import { MessageActionBar, NARROW_ACTION_BAR_PX } from "../MessageActionBar";
+import { MessageActionBar, NARROW_ACTION_BAR_PX, TIGHT_ACTION_BAR_PX } from "../MessageActionBar";
 import { useUiStore } from "@/stores/useUiStore";
 import { runShortcutHandler } from "@/lib/shortcuts/handlers";
 
@@ -116,6 +116,18 @@ describe("MessageActionBar buttons", () => {
     for (const name of [...PRIMARY, ...OTHERS]) expect(hasText(name), name).toBe(false);
     setWidth(NARROW_ACTION_BAR_PX + 100);
     for (const name of PRIMARY) expect(hasText(name), name).toBe(true);
+  });
+
+  it("A tight reading pane (beside the list on a foldable): smaller icon buttons, one row", () => {
+    render(<MessageActionBar />);
+    const bar = screen.getByRole("button", { name: "Reply" }).parentElement!;
+    setWidth(TIGHT_ACTION_BAR_PX);
+    expect(bar.dataset.tight).toBeUndefined();
+    setWidth(TIGHT_ACTION_BAR_PX - 1);
+    expect(bar.dataset.tight).toBe("true");
+    expect(bar.className).toContain("[&_[data-slot=button][data-size=icon-sm]]:size-7");
+    setWidth(NARROW_ACTION_BAR_PX + 100);
+    expect(bar.dataset.tight).toBeUndefined();
   });
 
   it("Text on all buttons: every button has its text, whatever the width", () => {

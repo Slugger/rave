@@ -21,6 +21,7 @@ import { ApiRequestError } from "@/lib/apiErrors";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { RESUME_EVENT } from "@/lib/mailResume";
+import { COMPACT_DESKTOP_QUERY, PHONE_QUERY } from "@/lib/breakpoints";
 
 let bridge: FakeBridge;
 
@@ -32,7 +33,7 @@ const mount = () => renderHook(() => useNativeBridge(), { wrapper });
 const of = (type: string) => bridge.sent.filter((m) => m.type === type);
 
 function phoneWidth(phone: boolean) {
-  vi.stubGlobal("matchMedia", (q: string) => ({ matches: phone && q.includes("max-width"), addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal("matchMedia", (q: string) => ({ matches: phone && q === PHONE_QUERY, addEventListener() {}, removeEventListener() {} }));
 }
 
 beforeEach(() => {
@@ -248,6 +249,22 @@ describe("the page inside the Android app", () => {
     // Back again, in the list: now the selection ends.
     expect(handleBack()).toBe(true);
     expect(useUiStore.getState().selectedMessageUids).toEqual([]);
+    expect(handleBack()).toBe(false);
+  });
+
+  it("Back closes the folder drawer on a phone and in the compact desktop layout, not on a wide screen", () => {
+    const layout = (query: string | null) =>
+      vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === query, addEventListener() {}, removeEventListener() {} }));
+    for (const query of [PHONE_QUERY, COMPACT_DESKTOP_QUERY]) {
+      layout(query);
+      act(() => useUiStore.getState().setMobilePanelView("sidebar"));
+      expect(handleBack()).toBe(true);
+      expect(useUiStore.getState().mobilePanelView).toBe("list");
+      expect(handleBack()).toBe(false);
+    }
+    // Wide: the folder tree is a column, a left-over drawer state is not Back's to close.
+    layout(null);
+    act(() => useUiStore.getState().setMobilePanelView("sidebar"));
     expect(handleBack()).toBe(false);
   });
 });

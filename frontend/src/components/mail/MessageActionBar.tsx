@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "@/lib/utils";
 import { useSwipeActions } from "@/hooks/useSwipeActions";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
@@ -73,21 +74,27 @@ function formatAddressList(addresses: EmailAddress[]): string {
  */
 export const NARROW_ACTION_BAR_PX = 620;
 
-/** Whether the element is narrower than `threshold` pixels (false until measured). */
-function useNarrowerThan(ref: RefObject<HTMLElement | null>, threshold: number): boolean {
-  const [narrow, setNarrow] = useState(false);
+/**
+ * Below this width (the reading pane beside the list on a foldable or a small
+ * tablet) the icon buttons shrink a little so the bar stays one row.
+ */
+export const TIGHT_ACTION_BAR_PX = 400;
+
+/** The element's width in pixels (null until measured). */
+function useWidth(ref: RefObject<HTMLElement | null>): number | null {
+  const [width, setWidth] = useState<number | null>(null);
   useEffect(() => {
     const node = ref.current;
     if (!node || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect.width;
+      const w = entries[0]?.contentRect.width;
       // 0 while hidden: keep the last answer.
-      if (width) setNarrow(width < threshold);
+      if (w) setWidth(w);
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [ref, threshold]);
-  return narrow;
+  }, [ref]);
+  return width;
 }
 
 export function MessageActionBar() {
@@ -133,7 +140,9 @@ export function MessageActionBar() {
   const { data: prefs } = useDisplayPreferences();
   const buttonsMode = prefs?.reading_pane_buttons ?? "auto";
   const barRef = useRef<HTMLDivElement>(null);
-  const narrow = useNarrowerThan(barRef, NARROW_ACTION_BAR_PX);
+  const barWidth = useWidth(barRef);
+  const narrow = barWidth !== null && barWidth < NARROW_ACTION_BAR_PX;
+  const tight = barWidth !== null && barWidth < TIGHT_ACTION_BAR_PX;
   const primaryText = buttonsMode === "text" || (buttonsMode === "auto" && !narrow);
   const allText = buttonsMode === "text";
   const bindings = useShortcutBindings();
@@ -471,7 +480,11 @@ export function MessageActionBar() {
       initial="initial"
       animate="animate"
       exit="exit"
-      className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border px-2 py-1"
+      data-tight={tight ? "true" : undefined}
+      className={cn(
+        "flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border px-2 py-1",
+        tight && "gap-0 [&_[data-slot=button][data-size=icon-sm]]:size-7",
+      )}
     >
       {/* Reply */}
       <ActionTooltip label={tip(t("reply"), "reply")}>

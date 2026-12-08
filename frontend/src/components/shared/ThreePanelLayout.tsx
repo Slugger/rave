@@ -11,9 +11,10 @@ import { SearchResults } from "@/components/mail/SearchResults";
 import { MessageActionBar } from "@/components/mail/MessageActionBar";
 import { isValidCommittedSearch } from "@/lib/search-parser";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { useIsCompactDesktop } from "@/hooks/useMediaQuery";
 import { MobileHeader } from "@/components/shared/MobileHeader";
 import { PhoneReaderSwipe } from "@/components/mail/ReaderSwipe";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Menu } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
 
@@ -32,6 +33,12 @@ const MIN_READING_PANE_WIDTH = 420;
 const MIN_MESSAGE_LIST_HEIGHT = 120;
 const MIN_READING_PANE_HEIGHT = 200;
 const RESIZE_HANDLE_BUDGET = 8;
+// The compact desktop layout (foldables, small tablets; see lib/breakpoints):
+// the folder tree is a drawer, so the list and the reading pane share the width.
+const COMPACT_MIN_MESSAGE_LIST_WIDTH = 300;
+const COMPACT_MIN_READING_PANE_WIDTH = 360;
+const COMPACT_MAX_MESSAGE_LIST_SHARE = 0.45;
+const COMPACT_DRAWER_WIDTH = 260;
 
 /**
  * A draggable divider between two panels. Like the floating windows
@@ -134,6 +141,7 @@ export function ThreePanelLayout({
   const t = useTranslations("shell");
   const containerRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
+  const compact = useIsCompactDesktop();
   const mobilePanelView = useUiStore((s) => s.mobilePanelView);
   const isAnimating = useRef(false);
   const sidebarWidth = useUiStore((s) => s.sidebarWidth);
@@ -176,6 +184,8 @@ export function ThreePanelLayout({
     return () => observer.disconnect();
   }, []);
 
+  const minMessageListWidth = compact ? COMPACT_MIN_MESSAGE_LIST_WIDTH : MIN_MESSAGE_LIST_WIDTH;
+
   const maxMessageListWidth = useMemo(() => {
     if (!readingPaneVisible) {
       return MAX_MESSAGE_LIST_WIDTH;
@@ -187,19 +197,22 @@ export function ThreePanelLayout({
 
     const remaining = Math.floor(
       containerWidth -
-      sidebarWidth -
+      (compact ? 0 : sidebarWidth) -
       RESIZE_HANDLE_BUDGET -
-      MIN_READING_PANE_WIDTH,
+      (compact ? COMPACT_MIN_READING_PANE_WIDTH : MIN_READING_PANE_WIDTH),
     );
+
+    // Compact: the reading pane keeps the larger share (the list at most 45%).
+    const cap = compact ? Math.floor(containerWidth * COMPACT_MAX_MESSAGE_LIST_SHARE) : MAX_MESSAGE_LIST_WIDTH;
 
     return Math.max(
-      MIN_MESSAGE_LIST_WIDTH,
-      Math.min(MAX_MESSAGE_LIST_WIDTH, remaining),
+      minMessageListWidth,
+      Math.min(MAX_MESSAGE_LIST_WIDTH, cap, remaining),
     );
-  }, [containerWidth, readingPaneVisible, sidebarWidth]);
+  }, [compact, containerWidth, minMessageListWidth, readingPaneVisible, sidebarWidth]);
 
   const resolvedMessageListWidth = readingPaneVisible
-    ? Math.max(MIN_MESSAGE_LIST_WIDTH, Math.min(messageListWidth, maxMessageListWidth))
+    ? Math.max(minMessageListWidth, Math.min(messageListWidth, maxMessageListWidth))
     : null;
 
   const getSidebarWidth = useCallback(() => useUiStore.getState().sidebarWidth, []);
@@ -215,8 +228,8 @@ export function ThreePanelLayout({
   );
   const resizeMessageList = useCallback(
     (width: number) =>
-      setMessageListWidth(Math.max(MIN_MESSAGE_LIST_WIDTH, Math.min(maxMessageListWidth, Math.round(width)))),
-    [maxMessageListWidth, setMessageListWidth],
+      setMessageListWidth(Math.max(minMessageListWidth, Math.min(maxMessageListWidth, Math.round(width)))),
+    [maxMessageListWidth, minMessageListWidth, setMessageListWidth],
   );
 
   // Reading pane below the list: the list's height, leaving the pane room.
@@ -313,10 +326,32 @@ export function ThreePanelLayout({
     );
   }
 
-  // Search bar + message list or search results.
+  // The compact layout's folder drawer (the phone's, over the list and the pane).
+  const drawerOpen = compact && mobilePanelView === "sidebar";
+  const closeDrawer = () => useUiStore.getState().setMobilePanelView("list");
+
+  // Search bar + message list or search results. In the compact layout the
+  // folder drawer's button sits in front of the search field.
   const center = (
     <>
-      <SearchBar />
+      {compact ? (
+        <div className="flex shrink-0 items-center border-b border-border pl-1">
+          <button
+            type="button"
+            aria-label={t("openFolders")}
+            aria-expanded={drawerOpen}
+            onClick={() => useUiStore.getState().setMobilePanelView(drawerOpen ? "list" : "sidebar")}
+            className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <Menu className="size-4" />
+          </button>
+          <div className="min-w-0 flex-1 [&>*]:border-b-0">
+            <SearchBar />
+          </div>
+        </div>
+      ) : (
+        <SearchBar />
+      )}
       <AnimatePresence mode="wait" initial={false}>
         {showSearchResults ? (
           <AnimatedDiv
@@ -363,7 +398,40 @@ export function ThreePanelLayout({
     </>
   );
 
-  const sidebarPanel = (
+  const sidebarPanel = compact ? (
+    <>
+      {/* Tap outside the drawer to close it */}
+      <div
+        aria-hidden
+        data-testid="folder-drawer-backdrop"
+        onClick={closeDrawer}
+        className="absolute inset-0 z-20 bg-black/50 transition-opacity"
+        style={{
+          opacity: drawerOpen ? 1 : 0,
+          pointerEvents: drawerOpen ? "auto" : "none",
+          transitionDuration: `${motionTokens.duration.normal * 1000}ms`,
+        }}
+      />
+      <aside
+        data-testid="folder-drawer"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            closeDrawer();
+          }
+        }}
+        style={{
+          width: `min(80%, ${COMPACT_DRAWER_WIDTH}px)`,
+          transform: `translateX(${drawerOpen ? 0 : -100}%)`,
+          transition: `transform ${motionTokens.duration.normal * 1000}ms cubic-bezier(0.2, 0, 0, 1)`,
+        }}
+        {...(!drawerOpen ? { inert: true } : {})}
+        className="absolute inset-y-0 left-0 z-30 overflow-x-hidden overflow-y-auto bg-sidebar shadow-xl"
+      >
+        {sidebar}
+      </aside>
+    </>
+  ) : (
     <>
       {/* Folder sidebar */}
       <aside
@@ -381,7 +449,7 @@ export function ThreePanelLayout({
   // Reading pane below the list, with a divider to drag between them.
   if (readingPanePosition === "bottom") {
     return (
-      <div ref={containerRef} className="flex h-full min-h-0 w-full overflow-hidden">
+      <div ref={containerRef} className="relative flex h-full min-h-0 w-full overflow-hidden">
         {sidebarPanel}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
           <main
@@ -409,7 +477,7 @@ export function ThreePanelLayout({
   if (readingPanePosition === "off") {
     const open = selectedMessageUid !== null;
     return (
-      <div ref={containerRef} className="flex h-full min-h-0 w-full overflow-hidden">
+      <div ref={containerRef} className="relative flex h-full min-h-0 w-full overflow-hidden">
         {sidebarPanel}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
           <main className="flex min-h-0 flex-1 flex-col overflow-hidden" {...(open ? { inert: true } : {})}>
@@ -443,7 +511,7 @@ export function ThreePanelLayout({
   }
 
   return (
-    <div ref={containerRef} className="flex h-full min-h-0 w-full overflow-hidden">
+    <div ref={containerRef} className="relative flex h-full min-h-0 w-full overflow-hidden">
       {sidebarPanel}
 
       {/* Center panel — search bar + message list or search results */}

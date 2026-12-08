@@ -1,30 +1,14 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { PHONE_QUERY } from "@/lib/breakpoints";
+import { useMediaQuery } from "./useMediaQuery";
 
-const MOBILE_BREAKPOINT = 768;
-
+/**
+ * The phone layout: below 768 × 480px and 700 × 700px, and narrower than
+ * 1024px. Foldable inner screens and small tablets get the desktop layout, a
+ * phone turned sideways keeps this one. The same rule as Tailwind's `max-md:`
+ * (see lib/breakpoints and app/globals.css).
+ */
 export function useIsMobile(): boolean {
-  const subscribe = (callback: () => void) => {
-    const mq = window.matchMedia(
-        `(max-width: ${MOBILE_BREAKPOINT - 1}px)`
-    );
-
-    mq.addEventListener("change", callback);
-
-    return () => mq.removeEventListener("change", callback);
-  };
-
-  const getSnapshot = () =>
-      window.matchMedia(
-          `(max-width: ${MOBILE_BREAKPOINT - 1}px)`
-      ).matches;
-
-  const getServerSnapshot = () => false;
-
-  return useSyncExternalStore(
-      subscribe,
-      getSnapshot,
-      getServerSnapshot
-  );
+  return useMediaQuery(PHONE_QUERY);
 }

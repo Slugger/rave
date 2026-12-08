@@ -4,15 +4,12 @@ import { create, type UseBoundStore, type StoreApi } from "zustand";
 
 import type { MessageSelectionKey } from "@/lib/messageSelection";
 import type { AnimationMode } from "@/lib/motion/config";
+import { isPhoneLayout } from "@/lib/breakpoints";
 import { QUICK_FILTERS, type QuickFilter } from "@/lib/quickFilters";
 import { DEFAULT_SHORTCUT_PRESET, type ShortcutPresetId } from "@/lib/shortcuts/presets";
 
 const STORAGE_KEY = "rav-ui-settings";
 
-/** Narrower than the md breakpoint (the phone layout). */
-function isPhoneWidth(): boolean {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 767px)").matches;
-}
 
 export type ReadingPanePosition = "right" | "bottom" | "off";
 
@@ -326,7 +323,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   // On a phone, Settings opens at its list of tabs.
   setViewMode: (mode) =>
     set((s) =>
-      mode === "settings" && s.viewMode !== "settings" && isPhoneWidth()
+      mode === "settings" && s.viewMode !== "settings" && isPhoneLayout()
         ? { viewMode: mode, settingsTab: "" }
         : { viewMode: mode },
     ),

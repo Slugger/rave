@@ -1,5 +1,6 @@
 "use client";
 
+import { isPhoneLayout } from "@/lib/breakpoints";
 import { MailSourceLine } from "./MailSource";
 import { SenderAvatar } from "./SenderAvatar";
 import { LinkifiedText } from "@/components/mail/LinkifiedText";
@@ -309,7 +310,7 @@ export function ReadingPane() {
   const officePreview = useServerCapability("office_preview", false);
   // Phones start with the one-line summary: screen space is scarce.
   const [headerMode, setHeaderMode] = useState<HeaderMode>(() =>
-    typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches ? "summary" : "details",
+    isPhoneLayout() ? "summary" : "details",
   );
   const bodyMode = useUiStore((s) => s.readingBodyMode);
   const showHeaders = useUiStore((s) => s.readingShowHeaders);
