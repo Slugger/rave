@@ -47,12 +47,15 @@ cd rave/deploy/stack
 cp .env.example .env
 $EDITOR .env                    # at least RAVE_DOMAIN=mail.example.com
 docker compose up -d
-./rave-stack adduser you@example.com
+./rave-stack adduser you@example.com   # asks for the password
 ```
+
+In a script, pipe the password in instead of typing it:
+`printf '%s\n' "$PASSWORD" | ./rave-stack adduser --password-stdin you@example.com`.
 
 Rave now answers on `http://127.0.0.1:3001` on this machine. Open it there to try it (browsers
 treat `localhost` as secure), sign in with the address and password you just made, and go to
-**Settings → My account → Connected accounts → Add account**.
+**Settings → My account → Accounts → Add account**.
 
 For use from other devices, put it behind HTTPS ([HTTPS](#https)): with your own reverse
 proxy, or with `docker compose --profile caddy up -d` if the host has none.
@@ -216,7 +219,7 @@ address sends through its own server, set under *Send through*:
 - **Your sign-in address**: if your login is the address of one of your accounts (as suggested
   above), adding that account takes the identity over, so your default sender also sends
   through that account.
-- **Another SMTP server** (Settings → My account → Mailbox → an address → *Send through*):
+- **Another SMTP server** (Settings → My account → Accounts → an address's route → *Send through*):
   e.g. a relay such as Mailgun, or your ISP's server, for an address without a connected account.
 
 Sending as an address that has none of these is refused at once, with "No server to send
@@ -231,7 +234,7 @@ also applies to it.
 
 ## Connecting accounts
 
-Each user adds their accounts under **Settings → My account → Connected accounts → Add account**:
+Each user adds their accounts under **Settings → My account → Accounts → Add account**:
 type the address, and Rave finds the servers itself (Thunderbird's provider database, the
 domain's autoconfig, DNS SRV). Pick *Receive* and *Send*, sign in once. The full description
 of fetching, cleanup at the source and spam reporting is in
@@ -245,7 +248,10 @@ of fetching, cleanup at the source and spam reporting is in
 - **Sign in with Google** (OAuth): needs an OAuth client of your own in Google Cloud Console,
   shared by all users of this server. Create a *Web application* client with the redirect URI
   `https://<RAVE_DOMAIN>/api/calendar/google/callback`, enable the Gmail API (and the Calendar
-  API for calendars), add the scope `https://mail.google.com/` to the consent screen, and publish the app
+  API for calendars, the Tasks API for Google Tasks, the People API for Google Contacts), add the
+  scope `https://mail.google.com/` to the consent screen (and `.../auth/calendar`,
+  `.../auth/tasks`, `.../auth/contacts` for those; see
+  [Google calendars](../../docs/google-calendar.md)), and publish the app
   (*In production*; a Testing app's tokens expire after 7 days). Then in `.env`:
 
   ```

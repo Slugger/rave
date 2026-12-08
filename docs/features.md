@@ -88,6 +88,11 @@ More in [attachment search](attachment-search.md).
   row or chooses which chips it has (saved with your account); a filter that is on, say from a
   link, still shows its chip so it can be cleared.
 - Stars, snooze, undo, and several accounts side by side.
+- Selecting messages: a checkbox at each row's left edge (or a click on the sender's circle),
+  Shift-click for the range from the last one; the selection's actions take the place of the
+  list's header (on phones, of the top bar) so the list does not move. On a phone the circle
+  flips round to a check.
+- A long subject in the reading pane is cut at two lines; a click or tap unfolds it.
 - [Keyboard shortcuts](keyboard-shortcuts.md) in three sets, like Outlook on the web offers:
   Gmail's (the default), Outlook's or Thunderbird's, or none. `?` shows the keys of the set in use.
 - Light and dark themes in seven colour palettes (Rave, Nordic, Forest, Ocean, Rosé, Graphite and
@@ -128,6 +133,8 @@ More in [calendar](calendar.md).
   ...): their calendars, their address books or both, with one app password; each calendar and
   each address book can be switched on or off. Contacts from an address book are synced both
   ways, with phone numbers, email addresses and postal addresses by kind, birthdays and photos.
+  Contacts without an email address (phone numbers only) are not synced from address books or
+  Google, nor imported from vCards, yet; that is planned for the next release.
 - Google Contacts (*Sync contacts* on a Google account): its My Contacts as an address book, both
   ways, with photos; your own contacts with the same address are linked, not doubled, and stay
   yours if you switch it off ([google-calendar.md](google-calendar.md)).
@@ -391,5 +398,7 @@ As of Roundcube 1.6 (December 2026); plugins can add more.
 | Send through other providers' SMTP | yes, per address | not in core (third-party plugins) |
 | Push notifications with no window open | yes | not in core |
 | Installable app | yes | not in core |
+| Contacts from CardDAV and Google, both ways | yes | not in core (third-party plugins) |
+| Tasks (own, CalDAV, Google Tasks) | yes | not in core (third-party plugins) |
 
 More: [what Rave adds to Rav](changes.md) · [roadmap](../ROADMAP.md) · [changelog](../CHANGELOG.md)

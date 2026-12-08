@@ -144,7 +144,8 @@ Per provider:
   Passwords* (two-factor authentication must be on; your normal Apple password does not work).
   The server is preset (`https://caldav.icloud.com`). iCloud keeps your calendars on another host
   of its own (`pNN-caldav.icloud.com`); Rave follows it there because it is under the same
-  domain and over https. Reminders lists are not calendars and are left out.
+  domain and over https. Reminders lists are not calendars; older ones come in as task lists
+  with *Sync tasks* (see [Tasks (VTODO)](#tasks-vtodo)).
 - **Fastmail**: the user name is your Fastmail address. Create an **app password** with calendar
   (CalDAV) access in *Settings → Privacy & Security → Manage app passwords and access*. The
   server is preset (`https://caldav.fastmail.com/dav/`).
@@ -241,24 +242,30 @@ The same account can bring its **address books** into Rave's contacts, both ways
    A card's **photo** is shown for the contact, and for mail from any of its addresses (the
    message list on the phone, the conversation): photos inside the card (JPEG, PNG, GIF, WebP);
    a photo that is only a link is not fetched, so the server cannot see when you look at it.
-   Cards without an email address stay in the address book but are not shown. A contact you
+   Cards without an email address (phone numbers only) stay in the address book untouched but
+   are not synced into Rave yet; that is planned for the next release. A contact you
    already had in Rave with the same address is linked to the card (its favourite mark and
    counts stay); an address that two cards share is shown once.
 3. **Changes** in the contact form are written to the address book at once: only the name,
-   addresses, phones, their kinds, company or notes you changed; photos, postal addresses, birthdays and other
-   apps' fields stay exactly as they were. Changed elsewhere meanwhile: Rave fetches the card
+   addresses, phones, postal addresses, birthday, their kinds, company or notes you changed;
+   photos, entries Rave does not show (beyond the limits below) and other apps' fields stay
+   exactly as they were. Changed elsewhere meanwhile: Rave fetches the card
    again and makes your change on it; a second clash asks you to check and try again.
    **New contacts** go into an address book you choose in the form (*Save in*; the first one by
    default, or *Rave only*). **Deleting** a contact deletes the card on the server. Favourites
    and groups stay in Rave only.
 4. Address books sync with the account's calendars (only what changed). A card deleted on the
    server removes its contact from Rave; a contact you had in Rave before goes back to being
-   Rave's own. A refused password stops the whole account as above; other failures are shown on
+   Rave's own, with its own details and the changes you made while it was linked. An address
+   book never deletes another contact: a contact of Rave's own that cannot get its address back
+   is merged into the one that has it. A refused password stops the whole account as above; other failures are shown on
    the card under *Contacts* and the calendars sync on.
 5. **Turning Contacts off** (or removing the account) removes the account's contacts from Rave;
    contacts you had before are kept. Nothing changes on the server.
 
 Limits: 50 address books per account, 20 000 cards per address book, 50 MB of cards per account.
+Of a card Rave reads at most 50 email addresses, phone numbers and postal addresses each and a
+note of 10,000 characters; what it does not read stays on the card when you edit the contact.
 
 **Contacts only.** Leave *Calendars* unchecked when adding (or turn **Sync calendars (CalDAV)**
 off on the card later) to use only the account's address books: its calendars are not looked

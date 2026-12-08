@@ -85,7 +85,10 @@ agents, so your password is never sent to another server.
 | `tasks.read` | Read tasks | `list_tasks` |
 | `tasks.write` | Change tasks | `create_task`, `complete_task`, `update_task` |
 
-New tokens have `tasks.read` ticked and `tasks.write` not, as for the calendar.
+New tokens have `tasks.read` ticked and `tasks.write` not, as for the calendar. Making a task
+from a message (`create_task` with `folder` and `uid`) needs `mail.read` as well, and for a
+token without `mail.read` the tasks' link to their mail (folder, UID, Message-ID) is left out of
+`list_tasks`, so a tasks token cannot read subjects by UID.
 
 `respond_to_invitation` answers through the calendar when it can (Google, Microsoft, a CalDAV
 server that schedules): that needs only `calendar.write`. When the answer has to be mailed to the
@@ -148,8 +151,8 @@ UID.
   can come from other apps and other people (a shared list, a task made from a mail), so it is
   wrapped as untrusted data like mail.
 - **`create_task`**: a task in a list (default: Rave's own default list), optionally made from a
-  message (`folder`, `uid`): its subject is the title unless one is given, and the task links
-  back to the mail. Due as a date, or a local time in `time_zone`.
+  message (`folder`, `uid`; needs `mail.read` too): its subject is the title unless one is given,
+  and the task links back to the mail. Due as a date, or a local time in `time_zone`.
 - **`complete_task`**, **`update_task`**: only the fields given are changed, on the task's server
   too; a clash with a change made elsewhere is refused as a conflict.
 

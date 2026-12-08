@@ -16,7 +16,9 @@ iCloud...) and your Google Tasks, in one place. Tasks with a due date show in th
   parent.
 - A **reminder**, some time before the due time (for an all-day task: on the day, or the day
   before, at 09:00). It comes as the calendar's reminders do: a notification in the browser, the
-  installed app and the Android app; tapping it opens the task.
+  installed app and the Android app; tapping it opens the task. At most 20 reminders (events and
+  tasks together) are pushed per minute; the rest are summed up in one notification ("And N more
+  reminders").
 - The **mail it was made from**, with *Open email* (found again by its Message-ID if it was moved
   since).
 
@@ -31,17 +33,19 @@ list and a due date and save. The task links back to the mail.
 
 - **Rave's own lists** (a list called *Tasks* is always there): kept in Rave only. Add, rename,
   recolour and delete them in the Tasks view.
-- **CalDAV task lists**: open the account's card in Settings → Accounts and turn on **Sync tasks**
+- **CalDAV task lists**: open the account's card in Settings → My account → Accounts and turn on **Sync tasks**
   (or tick *Tasks* when adding the account). Rave looks under the account's calendar home for
   collections whose `supported-calendar-component-set` includes `VTODO`: Nextcloud's *Tasks*
   app lists, Radicale's and Baïkal's task lists, iCloud's Reminders lists (older ones, as iCloud
   serves them over CalDAV), Fastmail's. A collection that holds events and tasks (Nextcloud's
   *Personal*, Radicale's default) is a calendar and a task list. A collection that does not say
   what it holds is not taken as a task list. Each list has its own switch on the card.
-- **Google Tasks**: on the Google account (Settings → Accounts), turn on **Sync tasks**. Google
-  asks you once to allow Rave to see and change your tasks (*Approve access at Google*); your
-  calendar access stays as it is. See [Google calendars](google-calendar.md) for the server's
-  side.
+- **Google Tasks**: on the Google account (Settings → My account → Accounts), turn on **Sync
+  tasks**. Google asks you once to allow Rave to see and change your tasks (*Approve access at
+  Google*); your calendar access stays as it is. The server's administrator must have enabled the
+  **Google Tasks API** and added the `https://www.googleapis.com/auth/tasks` scope to the consent
+  screen first (see [Google calendars](google-calendar.md)); until the API is enabled, the card
+  says so and links to the console page that enables it.
 
 Creating new CalDAV or Google task lists from Rave is not there yet: make them in the server's
 own app, and they appear at the next sync.
@@ -82,10 +86,17 @@ Tasks never just vanish from Rave because their source went away:
   server.
 - Switching off and removing the account ask once: **Keep the tasks in Rave** (the default) or
   **Remove them from Rave** (they stay on the server).
-- A server that cannot be reached, or that answers with an empty list of lists, changes nothing.
-- Turned on again, the list is synced afresh: the kept copy stays as it is, next to it.
+- A server that cannot be reached (*Couldn't reach the task server*), or that answers with an
+  empty list of lists or a listing cut short at 100 lists, changes nothing.
+- Turned on again, the list is synced afresh: the kept copy stays as it is, next to it. Kept
+  again later (off with *Keep*, on, off again), the list joins that same copy instead of making a
+  second one; tasks the copy already has (the same UID) stay as they are there.
+- A kept copy is made only while there is room: 100 lists of Rave's own and 200 MB of kept tasks
+  per user. Past that the list stays on the account, switched off with its tasks, and the card
+  says why.
 
-(Contacts work differently for now: an address book switched off leaves Rave.)
+(Contacts from address books work differently: an address book switched off leaves Rave. Google
+Contacts ask, as tasks do; see [Google calendars](google-calendar.md#what-google-contacts-does).)
 
 ## Limits
 
@@ -100,7 +111,8 @@ available there.
 ## For agents (MCP)
 
 `list_tasks`, `create_task` (also from a message), `complete_task` and `update_task`, with the
-scopes `tasks.read` and `tasks.write`. See [AI agents](mcp.md).
+scopes `tasks.read` and `tasks.write`. Making a task from a message needs `mail.read` as well,
+and a token without `mail.read` sees no mail link on tasks. See [AI agents](mcp.md).
 
 ## API
 

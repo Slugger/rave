@@ -7,7 +7,8 @@ is in the [changelog](CHANGELOG.md).
 
 ## Next
 
-- **Android app on Google Play.**
+- **Contacts without an email address**: phone-only contacts synced from Google and CardDAV and
+  imported from vCards (today only contacts with an address come in).
 - **Your own keyboard shortcuts**: change single keys on top of the Gmail, Outlook or Thunderbird
   set.
 
@@ -27,6 +28,11 @@ is in the [changelog](CHANGELOG.md).
 - **AI agents (MCP), next steps**: OAuth 2.1 so claude.ai connectors can use Rave's MCP server;
   a filter tool limited to filing and tagging (no forwarding); attachments and HTML in agent
   drafts; events with attendees and in connected calendars.
+
+## Recently shipped
+
+- **0.9:** tasks (Rave's own, CalDAV and Google Tasks), contacts from CardDAV servers and Google
+  Contacts, sender images, the Android app on Google Play.
 
 ## Maybe
 

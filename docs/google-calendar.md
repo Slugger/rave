@@ -1,14 +1,18 @@
-# Google calendars
+# Google calendars, tasks and contacts
 
-Rave can show and edit the calendars of one or more Google accounts (Settings → My account → Accounts, the account's Calendar service). Rave
-only calls Google; it needs no public address.
+Rave can show and edit the calendars, [tasks](tasks.md) and contacts of one or more Google
+accounts (Settings → My account → Accounts, the Google account's card). Rave only calls Google;
+it needs no public address.
 
 Google requires each installation to have its own OAuth client:
 
-1. In Google Cloud Console, create a project and enable the **Google Calendar API**.
-2. Configure the OAuth consent screen: *External*, scope `.../auth/calendar`, and **publish** it.
-   Unpublished apps lose access after 7 days; an unverified app shows a warning on consent, which
-   is fine for your own server.
+1. In Google Cloud Console, create a project and enable the **Google Calendar API**. For Google
+   Tasks enable the **Google Tasks API** too, for Google Contacts the **People API**.
+2. Configure the OAuth consent screen: *External*, and **publish** it. Add the scopes
+   `https://www.googleapis.com/auth/calendar`, and for the switches you want to offer
+   `https://www.googleapis.com/auth/tasks` (Tasks) and
+   `https://www.googleapis.com/auth/contacts` (Contacts). Unpublished apps lose access after
+   7 days; an unverified app shows a warning on consent, which is fine for your own server.
 3. Create an OAuth client of type **Web application** with the redirect URI
    `https://<your host>/api/calendar/google/callback`.
 4. Set in `.env`:
@@ -19,17 +23,16 @@ Google requires each installation to have its own OAuth client:
    GOOGLE_REDIRECT_URI=https://<your host>/api/calendar/google/callback
    ```
 
-**Google Tasks** (the [Tasks](tasks.md) view) uses the same client: enable the **Google Tasks
-API** in the project too and add the scope `.../auth/tasks` to the consent screen. Rave asks
-for it only when a user turns on *Sync tasks* for a Google account (an incremental grant: the
-calendar access stays as it is, and accounts connected before keep working without it).
+**Tasks and contacts are asked for only when used.** Connecting an account asks Google for the
+calendar only. When a user turns on *Sync tasks* or *Sync contacts* on a Google account's card,
+Rave asks Google once more for that scope alone (*Approve access at Google*, an incremental
+grant): the calendar access stays as it is, and accounts connected before keep working without
+it. An installation set up for calendars alone therefore needs, before its users turn either
+switch on: the Tasks API and/or the People API enabled in the same Cloud project, and the
+`.../auth/tasks` and/or `.../auth/contacts` scopes added to the consent screen. Until an API is
+enabled, the account's card says so in words and links to the console page that enables it.
 
-**Google Contacts** uses the same client too: enable the **People API** in the project and add
-the scope `.../auth/contacts` to the consent screen. Rave asks for it only when a user turns on
-*Sync contacts* for a Google account (an incremental grant, as for Tasks). Until the People API
-is enabled, the account's card says so and links to the console page that enables it.
-
-What Google Contacts does:
+## What Google Contacts does
 
 - The account's **My Contacts** become an address book named *My Contacts*, both ways (Other
   contacts are not synced). Names, email addresses, phone numbers and postal addresses with their
@@ -49,6 +52,10 @@ What Google Contacts does:
   Google by that.
 - Synced with the calendars (and when the Contacts view opens, at most once a minute), with
   Google's sync tokens; at most 20,000 contacts and 50 MB per account, stored in batches.
+- **Contacts without an email address** (phone numbers only) are not synced yet; they stay at
+  Google untouched. Planned for the next release.
+
+## Good to know
 
 Google Workspace accounts may need the admin to trust the client under Security → API controls.
 Refresh tokens are stored encrypted in the user's database.

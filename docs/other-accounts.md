@@ -20,7 +20,9 @@ Settings → My account → **Accounts** is one page:
   (and an address's) asks where the mail arrives (*Receives in*: the mailbox or a connected
   account), which decides the card that counts it. The default address cannot be deleted (make
   another one the default first), and a connected account's own address stays with the account:
-  it has no *Delete* and goes when the account is removed.
+  it has no *Delete*, cannot be changed to another address, and goes when the account is removed.
+  The API refuses both too (`DELETE /api/identities/{id}` answers 400 `IDENTITY_DEFAULT` or
+  `IDENTITY_ACCOUNT_ADDRESS`).
 - **Mailbox** (the first card): the mailbox you sign in to Rave with, with links to Sign-in,
   Security, Filters, Vacation and Server → Status (storage). Its summary counts its addresses and
   aliases (those that belong to no connected account) and how many leave by another route
@@ -38,9 +40,12 @@ Settings → My account → **Accounts** is one page:
     existing address is moved there; while *Send* is on it goes out through the account like the
     account's own address (unless it has a route of its own), otherwise it gets no route until
     one is chosen.
-  - **Calendar**: for Google accounts, the account's calendars (see
-    [google-calendar.md](google-calendar.md)), with the same Google sign-in. Calendars of other
-    providers (CalDAV) and contacts are marked *coming later*.
+  - **Calendar**, **Tasks** and **Contacts**: for Google accounts, the account's calendars,
+    Google Tasks (*Sync tasks*) and My Contacts (*Sync contacts*), with the same Google sign-in
+    (see [google-calendar.md](google-calendar.md) and [tasks.md](tasks.md)); for Microsoft
+    accounts the calendars. Calendars, task lists and address books of other providers come
+    through a calendar & contacts account (CalDAV/CardDAV), a card of its own (see
+    [calendar.md](calendar.md#calendar--contacts-accounts-caldavcarddav-nextcloud-icloud-fastmail-radicale)).
 - **Outgoing servers**: the SMTP servers addresses send through (Mailgun, SendGrid, Amazon SES or
   any other host), one card per host and login, made from the addresses' *Send through* settings
   (nothing is stored for them: each address keeps its own login). A card lists the addresses that

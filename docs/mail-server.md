@@ -101,7 +101,7 @@ writes a `vacation` rule into the same script.
 
 ### LMTP for other accounts
 
-Mail Rave fetches from other accounts (Settings → Other accounts) is best delivered over LMTP,
+Mail Rave fetches from other accounts (Settings → My account → Accounts) is best delivered over LMTP,
 so the user's active Sieve script runs on it. See [other-accounts.md](other-accounts.md#dovecot-24-an-lmtp-listener-for-rave)
 for the listener, the userdb it needs and `LMTP_HOST`.
 

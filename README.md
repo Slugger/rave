@@ -42,8 +42,12 @@ author on a 125,000-message archive; expect configuration changes between minor 
 - **Gmail import:** a whole account once (All Mail, labels as tags), or just the last N days.
 - **Calendar:** Rave's own, Google and Outlook calendars two-way, CalDAV servers, ICS
   subscriptions, recurring events and invitations ([calendar](docs/calendar.md)).
+- **Contacts and tasks:** contacts synced both ways with CardDAV servers (iCloud, Fastmail,
+  Nextcloud...) and Google Contacts; tasks of Rave's own, from CalDAV servers and Google Tasks,
+  and *Make task* from an email ([tasks](docs/tasks.md)).
 - **Feels familiar:** keyboard shortcuts as in Gmail, Outlook or Thunderbird
-  ([list](docs/keyboard-shortcuts.md)), the inbox split per account, quick filters, 11 languages.
+  ([list](docs/keyboard-shortcuts.md)), the inbox split per account, quick filters, sender
+  images (BIMI logos, Gravatar, site icons, fetched by your server), 11 languages.
 - **AI agents (MCP):** Claude and other MCP clients can search, read, draft replies and organise
   mail with the permissions you give each token; sending is off unless you allow it
   ([how it works](docs/mcp.md)).

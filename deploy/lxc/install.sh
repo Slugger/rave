@@ -937,5 +937,5 @@ echo "  Update:      rave-admin update   (keeps the previous version: rave-admin
 echo "  Backup:      rave-admin backup /path/to/dir"
 echo "  Data:        mail $MAIL_ROOT, users $PASSWD, Rave $DATA_DIR"
 [[ $RAVE_IMAPS == 1 ]] && echo "  IMAPS:       $RAVE_DOMAIN port 993, the Rave login and password"
-echo "  Next:        sign in, then Settings → My account → Connected accounts → Add account"
+echo "  Next:        sign in, then Settings → My account → Accounts → Add account"
 echo
