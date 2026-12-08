@@ -34,6 +34,7 @@ pub mod notification_preferences;
 pub mod oauth_bounce;
 pub mod outbox;
 pub mod quota;
+pub mod relay_senders;
 pub mod search;
 pub mod pgp;
 pub mod push;
@@ -772,6 +773,7 @@ pub fn create_router(svc: AppServices) -> Router {
         )
         .route("/avatars", get(avatars::lookup))
         .route("/avatars/img/{key}", get(avatars::image))
+        .route("/relay-senders", get(relay_senders::list))
         .route(
             "/settings/display",
             get(display_preferences::get_display_preferences)
