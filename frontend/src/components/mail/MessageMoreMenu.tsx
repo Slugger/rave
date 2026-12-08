@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AlarmClock, AlarmClockOff, Download, ListTodo, MoreHorizontal, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ActionTooltip } from "./ActionTooltip";
@@ -12,10 +12,21 @@ import { shortcutHint, useShortcutBindings } from "@/lib/shortcuts/useShortcutBi
 const ITEM_CLASS =
   "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none active:bg-accent/70 disabled:pointer-events-none disabled:opacity-40";
 
+/** A bar button moved into the menu when the bar runs out of room. */
+export interface MoreMenuExtraItem {
+  key: string;
+  icon: ReactNode;
+  label: string;
+  onSelect: () => void;
+  /** The keyboard shortcut shown beside the label. */
+  shortcut?: string | null;
+}
+
 /**
  * The reading pane's "⋯" menu: Snooze (and Unsnooze in the Snoozed folder),
  * Print, Download (.eml) and Make task. The snooze picker opens under the same button, also
- * from the snooze shortcut (the store's `snoozeMenuOpen`).
+ * from the snooze shortcut (the store's `snoozeMenuOpen`). In a narrow bar
+ * the last bar buttons come first (`extraItems`).
  */
 export function MessageMoreMenu({
   disabled,
@@ -28,6 +39,7 @@ export function MessageMoreMenu({
   onPrint,
   onDownloadEml,
   onMakeTask,
+  extraItems = [],
 }: {
   disabled: boolean;
   showLabel: boolean;
@@ -41,6 +53,8 @@ export function MessageMoreMenu({
   /** Save the message's source as a .eml file. */
   onDownloadEml: () => void;
   onMakeTask: () => void;
+  /** Bar buttons that did not fit, shown first. */
+  extraItems?: MoreMenuExtraItem[];
 }) {
   const tc = useTranslations("common");
   const t = useTranslations("reader.actions");
@@ -99,7 +113,7 @@ export function MessageMoreMenu({
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           variant="ghost"
-          size="sm"
+          size={showLabel ? "sm" : "icon-sm"}
           className="shrink-0 gap-1.5"
           disabled={disabled}
           onClick={() => {
@@ -127,6 +141,14 @@ export function MessageMoreMenu({
           aria-label={label}
           className="absolute right-0 top-full z-50 mt-1 min-w-[200px] rounded-md border border-border bg-popover py-1 shadow-md"
         >
+          {extraItems.map((item) => (
+            <button key={item.key} type="button" role="menuitem" data-menu-item data-overflow-item={item.key} onClick={() => run(item.onSelect)} className={ITEM_CLASS}>
+              {item.icon}
+              <span className="flex-1">{item.label}</span>
+              {item.shortcut && <kbd className="text-xs text-muted-foreground">{item.shortcut}</kbd>}
+            </button>
+          ))}
+          {extraItems.length > 0 && <div role="separator" className="my-1 border-t border-border" />}
           <button
             type="button"
             role="menuitem"

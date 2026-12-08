@@ -2,7 +2,7 @@
 
 import { cn } from "@/lib/utils";
 import { useSwipeActions } from "@/hooks/useSwipeActions";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Reply,
   ReplyAll,
@@ -10,6 +10,7 @@ import {
   Trash2,
   Archive,
   Star,
+  Tag,
   Mail,
   MailOpen,
   ShieldOff,
@@ -52,6 +53,7 @@ import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/v
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { usePrintMessage } from "@/hooks/usePrintMessage";
 import { useDownloadEml } from "@/hooks/useDownloadEml";
+import { useElementWidth } from "@/hooks/useElementWidth";
 import { useJunkSender } from "@/hooks/useFilters";
 import { useSnoozedFolder } from "@/hooks/useSnooze";
 import { useSnoozeWithUndo, useUnsnoozeNow } from "./SnoozeMenu";
@@ -77,26 +79,10 @@ export const NARROW_ACTION_BAR_PX = 620;
 
 /**
  * Below this width (the reading pane beside the list on a foldable or a small
- * tablet) the icon buttons shrink a little so the bar stays one row.
+ * tablet) the icon buttons shrink a little, and Star, Unread and Tags move
+ * into the ⋯ menu, so the bar stays one row (except with text on all buttons).
  */
 export const TIGHT_ACTION_BAR_PX = 400;
-
-/** The element's width in pixels (null until measured). */
-function useWidth(ref: RefObject<HTMLElement | null>): number | null {
-  const [width, setWidth] = useState<number | null>(null);
-  useEffect(() => {
-    const node = ref.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect.width;
-      // 0 while hidden: keep the last answer.
-      if (w) setWidth(w);
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [ref]);
-  return width;
-}
 
 export function MessageActionBar() {
   const t = useTranslations("reader.actions");
@@ -142,11 +128,13 @@ export function MessageActionBar() {
   const { data: prefs } = useDisplayPreferences();
   const buttonsMode = prefs?.reading_pane_buttons ?? "auto";
   const barRef = useRef<HTMLDivElement>(null);
-  const barWidth = useWidth(barRef);
+  const barWidth = useElementWidth(barRef);
   const narrow = barWidth !== null && barWidth < NARROW_ACTION_BAR_PX;
   const tight = barWidth !== null && barWidth < TIGHT_ACTION_BAR_PX;
   const primaryText = buttonsMode === "text" || (buttonsMode === "auto" && !narrow);
   const allText = buttonsMode === "text";
+  // Star, Mark read/unread and Tags go into the ⋯ menu.
+  const overflow = tight && !allText;
   const bindings = useShortcutBindings();
   /** A tooltip: the label, and the keyboard shortcut when the set has one. */
   const tip = (label: string, action?: ShortcutAction) => {
@@ -484,7 +472,9 @@ export function MessageActionBar() {
       exit="exit"
       data-tight={tight ? "true" : undefined}
       className={cn(
-        "flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border px-2 py-1",
+        "flex shrink-0 items-center gap-0.5 border-b border-border px-2 py-1",
+        // One row, except with text on every button.
+        allText ? "flex-wrap" : "flex-nowrap",
         tight && "gap-0 [&_[data-slot=button][data-size=icon-sm]]:size-7",
       )}
     >
@@ -625,6 +615,8 @@ export function MessageActionBar() {
         </ActionTooltip>
       )}
 
+      {!overflow && (
+        <>
       {/* Star/Unstar */}
       <ActionTooltip label={tip(starLabel, "star")}>
       <Button aria-label={starLabel} variant="ghost" size={buttonSize(allText)} className="shrink-0 gap-1.5" disabled={disabled} onClick={handleToggleStar}>
@@ -687,8 +679,11 @@ export function MessageActionBar() {
         {allText && <span>{isSeen ? t("unread") : t("read")}</span>}
       </Button>
       </ActionTooltip>
+        </>
+      )}
 
       {/* Tags */}
+      {/* (in a narrow bar its list opens from the ⋯ menu's Tags item) */}
       {data && (
         <TagPicker
           folder={activeFolder}
@@ -697,6 +692,7 @@ export function MessageActionBar() {
           onOpenChange={setTagMenuOpen}
           showLabel={allText}
           tooltip={tip(tg("tags"), "label")}
+          hideButton={overflow}
         />
       )}
 
@@ -718,6 +714,29 @@ export function MessageActionBar() {
           if (data) downloadEml(data);
         }}
         onMakeTask={handleMakeTask}
+        extraItems={
+          overflow
+            ? [
+                {
+                  key: "star",
+                  icon: isFlagged ? <Star className="size-3.5 fill-primary text-primary" /> : <Star className="size-3.5" />,
+                  label: starLabel,
+                  onSelect: handleToggleStar,
+                  shortcut: shortcutHint(bindings, "star"),
+                },
+                {
+                  key: "read",
+                  icon: isSeen ? <Mail className="size-3.5" /> : <MailOpen className="size-3.5" />,
+                  label: readLabel,
+                  onSelect: handleToggleRead,
+                  shortcut: shortcutHint(bindings, isSeen ? "markUnread" : "markRead"),
+                },
+                ...(data
+                  ? [{ key: "tags", icon: <Tag className="size-3.5" />, label: tg("tags"), onSelect: () => setTagMenuOpen(true), shortcut: shortcutHint(bindings, "label") }]
+                  : []),
+              ]
+            : undefined
+        }
       />
     </AnimatedDiv>
     </ActionTooltipProvider>

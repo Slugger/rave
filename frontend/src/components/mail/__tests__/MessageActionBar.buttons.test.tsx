@@ -136,6 +136,49 @@ describe("MessageActionBar buttons", () => {
     expect(bar.dataset.tight).toBeUndefined();
   });
 
+  it("At 380 px (beside the list on a foldable): one row, Star, Unread and Tags in the More menu", () => {
+    render(<MessageActionBar />);
+    const bar = screen.getByRole("button", { name: "Reply" }).parentElement!;
+    setWidth(900);
+    expect(bar.className).toContain("flex-nowrap");
+    for (const name of ["Star", "Mark as unread", "Tags"]) expect(screen.getByRole("button", { name })).toBeTruthy();
+
+    setWidth(380);
+    expect(bar.className).toContain("flex-nowrap");
+    expect(bar.className).not.toContain("flex-wrap ");
+    for (const name of ["Star", "Mark as unread", "Tags"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    // What stays on the bar: the reply buttons, Trash, Archive, Move, Junk and More, all icons.
+    for (const name of [...PRIMARY, "Move to Trash", "Archive", "Move to...", "Mark as junk", "More actions"]) {
+      expect(hasText(name), name).toBe(false);
+    }
+    const more = screen.getByRole("button", { name: "More actions" });
+    expect(more.getAttribute("data-size")).toBe("icon-sm");
+
+    fireEvent.click(more);
+    const menu = screen.getByRole("menu", { name: "More actions" });
+    const items = within(menu).getAllByRole("menuitem").map((i) => i.textContent);
+    expect(items.slice(0, 3)).toEqual([expect.stringMatching(/^Star/), expect.stringMatching(/^Mark as unread/), expect.stringMatching(/^Tags/)]);
+    expect(items).toContain("Download (.eml)");
+
+    // Tags opens the tag list (its button is gone, the list still opens).
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /^Tags/ }));
+    expect(useUiStore.getState().tagMenuOpen).toBe(true);
+    expect(screen.getByText("Work")).toBeTruthy();
+
+    // Wider again: the buttons are back on the bar.
+    setWidth(NARROW_ACTION_BAR_PX + 100);
+    for (const name of ["Star", "Mark as unread", "Tags"]) expect(screen.getByRole("button", { name })).toBeTruthy();
+  });
+
+  it("Text on all buttons keeps every button on the bar (it may wrap)", () => {
+    prefs.reading_pane_buttons = "text";
+    render(<MessageActionBar />);
+    setWidth(380);
+    const bar = screen.getByRole("button", { name: "Reply" }).parentElement!;
+    expect(bar.className).toContain("flex-wrap");
+    for (const name of ["Star", "Mark as unread", "Tags"]) expect(screen.getByRole("button", { name })).toBeTruthy();
+  });
+
   it("Text on all buttons: every button has its text, whatever the width", () => {
     prefs.reading_pane_buttons = "text";
     render(<MessageActionBar />);

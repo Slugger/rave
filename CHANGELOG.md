@@ -50,6 +50,9 @@ version may change configuration or behaviour. Details of each change are in
 
 - The sidebar's **New folder** is the last row of the folder list, its icon and name in line with the
   top-level folders'; a tag's unread count is the same pill as a folder's.
+- In a narrow reading pane (about 380 px, beside the list on a foldable) the action bar stays one row:
+  Star, Mark read/unread and Tags move into the ⋯ menu; the view toggles under the headers show
+  their icons alone (with tooltips) on one line.
 - Foldable inner screens and small tablets get the desktop layout: it now starts at 768 × 480 px or
   700 × 700 px (was 768 px wide, any height), so a ~750 × 825 inner screen shows the list beside the
   reading pane, and a phone turned sideways (wide but short) keeps the phone layout. Below 1024 px

@@ -8,7 +8,8 @@ import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import type { LightEmailsDark } from "./EmailRenderer";
 import { InviteCard } from "./InviteCard";
 import { cn } from "@/lib/utils";
-import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, type ReactNode } from "react";
+import { useElementWidth } from "@/hooks/useElementWidth";
 import { AnimatePresence } from "framer-motion";
 import {
   ChevronDown,
@@ -586,70 +587,69 @@ export function ReadingPane() {
           </>
         )}
 
-        {/* View toggle buttons (phones: icons on the From line instead) */}
-        <div className="hidden gap-1 pt-1 md:flex">
-          {/* Details / Summary toggle */}
-          <button
-            type="button"
-            onClick={() =>
-              setHeaderMode(headerMode === "details" ? "summary" : "details")
-            }
-            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent active:bg-accent/70 hover:text-foreground"
-          >
-            {headerMode === "details" ? (
-              <ChevronUp className="size-3" />
-            ) : (
-              <ChevronDown className="size-3" />
-            )}
-            {headerMode === "details" ? t("view.collapse") : t("view.expand")}
-          </button>
+        {/* View toggle buttons (phones: icons on the From line instead); one
+            line always, icons alone in a narrow pane */}
+        <ViewToggleRow>
+          {(compact) => {
+            const toggle = (on: boolean) =>
+              cn(
+                "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded py-0.5 text-xs transition-colors",
+                compact ? "px-1.5" : "px-2",
+                on
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground",
+              );
+            const detailsLabel = headerMode === "details" ? t("view.collapse") : t("view.expand");
+            const label = (text: string) => (compact ? { "aria-label": text, title: text } : {});
+            return (
+              <>
+                {/* Details / Summary toggle */}
+                <button
+                  type="button"
+                  onClick={() => setHeaderMode(headerMode === "details" ? "summary" : "details")}
+                  className={toggle(false)}
+                  {...label(detailsLabel)}
+                >
+                  {headerMode === "details" ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
+                  {!compact && detailsLabel}
+                </button>
 
-          {/* Plain text / HTML toggle - hidden on mobile (accessible via ... menu) */}
-          <button
-            type="button"
-            onClick={toggleBodyMode}
-            aria-pressed={bodyMode === "plain"}
-            className={`md:inline-flex hidden items-center gap-1 rounded px-2 py-0.5 text-xs transition-colors ${
-              bodyMode === "plain"
-                ? "bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground"
-            }`}
-          >
-            {/* One label, lit while on (like Headers): a lit "HTML" read as HTML being shown. */}
-            <Type className="size-3" />
-            {t("view.plainText")}
-          </button>
+                {/* Plain text / HTML toggle (phones: in the ... menu) */}
+                <button
+                  type="button"
+                  onClick={toggleBodyMode}
+                  aria-pressed={bodyMode === "plain"}
+                  className={toggle(bodyMode === "plain")}
+                  {...label(t("view.plainText"))}
+                >
+                  {/* One label, lit while on (like Headers): a lit "HTML" read as HTML being shown. */}
+                  <Type className="size-3" />
+                  {!compact && t("view.plainText")}
+                </button>
 
-          {/* Headers toggle - hidden on mobile (accessible via ... menu) */}
-          <button
-            type="button"
-            onClick={toggleShowHeaders}
-            className={`md:inline-flex hidden items-center gap-1 rounded px-2 py-0.5 text-xs transition-colors ${
-              showHeaders
-                ? "bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground"
-            }`}
-          >
-            <FileCode className="size-3" />
-            {t("view.headers")}
-          </button>
+                {/* Headers toggle (phones: in the ... menu) */}
+                <button
+                  type="button"
+                  onClick={toggleShowHeaders}
+                  aria-pressed={showHeaders}
+                  className={toggle(showHeaders)}
+                  {...label(t("view.headers"))}
+                >
+                  <FileCode className="size-3" />
+                  {!compact && t("view.headers")}
+                </button>
 
-          {/* Email Theme toggle */}
-          <button
-            type="button"
-            onClick={cycleEmailTheme}
-            className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs transition-colors ${
-              emailTheme !== "auto"
-                ? "bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:bg-accent active:bg-accent/70 hover:text-foreground"
-            }`}
-          >
-            {emailTheme === "auto" && <Monitor className="size-3" />}
-            {emailTheme === "light" && <Sun className="size-3" />}
-            {emailTheme === "dark" && <Moon className="size-3" />}
-            {themeLabel}
-          </button>
-        </div>
+                {/* Email Theme toggle */}
+                <button type="button" onClick={cycleEmailTheme} className={toggle(emailTheme !== "auto")} {...label(themeLabel)}>
+                  {emailTheme === "auto" && <Monitor className="size-3" />}
+                  {emailTheme === "light" && <Sun className="size-3" />}
+                  {emailTheme === "dark" && <Moon className="size-3" />}
+                  {!compact && themeLabel}
+                </button>
+              </>
+            );
+          }}
+        </ViewToggleRow>
       </div>
 
       {/* Attachment bar */}
@@ -793,6 +793,30 @@ export function ReadingPane() {
         {paneContent}
       </AnimatedDiv>
     </AnimatePresence>
+  );
+}
+
+/**
+ * Below this width (of the row under the headers) the view toggles show
+ * their icons alone, with the label as tooltip and name, so they stay on one
+ * line in a narrow reading pane (beside the list on a foldable).
+ */
+export const COMPACT_VIEW_TOGGLES_PX = 480;
+
+/** The row of view toggles under the headers: one line, compact when narrow. */
+function ViewToggleRow({ children }: { children: (compact: boolean) => ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const width = useElementWidth(ref);
+  const compact = width !== null && width < COMPACT_VIEW_TOGGLES_PX;
+  return (
+    <div
+      ref={ref}
+      data-testid="view-toggles"
+      data-compact={compact ? "true" : undefined}
+      className="hidden min-w-0 flex-nowrap gap-1 overflow-x-auto pt-1 md:flex"
+    >
+      {children(compact)}
+    </div>
   );
 }
 

@@ -29,9 +29,14 @@ interface TagPickerProps {
   showLabel?: boolean;
   /** A tooltip on the button (inside an ActionTooltipProvider). */
   tooltip?: string;
+  /**
+   * No button of its own (it moved into another menu): the list opens from
+   * here, to the left, when `open` says so.
+   */
+  hideButton?: boolean;
 }
 
-export function TagPicker({ folder, uid, open, onOpenChange, showLabel = true, tooltip }: TagPickerProps) {
+export function TagPicker({ folder, uid, open, onOpenChange, showLabel = true, tooltip, hideButton = false }: TagPickerProps) {
   const tr = useTranslations("tags");
   const [openState, setOpenState] = useState(false);
   const isOpen = open ?? openState;
@@ -82,7 +87,7 @@ export function TagPicker({ folder, uid, open, onOpenChange, showLabel = true, t
 
   return (
     <div className="relative" ref={menuRef}>
-      {tooltip ? <ActionTooltip label={tooltip}>{button}</ActionTooltip> : button}
+      {hideButton ? null : tooltip ? <ActionTooltip label={tooltip}>{button}</ActionTooltip> : button}
 
       <AnimatePresence>
         {isOpen && (
@@ -91,7 +96,10 @@ export function TagPicker({ folder, uid, open, onOpenChange, showLabel = true, t
           initial="initial"
           animate="animate"
           exit="exit"
-          className="absolute left-0 top-full z-50 mt-1 min-w-[180px] rounded-md border border-border bg-popover py-1 shadow-md"
+          className={cn(
+            "absolute top-full z-50 mt-1 min-w-[180px] rounded-md border border-border bg-popover py-1 shadow-md",
+            hideButton ? "right-0" : "left-0",
+          )}
         >
           {allTags.length === 0 && (
             <span className="block px-3 py-1.5 text-sm text-muted-foreground">
