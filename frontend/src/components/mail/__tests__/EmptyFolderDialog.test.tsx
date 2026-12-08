@@ -16,7 +16,10 @@ function wrapper() {
   client.setQueryData(["folders"], {
     folders: [{ id: "id-Trash", name: "Trash", delimiter: "/", attributes: [], is_subscribed: true, total_count: 523, unread_count: 0, recent_messages: [] }],
   });
-  return ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+  return Wrapper;
 }
 
 describe("empty trash", () => {
