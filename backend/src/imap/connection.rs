@@ -65,7 +65,7 @@ pub(crate) fn classify_login_error(err: async_imap::error::Error) -> ImapError {
     match err {
         async_imap::error::Error::No(_) => ImapError::AuthenticationFailed,
         async_imap::error::Error::Io(e) => {
-            warn!(error = %e, "IMAP I/O error during session login");
+            warn!(error = %crate::error::describe_io(&e), "IMAP I/O error during session login");
             ImapError::ConnectionFailed(ConnectError::from_io(&e))
         }
         async_imap::error::Error::ConnectionLost => {
@@ -84,7 +84,7 @@ pub(crate) fn map_imap_error(err: async_imap::error::Error) -> ImapError {
     match err {
         async_imap::error::Error::No(msg) => ImapError::ProtocolError(format!("NO: {msg}")),
         async_imap::error::Error::Io(e) => {
-            warn!(error = %e, "IMAP I/O error");
+            warn!(error = %crate::error::describe_io(&e), "IMAP I/O error");
             ImapError::ConnectionFailed(ConnectError::from_io(&e))
         }
         async_imap::error::Error::ConnectionLost => {

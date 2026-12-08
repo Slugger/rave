@@ -2277,6 +2277,7 @@
       "serverTimeout": "The mail server did not respond in time",
       "serverTlsFailed": "Could not set up a secure connection to the mail server. Its certificate may be invalid.",
       "serverBadResponse": "The mail server sent an unexpected response",
+      "serverProtocol": "The mail server answered in a way Rave could not read. If this keeps happening, please report which server software it runs.",
       "smtpAuthFailed": "The outgoing mail server did not accept your password",
       "sendRejected": "The mail server refused the message: {detail}",
       "sendFailed": "The message could not be sent: {detail}",

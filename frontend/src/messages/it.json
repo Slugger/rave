@@ -2277,6 +2277,7 @@
       "serverTimeout": "Il server di posta non ha risposto in tempo",
       "serverTlsFailed": "Impossibile stabilire una connessione sicura con il server di posta. Il suo certificato potrebbe non essere valido.",
       "serverBadResponse": "Il server di posta ha inviato una risposta imprevista",
+      "serverProtocol": "Il server di posta ha risposto in un modo che Rave non è riuscito a leggere. Se succede ancora, segnala quale software server utilizza.",
       "smtpAuthFailed": "Il server della posta in uscita non ha accettato la tua password",
       "sendRejected": "Il server di posta ha rifiutato il messaggio: {detail}",
       "sendFailed": "Impossibile inviare il messaggio: {detail}",

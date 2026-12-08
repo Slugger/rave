@@ -2277,6 +2277,7 @@
       "serverTimeout": "Mailserveren svarede ikke i tide",
       "serverTlsFailed": "Kunne ikke oprette en sikker forbindelse til mailserveren. Dens certifikat er muligvis ugyldigt.",
       "serverBadResponse": "Mailserveren sendte et uventet svar",
+      "serverProtocol": "Mailserveren svarede på en måde, Rave ikke kunne læse. Hvis det bliver ved, så rapportér gerne hvilken serversoftware den kører.",
       "smtpAuthFailed": "Serveren til udgående mail accepterede ikke din adgangskode",
       "sendRejected": "Mailserveren afviste beskeden: {detail}",
       "sendFailed": "Beskeden kunne ikke sendes: {detail}",

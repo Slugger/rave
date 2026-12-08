@@ -157,7 +157,7 @@ fn classify_login_error(err: ImapError) -> AuthResult {
 fn classify_imap_error(err: ImapError) -> ConnectError {
     match err {
         ImapError::Io(e) => {
-            warn!(error = %e, "IMAP I/O error during login");
+            warn!(error = %crate::error::describe_io(&e), "IMAP I/O error during login");
             ConnectError::from_io(&e)
         }
         ImapError::ConnectionLost => {

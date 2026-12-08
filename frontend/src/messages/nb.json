@@ -2277,6 +2277,7 @@
       "serverTimeout": "E-postserveren svarte ikke i tide",
       "serverTlsFailed": "Kunne ikke opprette en sikker tilkobling til e-postserveren. Sertifikatet kan være ugyldig.",
       "serverBadResponse": "E-postserveren sendte et uventet svar",
+      "serverProtocol": "E-postserveren svarte på en måte Rave ikke kunne lese. Hvis det fortsetter, meld gjerne fra om hvilken serverprogramvare den kjører.",
       "smtpAuthFailed": "Serveren for utgående e-post godtok ikke passordet ditt",
       "sendRejected": "E-postserveren avviste meldingen: {detail}",
       "sendFailed": "Meldingen kunne ikke sendes: {detail}",

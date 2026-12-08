@@ -19,6 +19,7 @@ export const SERVER_ERROR_KEYS = {
   SERVER_TIMEOUT: "serverTimeout",
   SERVER_TLS_FAILED: "serverTlsFailed",
   SERVER_BAD_RESPONSE: "serverBadResponse",
+  SERVER_PROTOCOL: "serverProtocol",
   SMTP_AUTH_FAILED: "smtpAuthFailed",
   SEND_REJECTED: "sendRejected",
   SEND_FAILED: "sendFailed",

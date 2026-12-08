@@ -2277,6 +2277,7 @@
       "serverTimeout": "Der Mailserver hat nicht rechtzeitig geantwortet",
       "serverTlsFailed": "Es konnte keine sichere Verbindung zum Mailserver hergestellt werden. Sein Zertifikat ist eventuell ungültig.",
       "serverBadResponse": "Der Mailserver hat eine unerwartete Antwort gesendet",
+      "serverProtocol": "Der Mailserver hat so geantwortet, dass Rave die Antwort nicht lesen konnte. Wenn das wieder passiert, melde bitte, welche Serversoftware er verwendet.",
       "smtpAuthFailed": "Der Postausgangsserver hat dein Passwort nicht akzeptiert",
       "sendRejected": "Der Mailserver hat die Nachricht abgelehnt: {detail}",
       "sendFailed": "Die Nachricht konnte nicht gesendet werden: {detail}",

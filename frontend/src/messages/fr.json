@@ -2277,6 +2277,7 @@
       "serverTimeout": "Le serveur de messagerie n’a pas répondu à temps",
       "serverTlsFailed": "Impossible d’établir une connexion sécurisée avec le serveur de messagerie. Son certificat n’est peut-être pas valide.",
       "serverBadResponse": "Le serveur de messagerie a envoyé une réponse inattendue",
+      "serverProtocol": "Le serveur de messagerie a répondu d'une manière que Rave n'a pas pu lire. Si cela se reproduit, merci de signaler le logiciel serveur qu'il utilise.",
       "smtpAuthFailed": "Le serveur d’envoi n’a pas accepté votre mot de passe",
       "sendRejected": "Le serveur de messagerie a refusé le message : {detail}",
       "sendFailed": "Le message n’a pas pu être envoyé : {detail}",

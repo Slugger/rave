@@ -2277,6 +2277,7 @@
       "serverTimeout": "De mailserver reageerde niet op tijd",
       "serverTlsFailed": "Kan geen beveiligde verbinding met de mailserver maken. Het certificaat is mogelijk ongeldig.",
       "serverBadResponse": "De mailserver gaf een onverwacht antwoord",
+      "serverProtocol": "De mailserver antwoordde op een manier die Rave niet kon lezen. Gebeurt dit vaker, meld dan welke serversoftware hij gebruikt.",
       "smtpAuthFailed": "De server voor uitgaande e-mail heeft je wachtwoord niet geaccepteerd",
       "sendRejected": "De mailserver heeft het bericht geweigerd: {detail}",
       "sendFailed": "Het bericht kan niet worden verzonden: {detail}",

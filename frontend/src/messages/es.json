@@ -2277,6 +2277,7 @@
       "serverTimeout": "El servidor de correo no respondió a tiempo",
       "serverTlsFailed": "No se pudo establecer una conexión segura con el servidor de correo. Puede que su certificado no sea válido.",
       "serverBadResponse": "El servidor de correo envió una respuesta inesperada",
+      "serverProtocol": "El servidor de correo respondió de una forma que Rave no pudo leer. Si sigue ocurriendo, indica qué software de servidor utiliza.",
       "smtpAuthFailed": "El servidor de correo saliente no aceptó tu contraseña",
       "sendRejected": "El servidor de correo rechazó el mensaje: {detail}",
       "sendFailed": "No se pudo enviar el mensaje: {detail}",

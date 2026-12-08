@@ -2277,6 +2277,7 @@
       "serverTimeout": "Postipalvelin ei vastannut ajoissa",
       "serverTlsFailed": "Suojattua yhteyttä postipalvelimeen ei voitu muodostaa. Sen varmenne voi olla virheellinen.",
       "serverBadResponse": "Postipalvelin lähetti odottamattoman vastauksen",
+      "serverProtocol": "Postipalvelin vastasi tavalla, jota Rave ei osannut lukea. Jos tämä toistuu, ilmoita, mitä palvelinohjelmistoa se käyttää.",
       "smtpAuthFailed": "Lähtevän postin palvelin ei hyväksynyt salasanaasi",
       "sendRejected": "Postipalvelin hylkäsi viestin: {detail}",
       "sendFailed": "Viestiä ei voitu lähettää: {detail}",

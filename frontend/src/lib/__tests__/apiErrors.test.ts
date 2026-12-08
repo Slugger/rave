@@ -27,6 +27,15 @@ describe("server error codes", () => {
     );
   });
 
+  it("a response Rave could not parse is not called unreachable", () => {
+    setTestLocale("sv");
+    const text = localizeApiError({ code: "SERVER_PROTOCOL", message: "The server answered in a way Rave could not read" });
+    expect(text).toBe(
+      "E-postservern svarade på ett sätt som Rave inte kunde läsa. Om det fortsätter, rapportera gärna vilken serverprogramvara den kör.",
+    );
+    expect(text).not.toBe(localizeApiError({ code: "SERVER_UNREACHABLE", message: "x" }));
+  });
+
   it("shows the server's message for unknown and generic codes", () => {
     setTestLocale("sv");
     expect(localizeApiError({ code: "SOMETHING_NEW", message: "Something new went wrong" })).toBe("Something new went wrong");
