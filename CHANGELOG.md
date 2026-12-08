@@ -6,6 +6,18 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Relay-sender avatars** ([features.md](docs/features.md#sender-images)): mail a service
+  sends on someone's behalf from one shared address ("Derek Battams
+  <notifications@github.com>", "Peter Meiser via LinkedIn") shows the person's letter and colour
+  with the service's logo as a small badge, instead of a column of identical logos. Known
+  services (GitHub, GitLab, Atlassian, Bitbucket, Slack, Google Docs/Drive/Calendar, Teams and
+  SharePoint, LinkedIn, Facebook, Discord, Figma, Notion, Trello, Asana, Linear) are listed, and
+  the server adds addresses seen in your mail with three or more clearly different names
+  (`GET /api/relay-senders`). The service's own mail ("GitHub", "github-actions[bot]") keeps the
+  big logo.
+
 ## [0.9.0] – 2026-12-08
 
 Tasks, contacts synced both ways with CardDAV servers and Google, a new Contacts view, and

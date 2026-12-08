@@ -230,6 +230,19 @@ reading pane show a picture for each sender, from the first of these sources tha
    domain; never for freemail domains.
 5. Otherwise the coloured letter, as before.
 
+**Relay senders.** Services that mail on someone's behalf from one shared address, with the
+person's name as the display name ("Derek Battams <notifications@github.com>", "Peter Meiser via
+LinkedIn", "Y. Vos (Jira)"), show the person's coloured letter (the colour from the name, the
+suffixes "(via ...)", "(Google Docs)", "via ..." taken off) with the service's image, whatever the
+address finds above, as a small badge in the corner. An address is a relay when it is one of the
+known services (GitHub, GitLab, Atlassian, Bitbucket, Slack, Google Docs, Drive and Calendar,
+Microsoft Teams and SharePoint, LinkedIn, Facebook, Discord, Figma, Notion, Trello, Asana, Linear;
+`frontend/src/lib/relaySenders.ts`), or when your own mail has it with three or more clearly
+different display names (no word in common; worked out on the server from the message index
+and kept an hour, `GET /api/relay-senders`). Mail whose name is the service's own ("GitHub",
+"github-actions[bot]", "LinkedIn Messages", the address) keeps the big logo. No contact photo is
+looked for, as there is no address of the person's to match.
+
 **When lookups happen, and what the outside learns.** Your browser only ever loads these images
 from Rave. Rave's server does the lookups (through the same guarded client as the image proxy:
 public addresses only, https on port 443 only on every redirect, no cookies or Referer, three
