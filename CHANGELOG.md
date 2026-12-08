@@ -100,6 +100,10 @@ version may change configuration or behaviour. Details of each change are in
   background white is a light mail again, not adaptive: in dark mode it gets the light-mail
   handling (dimmed, inverted or shown as is) instead of following the app. Cached themes are
   detected again once (`email_theme_v3`).
+- An account with its own folder and filters on (LMTP, Sieve decides where its mail goes) is
+  known in the inbox as well, where mail no rule files stays; V108 has the inbox's sources
+  classified again for such accounts. A folder only a Sieve rule files an account's mail into
+  is the account's once it is chosen as the account's "deliver to folder".
 
 ## [0.9.1] – 2026-12-08
 

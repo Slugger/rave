@@ -1816,6 +1816,82 @@ mod tests {
         assert_eq!(sources().await, classified);
     }
 
+    /// Two accounts fetched over LMTP with filters on, where a Sieve rule
+    /// (not "deliver to folder") files one account's mail into a folder of
+    /// its name, and an outside fetcher delivers there too. Until the folder
+    /// is chosen as the account's, Rave cannot know it is the account's: the
+    /// backfill does not visit it. Once chosen, its rows are the account's
+    /// (whoever fetched them), and the inbox still knows the account, as mail
+    /// no rule files stays there.
+    #[tokio::test]
+    async fn source_backfill_with_a_sieve_filed_account_folder() {
+        let data_dir = TempDir::new().unwrap();
+        let user_hash = crate::auth::user_data::hash_email("sources-sieve-folder@example.com");
+        crate::auth::user_data::provision_user_data(data_dir.path().to_str().unwrap(), &user_hash).unwrap();
+        let db_pool_manager = test_db_pool_manager(data_dir.path());
+        let filtered = |name: &str, username: &str| db::fetch_accounts::AccountFields { username: username.into(), apply_filters: true, ..test_account(name, None) };
+        let drivec = db::pool::with_user_db(&db_pool_manager, &user_hash, move |conn| {
+            db::fetch_accounts::insert_account(conn, &filtered("Gmail", "first.last@gmail.com"), b"x", 1)?;
+            let drivec = db::fetch_accounts::insert_account(conn, &filtered("Drivec", "me@drivec.example"), b"x", 2)?;
+            for folder in ["INBOX", "Drivec"] {
+                db::folders::upsert_folder(conn, UpsertFolderParams { name: folder, delimiter: None, parent: None, flags_csv: "", is_subscribed: true, total_count: 3, unread_count: 0, uid_validity: 1, highest_modseq: 0 })?;
+            }
+            let msg = |folder: &str, uid: u32, to: &str, raw: &str| -> Result<(), String> {
+                let to_json = format!(r#"[{{"name":null,"address":"{to}"}}]"#);
+                db::messages::upsert_message(conn, folder, uid, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "S", from_address: "news@example.org", from_name: "News", to_json: &to_json, cc_json: "[]", date: "", date_epoch: i64::from(uid), flags_csv: "", size: 1, has_attachments: false, snippet: "", reaction: None })?;
+                conn.execute("UPDATE messages SET raw_headers = ?1, fetched_from = '' WHERE folder = ?2 AND uid = ?3", rusqlite::params![raw, folder, uid]).map_err(|e| e.to_string())?;
+                Ok(())
+            };
+            // Delivered by the outside fetcher: no header, addressed to the account.
+            msg("Drivec", 10, "me@drivec.example", "Delivered-To: me@drivec.example\r\nTo: me@drivec.example\r\n")?;
+            // Forwarded to Gmail, fetched by the Gmail account, filed by Sieve.
+            msg("Drivec", 11, "me@drivec.example", "X-Rave-Fetched-From: Gmail\r\nDelivered-To: firstlast@gmail.com\r\nTo: me@drivec.example\r\n")?;
+            // A list mail there that names no account.
+            msg("Drivec", 12, "list@example.org", "Delivered-To: list@example.org\r\nTo: list@example.org\r\n")?;
+            // Fetched by the Drivec account, filed by no rule.
+            msg("INBOX", 1, "me@drivec.example", "X-Rave-Fetched-From: Drivec\r\nDelivered-To: me@drivec.example\r\nTo: me@drivec.example\r\n")?;
+            // Direct mail.
+            msg("INBOX", 2, "me@here.example", "To: me@here.example\r\n")?;
+            Ok(drivec)
+        })
+        .await
+        .unwrap();
+        let mock = Arc::new(MockImapClient::new());
+        let creds = test_creds();
+        let event_bus = EventBus::new();
+        let search_engine = crate::search::engine::SearchEngine::new(data_dir.path().to_path_buf());
+        let ctx = SyncCtx { user_hash: &user_hash, creds: &creds, imap_client: mock.as_ref(), event_bus: &event_bus, search_engine: &search_engine, db_pool_manager: &db_pool_manager };
+        let sources = || async {
+            db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| {
+                let mut stmt = conn.prepare("SELECT folder, uid, fetched_from FROM messages ORDER BY folder, uid").map_err(|e| e.to_string())?;
+                let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, Option<String>>(2)?))).map_err(|e| e.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+            })
+            .await
+            .unwrap()
+        };
+        let row = |f: &str, uid: u32, v: &str| (f.to_string(), uid, Some(v.to_string()));
+
+        // No folder of its own: the Drivec folder is no source folder.
+        let folders = db::pool::with_user_db(&db_pool_manager, &user_hash, crate::fetch::source::source_folders).await.unwrap();
+        assert_eq!(folders, vec!["INBOX".to_string()]);
+
+        // The folder chosen (Settings saves it and resets the sources).
+        db::pool::with_user_db(&db_pool_manager, &user_hash, move |conn| {
+            let fields = db::fetch_accounts::AccountFields { deliver_folder: Some("Drivec".into()), ..filtered("Drivec", "me@drivec.example") };
+            db::fetch_accounts::update_account(conn, drivec, &fields, None, 3)?;
+            crate::fetch::source::reclassify(conn, &["Drivec"])
+        })
+        .await
+        .unwrap();
+        restart_source_backfill(&user_hash);
+        while backfill_sources(ctx).await.is_some() {}
+        assert_eq!(
+            sources().await,
+            vec![row("Drivec", 10, "Drivec"), row("Drivec", 11, "Drivec"), row("Drivec", 12, "Drivec"), row("INBOX", 1, "Drivec"), row("INBOX", 2, "")]
+        );
+    }
+
     #[test]
     fn to_uid_set_collapses_consecutive_runs() {
         assert_eq!(to_uid_set(&[1, 2, 3, 5, 7, 8]), "1:3,5,7:8");

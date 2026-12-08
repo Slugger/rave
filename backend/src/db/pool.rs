@@ -368,6 +368,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (105, include_str!("../../migrations/V105__card_book_ids_and_photo_retries.sql")),
     (106, include_str!("../../migrations/V106__contacts_without_address.sql")),
     (107, include_str!("../../migrations/V107__inbox_source_known_accounts.sql")),
+    (108, include_str!("../../migrations/V108__inbox_source_filtered_accounts.sql")),
 ];
 
 #[cfg(test)]
@@ -519,6 +520,44 @@ mod tests {
             got,
             vec![(1, Some("Work".into())), (2, None), (3, Some(String::new())), (4, None), (5, Some("PayPal Security".into())), (6, None), (7, None)]
         );
+    }
+
+    /// V108 makes inbox sources unknown again when an account with its own
+    /// folder has filters on (its addresses now count in the inbox), and
+    /// leaves everything alone otherwise.
+    #[test]
+    fn filtered_accounts_migration_resets_inbox_sources() {
+        let migrate = |deliver: &str, filters: i32| {
+            let conn = Connection::open_in_memory().unwrap();
+            for &(version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < 108) {
+                conn.execute_batch(sql).unwrap();
+                conn.execute_batch(&format!("PRAGMA user_version = {version};")).unwrap();
+            }
+            conn.execute(
+                "INSERT INTO fetch_accounts (id, name, host, username, auth, password_enc, created_at, updated_at, deliver_folder, apply_filters)
+                 VALUES (1, 'Drivec', 'imap.drivec.example', 'anna@drivec.example', 'password', x'00', 0, 0, NULLIF(?1, ''), ?2)",
+                rusqlite::params![deliver, filters],
+            )
+            .unwrap();
+            conn.execute_batch("INSERT INTO folders (name) VALUES ('INBOX'), ('Drivec');").unwrap();
+            for (folder, uid, source) in [("INBOX", 1, Some("")), ("INBOX", 2, Some("Drivec")), ("INBOX", 3, None), ("Drivec", 4, Some("Drivec"))] {
+                conn.execute(
+                    "INSERT INTO messages (folder, uid, subject, from_address, from_name, to_addresses, cc_addresses, date, flags, fetched_from) VALUES (?1, ?2, '', '', '', '[]', '[]', '', '', ?3)",
+                    rusqlite::params![folder, uid, source],
+                )
+                .unwrap();
+            }
+            let (_, v108) = MIGRATIONS.iter().find(|(v, _)| *v == 108).unwrap();
+            conn.execute_batch(v108).unwrap();
+            let mut stmt = conn.prepare("SELECT fetched_from FROM messages ORDER BY uid").unwrap();
+            stmt.query_map([], |r| r.get::<_, Option<String>>(0)).unwrap().map(Result::unwrap).collect::<Vec<_>>()
+        };
+        let s = |v: &str| Some(v.to_string());
+        assert_eq!(migrate("Drivec", 1), vec![None, None, None, s("Drivec")]);
+        let unchanged = vec![s(""), s("Drivec"), None, s("Drivec")];
+        assert_eq!(migrate("Drivec", 0), unchanged);
+        assert_eq!(migrate("", 1), unchanged);
+        assert_eq!(migrate("inbox", 1), unchanged);
     }
 
     /// V083 makes CalDAV calendars the server lets the user write to

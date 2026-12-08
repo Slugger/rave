@@ -39,11 +39,17 @@ pub struct FetchAccount {
 }
 
 impl FetchAccount {
-    /// Whether its mail is delivered into `folder` (no "deliver to folder" of
-    /// its own: the inbox, in any case): the per-account entries of a folder.
+    /// Whether its mail is delivered into `folder`: the per-account entries
+    /// of a folder. That is its "deliver to folder", else the inbox. With
+    /// filters on (LMTP), the Sieve script decides where fetched mail goes
+    /// and the folder is where the account's mail is filed: mail no rule
+    /// files stays in the inbox, so such an account delivers into both.
     pub fn delivers_into(&self, folder: &str) -> bool {
-        let into = self.deliver_folder.as_deref().filter(|f| !f.is_empty()).unwrap_or("INBOX");
-        into == folder || (into.eq_ignore_ascii_case("INBOX") && folder.eq_ignore_ascii_case("INBOX"))
+        let inbox = folder.eq_ignore_ascii_case("INBOX");
+        match self.deliver_folder.as_deref().filter(|f| !f.is_empty() && !f.eq_ignore_ascii_case("INBOX")) {
+            Some(own) => own == folder || (inbox && self.apply_filters),
+            None => inbox,
+        }
     }
 }
 

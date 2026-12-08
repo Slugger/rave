@@ -34,8 +34,16 @@
 //! They compare without case; for gmail.com and googlemail.com also without
 //! dots and `+suffix` in the local part. An address that two accounts share
 //! belongs to the older one (lower id). Only accounts that deliver into the
-//! folder count (no "deliver to folder" of their own means the inbox), so a
-//! message is never put under an account its folder does not list.
+//! folder count (`FetchAccount::delivers_into`: their "deliver to folder",
+//! else the inbox; with filters on, the inbox too, as Sieve leaves the mail
+//! no rule files there), so a message is never put under an account its
+//! folder does not list.
+//!
+//! A folder only Sieve files an account's mail into (its rule, not the
+//! account's "deliver to folder") is not known to be the account's: Rave
+//! does not read the script for it. Choosing that folder as the account's
+//! "deliver to folder" makes it so; with filters on, the script still
+//! decides where fetched mail goes.
 //!
 //! What is stored is the account's name (`deliver::fetched_from_value`), as
 //! the header carries it, so a rename moves both kinds of rows alike.
