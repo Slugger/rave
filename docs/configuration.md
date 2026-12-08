@@ -217,9 +217,15 @@ native apps on IMAPS and the search then see the other server's mailbox.
   `/etc/dovecot/rave-proxy.conf` and stops with a message on a wrong value).
 - **LXC:** in `/etc/rave/rave.env` under your settings, then
   `rave-admin mail-proxy`: it writes `/etc/dovecot/rave-proxy.conf`, checks it
-  with `doveconf`, reloads Dovecot and restarts Rave. It refuses a
-  `MAIL_PROXY_LOGIN` that is not a user here. Installs from before
-  this include the file after `rave-admin migrate` (or the next update).
+  with `doveconf`, loads it into Dovecot and restarts Rave. It refuses a
+  `MAIL_PROXY_LOGIN` that is not a user here. When the login handed on
+  changes (or the proxy is switched on or off) Dovecot is restarted, which
+  ends every IMAP connection for a moment, so no connection opened before
+  goes on with the previous settings; when only the password, host, port or
+  TLS changes, a reload does and the login never reaches its local mailbox
+  meanwhile. Installs from before this include the file after
+  `rave-admin migrate` (or the next update), which also gives `rave.service`
+  a drop-in with `UnsetEnvironment=MAIL_PROXY_PASSWORD`.
 
 When the login stays the same but the mailbox behind it changes, Rave's copy
 of the old mailbox would be taken for the new one: its UIDs are reused there,

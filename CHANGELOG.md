@@ -16,7 +16,11 @@ version may change configuration or behaviour. Details of each change are in
   the Docker stack (`.env`) and the LXC install (`rave.env`, `rave-admin mail-proxy`) let Dovecot
   hand one login on to another server (TLS, certificate checked), its own password still checked
   here. Rave stores that login's fetched mail with IMAP APPEND instead of LMTP. LXC: `rave-admin
-  migrate` adds the include to an existing `dovecot.conf`; `rave-admin mail-proxy` refuses a
+  migrate` adds the include to an existing `dovecot.conf` and an `UnsetEnvironment=` drop-in to
+  an existing `rave.service`; `rave-admin mail-proxy` restarts Dovecot when the login handed on
+  changes (a reload would let connections opened before it hand the new login on with the old
+  settings), keeps the login's list in place when only its password or server changes, and on a
+  refusal starts Dovecot again with the previous settings before putting the old list back; it refuses a
   `MAIL_PROXY_LOGIN` that is not a user here; `rave-admin reset-mail <login>` runs
   `user-reset-mail` as the service runs it. Rave itself does not get `MAIL_PROXY_PASSWORD` (LXC:
   `UnsetEnvironment=` in `rave.service`). An other account of that login for the very mailbox it

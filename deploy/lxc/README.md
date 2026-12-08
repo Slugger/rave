@@ -147,6 +147,7 @@ them by hand; a failed one is tried again by the next `migrate` or `update`. So 
 | Change | What it does |
 |---|---|
 | `dovecot-rave-flags` | Adds the `rave_flags` `sieve_before` block to `/etc/dovecot/dovecot.conf` (after the user's `sieve_script`; the file before is kept as `dovecot.conf.before-rave-flags-<time>`), writes and compiles `/etc/dovecot/sieve/rave-flags.sieve`, reloads Dovecot: fetched mail keeps its read, starred and answered state over LMTP. A `dovecot.conf` that `install.sh` did not write is not changed; the block to add is printed instead. |
+| `rave-service-proxy-password` | A `rave.service` written before `MAIL_PROXY_*`: adds `/etc/systemd/system/rave.service.d/mail-proxy-password.conf` with `UnsetEnvironment=MAIL_PROXY_PASSWORD` (Dovecot's password for `rave-admin mail-proxy`, not Rave's), reloads systemd and restarts Rave if it runs. A `rave.service` that has the line already is left alone. |
 
 A `rave-admin` older than this cannot replace itself. Fetch the new one once, then update:
 

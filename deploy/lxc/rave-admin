@@ -706,7 +706,7 @@ prune() {
 #     not apply here (nothing recorded; it is looked at again next time), and
 #     anything else when it failed.
 MIGRATIONS_STATE=$CONF_DIR/config-migrations
-MIGRATIONS=(dovecot-rave-flags caddy-real-ip dovecot-rave-proxy)
+MIGRATIONS=(dovecot-rave-flags caddy-real-ip dovecot-rave-proxy rave-service-proxy-password)
 CADDYFILE=$ROOT/etc/caddy/Caddyfile
 
 # The text install.sh writes too (in its dovecot.conf and rave-flags.sieve
@@ -974,11 +974,52 @@ env_value() {
     -e 's/^[[:space:]]*"\(.*\)"[[:space:]]*$/\1/' -e "s/^[[:space:]]*'\(.*\)'[[:space:]]*$/\1/"
 }
 
+# The login whose list is in place in the directory $1 (empty: none).
+proxy_list_login() {
+  [[ -f $1/proxy-imap ]] || return 0
+  head -n 1 "$1/proxy-imap" | cut -d: -f1
+}
+
+# A Dovecot that runs gets the new settings in new processes only, its
+# running ones stopped: after a reload, an IMAP connection opened before it
+# is still served by the old login and auth processes with the old settings,
+# and those read the login list afresh, so a login handed on newly would go
+# out there with the previous login's user and password. A restart ends
+# every connection (mail programs and Rave connect again).
+restart_dovecot() {
+  systemctl is-active -q dovecot 2>/dev/null || return 0
+  if systemctl restart dovecot; then
+    mlog "restarted Dovecot"
+  else
+    note "Dovecot did not restart (journalctl -u dovecot)"
+    return 1
+  fi
+}
+
+# After a refused change, with the previous settings back in place: Dovecot
+# reloaded, or started when the failed restart left it stopped ($1: 1 when it
+# ran before).
+dovecot_back() {
+  if systemctl is-active -q dovecot 2>/dev/null; then
+    systemctl reload dovecot 2>/dev/null || systemctl restart dovecot
+  elif (($1)); then
+    systemctl start dovecot
+  fi
+}
+
+# Left by a rave-admin mail-proxy that stops early (removed on exit): the new
+# settings (with the password) and the copies of the old ones.
+MAIL_PROXY_LEFTOVERS=()
+remove_mail_proxy_leftovers() {
+  ((${#MAIL_PROXY_LEFTOVERS[@]} == 0)) || rm -rf -- "${MAIL_PROXY_LEFTOVERS[@]}"
+}
+
 # rave-admin mail-proxy: write $DOVECOT_DIR/rave-proxy.conf from MAIL_PROXY_*
-# in rave.env (only a comment without MAIL_PROXY_LOGIN), check it, reload
-# Dovecot and restart Rave (which reads MAIL_PROXY_LOGIN too).
+# in rave.env (only a comment without MAIL_PROXY_LOGIN), check it, load it
+# into Dovecot and restart Rave (which reads MAIL_PROXY_LOGIN too).
 cmd_mail_proxy() {
   local conf=$DOVECOT_DIR/rave-proxy.conf main=$DOVECOT_DIR/dovecot.conf tmp backup="" v
+  local lists=$DOVECOT_DIR/rave-proxy old_lists="" old_login new_login switch=0 was_active=0
   [[ -f $RAVE_ENV ]] || die "no $RAVE_ENV (run install.sh)"
   grep -Eq '^[[:space:]]*!include_try[[:space:]]+/etc/dovecot/rave-proxy.conf' "$main" 2>/dev/null ||
     die "$main does not include rave-proxy.conf yet: rave-admin migrate"
@@ -989,47 +1030,65 @@ cmd_mail_proxy() {
   if [[ -n $MAIL_PROXY_LOGIN ]] && ! grep -qixF -- "$MAIL_PROXY_LOGIN" < <(cut -d: -f1 "$PASSWD" 2>/dev/null); then
     die "MAIL_PROXY_LOGIN=$MAIL_PROXY_LOGIN is not a user here (rave-admin list). It is the login on this server; the login on the other server is MAIL_PROXY_USER. Nothing changed."
   fi
+  trap remove_mail_proxy_leftovers EXIT
   tmp=$(mktemp "$DOVECOT_DIR/.rave-proxy.conf.XXXXXX")
+  MAIL_PROXY_LEFTOVERS+=("$tmp")
   chmod 0600 "$tmp"
   if ! {
     echo "# Written by rave-admin mail-proxy from MAIL_PROXY_* in $RAVE_ENV; edit that file and run it again."
     rave_mail_proxy "$DOVECOT_DIR/rave-proxy"
   } >"$tmp"; then
-    rm -f "$tmp"
     die "MAIL_PROXY_* in $RAVE_ENV (above); nothing changed"
   fi
-  # In this order, so a login is never handed on with settings made for
-  # another one: the old list goes first (no one is handed on meanwhile),
-  # then the settings are written, checked and loaded, and the new list comes
-  # last. A refusal puts the settings and the old list back.
-  local lists=$DOVECOT_DIR/rave-proxy old_lists
-  old_lists=$(mktemp -d "$DOVECOT_DIR/.rave-proxy.lists.XXXXXX")
-  cp -p "$lists"/proxy-* "$old_lists"/ 2>/dev/null || true
+  # Another login handed on (or none, or one where there was none): the old
+  # list goes first (no one is handed on meanwhile), then the settings are
+  # written, checked and loaded with a restart (restart_dovecot), and the new
+  # list comes last, so a login is never handed on with settings made for
+  # another one. The same login with another password, host, port or TLS:
+  # its list stays, so it never reaches its local mailbox meanwhile (mail
+  # fetched for it would land there), and a reload is enough. A refusal puts
+  # the previous settings back and loads them, and only then the old list.
+  old_login=$(proxy_list_login "$lists")
+  new_login=${MAIL_PROXY_LOGIN,,}
+  [[ $old_login == "$new_login" ]] || switch=1
+  systemctl is-active -q dovecot 2>/dev/null && was_active=1
+  if ((switch)) && compgen -G "$lists/proxy-*" >/dev/null; then
+    old_lists=$(mktemp -d "$DOVECOT_DIR/.rave-proxy.lists.XXXXXX")
+    MAIL_PROXY_LEFTOVERS+=("$old_lists")
+    cp -p "$lists"/proxy-* "$old_lists"/ || die "could not copy $lists aside; nothing changed"
+  fi
   if [[ -f $conf ]]; then
     backup=$(mktemp "$DOVECOT_DIR/.rave-proxy.conf.before.XXXXXX")
-    cp -p "$conf" "$backup"
+    MAIL_PROXY_LEFTOVERS+=("$backup")
+    cp -p "$conf" "$backup" || die "could not copy $conf aside; nothing changed"
   fi
-  rm -f "$lists"/proxy-*
+  if ((switch)); then rm -f "$lists"/proxy-*; fi
   mv -f "$tmp" "$conf"
-  local refused=""
+  local refused="" loaded=0
   if ! doveconf -c "$main" -n >/dev/null; then
     refused="Dovecot does not accept the proxy settings (doveconf -n)"
-  elif ! reload_dovecot; then
-    refused="Dovecot did not take the new settings"
+  elif ((switch)) && ! restart_dovecot; then
+    refused="Dovecot did not take the new settings" loaded=1
+  elif ((!switch)) && ! reload_dovecot; then
+    refused="Dovecot did not take the new settings" loaded=1
   fi
   if [[ -n $refused ]]; then
     if [[ -n $backup ]]; then mv -f "$backup" "$conf"; else rm -f "$conf"; fi
-    if compgen -G "$old_lists/proxy-*" >/dev/null; then
+    # Settings doveconf refused never reached Dovecot: nothing to load.
+    if ((loaded)) && ! dovecot_back "$was_active"; then
+      ((switch)) &&
+        die "$refused, nor the previous ones (journalctl -u dovecot). They are back in $conf, but no login is handed on until Dovecot runs: then run rave-admin mail-proxy again"
+      die "$refused, nor the previous ones (journalctl -u dovecot); they are back in $conf"
+    fi
+    if [[ -n $old_lists ]]; then
       mkdir -p "$lists"
       cp -p "$old_lists"/proxy-* "$lists"/
     fi
-    rm -rf "$old_lists"
-    reload_dovecot >/dev/null 2>&1 || true
     die "$refused; the previous ones are back"
   fi
-  rm -rf "$old_lists"
-  [[ -n $backup ]] && rm -f "$backup"
-  rave_mail_proxy_list "$lists"
+  if ((switch)); then rave_mail_proxy_list "$lists"; fi
+  remove_mail_proxy_leftovers
+  trap - EXIT
   if [[ -n $MAIL_PROXY_LOGIN ]]; then
     echo "IMAP logins of ${MAIL_PROXY_LOGIN,,} are handed on to $MAIL_PROXY_HOST as $MAIL_PROXY_USER."
     echo "If Rave has the local mailbox cached for that login, once: rave-admin reset-mail ${MAIL_PROXY_LOGIN,,}"
@@ -1097,6 +1156,33 @@ migrate_dovecot_rave_proxy() {
     return 1
   fi
   mlog "$conf includes rave-proxy.conf (MAIL_PROXY_*, rave-admin mail-proxy; the file before: $backup)"
+  return 0
+}
+
+# After 0.9.1: Rave does not get MAIL_PROXY_PASSWORD (Dovecot's). install.sh
+# writes UnsetEnvironment=MAIL_PROXY_PASSWORD into rave.service; an install
+# from before gets it as a drop-in (update does not rewrite the unit).
+SYSTEMD_DIR=$ROOT/etc/systemd/system
+migrate_rave_service_proxy_password() {
+  local unit=$SYSTEMD_DIR/rave.service dir=$SYSTEMD_DIR/rave.service.d
+  local dropin=$dir/mail-proxy-password.conf
+  [[ -f $unit ]] || return 3
+  grep -qx 'UnsetEnvironment=MAIL_PROXY_PASSWORD' "$unit" && return 0
+  if ! grep -qx 'UnsetEnvironment=MAIL_PROXY_PASSWORD' "$dropin" 2>/dev/null; then
+    mkdir -p "$dir"
+    cat >"$dropin.new" <<'EOF'
+# Written by rave-admin (configuration change rave-service-proxy-password).
+# MAIL_PROXY_PASSWORD in rave.env is Dovecot's (rave-admin mail-proxy), not Rave's.
+[Service]
+UnsetEnvironment=MAIL_PROXY_PASSWORD
+EOF
+    mv -f "$dropin.new" "$dropin"
+  fi
+  # Also when the file was there already: a run stopped before the restart.
+  systemctl daemon-reload || return 1
+  # Only when it runs: a stopped Rave gets it at its next start.
+  systemctl try-restart rave || return 1
+  mlog "$dropin: Rave no longer gets MAIL_PROXY_PASSWORD (restarted if it ran)"
   return 0
 }
 

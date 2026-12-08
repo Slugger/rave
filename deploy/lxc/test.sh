@@ -45,7 +45,21 @@ EOF
 cat >"$BIN/systemctl" <<'EOF'
 #!/usr/bin/env bash
 echo "systemctl $*" >>"$FAKE_LOG"
-[[ ${FAKE_RELOAD_FAIL:-0} == 1 && ( $1 == reload || $1 == restart ) ]] && exit 1
+# FAKE_DOWN: a file that exists while Dovecot is stopped (a failed restart
+# stops it, a start starts it).
+case "$1 ${!#}" in
+  "is-active dovecot") [[ -n ${FAKE_DOWN:-} && -e $FAKE_DOWN ]] && exit 3 ;;
+  "reload dovecot" | "restart dovecot" | "start dovecot")
+    [[ -n ${FAKE_LIST_DIR:-} ]] && echo "lists at $1: $(ls "$FAKE_LIST_DIR" 2>/dev/null | tr '\n' ' ')" >>"$FAKE_LOG" ;;
+esac
+if [[ ${FAKE_RELOAD_FAIL:-0} == 1 && ( $1 == reload || $1 == restart ) ]]; then
+  [[ $1 == restart && -n ${FAKE_DOWN:-} ]] && touch "$FAKE_DOWN"
+  exit 1
+fi
+if [[ $1 == start && ${!#} == dovecot ]]; then
+  [[ ${FAKE_START_FAIL:-0} == 1 ]] && exit 1
+  [[ -n ${FAKE_DOWN:-} ]] && rm -f "$FAKE_DOWN"
+fi
 exit 0
 EOF
 cat >"$BIN/systemd-run" <<'EOF'
@@ -286,7 +300,7 @@ check "proxy: the user without its quotes" grep -qx '    destuser = "anna@provid
 check "proxy: the password escaped for Dovecot" grep -qxF '    pass = "p%%{x} \"q\" \\b"' "$PROXY"
 check "proxy: the list per protocol" grep -qx "  passwd_file_path = $ROOT/etc/dovecot/rave-proxy/proxy-%{protocol}" "$PROXY"
 check "proxy: root-only" test "$(stat -c %a "$PROXY")" = 600
-check "proxy: validated and reloaded" bash -c "grep -q '^doveconf -c $CONF -n' '$LOG' && grep -q '^systemctl reload dovecot' '$LOG'"
+check "proxy: validated and restarted (a login newly handed on)" bash -c "grep -q '^doveconf -c $CONF -n' '$LOG' && grep -q '^systemctl restart dovecot' '$LOG' && ! grep -q '^systemctl reload dovecot' '$LOG'"
 check "proxy: says what to do about the cache" grep -q 'rave-admin reset-mail anna@own.example' "$TMP/out"
 
 s10=$(sum "$PROXY")
@@ -295,8 +309,15 @@ check "proxy, bad value: refused" bash -c "! RAVE_ADMIN_ROOT='$ROOT' bash '$ADMI
 check "proxy, bad value: nothing changed" test "$s10" = "$(sum "$PROXY")"
 check "proxy, bad value: the list kept" test -s "$ROOT/etc/dovecot/rave-proxy/proxy-imap"
 sed -i 's/^MAIL_PROXY_TLS=plain$/MAIL_PROXY_TLS=starttls/' "$ROOT/etc/rave/rave.env"
-check "proxy, STARTTLS: runs" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-proxy --no-restart >/dev/null 2>&1"
+# The same login: its list stays while the settings change, and a reload does.
+LISTS=$ROOT/etc/dovecot/rave-proxy
+: >"$LOG"
+check "proxy, STARTTLS: runs" bash -c "FAKE_LIST_DIR='$LISTS' RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-proxy --no-restart >/dev/null 2>&1"
 check "proxy, STARTTLS: port 143" bash -c "grep -qx '    port = 143' '$PROXY' && grep -qx '    starttls = yes' '$PROXY'"
+check "proxy, same login: its list stays while checking" grep -qx 'lists while checking: proxy-imap ' "$LOG"
+check "proxy, same login: reloaded with its list in place" grep -qx 'lists at reload: proxy-imap ' "$LOG"
+check "proxy, same login: not restarted" bash -c "! grep -q '^systemctl restart dovecot' '$LOG'"
+check "proxy, same login: the list" test "$(cat "$LISTS/proxy-imap")" = 'anna@own.example::::::'
 
 echo 'MAIL_PROXY_PASSWORD=x' >>"$ROOT/etc/rave/rave.env"
 check "proxy, refused by Dovecot: fails" bash -c "! FAKE_DOVECONF_FAIL=1 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-proxy --no-restart >/dev/null 2>&1"
@@ -304,7 +325,6 @@ check "proxy, refused by Dovecot: the previous file is back" grep -q 'starttls =
 check "proxy, refused by Dovecot: no leftovers" bash -c "! ls '$ROOT'/etc/dovecot/.rave-proxy* 2>/dev/null"
 
 # Another login: never handed on with the settings made for the previous one.
-LISTS=$ROOT/etc/dovecot/rave-proxy
 echo 'bob@own.example:{ARGON2ID}x::::::' >>"$ROOT/etc/dovecot/auth/passwd"
 sed -i '/^MAIL_PROXY_PASSWORD=x$/d' "$ROOT/etc/rave/rave.env"
 echo 'MAIL_PROXY_LOGIN=bob@own.example' >>"$ROOT/etc/rave/rave.env"
@@ -314,16 +334,68 @@ check "proxy, another login refused by Dovecot: fails" bash -c "! FAKE_LIST_DIR=
 check "proxy, another login refused by Dovecot: no list while checking" grep -qx 'lists while checking: ' "$LOG"
 check "proxy, another login refused by Dovecot: the previous login's list is back" test "$(cat "$LISTS/proxy-imap")" = 'anna@own.example::::::'
 check "proxy, another login refused by Dovecot: its settings too" test "$s11" = "$(sum "$PROXY")"
-check "proxy, reload fails: fails" bash -c "! FAKE_RELOAD_FAIL=1 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-proxy --no-restart >'$TMP/out' 2>&1"
-check "proxy, reload fails: says so" grep -q 'did not take the new settings; the previous ones are back' "$TMP/out"
-check "proxy, reload fails: the previous login's list is back" test "$(cat "$LISTS/proxy-imap")" = 'anna@own.example::::::'
-check "proxy, reload fails: its settings too" test "$s11" = "$(sum "$PROXY")"
-check "proxy, reload fails: no leftovers" bash -c "! ls -d '$ROOT'/etc/dovecot/.rave-proxy* 2>/dev/null"
+# The old list cannot be copied aside: nothing changes, nothing is left.
+mkdir "$LISTS/proxy-x"
+check "proxy, old list not copied: fails" bash -c "! RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-proxy --no-restart >'$TMP/out' 2>&1"
+check "proxy, old list not copied: says nothing changed" grep -q 'nothing changed' "$TMP/out"
+check "proxy, old list not copied: the list kept" test "$(cat "$LISTS/proxy-imap")" = 'anna@own.example::::::'
+check "proxy, old list not copied: the settings kept" test "$s11" = "$(sum "$PROXY")"
+check "proxy, old list not copied: no leftovers (the new settings hold the password)" bash -c "! ls -d '$ROOT'/etc/dovecot/.rave-proxy* 2>/dev/null"
+rmdir "$LISTS/proxy-x"
+# The restart fails and leaves Dovecot stopped: started with the previous
+# settings, and only then the previous login's list.
+DOWN=$TMP/dovecot-down
+: >"$LOG"
+check "proxy, restart fails: fails" bash -c "! FAKE_DOWN='$DOWN' FAKE_LIST_DIR='$LISTS' FAKE_RELOAD_FAIL=1 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-proxy --no-restart >'$TMP/out' 2>&1"
+check "proxy, restart fails: says so" grep -q 'did not take the new settings; the previous ones are back' "$TMP/out"
+check "proxy, restart fails: restarted, not reloaded (another login)" bash -c "grep -q '^systemctl restart dovecot' '$LOG' && ! grep -q '^systemctl reload dovecot' '$LOG'"
+check "proxy, restart fails: Dovecot started again" bash -c "grep -q '^systemctl start dovecot' '$LOG' && test ! -e '$DOWN'"
+check "proxy, restart fails: no list until it runs with the previous settings" grep -qx 'lists at start: ' "$LOG"
+check "proxy, restart fails: the previous login's list is back" test "$(cat "$LISTS/proxy-imap")" = 'anna@own.example::::::'
+check "proxy, restart fails: its settings too" test "$s11" = "$(sum "$PROXY")"
+check "proxy, restart fails: no leftovers" bash -c "! ls -d '$ROOT'/etc/dovecot/.rave-proxy* 2>/dev/null"
+# Dovecot takes neither the new settings nor the previous ones: the old list
+# stays away, and the message says so.
+: >"$LOG"
+check "proxy, nothing loads: fails" bash -c "! FAKE_DOWN='$DOWN' FAKE_START_FAIL=1 FAKE_RELOAD_FAIL=1 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-proxy --no-restart >'$TMP/out' 2>&1"
+check "proxy, nothing loads: says so" bash -c "grep -q 'nor the previous ones' '$TMP/out' && ! grep -q 'the previous ones are back' '$TMP/out'"
+check "proxy, nothing loads: tried to start it" grep -q '^systemctl start dovecot' "$LOG"
+check "proxy, nothing loads: no login handed on" bash -c "! ls '$LISTS'/proxy-* 2>/dev/null"
+check "proxy, nothing loads: the previous settings in place" test "$s11" = "$(sum "$PROXY")"
+check "proxy, nothing loads: no leftovers" bash -c "! ls -d '$ROOT'/etc/dovecot/.rave-proxy* 2>/dev/null"
+rm -f "$DOWN"
+# Dovecot keeps running but refuses the reload and the restart: not "back".
+echo 'anna@own.example::::::' >"$LISTS/proxy-imap"
+check "proxy, running Dovecot refuses: fails" bash -c "! FAKE_RELOAD_FAIL=1 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-proxy --no-restart >'$TMP/out' 2>&1"
+check "proxy, running Dovecot refuses: says so" grep -q 'nor the previous ones' "$TMP/out"
+check "proxy, running Dovecot refuses: no login handed on" bash -c "! ls '$LISTS'/proxy-* 2>/dev/null"
+echo 'anna@own.example::::::' >"$LISTS/proxy-imap"
 : >"$LOG"
 check "proxy, another login: runs" bash -c "FAKE_LIST_DIR='$LISTS' RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-proxy --no-restart >/dev/null 2>&1"
 check "proxy, another login: no list while checking" grep -qx 'lists while checking: ' "$LOG"
-check "proxy, another login: the new list after the reload" bash -c "grep -q '^systemctl reload dovecot' '$LOG' && test \"\$(cat '$LISTS/proxy-imap')\" = 'bob@own.example::::::'"
+check "proxy, another login: restarted without a list" grep -qx 'lists at restart: ' "$LOG"
+check "proxy, another login: not just reloaded" bash -c "! grep -q '^systemctl reload dovecot' '$LOG'"
+check "proxy, another login: the new list after the restart" test "$(cat "$LISTS/proxy-imap")" = 'bob@own.example::::::'
 check "proxy, another login: its list root-only" test "$(stat -c %a "$LISTS/proxy-imap")" = 600
+# Only the password changes: the list stays throughout.
+echo 'MAIL_PROXY_PASSWORD=new' >>"$ROOT/etc/rave/rave.env"
+: >"$LOG"
+check "proxy, new password: runs" bash -c "FAKE_LIST_DIR='$LISTS' RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-proxy --no-restart >/dev/null 2>&1"
+check "proxy, new password: written" grep -qx '    pass = "new"' "$PROXY"
+check "proxy, new password: the list stays while checking and loading" bash -c "grep -qx 'lists while checking: proxy-imap ' '$LOG' && grep -qx 'lists at reload: proxy-imap ' '$LOG'"
+check "proxy, new password: a reload is enough" bash -c "! grep -q '^systemctl restart dovecot' '$LOG'"
+# The same login, Dovecot refuses the reload and stops: started again with the
+# previous settings; the list was never away.
+s13=$(sum "$PROXY")
+echo 'MAIL_PROXY_PASSWORD=newer' >>"$ROOT/etc/rave/rave.env"
+: >"$LOG"
+check "proxy, new password refused: fails" bash -c "! FAKE_DOWN='$DOWN' FAKE_LIST_DIR='$LISTS' FAKE_RELOAD_FAIL=1 RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-proxy --no-restart >'$TMP/out' 2>&1"
+check "proxy, new password refused: says the previous ones are back" grep -q 'the previous ones are back' "$TMP/out"
+check "proxy, new password refused: they are" test "$s13" = "$(sum "$PROXY")"
+check "proxy, new password refused: started again with its list" grep -qx 'lists at start: proxy-imap ' "$LOG"
+check "proxy, new password refused: the list never left" bash -c "! grep -qE '^lists (while checking|at [a-z]+): $' '$LOG'"
+rm -f "$DOWN"
+sed -i '/^MAIL_PROXY_PASSWORD=newer$/d' "$ROOT/etc/rave/rave.env"
 
 s12=$(sum "$PROXY")
 echo 'MAIL_PROXY_LOGIN=anna@provider.example' >>"$ROOT/etc/rave/rave.env"
@@ -332,7 +404,9 @@ check "proxy, not a login here: says which is which" grep -q 'the login on the o
 check "proxy, not a login here: nothing changed" test "$s12" = "$(sum "$PROXY")"
 
 echo 'MAIL_PROXY_LOGIN=' >>"$ROOT/etc/rave/rave.env"
+: >"$LOG"
 check "proxy off: runs" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' mail-proxy --no-restart >/dev/null 2>&1"
+check "proxy off: Dovecot restarted (handed-on connections end)" grep -q '^systemctl restart dovecot' "$LOG"
 check "proxy off: only the comment" test "$(grep -vc '^#' "$PROXY")" = 0
 check "proxy off: the list is gone" bash -c "! ls '$ROOT'/etc/dovecot/rave-proxy/proxy-* 2>/dev/null"
 
@@ -385,6 +459,39 @@ check "update, no download: rave-admin kept" test "$s6" = "$(sum "$ROOT/usr/loca
 
 # --- Rave does not get MAIL_PROXY_PASSWORD (Dovecot's) ---------------------------------
 check "install.sh: rave.service unsets MAIL_PROXY_PASSWORD" grep -qx 'UnsetEnvironment=MAIL_PROXY_PASSWORD' "$HERE/install.sh"
+check "rave-admin's tools run without it" grep -q -- '-p UnsetEnvironment=MAIL_PROXY_PASSWORD "$BIN"' "$ADMIN"
+new_root service
+mkdir -p "$ROOT/etc/systemd/system"
+UNIT=$ROOT/etc/systemd/system/rave.service
+DROPIN=$ROOT/etc/systemd/system/rave.service.d/mail-proxy-password.conf
+printf '[Service]\nEnvironmentFile=/etc/rave/rave.env\n' >"$UNIT"
+check "service: migrate runs" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' migrate >'$TMP/out' 2>&1"
+check "service: a drop-in unsets it" bash -c "grep -qx '\[Service\]' '$DROPIN' && grep -qx 'UnsetEnvironment=MAIL_PROXY_PASSWORD' '$DROPIN'"
+check "service: the unit itself unchanged" test "$(cat "$UNIT")" = "$(printf '[Service]\nEnvironmentFile=/etc/rave/rave.env')"
+check "service: systemd reloaded, then Rave restarted if it ran" bash -c "grep -E '^systemctl (daemon-reload|try-restart rave)' '$LOG' | paste -sd' ' | grep -qx 'systemctl daemon-reload systemctl try-restart rave'"
+check "service: recorded" grep -q '^rave-service-proxy-password ' "$ROOT/etc/rave/config-migrations"
+s14=$(sum "$DROPIN")
+: >"$LOG"
+check "service again: runs" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' migrate >/dev/null 2>&1"
+check "service again: no restart" bash -c "! grep -qE 'daemon-reload|try-restart' '$LOG'"
+check "service again: drop-in unchanged" test "$s14" = "$(sum "$DROPIN")"
+# Not recorded, the drop-in there already (a run stopped before the restart):
+# not written again, but loaded.
+sed -i '/^rave-service-proxy-password /d' "$ROOT/etc/rave/config-migrations"
+: >"$LOG"
+check "service, drop-in there: runs" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' migrate >/dev/null 2>&1"
+check "service, drop-in there: unchanged" test "$s14" = "$(sum "$DROPIN")"
+check "service, drop-in there: loaded" grep -q '^systemctl daemon-reload' "$LOG"
+new_root service-new
+mkdir -p "$ROOT/etc/systemd/system"
+printf '[Service]\nUnsetEnvironment=MAIL_PROXY_PASSWORD\n' >"$ROOT/etc/systemd/system/rave.service"
+check "service, new install: runs" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' migrate >/dev/null 2>&1"
+check "service, new install: no drop-in" test ! -e "$ROOT/etc/systemd/system/rave.service.d"
+check "service, new install: no restart" bash -c "! grep -qE 'daemon-reload|try-restart' '$LOG'"
+check "service, new install: recorded" grep -q '^rave-service-proxy-password ' "$ROOT/etc/rave/config-migrations"
+new_root service-none
+check "service, no unit: runs" bash -c "RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' migrate >/dev/null 2>&1"
+check "service, no unit: not recorded" bash -c "! grep -q '^rave-service-proxy-password ' '$ROOT/etc/rave/config-migrations'"
 # --- rave-admin update --file: a package built elsewhere, the same way ---------------
 new_root update-file
 O=$ROOT/opt/rave
