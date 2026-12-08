@@ -21,7 +21,26 @@ const BASE = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
 export const metadata: Metadata = {
   title: "Rave",
-  description: "A modern email client built with Rust and Next.js",
+  description:
+    "Self-hosted webmail with search as you type, every address in one inbox, and an app for phone and desktop.",
+  // Link previews (Slack, chat apps, social sites). Absolute, as scrapers need,
+  // and the same picture for every install: the project's own.
+  openGraph: {
+    type: "website",
+    siteName: "Rave",
+    title: "Rave – all your email addresses in one self-hosted inbox",
+    description:
+      "Self-hosted webmail with search as you type, every address in one inbox, and an app for phone and desktop.",
+    images: [
+      {
+        url: "https://rave.sensnology.se/assets/img/social.png",
+        width: 1280,
+        height: 640,
+        alt: "Rave: blazingly fast webmail for all your email addresses",
+      },
+    ],
+  },
+  twitter: { card: "summary_large_image" },
   manifest: `${BASE}/manifest.webmanifest`,
   // New URLs (not /favicon.ico) so browsers drop the old cached icon.
   icons: {
