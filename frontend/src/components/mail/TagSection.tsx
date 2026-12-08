@@ -175,7 +175,8 @@ export function TagSection() {
         <span className="flex-1 truncate text-left" title={`${tag.name} · ${t("imapKeyword", { keyword: tag.keyword })}`}>
           {node.label}
         </span>
-        {tag.message_count > 0 && <span className="text-xs text-muted-foreground">{tag.message_count}</span>}
+        {/* Unread messages with the tag, like a folder's unread count. */}
+        {tag.unread_count > 0 && <span className="text-xs text-muted-foreground">{tag.unread_count}</span>}
         <span
           role="button"
           tabIndex={-1}

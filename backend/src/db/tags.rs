@@ -24,6 +24,8 @@ pub struct Tag {
     /// The IMAP keyword that stands for this tag on the server.
     pub keyword: String,
     pub message_count: i64,
+    /// Messages with the tag that are not read (the sidebar badge).
+    pub unread_count: i64,
     /// Listed in the sidebar (Settings → Tags can hide it there).
     pub show_in_sidebar: bool,
     pub created_at: String,
@@ -188,27 +190,41 @@ pub fn tag_ids_for_keywords<'a>(
     Ok(all_tags(conn)?.into_iter().map(|t| (t.keyword.to_ascii_lowercase(), t.id)).collect())
 }
 
-/// Message counts per tag keyword (lowercase) over the whole cache, with the
-/// keyword as the server spells it. Reads each distinct flag list once.
-fn keyword_counts(conn: &Connection) -> Result<HashMap<String, (String, i64)>, String> {
+/// Message counts per tag keyword (lowercase) over the whole cache: the
+/// keyword as the server spells it, all messages and unread ones. Reads each
+/// distinct flag list once.
+fn keyword_counts(conn: &Connection) -> Result<HashMap<String, KeywordCount>, String> {
     let mut stmt = conn
         .prepare("SELECT flags, COUNT(*) FROM messages WHERE flags <> '' GROUP BY flags")
         .map_err(|e| format!("Failed to prepare keyword scan: {e}"))?;
     let rows = stmt
         .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
         .map_err(|e| format!("Failed to scan flags: {e}"))?;
-    let mut counts: HashMap<String, (String, i64)> = HashMap::new();
+    let mut counts: HashMap<String, KeywordCount> = HashMap::new();
     for row in rows {
         let (flags, n) = row.map_err(|e| format!("Failed to read flags: {e}"))?;
+        let unread = !tag_keywords::split_flags(&flags).any(|f| f.eq_ignore_ascii_case("\\Seen"));
         let mut seen = HashSet::new();
         for kw in tag_keywords::split_flags(&flags).filter(|f| tag_keywords::is_tag_keyword(f)) {
             let lower = kw.to_ascii_lowercase();
             if seen.insert(lower.clone()) {
-                counts.entry(lower).or_insert_with(|| (kw.to_string(), 0)).1 += n;
+                let entry = counts.entry(lower).or_insert_with(|| KeywordCount { keyword: kw.to_string(), ..Default::default() });
+                entry.total += n;
+                if unread {
+                    entry.unread += n;
+                }
             }
         }
     }
     Ok(counts)
+}
+
+/// One keyword's counts in [`keyword_counts`].
+#[derive(Default)]
+struct KeywordCount {
+    keyword: String,
+    total: i64,
+    unread: i64,
 }
 
 /// Create tags for keywords other clients set that no tag has yet. Returns
@@ -254,20 +270,29 @@ pub fn ensure_tags_for_keywords<'a>(
 /// them. Cheap: one pass over the distinct flag lists.
 pub fn discover_keyword_tags(conn: &Connection) -> Result<bool, String> {
     let counts = keyword_counts(conn)?;
-    ensure_tags_for_keywords(conn, counts.values().map(|(kw, _)| kw.as_str()))
+    ensure_tags_for_keywords(conn, counts.values().map(|c| c.keyword.as_str()))
 }
 
 /// List all tags with their message counts. Also creates tags for keywords
 /// set by other clients.
 pub fn list_tags(conn: &Connection) -> Result<Vec<Tag>, String> {
     let counts = keyword_counts(conn)?;
-    ensure_tags_for_keywords(conn, counts.values().map(|(kw, _)| kw.as_str()))?;
-    let local: HashMap<String, i64> = {
+    ensure_tags_for_keywords(conn, counts.values().map(|c| c.keyword.as_str()))?;
+    // Local tags (folders whose server refuses keywords): unread when the
+    // cached message has no \Seen.
+    let local: HashMap<String, (i64, i64)> = {
         let mut stmt = conn
-            .prepare("SELECT tag_id, COUNT(*) FROM message_tags GROUP BY tag_id")
+            .prepare(
+                "SELECT mt.tag_id, COUNT(*),
+                        COALESCE(SUM(m.uid IS NOT NULL
+                            AND instr(',' || lower(replace(m.flags, ' ', ',')) || ',', ',\\seen,') = 0), 0)
+                 FROM message_tags mt
+                 LEFT JOIN messages m ON m.uid = mt.message_uid AND m.folder = mt.message_folder
+                 GROUP BY mt.tag_id",
+            )
             .map_err(|e| format!("Failed to prepare local counts: {e}"))?;
         let rows = stmt
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))
             .map_err(|e| format!("Failed to count local tags: {e}"))?;
         rows.collect::<Result<_, _>>().map_err(|e| format!("Failed to read count: {e}"))?
     };
@@ -289,14 +314,17 @@ pub fn list_tags(conn: &Connection) -> Result<Vec<Tag>, String> {
                 updated_at: row.get(5)?,
                 show_in_sidebar: row.get::<_, i64>(6)? != 0,
                 message_count: 0,
+                unread_count: 0,
             })
         })
         .map_err(|e| format!("Failed to query tags: {e}"))?;
     let mut tags = Vec::new();
     for row in rows {
         let mut tag = row.map_err(|e| format!("Failed to read tag row: {e}"))?;
-        tag.message_count = counts.get(&tag.keyword.to_ascii_lowercase()).map_or(0, |(_, n)| *n)
-            + local.get(&tag.id).copied().unwrap_or(0);
+        let remote = counts.get(&tag.keyword.to_ascii_lowercase());
+        let (local_total, local_unread) = local.get(&tag.id).copied().unwrap_or((0, 0));
+        tag.message_count = remote.map_or(0, |c| c.total) + local_total;
+        tag.unread_count = remote.map_or(0, |c| c.unread) + local_unread;
         tags.push(tag);
     }
     Ok(tags)
@@ -915,6 +943,9 @@ mod tests {
             tags.iter().map(|t| (t.name.as_str(), t.keyword.as_str(), t.message_count)).collect();
         assert_eq!(got, [("kund a", "kund_a", 2), ("möte", "m&apy-te", 1), ("To Do", "$label4", 2)]);
         assert_eq!(tags[2].color, "#3b82f6");
+        // Message 1 is read: it counts for To Do only in the total.
+        let unread: Vec<i64> = tags.iter().map(|t| t.unread_count).collect();
+        assert_eq!(unread, [2, 1, 1]);
         // Nothing new the second time.
         assert!(!discover_keyword_tags(&conn).unwrap());
     }
@@ -957,6 +988,14 @@ mod tests {
         add_tag_to_message(&conn, "t1", 1, "INBOX").unwrap();
         add_tag_to_message(&conn, "t1", 1, "INBOX").unwrap();
         assert_eq!(list_tags(&conn).unwrap()[0].message_count, 2);
+        assert_eq!(list_tags(&conn).unwrap()[0].unread_count, 2);
+        // Read stops counting as unread; unread again counts again.
+        conn.execute("UPDATE messages SET flags = '\\Seen' WHERE uid = 1", []).unwrap();
+        assert_eq!((list_tags(&conn).unwrap()[0].message_count, list_tags(&conn).unwrap()[0].unread_count), (2, 1));
+        conn.execute("UPDATE messages SET flags = 'urgent,\\Seen' WHERE uid = 2", []).unwrap();
+        assert_eq!(list_tags(&conn).unwrap()[0].unread_count, 0);
+        conn.execute("UPDATE messages SET flags = '' WHERE uid = 1", []).unwrap();
+        assert_eq!(list_tags(&conn).unwrap()[0].unread_count, 1);
         assert_eq!(get_message_tags(&conn, 1, "INBOX").unwrap()[0].id, "t1");
         let urgent = tag_ref(&conn, "t1");
         assert_eq!(get_messages_by_tag(&conn, &urgent, 0, 10).unwrap().len(), 2);

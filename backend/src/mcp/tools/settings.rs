@@ -105,7 +105,7 @@ pub(super) async fn list_tags(ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
     let v = answer(routes::tags::list_tags_handler(Extension(ctx.session.clone()), Extension(ctx.services.db_pool_manager.clone())).await).await?;
     let rows: Vec<Value> = v["tags"]
         .as_array()
-        .map(|t| t.iter().map(|t| json!({ "name": t["name"], "color": t["color"], "messages": t["message_count"] })).collect())
+        .map(|t| t.iter().map(|t| json!({ "name": t["name"], "color": t["color"], "messages": t["message_count"], "unread": t["unread_count"] })).collect())
         .unwrap_or_default();
     let count = rows.len();
     Ok(ToolOutput { text: user_configured(&format!("{count} tags."), &json!({ "tags": rows })), count: Some(count as i64), detail: None })

@@ -23,6 +23,12 @@ version may change configuration or behaviour. Details of each change are in
   is handed on to (`MAIL_PROXY_USER`) would fetch every message into itself: Rave switches its
   receiving off at start and greys the switch out; sending and its addresses stay.
 
+### Changed
+
+- A tag's badge in the folder list counts its unread messages, like a folder's: a tagged message
+  stops counting when it is read and counts again when marked unread (single, bulk, swipe and
+  "Mark all as read"). Settings → Tags keeps the total.
+
 ### Fixed
 
 - Open tagged messages and apply bulk actions from their actual folders, including when an

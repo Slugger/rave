@@ -110,9 +110,10 @@ More in [attachment search](attachment-search.md).
 ### Tags and the archive
 
 - Tags are IMAP keywords, so other mail programs see them. They sit as a tree in the folder list
-  ("/" in a name makes a branch), with a colour and a count each. A tag can show messages from
-  several folders. Open messages or select them and use bulk actions directly from the tag list.
-- Settings → Tags renames, recolours, merges and hides them in the sidebar.
+  ("/" in a name makes a branch), with a colour and, like a folder, a count of its unread
+  messages. A tag can show messages from several folders. Open messages or select them and use bulk actions directly from the tag list.
+- Settings → Tags lists every tag with its total message count, and renames, recolours, merges and
+  hides them in the sidebar.
 - A folder tree can be archived as tags: the messages are tagged with the folder's path, moved
   to the archive folder and the empty folders deleted; each tag can be restored as a folder.
 - A big archive folder by year: the years sit under it in the folder list with their counts, and

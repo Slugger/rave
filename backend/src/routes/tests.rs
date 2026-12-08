@@ -5653,6 +5653,8 @@
         let (_, tags) = t.call("GET", "/api/tags", None).await;
         assert_eq!(tags["tags"][0]["keyword"], "kund_a");
         assert_eq!(tags["tags"][0]["message_count"], 1);
+    // The tagged message is read: no unread badge.
+    assert_eq!(tags["tags"][0]["unread_count"], 0);
 
         // Untag.
         let (status, _) = t.call("DELETE", &format!("/api/tags/{id}/messages/{}/1", t.folder_id), None).await;

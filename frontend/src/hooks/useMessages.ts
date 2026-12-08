@@ -274,8 +274,11 @@ export function useUpdateFlags() {
     },
     onSuccess: (_data, { folder, flags }, context) => {
       void queryClient.invalidateQueries({ queryKey: ["tag-messages"] });
-      // The unread counts of the archive's years (if shown).
-      if (flags.includes("\\Seen")) void queryClient.invalidateQueries({ queryKey: folderYearsKey(folder) });
+      if (flags.includes("\\Seen")) {
+        // The unread counts of the archive's years (if shown) and of the tags.
+        void queryClient.invalidateQueries({ queryKey: folderYearsKey(folder) });
+        void queryClient.invalidateQueries({ queryKey: ["tags"] });
+      }
       // A message not in the caches could not be patched there.
       if (!context?.foldersPatched) void queryClient.invalidateQueries({ queryKey: ["folders"] });
       if (!context?.inList) void queryClient.invalidateQueries({ queryKey: ["messages", folder] });
@@ -285,6 +288,7 @@ export function useUpdateFlags() {
       void queryClient.invalidateQueries({ queryKey: ["messages", folder] });
       void queryClient.invalidateQueries({ queryKey: ["message", folder, uid] });
       void queryClient.invalidateQueries({ queryKey: ["folders"] });
+      void queryClient.invalidateQueries({ queryKey: ["tags"] });
     },
   });
 }
@@ -461,9 +465,11 @@ export function useBulkUpdateFlags() {
         flags,
         add,
       }),
-    onSuccess: (_, { folder, uids }) => {
+    onSuccess: (_, { folder, uids, flags }) => {
       for (const uid of uids) void queryClient.invalidateQueries({ queryKey: ["message", folder, uid] });
       void queryClient.invalidateQueries({ queryKey: ["tag-messages"] });
+      // The tags' unread counts.
+      if (flags.includes("\\Seen")) void queryClient.invalidateQueries({ queryKey: ["tags"] });
       queryClient.invalidateQueries({ queryKey: ["messages", folder] });
       queryClient.invalidateQueries({ queryKey: ["folders"] });
     },

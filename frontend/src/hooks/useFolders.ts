@@ -118,6 +118,8 @@ export function useMarkAllRead() {
     onSuccess: (_data, { folder }) => {
       queryClient.invalidateQueries({ queryKey: ["messages", folder] });
       queryClient.invalidateQueries({ queryKey: ["folders"] });
+      // The tags' unread counts.
+      queryClient.invalidateQueries({ queryKey: ["tags"] });
     },
   });
 }

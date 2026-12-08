@@ -6,12 +6,14 @@ import { useUiStore } from "@/stores/useUiStore";
 
 const { jobs } = vi.hoisted(() => ({ jobs: { current: [] as unknown[] } }));
 
-const tag = (id: string, name: string, message_count: number, show_in_sidebar = true) => ({
+const tag = (id: string, name: string, unread_count: number, show_in_sidebar = true) => ({
   id,
   name,
   color: "#22c55e",
   keyword: id,
-  message_count,
+  // The sidebar shows the unread count; the total is larger.
+  message_count: unread_count + 10,
+  unread_count,
   show_in_sidebar,
   created_at: "",
   updated_at: "",
@@ -25,7 +27,7 @@ vi.mock("@/hooks/useTags", () => ({
         tag("t2", "Car/Service", 4),
         tag("t3", "Travel/Rome", 1),
         tag("t4", "Old project", 30, false),
-        tag("t5", "Archive 2019", 12, false),
+        tag("t5", "Archive 2019", 0, false),
       ],
     },
     isLoading: false,
@@ -52,7 +54,7 @@ describe("sidebar tags", () => {
     useUiStore.setState({ activeTagId: null, viewMode: "mail", settingsTab: "" });
   });
 
-  it("shows only the tags kept in the sidebar, as a tree, with counts", () => {
+  it("shows only the tags kept in the sidebar, as a tree, with unread counts", () => {
     render(<TagSection />);
     expect(labels()).toEqual(["Car2", "Service4", "Travel", "Rome1"]);
     expect(screen.queryByText("Old project")).toBeNull();
@@ -61,7 +63,8 @@ describe("sidebar tags", () => {
   it("shows the hidden tags on request", () => {
     render(<TagSection />);
     fireEvent.click(screen.getByRole("button", { name: "Show all tags (2 hidden)…" }));
-    expect(labels()).toEqual(["Archive 201912", "Car2", "Service4", "Old project30", "Travel", "Rome1"]);
+    // Archive 2019 has only read messages: no badge (not its total of 10).
+    expect(labels()).toEqual(["Archive 2019", "Car2", "Service4", "Old project30", "Travel", "Rome1"]);
     fireEvent.click(screen.getByRole("button", { name: "Show fewer tags" }));
     expect(screen.queryByText("Old project")).toBeNull();
   });

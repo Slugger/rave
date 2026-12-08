@@ -9,6 +9,10 @@ export type Tag = { id: string, name: string, color: string,
  */
 keyword: string, message_count: number, 
 /**
+ * Messages with the tag that are not read (the sidebar badge).
+ */
+unread_count: number, 
+/**
  * Listed in the sidebar (Settings → Tags can hide it there).
  */
 show_in_sidebar: boolean, created_at: string, updated_at: string, };

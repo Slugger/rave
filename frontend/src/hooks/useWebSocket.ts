@@ -180,6 +180,8 @@ export function useWebSocket(onEvent?: (event: MailEvent) => void) {
                 scheduleInvalidation(mailEvent.data.folder);
               }
               scheduleInvalidation("folders");
+              // Read/unread elsewhere changes the tags' unread counts.
+              queryClient.invalidateQueries({ queryKey: ["tags"] });
               break;
             case "FolderUpdated":
               // The background sync sends this without a folder when any folder changed.
