@@ -635,7 +635,9 @@ async fn index_one_body(
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0);
-            if m.date_epoch > 0 && now - m.date_epoch <= max_age && prefetch_allowed(db_pool_manager, user_hash, &m.from_address).await {
+            // Never for junk or deleted mail, whatever the setting.
+            let junk = crate::folder_kind::is_excluded(user_hash, folder);
+            if !junk && m.date_epoch > 0 && now - m.date_epoch <= max_age && prefetch_allowed(db_pool_manager, user_hash, &m.from_address).await {
                 proxy.prefetch(user_hash, html);
             }
         }

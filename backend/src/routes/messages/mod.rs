@@ -947,7 +947,11 @@ pub async fn get_message(
 
     // The user's remote image setting for this sender. A failure blocks them
     // (the safe side); "Show images" still loads them.
-    let remote_images = {
+    let remote_images = if crate::folder_kind::is_excluded(&session.user_hash, &msg.folder) {
+        // Junk and deleted mail never loads images by itself, whatever the
+        // setting: "Show images" still does.
+        crate::remote_images::RemoteImages::Ask
+    } else {
         let from = msg.from_address.clone();
         let proxy_on = crate::image_proxy::global().is_some();
         db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| crate::remote_images::decide(conn, &from, proxy_on))

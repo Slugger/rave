@@ -5485,6 +5485,8 @@
         auth: Vec<(&'static str, String)>,
         data_dir: TempDir,
         user_hash: String,
+        /// The session token, for folder ids of other folders.
+        token: String,
     }
 
     impl TagTestApp {
@@ -5534,6 +5536,7 @@
                 auth: auth_headers(&browser_id, &account_id, &token),
                 data_dir,
                 user_hash,
+                token,
             }
         }
 

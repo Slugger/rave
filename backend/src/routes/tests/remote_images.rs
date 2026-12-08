@@ -188,3 +188,25 @@ async fn addresses_and_domains_are_checked() {
         "the bad request did not change the choice"
     );
 }
+
+#[tokio::test]
+async fn junk_and_deleted_mail_never_loads_images_by_itself() {
+    let t = app();
+    with_proxy(&t);
+    let conn = test_open_db(t.data_dir.path().to_str().unwrap(), &t.user_hash);
+    for folder in ["Junk", "Trash"] {
+        conn.execute("INSERT OR IGNORE INTO folders (name) VALUES (?1)", [folder]).unwrap();
+        crate::db::messages::upsert_message(&conn, folder, 9, crate::db::messages::UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "Hi", from_address: "a@b.com", from_name: "A", to_json: "[]", cc_json: "[]", date: "2024-01-01", date_epoch: 9, flags_csv: "\\Seen", size: 0, has_attachments: false, snippet: "", reaction: None }).unwrap();
+        crate::db::messages::cache_message_body(&conn, folder, 9, crate::db::messages::CacheMessageBodyParams { html: Some(HTML), text: Some("Hi"), attachments_json: Some("[]"), raw_headers: Some("From: a@b.com\r\n"), email_theme: None, inline_key: Some(""), inline_parts: &[], opened_at: None }).unwrap();
+    }
+    drop(conn);
+    // Allowed by every rule: the proxy mode and the sender on the list.
+    t.call("PUT", "/api/settings/remote-images", Some(json!({ "mode": "proxy", "senders": ["a@b.com"] }))).await;
+    assert_eq!(open(&t).await["remote_images"], "load");
+    let cipher = crate::folder_cipher::FolderCipher::from_session_token(&t.token);
+    for folder in ["Junk", "Trash"] {
+        let (status, msg) = t.call("GET", &format!("/api/messages/{}/9", cipher.encrypt(folder)), None).await;
+        assert_eq!(status, StatusCode::OK, "{folder}: {msg}");
+        assert_eq!(msg["remote_images"], "ask", "{folder}");
+    }
+}
