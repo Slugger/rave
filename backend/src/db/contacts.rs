@@ -452,6 +452,68 @@ pub fn search_contacts(conn: &Connection, query: &str, limit: u32) -> Result<Vec
     Ok(contacts)
 }
 
+/// The digits of a query typed as a phone number; `None` when the text is
+/// not phone-like (anything but digits, `+`, spaces, `-`, `.`, `/` and
+/// brackets) or has fewer than three digits.
+pub fn phone_query_digits(query: &str) -> Option<String> {
+    let q = query.trim();
+    if !q.chars().all(|c| c.is_ascii_digit() || matches!(c, '+' | ' ' | '-' | '.' | '/' | '(' | ')')) {
+        return None;
+    }
+    let digits: String = q.chars().filter(char::is_ascii_digit).collect();
+    (digits.len() >= 3).then_some(digits)
+}
+
+/// Whether a phone number holds the digits of a query, however either is
+/// written: "070-483" matches "+46 70 483 12 34" (a leading trunk `0` or
+/// international `00` of the query may stand for a country code).
+pub fn phone_matches(phone: &str, query_digits: &str) -> bool {
+    let p: String = phone.chars().filter(char::is_ascii_digit).collect();
+    if p.contains(query_digits) {
+        return true;
+    }
+    let national = query_digits.strip_prefix("00").or_else(|| query_digits.strip_prefix('0'));
+    national.is_some_and(|n| n.len() >= 2 && p.contains(n))
+}
+
+/// Contacts matching a search by an AI agent (`search_contacts`): the
+/// name, any email address, the company, a postal address or a phone
+/// number (as written, or by its digits when the query looks like one).
+/// Contacts without an email address are included. By name, at most `limit`.
+pub fn find_contacts(conn: &Connection, query: &str, limit: u32) -> Result<Vec<Contact>, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pattern = format!("%{}%", escape_like(q));
+    let sql = format!(
+        "SELECT {CONTACT_SELECT_COLS} FROM contacts
+         WHERE {LIST_SEARCH} OR emails LIKE ?1 ESCAPE '\\' OR addresses LIKE ?1 ESCAPE '\\'
+         ORDER BY name COLLATE NOCASE ASC, id
+         LIMIT ?2"
+    );
+    let mut stmt = conn.prepare(&sql).map_err(|e| format!("Failed to prepare find_contacts: {e}"))?;
+    let mut found: Vec<Contact> = stmt
+        .query_map(params![pattern, limit], row_to_contact)
+        .map_err(|e| format!("Failed to query contacts: {e}"))?
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("Failed to read contact row: {e}"))?;
+    if let Some(digits) = phone_query_digits(q) {
+        let sql = format!("SELECT {CONTACT_SELECT_COLS} FROM contacts WHERE phones IS NOT NULL AND phones <> '[]'");
+        let mut stmt = conn.prepare(&sql).map_err(|e| format!("Failed to prepare find_contacts: {e}"))?;
+        let rows = stmt.query_map([], row_to_contact).map_err(|e| format!("Failed to query contacts: {e}"))?;
+        for row in rows {
+            let c = row.map_err(|e| format!("Failed to read contact row: {e}"))?;
+            if !found.iter().any(|f| f.id == c.id) && c.phones.iter().any(|p| phone_matches(&p.value, &digits)) {
+                found.push(c);
+            }
+        }
+        found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+        found.truncate(limit as usize);
+    }
+    Ok(found)
+}
+
 /// Search known addresses from the denormalized `known_addresses` table.
 /// Excludes any addresses already present in the contacts table.
 /// Returns distinct addresses ordered by email ascending.
@@ -652,6 +714,40 @@ mod tests {
             updated_at: "2024-01-01 00:00:00".to_string(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn phone_numbers_match_by_their_digits() {
+        assert_eq!(phone_query_digits("070-483").as_deref(), Some("070483"));
+        assert_eq!(phone_query_digits("+46 (70) 483"), Some("4670483".into()));
+        assert!(phone_query_digits("anna").is_none());
+        assert!(phone_query_digits("12").is_none(), "too short");
+        assert!(phone_matches("+46 70 483 12 34", "070483"), "the trunk 0 stands for the country code");
+        assert!(phone_matches("+4670483123", "4670483"));
+        assert!(phone_matches("070-483 12 34", "070483"));
+        assert!(phone_matches("+46 70 483 12 34", "004670483"));
+        assert!(!phone_matches("+46 8 555 12", "070483"));
+    }
+
+    #[test]
+    fn find_contacts_reaches_postal_addresses_other_emails_and_phones() {
+        let conn = open_test_db();
+        let mut a = sample_contact("a", "", "Anna Phone");
+        a.phones = vec![Entry::new("+46 70 483 12 34", &["cell"])];
+        a.addresses = vec![PostalAddress { street: "Storgatan 1".into(), city: "Lund".into(), ..Default::default() }];
+        upsert_contact(&conn, &a).unwrap();
+        let mut b = sample_contact("b", "bob@example.com", "Bob");
+        b.emails = vec![Entry::new("bob@work.example", &["work"])];
+        b.company = "Acme".into();
+        upsert_contact(&conn, &b).unwrap();
+        let ids = |q: &str| find_contacts(&conn, q, 10).unwrap().into_iter().map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(ids("070-483"), ["a"]);
+        assert_eq!(ids("storgatan"), ["a"]);
+        assert_eq!(ids("Lund"), ["a"]);
+        assert_eq!(ids("work.example"), ["b"]);
+        assert_eq!(ids("acme"), ["b"]);
+        assert_eq!(ids("a"), ["a", "b"], "by name");
+        assert!(ids("   ").is_empty());
     }
 
     #[test]
