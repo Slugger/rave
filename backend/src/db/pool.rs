@@ -116,9 +116,9 @@ impl DbPoolManager {
     }
 
     /// Returns the pool for `user_hash`, creating it (and the user's data
-    /// directory) on first access. Does NOT run migrations - call
-    /// `auth::user_data::provision_user_data` first to ensure the schema is
-    /// ready.
+    /// directory) on first access. An existing database gets the migrations
+    /// added since (an error, and no pool, when they fail); a new one is not
+    /// migrated here - call `auth::user_data::provision_user_data` first.
     fn get_pool(&self, user_hash: &str) -> Result<Pool<SqliteConnectionManager>, String> {
         // Checked under the map lock, so a deletion that takes the pool after
         // closing the gate cannot miss one created meanwhile.
@@ -154,16 +154,19 @@ impl DbPoolManager {
             .map_err(|e| format!("Failed to build connection pool: {e}"))?;
 
         // An existing database may predate migrations added since the user's
-        // last login; new ones are provisioned (and migrated) at login.
+        // last login; new ones are provisioned (and migrated) at login. One
+        // whose migrations fail is not used (code would meet a schema it
+        // does not know); the pool is not kept, so the next request tries
+        // again.
         if existed {
-            match pool.get() {
-                Ok(mut conn) => {
-                    if let Err(e) = crate::auth::user_data::run_user_migrations(&mut conn) {
-                        tracing::warn!(error = %e, "Migrating user database failed");
-                    }
-                }
-                Err(e) => tracing::warn!(error = %e, "Could not open user database for migrations"),
-            }
+            let mut conn = pool.get().map_err(|e| {
+                tracing::error!(error = %e, "Could not open user database for migrations; not using it");
+                format!("Could not open the user database: {e}")
+            })?;
+            crate::auth::user_data::run_user_migrations(&mut conn).map_err(|e| {
+                tracing::error!(error = %e, "Migrating user database failed; not using it until a migration succeeds");
+                format!("The user database could not be upgraded: {e}")
+            })?;
         }
 
         pools.insert(
@@ -362,6 +365,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (102, include_str!("../../migrations/V102__contact_local_fields.sql")),
     (103, include_str!("../../migrations/V103__tasks.sql")),
     (104, include_str!("../../migrations/V104__google_contacts.sql")),
+    (105, include_str!("../../migrations/V105__card_book_ids_and_photo_retries.sql")),
 ];
 
 #[cfg(test)]
@@ -582,6 +586,36 @@ mod tests {
         assert_eq!(books, 0);
     }
 
+    /// V105 keeps the ids of books removed before V104 from coming back (as
+    /// far as contacts still name them) and makes contacts of a gone book
+    /// Rave's own, removing none.
+    #[test]
+    fn card_book_ids_migration_detaches_contacts_of_gone_books() {
+        let conn = Connection::open_in_memory().unwrap();
+        for &(version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < 105) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {version};")).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO cal_sources (id, kind, name, url_enc) VALUES (4, 'caldav', 'Server', x'01');
+             INSERT INTO card_books (id, source_id, remote_id, name) VALUES (3, 4, 'https://dav.example.com/ab/', 'Friends');
+             INSERT INTO contacts (id, email, book_id, card_href, source, local_fields, photo) VALUES ('kept', 'a@example.com', 3, '/ab/a.vcf', 'carddav', NULL, 'v1');
+             INSERT INTO contacts (id, email, book_id, card_href, source, local_fields, photo) VALUES ('stray', 'b@example.com', 9, '/old/b.vcf', 'manual', '{}', 'v2');",
+        )
+        .unwrap();
+        let (_, v105) = MIGRATIONS.iter().find(|(v, _)| *v == 105).unwrap();
+        conn.execute_batch(&format!("BEGIN; {v105} COMMIT;")).unwrap();
+        let stray: (Option<i64>, Option<String>, Option<String>, String) =
+            conn.query_row("SELECT book_id, card_href, local_fields, photo FROM contacts WHERE id = 'stray'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+        assert_eq!(stray, (None, None, None, String::new()));
+        let kept: Option<i64> = conn.query_row("SELECT book_id FROM contacts WHERE id = 'kept'", [], |r| r.get(0)).unwrap();
+        assert_eq!(kept, Some(3));
+        conn.execute("INSERT INTO card_books (source_id, remote_id, name) VALUES (4, 'https://dav.example.com/new/', 'New')", []).unwrap();
+        assert_eq!(conn.last_insert_rowid(), 10, "after the largest id a contact named");
+        let tries: i64 = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('card_objects') WHERE name IN ('photo_tries', 'photo_retry_at')", [], |r| r.get(0)).unwrap();
+        assert_eq!(tries, 2);
+    }
+
     /// V069 links what belongs to one account in databases from before it:
     /// identities sending through an account, the identity with an account's
     /// address, and a Google calendar connection with the same address.
@@ -748,6 +782,22 @@ mod tests {
 
         let db_file = tmp.path().join("abc123").join("db.sqlite");
         assert!(db_file.exists());
+    }
+
+    #[tokio::test]
+    async fn a_database_whose_migrations_fail_is_not_used() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap().to_string();
+        let user = "abc123";
+        crate::auth::user_data::provision_user_data(&data_dir, user).unwrap();
+        // A migration recorded as applied that is not the one Rave has: refinery refuses to go on.
+        let conn = Connection::open(tmp.path().join(user).join("db.sqlite")).unwrap();
+        conn.execute("UPDATE refinery_schema_history SET checksum = '1' WHERE version = 1", []).unwrap();
+        drop(conn);
+        let manager = DbPoolManager::new(data_dir, 4, Duration::from_secs(600), 500);
+        let e = with_user_db(&manager, user, |_| Ok(())).await.unwrap_err();
+        assert!(e.contains("could not be upgraded"), "{e}");
+        assert!(!manager.has_pool(user), "tried again at the next request");
     }
 
     #[tokio::test]
