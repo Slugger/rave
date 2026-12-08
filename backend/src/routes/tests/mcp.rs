@@ -1447,6 +1447,18 @@ async fn contacts_are_created_changed_in_part_and_deleted() {
     assert!(err && text.contains("Not an email address"), "{text}");
     let (err, text) = tool(&e, "create_contact", json!({ "name": "X", "address_book_id": 99 })).await;
     assert!(err && text.contains("address book"), "{text}");
+    // Entry values and address labels are capped as cards are read (an
+    // email's or phone's label is clipped and its types kept to the known ones
+    // when read).
+    for args in [
+        json!({ "name": "X", "phones": ["1".repeat(65)] }),
+        json!({ "name": "X", "emails": [format!("{}@example.com", "a".repeat(320))] }),
+        json!({ "name": "X", "addresses": [{ "city": "c".repeat(201) }] }),
+        json!({ "name": "X", "addresses": [{ "city": "Lund", "label": "l".repeat(61) }] }),
+    ] {
+        let (err, text) = tool(&e, "create_contact", args.clone()).await;
+        assert!(err && text.contains("at most"), "{args}: {text}");
+    }
 
     // Full contact, then a change of one field: the rest stays.
     let (err, text) = tool(
@@ -1485,7 +1497,8 @@ async fn contacts_are_created_changed_in_part_and_deleted() {
     assert_eq!(ok, ["create_contact", "update_contact", "update_contact", "update_contact", "delete_contact"]);
     assert!(rows.iter().any(|r| r.0 == "create_contact" && r.1 == "error"));
     let detail: Option<String> = e.db().query_row("SELECT detail FROM mcp_audit WHERE tool = 'delete_contact'", [], |r| r.get(0)).unwrap();
-    assert!(detail.unwrap().contains(&id));
+    let detail = detail.unwrap();
+    assert!(detail.contains(&id) && detail.contains("\"name\":\"Per Phone\""), "{detail}");
 }
 
 #[tokio::test]
@@ -1625,6 +1638,7 @@ async fn events_are_changed_and_deleted_with_their_recurrence_scope() {
         st.query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<_, _>>().unwrap()
     };
     assert!(details[0].contains("\"scope\":\"following\"") && details[1].contains("\"scope\":\"all\""), "{details:?}");
+    assert!(details[0].contains("\"title\":\"Standup\"") && details[2].contains("\"title\":\"Dentist (moved)\""), "{details:?}");
 }
 
 #[tokio::test]
@@ -1721,6 +1735,8 @@ async fn tasks_are_deleted() {
     assert!(tool(&e, "delete_task", json!({ "task_id": id })).await.0, "gone");
     let rows = audit_rows(&e);
     assert_eq!(rows.iter().filter(|r| r.0 == "delete_task").map(|r| r.1.as_str()).collect::<Vec<_>>(), ["ok", "error"]);
+    let detail: String = e.db().query_row("SELECT detail FROM mcp_audit WHERE tool = 'delete_task' AND outcome = 'ok'", [], |r| r.get(0)).unwrap();
+    assert!(detail.contains("\"title\":\"Throw away\""), "{detail}");
     let v = rpc(&e, "tools/list", json!({})).await;
     let del = v["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "delete_task").unwrap().clone();
     assert_eq!(del["annotations"]["destructiveHint"], true);

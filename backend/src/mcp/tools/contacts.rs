@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::{ToolCtx, ToolError, ToolOutput, answer, cut, untrusted, user_db, MAX_CONTACTS};
 use crate::contacts::address_books::ContactBook;
+use crate::contacts::vcard::Fields;
 use crate::db;
 use crate::db::contacts::{Contact, Entry, PostalAddress};
 use crate::routes;
@@ -144,6 +145,10 @@ pub(super) struct ContactArgs {
 const MAX_FIELD: usize = 10_000;
 /// Most entries of one list (emails, phones, addresses).
 const MAX_ENTRIES: usize = 20;
+/// Longest label (and type) of an entry: as Rave keeps labels.
+const MAX_LABEL: usize = 60;
+/// Most types of an entry.
+const MAX_TYPES: usize = 10;
 
 fn check(a: &ContactArgs) -> Result<(), ToolError> {
     for text in [&a.name, &a.company, &a.notes, &a.birthday].into_iter().flatten() {
@@ -155,9 +160,29 @@ fn check(a: &ContactArgs) -> Result<(), ToolError> {
     if lens.into_iter().flatten().any(|n| n > MAX_ENTRIES) {
         return Err(format!("At most {MAX_ENTRIES} emails, phones or addresses").into());
     }
+    use crate::contacts::vcard::{MAX_ADDRESS_PART_CHARS, MAX_EMAIL_CHARS, MAX_PHONE_CHARS};
+    let long = |v: &str, max: usize| v.chars().count() > max;
+    let kind_ok = |k: &db::contacts::Kind| k.types.len() <= MAX_TYPES && !k.types.iter().any(|t| long(t, MAX_LABEL)) && !long(&k.label, MAX_LABEL);
     for e in a.emails.iter().flatten() {
+        if long(&e.value, MAX_EMAIL_CHARS) || !kind_ok(&e.kind) {
+            return Err(format!("An email address may be at most {MAX_EMAIL_CHARS} characters, its label at most {MAX_LABEL} and its types at most {MAX_TYPES}").into());
+        }
         if !db::contacts::is_plausible_address(e.value.trim()) {
             return Err(ToolError::quoting("Not an email address:", json!({ "email": e.value })));
+        }
+    }
+    for p in a.phones.iter().flatten() {
+        if long(&p.value, MAX_PHONE_CHARS) || !kind_ok(&p.kind) {
+            return Err(format!("A phone number may be at most {MAX_PHONE_CHARS} characters, its label at most {MAX_LABEL} and its types at most {MAX_TYPES}").into());
+        }
+    }
+    for p in a.addresses.iter().flatten() {
+        let parts = [&p.street, &p.city, &p.region, &p.postal_code, &p.country];
+        if parts.iter().any(|v| long(v, MAX_ADDRESS_PART_CHARS)) || !kind_ok(&p.kind) {
+            return Err(format!(
+                "Each part of a postal address may be at most {MAX_ADDRESS_PART_CHARS} characters, its label at most {MAX_LABEL} and its types at most {MAX_TYPES}"
+            )
+            .into());
         }
     }
     Ok(())
@@ -274,5 +299,8 @@ pub(super) async fn delete_contact(ctx: &ToolCtx, a: DeleteArgs) -> Result<ToolO
     writable(&c, &books(ctx).await?)?;
     answer(routes::contacts::delete_contact_handler(Extension(ctx.session.clone()), Extension(ctx.services.db_pool_manager.clone()), Path(c.id.clone())).await)
         .await?;
-    Ok(ToolOutput { text: json!({ "status": "deleted", "contact_id": c.id }).to_string(), count: Some(1), detail: Some(json!({ "contact_id": c.id })) })
+    // The audit log names who was deleted (shortened), besides the id.
+    let name = Fields { name: c.name.clone(), emails: all_emails(&c), phones: c.phones.clone(), company: c.company.clone(), ..Fields::default() }.shown_name();
+    let detail = json!({ "contact_id": c.id, "name": cut(&name, super::AUDIT_NAME_CHARS).0 });
+    Ok(ToolOutput { text: json!({ "status": "deleted", "contact_id": c.id }).to_string(), count: Some(1), detail: Some(detail) })
 }

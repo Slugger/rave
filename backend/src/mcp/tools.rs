@@ -2148,14 +2148,20 @@ struct TaskIdArgs {
 }
 
 async fn delete_task(ctx: &ToolCtx, a: TaskIdArgs) -> Result<ToolOutput, ToolError> {
+    let id = a.task_id.clone();
+    let title = user_db(ctx, move |c| crate::tasks::store::task(c, &id)).await?.map(|t| t.title).unwrap_or_default();
     answer(routes::tasks::delete_task(Extension(ctx.session.clone()), Extension(ctx.services.db_pool_manager.clone()), Path(a.task_id.clone())).await)
         .await?;
     Ok(ToolOutput {
         text: json!({ "status": "deleted", "task_id": a.task_id }).to_string(),
         count: Some(1),
-        detail: Some(json!({ "task_id": a.task_id })),
+        // The audit log names what was deleted (shortened), besides the id.
+        detail: Some(json!({ "task_id": a.task_id, "title": cut(&title, AUDIT_NAME_CHARS).0 })),
     })
 }
+
+/// How much of a deleted item's title or name the audit log keeps.
+pub(super) const AUDIT_NAME_CHARS: usize = 80;
 
 // ---------------------------------------------------------------------------
 // Changing and deleting events
@@ -2381,7 +2387,8 @@ struct DeleteEventArgs {
 }
 
 async fn delete_event(ctx: &ToolCtx, a: DeleteEventArgs) -> Result<ToolOutput, ToolError> {
-    let (_, scope) = writable_event(ctx, &a.event_id, a.scope.as_deref()).await?;
+    let (event, scope) = writable_event(ctx, &a.event_id, a.scope.as_deref()).await?;
+    let title = cut(event["title"].as_str().unwrap_or(""), AUDIT_NAME_CHARS).0;
     answer(
         routes::calendar::delete_event(
             Extension(ctx.session.clone()),
@@ -2395,7 +2402,7 @@ async fn delete_event(ctx: &ToolCtx, a: DeleteEventArgs) -> Result<ToolOutput, T
     Ok(ToolOutput {
         text: json!({ "status": "deleted", "event_id": a.event_id, "scope": scope_name(scope) }).to_string(),
         count: Some(1),
-        detail: Some(json!({ "event_id": a.event_id, "scope": scope_name(scope) })),
+        detail: Some(json!({ "event_id": a.event_id, "scope": scope_name(scope), "title": title })),
     })
 }
 
