@@ -71,7 +71,7 @@ version may change configuration or behaviour. Details of each change are in
   an account removed or its Tasks switched off keeps them in Rave as a list of its own unless you
   choose to remove them from Rave (nothing is deleted on the server). MCP tools `list_tasks`,
   `create_task`, `complete_task`, `update_task` with the scopes `tasks.read` and `tasks.write`.
-  `/api/tasks`; migration V102.
+  `/api/tasks`; migration V103.
 - **Selecting messages without the list jumping, and with the mouse**: the bar with the selection's
   actions takes the place of the list's header (on phones, of the top bar) at the same height
   instead of appearing above the list. Without sender circles every row has a checkbox at its left

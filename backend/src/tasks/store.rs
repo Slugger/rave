@@ -1,4 +1,4 @@
-//! Tasks in the user's database (`task_lists`, `tasks`, V102): lists and
+//! Tasks in the user's database (`task_lists`, `tasks`, V103): lists and
 //! tasks as the API shows them, Rave's own lists, what a sync stores, and
 //! detaching (a synced list kept as a list of Rave's own).
 //!

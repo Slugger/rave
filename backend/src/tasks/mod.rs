@@ -2,7 +2,7 @@
 //! contacts accounts, and Google Tasks lists, in one view (docs/tasks.md).
 //!
 //! - [`vtodo`]: reading and writing VTODOs line by line.
-//! - [`store`]: the database (`task_lists`, `tasks`, V102), detaching.
+//! - [`store`]: the database (`task_lists`, `tasks`, V103), detaching.
 //! - [`caldav`], [`google`]: the two kinds of synced lists.
 //! - This module: creating, changing, moving and deleting a task in
 //!   whichever kind of list it is, and the three-way merge used when a
