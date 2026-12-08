@@ -1116,7 +1116,7 @@ export function FolderTree() {
         </Button>
         {quota?.usage_bytes != null && (
           <>
-            <div className="my-1.5 border-t border-sidebar-border" />
+            <div className="my-1.5 border-t border-sidebar-border lg:hidden" />
             <MailboxSpace usageBytes={quota.usage_bytes} limitBytes={quota.limit_bytes} />
           </>
         )}
