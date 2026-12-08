@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { INDEX_LETTERS, displayName, filterContacts, indexContacts, useAllContacts } from "@/hooks/useAllContacts";
+import { INDEX_LETTERS, displayName, filterContacts, indexContacts, secondLine, useAllContacts } from "@/hooks/useAllContacts";
 import { LetterBubble, LetterRail } from "@/components/contacts/LetterRail";
 import { ContactMasonry } from "@/components/contacts/ContactMasonry";
 import { DemoLocked, LOCKED_CLASS } from "@/components/shared/DemoLocked";
@@ -454,13 +454,13 @@ export function ContactsPanel() {
                       liveSelectedContact?.id === contact.id ? "bg-primary/15 shadow-[inset_3px_0_0_var(--primary)]" : ""
                     }`}
                   >
-                    <InitialsAvatar name={contact.name} email={contact.email} size="sm" photo={photoOf(contact)} />
+                    <InitialsAvatar name={displayName(contact)} email={contact.email} size="sm" photo={photoOf(contact)} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span className="truncate text-sm font-medium text-foreground">{displayName(contact)}</span>
                         {contact.is_favorite && <Star className="size-3 shrink-0 fill-amber-400 text-amber-400" />}
                       </div>
-                      {contact.name && <div className="truncate text-xs text-muted-foreground">{contact.email}</div>}
+                      {secondLine(contact) && <div className="truncate text-xs text-muted-foreground">{secondLine(contact)}</div>}
                     </div>
                   </button>
                 </div>

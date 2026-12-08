@@ -1523,7 +1523,7 @@
         "summary": "Første synkronisering: {linked, plural, one {# knyttet til dine kontakter} other {# knyttet til dine kontakter}}, {added, plural, one {# tilføjet} other {# tilføjet}}.",
         "dismissSummary": "Luk",
         "book": "{name}: {count, plural, one {# kontakt} other {# kontakter}}",
-        "limits": "Kun Mine kontakter synkroniseres, ikke Andre kontakter. Dine egne kontakter med samme e-mailadresse knyttes til Google-kontakten i stedet for at blive dobbelte. Kontakter uden e-mailadresse bliver kun hos Google.",
+        "limits": "Kun Mine kontakter synkroniseres, ikke Andre kontakter. Dine egne kontakter med samme e-mailadresse knyttes til Google-kontakten i stedet for at blive dobbelte. Kontakter uden e-mailadresse kommer også med, med deres telefonnumre.",
         "detachLegend": "Hvad der sker med kontakterne i Rave",
         "detachKeep": "Behold kontakterne i Rave",
         "detachKeepHint": "De bliver Raves egne kontakter, som de er nu, med deres billeder.",
@@ -2368,6 +2368,7 @@
       "calendarConflict": "Begivenheden blev ændret et andet sted og er genindlæst. Tjek den, og prøv igen.",
       "calendarServerFailed": "Kalenderserveren accepterede ikke ændringen ({detail}).",
       "contactConflict": "Kontakten blev ændret et andet sted og er indlæst igen. Tjek den, og prøv igen.",
+      "contactEmpty": "En kontakt skal have et navn, en e-mailadresse, et telefonnummer eller en virksomhed.",
       "passkeyRequired": "Bekræft med din adgangsnøgle",
       "accountNeedsAdmin": "Kontoen kan ikke logge ind, før en administrator har kigget på den.",
       "loginNotAddress": "Log ind med hele din e-mailadresse.",
@@ -2647,7 +2648,8 @@
       "region": "Region",
       "country": "Land",
       "addressKind": "Type af postadresse",
-      "addAddress": "Tilføj adresse"
+      "addAddress": "Tilføj adresse",
+      "needsOne": "Udfyld et navn, en e-mailadresse, et telefonnummer eller en virksomhed."
     },
     "group": {
       "name": "Gruppenavn",

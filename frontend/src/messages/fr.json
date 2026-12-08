@@ -1523,7 +1523,7 @@
         "summary": "Première synchronisation : {linked, plural, one {# lié à vos contacts} other {# liés à vos contacts}}, {added, plural, one {# ajouté} other {# ajoutés}}.",
         "dismissSummary": "Fermer",
         "book": "{name} : {count, plural, one {# contact} other {# contacts}}",
-        "limits": "Seuls Mes contacts sont synchronisés, pas les Autres contacts. Vos propres contacts ayant la même adresse e-mail sont liés au contact Google au lieu d'être en double. Les contacts sans adresse e-mail restent uniquement chez Google.",
+        "limits": "Seuls Mes contacts sont synchronisés, pas les Autres contacts. Vos propres contacts ayant la même adresse e-mail sont liés au contact Google au lieu d'être en double. Les contacts sans adresse e-mail sont aussi repris, avec leurs numéros de téléphone.",
         "detachLegend": "Ce qu'il advient des contacts dans Rave",
         "detachKeep": "Garder les contacts dans Rave",
         "detachKeepHint": "Ils deviennent des contacts propres à Rave, tels qu'ils sont maintenant, avec leurs photos.",
@@ -2368,6 +2368,7 @@
       "calendarConflict": "L’événement a été modifié ailleurs et a été rechargé. Vérifiez-le et réessayez.",
       "calendarServerFailed": "Le serveur d’agenda n’a pas accepté la modification ({detail}).",
       "contactConflict": "Le contact a été modifié ailleurs et a été rechargé. Vérifiez-le et réessayez.",
+      "contactEmpty": "Un contact a besoin d'un nom, d'une adresse e-mail, d'un numéro de téléphone ou d'une entreprise.",
       "passkeyRequired": "Confirmez avec votre clé d’accès",
       "accountNeedsAdmin": "Ce compte ne peut pas se connecter tant qu’un administrateur ne l’a pas examiné.",
       "loginNotAddress": "Connectez-vous avec votre adresse e-mail complète.",
@@ -2647,7 +2648,8 @@
       "region": "Région",
       "country": "Pays",
       "addressKind": "Type d’adresse postale",
-      "addAddress": "Ajouter une adresse"
+      "addAddress": "Ajouter une adresse",
+      "needsOne": "Saisissez un nom, une adresse e-mail, un numéro de téléphone ou une entreprise."
     },
     "group": {
       "name": "Nom du groupe",

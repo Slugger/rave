@@ -1523,7 +1523,7 @@
         "summary": "Primera sincronización: {linked, plural, one {# vinculado a tus contactos} other {# vinculados a tus contactos}}, {added, plural, one {# añadido} other {# añadidos}}.",
         "dismissSummary": "Cerrar",
         "book": "{name}: {count, plural, one {# contacto} other {# contactos}}",
-        "limits": "Solo se sincronizan Mis contactos, no Otros contactos. Tus propios contactos con la misma dirección de correo se vinculan al contacto de Google en lugar de duplicarse. Los contactos sin dirección de correo se quedan solo en Google.",
+        "limits": "Solo se sincronizan Mis contactos, no Otros contactos. Tus propios contactos con la misma dirección de correo se vinculan al contacto de Google en lugar de duplicarse. Los contactos sin dirección de correo también se incluyen, con sus teléfonos.",
         "detachLegend": "Qué pasa con los contactos en Rave",
         "detachKeep": "Conservar los contactos en Rave",
         "detachKeepHint": "Pasan a ser contactos propios de Rave, tal como están ahora, con sus fotos.",
@@ -2368,6 +2368,7 @@
       "calendarConflict": "El evento se cambió en otro lugar y se ha vuelto a cargar. Revísalo e inténtalo de nuevo.",
       "calendarServerFailed": "El servidor de calendario no aceptó el cambio ({detail}).",
       "contactConflict": "El contacto se cambió en otro lugar y se ha vuelto a cargar. Revísalo e inténtalo de nuevo.",
+      "contactEmpty": "Un contacto necesita un nombre, una dirección de correo, un teléfono o una empresa.",
       "passkeyRequired": "Confirma con tu llave de acceso",
       "accountNeedsAdmin": "Esta cuenta no puede iniciar sesión hasta que un administrador la haya revisado.",
       "loginNotAddress": "Inicia sesión con tu dirección de correo electrónico completa.",
@@ -2647,7 +2648,8 @@
       "region": "Provincia/región",
       "country": "País",
       "addressKind": "Tipo de dirección postal",
-      "addAddress": "Añadir dirección"
+      "addAddress": "Añadir dirección",
+      "needsOne": "Escribe un nombre, una dirección de correo, un teléfono o una empresa."
     },
     "group": {
       "name": "Nombre del grupo",

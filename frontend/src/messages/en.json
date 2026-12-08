@@ -1523,7 +1523,7 @@
         "summary": "First sync: {linked, plural, one {# linked to your contacts} other {# linked to your contacts}}, {added, plural, one {# added} other {# added}}.",
         "dismissSummary": "Dismiss",
         "book": "{name}: {count, plural, one {# contact} other {# contacts}}",
-        "limits": "Only My Contacts are synced, not Other contacts. Your own contacts with the same email address are linked to the Google contact, not doubled. Contacts without an email address stay at Google only.",
+        "limits": "Only My Contacts are synced, not Other contacts. Your own contacts with the same email address are linked to the Google contact, not doubled. Contacts without an email address come along too, with their phone numbers.",
         "detachLegend": "What happens to the contacts in Rave",
         "detachKeep": "Keep the contacts in Rave",
         "detachKeepHint": "They become Rave's own contacts, as they are now, with their photos.",
@@ -2368,6 +2368,7 @@
       "calendarConflict": "The event was changed elsewhere and has been reloaded. Check it and try again.",
       "calendarServerFailed": "The calendar server did not accept the change ({detail}).",
       "contactConflict": "The contact was changed elsewhere and has been reloaded. Check it and try again.",
+      "contactEmpty": "A contact needs a name, an email address, a phone number or a company.",
       "passkeyRequired": "Confirm with your passkey",
       "accountNeedsAdmin": "This account cannot sign in until an administrator has looked at it.",
       "loginNotAddress": "Sign in with your full email address.",
@@ -2647,7 +2648,8 @@
       "region": "Region",
       "country": "Country",
       "addressKind": "Type of postal address",
-      "addAddress": "Add address"
+      "addAddress": "Add address",
+      "needsOne": "Enter a name, an email address, a phone number or a company."
     },
     "group": {
       "name": "Group name",

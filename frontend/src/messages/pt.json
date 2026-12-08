@@ -1523,7 +1523,7 @@
         "summary": "Primeira sincronização: {linked, plural, one {# vinculado aos seus contatos} other {# vinculados aos seus contatos}}, {added, plural, one {# adicionado} other {# adicionados}}.",
         "dismissSummary": "Fechar",
         "book": "{name}: {count, plural, one {# contato} other {# contatos}}",
-        "limits": "Só Meus contatos são sincronizados, não Outros contatos. Seus próprios contatos com o mesmo endereço de e-mail são vinculados ao contato do Google em vez de duplicados. Contatos sem endereço de e-mail ficam só no Google.",
+        "limits": "Só Meus contatos são sincronizados, não Outros contatos. Seus próprios contatos com o mesmo endereço de e-mail são vinculados ao contato do Google em vez de duplicados. Contatos sem endereço de e-mail também vêm, com seus telefones.",
         "detachLegend": "O que acontece com os contatos no Rave",
         "detachKeep": "Manter os contatos no Rave",
         "detachKeepHint": "Eles passam a ser contatos próprios do Rave, como estão agora, com suas fotos.",
@@ -2368,6 +2368,7 @@
       "calendarConflict": "O evento foi alterado em outro lugar e foi recarregado. Confira e tente de novo.",
       "calendarServerFailed": "O servidor de agenda não aceitou a alteração ({detail}).",
       "contactConflict": "O contato foi alterado em outro lugar e foi recarregado. Verifique-o e tente novamente.",
+      "contactEmpty": "Um contato precisa de um nome, um endereço de e-mail, um telefone ou uma empresa.",
       "passkeyRequired": "Confirme com sua chave de acesso",
       "accountNeedsAdmin": "Esta conta não pode fazer login até que um administrador a tenha verificado.",
       "loginNotAddress": "Inicie sessão com o seu endereço de e-mail completo.",
@@ -2647,7 +2648,8 @@
       "region": "Distrito/região",
       "country": "País",
       "addressKind": "Tipo de morada postal",
-      "addAddress": "Adicionar morada"
+      "addAddress": "Adicionar morada",
+      "needsOne": "Preencha um nome, um endereço de e-mail, um telefone ou uma empresa."
     },
     "group": {
       "name": "Nome do grupo",

@@ -1523,7 +1523,7 @@
         "summary": "Eerste synchronisatie: {linked, plural, one {# gekoppeld aan je contacten} other {# gekoppeld aan je contacten}}, {added, plural, one {# toegevoegd} other {# toegevoegd}}.",
         "dismissSummary": "Sluiten",
         "book": "{name}: {count, plural, one {# contact} other {# contacten}}",
-        "limits": "Alleen Mijn contacten worden gesynchroniseerd, niet Andere contacten. Je eigen contacten met hetzelfde e-mailadres worden aan het Google-contact gekoppeld in plaats van verdubbeld. Contacten zonder e-mailadres blijven alleen bij Google.",
+        "limits": "Alleen Mijn contacten worden gesynchroniseerd, niet Andere contacten. Je eigen contacten met hetzelfde e-mailadres worden aan het Google-contact gekoppeld in plaats van verdubbeld. Contacten zonder e-mailadres komen ook mee, met hun telefoonnummers.",
         "detachLegend": "Wat er met de contacten in Rave gebeurt",
         "detachKeep": "De contacten in Rave houden",
         "detachKeepHint": "Ze worden eigen contacten van Rave, zoals ze nu zijn, met hun foto's.",
@@ -2368,6 +2368,7 @@
       "calendarConflict": "De afspraak is elders gewijzigd en opnieuw geladen. Controleer hem en probeer het opnieuw.",
       "calendarServerFailed": "De agendaserver heeft de wijziging niet geaccepteerd ({detail}).",
       "contactConflict": "Het contact is elders gewijzigd en opnieuw geladen. Controleer het en probeer het opnieuw.",
+      "contactEmpty": "Een contact heeft een naam, een e-mailadres, een telefoonnummer of een bedrijf nodig.",
       "passkeyRequired": "Bevestig met je toegangssleutel",
       "accountNeedsAdmin": "Dit account kan pas inloggen nadat een beheerder ernaar heeft gekeken.",
       "loginNotAddress": "Log in met je volledige e-mailadres.",
@@ -2647,7 +2648,8 @@
       "region": "Provincie/regio",
       "country": "Land",
       "addressKind": "Soort postadres",
-      "addAddress": "Adres toevoegen"
+      "addAddress": "Adres toevoegen",
+      "needsOne": "Vul een naam, een e-mailadres, een telefoonnummer of een bedrijf in."
     },
     "group": {
       "name": "Groepsnaam",

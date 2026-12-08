@@ -1523,7 +1523,7 @@
         "summary": "Ensimmäinen synkronointi: {linked, plural, one {# yhdistetty yhteystietoihisi} other {# yhdistetty yhteystietoihisi}}, {added, plural, one {# lisätty} other {# lisätty}}.",
         "dismissSummary": "Sulje",
         "book": "{name}: {count, plural, one {# yhteystieto} other {# yhteystietoa}}",
-        "limits": "Vain Omat yhteystiedot synkronoidaan, ei Muita yhteystietoja. Omat yhteystietosi, joilla on sama sähköpostiosoite, yhdistetään Google-yhteystietoon eikä niitä tule kahdesti. Yhteystiedot ilman sähköpostiosoitetta jäävät vain Googleen.",
+        "limits": "Vain Omat yhteystiedot synkronoidaan, ei Muita yhteystietoja. Omat yhteystietosi, joilla on sama sähköpostiosoite, yhdistetään Google-yhteystietoon eikä niitä tule kahdesti. Myös yhteystiedot ilman sähköpostiosoitetta tulevat mukaan puhelinnumeroineen.",
         "detachLegend": "Mitä Raven yhteystiedoille tapahtuu",
         "detachKeep": "Säilytä yhteystiedot Ravessa",
         "detachKeepHint": "Niistä tulee Raven omia yhteystietoja sellaisinaan, kuvineen.",
@@ -2368,6 +2368,7 @@
       "calendarConflict": "Tapahtumaa muutettiin muualla, ja se ladattiin uudelleen. Tarkista se ja yritä uudelleen.",
       "calendarServerFailed": "Kalenteripalvelin ei hyväksynyt muutosta ({detail}).",
       "contactConflict": "Yhteystietoa muutettiin muualla, ja se ladattiin uudelleen. Tarkista se ja yritä uudelleen.",
+      "contactEmpty": "Yhteystiedolla on oltava nimi, sähköpostiosoite, puhelinnumero tai yritys.",
       "passkeyRequired": "Vahvista pääsyavaimellasi",
       "accountNeedsAdmin": "Tilille ei voi kirjautua ennen kuin ylläpitäjä on tarkistanut sen.",
       "loginNotAddress": "Kirjaudu sisään koko sähköpostiosoitteellasi.",
@@ -2647,7 +2648,8 @@
       "region": "Alue",
       "country": "Maa",
       "addressKind": "Postiosoitteen tyyppi",
-      "addAddress": "Lisää osoite"
+      "addAddress": "Lisää osoite",
+      "needsOne": "Kirjoita nimi, sähköpostiosoite, puhelinnumero tai yritys."
     },
     "group": {
       "name": "Ryhmän nimi",

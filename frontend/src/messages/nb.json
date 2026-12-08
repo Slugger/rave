@@ -1523,7 +1523,7 @@
         "summary": "Første synkronisering: {linked, plural, one {# koblet til kontaktene dine} other {# koblet til kontaktene dine}}, {added, plural, one {# lagt til} other {# lagt til}}.",
         "dismissSummary": "Lukk",
         "book": "{name}: {count, plural, one {# kontakt} other {# kontakter}}",
-        "limits": "Bare Mine kontakter synkroniseres, ikke Andre kontakter. Dine egne kontakter med samme e-postadresse kobles til Google-kontakten i stedet for å bli doble. Kontakter uten e-postadresse blir bare hos Google.",
+        "limits": "Bare Mine kontakter synkroniseres, ikke Andre kontakter. Dine egne kontakter med samme e-postadresse kobles til Google-kontakten i stedet for å bli doble. Kontakter uten e-postadresse blir også med, med telefonnumrene sine.",
         "detachLegend": "Hva som skjer med kontaktene i Rave",
         "detachKeep": "Behold kontaktene i Rave",
         "detachKeepHint": "De blir Raves egne kontakter, slik de er nå, med bildene sine.",
@@ -2368,6 +2368,7 @@
       "calendarConflict": "Hendelsen ble endret et annet sted og er lastet inn på nytt. Sjekk den og prøv igjen.",
       "calendarServerFailed": "Kalenderserveren godtok ikke endringen ({detail}).",
       "contactConflict": "Kontakten ble endret et annet sted og er lastet inn på nytt. Sjekk den og prøv igjen.",
+      "contactEmpty": "En kontakt trenger et navn, en e-postadresse, et telefonnummer eller et firma.",
       "passkeyRequired": "Bekreft med tilgangsnøkkelen din",
       "accountNeedsAdmin": "Denne kontoen kan ikke logge på før en administrator har sett på den.",
       "loginNotAddress": "Logg på med hele e-postadressen din.",
@@ -2647,7 +2648,8 @@
       "region": "Fylke/region",
       "country": "Land",
       "addressKind": "Type postadresse",
-      "addAddress": "Legg til adresse"
+      "addAddress": "Legg til adresse",
+      "needsOne": "Fyll inn et navn, en e-postadresse, et telefonnummer eller et firma."
     },
     "group": {
       "name": "Gruppenavn",

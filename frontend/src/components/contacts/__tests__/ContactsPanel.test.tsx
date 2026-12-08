@@ -190,6 +190,22 @@ describe("ContactsPanel", () => {
     expect(screen.queryByRole("button", { name: "Show Bertil Berg" })).toBeNull();
   });
 
+  it("lists contacts without an address by name or phone, their card without a compose button", () => {
+    state.contacts = [
+      ...people,
+      contact("p", "Plumber", { email: "", phones: [{ value: "+46 8 555", types: ["work"] }] }),
+      contact("x", "", { email: "", phones: [{ value: "070-2", types: [] }] }),
+    ];
+    render(<ContactsPanel />, { wrapper });
+    expect(listNames()).toEqual(["42@example.com", "070-2", "Anna Andersson", "Bertil Berg", "Cecilia Carlsson", "Plumber", "Örjan Ek"]);
+    expect(screen.getByTestId("contacts-list").textContent).toContain("+46 8 555");
+    fireEvent.click(screen.getByRole("button", { name: "Show Plumber" }));
+    const full = screen.getByTestId("contact-selected-card");
+    expect(within(full).getByTestId("contact-lead-phone").textContent).toContain("+46 8 555");
+    expect(within(full).queryByLabelText("Compose email")).toBeNull();
+    expect(within(full).getAllByRole("link").filter((a) => a.getAttribute("href") === "tel:+468555")).toHaveLength(1);
+  });
+
   it("keeps the selection while a search hides it", () => {
     render(<ContactsPanel />, { wrapper });
     fireEvent.click(screen.getByRole("button", { name: "Show Anna Andersson" }));

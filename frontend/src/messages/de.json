@@ -1523,7 +1523,7 @@
         "summary": "Erste Synchronisierung: {linked, plural, one {# mit deinen Kontakten verknüpft} other {# mit deinen Kontakten verknüpft}}, {added, plural, one {# hinzugefügt} other {# hinzugefügt}}.",
         "dismissSummary": "Schließen",
         "book": "{name}: {count, plural, one {# Kontakt} other {# Kontakte}}",
-        "limits": "Nur Meine Kontakte werden synchronisiert, nicht Weitere Kontakte. Deine eigenen Kontakte mit derselben E-Mail-Adresse werden mit dem Google-Kontakt verknüpft statt verdoppelt. Kontakte ohne E-Mail-Adresse bleiben nur bei Google.",
+        "limits": "Nur Meine Kontakte werden synchronisiert, nicht Weitere Kontakte. Deine eigenen Kontakte mit derselben E-Mail-Adresse werden mit dem Google-Kontakt verknüpft statt verdoppelt. Kontakte ohne E-Mail-Adresse kommen auch mit, mit ihren Telefonnummern.",
         "detachLegend": "Was mit den Kontakten in Rave geschieht",
         "detachKeep": "Kontakte in Rave behalten",
         "detachKeepHint": "Sie werden Raves eigene Kontakte, so wie sie jetzt sind, mit ihren Fotos.",
@@ -2368,6 +2368,7 @@
       "calendarConflict": "Der Termin wurde anderswo geändert und neu geladen. Prüfe ihn und versuche es erneut.",
       "calendarServerFailed": "Der Kalenderserver hat die Änderung nicht angenommen ({detail}).",
       "contactConflict": "Der Kontakt wurde anderswo geändert und neu geladen. Prüfe ihn und versuche es erneut.",
+      "contactEmpty": "Ein Kontakt braucht einen Namen, eine E-Mail-Adresse, eine Telefonnummer oder eine Firma.",
       "passkeyRequired": "Mit deinem Passkey bestätigen",
       "accountNeedsAdmin": "Dieses Konto kann sich erst anmelden, wenn ein Administrator es sich angesehen hat.",
       "loginNotAddress": "Melden Sie sich mit Ihrer vollständigen E-Mail-Adresse an.",
@@ -2647,7 +2648,8 @@
       "region": "Bundesland/Region",
       "country": "Land",
       "addressKind": "Art der Postanschrift",
-      "addAddress": "Adresse hinzufügen"
+      "addAddress": "Adresse hinzufügen",
+      "needsOne": "Gib einen Namen, eine E-Mail-Adresse, eine Telefonnummer oder eine Firma ein."
     },
     "group": {
       "name": "Gruppenname",

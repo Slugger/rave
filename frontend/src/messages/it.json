@@ -1523,7 +1523,7 @@
         "summary": "Prima sincronizzazione: {linked, plural, one {# collegato ai tuoi contatti} other {# collegati ai tuoi contatti}}, {added, plural, one {# aggiunto} other {# aggiunti}}.",
         "dismissSummary": "Chiudi",
         "book": "{name}: {count, plural, one {# contatto} other {# contatti}}",
-        "limits": "Vengono sincronizzati solo I miei contatti, non Altri contatti. I tuoi contatti con lo stesso indirizzo email vengono collegati al contatto Google invece di essere duplicati. I contatti senza indirizzo email restano solo su Google.",
+        "limits": "Vengono sincronizzati solo I miei contatti, non Altri contatti. I tuoi contatti con lo stesso indirizzo email vengono collegati al contatto Google invece di essere duplicati. Anche i contatti senza indirizzo email vengono inclusi, con i loro numeri di telefono.",
         "detachLegend": "Cosa succede ai contatti in Rave",
         "detachKeep": "Mantieni i contatti in Rave",
         "detachKeepHint": "Diventano contatti propri di Rave, così come sono ora, con le loro foto.",
@@ -2368,6 +2368,7 @@
       "calendarConflict": "L'evento è stato modificato altrove ed è stato ricaricato. Controllalo e riprova.",
       "calendarServerFailed": "Il server del calendario non ha accettato la modifica ({detail}).",
       "contactConflict": "Il contatto è stato modificato altrove ed è stato ricaricato. Controllalo e riprova.",
+      "contactEmpty": "Un contatto ha bisogno di un nome, un indirizzo email, un numero di telefono o un'azienda.",
       "passkeyRequired": "Conferma con la tua passkey",
       "accountNeedsAdmin": "Questo account non può accedere finché un amministratore non lo ha esaminato.",
       "loginNotAddress": "Accedi con il tuo indirizzo email completo.",
@@ -2647,7 +2648,8 @@
       "region": "Provincia/regione",
       "country": "Paese",
       "addressKind": "Tipo di indirizzo postale",
-      "addAddress": "Aggiungi indirizzo"
+      "addAddress": "Aggiungi indirizzo",
+      "needsOne": "Inserisci un nome, un indirizzo email, un numero di telefono o un'azienda."
     },
     "group": {
       "name": "Nome gruppo",

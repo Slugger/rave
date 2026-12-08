@@ -1523,7 +1523,7 @@
         "summary": "Första synkningen: {linked, plural, one {# kopplad till dina kontakter} other {# kopplade till dina kontakter}}, {added, plural, one {# tillagd} other {# tillagda}}.",
         "dismissSummary": "Stäng",
         "book": "{name}: {count, plural, one {# kontakt} other {# kontakter}}",
-        "limits": "Bara Mina kontakter synkas, inte Andra kontakter. Dina egna kontakter med samma e-postadress kopplas till Google-kontakten i stället för att dubbleras. Kontakter utan e-postadress finns bara kvar hos Google.",
+        "limits": "Bara Mina kontakter synkas, inte Andra kontakter. Dina egna kontakter med samma e-postadress kopplas till Google-kontakten i stället för att dubbleras. Kontakter utan e-postadress följer också med, med sina telefonnummer.",
         "detachLegend": "Vad som händer med kontakterna i Rave",
         "detachKeep": "Behåll kontakterna i Rave",
         "detachKeepHint": "De blir Raves egna kontakter, som de är nu, med sina foton.",
@@ -2368,6 +2368,7 @@
       "calendarConflict": "Händelsen ändrades någon annanstans och har laddats om. Kontrollera den och försök igen.",
       "calendarServerFailed": "Kalenderservern tog inte emot ändringen ({detail}).",
       "contactConflict": "Kontakten ändrades någon annanstans och har lästs in på nytt. Kontrollera den och försök igen.",
+      "contactEmpty": "En kontakt behöver ett namn, en e-postadress, ett telefonnummer eller ett företag.",
       "passkeyRequired": "Bekräfta med din nyckel",
       "accountNeedsAdmin": "Kontot kan inte logga in förrän en administratör har tittat på det.",
       "loginNotAddress": "Logga in med hela din e-postadress.",
@@ -2647,7 +2648,8 @@
       "region": "Län/region",
       "country": "Land",
       "addressKind": "Typ av postadress",
-      "addAddress": "Lägg till adress"
+      "addAddress": "Lägg till adress",
+      "needsOne": "Fyll i ett namn, en e-postadress, ett telefonnummer eller ett företag."
     },
     "group": {
       "name": "Gruppnamn",
