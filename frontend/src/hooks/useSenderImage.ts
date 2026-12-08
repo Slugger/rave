@@ -5,6 +5,7 @@ import { apiGet } from "@/lib/api";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { useServerCapability } from "@/hooks/usePgp";
 import { useAuthStore } from "@/stores/useAuthStore";
+import { photoFor, useContactPhotos } from "@/hooks/useContactPhotos";
 import {
   createSenderImageBatcher,
   createSenderImageStore,
@@ -43,6 +44,21 @@ const store = createSenderImageStore(batcher);
 
 const noSubscription = () => () => {};
 
+/** Contact photos by address, kept outside React Query like the rest (filled once per page). */
+type Photos = Parameters<typeof photoFor>[0];
+let contactPhotos: Photos = undefined;
+const photoListeners = new Set<() => void>();
+function setContactPhotos(next: Photos): void {
+  if (next === contactPhotos) return;
+  contactPhotos = next;
+  photoListeners.forEach((l) => l());
+}
+function subscribePhotos(listener: () => void): () => void {
+  photoListeners.add(listener);
+  return () => photoListeners.delete(listener);
+}
+const readPhotos = () => contactPhotos;
+
 /**
  * Keeps the sender image settings (sources, whether the server is asked, the
  * account) up to date for every circle. Mounted once, in PreferencesLoader.
@@ -53,6 +69,8 @@ export function useSenderImageSettings(): void {
   const demo = useServerCapability("demo", false);
   const account = useAuthStore((s) => s.activeAccountId);
   const raw = prefs?.sender_images;
+  const { data: photos } = useContactPhotos();
+  useEffect(() => setContactPhotos(photos), [photos]);
   useEffect(() => {
     const sources = parseSenderImages(raw);
     store.setConfig({ sources, askServer: serverOn && !demo && usesServerSources(sources), account });
@@ -68,16 +86,13 @@ export function setSenderImageLookupsPaused(paused: boolean): void {
 }
 
 /**
- * The contact photo of `address`, when the user's contacts have one.
- *
- * Contacts on this branch have no photos yet. The contact photos of PR #4
- * (`GET /api/contacts/photos`, hooks/useContactPhotos.ts) plug in here:
- * `return useSenderPhoto(address);`. It is looked up in the browser, never
- * asked of other servers, so it is also what the demo shows.
+ * The contact photo of `address`, when the user's contacts have one. Looked up
+ * in the browser, never asked of other servers, so it is also what the demo
+ * shows.
  */
 export function useContactPhotoUrl(address: string | undefined): string | undefined {
-  void address;
-  return undefined;
+  const photos = useSyncExternalStore(subscribePhotos, readPhotos, readPhotos);
+  return photoFor(photos, address);
 }
 
 /**

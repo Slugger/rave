@@ -16,6 +16,10 @@ vi.mock("@/hooks/usePgp", () => ({
 vi.mock("@/hooks/useDisplayPreferences", () => ({
   useDisplayPreferences: () => ({ data: { sender_images: state.senderImages } }),
 }));
+vi.mock("@/hooks/useContactPhotos", async (orig) => ({
+  ...(await orig<typeof import("@/hooks/useContactPhotos")>()),
+  useContactPhotos: () => ({ data: undefined }),
+}));
 vi.mock("@/stores/useAuthStore", () => {
   const useAuthStore = (sel: (s: { activeAccountId: string }) => unknown) => sel({ activeAccountId: state.account });
   useAuthStore.getState = () => ({ activeAccountId: state.account });
