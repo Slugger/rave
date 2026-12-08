@@ -673,6 +673,9 @@ RAVE_ADMINS=
 #PUSH_SUBJECT=mailto:postmaster@example.com
 SESSION_TIMEOUT_HOURS=720
 IMAGE_PROXY_ENABLED=true
+# Sender images (BIMI logos; Gravatar/Libravatar and site icons when a user
+# turns them on), looked up and cached here. false: only contacts' photos.
+#AVATARS_ENABLED=true
 #USER_DELETE_GRACE_DAYS=30
 
 # Connected accounts

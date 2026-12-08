@@ -512,6 +512,13 @@ APPLIED=.rave-stack.applied
 KEPT=()
 # The backup of dovecot.conf when this update added the rave_flags block.
 FLAGS_BACKUP=""
+# Files in CHANGED only because nothing records what the running services
+# read (no .rave-stack.applied): they restart to be sure, not for a change.
+UNSURE=()
+# The services running before the update (find_running), one per line, and
+# whether docker could say (0: unknown, e.g. no access to docker).
+RUNNING=""
+RUNNING_KNOWN=0
 
 say() { echo "rave-stack: $*"; }
 warn() { echo "rave-stack: warning: $*" >&2; }
@@ -848,12 +855,51 @@ note_unapplied() {
     [[ " ${CHANGED[*]+"${CHANGED[*]}"} " == *" $f "* ]] && continue
     CHANGED+=("$f")
     if [[ -f $STACK_DIR/$APPLIED ]]; then
-      [[ -n $(service_of "$f") ]] && say "$f: changed since the last update applied it; $(service_of "$f") $(w restarts "would restart")"
+      [[ -n $(service_of "$f") ]] && say "$f: changed since the last update applied it"
+    else
+      UNSURE+=("$f")
     fi
   done < <(since_applied)
-  if [[ ! -f $STACK_DIR/$APPLIED ]] && [[ -n $(restarts) ]]; then
-    say "no record of what the running services read ($APPLIED); $(w restarting "would restart") $(restarts | paste -sd, - | sed 's/,/, /g') to be sure"
+}
+
+# The services running now, into RUNNING (RUNNING_KNOWN=0 when docker cannot
+# say). Read-only, so the dry run asks too.
+find_running() {
+  compose_file_from_env
+  if RUNNING=$(dc ps --services --status running 2>/dev/null </dev/null); then
+    RUNNING_KNOWN=1
+  else
+    RUNNING="" RUNNING_KNOWN=0
   fi
+}
+
+is_running() {
+  grep -qx "$1" <<<"$RUNNING"
+}
+
+# The services to restart, one per line: those reading a changed file that
+# run (a stopped one reads the new files when it starts). All of them when
+# docker could not say what runs.
+planned_restarts() {
+  local s
+  while read -r s; do
+    [[ -n $s ]] || continue
+    ((RUNNING_KNOWN)) && ! is_running "$s" && continue
+    echo "$s"
+  done < <(restarts)
+}
+
+# restart_reason <service>: why it restarts.
+restart_reason() {
+  local f
+  for f in "${CHANGED[@]+"${CHANGED[@]}"}"; do
+    [[ $(service_of "$f") == "$1" ]] || continue
+    [[ " ${UNSURE[*]+"${UNSURE[*]}"} " == *" $f "* ]] || {
+      echo "its files changed"
+      return 0
+    }
+  done
+  echo "no record of what it read in $APPLIED, so to be sure"
 }
 
 # write_applied <tag>: record what this update applied.
@@ -966,9 +1012,8 @@ apply_stack() {
   local -a restart=() profile=()
   compose_file_from_env
   [[ -f $STACK_DIR/.env ]] || warn "no .env in $STACK_DIR (cp .env.example .env, then set RAVE_DOMAIN)"
-  running=$(dc ps --services --status running 2>/dev/null </dev/null || true)
-  grep -qx caddy <<<"$running" && profile=(--profile caddy)
-  mapfile -t restart < <(restarts)
+  is_running caddy && profile=(--profile caddy)
+  mapfile -t restart < <(planned_restarts)
   say "docker compose pull"
   pull_images "${profile[@]+"${profile[@]}"}"
   say "docker compose up -d"
@@ -978,7 +1023,7 @@ apply_stack() {
     for f in "${restart[@]}"; do
       [[ -n $f ]] || continue
       grep -qx "$f" <<<"$running" || continue
-      say "restarting $f (its files changed)"
+      say "restarting $f ($(restart_reason "$f"))"
       dc restart "$f" </dev/null >/dev/null
     done
   fi
@@ -1031,10 +1076,15 @@ cmd_update() {
   fi
   ensure_rave_flags "$WORK/new/dovecot/dovecot.conf"
   note_unapplied
+  find_running
   if ((DRY_RUN)); then
-    echo
     local then="docker compose pull, up -d" r
-    while read -r r; do [[ -n $r ]] && then+=", restart $r"; done < <(restarts)
+    while read -r r; do
+      [[ -n $r ]] || continue
+      then+=", restart $r"
+      say "would restart $r ($(restart_reason "$r"))$( ((RUNNING_KNOWN)) || echo "; if it is running: docker could not say")"
+    done < <(planned_restarts)
+    echo
     say "dry run: nothing changed. Without --dry-run, then: $then"
     return 0
   fi

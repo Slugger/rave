@@ -90,7 +90,7 @@ before=$(tree_sum "$S")
 : >"$FAKE_LOG"
 check "dry run: runs" bash -c "bash '$S/rave-stack' update --dry-run >'$TMP/out' 2>&1"
 check "dry run: nothing changed in the stack" test "$before" = "$(tree_sum "$S")"
-check "dry run: no docker" test ! -s "$FAKE_LOG"
+check "dry run: docker only asked what runs" bash -c "! grep -v ' ps --services --status running ' '$FAKE_LOG' | grep -q ."
 check "dry run: the latest release" grep -q 'to v0.9.0 (dry run' "$TMP/out"
 check "dry run: changed file would be updated" grep -q 'dovecot/dovecot.conf: would be updated' "$TMP/out"
 check "dry run: .env.example would be updated" grep -q '\.env\.example: would be updated' "$TMP/out"
@@ -102,6 +102,7 @@ check "dry run: new variables listed" bash -c "grep -qx '  NEW_SETTING' '$TMP/ou
 check "dry run: a new variable set in .env is marked" grep -qx '  RAVE_DOMAIN_ALIAS (already set in .env)' "$TMP/out"
 check "dry run: old variables not listed" bash -c "! grep -qx '  RAVE_DOMAIN' '$TMP/out'"
 check "dry run: would restart dovecot" grep -q 'restart dovecot' "$TMP/out"
+check "dry run: says why dovecot would restart" grep -q 'would restart dovecot (its files changed)' "$TMP/out"
 
 # The update.
 : >"$FAKE_LOG"
@@ -135,7 +136,8 @@ echo "# tuned" >>"$S/tika/tika-config.xml"
 check "after an update: dry run" bash -c "bash '$S/rave-stack' update v0.8.0 --dry-run >'$TMP/out' 2>&1"
 check "after an update: dovecot.conf back to 0.8.0 would be updated" grep -q 'dovecot/dovecot.conf: would be updated' "$TMP/out"
 check "after an update: own change the release does not touch: kept quietly" bash -c "! grep -q 'tika-config.xml: changed here' '$TMP/out' && grep -q '1 changed here that v0.8.0 does not change' '$TMP/out'"
-check "after an update: own change not applied yet: tika would restart" grep -q 'tika/tika-config.xml: changed since the last update applied it; tika would restart' "$TMP/out"
+check "after an update: own change not applied yet: says so" grep -q 'tika/tika-config.xml: changed since the last update applied it' "$TMP/out"
+check "after an update: own change not applied yet: tika would restart" grep -q 'would restart tika (its files changed)' "$TMP/out"
 
 # A release with a newer rave-stack: that one runs the update.
 R10=$(release v1.0.0)
@@ -261,7 +263,7 @@ if command -v git >/dev/null; then
   check "git dry run: runs" bash -c "bash '$G/rave-stack' update --dry-run >'$TMP/out' 2>&1"
   check "git dry run: HEAD unchanged" test "$head8" = "$(git -C "$C" rev-parse HEAD)"
   check "git dry run: no .new" test ! -e "$G/docker-compose.yml.new"
-  check "git dry run: no docker" test ! -s "$FAKE_LOG"
+  check "git dry run: docker only asked what runs" bash -c "! grep -v ' ps --services --status running ' '$FAKE_LOG' | grep -q ."
   check "git dry run: says it would move main" grep -q 'would move main from .* to v0.9.0' "$TMP/out"
   check "git dry run: conflict reported" grep -q 'deploy/stack/docker-compose.yml: changed here, so kept' "$TMP/out"
   check "git dry run: new variables listed" grep -qx '  NEW_SETTING' "$TMP/out"
@@ -289,10 +291,15 @@ if command -v git >/dev/null; then
   G2=$C2/deploy/stack
   cp "$S/.env" "$G2/.env"
   : >"$FAKE_LOG"
+  check "git pulled by hand: dry run" bash -c "bash '$G2/rave-stack' update 0.9.0 --dry-run >'$TMP/out' 2>&1"
+  check "git pulled by hand, dry run: running ones would restart to be sure" bash -c "grep -q 'would restart dovecot (no record of what it read' '$TMP/out' && grep -q 'would restart tika (no record' '$TMP/out'"
+  check "git pulled by hand, dry run: caddy not running, not listed" bash -c "! grep -q 'caddy' '$TMP/out'"
   check "git pulled by hand: runs" bash -c "bash '$G2/rave-stack' update 0.9.0 >'$TMP/out' 2>&1"
   check "git pulled by hand: at the tag" grep -q 'at v0.9.0 or newer' "$TMP/out"
   check "git pulled by hand, no record: dovecot restarted" grep -q 'restart dovecot' "$FAKE_LOG"
   check "git pulled by hand, no record: tika restarted" grep -q 'restart tika' "$FAKE_LOG"
+  check "git pulled by hand, no record: caddy not running, not restarted" bash -c "! grep -q 'restart caddy' '$FAKE_LOG'"
+  check "git pulled by hand, no record: one reason per service, no 'files changed'" bash -c "test \"\$(grep -c '^rave-stack: restarting dovecot' '$TMP/out')\" = 1 && grep -q 'restarting dovecot (no record of what it read' '$TMP/out' && ! grep -q 'its files changed' '$TMP/out'"
   check "git pulled by hand: record written" grep -q '^tag v0.9.0 ' "$G2/.rave-stack.applied"
   check "git pulled by hand: record has dovecot.conf" grep -q "^$(sha256sum <"$G2/dovecot/dovecot.conf" | cut -d' ' -f1)  dovecot/dovecot.conf$" "$G2/.rave-stack.applied"
   : >"$FAKE_LOG"
@@ -303,7 +310,7 @@ if command -v git >/dev/null; then
   git -C "$C2" pull -q --ff-only
   : >"$FAKE_LOG"
   check "git pulled by hand, tika changed: runs" bash -c "bash '$G2/rave-stack' update 1.1.0 >'$TMP/out' 2>&1"
-  check "git pulled by hand, tika changed: says why" grep -q 'tika/tika-config.xml: changed since the last update applied it; tika restarts' "$TMP/out"
+  check "git pulled by hand, tika changed: says why" bash -c "grep -q 'tika/tika-config.xml: changed since the last update applied it' '$TMP/out' && grep -q 'restarting tika (its files changed)' '$TMP/out'"
   check "git pulled by hand, tika changed: tika restarted" grep -q 'restart tika' "$FAKE_LOG"
   check "git pulled by hand, tika changed: dovecot not restarted" bash -c "! grep -q 'restart dovecot' '$FAKE_LOG'"
   check "git pulled by hand, tika changed: record at v1.1.0" grep -q '^tag v1.1.0 ' "$G2/.rave-stack.applied"
