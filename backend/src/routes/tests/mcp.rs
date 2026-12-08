@@ -1215,7 +1215,7 @@ async fn task_tools_need_their_scopes() {
 
 #[tokio::test]
 async fn tasks_are_made_from_mail_listed_completed_and_changed() {
-    let e = env(Setup { scopes: "tasks.read tasks.write", ..Setup::default() }).await;
+    let e = env(Setup { scopes: "mail.read tasks.read tasks.write", ..Setup::default() }).await;
     // From a message: the subject as title, a link back to it.
     let (err, text) = tool(&e, "create_task", json!({ "folder": "INBOX", "uid": 1, "due": "2027-01-15" })).await;
     assert!(!err, "{text}");
@@ -1249,6 +1249,38 @@ async fn tasks_are_made_from_mail_listed_completed_and_changed() {
     assert!(tool(&e, "update_task", json!({ "task_id": "missing", "title": "x" })).await.0);
     let rows = audit_rows(&e);
     assert!(rows.iter().any(|r| r.0 == "create_task" && r.1 == "ok"), "{rows:?}");
+}
+
+#[tokio::test]
+async fn a_task_token_without_mail_read_learns_nothing_about_mail() {
+    // A mail.read token makes a task from a message; a tasks-only token sees
+    // the task but not which message it came from.
+    let full = env(Setup { scopes: "mail.read tasks.read tasks.write", ..Setup::default() }).await;
+    let (err, text) = tool(&full, "create_task", json!({ "folder": "INBOX", "uid": 1 })).await;
+    assert!(!err, "{text}");
+    assert_eq!(data_of(&text)["mail"]["message_id"], "<budget@example.com>");
+
+    let e = env(Setup { scopes: "tasks.read tasks.write", ..Setup::default() }).await;
+    for args in [json!({ "folder": "INBOX", "uid": 1 }), json!({ "title": "x", "folder": "INBOX", "uid": 1 }), json!({ "uid": 1 })] {
+        let (err, text) = tool(&e, "create_task", args).await;
+        assert!(err && text.contains("mail.read"), "{text}");
+        assert!(!text.contains("Budget"), "{text}");
+    }
+    let (_, text) = tool(&e, "list_tasks", json!({})).await;
+    assert!(data_of(&text)["tasks"].as_array().unwrap().is_empty(), "nothing was made: {text}");
+
+    // A task that does link to mail (made in the web) is listed without the link.
+    let (err, text) = tool(&e, "create_task", json!({ "title": "Follow up" })).await;
+    assert!(!err, "{text}");
+    e.db().execute("UPDATE tasks SET mail_folder = 'INBOX', mail_uid = 1, mail_message_id = '<budget@example.com>'", []).unwrap();
+    let (_, text) = tool(&e, "list_tasks", json!({})).await;
+    let d = data_of(&text);
+    assert_eq!(d["tasks"][0]["title"], "Follow up");
+    assert!(d["tasks"][0]["mail"].is_null(), "{text}");
+    assert!(!text.contains("budget@example.com") && !text.contains("INBOX"), "{text}");
+    let id = d["tasks"][0]["id"].as_str().unwrap().to_string();
+    let (_, text) = tool(&e, "update_task", json!({ "task_id": id, "priority": 1 })).await;
+    assert!(!text.contains("budget@example.com"), "{text}");
 }
 
 #[tokio::test]

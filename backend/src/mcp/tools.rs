@@ -397,7 +397,7 @@ counts against the send limit, and is refused when the invitation's organizer di
         read_only: true,
         description: "The user's task lists (Rave's own, CalDAV and Google Tasks) and their tasks: title, notes, due date \
 (all-day YYYY-MM-DD, or a local time in due_zone), priority (1 high .. 9 low, 0 none), completed, parent (subtasks), and \
-the mail a task was made from (folder and uid for get_message). Open tasks by default; filter by list or due range.",
+the mail a task was made from (folder and uid for get_message; only with the scope mail.read). Open tasks by default; filter by list or due range.",
         schema: || {
             json!({ "type": "object", "properties": {
                 "list_id": { "type": "integer", "description": "One list (ids from the lists in the result)" },
@@ -414,7 +414,8 @@ the mail a task was made from (folder and uid for get_message). Open tasks by de
         needs_login: false,
         read_only: false,
         description: "Add a task to one of the user's task lists (default: Rave's own default list). Optionally made from a \
-message (folder and uid): the task then links back to it, and its title defaults to the subject. due: YYYY-MM-DD for a day, \
+message (folder and uid; needs the scope mail.read as well): the task then links back to it, and its title defaults to \
+the subject. due: YYYY-MM-DD for a day, \
 or YYYY-MM-DDTHH:MM local in time_zone (not for Google lists, which keep the date only).",
         schema: || {
             json!({ "type": "object", "properties": {
@@ -1752,8 +1753,11 @@ async fn respond(ctx: &ToolCtx, a: RespondArgs) -> Result<ToolOutput, ToolError>
 // Tasks
 // ---------------------------------------------------------------------------
 
-/// A task as agents see it (texts cut; the mail link as folder and uid).
-fn task_row(t: &Value) -> Value {
+/// A task as agents see it (texts cut). The mail it was made from (folder,
+/// uid, Message-ID) only for a token that may read mail: a `tasks.*`-only
+/// token learns nothing about the mailbox through tasks.
+fn task_row(ctx: &ToolCtx, t: &Value) -> Value {
+    let mail = if crate::auth::app_tokens::has_scope(&ctx.token.scope, SCOPE_MAIL_READ) { t["mail"].clone() } else { Value::Null };
     json!({
         "id": t["id"],
         "list_id": t["list_id"],
@@ -1766,7 +1770,7 @@ fn task_row(t: &Value) -> Value {
         "completed": t["completed"],
         "completed_at": t["completed_at"],
         "parent_id": t["parent_id"],
-        "mail": t["mail"],
+        "mail": mail,
     })
 }
 
@@ -1790,7 +1794,7 @@ async fn list_tasks(ctx: &ToolCtx, a: ListTasksArgs) -> Result<ToolOutput, ToolE
     let v = answer(routes::tasks::list_tasks(Extension(ctx.session.clone()), pool(), Query(q)).await).await?;
     let all = v["tasks"].as_array().cloned().unwrap_or_default();
     let total = all.len();
-    let rows: Vec<Value> = all.iter().take(MAX_TASKS).map(task_row).collect();
+    let rows: Vec<Value> = all.iter().take(MAX_TASKS).map(|t| task_row(ctx, t)).collect();
     let lists: Vec<Value> = lists["lists"]
         .as_array()
         .map(|l| l.iter().map(|l| json!({ "id": l["id"], "name": l["name"], "kind": l["kind"], "account": l["account"], "can_write": l["can_write"], "open": l["open"] })).collect())
@@ -1827,6 +1831,13 @@ struct CreateTaskArgs {
 }
 
 async fn create_task(ctx: &ToolCtx, a: CreateTaskArgs) -> Result<ToolOutput, ToolError> {
+    // A task made from a message reads it (its subject, its Message-ID):
+    // that is reading mail, so it needs mail.read as well.
+    if (a.folder.is_some() || a.uid.is_some()) && !crate::auth::app_tokens::has_scope(&ctx.token.scope, SCOPE_MAIL_READ) {
+        return Err("A task made from a message (folder and uid) reads that message, which needs the scope mail.read as well \
+(this token does not have it). Leave folder and uid out, or create a token with mail.read."
+            .into());
+    }
     let mail = match (&a.folder, a.uid) {
         (Some(f), Some(uid)) => Some(routes::tasks::MailRef { folder_id: fid(ctx, f), uid }),
         (None, None) => None,
@@ -1862,7 +1873,7 @@ async fn create_task(ctx: &ToolCtx, a: CreateTaskArgs) -> Result<ToolOutput, Too
         ..Default::default()
     };
     let v = answer(routes::tasks::create_task(Extension(ctx.session.clone()), Extension(ctx.services.db_pool_manager.clone()), Json(body)).await).await?;
-    let data = task_row(&v);
+    let data = task_row(ctx, &v);
     Ok(ToolOutput { text: untrusted("Task created.", &data), count: Some(1), detail: Some(json!({ "task_id": v["id"], "list_id": v["list_id"] })) })
 }
 
@@ -1918,7 +1929,7 @@ async fn update_task(ctx: &ToolCtx, a: UpdateTaskArgs) -> Result<ToolOutput, Too
         routes::tasks::update_task(Extension(ctx.session.clone()), Extension(ctx.services.db_pool_manager.clone()), Path(a.task_id.clone()), Json(body)).await,
     )
     .await?;
-    Ok(ToolOutput { text: untrusted("Task changed.", &task_row(&v)), count: Some(1), detail: Some(json!({ "task_id": a.task_id })) })
+    Ok(ToolOutput { text: untrusted("Task changed.", &task_row(ctx, &v)), count: Some(1), detail: Some(json!({ "task_id": a.task_id })) })
 }
 
 #[cfg(test)]
