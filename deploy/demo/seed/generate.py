@@ -1555,7 +1555,7 @@ class Gen:
             if related:
                 html_part = m.get_payload()[1]
                 for data, cid, fname in related:
-                    html_part.add_related(data, "image", "png", cid="<%s>" % cid, filename=fname)
+                    html_part.add_related(data, "image", "png", cid="<%s>" % cid, filename=fname, disposition="inline")
         for kind, payload, fname in attachments:
             if kind == "ics":
                 m.add_attachment(payload, subtype="calendar", filename=fname, params={"method": "REQUEST"})

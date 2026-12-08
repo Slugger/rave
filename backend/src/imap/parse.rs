@@ -167,8 +167,17 @@ pub(crate) fn imap_address_to_email(addr: &async_imap::imap_proto::types::Addres
 // ---- Helper: detect attachments from BODYSTRUCTURE -----------------------
 
 pub(crate) fn has_attachments(bs: &async_imap::imap_proto::types::BodyStructure<'_>) -> bool {
+    has_attachments_in(bs, false)
+}
+
+/// `in_related`: the part sits in a multipart/related, where a part with a
+/// Content-ID is a resource of the HTML (an inline image), whatever its
+/// disposition says: senders mark such images "attachment" too, and the
+/// reader shows them in the mail, not as attachments.
+fn has_attachments_in(bs: &async_imap::imap_proto::types::BodyStructure<'_>, in_related: bool) -> bool {
     use async_imap::imap_proto::types::BodyStructure;
     match bs {
+        BodyStructure::Basic { other, .. } if in_related && other.id.is_some() => false,
         BodyStructure::Basic { common, .. } => {
             // Check for explicit "attachment" disposition.
             if let Some(ref disp) = common.disposition
@@ -187,8 +196,11 @@ pub(crate) fn has_attachments(bs: &async_imap::imap_proto::types::BodyStructure<
             }
             false
         }
-        BodyStructure::Message { body, .. } => has_attachments(body),
-        BodyStructure::Multipart { bodies, .. } => bodies.iter().any(has_attachments),
+        BodyStructure::Message { body, .. } => has_attachments_in(body, false),
+        BodyStructure::Multipart { common, bodies, .. } => {
+            let related = common.ty.subtype.eq_ignore_ascii_case("related");
+            bodies.iter().any(|b| has_attachments_in(b, related))
+        }
     }
 }
 
@@ -216,5 +228,45 @@ mod message_id_tests {
             assert!(quoted_message_id(bad).is_none(), "{bad:?}");
         }
         assert!(!safe_message_id(&"a".repeat(999)));
+    }
+}
+
+#[cfg(test)]
+mod attachment_tests {
+    use super::*;
+    use async_imap::imap_proto::{self, types::{AttributeValue, Response}};
+
+    fn structure_has_attachments(bodystructure: &str) -> bool {
+        let line = format!("* 1 FETCH (BODYSTRUCTURE {bodystructure})\r\n");
+        let (_, resp) = imap_proto::parser::parse_response(line.as_bytes()).expect("parses");
+        let Response::Fetch(_, attrs) = resp else { panic!("not a fetch") };
+        let bs = attrs
+            .iter()
+            .find_map(|a| if let AttributeValue::BodyStructure(bs) = a { Some(bs) } else { None })
+            .expect("bodystructure");
+        has_attachments(bs)
+    }
+
+    const TEXT: &str = r#"("text" "plain" ("charset" "utf-8") NIL NIL "7bit" 10 1 NIL NIL NIL NIL)"#;
+    const HTML: &str = r#"("text" "html" ("charset" "utf-8") NIL NIL "7bit" 20 1 NIL NIL NIL NIL)"#;
+
+    #[test]
+    fn an_inline_image_of_the_html_is_not_an_attachment_even_marked_so() {
+        // multipart/alternative(text, multipart/related(html, image with a
+        // Content-ID and "attachment")), as some senders write it.
+        let image = r#"("image" "png" ("name" "banner.png") "<banner@x>" NIL "base64" 100 NIL ("attachment" ("filename" "banner.png")) NIL NIL)"#;
+        let bs = format!(r#"({TEXT}({HTML}{image} "related" ("boundary" "b2") NIL NIL NIL) "alternative" ("boundary" "b1") NIL NIL NIL)"#);
+        assert!(!structure_has_attachments(&bs));
+    }
+
+    #[test]
+    fn a_real_attachment_still_counts() {
+        let pdf = r#"("application" "pdf" ("name" "a.pdf") NIL NIL "base64" 100 NIL ("attachment" ("filename" "a.pdf")) NIL NIL)"#;
+        let bs = format!(r#"({TEXT}{pdf} "mixed" ("boundary" "b1") NIL NIL NIL)"#);
+        assert!(structure_has_attachments(&bs));
+        // An image without a Content-ID in a related part is not referenced by the HTML: it counts.
+        let loose = r#"("image" "png" ("name" "x.png") NIL NIL "base64" 100 NIL NIL NIL NIL)"#;
+        let bs = format!(r#"({HTML}{loose} "related" ("boundary" "b2") NIL NIL NIL)"#);
+        assert!(structure_has_attachments(&bs));
     }
 }
