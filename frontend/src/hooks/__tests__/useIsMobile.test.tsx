@@ -59,10 +59,11 @@ describe("the phone/desktop split", () => {
   it.each([
     // [width, height, phone, compact desktop]
     [390, 844, true, false], // phone
-    [699, 900, true, false], // just too narrow, however tall
-    [750, 825, false, true], // foldable inner screen
-    [700, 700, false, true], // the smallest square that counts
-    [750, 699, true, false], // too short for the narrow rule
+    [671, 900, true, false], // just too narrow, however tall
+    [691, 730, false, true], // foldable inner screen (Oppo Find N6, 3.25×)
+    [750, 825, false, true], // a larger foldable inner screen
+    [672, 600, false, true], // the smallest size that counts
+    [750, 599, true, false], // too short for the narrow rule
     [900, 420, true, false], // phone sideways: wide but short
     [932, 430, true, false], // a large phone sideways
     [740, 360, true, false],
@@ -83,7 +84,7 @@ describe("the phone/desktop split", () => {
   it("the phone and desktop queries are each other's complement", () => {
     const vp = fakeViewport(0, 0);
     for (let w = 600; w <= 1100; w += 0.5) {
-      for (const h of [300, 479, 479.5, 480, 699, 699.5, 700, 701, 1200]) {
+      for (const h of [300, 479, 479.5, 480, 599, 599.5, 600, 601, 699, 700, 1200]) {
         vp.resize(w, h);
         expect(vp.evaluate(PHONE_QUERY)).toBe(!vp.evaluate(DESKTOP_QUERY));
         if (vp.evaluate(COMPACT_DESKTOP_QUERY)) expect(vp.evaluate(DESKTOP_QUERY) && w < 1024).toBe(true);

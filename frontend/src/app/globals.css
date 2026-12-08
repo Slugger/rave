@@ -4,8 +4,8 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* The desktop layout (md:) needs 48rem × 30rem (768 × 480px) or 43.75rem ×
-   43.75rem (700 × 700px), and is always on from 64rem (lg:) wide: foldable inner
+/* The desktop layout (md:) needs 48rem × 30rem (768 × 480px) or 42rem ×
+   37.5rem (672 × 600px), and is always on from 64rem (lg:) wide: foldable inner
    screens and small tablets get it, a phone turned sideways (wide but short)
    stays a phone. max-md: is its exact complement. JS uses the same queries
    (lib/breakpoints.ts, useIsMobile); keep them in step.
@@ -14,12 +14,12 @@
    output, so it wins over sm:, max-sm: or dark: on the same property; no element
    mixes them today. */
 @custom-variant md {
-  @media (width >= 64rem), (width >= 48rem) and (height >= 30rem), (width >= 43.75rem) and (height >= 43.75rem) {
+  @media (width >= 64rem), (width >= 48rem) and (height >= 30rem), (width >= 42rem) and (height >= 37.5rem) {
     @slot;
   }
 }
 @custom-variant max-md {
-  @media (width < 43.75rem), (width < 48rem) and (height < 43.75rem), (width < 64rem) and (height < 30rem) {
+  @media (width < 42rem), (width < 48rem) and (height < 37.5rem), (width < 64rem) and (height < 30rem) {
     @slot;
   }
 }
