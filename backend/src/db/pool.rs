@@ -361,6 +361,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (101, include_str!("../../migrations/V101__contact_card_read.sql")),
     (102, include_str!("../../migrations/V102__contact_local_fields.sql")),
     (103, include_str!("../../migrations/V103__tasks.sql")),
+    (104, include_str!("../../migrations/V104__google_contacts.sql")),
 ];
 
 #[cfg(test)]
@@ -536,6 +537,49 @@ mod tests {
         conn.execute("INSERT INTO cal_sources (kind, name, url_enc, fetch_account_id) VALUES ('graph', 'Outlook', x'', 3)", []).unwrap();
         let next: i64 = conn.query_row("SELECT MAX(id) FROM cal_sources", [], |r| r.get(0)).unwrap();
         assert_eq!(next, 5, "ids go on after the kept ones");
+    }
+
+    /// V104 makes the address-book tables again (a book of a Google account)
+    /// keeping every book and vCard with its ids, the contacts' links, and
+    /// the cascade from a removed CalDAV account.
+    #[test]
+    fn google_contacts_migration_keeps_books_and_cards() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        for &(version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < 104) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {version};")).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO cal_sources (id, kind, name, url_enc) VALUES (4, 'caldav', 'Server', x'01');
+             INSERT INTO card_books (id, source_id, remote_id, name, can_write, sync_token, enabled) VALUES (7, 4, 'https://dav.example.com/ab/', 'Friends', 1, 'tok', 0);
+             INSERT INTO card_objects (book_id, href, url_path, etag, uid, raw) VALUES (7, '/ab/a.vcf', '/ab/a.vcf', '\"1\"', 'a', 'BEGIN:VCARD');
+             INSERT INTO contacts (id, email, book_id, card_href, source) VALUES ('c1', 'a@example.com', 7, '/ab/a.vcf', 'carddav');",
+        )
+        .unwrap();
+        let (_, v104) = MIGRATIONS.iter().find(|(v, _)| *v == 104).unwrap();
+        // As refinery runs it: in a transaction, foreign keys on.
+        conn.execute_batch(&format!("BEGIN; {v104} COMMIT;")).unwrap();
+        let (name, token, enabled, raw): (String, String, i64, String) = conn
+            .query_row("SELECT b.name, b.sync_token, b.enabled, o.raw FROM card_books b JOIN card_objects o ON o.book_id = b.id WHERE b.id = 7", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
+            .unwrap();
+        assert_eq!((name.as_str(), token.as_str(), enabled, raw.as_str()), ("Friends", "tok", 0, "BEGIN:VCARD"));
+        conn.execute("INSERT INTO google_accounts (id, email, refresh_token_enc) VALUES (2, 'me@example.com', x'00')", []).unwrap();
+        conn.execute("INSERT INTO card_books (google_id, remote_id, name, can_write) VALUES (2, 'people/me', 'My Contacts', 1)", []).unwrap();
+        let next: i64 = conn.query_row("SELECT MAX(id) FROM card_books", [], |r| r.get(0)).unwrap();
+        assert_eq!(next, 8, "ids go on after the kept ones");
+        assert!(conn.execute("INSERT INTO card_books (source_id, google_id, remote_id, name) VALUES (4, 2, 'x', 'Both')", []).is_err(), "one owner");
+        assert!(conn.execute("INSERT INTO card_books (remote_id, name) VALUES ('x', 'None')", []).is_err(), "an owner");
+        let fk: String = conn.query_row("SELECT \"table\" FROM pragma_foreign_key_list('card_objects')", [], |r| r.get(0)).unwrap();
+        assert_eq!(fk, "card_books");
+        conn.execute("DELETE FROM cal_sources WHERE id = 4", []).unwrap();
+        let left: i64 = conn.query_row("SELECT COUNT(*) FROM card_objects", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0, "a removed account's books and cards go with it");
+        conn.execute("DELETE FROM google_accounts WHERE id = 2", []).unwrap();
+        let books: i64 = conn.query_row("SELECT COUNT(*) FROM card_books", [], |r| r.get(0)).unwrap();
+        assert_eq!(books, 0);
     }
 
     /// V069 links what belongs to one account in databases from before it:

@@ -11,6 +11,7 @@ use crate::db;
 use crate::contacts::vcard::Fields;
 use crate::db::contacts::{Entry, Kind};
 use crate::db::contacts::Contact;
+use crate::contacts::address_books::BookOwner;
 use crate::error::AppError;
 
 // ---------------------------------------------------------------------------
@@ -142,6 +143,13 @@ pub async fn list_contacts_handler(
         total_count: usize,
     }
 
+    // The Contacts view opening: Google's changes fetched in the background
+    // (with the calendars and tasks, at most once a minute).
+    if params.offset == 0 && params.q.as_deref().is_none_or(|q| q.trim().is_empty())
+        && let Some(g) = crate::calendar::google::global()
+    {
+        g.sync_soon(Arc::clone(&db_pool_manager), &session.user_hash);
+    }
     let ContactsPage { contacts, total_count } = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         let query = params.q.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
         let limit = params.limit.min(200);
@@ -205,6 +213,8 @@ pub async fn create_contact_handler(
         .cleaned();
         let mut contact = if had == wanted {
             have.clone()
+        } else if let Some(BookOwner::Google(_)) = owner_of(&db_pool_manager, &session.user_hash, have.book_id).await? {
+            google_contacts()?.update_contact(&db_pool_manager, &session.user_hash, &have.id, &wanted).await.map_err(contact_refusal)?
         } else {
             let service = crate::routes::calendar::caldav_service()?;
             service.update_contact(&session.user_hash, &have.id, &wanted).await.map_err(contact_refusal)?
@@ -213,8 +223,10 @@ pub async fn create_contact_handler(
         return save_local(&db_pool_manager, &session.user_hash, contact).await;
     }
     if let (None, Some(book)) = (&existing, body.book_id) {
-        let service = crate::routes::calendar::caldav_service()?;
-        let mut contact = service.create_contact(&session.user_hash, book, &wanted).await.map_err(contact_refusal)?;
+        let mut contact = match owner_of(&db_pool_manager, &session.user_hash, Some(book)).await? {
+            Some(BookOwner::Google(_)) => google_contacts()?.create_contact(&db_pool_manager, &session.user_hash, book, &wanted).await.map_err(contact_refusal)?,
+            _ => crate::routes::calendar::caldav_service()?.create_contact(&session.user_hash, book, &wanted).await.map_err(contact_refusal)?,
+        };
         contact.is_favorite = body.is_favorite;
         return save_local(&db_pool_manager, &session.user_hash, contact).await;
     }
@@ -251,7 +263,8 @@ pub async fn create_contact_handler(
             card_href: None,
             phones: wanted.phones,
             emails: wanted.emails,
-            photo: String::new(),
+            // A photo of its own (kept from a Google book) stays.
+            photo: existing.as_ref().filter(|c| c.book_id.is_none()).map(|c| c.photo.clone()).unwrap_or_default(),
             birthday: wanted.birthday,
             addresses: wanted.addresses,
         };
@@ -264,6 +277,20 @@ pub async fn create_contact_handler(
     .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
 
     Ok(Json(contact).into_response())
+}
+
+/// Who keeps the address book `book`.
+async fn owner_of(pool: &db::pool::DbPoolManager, user: &str, book: Option<i64>) -> Result<Option<BookOwner>, AppError> {
+    let Some(book) = book else { return Ok(None) };
+    db::pool::with_user_db(pool, user, move |c| crate::contacts::address_books::book_owner(c, book))
+        .await
+        .map_err(|e| AppError::InternalError(format!("Database error: {e}")))
+}
+
+fn google_contacts() -> Result<crate::contacts::google::GoogleContacts<'static>, AppError> {
+    crate::calendar::google::global()
+        .map(|g| crate::contacts::google::GoogleContacts::new(g))
+        .ok_or_else(|| AppError::ServiceUnavailable("Google is not set up on this server".to_string()))
 }
 
 /// Store what stays in Rave only (the favourite mark) of a contact the
@@ -525,10 +552,12 @@ pub async fn delete_contact_handler(
     })
     .await
     .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?
-    .is_some_and(|c| c.book_id.is_some());
-    if linked {
-        let service = crate::routes::calendar::caldav_service()?;
-        service.delete_contact(&session.user_hash, &id).await.map_err(contact_refusal)?;
+    .and_then(|c| c.book_id);
+    if let Some(book) = linked {
+        match owner_of(&db_pool_manager, &session.user_hash, Some(book)).await? {
+            Some(BookOwner::Google(_)) => google_contacts()?.delete_contact(&db_pool_manager, &session.user_hash, &id).await.map_err(contact_refusal)?,
+            _ => crate::routes::calendar::caldav_service()?.delete_contact(&session.user_hash, &id).await.map_err(contact_refusal)?,
+        }
         return Ok(Json(serde_json::json!({ "status": "deleted" })).into_response());
     }
     let deleted = db::pool::with_user_db(&db_pool_manager, &session.user_hash, {
@@ -905,4 +934,73 @@ mod vcard_tests {
         assert_eq!(cards[1].name, "");
         assert_eq!(cards[2].email, "plain@example.com");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Google Contacts (`crate::contacts::google`)
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct GoogleSwitchBody {
+    pub enabled: bool,
+    /// Switching off: keep the contacts in Rave as its own (default).
+    #[serde(default = "keep_default")]
+    pub keep: bool,
+}
+
+fn keep_default() -> bool {
+    true
+}
+
+fn google_refusal(e: crate::contacts::google::GError) -> AppError {
+    use crate::contacts::google::GError;
+    match e {
+        GError::NotFound => AppError::NotFound("No such Google account".to_string()),
+        GError::Internal(m) => AppError::InternalError(m),
+        other => AppError::ServiceUnavailable(other.to_string()),
+    }
+}
+
+async fn google_view(pool: &db::pool::DbPoolManager, user: &str, account: i64) -> Result<crate::contacts::google::GoogleContactsView, AppError> {
+    db::pool::with_user_db(pool, user, move |c| crate::contacts::google::view(c, account))
+        .await
+        .map_err(|e| AppError::InternalError(format!("Database error: {e}")))
+}
+
+/// `PUT /api/contacts/google/{account}`: Google Contacts on or off (`enabled`,
+/// `keep`). `needs_scope`: Google has not granted the contacts scope yet; the
+/// user approves at Google (`/api/calendar/google/connect?contacts=1`). On:
+/// the first sync runs in the background.
+pub async fn set_google_handler(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Path(account): Path<i64>,
+    Json(b): Json<GoogleSwitchBody>,
+) -> Result<Response, AppError> {
+    let needs_scope = google_contacts()?.set_enabled(&pool, &session.user_hash, account, b.enabled, b.keep).await.map_err(google_refusal)?;
+    if b.enabled && !needs_scope && let Some(g) = crate::calendar::google::global() {
+        let (pool, user) = (Arc::clone(&pool), session.user_hash.clone());
+        tokio::spawn(async move {
+            if let Err(e) = crate::contacts::google::GoogleContacts::new(g).sync_account(&pool, &user, account).await {
+                tracing::warn!(account, error = %e, "First Google Contacts sync failed");
+            }
+        });
+    }
+    let view = google_view(&pool, &session.user_hash, account).await?;
+    Ok(Json(serde_json::json!({ "contacts": view, "needs_scope": needs_scope })).into_response())
+}
+
+/// `DELETE /api/contacts/google/{account}/summary`: the first sync's summary seen.
+pub async fn dismiss_google_summary_handler(
+    Extension(session): Extension<SessionState>,
+    Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
+    Path(account): Path<i64>,
+) -> Result<Response, AppError> {
+    let found = db::pool::with_user_db(&pool, &session.user_hash, move |c| crate::contacts::google::dismiss_summary(c, account))
+        .await
+        .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
+    if !found {
+        return Err(AppError::NotFound("No such Google account".to_string()));
+    }
+    Ok(Json(serde_json::json!({ "status": "ok" })).into_response())
 }

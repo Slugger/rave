@@ -439,7 +439,14 @@ pub enum Targets {
     /// Sender images: https on port 443 only, without user or password, on
     /// every hop (no downgrade to http, no other services on the host).
     Https443,
+    /// Photos of Google contacts (`crate::contacts::google`): as
+    /// [`Targets::Https443`], and only on Google's photo hosts
+    /// (`googleusercontent.com`, `ggpht.com` and their subdomains).
+    GooglePhotos,
 }
+
+/// Hosts Google serves contact photos from (and their subdomains).
+const GOOGLE_PHOTO_HOSTS: [&str; 2] = ["googleusercontent.com", "ggpht.com"];
 
 impl Targets {
     pub fn check(self, url: &url::Url) -> Result<(), FetchError> {
@@ -454,6 +461,16 @@ impl Targets {
                 }
                 if !url.username().is_empty() || url.password().is_some() {
                     return Err(FetchError::NotAllowed("user or password in the URL".into()));
+                }
+                Ok(())
+            }
+            Targets::GooglePhotos => {
+                Targets::Https443.check(url)?;
+                let host = url.host_str().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
+                let google = matches!(url.host(), Some(url::Host::Domain(_)))
+                    && GOOGLE_PHOTO_HOSTS.iter().any(|h| host == *h || host.strip_suffix(h).is_some_and(|sub| sub.ends_with('.')));
+                if !google {
+                    return Err(FetchError::NotAllowed("not a Google photo host".into()));
                 }
                 Ok(())
             }
@@ -744,6 +761,21 @@ mod tests {
             assert!(check_target(&url::Url::parse(u).unwrap()).is_err(), "{u}");
         }
         assert!(check_target(&url::Url::parse("https://cdn.example.com/a.png").unwrap()).is_ok());
+    }
+
+    #[test]
+    fn google_photo_targets_are_googles_photo_hosts_over_https() {
+        let ok = |u: &str| Targets::GooglePhotos.check(&url::Url::parse(u).unwrap()).is_ok();
+        assert!(ok("https://lh3.googleusercontent.com/cm/abc=s100"));
+        assert!(ok("https://googleusercontent.com/x"));
+        assert!(ok("https://lh5.ggpht.com/x"));
+        assert!(!ok("http://lh3.googleusercontent.com/x"), "https only");
+        assert!(!ok("https://lh3.googleusercontent.com:8443/x"));
+        assert!(!ok("https://evilgoogleusercontent.com/x"));
+        assert!(!ok("https://googleusercontent.com.evil.example/x"));
+        assert!(!ok("https://user@lh3.googleusercontent.com/x"));
+        assert!(!ok("https://example.com/x"));
+        assert!(!ok("https://142.250.74.1/x"), "no addresses");
     }
 
     #[test]

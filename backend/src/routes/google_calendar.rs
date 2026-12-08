@@ -5,7 +5,8 @@
 //! - `GET  /api/calendar/google/callback`        where Google returns the browser (no session header)
 //! - `PUT  /api/calendar/google/calendars`       show or hide a calendar
 //! - `POST /api/calendar/google/sync`            sync now
-//! - `DELETE /api/calendar/google/accounts/{id}?tasks=keep|remove` disconnect an account (its task lists kept in Rave by default)
+//! - `DELETE /api/calendar/google/accounts/{id}?tasks=keep|remove&contacts=keep|remove` disconnect an account (its task
+//!   lists and contacts kept in Rave by default)
 
 use std::sync::Arc;
 
@@ -44,6 +45,8 @@ pub struct ConnectQuery {
     app: Option<String>,
     /// `1`: also ask for Google Tasks (`crate::tasks::google`).
     tasks: Option<String>,
+    /// `1`: also ask for Google Contacts (`crate::contacts::google`).
+    contacts: Option<String>,
 }
 
 pub async fn connect(
@@ -54,13 +57,10 @@ pub async fn connect(
     let nonce = crate::auth::session::SessionStore::generate_token();
     // PKCE (S256): the verifier stays in the HttpOnly cookie, next to the nonce.
     let (verifier, challenge) = crate::fetch::oauth::pkce_pair();
-    let (app, tasks) = (matches!(q.app.as_deref(), Some("1" | "true")), matches!(q.tasks.as_deref(), Some("1" | "true")));
+    let yes = |v: &Option<String>| matches!(v.as_deref(), Some("1" | "true"));
+    let (app, tasks, contacts) = (yes(&q.app), yes(&q.tasks), yes(&q.contacts));
     let svc = service()?;
-    let url = if tasks {
-        svc.auth_url_with(&session.user_hash, &nonce, &challenge, q.hint.as_deref(), app, true)
-    } else {
-        svc.auth_url(&session.user_hash, &nonce, &challenge, q.hint.as_deref(), app)
-    };
+    let url = svc.auth_url_with(&session.user_hash, &nonce, &challenge, q.hint.as_deref(), app, google::Extra { tasks, contacts });
     // Lax, so it comes back with Google's top-level redirect to the callback.
     let secure = if config.environment != "development" { " Secure;" } else { "" };
     let base = config.base_path.clone().unwrap_or_default();
@@ -191,6 +191,17 @@ pub struct DisconnectQuery {
     /// "keep" (default): its task lists stay in Rave as lists of its own;
     /// "remove": forgotten in Rave (they stay at Google).
     tasks: Option<String>,
+    /// The same for its contacts.
+    contacts: Option<String>,
+}
+
+/// `keep` (or nothing): true; `remove`: false.
+pub(crate) fn keep_choice(v: Option<&str>, what: &str) -> Result<bool, AppError> {
+    match v {
+        None | Some("keep") => Ok(true),
+        Some("remove") => Ok(false),
+        Some(_) => Err(AppError::BadRequest(format!("Invalid {what}"))),
+    }
 }
 
 pub async fn disconnect(
@@ -199,11 +210,7 @@ pub async fn disconnect(
     Path(id): Path<i64>,
     Query(q): Query<DisconnectQuery>,
 ) -> Result<Response, AppError> {
-    let keep = match q.tasks.as_deref() {
-        None | Some("keep") => true,
-        Some("remove") => false,
-        Some(_) => return Err(AppError::BadRequest("Invalid tasks".to_string())),
-    };
-    service()?.disconnect_keeping_tasks(&pool, &session.user_hash, id, 0, keep).await.map_err(AppError::InternalError)?;
+    let keep = google::Keep { tasks: keep_choice(q.tasks.as_deref(), "tasks")?, contacts: keep_choice(q.contacts.as_deref(), "contacts")? };
+    service()?.disconnect_keeping(&pool, &session.user_hash, id, 0, keep).await.map_err(AppError::InternalError)?;
     Ok(Json(serde_json::json!({ "status": "ok" })).into_response())
 }

@@ -36,6 +36,16 @@ pub const CALENDAR_SCOPE: &str = "https://www.googleapis.com/auth/calendar";
 /// user turns Tasks on for an account (`include_granted_scopes`: the new
 /// grant holds the calendar too, so existing tokens keep working).
 pub const TASKS_SCOPE: &str = "https://www.googleapis.com/auth/tasks";
+/// Google Contacts (`crate::contacts::google`), asked for incrementally as
+/// Tasks is, when the user turns Contacts on for an account.
+pub const CONTACTS_SCOPE: &str = "https://www.googleapis.com/auth/contacts";
+/// Scopes asked for on top of the calendar's (an added grant).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Extra {
+    pub tasks: bool,
+    pub contacts: bool,
+}
+
 /// An OAuth `state` is valid this long (the user logs in at Google meanwhile).
 pub const STATE_TTL_SECS: i64 = 15 * 60;
 /// Calendars are refreshed at most this often per user (on demand).
@@ -121,14 +131,22 @@ impl GoogleCalendar {
     ///
     /// `app`: started in the Android app, so a callback without the cookie is
     /// bounced to the app (see `crate::routes::oauth_bounce`).
+    #[cfg(test)]
     pub fn auth_url(&self, user_hash: &str, nonce: &str, challenge: &str, login_hint: Option<&str>, app: bool) -> String {
-        self.auth_url_with(user_hash, nonce, challenge, login_hint, app, false)
+        self.auth_url_with(user_hash, nonce, challenge, login_hint, app, Extra::default())
     }
 
-    /// [`Self::auth_url`], also asking for Google Tasks when `tasks`.
-    pub fn auth_url_with(&self, user_hash: &str, nonce: &str, challenge: &str, login_hint: Option<&str>, app: bool, tasks: bool) -> String {
+    /// [`Self::auth_url`], also asking for Google Tasks when `tasks` and
+    /// Google Contacts when `contacts`.
+    pub fn auth_url_with(&self, user_hash: &str, nonce: &str, challenge: &str, login_hint: Option<&str>, app: bool, extra: Extra) -> String {
         let app = if app { "|app" } else { "" };
-        let scope = if tasks { format!("{SCOPE} {TASKS_SCOPE}") } else { SCOPE.to_string() };
+        let mut scope = SCOPE.to_string();
+        if extra.tasks {
+            scope = format!("{scope} {TASKS_SCOPE}");
+        }
+        if extra.contacts {
+            scope = format!("{scope} {CONTACTS_SCOPE}");
+        }
         let state = B64.encode(self.seal(format!("{user_hash}|{}|{nonce}{app}", now() + STATE_TTL_SECS).as_bytes()));
         let mut q = vec![
             ("client_id", self.client_id.as_str()),
@@ -421,6 +439,20 @@ fn id_token_email(id_token: &str) -> Option<String> {
 // Accounts, tokens and sync
 // ---------------------------------------------------------------------------
 
+/// What stays in Rave of an account that is disconnected: its Google task
+/// lists, its Google contacts (both by default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Keep {
+    pub tasks: bool,
+    pub contacts: bool,
+}
+
+impl Default for Keep {
+    fn default() -> Self {
+        Keep { tasks: true, contacts: true }
+    }
+}
+
 /// The tokens of a Google sign-in made for mail (see `GoogleCalendar::adopt`).
 pub struct SignInTokens {
     pub refresh: String,
@@ -440,6 +472,10 @@ pub struct AccountView {
     pub tasks_scope: bool,
     /// Its task lists (`crate::tasks::google`).
     pub tasks: crate::tasks::google::GoogleTasksView,
+    /// The grant holds Google Contacts.
+    pub contacts_scope: bool,
+    /// Its contacts (`crate::contacts::google`).
+    pub contacts: crate::contacts::google::GoogleContactsView,
 }
 
 #[derive(Serialize)]
@@ -464,6 +500,8 @@ pub fn list_accounts(conn: &Connection) -> Result<Vec<AccountView>, String> {
                     calendars: Vec::new(),
                     tasks_scope: crate::tasks::google::has_tasks_scope(r.get::<_, Option<String>>(3)?.as_deref()),
                     tasks: Default::default(),
+                    contacts_scope: crate::contacts::google::has_contacts_scope(r.get::<_, Option<String>>(3)?.as_deref()),
+                    contacts: Default::default(),
                 })
             })?
             .collect()
@@ -471,6 +509,7 @@ pub fn list_accounts(conn: &Connection) -> Result<Vec<AccountView>, String> {
         .map_err(|e| e.to_string())?;
     for a in &mut accounts {
         a.tasks = crate::tasks::google::view(conn, a.id)?;
+        a.contacts = crate::contacts::google::view(conn, a.id)?;
         a.calendars = conn
             .prepare(
                 "SELECT calendar_id, summary, color, access_role, is_primary, selected FROM google_calendars
@@ -582,10 +621,15 @@ impl GoogleCalendar {
         .await
     }
 
-    /// Forget an account (and ask Google to drop Rave's access), its task lists kept in Rave as lists of its own
-    /// (`keep_tasks`) or forgotten in Rave (they stay at Google).
-    pub async fn disconnect_keeping_tasks(&self, pool: &db::pool::DbPoolManager, user_hash: &str, account_id: i64, removing: i64, keep_tasks: bool) -> Result<(), String> {
-        db::pool::with_user_db(pool, user_hash, move |conn| crate::tasks::google::release(conn, account_id, keep_tasks)).await?;
+    /// Forget an account (and ask Google to drop Rave's access), its task
+    /// lists and contacts kept in Rave as its own (`keep`) or forgotten in
+    /// Rave (they stay at Google).
+    pub async fn disconnect_keeping(&self, pool: &db::pool::DbPoolManager, user_hash: &str, account_id: i64, removing: i64, keep: Keep) -> Result<(), String> {
+        db::pool::with_user_db(pool, user_hash, move |conn| {
+            crate::tasks::google::release(conn, account_id, keep.tasks)?;
+            crate::contacts::google::release(conn, account_id, keep.contacts)
+        })
+        .await?;
         self.disconnect_for_removal(pool, user_hash, account_id, removing).await
     }
 
@@ -615,8 +659,10 @@ impl GoogleCalendar {
                 )
                 .map_err(|e| e.to_string())?;
             let sealed = sealed.filter(|_| !mail_uses_grant);
-            // Task lists not released before (a plain disconnect): kept in Rave.
+            // Task lists and contacts not released before (a plain
+            // disconnect): kept in Rave.
             crate::tasks::google::release(conn, account_id, true)?;
+            crate::contacts::google::release(conn, account_id, true)?;
             conn.execute("DELETE FROM google_events WHERE account_id = ?1", [account_id]).map_err(|e| e.to_string())?;
             conn.execute("DELETE FROM google_calendars WHERE account_id = ?1", [account_id]).map_err(|e| e.to_string())?;
             conn.execute("DELETE FROM google_accounts WHERE id = ?1", [account_id]).map_err(|e| e.to_string())?;
@@ -708,6 +754,9 @@ impl GoogleCalendar {
             }
             if let Err(e) = crate::tasks::google::GoogleTasks::new(self).sync_account(pool, user_hash, account_id).await {
                 tracing::warn!(account_id, error = %e, "Google Tasks sync failed");
+            }
+            if let Err(e) = crate::contacts::google::GoogleContacts::new(self).sync_account(pool, user_hash, account_id).await {
+                tracing::warn!(account_id, error = %e, "Google Contacts sync failed");
             }
         }
         Ok(())

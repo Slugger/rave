@@ -13,6 +13,8 @@ use serde_json::Value;
 pub const TASKS_SERVICE: &str = "tasks.googleapis.com";
 /// The Google Calendar API.
 pub const CALENDAR_SERVICE: &str = "calendar-json.googleapis.com";
+/// The People API (Google Contacts).
+pub const PEOPLE_SERVICE: &str = "people.googleapis.com";
 
 /// Hosts an activation URL from Google's answer may point to.
 const CONSOLE_HOSTS: [&str; 2] = ["console.developers.google.com", "console.cloud.google.com"];
@@ -127,7 +129,7 @@ impl ApiError {
         if self.reason == "SERVICE_DISABLED" {
             let built = || {
                 let project = self.project.as_deref().filter(|p| digits(p))?;
-                let svc = self.service.as_deref().filter(|s| *s == TASKS_SERVICE || *s == CALENDAR_SERVICE).unwrap_or(service);
+                let svc = self.service.as_deref().filter(|s| [TASKS_SERVICE, CALENDAR_SERVICE, PEOPLE_SERVICE].contains(s)).unwrap_or(service);
                 Some(format!("https://console.developers.google.com/apis/api/{svc}/overview?project={project}"))
             };
             if let Some(url) = self.activation_url.as_deref().and_then(safe_console_url).or_else(built) {

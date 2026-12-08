@@ -59,6 +59,24 @@ impl Photo {
         use sha2::{Digest, Sha256};
         Sha256::digest(&self.data).iter().take(8).map(|b| format!("{b:02x}")).collect()
     }
+
+    /// An image Rave shows (by its first bytes), at most [`MAX_PHOTO_BYTES`].
+    pub fn of_bytes(data: Vec<u8>) -> Option<Photo> {
+        let mime = image_type(&data)?;
+        (data.len() <= MAX_PHOTO_BYTES).then_some(Photo { mime, data })
+    }
+}
+
+/// `card` (one made by [`new_card`]) with `photo` inline (`PHOTO;ENCODING=b`,
+/// as vCard 3.0 writes it) before its `END`.
+pub fn with_photo(card: &str, photo: &Photo) -> String {
+    use base64::Engine;
+    let kind = photo.mime.strip_prefix("image/").unwrap_or("jpeg").to_ascii_uppercase();
+    let line = fold(&format!("PHOTO;ENCODING=b;TYPE={kind}:{}", base64::engine::general_purpose::STANDARD.encode(&photo.data)));
+    match card.rfind("END:VCARD") {
+        Some(at) => format!("{}{line}\r\n{}", &card[..at], &card[at..]),
+        None => card.to_string(),
+    }
 }
 
 /// An image type Rave shows, from its first bytes (never SVG).

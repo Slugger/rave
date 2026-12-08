@@ -122,20 +122,52 @@ pub struct ContactBook {
     /// The account's name.
     pub account: String,
     pub can_write: bool,
+    /// `carddav` (a calendar & contacts account) or `google` (a Google
+    /// account's contacts, `crate::contacts::google`).
+    pub kind: &'static str,
 }
 
-/// The address books of accounts with Contacts on.
+/// The address books of accounts with Contacts on: CardDAV books, and the
+/// book of each Google account with Contacts on (once Google has granted
+/// the scope).
 pub fn contact_books(conn: &Connection) -> Result<Vec<ContactBook>, String> {
     let mut st = conn
         .prepare(
-            "SELECT b.id, b.name, s.name, b.can_write FROM card_books b JOIN cal_sources s ON s.id = b.source_id
-             WHERE s.contacts = 1 AND b.enabled = 1 ORDER BY s.name COLLATE NOCASE, b.name COLLATE NOCASE, b.id",
+            "SELECT b.id, b.name, s.name, b.can_write, 'carddav' FROM card_books b JOIN cal_sources s ON s.id = b.source_id
+             WHERE s.contacts = 1 AND b.enabled = 1
+             UNION ALL
+             SELECT b.id, b.name, g.email, b.can_write, 'google' FROM card_books b JOIN google_accounts g ON g.id = b.google_id
+             WHERE g.contacts = 1 AND b.enabled = 1 AND g.contact_status IS NOT 'needs_scope'
+             ORDER BY 3 COLLATE NOCASE, 2 COLLATE NOCASE, 1",
         )
         .map_err(|e| e.to_string())?;
-    st.query_map([], |r| Ok(ContactBook { id: r.get(0)?, name: r.get(1)?, account: r.get(2)?, can_write: r.get::<_, i64>(3)? != 0 }))
-        .map_err(|e| e.to_string())?
-        .collect::<Result<_, _>>()
+    st.query_map([], |r| {
+        let kind: String = r.get(4)?;
+        Ok(ContactBook { id: r.get(0)?, name: r.get(1)?, account: r.get(2)?, can_write: r.get::<_, i64>(3)? != 0, kind: if kind == "google" { "google" } else { "carddav" } })
+    })
+    .map_err(|e| e.to_string())?
+    .collect::<Result<_, _>>()
+    .map_err(|e| e.to_string())
+}
+
+/// Who keeps an address book.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookOwner {
+    /// A calendar & contacts account (`cal_sources.id`).
+    CalDav(i64),
+    /// A Google account (`google_accounts.id`).
+    Google(i64),
+}
+
+pub fn book_owner(conn: &Connection, book: i64) -> Result<Option<BookOwner>, String> {
+    conn.query_row("SELECT source_id, google_id FROM card_books WHERE id = ?1", [book], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?)))
+        .optional()
         .map_err(|e| e.to_string())
+        .map(|o| match o {
+            Some((Some(s), _)) => Some(BookOwner::CalDav(s)),
+            Some((None, Some(g))) => Some(BookOwner::Google(g)),
+            _ => None,
+        })
 }
 
 // ---------------------------------------------------------------------------
@@ -159,7 +191,7 @@ pub fn contact_of_card(conn: &Connection, book: i64, href: &str) -> Result<Optio
 
 /// A vCard gone from a book: a contact that came from it is removed; one that
 /// was Rave's own before is Rave's own again.
-fn drop_card(conn: &Connection, book: i64, href: &str) -> Result<(), String> {
+pub(crate) fn drop_card(conn: &Connection, book: i64, href: &str) -> Result<(), String> {
     conn.execute("DELETE FROM contacts WHERE book_id = ?1 AND card_href = ?2 AND source = 'carddav'", params![book, href]).map_err(|e| e.to_string())?;
     release(conn, "book_id = ?1 AND card_href = ?2", params![book, href])
 }
@@ -307,8 +339,15 @@ fn release(conn: &Connection, filter: &str, p: impl rusqlite::Params + Clone) ->
             (own.name, own.email_kind, own.emails, own.phones, own.company, own.notes, own.birthday, own.addresses);
         db::contacts::upsert_contact(conn, &c)?;
     }
-    conn.execute(&format!("UPDATE contacts SET book_id = NULL, card_href = NULL, photo = '', local_fields = NULL WHERE {filter}"), p)
-        .map_err(|e| e.to_string())?;
+    // The photo is the card's; one of Rave's own (`contact_photos`) comes back.
+    conn.execute(
+        &format!(
+            "UPDATE contacts SET book_id = NULL, card_href = NULL, local_fields = NULL,
+                    photo = COALESCE((SELECT version FROM contact_photos p WHERE p.contact_id = contacts.id), '') WHERE {filter}"
+        ),
+        p,
+    )
+    .map_err(|e| e.to_string())?;
     for (book, href) in displaced {
         let raw: Option<String> = conn
             .query_row("SELECT raw FROM card_objects WHERE book_id = ?1 AND href = ?2", params![book, href], |r| r.get(0))
@@ -325,7 +364,7 @@ fn release(conn: &Connection, filter: &str, p: impl rusqlite::Params + Clone) ->
 /// to `wanted`, also made to what a contact of Rave's own that the card took
 /// over gets back ([`OwnFields::take_edit`]); when the write let go of it
 /// (the first address changed), to the contact itself, Rave's own again.
-fn keep_edit(conn: &Connection, id: &str, had: &Fields, wanted: &Fields) -> Result<(), String> {
+pub(crate) fn keep_edit(conn: &Connection, id: &str, had: &Fields, wanted: &Fields) -> Result<(), String> {
     if let Some(mut own) = OwnFields::of_contact(conn, id)? {
         own.take_edit(had, wanted);
         let json = serde_json::to_string(&own).map_err(|e| e.to_string())?;
@@ -364,16 +403,25 @@ pub const CARD_READ: i64 = 2;
 /// The account's contacts made with an older reading of their vCards, made
 /// again from the stored vCards (nothing is fetched).
 fn reread_cards(conn: &Connection, source: i64) -> Result<(), String> {
+    reread_where(conn, "b.source_id = ?1", source)
+}
+
+/// [`reread_cards`] for one address book.
+pub(crate) fn reread_book(conn: &Connection, book: i64) -> Result<(), String> {
+    reread_where(conn, "b.id = ?1", book)
+}
+
+fn reread_where(conn: &Connection, filter: &str, id: i64) -> Result<(), String> {
     let mut stmt = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT c.book_id, c.card_href, o.raw FROM contacts c
              JOIN card_books b ON b.id = c.book_id
              JOIN card_objects o ON o.book_id = c.book_id AND o.href = c.card_href
-             WHERE b.source_id = ?1 AND c.card_read < ?2",
-        )
+             WHERE {filter} AND c.card_read < ?2"
+        ))
         .map_err(|e| e.to_string())?;
     let rows: Vec<(i64, String, String)> = stmt
-        .query_map(params![source, CARD_READ], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .query_map(params![id, CARD_READ], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .map_err(|e| e.to_string())?
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())?;
@@ -387,7 +435,8 @@ fn reread_cards(conn: &Connection, source: i64) -> Result<(), String> {
     tx.commit().map_err(|e| e.to_string())
 }
 
-/// The photo of a contact from an address book, from its stored vCard.
+/// The photo of a contact: from its stored vCard (a contact from an address
+/// book), else one of its own (`contact_photos`: kept from a book that went).
 pub fn contact_photo(conn: &Connection, contact: &str) -> Result<Option<vcard::Photo>, String> {
     let raw: Option<String> = conn
         .query_row(
@@ -397,7 +446,11 @@ pub fn contact_photo(conn: &Connection, contact: &str) -> Result<Option<vcard::P
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    Ok(raw.and_then(|r| vcard::parse(&r)).and_then(|c| c.photo))
+    if let Some(raw) = raw {
+        return Ok(vcard::parse(&raw).and_then(|c| c.photo));
+    }
+    let own: Option<Vec<u8>> = conn.query_row("SELECT data FROM contact_photos WHERE contact_id = ?1", [contact], |r| r.get(0)).optional().map_err(|e| e.to_string())?;
+    Ok(own.and_then(vcard::Photo::of_bytes))
 }
 
 /// The contact for a book's vCard as it is now (`None`: gone or unreadable).
@@ -410,23 +463,89 @@ pub fn apply_card(conn: &Connection, book: i64, href: &str, card: Option<&vcard:
     Ok(())
 }
 
+/// `f` with `address` (one of its addresses, in any case) first, as written
+/// in `address`: a contact of Rave's own that a Google card took over keeps
+/// its own address as its first one. CardDAV's (`all` false) keep the card's
+/// as it is (its first address is the contact's, as the card writes it).
+fn led_by(f: &Fields, address: &str, all: bool) -> Fields {
+    let mut f = f.clone();
+    if !all {
+        return f;
+    }
+    if let Some(i) = f.emails.iter().position(|e| e.value.eq_ignore_ascii_case(address)) {
+        let mut e = f.emails.remove(i);
+        e.value = address.to_string();
+        f.emails.insert(0, e);
+    }
+    f
+}
+
+/// Whether a book's cards are matched to contacts of Rave's own by all their
+/// addresses (Google's books) or by the first one (CardDAV's).
+fn matches_all_addresses(conn: &Connection, book: i64) -> Result<bool, String> {
+    Ok(conn
+        .query_row("SELECT google_id IS NOT NULL FROM card_books WHERE id = ?1", [book], |r| r.get::<_, bool>(0))
+        .optional()
+        .map_err(|e| e.to_string())?
+        .unwrap_or(false))
+}
+
+/// The contact of Rave's own a card with these addresses takes over (Google's
+/// books): the one with the card's earliest address (in the card's order,
+/// its preferred one first), that very address before another case of it,
+/// then the oldest id. Deterministic: the same card and contacts always give
+/// the same one.
+fn own_contact_for(conn: &Connection, emails: &[vcard::Entry]) -> Result<Option<Contact>, String> {
+    for e in emails {
+        if let Some(c) = contact_where(conn, "email = ?1 COLLATE NOCASE AND book_id IS NULL ORDER BY email = ?1 DESC, id LIMIT 1", [&e.value])? {
+            return Ok(Some(c));
+        }
+    }
+    Ok(None)
+}
+
+/// The contact for a card with an address.
+///
+/// Which contact of Rave's own a card takes over (same address,
+/// case-insensitive): for CardDAV books the one with the card's first
+/// address; for Google's books ([`matches_all_addresses`]) the one with any
+/// of the card's addresses, chosen by [`own_contact_for`]. A taken-over
+/// contact keeps its own address as its first one (the card's other
+/// addresses after it), and is let go at once when the card no longer has
+/// that address (CardDAV: as its first one). Other contacts of Rave's own
+/// with another of the card's addresses (one person imported as two
+/// contacts) stay as they are, Rave's own: nothing of theirs is merged or
+/// lost.
 fn contact_from_card(conn: &Connection, book: i64, href: &str, card: &vcard::Card) -> Result<(), String> {
     let f = &card.fields;
-    let primary = f.emails[0].value.clone();
+    let all = matches_all_addresses(conn, book)?;
+    let scope: &[vcard::Entry] = if all { &f.emails } else { &f.emails[..1] };
     let now = now_text(conn)?;
     let mut linked = contact_of_card(conn, book, href)?;
     // A contact of Rave's own that the card took over never holds an address
-    // that came from the card: when the card's first address is no longer
-    // the contact's own, the card lets go of it now (it is Rave's own again,
-    // as it was) and gets a contact of its own below.
+    // that came from the card as its own: when the card no longer has the
+    // contact's own address (CardDAV: as its first one), the card lets go of
+    // it now (it is Rave's own again, as it was) and gets a contact of its
+    // own below.
+    let mut own_email = None;
     if let Some(mine) = &linked
         && let Some(own) = OwnFields::of_contact(conn, &mine.id)?
-        && !own.email.eq_ignore_ascii_case(&primary)
     {
-        release(conn, "id = ?1", [&mine.id])?;
-        linked = None;
+        if scope.iter().any(|e| e.value.eq_ignore_ascii_case(&own.email)) {
+            own_email = Some(own.email);
+        } else {
+            release(conn, "id = ?1", [&mine.id])?;
+            linked = None;
+        }
     }
-    let holder = contact_where(conn, "email = ?1 COLLATE NOCASE", [&primary])?;
+    // The address the contact goes by: a taken-over contact's own, else the card's first.
+    let lead = own_email.clone().unwrap_or_else(|| f.emails[0].value.clone());
+    let mut holder = contact_where(conn, "email = ?1 COLLATE NOCASE", [&lead])?;
+    if all && own_email.is_none()
+        && let Some(own) = own_contact_for(conn, &f.emails)?
+    {
+        holder = Some(own);
+    }
     // A read-only book does not take over a contact of Rave's own: it would
     // become one that cannot be changed.
     let writable: bool = conn
@@ -443,7 +562,8 @@ fn contact_from_card(conn: &Connection, book: i64, href: &str, card: &vcard::Car
                 // the card's old contact goes (one of Rave's own is let go).
                 release(conn, "id = ?1", [&mine.id])?;
                 conn.execute("DELETE FROM contacts WHERE id = ?1 AND source = 'carddav'", [&mine.id]).map_err(|e| e.to_string())?;
-                take_over(conn, other, f, photo, book, href, &now)
+                let led = led_by(f, &other.email, all);
+                take_over(conn, other, &led, photo, book, href, &now)
             } else {
                 // Another's: everything but the address.
                 let mut mine = mine;
@@ -454,14 +574,18 @@ fn contact_from_card(conn: &Connection, book: i64, href: &str, card: &vcard::Car
             }
         }
         (Some(mut mine), _) => {
-            mine.email = primary;
-            set_fields(&mut mine, f, photo, book, href, &now);
+            let led = led_by(f, &lead, all);
+            mine.email = led.emails[0].value.clone();
+            set_fields(&mut mine, &led, photo, book, href, &now);
             crate::db::contacts::upsert_contact(conn, &mine)
         }
         (None, Some(other)) if other.book_id.is_some() || !writable => Ok(()),
-        (None, Some(other)) => take_over(conn, other, f, photo, book, href, &now),
+        (None, Some(other)) => {
+            let led = led_by(f, &other.email, all);
+            take_over(conn, other, &led, photo, book, href, &now)
+        }
         (None, None) => {
-            let mut c = Contact { id: uuid::Uuid::new_v4().to_string(), email: primary, source: "carddav".into(), created_at: now.clone(), ..Contact::default() };
+            let mut c = Contact { id: uuid::Uuid::new_v4().to_string(), email: lead, source: "carddav".into(), created_at: now.clone(), ..Contact::default() };
             set_fields(&mut c, f, card.photo.as_ref(), book, href, &now);
             crate::db::contacts::upsert_contact(conn, &c)
         }
@@ -480,7 +604,7 @@ fn put_card(conn: &Connection, book: i64, href: &str, path: &str, etag: Option<&
     apply_card(conn, book, href, card.as_ref())
 }
 
-fn remove_card(conn: &Connection, book: i64, href: &str) -> Result<(), String> {
+pub(crate) fn remove_card(conn: &Connection, book: i64, href: &str) -> Result<(), String> {
     conn.execute("DELETE FROM card_objects WHERE book_id = ?1 AND href = ?2", params![book, href]).map_err(|e| e.to_string())?;
     drop_card(conn, book, href)
 }
@@ -491,13 +615,53 @@ fn remove_book(conn: &Connection, book: i64) -> Result<(), String> {
     Ok(())
 }
 
+/// An address book goes from Rave (its account's Contacts switched off, or
+/// the account removed); nothing changes on the server. `keep`: its contacts
+/// stay as Rave's own, as they are now (with their photos); otherwise they
+/// are forgotten as when a CardDAV book is switched off ([`forget_cards`]:
+/// contacts that were Rave's own before are Rave's own again).
+pub(crate) fn detach_book(conn: &Connection, book: i64, keep: bool, source: &str) -> Result<(), String> {
+    if keep {
+        let linked: Vec<(String, String)> = {
+            let mut st = conn
+                .prepare("SELECT c.id, o.raw FROM contacts c JOIN card_objects o ON o.book_id = c.book_id AND o.href = c.card_href WHERE c.book_id = ?1")
+                .map_err(|e| e.to_string())?;
+            st.query_map([book], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?
+        };
+        for (id, raw) in linked {
+            match vcard::parse(&raw).and_then(|c| c.photo) {
+                Some(photo) => conn.execute(
+                    "INSERT INTO contact_photos (contact_id, mime, data, version) VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT (contact_id) DO UPDATE SET mime = excluded.mime, data = excluded.data, version = excluded.version",
+                    params![id, photo.mime, photo.data, photo.version()],
+                ),
+                None => conn.execute("DELETE FROM contact_photos WHERE contact_id = ?1", [&id]),
+            }
+            .map_err(|e| e.to_string())?;
+        }
+        // Made from a card: now Rave's own, named after where it came from.
+        conn.execute(
+            "UPDATE contacts SET book_id = NULL, card_href = NULL, local_fields = NULL, card_read = 0,
+                    source = CASE WHEN source = 'carddav' THEN ?2 ELSE source END
+             WHERE book_id = ?1",
+            params![book, source],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM card_objects WHERE book_id = ?1", [book]).map_err(|e| e.to_string())?;
+    } else {
+        forget_cards(conn, book)?;
+    }
+    conn.execute("DELETE FROM card_books WHERE id = ?1", [book]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// A book's cards and the contacts made from them forgotten (contacts that
 /// were Rave's own before are Rave's own again); the next sync starts over.
-fn forget_cards(conn: &Connection, book: i64) -> Result<(), String> {
+pub(crate) fn forget_cards(conn: &Connection, book: i64) -> Result<(), String> {
     conn.execute("DELETE FROM contacts WHERE book_id = ?1 AND source = 'carddav'", [book]).map_err(|e| e.to_string())?;
     release(conn, "book_id = ?1", [book])?;
     conn.execute("DELETE FROM card_objects WHERE book_id = ?1", [book]).map_err(|e| e.to_string())?;
-    conn.execute("UPDATE card_books SET sync_token = NULL, ctag = NULL WHERE id = ?1", [book]).map_err(|e| e.to_string())?;
+    conn.execute("UPDATE card_books SET sync_token = NULL, ctag = NULL, synced_at = NULL WHERE id = ?1", [book]).map_err(|e| e.to_string())?;
     Ok(())
 }
 
