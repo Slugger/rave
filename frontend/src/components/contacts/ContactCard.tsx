@@ -23,6 +23,7 @@ import { useTranslations } from "@/lib/i18n";
 import { formatBirthday, kindIcon, kindText, postalLines } from "@/lib/contactKinds";
 import { contactPhotoUrl } from "@/hooks/useContactPhotos";
 import { PhotoFill } from "@/components/shared/PhotoFill";
+import { SenderImageFill } from "@/components/mail/SenderAvatar";
 
 /** The icon of an entry's kind (`plain`, the entry's own, when it has none). */
 function KindIcon({ types, plain, className }: { types: string[] | undefined; plain: LucideIcon; className: string }) {
@@ -90,7 +91,8 @@ function InitialsAvatar({
       }`}
     >
       {letter}
-      <PhotoFill src={photo} />
+      {/* The contact's own photo, else the sender image (BIMI, Gravatar, site icon) as in the mail list. */}
+      {photo ? <PhotoFill src={photo} /> : <SenderImageFill address={email} />}
     </div>
   );
 }
