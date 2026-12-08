@@ -21,6 +21,8 @@ vi.mock("@/components/mail/SnoozeMenu", () => ({ SnoozePicker: () => null, useSn
 vi.mock("@/components/mail/SearchBar", () => ({ SearchBar: () => null }));
 vi.mock("@/hooks/useMobileNav", () => ({ useMobileNav: () => ({ goBack: vi.fn() }) }));
 vi.mock("@/hooks/usePgp", () => ({ useServerCapability: () => false }));
+const downloadEml = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/useDownloadEml", () => ({ useDownloadEml: () => downloadEml }));
 
 import { MobileHeader } from "../MobileHeader";
 
@@ -70,5 +72,16 @@ describe("the phone's Print item", () => {
       bridge.remove();
       open.mockRestore();
     }
+  });
+});
+
+describe("the phone's Download (.eml) item", () => {
+  it("is in the More menu and saves the open message", () => {
+    useUiStore.setState({ activeFolder: "INBOX", selectedMessageUid: 7 });
+    render(<MobileHeader panel="reading" />);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Download (.eml)" }));
+    expect(downloadEml).toHaveBeenCalledWith(detail);
+    expect(screen.queryByRole("button", { name: "Download (.eml)" })).toBeNull();
   });
 });

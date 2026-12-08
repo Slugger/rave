@@ -2029,6 +2029,8 @@
       "unread": "Ungelesen",
       "read": "Gelesen",
       "print": "Drucken",
+      "downloadEml": "Herunterladen (.eml)",
+      "downloadEmlFailed": "Die E-Mail konnte nicht heruntergeladen werden: {error}",
       "makeTask": "Aufgabe erstellen",
       "makeTaskHint": "Aufgabe mit einem Link zurück zu dieser E-Mail erstellen",
       "withShortcut": "{label} ({key})"

@@ -2029,6 +2029,8 @@
       "unread": "No leído",
       "read": "Leído",
       "print": "Imprimir",
+      "downloadEml": "Descargar (.eml)",
+      "downloadEmlFailed": "No se pudo descargar el mensaje: {error}",
       "makeTask": "Crear tarea",
       "makeTaskHint": "Crear una tarea con un enlace a este correo",
       "withShortcut": "{label} ({key})"

@@ -2029,6 +2029,8 @@
       "unread": "Lukematon",
       "read": "Luettu",
       "print": "Tulosta",
+      "downloadEml": "Lataa (.eml)",
+      "downloadEmlFailed": "Viestin lataaminen epäonnistui: {error}",
       "makeTask": "Tee tehtävä",
       "makeTaskHint": "Tee tehtävä, jossa on linkki takaisin tähän viestiin",
       "withShortcut": "{label} ({key})"

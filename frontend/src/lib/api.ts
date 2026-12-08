@@ -246,8 +246,29 @@ export function downloadViaLink(path: string, filename: string): void {
   a.remove();
 }
 
-/** Fetch a binary resource with auth headers and trigger a browser download. */
-export async function apiDownload(path: string, filename: string): Promise<void> {
+/**
+ * The file name in a `Content-Disposition` header: `filename*` (RFC 5987,
+ * UTF-8) before the plain `filename`.
+ */
+export function dispositionFilename(header: string | null): string | null {
+  if (!header) return null;
+  const star = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header);
+  if (star) {
+    try {
+      return decodeURIComponent(star[1].trim());
+    } catch {
+      // fall through to the plain name
+    }
+  }
+  const plain = /filename\s*=\s*"([^"]*)"/i.exec(header) ?? /filename\s*=\s*([^;]+)/i.exec(header);
+  return plain ? plain[1].trim() : null;
+}
+
+/**
+ * Fetch a binary resource with auth headers and trigger a browser download,
+ * named `filename`, or what the server's `Content-Disposition` names it.
+ */
+export async function apiDownload(path: string, filename?: string): Promise<void> {
   const res = await fetch(`${API_BASE}${path}`, {
     headers: {
       "X-Requested-With": "XMLHttpRequest",
@@ -264,7 +285,7 @@ export async function apiDownload(path: string, filename: string): Promise<void>
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = filename;
+  a.download = filename ?? dispositionFilename(res.headers.get("Content-Disposition")) ?? "download";
   a.click();
   URL.revokeObjectURL(url);
 }

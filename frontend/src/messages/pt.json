@@ -2029,6 +2029,8 @@
       "unread": "Não lida",
       "read": "Lida",
       "print": "Imprimir",
+      "downloadEml": "Baixar (.eml)",
+      "downloadEmlFailed": "Não foi possível baixar a mensagem: {error}",
       "makeTask": "Criar tarefa",
       "makeTaskHint": "Criar uma tarefa com um link para este e-mail",
       "withShortcut": "{label} ({key})"

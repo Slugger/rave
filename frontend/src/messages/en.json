@@ -2029,6 +2029,8 @@
       "unread": "Unread",
       "read": "Read",
       "print": "Print",
+      "downloadEml": "Download (.eml)",
+      "downloadEmlFailed": "Could not download the message: {error}",
       "makeTask": "Make task",
       "makeTaskHint": "Make a task with a link back to this email",
       "withShortcut": "{label} ({key})"

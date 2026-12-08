@@ -8,6 +8,9 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Download (.eml)** in the reading pane's ⋯ More menu (and the phone's ⋯ menu): saves the message's
+  full source from the server (`GET /api/messages/{folder}/{uid}/raw`, `message/rfc822`, named after
+  the subject, up to 50 MB).
 - **New subfolder…** in a folder's menu (right-click, or ⋯ on the phone): creates a folder inside it
   with the server's separator (`/` or `.`), opens the parent and goes to the new folder. Not offered
   for `\NoInferiors` folders; a name containing the separator is refused.

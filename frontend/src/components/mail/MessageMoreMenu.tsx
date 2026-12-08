@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlarmClock, AlarmClockOff, ListTodo, MoreHorizontal, Printer } from "lucide-react";
+import { AlarmClock, AlarmClockOff, Download, ListTodo, MoreHorizontal, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ActionTooltip } from "./ActionTooltip";
 import { SnoozePicker } from "./SnoozeMenu";
@@ -14,7 +14,7 @@ const ITEM_CLASS =
 
 /**
  * The reading pane's "⋯" menu: Snooze (and Unsnooze in the Snoozed folder),
- * Print and Make task. The snooze picker opens under the same button, also
+ * Print, Download (.eml) and Make task. The snooze picker opens under the same button, also
  * from the snooze shortcut (the store's `snoozeMenuOpen`).
  */
 export function MessageMoreMenu({
@@ -26,6 +26,7 @@ export function MessageMoreMenu({
   onSnooze,
   onUnsnooze,
   onPrint,
+  onDownloadEml,
   onMakeTask,
 }: {
   disabled: boolean;
@@ -37,6 +38,8 @@ export function MessageMoreMenu({
   /** Given in the Snoozed folder: the message goes back now. */
   onUnsnooze?: () => void;
   onPrint: () => void;
+  /** Save the message's source as a .eml file. */
+  onDownloadEml: () => void;
   onMakeTask: () => void;
 }) {
   const tc = useTranslations("common");
@@ -145,6 +148,10 @@ export function MessageMoreMenu({
           <button type="button" role="menuitem" data-menu-item onClick={() => run(onPrint)} className={ITEM_CLASS}>
             <Printer className="size-3.5" />
             <span className="flex-1">{t("print")}</span>
+          </button>
+          <button type="button" role="menuitem" data-menu-item onClick={() => run(onDownloadEml)} className={ITEM_CLASS}>
+            <Download className="size-3.5" />
+            <span className="flex-1">{t("downloadEml")}</span>
           </button>
           <button type="button" role="menuitem" data-menu-item title={t("makeTaskHint")} onClick={() => run(onMakeTask)} className={ITEM_CLASS}>
             <ListTodo className="size-3.5" />

@@ -2029,6 +2029,8 @@
       "unread": "Oläst",
       "read": "Läst",
       "print": "Skriv ut",
+      "downloadEml": "Ladda ner (.eml)",
+      "downloadEmlFailed": "Kunde inte ladda ner brevet: {error}",
       "makeTask": "Gör uppgift",
       "makeTaskHint": "Gör en uppgift med en länk tillbaka till mejlet",
       "withShortcut": "{label} ({key})"

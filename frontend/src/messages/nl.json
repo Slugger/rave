@@ -2029,6 +2029,8 @@
       "unread": "Ongelezen",
       "read": "Gelezen",
       "print": "Afdrukken",
+      "downloadEml": "Downloaden (.eml)",
+      "downloadEmlFailed": "Het bericht kon niet worden gedownload: {error}",
       "makeTask": "Taak maken",
       "makeTaskHint": "Taak maken met een link terug naar deze e-mail",
       "withShortcut": "{label} ({key})"

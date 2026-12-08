@@ -1,14 +1,16 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { prefs, printMessage, unsnoozeNow } = vi.hoisted(() => ({
+const { prefs, printMessage, unsnoozeNow, apiDownload } = vi.hoisted(() => ({
   prefs: { reading_pane_buttons: undefined as "auto" | "text" | "icons" | undefined },
   printMessage: vi.fn(),
   unsnoozeNow: vi.fn(),
+  apiDownload: vi.fn(async () => {}),
 }));
 
 const message = {
   uid: 7,
+  folder_id: "id/INBOX",
   flags: ["\\Seen"],
   subject: "Quarterly report",
   raw_headers: "Message-ID: <q@example.com>",
@@ -36,6 +38,10 @@ vi.mock("@/hooks/useCompose", () => ({ useReplyDraft: () => ({ data: null }) }))
 vi.mock("@/hooks/useReplyIdentity", () => ({ useReplyIdentity: () => () => null }));
 vi.mock("@/hooks/useSpamReport", () => ({ useReportSpam: () => ({ mutate: vi.fn() }), useReportHam: () => ({ mutate: vi.fn() }) }));
 vi.mock("@/hooks/useFilters", () => ({ useJunkSender: () => ({ mutate: vi.fn() }) }));
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  apiDownload,
+}));
 vi.mock("@/hooks/usePrintMessage", () => ({ usePrintMessage: () => printMessage }));
 vi.mock("@/hooks/useSnooze", () => ({
   useSnoozedFolder: () => "Snoozed",
@@ -164,7 +170,7 @@ describe("MessageActionBar buttons", () => {
     expect(more.getAttribute("aria-expanded")).toBe("true");
     const menu = screen.getByRole("menu", { name: "More actions" });
     const items = within(menu).getAllByRole("menuitem").map((i) => i.textContent);
-    expect(items).toEqual([expect.stringMatching(/^Snooze/), "Print", expect.stringMatching(/^Make task/)]);
+    expect(items).toEqual([expect.stringMatching(/^Snooze/), "Print", "Download (.eml)", expect.stringMatching(/^Make task/)]);
 
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Print" }));
     expect(printMessage).toHaveBeenCalledWith(message);
@@ -178,6 +184,16 @@ describe("MessageActionBar buttons", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: /snooze/i }));
     expect(useUiStore.getState().snoozeMenuOpen).toBe(true);
     expect(screen.getByRole("menu", { name: "Snooze until" })).toBeTruthy();
+  });
+
+  it("Download (.eml) in the More menu saves the message's source", () => {
+    apiDownload.mockClear();
+    render(<MessageActionBar />);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Download (.eml)" }));
+    // The server names the file (from the subject); the folder id is encoded.
+    expect(apiDownload).toHaveBeenCalledWith("/messages/id%2FINBOX/7/raw");
+    expect(screen.queryByRole("menu", { name: "More actions" })).toBeNull();
   });
 
   it("the More menu has Unsnooze in the Snoozed folder", () => {

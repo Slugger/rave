@@ -3427,6 +3427,58 @@
         assert_eq!(body.as_ref(), &attachment_data);
     }
 
+    /// `GET /api/messages/{folder}/{uid}/raw`: the source as a `.eml`
+    /// download named after the cached subject, behind the session guard.
+    #[tokio::test]
+    async fn download_raw_message_as_eml() {
+        let static_dir = setup_static_dir();
+        let data_dir = TempDir::new().unwrap();
+        let data_path = data_dir.path().to_str().unwrap();
+        let config = test_config_with_imap(static_dir.path().to_str().unwrap(), data_path);
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let inbox_id = crate::folder_cipher::FolderCipher::from_session_token(&token).encrypt("INBOX");
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        provision_user_db(data_path, &user_hash);
+        {
+            let conn = test_open_db(data_path, &user_hash);
+            crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name: "INBOX", delimiter: None, parent: None, flags_csv: "", is_subscribed: true, total_count: 1, unread_count: 0, uid_validity: 0, highest_modseq: 0 }).unwrap();
+            crate::db::messages::upsert_message(&conn, "INBOX", 42, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "Möte: plan/budget?", from_address: "a@example.com", from_name: "A", to_json: "[]", cc_json: "[]", date: "", date_epoch: 1, flags_csv: "", size: 64, has_attachments: false, snippet: "", reaction: None }).unwrap();
+            let huge = u32::try_from(crate::routes::messages::raw::MAX_RAW_BYTES + 1).unwrap();
+            crate::db::messages::upsert_message(&conn, "INBOX", 43, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "Huge", from_address: "a@example.com", from_name: "A", to_json: "[]", cc_json: "[]", date: "", date_epoch: 2, flags_csv: "", size: huge, has_attachments: true, snippet: "", reaction: None }).unwrap();
+        }
+        let imap_client: Arc<dyn ImapClient> = Arc::new(MockImapClient::new());
+        let app = create_router(AppServices { config, store, imap_client, search_engine: test_search_engine(data_path), db_pool_manager: test_db_pool_manager(data_path), ..test_services("/tmp") });
+
+        // No session: refused.
+        let req = Request::builder().uri(format!("/api/messages/{inbox_id}/42/raw")).header("x-requested-with", "XMLHttpRequest");
+        let response = app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        let get = |uid: u32| {
+            let mut req = Request::builder().uri(format!("/api/messages/{inbox_id}/{uid}/raw")).header("x-requested-with", "XMLHttpRequest");
+            for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+                req = req.header(name, value);
+            }
+            req.body(Body::empty()).unwrap()
+        };
+        // Over the size cap: refused before IMAP is asked.
+        let response = app.clone().oneshot(get(43)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+        let response = app.oneshot(get(42)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let h = response.headers().clone();
+        assert_eq!(h["content-type"], "message/rfc822");
+        assert_eq!(
+            h["content-disposition"],
+            "attachment; filename=\"M_te plan budget.eml\"; filename*=UTF-8''M%C3%B6te%20plan%20budget.eml"
+        );
+        assert_eq!(h["x-content-type-options"], "nosniff");
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(body.as_ref(), b"From: test@example.com\r\nSubject: Test\r\n\r\nBody");
+    }
+
     /// Download attachment 0 of INBOX/42, sent as application/octet-stream
     /// with the given name and data. Returns (content-type, content-disposition).
     async fn download_octet_stream(filename: &str, data: &[u8]) -> (String, String) {

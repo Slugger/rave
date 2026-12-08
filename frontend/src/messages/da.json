@@ -2029,6 +2029,8 @@
       "unread": "Ulæst",
       "read": "Læst",
       "print": "Udskriv",
+      "downloadEml": "Download (.eml)",
+      "downloadEmlFailed": "Kunne ikke downloade beskeden: {error}",
       "makeTask": "Lav opgave",
       "makeTaskHint": "Lav en opgave med et link tilbage til e-mailen",
       "withShortcut": "{label} ({key})"

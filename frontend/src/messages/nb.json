@@ -2029,6 +2029,8 @@
       "unread": "Ulest",
       "read": "Lest",
       "print": "Skriv ut",
+      "downloadEml": "Last ned (.eml)",
+      "downloadEmlFailed": "Kunne ikke laste ned meldingen: {error}",
       "makeTask": "Lag oppgave",
       "makeTaskHint": "Lag en oppgave med en lenke tilbake til e-posten",
       "withShortcut": "{label} ({key})"

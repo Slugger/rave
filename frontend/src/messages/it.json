@@ -2029,6 +2029,8 @@
       "unread": "Da leggere",
       "read": "Letto",
       "print": "Stampa",
+      "downloadEml": "Scarica (.eml)",
+      "downloadEmlFailed": "Impossibile scaricare il messaggio: {error}",
       "makeTask": "Crea attività",
       "makeTaskHint": "Crea un'attività con un collegamento a questa email",
       "withShortcut": "{label} ({key})"

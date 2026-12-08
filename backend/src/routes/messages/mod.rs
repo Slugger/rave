@@ -9,6 +9,7 @@ pub mod invite;
 pub mod inline_image;
 pub mod unsubscribe;
 pub mod office_preview;
+pub mod raw;
 use types::*;
 
 use crate::auth::session::SessionState;

@@ -51,6 +51,7 @@ import { apiGet } from "@/lib/api";
 import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { usePrintMessage } from "@/hooks/usePrintMessage";
+import { useDownloadEml } from "@/hooks/useDownloadEml";
 import { useJunkSender } from "@/hooks/useFilters";
 import { useSnoozedFolder } from "@/hooks/useSnooze";
 import { useSnoozeWithUndo, useUnsnoozeNow } from "./SnoozeMenu";
@@ -135,6 +136,7 @@ export function MessageActionBar() {
   const snoozeWithUndo = useSnoozeWithUndo();
   const unsnoozeNow = useUnsnoozeNow();
   const printMessage = usePrintMessage();
+  const downloadEml = useDownloadEml();
 
   // Settings → Appearance → Reading pane buttons: which buttons show their text.
   const { data: prefs } = useDisplayPreferences();
@@ -698,7 +700,7 @@ export function MessageActionBar() {
         />
       )}
 
-      {/* More: Snooze (in the Snoozed folder a new time, and Unsnooze), Print, Make task */}
+      {/* More: Snooze (in the Snoozed folder a new time, and Unsnooze), Print, Download (.eml), Make task */}
       <MessageMoreMenu
         disabled={disabled}
         showLabel={allText}
@@ -711,6 +713,9 @@ export function MessageActionBar() {
         onUnsnooze={inSnoozed ? () => data && unsnoozeNow([data.uid]) : undefined}
         onPrint={() => {
           if (data) printMessage(data);
+        }}
+        onDownloadEml={() => {
+          if (data) downloadEml(data);
         }}
         onMakeTask={handleMakeTask}
       />

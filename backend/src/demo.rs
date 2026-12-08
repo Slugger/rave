@@ -910,6 +910,8 @@ mod tests {
         assert_eq!(write_class(&Method::PUT, &seg("calendar/caldav/1/calendars/2")), None);
         assert!(read_refused(&seg("calendar/caldav")));
         assert!(!read_refused(&seg("folders")));
+        // A message's source is mail the visitor can already read.
+        assert!(!read_refused(&seg("messages/abc/42/raw")));
         // Tasks of Rave's own work in the demo; CalDAV and Google task lists do not.
         assert_eq!(write_class(&Method::POST, &seg("tasks")), Some(Class::Write));
         assert_eq!(write_class(&Method::PATCH, &seg("tasks/abc")), Some(Class::Write));
