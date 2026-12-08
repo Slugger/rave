@@ -7,6 +7,7 @@ import type { FetchAccount } from "@/hooks/useFetchAccounts";
 import type { GoogleAccount } from "@/hooks/useGoogleCalendars";
 import type { Identity } from "@/types/identity";
 import { useSettingsTarget } from "@/lib/settingsTarget";
+import { useCalDavDialog } from "@/hooks/useCalDavAccounts";
 import { AccountsSettings } from "../accounts/AccountsSettings";
 import { CARDS_STORAGE_KEY } from "../accounts/useCardsOpen";
 
@@ -82,6 +83,7 @@ let graph: { available: boolean; accounts: unknown[] } = { available: false, acc
 let capabilities: string[] = [];
 let exportedAt: number | null = null;
 let googleConfigured = true;
+let caldav: { available: boolean; accounts: unknown[] } = { available: false, accounts: [] };
 
 function renderIt(locale: "en" | "sv" = "en") {
   return renderWithIntl(
@@ -120,6 +122,8 @@ describe("Accounts", () => {
     capabilities = ["fetch_accounts", "identity_smtp", "smtp_default"];
     exportedAt = null;
     googleConfigured = true;
+    caldav = { available: false, accounts: [] };
+    useCalDavDialog.setState({ open: false });
     window.history.replaceState(null, "", "/mail#/settings/accounts");
     api.get.mockImplementation(async (path: string) => {
       if (path === "/health") return { status: "ok", capabilities };
@@ -128,6 +132,7 @@ describe("Accounts", () => {
       if (path === "/identities") return { identities };
       if (path === "/calendar/google") return { configured: googleConfigured, accounts: calendars };
       if (path === "/calendar/microsoft") return graph;
+      if (path === "/calendar/caldav") return caldav;
       if (path.startsWith("/fetch-accounts/autoconfig")) {
         const email = decodeURIComponent(path.split("email=")[1]);
         if (email.endsWith("@gmail.com")) {
@@ -165,12 +170,101 @@ describe("Accounts", () => {
     const d = await card("Work");
     expect(d.querySelector('[data-provider="generic"]')).not.toBeNull();
     expect(within(d).getByRole("switch", { name: "Send" }).getAttribute("aria-checked")).toBe("false");
-    expect(within(d).getByText(/CalDAV\) are coming later/)).toBeDefined();
+    expect(within(d).queryByText(/coming later/i)).toBeNull();
     // Filters off: the chosen folder applies.
     expect(within(d).getByTestId("delivery-hint").textContent).toMatch(/straight into this folder/);
     // A calendar-only Google account is a card of its own.
     const w = await card("anna@corp.example");
     expect(within(w).getByRole("switch", { name: "Receive" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("Google account: Contacts says when Google is not set up, or that it needs the calendar's connection; never coming later", async () => {
+    googleConfigured = false;
+    const view = renderIt();
+    let g = await card("Gmail");
+    expect(within(g).getByText("Google calendars are not set up on this server.")).toBeDefined();
+    expect(within(g).getByText("Google contacts are not set up on this server.")).toBeDefined();
+    expect(within(g).queryByRole("switch", { name: "Contacts" })).toBeNull();
+    expect(within(g).queryByText(/coming later/i)).toBeNull();
+    view.unmount();
+
+    googleConfigured = true;
+    calendars = [workCalendar];
+    renderIt();
+    g = await card("Gmail");
+    expect(within(g).getByText(/Google contacts use the same Google connection as the calendar/)).toBeDefined();
+    expect(within(g).queryByText(/coming later/i)).toBeNull();
+  });
+
+  it("Google account with Google set up: Contacts is the Google Contacts switch", async () => {
+    renderIt();
+    const g = await card("Gmail");
+    expect(within(g).getByTestId("service-google-contacts")).toBeDefined();
+    expect(within(g).getByRole("switch", { name: "Contacts" }).getAttribute("aria-checked")).toBe("false");
+    expect(within(g).queryByText(/coming later/i)).toBeNull();
+  });
+
+  it("IMAP account: calendars, address books and task lists come from a calendar & contacts account, added from the card", async () => {
+    capabilities = [...capabilities, "calendar_caldav"];
+    caldav = { available: true, accounts: [] };
+    renderIt();
+    const d = await card("Work");
+    const cal = within(d).getByTestId("service-dav-calendar");
+    expect(cal.textContent).toMatch(/Calendars and task lists come from a calendar & contacts account \(CalDAV, e\.g\. Nextcloud, iCloud, Fastmail\)/);
+    const contacts = within(d).getByTestId("service-dav-contacts");
+    expect(contacts.textContent).toMatch(/Address books come from a calendar & contacts account \(CardDAV/);
+    expect(within(d).queryByText(/coming later/i)).toBeNull();
+    fireEvent.click(within(cal).getByRole("button", { name: "Add calendar & contacts account" }));
+    expect(await screen.findByRole("dialog")).toBeDefined();
+  });
+
+  it("IMAP account: a calendar & contacts account of the same user shows as connected", async () => {
+    capabilities = [...capabilities, "calendar_caldav"];
+    caldav = {
+      available: true,
+      accounts: [
+        {
+          id: 7,
+          name: "Work DAV",
+          username: "Anna@Work.example",
+          host: "dav.work.example",
+          preset: "nextcloud",
+          status: "ok",
+          last_ok_at: now - 60,
+          last_attempt_at: now - 60,
+          error: null,
+          error_detail: null,
+          warning: null,
+          refresh_minutes: 60,
+          next_sync_at: now + 3600,
+          refreshing: false,
+          calendars_enabled: true,
+          calendars: [],
+          contacts: { enabled: true, status: "ok", error: null, error_detail: null, last_ok_at: now - 60, books: [] },
+        },
+      ],
+    };
+    renderIt();
+    const d = await card("Work");
+    for (const id of ["service-dav-calendar", "service-dav-contacts"]) {
+      const row = within(d).getByTestId(id);
+      expect(row.textContent).toContain("From the calendar & contacts account Work DAV.");
+      expect(within(row).getByText("Connected")).toBeDefined();
+      expect(within(row).queryByRole("button", { name: /calendar & contacts account/ })).toBeNull();
+    }
+  });
+
+  it("Outlook account: says its contacts are not synced and where address books come from", async () => {
+    const outlook: FetchAccount = { ...gmail, id: 3, name: "Outlook", host: "outlook.office365.com", username: "anna@outlook.example", auth: "microsoft" };
+    accounts = [outlook];
+    identities = [ownIdentity];
+    calendars = [];
+    capabilities = [...capabilities, "calendar_caldav"];
+    caldav = { available: true, accounts: [] };
+    renderIt();
+    const o = await card("Outlook");
+    expect(within(o).getByText("Outlook calendars are not set up on this server.")).toBeDefined();
+    expect(within(o).getByTestId("service-dav-contacts").textContent).toMatch(/Outlook contacts are not synced\. Address books come from a calendar & contacts account/);
   });
 
   it("turns on a Microsoft account's calendar with a sign-in for calendar access, then lists its calendars", async () => {
@@ -413,7 +507,16 @@ describe("Accounts", () => {
     const gmailRow = rows.find((r) => r.textContent?.includes("anna@gmail.example"))!;
     expect(gmailRow.textContent).toContain("Gmail (off)");
     expect(within(g).queryByRole("button", { name: /Fetch now|Check now/ })).toBeNull();
-    expect(await screen.findByRole("article", { name: "Work" })).toBeTruthy();
+    expect(within(g).getByText("Google contacts are not set up on this server.")).toBeTruthy();
+    expect(within(g).queryByText(/coming later/i)).toBeNull();
+    // The IMAP account: where its calendars and contacts come from, the add button locked.
+    const d = await card("Work");
+    const cal = within(d).getByTestId("service-dav-calendar");
+    expect(cal.textContent).toMatch(/come from a calendar & contacts account/);
+    const add = within(cal).getByRole("button", { name: /Add calendar & contacts account/ });
+    expect(add.getAttribute("aria-disabled")).toBe("true");
+    expect(add.hasAttribute("data-demo-locked")).toBe(true);
+    expect(within(d).queryByText(/coming later/i)).toBeNull();
   });
 
   it("has no demo notes outside the demo", async () => {
@@ -438,8 +541,10 @@ describe("Accounts", () => {
     await screen.findByText(/found at the provider/);
     expect((screen.getByLabelText("Account name") as HTMLInputElement).value).toBe("Work");
     expect((screen.getByLabelText("IMAP server") as HTMLInputElement).value).toBe("imap.work.example");
-    // Calendar and contacts are for later with this provider.
+    // Calendar and contacts of this provider come from a calendar & contacts account.
     expect(screen.getByRole("checkbox", { name: /Calendar/ }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getAllByText("through a calendar & contacts account")).toHaveLength(2);
+    expect(screen.queryByText(/coming later/i)).toBeNull();
     fireEvent.change(screen.getByLabelText("Your name as sender"), { target: { value: "Anna A" } });
     fireEvent.change(screen.getByLabelText("Deliver to folder"), { target: { value: "\u0000new" } });
     fireEvent.change(screen.getByLabelText("Folder name"), { target: { value: "Work" } });
@@ -726,10 +831,10 @@ describe("Accounts", () => {
     expect(within(g).getAllByTestId("service-chip").map((c) => c.textContent)).toEqual(["Tar emot", "Skickar", "Kalender"]);
     expect(within(g).getByText(/3 meddelanden i dag/)).toBeDefined();
     expect(within(g).getByTestId("address-summary").textContent).toMatch(/^1 adress/);
-    // A Google account's contacts sync with Google; others' come later.
+    // A Google account's contacts sync with Google; others' come from a calendar & contacts account.
     expect(within(g).getByText("Visa kontots Google-kontakter i Rave")).toBeDefined();
     const d = await card("Work");
-    expect(within(d).getAllByText("Kommer senare").length).toBeGreaterThan(0);
+    expect(within(d).getAllByText("Kalender- och kontaktkonton (CalDAV/CardDAV) är inte inställda på den här servern.")).toHaveLength(2);
     expect(within(d).getByText(/Hämtad e-post läggs direkt i den här mappen/)).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: /Lägg till konto/ }));
     expect(screen.getByRole("button", { name: /Fortsätt/ })).toBeDefined();

@@ -1,11 +1,12 @@
 "use client";
 
 import { useState, type ComponentType, type ReactNode } from "react";
-import { CalendarDays, Check, Contact, Download, KeyRound, ListTodo, Loader2, Lock, Mail, Pencil, RefreshCw, Send, Trash2, X } from "lucide-react";
+import { CalendarDays, CalendarPlus, Check, Contact, Download, KeyRound, ListTodo, Loader2, Lock, Mail, Pencil, RefreshCw, Send, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { DemoLocked, useDemo } from "@/components/shared/DemoLocked";
+import { DemoLocked, LOCKED_CLASS, useDemo } from "@/components/shared/DemoLocked";
+import { useCalDavAccounts, useCalDavDialog, type CalDavAccount } from "@/hooks/useCalDavAccounts";
 import {
   useAutoconfig,
   useDeleteFetchAccount,
@@ -83,9 +84,72 @@ function ServiceRow({
   );
 }
 
-function ComingLater() {
+/** The calendar & contacts account of the same user, by its sign-in name (an address, mostly). */
+function davAccountOf(account: ConnectedAccount, dav: CalDavAccount[]): CalDavAccount | undefined {
+  const names = new Set([account.email, account.mail?.username ?? ""].map((n) => n.trim().toLowerCase()).filter(Boolean));
+  return dav.find((d) => names.has(d.username.trim().toLowerCase()));
+}
+
+/**
+ * Calendars, address books and task lists of an account without its own sync
+ * (IMAP; Outlook's contacts) come from a calendar & contacts account
+ * (CalDAV/CardDAV): the one already added for the same user, else a button
+ * that adds one (locked in the demo, which cannot connect to other servers).
+ */
+function DavService({ account, kind }: { account: ConnectedAccount; kind: "calendar" | "contacts" }) {
   const t = useTranslations("settings.accounts");
-  return <StatusBadge tone="muted">{t("comingLater")}</StatusBadge>;
+  const demo = useDemo();
+  const caldav = useCalDavAccounts();
+  const openCalDav = useCalDavDialog((d) => d.openNew);
+  const available = !!caldav.data?.available;
+  const linked = available ? davAccountOf(account, caldav.data!.accounts) : undefined;
+  const icon = kind === "calendar" ? CalendarDays : Contact;
+  const title = t(kind === "calendar" ? "calendar" : "contacts");
+  const testId = `service-dav-${kind}`;
+  if (linked) {
+    return (
+      <ServiceRow
+        icon={icon}
+        title={title}
+        testId={testId}
+        description={t("davLinked", { name: linked.name })}
+        control={<StatusBadge tone="ok">{t("davConnected")}</StatusBadge>}
+      />
+    );
+  }
+  const outlook = kind === "contacts" && account.provider === "microsoft" ? `${t("contactsOutlook")} ` : "";
+  const how = !available && !demo ? t("davNotConfigured") : t(kind === "calendar" ? "davCalendar" : "davContacts");
+  return (
+    <ServiceRow icon={icon} title={title} testId={testId} description={outlook + how}>
+      {available ? (
+        <Button variant="outline" size="sm" onClick={openCalDav}>
+          <CalendarPlus className="size-4" />
+          {t("addCalDav")}
+        </Button>
+      ) : (
+        demo && (
+          <DemoLocked reason="lockedServers" align="start">
+            {(locked) => (
+              <Button variant="outline" size="sm" className={LOCKED_CLASS} {...locked}>
+                <CalendarPlus className="size-4" />
+                {t("addCalDav")}
+              </Button>
+            )}
+          </DemoLocked>
+        )
+      )}
+    </ServiceRow>
+  );
+}
+
+/** Contacts: Google Contacts on a Google account, else from a calendar & contacts account. */
+function ContactsService({ account, ctx }: { account: ConnectedAccount; ctx: AccountsContext }) {
+  const t = useTranslations("settings.accounts");
+  if (account.provider !== "google") return <DavService account={account} kind="contacts" />;
+  if (!ctx.googleConfigured) return <ServiceRow icon={Contact} title={t("contacts")} description={t("contactsNotConfigured")} />;
+  // Contacts ride on the Google connection the calendar switch makes.
+  if (!account.calendar) return <ServiceRow icon={Contact} title={t("contacts")} description={t("contactsNeedsCalendar")} />;
+  return <GoogleContactsService account={account} ctx={ctx} />;
 }
 
 /** The fetch status at the top of an open card: last fetch, today's count, mail left at the source (errors are in the summary). */
@@ -576,7 +640,7 @@ function MicrosoftCalendarService({ account, ctx }: { account: ConnectedAccount;
   );
 }
 
-/** Calendar: Google's calendar connection (one sign-in with mail), or later. */
+/** Calendar: Google's calendar connection (one sign-in with mail), Outlook's through Microsoft Graph, else a calendar & contacts account. */
 function CalendarService({ account, ctx }: { account: ConnectedAccount; ctx: AccountsContext }) {
   const t = useTranslations("settings.accounts");
   const tcal = useTranslations("settings.calendars");
@@ -590,7 +654,7 @@ function CalendarService({ account, ctx }: { account: ConnectedAccount; ctx: Acc
     return <MicrosoftCalendarService account={account} ctx={ctx} />;
   }
   if (account.provider !== "google") {
-    return <ServiceRow icon={CalendarDays} title={t("calendar")} description={t("calendarLater")} control={<ComingLater />} />;
+    return <DavService account={account} kind="calendar" />;
   }
   if (!ctx.googleConfigured) {
     return <ServiceRow icon={CalendarDays} title={t("calendar")} description={t("calendarNotConfigured")} />;
@@ -1178,11 +1242,7 @@ export function AccountCard({
         <MailService account={account} ctx={ctx} />
         <CalendarService account={account} ctx={ctx} />
         <GoogleTasksService account={account} ctx={ctx} />
-        {account.provider === "google" && ctx.googleConfigured && account.calendar ? (
-          <GoogleContactsService account={account} ctx={ctx} />
-        ) : (
-          <ServiceRow icon={Contact} title={t("contacts")} description={t("contactsLater")} control={<ComingLater />} />
-        )}
+        <ContactsService account={account} ctx={ctx} />
       </div>
     </CardShell>
   );

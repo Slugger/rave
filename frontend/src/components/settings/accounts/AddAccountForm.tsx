@@ -79,6 +79,19 @@ export function AddAccountForm({ ctx, onDone }: { ctx: AccountsContext; onDone: 
   const iconProvider: Provider = provider === "google" || provider === "microsoft" ? provider : "generic";
   const calendarOffered = provider === "google" && ctx.googleConfigured;
   const wantsCalendar = calendarOffered && calendar;
+  // Why Calendar or Contacts cannot be ticked here: switched on on the card
+  // afterwards (Google contacts, Outlook's calendar), from a calendar &
+  // contacts account (CalDAV/CardDAV), or not at all.
+  const calendarHint =
+    provider === "google"
+      ? t("notOffered")
+      : provider === "microsoft"
+        ? ctx.oauth.includes("microsoft")
+          ? t("onCardAfter")
+          : t("notOffered")
+        : t("viaCalDav");
+  const contactsHint =
+    provider === "google" ? (ctx.googleConfigured ? t("onCardAfter") : t("notOffered")) : provider === "microsoft" ? t("notSynced") : t("viaCalDav");
   const mailWanted = ctx.fetchEnabled && (receive || send);
   const viaOauth = !!oauthProvider && !usePassword;
   const days = Math.max(1, Math.min(365, parseInt(backfillDays, 10) || 7));
@@ -269,11 +282,11 @@ export function AddAccountForm({ ctx, onDone }: { ctx: AccountsContext; onDone: 
               {t("serviceCalendar")}
             </CheckRow>
           ) : (
-            <CheckRow checked={false} disabled onChange={() => undefined} hint={t("comingLater")}>
+            <CheckRow checked={false} disabled onChange={() => undefined} hint={calendarHint}>
               {t("serviceCalendar")}
             </CheckRow>
           )}
-          <CheckRow checked={false} disabled onChange={() => undefined} hint={t("comingLater")}>
+          <CheckRow checked={false} disabled onChange={() => undefined} hint={contactsHint}>
             {t("serviceContacts")}
           </CheckRow>
         </div>
