@@ -915,6 +915,7 @@ pub async fn oauth_start(
     Extension(config): Extension<Arc<crate::config::AppConfig>>,
     Path(provider): Path<String>,
     axum::extract::Query(app): axum::extract::Query<super::oauth_bounce::AppQuery>,
+    super::SecureCookies(secure): super::SecureCookies,
     Json(options): Json<crate::fetch::oauth::Options>,
 ) -> Result<Response, AppError> {
     let svc = service(fetch)?;
@@ -927,7 +928,7 @@ pub async fn oauth_start(
     }
     let (url, cookie_val) = svc.oauth_start(&provider, &session.user_hash, &session.email, options, app.is_app())?;
     // Lax, so it comes back with the provider's top-level redirect.
-    let secure = if config.environment != "development" { " Secure;" } else { "" };
+    let secure = if secure { " Secure;" } else { "" };
     let base = config.base_path.clone().unwrap_or_default();
     let cookie = format!(
         "{}={cookie_val}; HttpOnly;{secure} SameSite=Lax; Path={base}/api; Max-Age={}",
@@ -967,9 +968,10 @@ pub async fn oauth_finish(
     config: &crate::config::AppConfig,
     q: OAuthCallback,
     headers: &axum::http::HeaderMap,
+    secure: bool,
 ) -> Response {
     let base = config.base_path.clone().unwrap_or_default();
-    let secure = if config.environment != "development" { " Secure;" } else { "" };
+    let secure = if secure { " Secure;" } else { "" };
     // The nonce and PKCE verifier are single-use: the cookie goes on the way back.
     let clear = format!("{}=; HttpOnly;{secure} SameSite=Lax; Path={base}/api; Max-Age=0", crate::fetch::oauth::NONCE_COOKIE);
     let back = |status: &str| {
@@ -1135,8 +1137,9 @@ async fn connect_oauth(svc: &Arc<FetchService>, st: &crate::fetch::oauth::State,
 pub async fn oauth_callback(
     Extension(fetch): Fetch,
     Extension(config): Extension<Arc<crate::config::AppConfig>>,
+    super::SecureCookies(secure): super::SecureCookies,
     axum::extract::Query(q): axum::extract::Query<OAuthCallback>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    oauth_finish(fetch, &config, q, &headers).await
+    oauth_finish(fetch, &config, q, &headers, secure).await
 }

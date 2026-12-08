@@ -164,6 +164,16 @@ pub mod codes {
     /// The user must choose a new password before anything else.
     pub const PASSWORD_CHANGE_REQUIRED: &str = "PASSWORD_CHANGE_REQUIRED";
 
+    // First-run setup (routes/setup.rs)
+    /// The first administrator exists (or users do): the page is gone for good.
+    pub const SETUP_CLOSED: &str = "SETUP_CLOSED";
+    /// The setup code is not the one in the server log.
+    pub const SETUP_CODE_INVALID: &str = "SETUP_CODE_INVALID";
+    /// RAVE_ADMINS is set and does not name the login.
+    pub const SETUP_LOGIN_NOT_ADMIN: &str = "SETUP_LOGIN_NOT_ADMIN";
+    /// The new password breaks the password rules (PASSWORD_MIN_LENGTH, ...).
+    pub const INVALID_NEW_PASSWORD: &str = "INVALID_NEW_PASSWORD";
+
     // Administration (routes/admin.rs)
     /// Not named in RAVE_ADMINS.
     pub const NOT_ADMIN: &str = "NOT_ADMIN";

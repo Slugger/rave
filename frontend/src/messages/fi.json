@@ -2789,7 +2789,29 @@
     "passkeyNotCompleted": "Pääsyavainta ei käytetty. Yritä uudelleen tai valitse toinen tapa alta.",
     "useAuthenticatorApp": "Käytä todennussovellusta",
     "usePasskeyInstead": "Käytä pääsyavainta",
-    "wrongPasswordOrPasskey": "Väärä salasana, tai pääsyavainta ei hyväksytty"
+    "wrongPasswordOrPasskey": "Väärä salasana, tai pääsyavainta ei hyväksytty",
+    "setup": {
+      "title": "Luo ensimmäinen ylläpitäjä",
+      "description": "Ravessa ei ole vielä käyttäjiä. Tässä luomasi ylläpitäjä kirjautuu seuraavaksi sisään ja lisää muut kohdassa Asetukset → Ylläpito.",
+      "code": "Asennuskoodi",
+      "codeHint": "Rave kirjoitti sen lokiinsa käynnistyessään: kontin loki (docker logs rave) tai sovelluksen loki CasaOS:ssä tai ZimaOS:ssä.",
+      "login": "Käyttäjätunnus",
+      "loginHint": "Sähköpostiosoite, kuten sinä@esimerkki.fi, tai lyhyt nimi, kuten admin.",
+      "loginHintAddress": "Sähköpostiosoite, kuten sinä@esimerkki.fi.",
+      "password": "Salasana",
+      "passwordHint": "Vähintään {min} merkkiä.",
+      "confirm": "Vahvista salasana",
+      "mismatch": "Salasanat eivät täsmää",
+      "tooShort": "Salasanan on oltava vähintään {min} merkkiä pitkä",
+      "submit": "Luo ylläpitäjä",
+      "creating": "Luodaan…",
+      "created": "{login} on ylläpitäjä. Kirjaudu sisään uudella salasanalla.",
+      "closed": "Ensimmäinen ylläpitäjä on jo olemassa. Kirjaudu sisään.",
+      "codeInvalid": "Tämä ei ole asennuskoodi. Kopioi se Raven lokista; se vaihtuu, kun Rave käynnistyy uudelleen.",
+      "loginNotAdmin": "Tällä palvelimella on asetettu RAVE_ADMINS: käytä jotakin siinä mainituista tunnuksista.",
+      "loginNotAddress": "Käyttäjätunnuksen on oltava täydellinen sähköpostiosoite.",
+      "invalidLogin": "Virheellinen tunnus: käytä pieniä kirjaimia, numeroita ja merkkejä . _ % + - (sähköpostiosoite tai lyhyt nimi)."
+    }
   },
   "calendar": {
     "title": "Kalenteri",

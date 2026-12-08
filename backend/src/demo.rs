@@ -613,6 +613,7 @@ pub struct DemoLoginRequest {
 pub async fn demo_login(
     services: crate::routes::AppServices,
     client: crate::routes::sessions::Client,
+    secure: crate::routes::SecureCookies,
     body: Option<axum::Json<DemoLoginRequest>>,
 ) -> Response {
     let demo = &services.config.demo;
@@ -643,7 +644,7 @@ pub async fn demo_login(
         totp_code: None,
         passkey_assertion: None,
     };
-    crate::routes::auth::login(services, client, axum::Json(request)).await
+    crate::routes::auth::login(services, client, secure, axum::Json(request)).await
 }
 
 // ---------------------------------------------------------------------------

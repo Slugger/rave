@@ -257,6 +257,7 @@ async fn count_source_failure(db_pool_manager: &Arc<db::pool::DbPoolManager>, us
 pub async fn login(
     services: AppServices,
     super::sessions::Client { addr: client_ip, info: client }: super::sessions::Client,
+    super::SecureCookies(secure): super::SecureCookies,
     Json(mut body): Json<LoginRequest>,
 ) -> Response {
     // A browser id that is not one of ours is dropped (a new one is made):
@@ -486,7 +487,7 @@ pub async fn login(
 
             match verify_result {
                 Ok(totp::CodeCheck::Accepted) => {
-                    return create_login_session(body, server, &services, &client, &resolved, AuthMethod::PasswordTotp).await;
+                    return create_login_session(body, server, &services, &client, &resolved, AuthMethod::PasswordTotp, secure).await;
                 }
                 Ok(totp::CodeCheck::Rejected) => {
                     log_failed_login(client_ip, &body.email, "invalid_totp");
@@ -544,7 +545,7 @@ pub async fn login(
                 }
             }
             return match crate::routes::mfa::settle_second_factor(&db_pool_manager, &user_hash, verified, &source).await {
-                Ok(true) => create_login_session(body, server, &services, &client, &resolved, AuthMethod::PasswordPasskey).await,
+                Ok(true) => create_login_session(body, server, &services, &client, &resolved, AuthMethod::PasswordPasskey, secure).await,
                 Ok(false) => {
                     log_failed_login(client_ip, &body.email, "invalid_passkey");
                     unauthorized_response()
@@ -570,7 +571,7 @@ pub async fn login(
     .await;
 
     match result {
-        AuthResult::Success => create_login_session(body, server, &services, &client, &resolved, AuthMethod::Password).await,
+        AuthResult::Success => create_login_session(body, server, &services, &client, &resolved, AuthMethod::Password, secure).await,
         AuthResult::InvalidCredentials => {
             log_failed_login(client_ip, &body.email, "invalid_credentials");
             unauthorized_response()
@@ -662,6 +663,7 @@ async fn create_login_session(
     client: &super::sessions::ClientInfo,
     resolved: &Resolution,
     method: AuthMethod,
+    secure: bool,
 ) -> Response {
     let AppServices { store, config, db_pool_manager, server_db, .. } = services;
     // Disabled by an administrator (the server database decides, also when
@@ -798,7 +800,6 @@ async fn create_login_session(
     login_case::record(server_db, config, &body.email, &resolved.scope, &user_hash).await;
 
     let max_age = session_hours * 3600;
-    let secure = config.environment != "development";
     let browser_cookie_header = browser_cookie(&browser_id, max_age, secure);
     let session_cookie_header = account_session_cookie(&account_id, &token, max_age, secure);
 
@@ -884,10 +885,10 @@ pub async fn list_accounts(
     Extension(store): Extension<Arc<SessionStore>>,
     Extension(config): Extension<Arc<AppConfig>>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
+    super::SecureCookies(secure): super::SecureCookies,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let secure = config.environment != "development";
-    
+
     let browser_id = extract_browser_id(&headers);
 
     let Some(browser_id) = browser_id else {
@@ -1005,8 +1006,8 @@ pub async fn list_accounts(
 
 pub async fn remove_account(
     Extension(store): Extension<Arc<SessionStore>>,
-    Extension(config): Extension<Arc<AppConfig>>,
     Path(account_id): Path<String>,
+    super::SecureCookies(secure): super::SecureCookies,
     headers: axum::http::HeaderMap,
 ) -> Response {
     let browser_id = extract_browser_id(&headers);
@@ -1064,7 +1065,6 @@ pub async fn remove_account(
         }
     }
 
-    let secure = config.environment != "development";
     let cookie = clearing_account_cookie(&account_id, secure);
 
     (
@@ -1119,7 +1119,7 @@ async fn drop_push(store: &SessionStore, user_hash: &str, headers: &axum::http::
 /// Requires authentication.
 pub async fn logout(
     Extension(store): Extension<Arc<SessionStore>>,
-    Extension(config): Extension<Arc<AppConfig>>,
+    super::SecureCookies(secure): super::SecureCookies,
     headers: axum::http::HeaderMap,
 ) -> Response {
     let browser_id = extract_browser_id(&headers);
@@ -1129,10 +1129,7 @@ pub async fn logout(
     if let Some(ref browser_id) = browser_id {
         let accounts = store.get_browser_accounts(browser_id);
         for account in &accounts {
-            cookies_to_clear.push(clearing_account_cookie(
-                &account.account_id,
-                config.environment != "development",
-            ));
+            cookies_to_clear.push(clearing_account_cookie(&account.account_id, secure));
         }
         store.remove_browser(browser_id);
         for account in &accounts {
@@ -1151,7 +1148,6 @@ pub async fn logout(
         }
     }
 
-    let secure = config.environment != "development";
     cookies_to_clear.push(clearing_browser_cookie(secure));
 
     let response = (

@@ -2789,7 +2789,29 @@
     "passkeyNotCompleted": "Tilgangsnøkkelen ble ikke brukt. Prøv igjen, eller velg en annen måte nedenfor.",
     "useAuthenticatorApp": "Bruk autentiseringsappen i stedet",
     "usePasskeyInstead": "Bruk en tilgangsnøkkel i stedet",
-    "wrongPasswordOrPasskey": "Feil passord, eller tilgangsnøkkelen ble ikke godtatt"
+    "wrongPasswordOrPasskey": "Feil passord, eller tilgangsnøkkelen ble ikke godtatt",
+    "setup": {
+      "title": "Opprett den første administratoren",
+      "description": "Rave har ingen brukere ennå. Administratoren du oppretter her, logger inn etterpå og legger til alle andre under Innstillinger → Administrasjon.",
+      "code": "Oppsettskode",
+      "codeHint": "Rave skrev den i loggen sin da den startet: containerens logg (docker logs rave) eller appens logg i CasaOS eller ZimaOS.",
+      "login": "Brukernavn",
+      "loginHint": "En e-postadresse som deg@eksempel.no, eller et kort navn som admin.",
+      "loginHintAddress": "En e-postadresse som deg@eksempel.no.",
+      "password": "Passord",
+      "passwordHint": "Minst {min} tegn.",
+      "confirm": "Bekreft passordet",
+      "mismatch": "Passordene er ikke like",
+      "tooShort": "Passordet må være minst {min} tegn langt",
+      "submit": "Opprett administrator",
+      "creating": "Oppretter…",
+      "created": "{login} er administrator. Logg inn med det nye passordet.",
+      "closed": "Den første administratoren finnes allerede. Logg inn.",
+      "codeInvalid": "Det er ikke oppsettskoden. Kopier den fra Raves logg; den endres når Rave starter på nytt.",
+      "loginNotAdmin": "RAVE_ADMINS er satt på denne serveren: bruk et av brukernavnene som står der.",
+      "loginNotAddress": "Brukernavnet må være en fullstendig e-postadresse.",
+      "invalidLogin": "Ugyldig brukernavn: bruk små bokstaver, sifre og . _ % + - (en e-postadresse eller et kort navn)."
+    }
   },
   "calendar": {
     "title": "Kalender",

@@ -520,6 +520,7 @@ pub struct PasskeyLoginCompleteRequest {
 pub async fn passkey_login_complete(
     services: super::AppServices,
     super::sessions::Client { info: client, .. }: super::sessions::Client,
+    super::SecureCookies(secure): super::SecureCookies,
     Json(body): Json<PasskeyLoginCompleteRequest>,
 ) -> Response {
     let ctx = crate::users::shutdown::UserServices::from_app(&services);
@@ -710,7 +711,6 @@ pub async fn passkey_login_complete(
     crate::users::login_case::record(&server_db, &config, &email, &resolved.scope, &user_hash).await;
 
     let max_age = session_hours * 3600;
-    let secure = config.environment != "development";
 
     let browser_cookie = format!(
         "rav_browser={};{} SameSite=Strict; Path=/; Max-Age={}",

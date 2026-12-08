@@ -501,6 +501,45 @@ pub struct AppConfig {
     /// the environment by [`AppConfig::load`], not with the flat names above.
     #[serde(skip)]
     pub demo: DemoConfig,
+
+    /// Whether cookies get the `Secure` flag: `auto` (default) when the
+    /// request came over https (see [`CookieSecure`]), `true` always,
+    /// `false` never.
+    #[serde(default = "default_cookie_secure")]
+    pub cookie_secure: String,
+
+    /// The administrator made on the first-run page (`routes::setup`), kept
+    /// in `DATA_DIR/first-admin.json`. An administrator only while
+    /// RAVE_ADMINS is empty.
+    #[serde(skip)]
+    pub first_admin: FirstAdmin,
+}
+
+/// The login the first-run page made administrator (see
+/// [`AppConfig::first_admin`]); shared by every clone of the config, so the
+/// page can set it on the running server.
+#[derive(Debug, Clone, Default)]
+pub struct FirstAdmin(std::sync::Arc<std::sync::RwLock<Option<String>>>);
+
+impl FirstAdmin {
+    pub fn get(&self) -> Option<String> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set(&self, login: Option<String>) {
+        *self.0.write().unwrap_or_else(|e| e.into_inner()) = login.map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty());
+    }
+}
+
+/// COOKIE_SECURE.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CookieSecure {
+    /// Secure when the request came over https: WEBAUTHN_RP_ORIGIN is
+    /// https, a proxy said so (`X-Forwarded-Proto`, `Forwarded`), or the
+    /// page's own `Origin` / `Referer` is https.
+    Auto,
+    Always,
+    Never,
 }
 
 /// `DEMO_MODE=true` and its settings (`DEMO_USER`, `DEMO_FRAME_ANCESTORS`,
@@ -654,6 +693,7 @@ impl AppConfig {
         self.password_change_command = None;
         self.user_directory_command = None;
         self.rave_admins = String::new();
+        self.first_admin.set(None);
         self.doveadm_api_url = None;
         self.doveadm_api_key = None;
         self.doveadm_api_key_file = None;
@@ -932,11 +972,46 @@ impl AppConfig {
         Ok(config)
     }
 
-    /// Whether `login` is named in RAVE_ADMINS. Read on every request, never
-    /// kept in a session.
+    /// Whether `login` is named in RAVE_ADMINS or, while RAVE_ADMINS is
+    /// empty, is the administrator made on the first-run page. Read on every
+    /// request, never kept in a session.
     pub fn is_admin(&self, login: &str) -> bool {
         let login = login.trim().to_lowercase();
-        !login.is_empty() && self.rave_admins.split(',').any(|a| a.trim().to_lowercase() == login)
+        if login.is_empty() {
+            return false;
+        }
+        if self.has_rave_admins() {
+            return self.rave_admins.split(',').any(|a| a.trim().to_lowercase() == login);
+        }
+        self.first_admin.get().is_some_and(|a| a == login)
+    }
+
+    /// Whether RAVE_ADMINS names anyone.
+    pub fn has_rave_admins(&self) -> bool {
+        self.rave_admins.split(',').any(|a| !a.trim().is_empty())
+    }
+
+    /// COOKIE_SECURE; anything unknown is `true` (and stops the server at
+    /// start, see [`AppConfig::check_cookie_secure`]).
+    pub fn cookie_secure_mode(&self) -> CookieSecure {
+        match self.cookie_secure.trim().to_ascii_lowercase().as_str() {
+            "auto" | "" => CookieSecure::Auto,
+            "false" => CookieSecure::Never,
+            _ => CookieSecure::Always,
+        }
+    }
+
+    pub fn check_cookie_secure(&self) -> Result<(), String> {
+        match self.cookie_secure.trim().to_ascii_lowercase().as_str() {
+            "auto" | "" | "true" | "false" => Ok(()),
+            other => Err(format!("COOKIE_SECURE must be `auto`, `true` or `false`, not `{other}`")),
+        }
+    }
+
+    /// WEBAUTHN_RP_ORIGIN (the address people open Rave on) is https: with
+    /// COOKIE_SECURE=auto, every cookie is Secure.
+    pub fn public_origin_is_https(&self) -> bool {
+        self.webauthn_rp_origin.as_deref().is_some_and(|o| o.trim().get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")))
     }
 
     /// Whether the IMAP server `host`:`port` (with TLS or not) is the
@@ -1007,6 +1082,10 @@ fn default_user_delete_grace_days() -> u32 {
 
 fn default_login_case() -> String {
     "exact".to_string()
+}
+
+fn default_cookie_secure() -> String {
+    "auto".to_string()
 }
 
 #[cfg(test)]

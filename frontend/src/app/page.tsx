@@ -30,6 +30,7 @@ import type {
   SecondFactorMethod,
 } from "@/types/mfa";
 import { prepareRequestOptions, serializeAssertion, webauthnAvailable } from "@/lib/webauthn";
+import { FirstAdminSetup, type SetupStatus } from "@/components/shared/FirstAdminSetup";
 import {
   fetchPasskeyChallenge,
   isMfaRequired,
@@ -76,6 +77,10 @@ export default function Home() {
   const [supportsPasskey] = useState(webauthnAvailable);
   // The second factors the account offers (passkey, totp) once the server asked.
   const [methods, setMethods] = useState<SecondFactorMethod[]>([]);
+  // No users on the server yet: "Create the first administrator" first.
+  const [setup, setSetup] = useState<SetupStatus | null>(null);
+  // The first administrator was just made: said above the sign-in.
+  const [notice, setNotice] = useState<string | null>(null);
 
   const totpInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -95,6 +100,10 @@ export default function Home() {
             if (health?.capabilities.includes("demo")) {
               setDemo("signing-in");
               void demoSignIn();
+            } else if (health?.capabilities.includes("admin")) {
+              const status = await apiGet<SetupStatus>("/setup").catch(() => null);
+              if (cancelled) return;
+              if (status?.needed) setSetup(status);
             }
             setChecking(false);
           }
@@ -345,6 +354,26 @@ export default function Home() {
     );
   }
 
+  if (setup) {
+    return (
+      <FirstAdminSetup
+        status={setup}
+        onCreated={(login, newPassword) => {
+          setSetup(null);
+          setEmail(login);
+          setPassword(newPassword);
+          setError(null);
+          setStep("password");
+          setNotice(t("setup.created", { login }));
+        }}
+        onClosed={() => {
+          setSetup(null);
+          setNotice(t("setup.closed"));
+        }}
+      />
+    );
+  }
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="w-full max-w-sm">
@@ -387,6 +416,11 @@ export default function Home() {
           </CardHeader>
 
           <CardContent>
+            {notice && !error && (
+              <div role="status" className="mb-4 rounded-md bg-primary/10 px-4 py-3 text-sm text-foreground wrap-anywhere">
+                {notice}
+              </div>
+            )}
             {error && (
               <div className="mb-4 rounded-md bg-destructive/10 px-4 py-3 text-sm text-destructive wrap-anywhere">
                 {error}

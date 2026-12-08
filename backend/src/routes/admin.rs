@@ -69,6 +69,8 @@ pub struct AdminState {
     reauth: Mutex<HashMap<String, Instant>>,
     recent: Mutex<HashMap<String, Vec<Instant>>>,
     exports: ExportTickets,
+    /// The first-run page (`routes::setup`).
+    pub first_run: crate::routes::setup::FirstRun,
 }
 
 /// Exports prepared by `start_export`, waiting for the browser to fetch
@@ -455,7 +457,7 @@ fn helper_timeout(config: &AppConfig) -> Duration {
     Duration::from_secs(config.password_change_timeout_secs)
 }
 
-fn directory_error(e: ChangeError) -> Response {
+pub(crate) fn directory_error(e: ChangeError) -> Response {
     match e {
         ChangeError::Rejected => json_error(StatusCode::BAD_REQUEST, codes::INVALID_LOGIN, "The user directory refused the request"),
         ChangeError::UnknownUser => json_error(StatusCode::NOT_FOUND, codes::USER_NOT_FOUND, "No such user"),
@@ -583,7 +585,7 @@ pub fn one_time_password() -> String {
 }
 
 /// Write an action to the administrators' log (no secrets in it).
-async fn log_action(services: &AppServices, admin: &str, action: &'static str, target: &str) {
+pub(crate) async fn log_action(services: &AppServices, admin: &str, action: &'static str, target: &str) {
     log_action_detail(services, admin, action, target, None).await;
 }
 
@@ -601,7 +603,7 @@ async fn log_action_detail(services: &AppServices, admin: &str, action: &'static
 
 /// The login from a request, as the directory keeps it: trimmed, lower case,
 /// nothing that could break a line of it (the helper checks the rest).
-fn clean_login(raw: &str) -> Result<String, Box<Response>> {
+pub(crate) fn clean_login(raw: &str) -> Result<String, Box<Response>> {
     let login = raw.trim().to_lowercase();
     if login.is_empty() || login.len() > 254 || login.chars().any(|c| c == ':' || c == '/' || c.is_whitespace() || c.is_control()) {
         return Err(Box::new(json_error(StatusCode::BAD_REQUEST, codes::INVALID_LOGIN, "Not a valid login")));

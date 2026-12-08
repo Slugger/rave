@@ -52,6 +52,7 @@ pub struct ConnectQuery {
 pub async fn connect(
     Extension(session): Extension<SessionState>,
     Extension(config): Extension<Arc<crate::config::AppConfig>>,
+    crate::routes::SecureCookies(secure): crate::routes::SecureCookies,
     Query(q): Query<ConnectQuery>,
 ) -> Result<Response, AppError> {
     let nonce = crate::auth::session::SessionStore::generate_token();
@@ -62,7 +63,7 @@ pub async fn connect(
     let svc = service()?;
     let url = svc.auth_url_with(&session.user_hash, &nonce, &challenge, q.hint.as_deref(), app, google::Extra { tasks, contacts });
     // Lax, so it comes back with Google's top-level redirect to the callback.
-    let secure = if config.environment != "development" { " Secure;" } else { "" };
+    let secure = if secure { " Secure;" } else { "" };
     let base = config.base_path.clone().unwrap_or_default();
     let cookie = format!(
         "{NONCE_COOKIE}={}; HttpOnly;{secure} SameSite=Lax; Path={base}/api/calendar/google; Max-Age={}",
@@ -102,16 +103,17 @@ pub async fn callback(
     Extension(pool): Extension<Arc<db::pool::DbPoolManager>>,
     Extension(config): Extension<Arc<crate::config::AppConfig>>,
     Extension(fetch): Extension<Option<Arc<crate::fetch::FetchService>>>,
+    crate::routes::SecureCookies(secure): crate::routes::SecureCookies,
     Query(q): Query<CallbackQuery>,
     headers: axum::http::HeaderMap,
 ) -> Response {
     // The same redirect URI serves "Sign in with Google" in Other accounts.
     if q.state.as_deref().is_some_and(|s| s.starts_with(crate::fetch::oauth::STATE_PREFIX)) {
         let q = crate::routes::fetch_accounts::OAuthCallback { code: q.code, state: q.state, error: q.error, from_app: q.from_app };
-        return crate::routes::fetch_accounts::oauth_finish(fetch, &config, q, &headers).await;
+        return crate::routes::fetch_accounts::oauth_finish(fetch, &config, q, &headers, secure).await;
     }
     let base = config.base_path.clone().unwrap_or_default();
-    let secure = if config.environment != "development" { " Secure;" } else { "" };
+    let secure = if secure { " Secure;" } else { "" };
     // The nonce and PKCE verifier are single-use: the cookie goes on the way back.
     let clear = format!("{NONCE_COOKIE}=; HttpOnly;{secure} SameSite=Lax; Path={base}/api/calendar/google; Max-Age=0");
     let back = |status: &str| {

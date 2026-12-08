@@ -2789,7 +2789,29 @@
     "passkeyNotCompleted": "Nyckeln användes inte. Försök igen eller välj ett annat sätt nedan.",
     "useAuthenticatorApp": "Använd autentiseringsappen i stället",
     "usePasskeyInstead": "Använd en nyckel i stället",
-    "wrongPasswordOrPasskey": "Fel lösenord, eller så godkändes inte nyckeln"
+    "wrongPasswordOrPasskey": "Fel lösenord, eller så godkändes inte nyckeln",
+    "setup": {
+      "title": "Skapa den första administratören",
+      "description": "Rave har inga användare än. Administratören du skapar här loggar in härnäst och lägger till alla andra under Inställningar → Administration.",
+      "code": "Installationskod",
+      "codeHint": "Rave skrev ut den i sin logg när den startade: containerns logg (docker logs rave), eller appens logg i CasaOS eller ZimaOS.",
+      "login": "Inloggning",
+      "loginHint": "En e-postadress som du@exempel.se, eller ett kort namn som admin.",
+      "loginHintAddress": "En e-postadress som du@exempel.se.",
+      "password": "Lösenord",
+      "passwordHint": "Minst {min} tecken.",
+      "confirm": "Bekräfta lösenordet",
+      "mismatch": "Lösenorden stämmer inte överens",
+      "tooShort": "Lösenordet måste vara minst {min} tecken långt",
+      "submit": "Skapa administratör",
+      "creating": "Skapar…",
+      "created": "{login} är administratör. Logga in med det nya lösenordet.",
+      "closed": "Den första administratören finns redan. Logga in.",
+      "codeInvalid": "Det är inte installationskoden. Kopiera den från Raves logg; den byts när Rave startar om.",
+      "loginNotAdmin": "RAVE_ADMINS är satt på den här servern: använd en av inloggningarna som står där.",
+      "loginNotAddress": "Inloggningen måste vara en fullständig e-postadress.",
+      "invalidLogin": "Ogiltig inloggning: använd små bokstäver, siffror och . _ % + - (en e-postadress eller ett kort namn)."
+    }
   },
   "calendar": {
     "title": "Kalender",

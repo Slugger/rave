@@ -2789,7 +2789,29 @@
     "passkeyNotCompleted": "No se usó la llave de acceso. Inténtalo de nuevo o elige otra forma abajo.",
     "useAuthenticatorApp": "Usar la aplicación de autenticación",
     "usePasskeyInstead": "Usar una llave de acceso",
-    "wrongPasswordOrPasskey": "Contraseña incorrecta, o no se aceptó la llave de acceso"
+    "wrongPasswordOrPasskey": "Contraseña incorrecta, o no se aceptó la llave de acceso",
+    "setup": {
+      "title": "Crear el primer administrador",
+      "description": "Rave aún no tiene usuarios. El administrador que crees aquí iniciará sesión a continuación y añadirá a los demás en Configuración → Administración.",
+      "code": "Código de configuración",
+      "codeHint": "Rave lo escribió en su registro al arrancar: el registro del contenedor (docker logs rave) o el registro de la app en CasaOS o ZimaOS.",
+      "login": "Usuario",
+      "loginHint": "Una dirección de correo como tu@ejemplo.com o un nombre corto como admin.",
+      "loginHintAddress": "Una dirección de correo como tu@ejemplo.com.",
+      "password": "Contraseña",
+      "passwordHint": "Al menos {min} caracteres.",
+      "confirm": "Confirmar contraseña",
+      "mismatch": "Las contraseñas no coinciden",
+      "tooShort": "La contraseña debe tener al menos {min} caracteres",
+      "submit": "Crear administrador",
+      "creating": "Creando…",
+      "created": "{login} es el administrador. Inicia sesión con la nueva contraseña.",
+      "closed": "El primer administrador ya existe. Inicia sesión.",
+      "codeInvalid": "Ese no es el código de configuración. Cópialo del registro de Rave; cambia cada vez que Rave se reinicia.",
+      "loginNotAdmin": "RAVE_ADMINS está definido en este servidor: usa uno de los usuarios que indica.",
+      "loginNotAddress": "El usuario debe ser una dirección de correo completa.",
+      "invalidLogin": "Usuario no válido: usa minúsculas, números y . _ % + - (una dirección de correo o un nombre corto)."
+    }
   },
   "calendar": {
     "title": "Calendario",

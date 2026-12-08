@@ -2789,7 +2789,29 @@
     "passkeyNotCompleted": "La passkey non è stata usata. Riprova o scegli un altro metodo qui sotto.",
     "useAuthenticatorApp": "Usa invece l’app di autenticazione",
     "usePasskeyInstead": "Usa invece una passkey",
-    "wrongPasswordOrPasskey": "Password errata, o la passkey non è stata accettata"
+    "wrongPasswordOrPasskey": "Password errata, o la passkey non è stata accettata",
+    "setup": {
+      "title": "Crea il primo amministratore",
+      "description": "Rave non ha ancora utenti. L'amministratore che crei qui accede subito dopo e aggiunge tutti gli altri in Impostazioni → Amministrazione.",
+      "code": "Codice di configurazione",
+      "codeHint": "Rave lo ha scritto nel suo log all'avvio: il log del container (docker logs rave) o il log dell'app in CasaOS o ZimaOS.",
+      "login": "Nome utente",
+      "loginHint": "Un indirizzo email come tu@esempio.it o un nome breve come admin.",
+      "loginHintAddress": "Un indirizzo email come tu@esempio.it.",
+      "password": "Password",
+      "passwordHint": "Almeno {min} caratteri.",
+      "confirm": "Conferma password",
+      "mismatch": "Le password non coincidono",
+      "tooShort": "La password deve contenere almeno {min} caratteri",
+      "submit": "Crea amministratore",
+      "creating": "Creazione…",
+      "created": "{login} è l'amministratore. Accedi con la nuova password.",
+      "closed": "Il primo amministratore esiste già. Accedi.",
+      "codeInvalid": "Questo non è il codice di configurazione. Copialo dal log di Rave; cambia a ogni riavvio di Rave.",
+      "loginNotAdmin": "RAVE_ADMINS è impostato su questo server: usa uno dei nomi utente che indica.",
+      "loginNotAddress": "Il nome utente deve essere un indirizzo email completo.",
+      "invalidLogin": "Nome utente non valido: usa lettere minuscole, cifre e . _ % + - (un indirizzo email o un nome breve)."
+    }
   },
   "calendar": {
     "title": "Calendario",

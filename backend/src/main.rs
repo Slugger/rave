@@ -159,6 +159,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     config.check_login_case()?;
     config.check_custom_servers()?;
     config.check_demo()?;
+    config.check_cookie_secure()?;
+    routes::log_cookie_mode(&config);
+    // The administrator made on the first-run page, if any (routes::setup).
+    routes::setup::load(&config);
     if config.demo.mode {
         tracing::warn!(user = ?config.demo.user, "DEMO_MODE: public demo, uploads, other servers and account changes are refused");
     }
@@ -455,6 +459,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let pools_at_exit = Arc::clone(&db_pool_manager);
+    let admin: Arc<routes::admin::AdminState> = Default::default();
+    // No users yet: the setup code for the first administrator, in the log.
+    routes::setup::spawn_check(config.clone(), admin.clone());
     let app = routes::create_router(AppServices {
         config: config.clone(),
         transport,
@@ -474,7 +481,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db_pool_manager,
         server_db,
         fetch: fetch_service,
-        admin: Default::default(),
+        admin,
         office_preview,
         mcp: Default::default(),
     });

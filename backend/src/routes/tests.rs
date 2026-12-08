@@ -109,6 +109,8 @@
             body_cache_recent_open_days: 14,
             body_cache_vacuum_hours: "2-5".into(),
             demo: Default::default(),
+            cookie_secure: "auto".to_string(),
+            first_admin: Default::default(),
             identity_smtp_enabled: true,
             mcp_enabled: true,
         })
@@ -206,6 +208,8 @@
             body_cache_recent_open_days: 14,
             body_cache_vacuum_hours: "2-5".into(),
             demo: Default::default(),
+            cookie_secure: "auto".to_string(),
+            first_admin: Default::default(),
             identity_smtp_enabled: true,
             mcp_enabled: true,
         })
@@ -303,6 +307,8 @@
             body_cache_recent_open_days: 14,
             body_cache_vacuum_hours: "2-5".into(),
             demo: Default::default(),
+            cookie_secure: "auto".to_string(),
+            first_admin: Default::default(),
             identity_smtp_enabled: true,
             mcp_enabled: true,
         })
@@ -517,6 +523,8 @@
             body_cache_recent_open_days: 14,
             body_cache_vacuum_hours: "2-5".into(),
             demo: Default::default(),
+            cookie_secure: "auto".to_string(),
+            first_admin: Default::default(),
             identity_smtp_enabled: true,
             mcp_enabled: true,
         }).expect("test PasskeyService with WebAuthn"))
@@ -614,6 +622,8 @@
             body_cache_recent_open_days: 14,
             body_cache_vacuum_hours: "2-5".into(),
             demo: Default::default(),
+            cookie_secure: "auto".to_string(),
+            first_admin: Default::default(),
             identity_smtp_enabled: true,
             mcp_enabled: true,
         }).expect("test PasskeyService"))
@@ -8816,6 +8826,8 @@ mod tasks;
 mod custom_server;
 
 mod second_factor;
+
+mod first_run;
 
 mod sign_in_security;
 

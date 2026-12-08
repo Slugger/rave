@@ -2789,7 +2789,29 @@
     "passkeyNotCompleted": "Der Passkey wurde nicht verwendet. Versuche es erneut oder wähle unten einen anderen Weg.",
     "useAuthenticatorApp": "Stattdessen die Authenticator-App verwenden",
     "usePasskeyInstead": "Stattdessen einen Passkey verwenden",
-    "wrongPasswordOrPasskey": "Falsches Passwort, oder der Passkey wurde nicht akzeptiert"
+    "wrongPasswordOrPasskey": "Falsches Passwort, oder der Passkey wurde nicht akzeptiert",
+    "setup": {
+      "title": "Ersten Administrator anlegen",
+      "description": "Rave hat noch keine Benutzer. Der Administrator, den Sie hier anlegen, meldet sich als Nächstes an und fügt alle anderen unter Einstellungen → Verwaltung hinzu.",
+      "code": "Einrichtungscode",
+      "codeHint": "Rave hat ihn beim Start in sein Protokoll geschrieben: das Container-Protokoll (docker logs rave) oder das Protokoll der App in CasaOS oder ZimaOS.",
+      "login": "Anmeldename",
+      "loginHint": "Eine E-Mail-Adresse wie sie@beispiel.de oder ein kurzer Name wie admin.",
+      "loginHintAddress": "Eine E-Mail-Adresse wie sie@beispiel.de.",
+      "password": "Passwort",
+      "passwordHint": "Mindestens {min} Zeichen.",
+      "confirm": "Passwort bestätigen",
+      "mismatch": "Die Passwörter stimmen nicht überein",
+      "tooShort": "Das Passwort muss mindestens {min} Zeichen lang sein",
+      "submit": "Administrator anlegen",
+      "creating": "Wird angelegt…",
+      "created": "{login} ist Administrator. Melden Sie sich mit dem neuen Passwort an.",
+      "closed": "Der erste Administrator existiert bereits. Bitte melden Sie sich an.",
+      "codeInvalid": "Das ist nicht der Einrichtungscode. Kopieren Sie ihn aus dem Protokoll von Rave; er ändert sich bei jedem Neustart.",
+      "loginNotAdmin": "RAVE_ADMINS ist auf diesem Server gesetzt: Verwenden Sie einen der dort genannten Anmeldenamen.",
+      "loginNotAddress": "Der Anmeldename muss eine vollständige E-Mail-Adresse sein.",
+      "invalidLogin": "Ungültiger Anmeldename: Kleinbuchstaben, Ziffern und . _ % + - verwenden (eine E-Mail-Adresse oder ein kurzer Name)."
+    }
   },
   "calendar": {
     "title": "Kalender",

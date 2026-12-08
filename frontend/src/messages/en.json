@@ -2789,7 +2789,29 @@
     "passkeyNotCompleted": "The passkey was not used. Try again, or choose another way below.",
     "useAuthenticatorApp": "Use the authenticator app instead",
     "usePasskeyInstead": "Use a passkey instead",
-    "wrongPasswordOrPasskey": "Wrong password, or the passkey was not accepted"
+    "wrongPasswordOrPasskey": "Wrong password, or the passkey was not accepted",
+    "setup": {
+      "title": "Create the first administrator",
+      "description": "Rave has no users yet. The administrator you create here signs in next and adds everyone else under Settings → Administration.",
+      "code": "Setup code",
+      "codeHint": "Rave printed it in its log when it started: the container log (docker logs rave), or the app's log in CasaOS or ZimaOS.",
+      "login": "Login",
+      "loginHint": "An email address such as you@example.com, or a short name such as admin.",
+      "loginHintAddress": "An email address such as you@example.com.",
+      "password": "Password",
+      "passwordHint": "At least {min} characters.",
+      "confirm": "Confirm password",
+      "mismatch": "The passwords do not match",
+      "tooShort": "The password must be at least {min} characters long",
+      "submit": "Create administrator",
+      "creating": "Creating…",
+      "created": "{login} is the administrator. Sign in with the new password.",
+      "closed": "The first administrator exists already. Sign in.",
+      "codeInvalid": "That is not the setup code. Copy it from Rave's log; it changes when Rave restarts.",
+      "loginNotAdmin": "RAVE_ADMINS is set on this server: use one of the logins it names.",
+      "loginNotAddress": "The login must be a full email address.",
+      "invalidLogin": "Not a valid login: use lower-case letters, digits and . _ % + - (an email address, or a short name)."
+    }
   },
   "calendar": {
     "title": "Calendar",

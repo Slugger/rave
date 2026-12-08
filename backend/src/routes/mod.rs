@@ -44,6 +44,7 @@ pub mod tasks;
 pub mod send;
 pub mod share_target;
 pub mod sessions;
+pub mod setup;
 pub mod status;
 pub mod snooze;
 pub mod spam;
@@ -58,7 +59,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ConnectInfo;
-use axum::http::{HeaderMap, Request};
+use axum::http::{HeaderMap, Request, header};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Extension, Router, middleware};
 use ipnet::IpNet;
@@ -280,6 +281,122 @@ where
     }
 }
 
+/// Whether the cookies set in answer to this request get `Secure`
+/// (COOKIE_SECURE, see [`secure_cookies`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SecureCookies(pub bool);
+
+impl<S> axum::extract::FromRequestParts<S> for SecureCookies
+where
+    S: Send + Sync,
+{
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        // No config: the safe answer.
+        let Some(config) = parts.extensions.get::<Arc<AppConfig>>() else { return Ok(SecureCookies(true)) };
+        let socket_ip = parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|ci| ci.0.ip());
+        let trusted = socket_ip.is_some_and(|ip| ClientIpRule::from_config(config).is_trusted(&ip));
+        Ok(SecureCookies(secure_cookies(config, trusted, &parts.headers)))
+    }
+}
+
+/// Whether cookies set in answer to a request get `Secure`.
+///
+/// COOKIE_SECURE=true / false decide alone. With `auto` (the default) the
+/// question is whether the browser reached Rave over https, and any sign of
+/// that is enough: WEBAUTHN_RP_ORIGIN is https (the address people open Rave
+/// on), the proxy says so in `X-Forwarded-Proto` or `Forwarded: proto=`, or
+/// the page that sent the request is https (`Origin`, `Referer`). Only a
+/// request with none of them (plain http straight to Rave, or through a
+/// proxy that says http) gets cookies without `Secure`.
+///
+/// Headers only ever add `Secure`, never take it away, so a forged one
+/// cannot weaken anyone's cookies: it changes only the answer to the
+/// request that carries it (whose sender could read that answer anyway),
+/// and a cookie wrongly marked `Secure` over http is merely not kept. That
+/// is also why a forwarded https from a peer outside TRUSTED_PROXIES still
+/// counts (a proxy missing from TRUSTED_PROXIES must not cost its users the
+/// flag); it is logged once, as the proxy should be listed.
+pub(crate) fn secure_cookies(config: &AppConfig, from_trusted_proxy: bool, headers: &HeaderMap) -> bool {
+    match config.cookie_secure_mode() {
+        crate::config::CookieSecure::Always => true,
+        crate::config::CookieSecure::Never => false,
+        crate::config::CookieSecure::Auto => {
+            if config.public_origin_is_https() || page_is_https(headers) {
+                return true;
+            }
+            if forwarded_https(headers) {
+                if !from_trusted_proxy {
+                    warn_untrusted_https_once();
+                }
+                return true;
+            }
+            false
+        }
+    }
+}
+
+/// A proxy's word that the browser's connection was https:
+/// `X-Forwarded-Proto` (any entry, as a chain of proxies lists one each) or
+/// `Forwarded: proto=https` (RFC 7239).
+fn forwarded_https(headers: &HeaderMap) -> bool {
+    let values = |name: &str| headers.get_all(name).iter().filter_map(|v| v.to_str().ok()).map(str::to_string).collect::<Vec<_>>();
+    let xfp = values("x-forwarded-proto")
+        .into_iter()
+        .any(|v| v.split(',').any(|p| p.trim().eq_ignore_ascii_case("https")));
+    let forwarded = values("forwarded").into_iter().any(|v| {
+        v.split([',', ';']).any(|pair| {
+            let mut kv = pair.splitn(2, '=');
+            let (k, val) = (kv.next().unwrap_or("").trim(), kv.next().unwrap_or("").trim().trim_matches('"'));
+            k.eq_ignore_ascii_case("proto") && val.eq_ignore_ascii_case("https")
+        })
+    });
+    xfp || forwarded
+}
+
+/// The page that sent the request is https: its `Origin` (sent by browsers
+/// on every POST, PUT, DELETE and cross-origin fetch) or `Referer`.
+fn page_is_https(headers: &HeaderMap) -> bool {
+    let https = |name: header::HeaderName| {
+        headers.get(name).and_then(|v| v.to_str().ok()).is_some_and(|v| v.trim().get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")))
+    };
+    https(header::ORIGIN) || https(header::REFERER)
+}
+
+/// Logged once per process: see [`secure_cookies`].
+fn warn_untrusted_https_once() {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        tracing::warn!(
+            "a request with X-Forwarded-Proto/Forwarded https came from an address outside TRUSTED_PROXIES: \
+             its cookies are Secure all the same, but list the proxy in TRUSTED_PROXIES so Rave sees the \
+             clients' addresses"
+        );
+    });
+}
+
+/// The cookie mode in effect, for the log at start.
+pub fn log_cookie_mode(config: &AppConfig) {
+    match config.cookie_secure_mode() {
+        crate::config::CookieSecure::Always => tracing::info!("Cookies: always Secure (COOKIE_SECURE=true)"),
+        crate::config::CookieSecure::Never => tracing::warn!(
+            "Cookies: never Secure (COOKIE_SECURE=false); sessions can leak over plain http. \
+             Use COOKIE_SECURE=auto unless something in front of Rave needs this"
+        ),
+        crate::config::CookieSecure::Auto if config.public_origin_is_https() => {
+            tracing::info!("Cookies: Secure (COOKIE_SECURE=auto, WEBAUTHN_RP_ORIGIN is https)")
+        }
+        crate::config::CookieSecure::Auto => tracing::info!(
+            "Cookies: COOKIE_SECURE=auto, Secure on requests that came over https (X-Forwarded-Proto, \
+             Forwarded, or an https Origin/Referer), without Secure on plain http"
+        ),
+    }
+}
+
 /// Per-IP key extractor for rate limiting, keyed by `client_ip`; an IPv6
 /// address by its /64 (one host usually has the whole prefix to pick from).
 #[derive(Debug, Clone)]
@@ -463,6 +580,23 @@ pub fn create_router(svc: AppServices) -> Router {
         .route("/demo", post(crate::demo::demo_login))
         .layer(middleware::from_fn(csrf_protection))
         .layer(GovernorLayer::new(login_governor));
+
+    // First-run setup (routes/setup.rs): the status for the sign-in page,
+    // and making the first administrator: GovernorLayer -> CSRF -> handler.
+    let setup_governor = GovernorConfigBuilder::default()
+        .key_extractor(key_extractor.clone())
+        .period(Duration::from_secs(12))
+        .burst_size(5)
+        .finish()
+        .expect("valid governor config");
+    let setup_routes = Router::new().route(
+        "/setup",
+        get(setup::status).merge(
+            post(setup::create_admin)
+                .layer::<_, std::convert::Infallible>(middleware::from_fn(csrf_protection))
+                .layer::<_, std::convert::Infallible>(GovernorLayer::new(setup_governor)),
+        ),
+    );
 
     // Browser-bound routes (no auth_guard, no rate limit).
     // These routes only need the browser cookie, not full auth.
@@ -919,6 +1053,7 @@ pub fn create_router(svc: AppServices) -> Router {
 
     let api_router = Router::new()
         .route("/health", get(health::health_check))
+        .merge(setup_routes)
         // Signed, cookie-less (see routes/image_proxy.rs); 404 unless IMAGE_PROXY_ENABLED.
         .route("/img/{user}/{exp}/{sig}/{u}", get(image_proxy::serve))
         // Signed the same way; 404 unless LINK_PROXY_ENABLED.

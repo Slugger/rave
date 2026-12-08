@@ -2789,7 +2789,29 @@
     "passkeyNotCompleted": "Adgangsnøglen blev ikke brugt. Prøv igen, eller vælg en anden måde nedenfor.",
     "useAuthenticatorApp": "Brug godkendelsesappen i stedet",
     "usePasskeyInstead": "Brug en adgangsnøgle i stedet",
-    "wrongPasswordOrPasskey": "Forkert adgangskode, eller adgangsnøglen blev ikke godkendt"
+    "wrongPasswordOrPasskey": "Forkert adgangskode, eller adgangsnøglen blev ikke godkendt",
+    "setup": {
+      "title": "Opret den første administrator",
+      "description": "Rave har ingen brugere endnu. Administratoren, du opretter her, logger ind bagefter og tilføjer alle andre under Indstillinger → Administration.",
+      "code": "Opsætningskode",
+      "codeHint": "Rave skrev den i sin log, da den startede: containerens log (docker logs rave) eller appens log i CasaOS eller ZimaOS.",
+      "login": "Login",
+      "loginHint": "En e-mailadresse som dig@eksempel.dk eller et kort navn som admin.",
+      "loginHintAddress": "En e-mailadresse som dig@eksempel.dk.",
+      "password": "Adgangskode",
+      "passwordHint": "Mindst {min} tegn.",
+      "confirm": "Bekræft adgangskoden",
+      "mismatch": "Adgangskoderne er ikke ens",
+      "tooShort": "Adgangskoden skal være mindst {min} tegn lang",
+      "submit": "Opret administrator",
+      "creating": "Opretter…",
+      "created": "{login} er administrator. Log ind med den nye adgangskode.",
+      "closed": "Den første administrator findes allerede. Log ind.",
+      "codeInvalid": "Det er ikke opsætningskoden. Kopiér den fra Raves log; den skifter, når Rave genstarter.",
+      "loginNotAdmin": "RAVE_ADMINS er sat på denne server: brug et af de logins, der står der.",
+      "loginNotAddress": "Login skal være en fuld e-mailadresse.",
+      "invalidLogin": "Ugyldigt login: brug små bogstaver, tal og . _ % + - (en e-mailadresse eller et kort navn)."
+    }
   },
   "calendar": {
     "title": "Kalender",
