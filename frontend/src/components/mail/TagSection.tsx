@@ -13,6 +13,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useTranslations } from "@/lib/i18n";
+import { UnreadBadge } from "@/components/mail/UnreadBadge";
 
 const PRESET_COLORS = TAG_COLORS;
 
@@ -175,8 +176,8 @@ export function TagSection() {
         <span className="flex-1 truncate text-left" title={`${tag.name} · ${t("imapKeyword", { keyword: tag.keyword })}`}>
           {node.label}
         </span>
-        {/* Unread messages with the tag, like a folder's unread count. */}
-        {tag.unread_count > 0 && <span className="text-xs text-muted-foreground">{tag.unread_count}</span>}
+        {/* Unread messages with the tag, the same pill as a folder's unread count. */}
+        {tag.unread_count > 0 && <UnreadBadge count={tag.unread_count} />}
         <span
           role="button"
           tabIndex={-1}

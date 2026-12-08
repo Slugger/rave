@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TagSection } from "../TagSection";
+import { UNREAD_BADGE_CLASS } from "../UnreadBadge";
 import { useUiStore } from "@/stores/useUiStore";
 
 const { jobs } = vi.hoisted(() => ({ jobs: { current: [] as unknown[] } }));
@@ -58,6 +59,15 @@ describe("sidebar tags", () => {
     render(<TagSection />);
     expect(labels()).toEqual(["Car2", "Service4", "Travel", "Rome1"]);
     expect(screen.queryByText("Old project")).toBeNull();
+  });
+
+  it("shows a tag's unread count in the folders' unread pill", () => {
+    render(<TagSection />);
+    const badge = screen.getByText("4");
+    expect(badge.hasAttribute("data-unread-badge")).toBe(true);
+    for (const cls of [...UNREAD_BADGE_CLASS.split(" "), "bg-primary", "text-primary-foreground"]) {
+      expect(badge.classList.contains(cls), cls).toBe(true);
+    }
   });
 
   it("shows the hidden tags on request", () => {

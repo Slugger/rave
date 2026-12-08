@@ -34,6 +34,7 @@ import { cn } from "@/lib/utils";
 import { formatFileSize, formatNumber } from "@/lib/i18n/format";
 import { decodeImapUtf7, encodeImapUtf7 } from "@/lib/imapUtf7";
 import { TagSection } from "@/components/mail/TagSection";
+import { UnreadBadge } from "@/components/mail/UnreadBadge";
 import { ArchiveAsTagsDialog } from "@/components/mail/ArchiveAsTagsDialog";
 import { SavedSearchSection } from "@/components/mail/SavedSearchSection";
 import { OutboxFolderRow } from "@/components/shared/OutboxFolderRow";
@@ -187,6 +188,11 @@ function buildFolderTree(folders: FolderType[]): TreeNode[] {
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
+
+/** A folder row's left indent: 8px base + 8px per additional depth level. */
+export function folderIndentPx(depth: number): number {
+  return 8 + depth * 8;
+}
 
 function getFolderIcon(name: string) {
   const lower = name.toLowerCase();
@@ -380,7 +386,7 @@ function FolderItem({
 
   // Left indent: 8px base + 8px per additional depth level.
   // The chevron/spacer (24px wide) sits after this indent before the icon.
-  const indentPx = 8 + depth * 8;
+  const indentPx = folderIndentPx(depth);
 
   const handleDragOver = useCallback(
     (e: React.DragEvent) => {
@@ -516,16 +522,7 @@ function FolderItem({
           {specialFolderKey(folder.name) ? formatFolderName(folder.name) : displayName}
         </span>
         {!isNoSelect && badgeCount > 0 ? (
-          <span
-            className={cn(
-              "min-w-[20px] rounded-full px-1.5 py-0.5 text-center text-xs font-semibold",
-              isDrafts
-                ? "bg-muted-foreground/20 text-muted-foreground"
-                : "bg-primary text-primary-foreground",
-            )}
-          >
-            {badgeCount}
-          </span>
+          <UnreadBadge count={badgeCount} muted={isDrafts} />
         ) : isFetching > 0 && !isNoSelect ? (
           <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
         ) : null}
@@ -694,7 +691,7 @@ function ArchiveYears({ folder, depth }: { folder: string; depth: number }) {
   const setActiveYear = useUiStore((s) => s.setActiveYear);
   const clearSearch = useUiStore((s) => s.clearSearch);
   const { data, isPending } = useFolderYears(folder, true);
-  const indentPx = 8 + depth * 8;
+  const indentPx = folderIndentPx(depth);
 
   if (isPending) {
     return (
@@ -796,7 +793,7 @@ function InboxSources({ folder, depth }: { folder: string; depth: number }) {
   const clearSearch = useUiStore((s) => s.clearSearch);
   const mailbox = useAuthStore((s) => s.activeAccount()?.email);
   const { data } = useFolderSources(folder, true);
-  const indentPx = 8 + depth * 8;
+  const indentPx = folderIndentPx(depth);
   if (!data) return null;
   const labelOf = accountLabels(data.accounts);
 
@@ -1077,17 +1074,25 @@ export function FolderTree() {
           </div>
         )}
 
-        {/* New folder, right under the folders */}
+        {/*
+          * New folder, as the last row of the list: the same indent, chevron
+          * spacer and icon/name gap as a top-level folder row, so its icon and
+          * text line up with the folders' whether any have subfolders or not.
+          */}
         <div className="px-1 pb-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start gap-2 text-muted-foreground hover:text-foreground"
+          <button
+            type="button"
+            data-testid="new-folder-row"
             onClick={() => setCreateDialogOpen(true)}
+            className="flex w-full items-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-foreground/10 hover:text-foreground active:bg-sidebar-foreground/15"
+            style={{ paddingLeft: `${folderIndentPx(0)}px` }}
           >
-            <FolderPlus className="size-4" />
-            {t("newFolder")}
-          </Button>
+            <span className="size-6 shrink-0" aria-hidden />
+            <span className="flex flex-1 items-center gap-2 py-2 pr-3 text-sm">
+              <FolderPlus className="size-4 shrink-0" />
+              <span className="flex-1 truncate text-left">{t("newFolder")}</span>
+            </span>
+          </button>
         </div>
 
         {/* Saved searches */}
@@ -1099,10 +1104,11 @@ export function FolderTree() {
 
       {/* New folder button + settings + mailbox space */}
       <div className="border-t border-sidebar-border p-2">
+        {/* Where the nav rail is hidden (phones, the compact desktop layout), Settings is here. */}
         <Button
           variant="ghost"
           size="sm"
-          className="md:hidden w-full justify-start gap-2 text-muted-foreground hover:text-foreground"
+          className="lg:hidden w-full justify-start gap-2 text-muted-foreground hover:text-foreground"
           onClick={() => setViewMode("settings")}
         >
           <Settings className="size-4" />
