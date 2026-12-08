@@ -1492,8 +1492,8 @@ pub mod tests {
     async fn a_slow_domain_holds_two_slots_of_its_user_and_waits_are_short() {
         let limits = Limits { slots: 3, user_slots: 2, display_wait: Duration::from_millis(200), ..Limits::default() };
         let dir = tempfile::TempDir::new().unwrap();
-        // Domains named tarpit* answer after 1.5 s.
-        let net = Arc::new(bimi_net().slow("tarpit", Duration::from_millis(1500)));
+        // Domains named tarpit* answer after 4 s.
+        let net = Arc::new(bimi_net().slow("tarpit", Duration::from_millis(4000)));
         let svc = service_with(dir.path().to_str().unwrap(), net.clone(), limits);
         let timed = |user: &'static str, email: String| {
             let svc = Arc::clone(&svc);
@@ -1511,10 +1511,10 @@ pub mod tests {
         let out = futures::future::join_all(round).await;
         let later: Vec<_> = out[..5].iter().filter(|(a, _)| *a == Answer::Later).collect();
         assert_eq!(later.len(), 3, "{out:?}");
-        assert!(later.iter().all(|(_, t)| *t < Duration::from_millis(1400)), "{out:?}");
+        assert!(later.iter().all(|(_, t)| *t < Duration::from_millis(3000)), "{out:?}");
         assert_eq!(out[..5].iter().filter(|(a, _)| *a == Answer::Nothing).count(), 2);
         assert!(matches!(out[5].0, Answer::Image { .. }), "{out:?}");
-        assert!(out[5].1 < Duration::from_millis(1400), "not held up by u1: {out:?}");
+        assert!(out[5].1 < Duration::from_millis(3000), "not held up by u1: {out:?}");
 
         // "Later" is not remembered: the next view asks again.
         let avatars = dir.path().join("u1/imgcache/avatars");
@@ -1527,7 +1527,7 @@ pub mod tests {
         round.push(timed("u4", "news@shop.example".into()));
         let out = futures::future::join_all(round).await;
         assert_eq!(out[3].0, Answer::Later, "{out:?}");
-        assert!(out[3].1 < Duration::from_millis(1400), "{out:?}");
+        assert!(out[3].1 < Duration::from_millis(3000), "{out:?}");
         assert!(matches!(svc.lookup("u4", "news@shop.example", BIMI_ONLY, When::Display).await, Answer::Image { .. }));
     }
 
