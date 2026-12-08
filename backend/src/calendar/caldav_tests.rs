@@ -1087,3 +1087,25 @@ async fn answering_an_invitation_sets_the_users_partstat() {
     assert!(done.scheduled, "the server tells the organizer");
     assert!(object(&fake, "work", "invited.ics").unwrap().contains("PARTSTAT=DECLINED;RSVP=TRUE:mailto:alex@example.com"));
 }
+
+#[tokio::test]
+async fn a_calendar_server_sending_too_much_is_stopped_while_reading() {
+    // 120 events of 600 kB each: the fetch stops past the budget (the
+    // source limit and a tenth) instead of holding all 72 MB.
+    let mut fake = standard(Mode::Basic, true);
+    let pad = "x".repeat(600_000);
+    for i in 0..120 {
+        let ev = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:e{i}@example.com\r\nDTSTART:20270303T120000Z\r\nSUMMARY:E{i}\r\nX-PAD:{pad}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        fake.put("work", &format!("e{i:03}.ics"), &ev);
+    }
+    let (base, fake) = serve(fake).await;
+    let f = fixture();
+    let id = f.add(&base, PASSWORD).await.unwrap();
+    let _ = f.sync(id).await;
+    let v = f.view(id).await;
+    assert_eq!(v.error.as_deref(), Some(codes::TOO_LARGE), "{:?}", v.status);
+    let asked = fake.lock().unwrap().multiget.clone();
+    assert!(!asked.iter().any(|h| h.ends_with("e119.ics")), "the last ones were never fetched: {} asked", asked.len());
+}

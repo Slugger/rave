@@ -677,7 +677,7 @@ impl CalDavAccounts {
         if wanted.len() as i64 > MAX_CARDS_PER_BOOK {
             return Err(FetchFail::new(codes::TOO_MANY_EVENTS));
         }
-        let fetched = if wanted.is_empty() { Vec::new() } else { carddav::multiget(session, &remote.url, &wanted).await? };
+        let fetched = if wanted.is_empty() { Vec::new() } else { carddav::multiget(session, &remote.url, &wanted, crate::dav::collection::fetch_budget(MAX_CARD_BYTES)).await? };
         let paths: HashMap<&str, String> = wanted.iter().map(|m| (m.key.as_str(), m.url.path().to_string())).collect();
         for (key, got) in fetched {
             match got {

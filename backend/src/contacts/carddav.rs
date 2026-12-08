@@ -157,9 +157,10 @@ fn book_of(item: &Item, url: url::Url) -> Option<RemoteBook> {
     })
 }
 
-/// The vCards of `wanted` members (`addressbook-multiget`), keyed like them.
-pub async fn multiget(session: &DavSession<'_>, book: &url::Url, wanted: &[Member]) -> Result<Vec<(String, Fetched)>, FetchFail> {
-    caldav::multiget_data(session, book, wanted, bodies::card_multiget, (NS_CARDDAV, "address-data")).await
+/// The vCards of `wanted` members (`addressbook-multiget`), keyed like them,
+/// at most `budget` bytes of them.
+pub async fn multiget(session: &DavSession<'_>, book: &url::Url, wanted: &[Member], budget: usize) -> Result<Vec<(String, Fetched)>, FetchFail> {
+    caldav::multiget_data(session, book, wanted, bodies::card_multiget, (NS_CARDDAV, "address-data"), budget).await
 }
 
 /// `PUT` a vCard.

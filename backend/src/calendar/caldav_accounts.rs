@@ -1099,7 +1099,7 @@ impl CalDavAccounts {
         if wanted.len() as i64 > MAX_OBJECTS_PER_CALENDAR {
             return Err(FetchFail::new(codes::TOO_MANY_EVENTS));
         }
-        let fetched = if wanted.is_empty() { Vec::new() } else { caldav::multiget(session, &remote.url, &wanted).await? };
+        let fetched = if wanted.is_empty() { Vec::new() } else { caldav::multiget(session, &remote.url, &wanted, crate::dav::collection::fetch_budget(MAX_SOURCE_BYTES)).await? };
         let paths: HashMap<&str, String> = wanted.iter().map(|m| (m.key.as_str(), m.url.path().to_string())).collect();
         let mut bodies = Vec::new();
         for (key, got) in fetched {

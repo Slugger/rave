@@ -17,6 +17,15 @@ pub const MULTIGET_BATCH: usize = 50;
 /// sync-collection rounds for one sync (a server that truncates its answers).
 const MAX_SYNC_ROUNDS: usize = 50;
 
+/// What one sync may fetch in bodies, for a source whose stored objects are
+/// capped at `stored_max` bytes: that and a tenth more (a changed object
+/// replaces an older copy; a mixed collection holds members that are not
+/// kept). Past it the sync stops reading, before the store would refuse it.
+pub const fn fetch_budget(stored_max: i64) -> usize {
+    let max = stored_max as usize;
+    max + max / 10
+}
+
 fn first_207(answer: &Answer) -> Result<dav::Multistatus, FetchFail> {
     if answer.status != 207 {
         return Err(status_fail_of(answer.status, &answer.headers));
@@ -126,15 +135,19 @@ pub enum Fetched {
 
 /// A multiget REPORT (`body` from the hrefs) whose answers carry each
 /// member's data in the property `data` (CalDAV's `calendar-data`, CardDAV's
-/// `address-data`), in batches halved when an answer is too large.
+/// `address-data`), in batches halved when an answer is too large. The
+/// bodies kept add up to at most `budget` bytes: past it, `TOO_LARGE`
+/// (detail `account`) before another batch is read.
 pub(crate) async fn multiget_data(
     session: &DavSession<'_>,
     cal: &url::Url,
     wanted: &[Member],
     body_of: fn(&[String]) -> String,
     data: (&str, &str),
+    budget: usize,
 ) -> Result<Vec<(String, Fetched)>, FetchFail> {
     let mut out = Vec::new();
+    let mut total: usize = 0;
     let mut rest: &[Member] = wanted;
     let mut batch = MULTIGET_BATCH;
     while !rest.is_empty() {
@@ -166,7 +179,13 @@ pub(crate) async fn multiget_data(
             let fetched = match (item.status, item.text(data.0, data.1)) {
                 (Some(404), _) => Fetched::Gone,
                 (_, Some(data)) if data.len() > MAX_OBJECT_BYTES => Fetched::Skipped,
-                (_, Some(data)) => Fetched::Object { etag: item.text(NS_DAV, "getetag").map(str::to_string), data: data.to_string() },
+                (_, Some(data)) => {
+                    total = total.saturating_add(data.len());
+                    if total > budget {
+                        return Err(FetchFail::new(codes::TOO_LARGE).detail("account"));
+                    }
+                    Fetched::Object { etag: item.text(NS_DAV, "getetag").map(str::to_string), data: data.to_string() }
+                }
                 (_, None) => Fetched::Gone,
             };
             out.push((key, fetched));

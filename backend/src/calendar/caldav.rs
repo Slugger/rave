@@ -179,9 +179,10 @@ fn calendar_of(item: &Item, url: url::Url) -> Option<RemoteCalendar> {
 
 
 
-/// The bodies of `wanted` members (`calendar-multiget`), keyed like them.
-pub async fn multiget(session: &DavSession<'_>, cal: &url::Url, wanted: &[Member]) -> Result<Vec<(String, Fetched)>, FetchFail> {
-    multiget_data(session, cal, wanted, bodies::multiget, (NS_CALDAV, "calendar-data")).await
+/// The bodies of `wanted` members (`calendar-multiget`), keyed like them,
+/// at most `budget` bytes of them ([`multiget_data`]).
+pub async fn multiget(session: &DavSession<'_>, cal: &url::Url, wanted: &[Member], budget: usize) -> Result<Vec<(String, Fetched)>, FetchFail> {
+    multiget_data(session, cal, wanted, bodies::multiget, (NS_CALDAV, "calendar-data"), budget).await
 }
 
 /// `PUT` an iCalendar object.

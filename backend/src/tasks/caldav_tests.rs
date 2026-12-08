@@ -295,3 +295,24 @@ async fn a_task_moves_between_a_local_list_and_a_caldav_list() {
     assert!(fake.lock().unwrap().cals["chores"].objects.values().any(|o| o.data.contains("SUMMARY:Book the venue")));
     assert!(all(&f).await.iter().all(|x| x.id != t.id), "the local copy is gone");
 }
+
+#[tokio::test]
+async fn a_server_sending_too_much_is_stopped_while_reading() {
+    // 120 tasks of 600 kB each (72 MB): past the fetch budget (the source
+    // limit and a tenth) the sync stops asking, before it holds them all.
+    let mut fake = standard(Mode::Basic, true);
+    let pad = "x".repeat(600_000);
+    for i in 0..120 {
+        fake.put("tasks", &format!("t{i:03}.ics"), &todo(&format!("t{i}@example.com"), &format!("Task {i}"), &format!("X-PAD:{pad}\r\n")));
+    }
+    let (base, fake) = serve(fake).await;
+    let f = fixture();
+    let id = f.add(&base, crate::calendar::caldav_accounts::tests::PASSWORD).await.unwrap();
+    f.svc.set_tasks(USER, id, true, true).await.unwrap();
+    let _ = f.sync(id).await;
+    let v = f.view(id).await;
+    assert_eq!((v.tasks.status.as_deref(), v.tasks.error.as_deref()), (Some("error"), Some(codes::TOO_LARGE)));
+    let asked = fake.lock().unwrap().multiget.clone();
+    assert!(!asked.iter().any(|h| h.ends_with("t119.ics")), "the last ones were never fetched: {} asked", asked.len());
+    assert!(all(&f).await.is_empty(), "nothing stored");
+}
