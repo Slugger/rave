@@ -1890,6 +1890,7 @@
     "mailFor": "Post til {account}"
   },
   "bulk": {
+    "confirmDeleteForever": "{count, plural, one {Slet denne besked permanent? Det kan ikke fortrydes.} other {Slet disse # beskeder permanent? Det kan ikke fortrydes.}}",
     "addTag": "Tilføj etiket",
     "clearSelection": "Ryd markering",
     "delete": "Slet",

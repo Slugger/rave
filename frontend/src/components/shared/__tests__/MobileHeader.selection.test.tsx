@@ -17,7 +17,7 @@ vi.mock("@/hooks/useMessages", () => ({
   useBulkDeleteMessages: () => ({ mutateAsync: bulkDelete }),
 }));
 vi.mock("@/hooks/useFolders", () => ({
-  useFolders: () => ({ data: { folders: [{ name: "INBOX" }, { name: "Archive" }, { name: "Work" }] } }),
+  useFolders: () => ({ data: { folders: [{ name: "INBOX" }, { name: "Archive" }, { name: "Work" }, { name: "Trash" }] } }),
 }));
 vi.mock("@/hooks/useTags", () => ({
   useTags: () => ({ data: { tags: [] } }),
@@ -133,6 +133,25 @@ describe("selecting messages on a phone", () => {
     expect(screen.getByRole("button", { name: "Mark as unread" }).querySelector("svg")?.getAttribute("class")).toMatch(/lucide-mail(?!-open)/);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Archive" })));
     expect(bulkMove).toHaveBeenCalledWith({ fromFolder: "INBOX", toFolder: "Archive", uids: [2, 3] });
+  });
+
+  it("Delete moves to the trash; only in the trash does it delete for good, after asking (#19)", async () => {
+    render(<Column />);
+    select([1, 2]);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Delete" })));
+    expect(bulkMove).toHaveBeenCalledWith({ fromFolder: "INBOX", toFolder: "Trash", uids: [1, 2] });
+    expect(bulkDelete).not.toHaveBeenCalled();
+
+    act(() => useUiStore.setState({ activeFolder: "Trash" }));
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    select([3]);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Delete" })));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(bulkDelete).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Delete" })));
+    expect(bulkDelete).toHaveBeenCalledWith({ folder: "Trash", uids: [3] });
   });
 
   it("keeps the rest in the More menu: star, select all", async () => {

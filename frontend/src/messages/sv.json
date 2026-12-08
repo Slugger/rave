@@ -1890,6 +1890,7 @@
     "mailFor": "Post till {account}"
   },
   "bulk": {
+    "confirmDeleteForever": "{count, plural, one {Radera meddelandet för gott? Det går inte att ångra.} other {Radera de # meddelandena för gott? Det går inte att ångra.}}",
     "addTag": "Lägg till etikett",
     "clearSelection": "Rensa markeringen",
     "delete": "Ta bort",

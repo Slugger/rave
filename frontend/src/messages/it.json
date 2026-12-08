@@ -1890,6 +1890,7 @@
     "mailFor": "Posta per {account}"
   },
   "bulk": {
+    "confirmDeleteForever": "{count, plural, one {Eliminare definitivamente questo messaggio? Non si può annullare.} other {Eliminare definitivamente questi # messaggi? Non si può annullare.}}",
     "addTag": "Aggiungi etichetta",
     "clearSelection": "Annulla selezione",
     "delete": "Elimina",

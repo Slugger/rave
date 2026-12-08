@@ -1890,6 +1890,7 @@
     "mailFor": "Mail for {account}"
   },
   "bulk": {
+    "confirmDeleteForever": "{count, plural, one {Delete this message for good? This can't be undone.} other {Delete these # messages for good? This can't be undone.}}",
     "addTag": "Add tag",
     "clearSelection": "Clear selection",
     "delete": "Delete",

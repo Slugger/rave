@@ -1890,6 +1890,7 @@
     "mailFor": "E-mail para {account}"
   },
   "bulk": {
+    "confirmDeleteForever": "{count, plural, one {Excluir esta mensagem permanentemente? Não é possível desfazer.} other {Excluir estas # mensagens permanentemente? Não é possível desfazer.}}",
     "addTag": "Adicionar marcador",
     "clearSelection": "Limpar seleção",
     "delete": "Excluir",

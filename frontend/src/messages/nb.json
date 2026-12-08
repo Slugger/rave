@@ -1890,6 +1890,7 @@
     "mailFor": "E-post til {account}"
   },
   "bulk": {
+    "confirmDeleteForever": "{count, plural, one {Slette denne meldingen permanent? Det kan ikke angres.} other {Slette disse # meldingene permanent? Det kan ikke angres.}}",
     "addTag": "Legg til etikett",
     "clearSelection": "Fjern markering",
     "delete": "Slett",

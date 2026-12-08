@@ -1890,6 +1890,7 @@
     "mailFor": "Mail voor {account}"
   },
   "bulk": {
+    "confirmDeleteForever": "{count, plural, one {Dit bericht definitief verwijderen? Dit kan niet ongedaan worden gemaakt.} other {Deze # berichten definitief verwijderen? Dit kan niet ongedaan worden gemaakt.}}",
     "addTag": "Label toevoegen",
     "clearSelection": "Selectie wissen",
     "delete": "Verwijderen",

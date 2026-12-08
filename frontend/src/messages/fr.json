@@ -1890,6 +1890,7 @@
     "mailFor": "Courrier pour {account}"
   },
   "bulk": {
+    "confirmDeleteForever": "{count, plural, one {Supprimer définitivement ce message ? Cette action est irréversible.} other {Supprimer définitivement ces # messages ? Cette action est irréversible.}}",
     "addTag": "Ajouter une étiquette",
     "clearSelection": "Effacer la sélection",
     "delete": "Supprimer",

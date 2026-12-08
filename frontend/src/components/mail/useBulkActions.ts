@@ -96,9 +96,18 @@ export function useBulkActions(openers: BulkMenuOpeners) {
     if (selectedUids.includes(key)) selectMessage(null);
   };
 
+  // Delete moves to the trash, as the reading pane does; only mail already in
+  // the trash (or an account without one) is deleted for good, after asking.
   const handleDelete = () => {
-    closeOpenIfSelected();
-    void runBulkAction((folder, uids) => bulkDeleteMessages.mutateAsync({ folder, uids }));
+    const trash = findSpecialFolder(folders, "trash");
+    const forever = Array.from(byFolder).reduce((n, [folder, uids]) => (!trash || folder === trash ? n + uids.length : n), 0);
+    if (forever > 0 && !window.confirm(t("confirmDeleteForever", { count: forever }))) return;
+    closeOpenIfSelected(trash ?? undefined);
+    void runBulkAction((folder, uids) =>
+      trash && folder !== trash
+        ? bulkMoveMessages.mutateAsync({ fromFolder: folder, toFolder: trash, uids })
+        : bulkDeleteMessages.mutateAsync({ folder, uids }),
+    );
   };
 
   const handleMoveTo = (targetFolder: string) => {

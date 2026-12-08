@@ -1890,6 +1890,7 @@
     "mailFor": "Postia tilille {account}"
   },
   "bulk": {
+    "confirmDeleteForever": "{count, plural, one {Poistetaanko viesti pysyvästi? Tätä ei voi perua.} other {Poistetaanko nämä # viestiä pysyvästi? Tätä ei voi perua.}}",
     "addTag": "Lisää tunniste",
     "clearSelection": "Tyhjennä valinta",
     "delete": "Poista",

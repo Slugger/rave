@@ -1890,6 +1890,7 @@
     "mailFor": "Post für {account}"
   },
   "bulk": {
+    "confirmDeleteForever": "{count, plural, one {Diese Nachricht endgültig löschen? Das lässt sich nicht rückgängig machen.} other {Diese # Nachrichten endgültig löschen? Das lässt sich nicht rückgängig machen.}}",
     "addTag": "Tag hinzufügen",
     "clearSelection": "Auswahl aufheben",
     "delete": "Löschen",
