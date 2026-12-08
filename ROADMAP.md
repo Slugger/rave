@@ -12,12 +12,6 @@ is in the [changelog](CHANGELOG.md).
 
 ## Later
 
-- **Webhooks for new mail**: a signed HTTP POST to an address you choose when mail matching a
-  rule arrives (to an address, in a folder, with a tag), with the message id and a little metadata
-  but no content, retried until it is taken. Lets an agent or a tool such as n8n act at once
-  instead of polling, e.g. answering simple support questions through MCP and handing the rest to
-  a person. Comes with loop protection: mail sent by agents carries `Auto-Submitted`, and
-  auto-replies, lists and no-reply senders do not trigger a reply.
 - **Outlook / Microsoft 365 mail through Microsoft Graph**, for tenants where IMAP is turned off.
 - **Single sign-on (OIDC)** for signing in to Rave.
 - **Invitations from CalDAV calendars**: mail invitations and updates to guests for servers that
@@ -30,8 +24,13 @@ is in the [changelog](CHANGELOG.md).
 - **Offline reading** beyond the cached recent mail: a chosen folder kept on the device.
 - **Large attachments as links**.
 - **AI agents (MCP), next steps**: OAuth 2.1 so claude.ai connectors can use Rave's MCP server;
-  a filter tool limited to filing and tagging (no forwarding); attachments and HTML in agent
-  drafts; events with attendees, and creating events in connected calendars.
+  **webhooks for new mail** (a signed HTTP POST to an address you choose when mail matching a
+  rule arrives, with the message id but no content, retried until it is taken), so an agent or a
+  tool such as n8n can act at once instead of polling, e.g. answering simple support questions
+  and handing the rest to a person, with loop protection (`Auto-Submitted` on mail agents send;
+  auto-replies, lists and no-reply senders never answered); a filter tool limited to filing and
+  tagging (no forwarding); attachments and HTML in agent drafts; events with attendees, and
+  creating events in connected calendars.
 
 ## Recently shipped
 
