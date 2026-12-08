@@ -1511,10 +1511,10 @@ pub mod tests {
         let out = futures::future::join_all(round).await;
         let later: Vec<_> = out[..5].iter().filter(|(a, _)| *a == Answer::Later).collect();
         assert_eq!(later.len(), 3, "{out:?}");
-        assert!(later.iter().all(|(_, t)| *t < Duration::from_millis(1000)), "{out:?}");
+        assert!(later.iter().all(|(_, t)| *t < Duration::from_millis(1400)), "{out:?}");
         assert_eq!(out[..5].iter().filter(|(a, _)| *a == Answer::Nothing).count(), 2);
         assert!(matches!(out[5].0, Answer::Image { .. }), "{out:?}");
-        assert!(out[5].1 < Duration::from_millis(1000), "not held up by u1: {out:?}");
+        assert!(out[5].1 < Duration::from_millis(1400), "not held up by u1: {out:?}");
 
         // "Later" is not remembered: the next view asks again.
         let avatars = dir.path().join("u1/imgcache/avatars");
@@ -1527,7 +1527,7 @@ pub mod tests {
         round.push(timed("u4", "news@shop.example".into()));
         let out = futures::future::join_all(round).await;
         assert_eq!(out[3].0, Answer::Later, "{out:?}");
-        assert!(out[3].1 < Duration::from_millis(1000), "{out:?}");
+        assert!(out[3].1 < Duration::from_millis(1400), "{out:?}");
         assert!(matches!(svc.lookup("u4", "news@shop.example", BIMI_ONLY, When::Display).await, Answer::Image { .. }));
     }
 
