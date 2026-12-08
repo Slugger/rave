@@ -43,17 +43,22 @@ impl FetchService {
             by_account.entry(c.account_id).or_default().push(c);
         }
         for (id, changes) in by_account {
-            if let Err(e) = self.report_account(user_hash, id, &changes).await {
+            match self.report_account(user_hash, id, &changes).await {
+                Ok(()) => {}
+                // The login's own mailbox (MAIL_PROXY_*): nothing was fetched
+                // from it to report, and moving its mail would act on the very
+                // mail shown here.
+                Err(e) if e.code == codes::OWN_MAILBOX => {}
                 // Left for the next look.
-                tracing::warn!(account = id, error = %e, "Other accounts: spam report failed");
+                Err(e) => tracing::warn!(account = id, error = %e, "Other accounts: spam report failed"),
             }
         }
     }
 
-    async fn report_account(&self, user_hash: &str, id: i64, changes: &[SpamChange]) -> Result<(), FetchError> {
+    pub(super) async fn report_account(&self, user_hash: &str, id: i64, changes: &[SpamChange]) -> Result<(), FetchError> {
         let lock = self.account_lock(user_hash, id);
         let _one = lock.lock().await;
-        let account = self.load(user_hash, id).await?;
+        let account = self.load_fetchable(user_hash, id).await?;
         let login = self.login_for(user_hash, &account).await?;
         let mut session = self.connector.connect(&login).await?;
         let result = async {

@@ -708,7 +708,8 @@ mod tests {
             .merge(("mail_proxy_user", "anna@provider.example"))
             .extract()
             .unwrap();
-        let mut svc = fake::service(Arc::clone(&db), fake::FakeRemote::new(), None);
+        let remote = fake::FakeRemote::new();
+        let mut svc = fake::service(Arc::clone(&db), remote.clone(), None);
         svc.lmtp_skip = Some("anna@own.example".into());
         svc.proxy_user = Some("anna@provider.example".into());
         assert!(svc.is_own_mailbox("Anna@own.example", "anna@PROVIDER.example "));
@@ -732,6 +733,10 @@ mod tests {
             assert_eq!(svc.cleanup_now(&user, 1, 7, execute).await.unwrap_err().code, codes::OWN_MAILBOX);
         }
         assert_eq!(svc.import_start(&user, 1).await.unwrap_err().code, codes::OWN_MAILBOX);
+        // Nor spam reporting: nothing of the mailbox's own mail is moved.
+        let change = db::fetch_accounts::SpamChange { ledger_id: 1, account_id: 1, remote_folder: "INBOX".into(), message_id: "<m@x>".into(), to_spam: true };
+        assert_eq!(svc.report_account(&user, 1, std::slice::from_ref(&change)).await.unwrap_err().code, codes::OWN_MAILBOX);
+        assert!(remote.state.lock().unwrap().hosts.is_empty(), "nothing connected to the other server");
         assert_eq!(svc.load_fetchable(&user, 2).await.map(|a| a.id), Ok(2), "another account of the login");
         let job = db::pool::with_user_db(&db, &user, |c| db::fetch_import::get_job(c, 1)).await.unwrap();
         assert!(job.is_none(), "no import job");
