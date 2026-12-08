@@ -2918,6 +2918,53 @@
         assert_eq!(left, 0, "and in the cache");
     }
 
+    /// Only the folder the web app offers to empty: a leaf name is not
+    /// enough, and a plain "Trash" beside a folder flagged `\Trash` is refused.
+    #[tokio::test]
+    async fn empty_folder_takes_the_flagged_folder_and_whole_names_only() {
+        let data_dir = TempDir::new().unwrap();
+        let (_, _, _, _, _, user_hash) = setup_bulk_test_messages(&data_dir, "Trash");
+        let conn = test_open_db(data_dir.path().to_str().unwrap(), &user_hash);
+        for (name, flags) in [("Work/Trash", ""), ("firmware.bin", ""), ("Gelöscht", "\\HasNoChildren,\\Trash")] {
+            crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name, delimiter: None, parent: None, flags_csv: flags, is_subscribed: true, total_count: 0, unread_count: 0, uid_validity: 0, highest_modseq: 0 })
+                .unwrap();
+        }
+        let static_dir = setup_static_dir();
+        let config = test_config_with_imap(static_dir.path().to_str().unwrap(), data_dir.path().to_str().unwrap());
+        let mock = Arc::new(MockImapClient::new().with_mailbox(&[("Trash", 2), ("Work/Trash", 1), ("firmware.bin", 1), ("Gelöscht", 3)]));
+        let store = test_store();
+        let (browser_id, account_id, token) = setup_test_account(&store, "alice@example.com");
+        let app = create_router(AppServices {
+            config,
+            store,
+            imap_client: mock.clone() as Arc<dyn ImapClient>,
+            search_engine: test_search_engine(data_dir.path().to_str().unwrap()),
+            db_pool_manager: test_db_pool_manager(data_dir.path().to_str().unwrap()),
+            ..test_services("/tmp")
+        });
+        let cipher = crate::folder_cipher::FolderCipher::from_session_token(&token);
+        let post = |folder: &str| {
+            let mut req = Request::builder()
+                .method("POST")
+                .uri(format!("/api/folders/{}/empty", cipher.encrypt(folder)))
+                .header("x-requested-with", "XMLHttpRequest")
+                .header("content-type", "application/json");
+            for (name, value) in auth_headers(&browser_id, &account_id, &token) {
+                req = req.header(name, value);
+            }
+            req.body(Body::from("{}")).unwrap()
+        };
+
+        for folder in ["Work/Trash", "firmware.bin", "Trash"] {
+            let response = app.clone().oneshot(post(folder)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{folder}");
+            assert!(!mock.mailbox()[folder].is_empty(), "{folder} is left alone");
+        }
+        let response = app.oneshot(post("Gelöscht")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(mock.mailbox()["Gelöscht"].is_empty(), "the folder flagged \\Trash is emptied");
+    }
+
     #[tokio::test]
     async fn bulk_delete_messages_deletes_all_valid_uids() {
         let data_dir = TempDir::new().unwrap();

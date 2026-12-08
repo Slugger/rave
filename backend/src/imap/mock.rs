@@ -642,6 +642,22 @@ impl ImapClient for MockImapClient {
         Ok(())
     }
 
+    async fn expunge_through(
+        &self,
+        creds: &ImapCredentials,
+        folder: &str,
+        last_uid: u32,
+    ) -> Result<(), ImapError> {
+        self.note_login(creds);
+        if let Some(ref err) = *self.should_fail.lock().unwrap() {
+            return Err(clone_error(err));
+        }
+        if let Some(mbox) = self.mailboxes.lock().unwrap().as_mut().and_then(|b| b.get_mut(folder)) {
+            mbox.retain(|uid, _| *uid > last_uid);
+        }
+        Ok(())
+    }
+
     async fn append_message(
         &self,
         creds: &ImapCredentials,

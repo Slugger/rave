@@ -1597,38 +1597,38 @@ pub async fn empty_folder(
     Path(folder_id): Path<FolderId>,
 ) -> Result<Response, AppError> {
     let folder = cipher_for(&session).decrypt(&folder_id)?;
-    let flags = {
-        let folder = folder.clone();
-        db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-            conn.query_row("SELECT flags FROM folders WHERE name = ?1", [&folder], |r| r.get::<_, String>(0))
-                .map(Some)
-                .or_else(|e| if e == rusqlite::Error::QueryReturnedNoRows { Ok(None) } else { Err(e.to_string()) })
-        })
-        .await
-        .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?
-        .unwrap_or_default()
-    };
-    let junk = flags.split([',', ' ']).any(|f| f.eq_ignore_ascii_case("\\Junk"));
-    if !(junk || crate::folder_kind::is_trash(&folder, &flags) || crate::folder_kind::is_junk_or_trash_name(&folder)) {
+    // Only the trash or spam folder: by its special-use flag, or by its whole
+    // name when no folder has that flag (as the web app decides).
+    let folders: Vec<(String, String)> = db::pool::with_user_db(&db_pool_manager, &session.user_hash, |conn| {
+        let mut stmt = conn.prepare("SELECT name, flags FROM folders").map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
+    if crate::folder_kind::emptiable(&folder, &folders).is_none() {
         return Err(AppError::BadRequest("Only the trash and the spam folder can be emptied".into()));
     }
     let creds = build_creds(&session);
-    let mut uids: Vec<u32> = imap_client
+    let uids = imap_client
         .fetch_uids_and_flags(&creds, &folder)
         .await
-        .map_err(|e| AppError::ServiceUnavailable(format!("IMAP error: {e}")))?
-        .into_iter()
-        .map(|(uid, _)| uid)
-        .collect();
-    uids.sort_unstable();
-    imap_client
-        .expunge_message_bulk(&creds, &folder, &uids)
-        .await
         .map_err(|e| AppError::ServiceUnavailable(format!("IMAP error: {e}")))?;
+    let deleted = uids.len();
+    let last = uids.iter().map(|(uid, _)| *uid).max();
+    // Every UID up to the last one listed, as the range `1:last`: a short
+    // command however fragmented the folder is, and mail arriving meanwhile
+    // (a higher UID) stays.
+    if let Some(last) = last {
+        imap_client
+            .expunge_through(&creds, &folder, last)
+            .await
+            .map_err(|e| AppError::ServiceUnavailable(format!("IMAP error: {e}")))?;
+    }
     // Trash and spam are not in the search index; the cache up to the last
     // UID listed goes (also rows the server no longer had).
-    let deleted = uids.len();
-    let last = uids.last().copied();
     db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         let tx = conn.unchecked_transaction().map_err(|e| format!("Transaction error: {e}"))?;
         let cached: Vec<u32> = db::messages::get_all_uids_and_flags(&tx, &folder)?
