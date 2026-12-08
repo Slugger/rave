@@ -5486,6 +5486,7 @@
         assert!(path.starts_with("/avatars/img/") && path.contains("?v="), "{path}");
         assert!(body["avatars"]["not-an-address"].is_null());
         assert!(body["avatars"]["bo@gmail.com"].is_null());
+        assert_eq!(body["later"], serde_json::json!([]), "everything answered now");
 
         // The image: only its own type, nosniff and sandboxed.
         let mut req = Request::builder().uri(format!("/api{path}"));

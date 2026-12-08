@@ -2,7 +2,11 @@
 //!
 //! - `GET /api/avatars?emails=a@x,b@y` (at most [`MAX_BATCH`]): for each
 //!   address the image's path under `/api` (`/avatars/img/<key>?v=<version>`)
-//!   or null. Looked up now when not cached, a few at a time.
+//!   or null, and `later`: the addresses not looked up now (the server is
+//!   busy or the user's lookups for the hour are used up; nothing is
+//!   remembered, so the browser asks again on a later view). Looked up now
+//!   when not cached, a few at a time, through the registrable domain only
+//!   (`avatars::When::Display`).
 //! - `GET /api/avatars/img/{key}`: the cached image, for the signed-in user
 //!   only, with the type it was checked to be, `nosniff` and a sandboxing
 //!   Content-Security-Policy (SVG logos run nothing even when opened directly).
@@ -21,7 +25,7 @@ use futures::StreamExt;
 use serde::Deserialize;
 
 use crate::auth::session::SessionState;
-use crate::avatars::{self, Sources};
+use crate::avatars::{self, Answer, Sources, When};
 use crate::db;
 use crate::error::AppError;
 
@@ -59,29 +63,34 @@ pub async fn lookup(
         ),
         None => Sources::default(),
     };
+    let mut later = Vec::new();
     if let Some(service) = service.filter(|_| sources.any()) {
         let user_hash = session.user_hash.clone();
-        let found: Vec<(String, Option<(String, u64)>)> = futures::stream::iter(emails)
+        let found: Vec<(String, Answer)> = futures::stream::iter(emails)
             .map(|asked| {
                 let user_hash = user_hash.clone();
                 async move {
-                    let hit = match avatars::normalize_email(&asked) {
-                        Some(email) => service.lookup(&user_hash, &email, sources).await,
-                        None => None,
+                    let answer = match avatars::normalize_email(&asked) {
+                        Some(email) => service.lookup(&user_hash, &email, sources, When::Display).await,
+                        None => Answer::Nothing,
                     };
-                    (asked, hit)
+                    (asked, answer)
                 }
             })
             .buffer_unordered(PER_REQUEST)
             .collect()
             .await;
-        for (asked, hit) in found {
-            if let Some((key, v)) = hit {
-                out.insert(asked, serde_json::Value::String(format!("/avatars/img/{key}?v={v}")));
+        for (asked, answer) in found {
+            match answer {
+                Answer::Image { key, version } => {
+                    out.insert(asked, serde_json::Value::String(format!("/avatars/img/{key}?v={version}")));
+                }
+                Answer::Later => later.push(asked),
+                Answer::Nothing => {}
             }
         }
     }
-    let mut res = Json(serde_json::json!({ "avatars": out })).into_response();
+    let mut res = Json(serde_json::json!({ "avatars": out, "later": later })).into_response();
     res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
     Ok(res)
 }
