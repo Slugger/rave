@@ -6,6 +6,25 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.10.0] – 2026-12-08
+
+Rave on foldables and small tablets, a compact reading pane, remote images on your terms,
+emptying the trash, downloading a message, subfolders, and a fix for bulk Delete.
+
+### Upgrading
+
+- **Bulk Delete no longer deletes for good** (#19): in 0.9.x, Delete in the selection bar expunged
+  the selected messages at once, without asking and outside the trash. It now moves them to the
+  trash, as the reading pane and swipe always did. Mail deleted that way in 0.9.x is gone from the
+  server; check the trash of your other clients or a backup if something is missing.
+- Migrations V107 and V108 run by themselves (which account mail belongs to is worked out again in
+  the inbox and in an account's own folder). Cached dark-mode themes are detected again the next
+  time a message is opened.
+- **Proxmox/LXC**: `rave-admin migrate` (run by `rave-admin update`) adds a systemd drop-in so
+  Rave never sees `MAIL_PROXY_PASSWORD`.
+- If an account's mail is filed into a folder of its own by Sieve, set that folder as the account's
+  *Deliver to folder* (Settings → Accounts) so the mail there shows which account it is for.
+
 ### Added
 
 - **Download (.eml)** in the reading pane's ⋯ More menu (and the phone's ⋯ menu): saves the message's
@@ -92,6 +111,12 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **Bulk Delete** moves the selection to the trash; only mail already in the trash (or an account
+  without one) is deleted for good, after asking (#19).
+- **Replying** to mail sent to another address on one of your own domains (`info@example.com`)
+  uses your identity on that domain, also when the mail came in through a fetched account.
+- Junk and deleted mail never loads remote images by itself and is never prefetched, whatever the
+  remote-images setting.
 - Linked headlines in HTML mail wrap at spaces again instead of mid-word ("Alan Jackso / n's");
   only a link whose text is one long word, such as a URL, may still break anywhere.
 - Open tagged messages and apply bulk actions from their actual folders, including when an
@@ -104,6 +129,18 @@ version may change configuration or behaviour. Details of each change are in
   known in the inbox as well, where mail no rule files stays; V108 has the inbox's sources
   classified again for such accounts. A folder only a Sieve rule files an account's mail into
   is the account's once it is chosen as the account's "deliver to folder".
+
+### Thanks
+
+- Peter Meiser ([@meiser79](https://github.com/meiser79)) for one login's mailbox on another IMAP
+  server (#7) and which account a message came through (#17).
+- Derek Battams ([@Slugger](https://github.com/Slugger)) for the tagged-message folder fix (#11)
+  and the reports behind tag unread counts, the read/unread icons, remote images, After Delete or
+  Junk, link wrapping and bulk Delete (#12–#16, #19).
+
+If Rave is useful to you, the best help is telling someone who might need it, or opening an issue
+when something doesn't work for you. Bug reports from setups other than mine are what make it
+better.
 
 ## [0.9.1] – 2026-12-08
 
