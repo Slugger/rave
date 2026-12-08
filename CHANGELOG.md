@@ -6,6 +6,23 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **`rav-email-server user-reset-mail <login>`**: forgets the cached mail and the search index of a
+  login whose mailbox behind the same server changed (a Dovecot proxying the login to another
+  server), keeping settings, accounts and two-step verification; read again at the next sign-in.
+- **One login's mailbox on another IMAP server (`MAIL_PROXY_*`)**
+  ([configuration.md](docs/configuration.md#keeping-one-logins-mail-on-another-server-mail_proxy_)):
+  the Docker stack (`.env`) and the LXC install (`rave.env`, `rave-admin mail-proxy`) let Dovecot
+  hand one login on to another server (TLS, certificate checked), its own password still checked
+  here. Rave stores that login's fetched mail with IMAP APPEND instead of LMTP. LXC: `rave-admin
+  migrate` adds the include to an existing `dovecot.conf`; `rave-admin mail-proxy` refuses a
+  `MAIL_PROXY_LOGIN` that is not a user here; `rave-admin reset-mail <login>` runs
+  `user-reset-mail` as the service runs it. Rave itself does not get `MAIL_PROXY_PASSWORD` (LXC:
+  `UnsetEnvironment=` in `rave.service`). An other account of that login for the very mailbox it
+  is handed on to (`MAIL_PROXY_USER`) would fetch every message into itself: Rave switches its
+  receiving off at start and greys the switch out; sending and its addresses stay.
+
 ### Fixed
 
 - Open tagged messages and apply bulk actions from their actual folders, including when an

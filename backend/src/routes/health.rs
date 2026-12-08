@@ -218,6 +218,8 @@ mod tests {
             lmtp_host: None,
             lmtp_port: 24,
             lmtp_recipient: "{login}".to_string(),
+            mail_proxy_login: String::new(),
+            mail_proxy_user: String::new(),
             microsoft_client_id: None,
             microsoft_client_secret: None,
             microsoft_redirect_uri: None,
