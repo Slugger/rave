@@ -873,7 +873,7 @@ pub fn clear_email_themes(conn: &Connection) -> Result<usize, String> {
 /// The server database key of [`reclassify_email_themes`]. Bump the version
 /// when the classifier (`email_theme::detect_email_theme`) changes enough
 /// that mail detected before should be detected again.
-pub const EMAIL_THEME_MARKER: &str = "email_theme_v2";
+pub const EMAIL_THEME_MARKER: &str = "email_theme_v3";
 
 /// Once per [`EMAIL_THEME_MARKER`] (the server database remembers): the
 /// cached theme of every user's mail is cleared, so the current classifier

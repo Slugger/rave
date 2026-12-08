@@ -141,8 +141,9 @@ impl ToSql for EmailTheme {
 /// Detect whether an email's HTML is light, dark, transparent, or adaptive.
 ///
 /// Detection priority:
-/// 1. If the email has `@media(prefers-color-scheme:dark)` rules with background
-///    overrides, classify as Adaptive (it handles dark mode natively).
+/// 1. If the email has `@media(prefers-color-scheme:dark)` rules with dark
+///    background overrides, classify as Adaptive (it handles dark mode
+///    natively). Rules that only keep a light background are no such sign.
 /// 2. Extract background colors from body, table, td, div elements (inline styles,
 ///    style tags, bgcolor attrs). Group by luminance (light vs dark). If one group
 ///    dominates (>= 50% of total weight), return that group's classification.
@@ -174,16 +175,35 @@ pub fn detect_email_theme(html: &str) -> Option<EmailTheme> {
 }
 
 /// Check if the HTML has a @media(prefers-color-scheme:dark) block that sets
-/// background colors, indicating the email handles dark mode natively.
+/// a dark background, indicating the email handles dark mode natively. A block
+/// whose backgrounds are all light (`body { background-color: #fff
+/// !important }`, as some marketing mail has) keeps the mail light in dark
+/// mode instead, so it does not count: the mail is classified by its
+/// backgrounds like any other.
 fn has_dark_mode_media_query(html: &str) -> bool {
     let lower = html.to_lowercase();
-    for cap in DARK_MEDIA_QUERY_RE.captures_iter(&lower) {
-        let block = &cap[1];
-        if block.contains("background") {
-            return true;
+    DARK_MEDIA_QUERY_RE.captures_iter(&lower).any(|cap| sets_dark_background(&cap[1]))
+}
+
+/// Whether CSS rules set a background that is not a light colour: a dark
+/// one, or one that cannot be told (a variable, an image). Transparent and
+/// inherited values say nothing.
+fn sets_dark_background(css: &str) -> bool {
+    BG_PROP_RE.captures_iter(css).any(|cap| {
+        let value = cap[1].replace("!important", "");
+        let value = value.trim();
+        if value.is_empty() || is_transparent(value) {
+            return false;
         }
-    }
-    false
+        let mut colors: Vec<String> = HEX_COLOR_RE.find_iter(value).map(|m| m.as_str().to_string()).collect();
+        colors.extend(RGB_COLOR_RE.find_iter(value).map(|m| m.as_str().to_string()));
+        colors.extend(RGBA_COLOR_RE.find_iter(value).map(|m| m.as_str().to_string()));
+        colors.extend(RGBA_MODERN_RE.captures_iter(value).map(|c| format!("rgb({}, {}, {})", &c[1], &c[2], &c[3])));
+        if let Some((name, _)) = NAMED_COLOR_REGEXES.iter().find(|(_, re)| re.is_match(value)) {
+            colors.push(name.to_string());
+        }
+        colors.is_empty() || colors.iter().any(|c| calculate_luminance(&normalize_color(c)) < 0.5)
+    })
 }
 
 /// Group all extracted colors into "light" and "dark" buckets by their
@@ -770,6 +790,40 @@ mod tests {
             }
         </style></head><body>Content</body></html>"#;
         assert_eq!(detect_email_theme(html), Some(EmailTheme::Adaptive));
+    }
+
+    #[test]
+    fn a_dark_mode_rule_that_keeps_the_background_white_is_light() {
+        // Marketing mail that opts into both schemes but pins its canvas to
+        // white in dark mode: a light mail, not an adaptive one.
+        let html = r##"<html><head>
+            <meta name="color-scheme" content="light dark">
+            <meta name="supported-color-schemes" content="light dark">
+            <style type="text/css">
+                .email-bg { background-color: #FFFFFF; }
+                @media (prefers-color-scheme: dark) { body, .email-bg { background-color: #FFFFFF !important; } }
+            </style>
+            <style type="text/css">.hide { background-color: transparent !important; }</style>
+            </head><body style="margin:0">
+            <table class="email-bg" width="100%" bgcolor="#D1D1D1" style="background-color: #D1D1D1">
+              <tr><td>
+                <table width="600" bgcolor="#FFFFFF" style="background-color: #FFFFFF">
+                  <tr><td style="background-color: rgb(255, 255, 255)">Headline</td></tr>
+                  <tr><td style="background-color: rgb(242, 242, 242)">Feature</td></tr>
+                  <tr><td style="background-color: rgb(255, 255, 255)">Text</td></tr>
+                  <tr><td style="background-color: rgb(0, 0, 0)"><a href="#">Button</a></td></tr>
+                </table>
+              </td></tr>
+            </table></body></html>"##;
+        assert_eq!(detect_email_theme(html), Some(EmailTheme::Light));
+        // The same with a dark override (or one that cannot be told) adapts.
+        for dark in ["#1f1f1f !important", "rgb(20, 20, 20)", "black", "var(--bg)"] {
+            let adaptive = html.replace("body, .email-bg { background-color: #FFFFFF !important; }", &format!("body {{ background-color: {dark}; }}"));
+            assert_eq!(detect_email_theme(&adaptive), Some(EmailTheme::Adaptive), "{dark}");
+        }
+        // A dark block that only clears backgrounds says nothing either.
+        let cleared = html.replace("#FFFFFF !important; } }", "transparent !important; } }");
+        assert_eq!(detect_email_theme(&cleared), Some(EmailTheme::Light));
     }
 
     #[test]
