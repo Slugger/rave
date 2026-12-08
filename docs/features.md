@@ -128,6 +128,9 @@ More in [calendar](calendar.md).
   ...): their calendars, their address books or both, with one app password; each calendar and
   each address book can be switched on or off. Contacts from an address book are synced both
   ways, with phone numbers, email addresses and postal addresses by kind, birthdays and photos.
+- Google Contacts (*Sync contacts* on a Google account): its My Contacts as an address book, both
+  ways, with photos; your own contacts with the same address are linked, not doubled, and stay
+  yours if you switch it off ([google-calendar.md](google-calendar.md)).
 
 <p align="center">
   <img src="screenshots/desktop-calendar-week.webp" alt="The calendar's week view with the week's events" width="100%">

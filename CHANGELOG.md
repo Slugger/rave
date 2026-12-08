@@ -25,6 +25,23 @@ version may change configuration or behaviour. Details of each change are in
   instead of appearing above the list. Without sender circles every row has a checkbox at its left
   edge, with them the circle shows a faint check on hover; a click adds the row, Shift-click the
   range from the last one, and the tooltip says so.
+- **Google Contacts, both ways** ([google-calendar.md](docs/google-calendar.md)): a *Sync
+  contacts* switch on a Google account's card syncs its My Contacts through the People API as an
+  address book (*My Contacts*, offered in *Save in*): names, addresses, phones, postal addresses,
+  company, notes, birthdays and photos (fetched from Google's photo hosts, placeholders skipped).
+  Google is asked for the contacts scope only then (an added grant, *Approve access at Google*);
+  a People API not enabled in the Cloud project is shown with the console link. Incremental with
+  sync tokens (a full listing when one expires), pages of 1000, stored in batches, 429s backed
+  off; edits send only the changed fields with the etag and, when Google changed the contact
+  meanwhile, go on top of Google's copy (the same field changed on both sides keeps Google's and
+  reports a conflict). Contacts of Rave's own with any of a Google contact's addresses are linked,
+  not doubled (the earliest address in Google's order wins; others stay untouched), and the first
+  sync's result is shown on the card until dismissed. Switching it off or removing the account
+  keeps the contacts in Rave (with photos) or removes them from Rave, never at Google.
+  `PUT /api/contacts/google/{account}`, `DELETE /api/contacts/google/{account}/summary`,
+  `contacts=1` on `/api/calendar/google/connect`, `contacts=keep|remove` on account removal;
+  migration V104 (address books of Google accounts, `contact_photos`). Needs the People API
+  enabled and the `.../auth/contacts` scope on the consent screen.
 - **Contacts from CalDAV accounts (CardDAV), both ways** ([calendar.md](docs/calendar.md)): a
   *Sync contacts* switch on the account's card finds its address books (iCloud, Fastmail,
   Nextcloud, Radicale, Baïkal...) with the same app password. Cards with an email address become
