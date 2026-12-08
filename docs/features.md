@@ -176,8 +176,9 @@ More in [browser, PWA and app](apps.md).
   [contrib/linux-badge](../contrib/linux-badge), through a read-only app token and the
   [badge API](badge-api.md)).
 - AI agents: Claude Desktop, Claude Code and other MCP clients can search your mail, read
-  threads, write drafts for you to review, organise mail and use the calendar, with a token whose
-  permissions you choose and an activity log ([MCP](mcp.md)).
+  threads, write drafts for you to review, organise mail, use the calendar, tasks and contacts, and
+  read your vacation reply, filters and tags, with a token whose permissions you choose and an
+  activity log ([MCP](mcp.md)).
 - English and Swedish, following the browser ([translations welcome](translating.md)).
 
 <p align="center">

@@ -8,6 +8,19 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **AI agents (MCP): contacts, changing events, deleting tasks, reading settings**
+  ([mcp.md](docs/mcp.md)): new scopes `contacts.read` (`search_contacts` by name, any address,
+  company, postal address or phone digits, also phone-only contacts; `get_contact` with every
+  detail, groups and address book), `contacts.write` (`create_contact`, `update_contact` that
+  changes only the fields given, `delete_contact`; address books written to their server,
+  read-only ones refused) and `settings.read` (`get_vacation`, `list_filters` in readable form,
+  `list_tags` with counts; nothing changes them). `calendar.write` adds `update_event` and
+  `delete_event` (a recurring event needs `scope` this, following or all; events with attendees,
+  invitations and other people's events are refused); `tasks.write` adds `delete_task`. New
+  tokens have `contacts.read` and `settings.read` ticked and `contacts.write` not, in Settings →
+  AI agents in all 11 languages. `lookup_contact` stays under `mail.read`. Delete tools carry
+  MCP's `destructiveHint`.
+
 - **Contacts without an email address** ([features.md](docs/features.md)): phone-only contacts
   (a name, a phone number or a company is enough) are synced from Google Contacts and CardDAV
   address books both ways, imported from vCard files (one without an address is the same contact
