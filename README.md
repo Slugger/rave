@@ -47,7 +47,8 @@ author on a 125,000-message archive; expect configuration changes between minor 
 - **AI agents (MCP):** Claude and other MCP clients can search, read, draft replies and organise
   mail with the permissions you give each token; sending is off unless you allow it
   ([how it works](docs/mcp.md)).
-- **Phone and desktop:** an installable PWA with push notifications, and an Android app
+- **Phone and desktop:** an installable PWA with push notifications, and an
+  [Android app on Google Play](https://play.google.com/store/apps/details?id=se.sensnology.rave)
   ([which does what](docs/apps.md)).
 - **A Docker stack:** Rave, a preconfigured Dovecot and Apache Tika in one Compose file, or Rave
   alone in front of the IMAP server you already have.
