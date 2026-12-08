@@ -2976,7 +2976,8 @@
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong",
         "noCarddav": "no se encontraron libretas de direcciones para esta cuenta",
-        "noTasks": "no se encontraron listas de tareas para esta cuenta"
+        "noTasks": "no se encontraron listas de tareas para esta cuenta",
+        "tooManyLists": "demasiadas listas en Rave para conservar una lista que el servidor eliminó; se queda aquí, desactivada, hasta que se borre una lista"
       },
       "contacts": {
         "title": "Contactos",

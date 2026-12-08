@@ -192,6 +192,9 @@ pub mod codes {
     /// The body is not iCalendar (a login or error page).
     pub const NOT_CALENDAR: &str = "not_calendar";
     pub const TOO_MANY_EVENTS: &str = "too_many_events";
+    /// Tasks: a list gone from the server could not be kept as a list of
+    /// Rave's own (too many of those); it stays on the account, switched off.
+    pub const TOO_MANY_LISTS: &str = "too_many_lists";
     /// CalDAV: the server refused the user name and password (401).
     pub const AUTH: &str = "auth";
     /// CalDAV: no calendar service found at the address.

@@ -45,7 +45,7 @@ use crate::dav::{self, bodies, AuthState, DavSession, Item, Req, NS_APPLE, NS_CA
 
 const PARSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Task lists kept per account.
-pub const MAX_LISTS: usize = 100;
+pub const MAX_LISTS: usize = store::MAX_LISTED;
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct TasksView {
@@ -285,27 +285,36 @@ impl CalDavAccounts {
     /// Sync the account's task lists (in an account's sync). A refused
     /// password is the account's failure; anything else is the tasks' status.
     pub(crate) async fn sync_tasks(&self, user: &str, id: i64, row: &Row, session: &DavSession<'_>, home: &url::Url) -> Result<(), FetchFail> {
-        let result = self.sync_task_lists(user, id, session, home).await;
+        // Lists kept on the account, switched off, for want of room to
+        // detach them: said on the card, the other lists synced as usual.
+        let result = self.sync_task_lists(user, id, session, home).await.and_then(|kept_off| match kept_off {
+            0 => Ok(()),
+            n => Err(FetchFail::new(codes::TOO_MANY_LISTS).detail(n.to_string())),
+        });
         let now = now();
         let fail = result.as_ref().err().cloned();
         let _ = db::pool::with_user_db(&self.pool, user, move |c| record(c, id, now, fail.as_ref())).await;
         match result {
-            Err(f) if f.code == codes::AUTH || (!row.calendars && !row.contacts) => Err(f),
+            Err(f) if f.code == codes::AUTH || (!row.calendars && !row.contacts && f.code != codes::TOO_MANY_LISTS) => Err(f),
             _ => Ok(()),
         }
     }
 
-    async fn sync_task_lists(&self, user: &str, id: i64, session: &DavSession<'_>, home: &url::Url) -> Result<(), FetchFail> {
+    /// Returns how many lists gone from the server stayed on the account,
+    /// switched off (no room to keep them as lists of Rave's own).
+    async fn sync_task_lists(&self, user: &str, id: i64, session: &DavSession<'_>, home: &url::Url) -> Result<usize, FetchFail> {
         let internal = |e: String| FetchFail::new(codes::HTTP_STATUS).detail(e);
         let (listed, info) = find_lists(session, home).await?;
         let stored = db::pool::with_user_db(&self.pool, user, move |c| store::synced_lists(c, "caldav", id)).await.map_err(internal)?;
+        let mut kept_off = 0;
         // An empty listing while lists are known: taken as a glitch, nothing detached.
         if !(listed.is_empty() && !stored.is_empty()) {
-            db::pool::with_user_db(&self.pool, user, move |c| {
+            kept_off = db::pool::with_user_db(&self.pool, user, move |c| {
                 let account = account_name(c, id)?;
                 let tx = c.unchecked_transaction().map_err(store::sql)?;
-                store::apply_listing(&tx, "caldav", id, &account, &listed, key_of)?;
-                tx.commit().map_err(store::sql)
+                let applied = store::apply_listing(&tx, "caldav", id, &account, &listed, key_of)?;
+                tx.commit().map_err(store::sql)?;
+                Ok(applied.kept_off)
             })
             .await
             .map_err(internal)?;
@@ -318,12 +327,13 @@ impl CalDavAccounts {
                 // Gone for good on the server: kept as a list of Rave's own.
                 Err(f) if f.code == codes::NOT_FOUND => {
                     let list_id = l.id;
-                    db::pool::with_user_db(&self.pool, user, move |c| {
+                    let kept = db::pool::with_user_db(&self.pool, user, move |c| {
                         let account = account_name(c, id)?;
-                        store::list_gone(c, list_id, &account)
+                        store::list_gone_kept(c, list_id, &account)
                     })
                     .await
                     .map_err(internal)?;
+                    kept_off += kept as usize;
                     continue;
                 }
                 Err(f) => return Err(f),
@@ -335,7 +345,7 @@ impl CalDavAccounts {
                 _ => internal(e),
             })?;
         }
-        Ok(())
+        Ok(kept_off)
     }
 
     /// What changed in one list, fetched and read (not stored yet).

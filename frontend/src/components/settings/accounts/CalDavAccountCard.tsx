@@ -54,6 +54,7 @@ const ERROR_KEYS: Record<string, string> = {
   too_many_events: "tooManyEvents",
   no_carddav: "noCarddav",
   no_tasks: "noTasks",
+  too_many_lists: "tooManyLists",
 };
 
 /** A CalDAV error code in words. */

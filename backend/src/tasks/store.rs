@@ -20,6 +20,12 @@ pub const MAX_TASKS_PER_LIST: i64 = 20_000;
 /// Raw tasks kept per account (all its lists).
 pub const MAX_SOURCE_BYTES: i64 = 50 * 1024 * 1024;
 pub const MAX_LIST_NAME_CHARS: usize = 200;
+/// Lists an account's listing gives at most (CalDAV and Google): a listing
+/// that long may have been cut, so it detaches nothing.
+pub const MAX_LISTED: usize = 100;
+/// Raw tasks kept in lists that came from an account (detached), all of
+/// them together.
+pub const MAX_DETACHED_BYTES: i64 = 4 * MAX_SOURCE_BYTES;
 
 pub fn sql(e: rusqlite::Error) -> String {
     e.to_string()
@@ -535,15 +541,27 @@ pub struct Listed {
 
 const ROTATION: [&str; 8] = ["blue", "green", "purple", "orange", "teal", "pink", "red", "yellow"];
 
-/// Follow a complete listing of an account's lists: new ones added (on),
-/// names and write access updated. Lists the server no longer has are
-/// detached (kept as lists of Rave's own with their tasks), never dropped.
-/// Returns the ids of lists detached.
-pub fn apply_listing(conn: &Connection, kind: &str, source: i64, account: &str, listed: &[Listed], key_of: fn(&str) -> String) -> Result<Vec<i64>, String> {
+/// What following a listing did with the lists the server no longer has.
+#[derive(Debug, Default, PartialEq)]
+pub struct ListingApplied {
+    /// Lists of Rave's own their tasks went to.
+    pub detached: Vec<i64>,
+    /// Lists kept on the account, switched off with their tasks: no room
+    /// for another list of Rave's own ([`Detach::Full`]).
+    pub kept_off: usize,
+}
+
+/// Follow a listing of an account's lists: new ones added (on), names and
+/// write access updated. Lists the server no longer has are detached (kept
+/// as lists of Rave's own with their tasks), never dropped; when there is no
+/// room for that, kept on the account switched off. A listing of
+/// [`MAX_LISTED`] lists may have been cut short: it detaches nothing.
+pub fn apply_listing(conn: &Connection, kind: &str, source: i64, account: &str, listed: &[Listed], key_of: fn(&str) -> String) -> Result<ListingApplied, String> {
     let stored = synced_lists(conn, kind, source)?;
+    let complete = listed.len() < MAX_LISTED;
     let by_key: HashMap<String, &Listed> = listed.iter().map(|l| (l.key.clone(), l)).collect();
     let mut have = std::collections::HashSet::new();
-    let mut detached = Vec::new();
+    let mut out = ListingApplied::default();
     for row in &stored {
         let key = key_of(&row.remote);
         match by_key.get(&key) {
@@ -551,12 +569,19 @@ pub fn apply_listing(conn: &Connection, kind: &str, source: i64, account: &str, 
                 have.insert(key);
                 conn.execute("UPDATE task_lists SET name = ?2, can_write = ?3 WHERE id = ?1", params![row.id, l.name, l.can_write as i64]).map_err(sql)?;
             }
-            None => {
-                if let Some(id) = detach_list(conn, row.id, account)? {
-                    detached.push(id);
+            None if !complete => {}
+            None => match detach_list(conn, row.id, account)? {
+                Detach::Full => {
+                    keep_off(conn, row.id)?;
+                    out.kept_off += 1;
                 }
-                conn.execute("DELETE FROM task_lists WHERE id = ?1", [row.id]).map_err(sql)?;
-            }
+                d => {
+                    if let Detach::Into(id) = d {
+                        out.detached.push(id);
+                    }
+                    conn.execute("DELETE FROM task_lists WHERE id = ?1", [row.id]).map_err(sql)?;
+                }
+            },
         }
     }
     let n = stored.len();
@@ -568,23 +593,75 @@ pub fn apply_listing(conn: &Connection, kind: &str, source: i64, account: &str, 
         )
         .map_err(sql)?;
     }
-    Ok(detached)
+    Ok(out)
 }
 
-/// Keep a synced list's tasks as a new list of Rave's own, "<list> (from
+/// A synced list that cannot be detached: switched off on the account's
+/// card, its tasks kept with it (not shown, no reminders) until there is room.
+fn keep_off(conn: &Connection, list_id: i64) -> Result<(), String> {
+    conn.execute("UPDATE task_lists SET enabled = 0, sync_token = NULL, ctag = NULL WHERE id = ?1", [list_id]).map_err(sql)?;
+    Ok(())
+}
+
+/// What detaching a list did.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Detach {
+    /// The list had no tasks: nothing kept.
+    Empty,
+    /// The tasks went to this list of Rave's own (new, or the one an earlier
+    /// detach of the same list made).
+    Into(i64),
+    /// No room: [`MAX_LOCAL_LISTS`] lists of Rave's own, or the detached
+    /// tasks would pass [`MAX_DETACHED_BYTES`]. Nothing moved.
+    Full,
+}
+
+/// Keep a synced list's tasks as a list of Rave's own, "<list> (from
 /// <account>)": the tasks move there with their iCalendar objects (so they
 /// can be edited and moved on), forgetting where they were on the server.
-/// Nothing changes on the server. Returns the new list (none when the list
-/// had no tasks).
-pub fn detach_list(conn: &Connection, list_id: i64, account: &str) -> Result<Option<i64>, String> {
-    let n: i64 = conn.query_row("SELECT COUNT(*) FROM tasks WHERE list_id = ?1", [list_id], |r| r.get(0)).map_err(sql)?;
+/// Nothing changes on the server. A detached list of that name already there
+/// (the same list switched off and on again) takes them: a task it has
+/// already (same UID) stays as it is there. Past the limits, nothing moves
+/// ([`Detach::Full`]); `capped` false (the user removing an account or its
+/// tasks, once) skips the list count, not the byte limit.
+pub fn detach_list(conn: &Connection, list_id: i64, account: &str) -> Result<Detach, String> {
+    detach_list_with(conn, list_id, account, true)
+}
+
+fn detach_list_with(conn: &Connection, list_id: i64, account: &str, capped: bool) -> Result<Detach, String> {
+    let (n, bytes): (i64, i64) = conn
+        .query_row("SELECT COUNT(*), COALESCE(SUM(length(raw)), 0) FROM tasks WHERE list_id = ?1", [list_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(sql)?;
     if n == 0 {
-        return Ok(None);
+        return Ok(Detach::Empty);
     }
     let (name, color): (String, String) = conn.query_row("SELECT name, color FROM task_lists WHERE id = ?1", [list_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
     let account = account.trim();
     let new_name = if account.is_empty() { name } else { format!("{name} (from {account})") };
     let new_name = crate::calendar::ics::clip_chars(&new_name, MAX_LIST_NAME_CHARS);
+    let held: i64 = conn
+        .query_row("SELECT COALESCE(SUM(length(t.raw)), 0) FROM tasks t JOIN task_lists l ON l.id = t.list_id WHERE l.kind = 'local' AND l.detached = 1", [], |r| r.get(0))
+        .map_err(sql)?;
+    if held + bytes > MAX_DETACHED_BYTES {
+        return Ok(Detach::Full);
+    }
+    let earlier: Option<i64> = conn
+        .query_row("SELECT id FROM task_lists WHERE kind = 'local' AND detached = 1 AND name = ?1 ORDER BY id LIMIT 1", [&new_name], |r| r.get(0))
+        .optional()
+        .map_err(sql)?;
+    if let Some(into) = earlier {
+        let there: i64 = conn.query_row("SELECT COUNT(*) FROM tasks WHERE list_id = ?1", [into], |r| r.get(0)).map_err(sql)?;
+        if there + n > MAX_TASKS_PER_LIST {
+            return Ok(Detach::Full);
+        }
+        conn.execute("DELETE FROM tasks WHERE list_id = ?1 AND uid IN (SELECT uid FROM tasks WHERE list_id = ?2)", params![list_id, into]).map_err(sql)?;
+        conn.execute("UPDATE tasks SET list_id = ?2, href = NULL, url_path = NULL, etag = NULL WHERE list_id = ?1", params![list_id, into]).map_err(sql)?;
+        return Ok(Detach::Into(into));
+    }
+    let lists: i64 = conn.query_row("SELECT COUNT(*) FROM task_lists WHERE kind = 'local'", [], |r| r.get(0)).map_err(sql)?;
+    if capped && lists >= MAX_LOCAL_LISTS {
+        return Ok(Detach::Full);
+    }
     let pos: i64 = conn.query_row("SELECT COALESCE(MAX(position), 0) + 1 FROM task_lists WHERE kind = 'local'", [], |r| r.get(0)).map_err(sql)?;
     conn.execute(
         "INSERT INTO task_lists (kind, name, color, detached, position) VALUES ('local', ?1, ?2, 1, ?3)",
@@ -593,12 +670,14 @@ pub fn detach_list(conn: &Connection, list_id: i64, account: &str) -> Result<Opt
     .map_err(sql)?;
     let new_id = conn.last_insert_rowid();
     conn.execute("UPDATE tasks SET list_id = ?2, href = NULL, url_path = NULL, etag = NULL WHERE list_id = ?1", params![list_id, new_id]).map_err(sql)?;
-    Ok(Some(new_id))
+    Ok(Detach::Into(new_id))
 }
 
 /// A list switched off: its tasks kept as a list of Rave's own (`keep`) or
 /// forgotten in Rave; the list stays on the account's card, off, and starts
-/// over when switched on again. Returns whether the list exists.
+/// over when switched on again. With no room for another list of Rave's own,
+/// `keep` leaves the tasks with the switched-off list (on again, they show
+/// again). Returns whether the list exists.
 pub fn switch_off_list(conn: &Connection, kind: &str, source: i64, list_id: i64, keep: bool, account: &str) -> Result<bool, String> {
     let tx = conn.unchecked_transaction().map_err(sql)?;
     let found = tx
@@ -606,10 +685,10 @@ pub fn switch_off_list(conn: &Connection, kind: &str, source: i64, list_id: i64,
         .map_err(sql)?
         > 0;
     if found {
-        if keep {
-            detach_list(&tx, list_id, account)?;
+        let kept = keep && detach_list(&tx, list_id, account)? == Detach::Full;
+        if !kept {
+            tx.execute("DELETE FROM tasks WHERE list_id = ?1", [list_id]).map_err(sql)?;
         }
-        tx.execute("DELETE FROM tasks WHERE list_id = ?1", [list_id]).map_err(sql)?;
     }
     tx.commit().map_err(sql)?;
     Ok(found)
@@ -623,10 +702,13 @@ pub fn switch_on_list(conn: &Connection, kind: &str, source: i64, list_id: i64) 
 /// Every list of an account goes (its Tasks switched off, or the account
 /// removed): tasks kept as lists of Rave's own (`keep`) or forgotten in
 /// Rave. Nothing changes on the server. Call inside the caller's transaction.
+/// The user's own choice, once per account: not held to [`MAX_LOCAL_LISTS`]
+/// (a listing has at most [`MAX_LISTED`], and the same lists again join the
+/// copies made before); past [`MAX_DETACHED_BYTES`] tasks are not kept.
 pub fn release_source(conn: &Connection, kind: &str, source: i64, keep: bool, account: &str) -> Result<(), String> {
     for l in synced_lists(conn, kind, source)? {
-        if keep {
-            detach_list(conn, l.id, account)?;
+        if keep && detach_list_with(conn, l.id, account, false)? == Detach::Full {
+            tracing::warn!(list = l.id, "tasks: no room to keep a released list's tasks");
         }
         conn.execute("DELETE FROM tasks WHERE list_id = ?1", [l.id]).map_err(sql)?;
         conn.execute("DELETE FROM task_lists WHERE id = ?1", [l.id]).map_err(sql)?;
@@ -634,12 +716,23 @@ pub fn release_source(conn: &Connection, kind: &str, source: i64, keep: bool, ac
     Ok(())
 }
 
-/// The server says one list is gone for good (404/410): kept as a list of Rave's own.
+/// The server says one list is gone for good (404/410): kept as a list of
+/// Rave's own, or with no room for that, switched off with its tasks.
 pub fn list_gone(conn: &Connection, list_id: i64, account: &str) -> Result<(), String> {
+    list_gone_kept(conn, list_id, account).map(|_| ())
+}
+
+/// [`list_gone`]; returns whether the list stayed on the account, switched off.
+pub fn list_gone_kept(conn: &Connection, list_id: i64, account: &str) -> Result<bool, String> {
     let tx = conn.unchecked_transaction().map_err(sql)?;
-    detach_list(&tx, list_id, account)?;
-    tx.execute("DELETE FROM task_lists WHERE id = ?1", [list_id]).map_err(sql)?;
-    tx.commit().map_err(sql)
+    let full = detach_list(&tx, list_id, account)? == Detach::Full;
+    if full {
+        keep_off(&tx, list_id)?;
+    } else {
+        tx.execute("DELETE FROM task_lists WHERE id = ?1", [list_id]).map_err(sql)?;
+    }
+    tx.commit().map_err(sql)?;
+    Ok(full)
 }
 
 pub fn set_sync_state(conn: &Connection, list_id: i64, token: Option<&str>, ctag: Option<&str>) -> Result<(), String> {

@@ -316,3 +316,102 @@ async fn a_server_sending_too_much_is_stopped_while_reading() {
     assert!(!asked.iter().any(|h| h.ends_with("t119.ics")), "the last ones were never fetched: {} asked", asked.len());
     assert!(all(&f).await.is_empty(), "nothing stored");
 }
+
+#[tokio::test]
+async fn switching_a_list_off_and_on_again_reuses_its_kept_copy() {
+    let (base, fake) = serve(with_tasks()).await;
+    let f = fixture();
+    let id = on(&f, &base).await;
+    let chores = f.view(id).await.tasks.lists.iter().find(|l| l.name == "Chores").unwrap().id;
+    fake.lock().unwrap().put("chores", "bins.ics", &todo("bins@example.com", "Bins", ""));
+    f.sync(id).await.unwrap();
+    for _ in 0..3 {
+        f.svc.set_task_list(USER, id, chores, false, true).await.unwrap();
+        f.svc.set_task_list(USER, id, chores, true, true).await.unwrap();
+        f.sync(id).await.unwrap();
+    }
+    f.svc.set_task_list(USER, id, chores, false, true).await.unwrap();
+    let kept: Vec<_> = lists(&f).await.into_iter().filter(|l| l.detached).collect();
+    assert_eq!(kept.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Chores (from Work server)"], "one copy, one name");
+    let mut titles: Vec<String> = all(&f).await.into_iter().filter(|t| t.list_id == kept[0].id).map(|t| t.title).collect();
+    titles.sort();
+    assert_eq!(titles, ["Bins", "Dishes"], "no task twice");
+}
+
+/// Fill Rave's own lists up to the limit.
+async fn fill_local_lists(f: &Fixture) {
+    db::pool::with_user_db(&f.pool, USER, |c| {
+        store::ensure_default_list(c)?;
+        while store::create_local_list(c, "Filler", "blue")?.is_some() {}
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn with_no_room_a_dropped_list_stays_on_the_account_switched_off() {
+    let (base, fake) = serve(with_tasks()).await;
+    let f = fixture();
+    let id = on(&f, &base).await;
+    fill_local_lists(&f).await;
+    let saved = fake.lock().unwrap().cals.remove("chores").unwrap();
+    f.sync(id).await.unwrap();
+    let v = f.view(id).await;
+    assert_eq!((v.tasks.status.as_deref(), v.tasks.error.as_deref()), (Some("error"), Some(codes::TOO_MANY_LISTS)));
+    assert!(v.tasks.lists.iter().any(|l| l.name == "Chores" && !l.enabled && l.tasks == 1), "kept, off, with its task: {:?}", v.tasks.lists);
+    assert!(!lists(&f).await.iter().any(|l| l.detached));
+    // Again and again: still one list, no copies.
+    f.sync(id).await.unwrap();
+    assert_eq!(f.view(id).await.tasks.lists.iter().filter(|l| l.name == "Chores").count(), 1);
+    assert_eq!(db::pool::with_user_db(&f.pool, USER, |c| c.query_row("SELECT COUNT(*) FROM task_lists WHERE kind = 'local'", [], |r| r.get::<_, i64>(0)).map_err(store::sql)).await.unwrap(), store::MAX_LOCAL_LISTS);
+
+    // Room made: the next sync detaches it, and the status is clear.
+    db::pool::with_user_db(&f.pool, USER, |c| c.execute("DELETE FROM task_lists WHERE id = (SELECT MAX(id) FROM task_lists WHERE name = 'Filler')", []).map_err(store::sql)).await.unwrap();
+    f.sync(id).await.unwrap();
+    let v = f.view(id).await;
+    assert_eq!(v.tasks.status.as_deref(), Some("ok"));
+    assert!(!v.tasks.lists.iter().any(|l| l.name == "Chores"));
+    let kept = lists(&f).await.into_iter().find(|l| l.name == "Chores (from Work server)").expect("detached now");
+    assert_eq!(titled(&all(&f).await, "Dishes").list_id, kept.id);
+    fake.lock().unwrap().cals.insert("chores".into(), saved);
+}
+
+#[tokio::test]
+async fn with_no_room_switching_off_keeps_the_tasks_with_the_list() {
+    let (base, _fake) = serve(with_tasks()).await;
+    let f = fixture();
+    let id = on(&f, &base).await;
+    fill_local_lists(&f).await;
+    let chores = f.view(id).await.tasks.lists.iter().find(|l| l.name == "Chores").unwrap().id;
+    f.svc.set_task_list(USER, id, chores, false, true).await.unwrap();
+    assert!(f.view(id).await.tasks.lists.iter().any(|l| l.id == chores && !l.enabled && l.tasks == 1));
+    assert!(!lists(&f).await.iter().any(|l| l.detached));
+    // On again: the same tasks, not a second copy.
+    f.svc.set_task_list(USER, id, chores, true, true).await.unwrap();
+    f.sync(id).await.unwrap();
+    assert_eq!(all(&f).await.iter().filter(|t| t.title == "Dishes").count(), 1);
+}
+
+#[tokio::test]
+async fn a_listing_cut_at_its_limit_detaches_nothing() {
+    let f = fixture();
+    let (first, second) = db::pool::with_user_db(&f.pool, USER, |conn| {
+        let e = store::sql;
+        conn.execute("INSERT INTO task_lists (kind, source_id, remote_id, name) VALUES ('caldav', 1, '/cal/zz/', 'Last')", []).map_err(e)?;
+        let list = conn.last_insert_rowid();
+        conn.execute("INSERT INTO tasks (id, list_id, uid, href, raw, title) VALUES ('t1', ?1, 'u1', '/cal/zz/1.ics', 'x', 'Kept')", [list]).map_err(e)?;
+        let listed: Vec<store::Listed> = (0..store::MAX_LISTED)
+            .map(|i| store::Listed { remote: format!("/cal/{i}/"), key: format!("/cal/{i}/"), name: format!("L{i}"), color: None, can_write: true })
+            .collect();
+        let applied = store::apply_listing(conn, "caldav", 1, "Server", &listed, |s| s.to_string())?;
+        let still: i64 = conn.query_row("SELECT COUNT(*) FROM tasks WHERE list_id = ?1", [list], |r| r.get(0)).map_err(e)?;
+        // One fewer: complete, so the list is detached.
+        let again = store::apply_listing(conn, "caldav", 1, "Server", &listed[1..], |s| s.to_string())?;
+        Ok(((applied.detached.len(), still), again.detached.len()))
+    })
+    .await
+    .unwrap();
+    assert_eq!(first, (0, 1), "the list past the cut stays as it is");
+    assert_eq!(second, 1);
+}

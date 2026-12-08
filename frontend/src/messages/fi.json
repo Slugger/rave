@@ -2976,7 +2976,8 @@
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong",
         "noCarddav": "tälle tilille ei löytynyt osoitekirjoja",
-        "noTasks": "tililtä ei löytynyt tehtävälistoja"
+        "noTasks": "tililtä ei löytynyt tehtävälistoja",
+        "tooManyLists": "Ravessa on liikaa listoja palvelimelta poistetun listan säilyttämiseen; se jää tänne pois päältä, kunnes jokin lista poistetaan"
       },
       "contacts": {
         "title": "Yhteystiedot",

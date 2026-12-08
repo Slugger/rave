@@ -2976,7 +2976,8 @@
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong",
         "noCarddav": "er zijn geen adresboeken gevonden voor dit account",
-        "noTasks": "er zijn geen takenlijsten gevonden voor dit account"
+        "noTasks": "er zijn geen takenlijsten gevonden voor dit account",
+        "tooManyLists": "te veel lijsten in Rave om een door de server verwijderde lijst te bewaren; die blijft hier, uitgeschakeld, tot er een lijst wordt verwijderd"
       },
       "contacts": {
         "title": "Contacten",

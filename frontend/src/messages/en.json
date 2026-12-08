@@ -2976,7 +2976,8 @@
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong",
         "noCarddav": "no address books were found for this account",
-        "noTasks": "no task lists were found for this account"
+        "noTasks": "no task lists were found for this account",
+        "tooManyLists": "too many lists in Rave to keep a list the server removed; it stays here, switched off, until a list is deleted"
       },
       "contacts": {
         "title": "Contacts",

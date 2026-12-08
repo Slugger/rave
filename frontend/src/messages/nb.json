@@ -2976,7 +2976,8 @@
         "tooManyEvents": "the calendars have too many events",
         "unknown": "something went wrong",
         "noCarddav": "fant ingen adressebøker for denne kontoen",
-        "noTasks": "fant ingen oppgavelister for denne kontoen"
+        "noTasks": "fant ingen oppgavelister for denne kontoen",
+        "tooManyLists": "for mange lister i Rave til å beholde en liste serveren har fjernet; den blir her, slått av, til en liste slettes"
       },
       "contacts": {
         "title": "Kontakter",
