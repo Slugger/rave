@@ -26,6 +26,8 @@ struct Mock {
     calls: Vec<(String, String, Value)>,
     /// Every call answered 403 insufficient scopes.
     no_scope: bool,
+    /// Every call answered 403 with this body.
+    refuse_with: Option<String>,
 }
 
 type Shared = Arc<Mutex<Mock>>;
@@ -44,6 +46,9 @@ impl Mock {
 fn refuse(st: &Mock, headers: &HeaderMap) -> Option<Response> {
     if headers.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer token") {
         return Some(StatusCode::UNAUTHORIZED.into_response());
+    }
+    if let Some(body) = &st.refuse_with {
+        return Some((StatusCode::FORBIDDEN, [("content-type", "application/json")], body.clone()).into_response());
     }
     st.no_scope.then(|| (StatusCode::FORBIDDEN, r#"{"error":{"status":"PERMISSION_DENIED","message":"Request had insufficient authentication scopes."}}"#).into_response())
 }
@@ -225,6 +230,39 @@ async fn without_the_tasks_scope_the_switch_waits_for_approval() {
     let v = db::pool::with_user_db(&f.pool, USER, |c| view(c, 1)).await.unwrap();
     assert_eq!(v.status.as_deref(), Some("needs_scope"));
     assert_eq!(f.all().await.len(), 3);
+}
+
+#[tokio::test]
+async fn a_tasks_api_not_enabled_in_the_cloud_project_says_so_with_its_console_link() {
+    let (f, mock) = fixture(standard(), Some(ALL_SCOPES)).await;
+    mock.lock().unwrap().refuse_with = Some(crate::calendar::google::api_error::DISABLED_ANSWER.to_string());
+    f.tasks().set_enabled(&f.pool, USER, 1, true, true).await.unwrap();
+    let v = db::pool::with_user_db(&f.pool, USER, |c| view(c, 1)).await.unwrap();
+    let url = "https://console.developers.google.com/apis/api/tasks.googleapis.com/overview?project=123456789012";
+    assert_eq!(v.status.as_deref(), Some("error"));
+    assert_eq!(v.error.as_deref(), Some(format!("Google Tasks API is not enabled in the Google Cloud project; enable it at {url}").as_str()));
+    assert_eq!((v.error_code.as_deref(), v.error_detail.as_deref()), (Some("api_disabled"), Some(url)));
+    // A link elsewhere is not taken: the console page is built from the project number.
+    mock.lock().unwrap().refuse_with = Some(crate::calendar::google::api_error::DISABLED_ANSWER.replace("https://console.developers.google.com/", "https://phish.example/"));
+    assert!(f.tasks().sync_account(&f.pool, USER, 1).await.is_err());
+    let v = db::pool::with_user_db(&f.pool, USER, |c| view(c, 1)).await.unwrap();
+    assert_eq!(v.error_detail.as_deref(), Some(url));
+    // Other refusals: a missing scope by its reason, anything else as before.
+    mock.lock().unwrap().refuse_with = Some(
+        r#"{"error":{"code":403,"status":"PERMISSION_DENIED","message":"Request had insufficient authentication scopes.","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"#.into(),
+    );
+    assert!(f.tasks().sync_account(&f.pool, USER, 1).await.is_err());
+    let v = db::pool::with_user_db(&f.pool, USER, |c| view(c, 1)).await.unwrap();
+    assert_eq!((v.status.as_deref(), v.error_code.as_deref()), (Some("needs_scope"), None));
+    mock.lock().unwrap().refuse_with = Some(r#"{"error":{"code":403,"status":"PERMISSION_DENIED","message":"The caller does not have permission"}}"#.into());
+    assert!(f.tasks().sync_account(&f.pool, USER, 1).await.is_err());
+    let v = db::pool::with_user_db(&f.pool, USER, |c| view(c, 1)).await.unwrap();
+    assert_eq!((v.status.as_deref(), v.error.as_deref(), v.error_code.as_deref()), (Some("error"), Some("Google task lists: refused (403)"), None));
+    // Enabled at Google: the next sync clears it.
+    mock.lock().unwrap().refuse_with = None;
+    f.tasks().sync_account(&f.pool, USER, 1).await.unwrap();
+    let v = db::pool::with_user_db(&f.pool, USER, |c| view(c, 1)).await.unwrap();
+    assert_eq!((v.status.as_deref(), v.error.as_deref(), v.error_detail.as_deref()), (Some("ok"), None, None));
 }
 
 #[test]

@@ -1514,6 +1514,7 @@
         "needsScope": "Google non ha ancora concesso a Rave l'accesso alle tue attività.",
         "approve": "Autorizza l'accesso su Google",
         "error": "Attività non sincronizzate: {reason}",
+        "apiDisabled": "Google Tasks non è attivo per l'accesso Google di questo server: l'API Tasks non è abilitata nel suo progetto Google Cloud. L'amministratore del server può <link>abilitare l'API Tasks</link>; ci vogliono alcuni minuti, poi le attività vengono di nuovo sincronizzate.",
         "offQuestion": "Interrompere la sincronizzazione delle attività di {name}?",
         "limits": "Google Tasks conserva una scadenza senza orario e nessuna priorità o promemoria: non sono disponibili per gli elenchi Google."
       },

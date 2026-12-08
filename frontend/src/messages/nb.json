@@ -1514,6 +1514,7 @@
         "needsScope": "Google har ikke gitt Rave tilgang til oppgavene dine ennå.",
         "approve": "Godkjenn tilgang hos Google",
         "error": "Oppgaver ikke synkronisert: {reason}",
+        "apiDisabled": "Google Tasks er ikke slått på for denne serverens Google-pålogging: Tasks API er ikke aktivert i Google Cloud-prosjektet. Serverens administrator kan <link>aktivere Tasks API</link>; det tar noen minutter, så synkroniseres oppgavene igjen.",
         "offQuestion": "Slutte å synkronisere oppgavene til {name}?",
         "limits": "Google Tasks lagrer en forfallsdato uten klokkeslett og ingen prioritet eller påminnelser: de tilbys ikke for Google-lister."
       },

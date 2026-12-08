@@ -23,6 +23,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::db;
+use api_error::Refusal;
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
@@ -723,15 +724,11 @@ impl GoogleCalendar {
             if let Some(p) = &page {
                 req = req.query(&[("pageToken", p)]);
             }
-            let list: CalendarList = req
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
-                .error_for_status()
-                .map_err(|e| e.to_string())?
-                .json()
-                .await
-                .map_err(|e| e.to_string())?;
+            let resp = req.send().await.map_err(|e| e.without_url().to_string())?;
+            if !resp.status().is_success() {
+                return Err(sync_refusal(resp, "Google calendar list").await);
+            }
+            let list: CalendarList = resp.json().await.map_err(|e| e.to_string())?;
             entries.extend(list.items.unwrap_or_default());
             page = list.next_page_token;
             if page.is_none() {
@@ -824,7 +821,10 @@ impl GoogleCalendar {
                 .await?;
                 return Ok(());
             }
-            let list: EventList = resp.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+            if !resp.status().is_success() {
+                return Err(sync_refusal(resp, "Google events").await);
+            }
+            let list: EventList = resp.json().await.map_err(|e| e.to_string())?;
             events.extend(list.items.unwrap_or_default());
             page = list.next_page_token;
             if page.is_none() {
@@ -1177,10 +1177,29 @@ async fn google_error(resp: reqwest::Response, what: &str) -> String {
     if status == reqwest::StatusCode::FORBIDDEN && matches!(reason, "forbiddenForNonOrganizer" | "forbidden" | "requiredAccessLevel") {
         return NOT_ORGANIZER.to_string();
     }
+    let e = api_error::parse(&text);
+    e.log(status.as_u16(), what);
+    if let Refusal::ApiDisabled { url } = e.refusal(api_error::CALENDAR_SERVICE) {
+        return api_error::disabled_message("Google Calendar API", &url);
+    }
     let message = json
         .and_then(|v| v.pointer("/error/message").and_then(|m| m.as_str()).map(str::to_string))
         .unwrap_or_else(|| status.to_string());
     format!("Google refused {what}: {message}")
+}
+
+/// A refused sync call in words, with Google's status and reason logged:
+/// the Calendar API not enabled in the Cloud project (and the console page
+/// that enables it), a missing scope, or Google's HTTP status.
+async fn sync_refusal(resp: reqwest::Response, what: &str) -> String {
+    let http = resp.status().as_u16();
+    let e = api_error::parse(&resp.text().await.unwrap_or_default());
+    e.log(http, what);
+    match e.refusal(api_error::CALENDAR_SERVICE) {
+        Refusal::ApiDisabled { url } => api_error::disabled_message("Google Calendar API", &url),
+        Refusal::NeedsScope => format!("{what}: the grant lacks the calendar scope (reconnect the account)"),
+        Refusal::Other => format!("{what}: Google answered {http}"),
+    }
 }
 
 /// Store (or replace) one Google event in the local copy.
@@ -1230,6 +1249,7 @@ fn store_event(conn: &Connection, account_id: i64, cal: &str, e: &Event) -> Resu
     Ok(())
 }
 
+pub mod api_error;
 mod recurring;
 
 #[cfg(test)]
@@ -1297,5 +1317,38 @@ mod tests {
         assert_eq!(g.open_state(state), Some(("userhash1".into(), "n0nce".into(), true)));
         assert_eq!(g.verify_state(state, Some("n0nce.v")), ok("userhash1", "v"));
         assert_eq!(g.verify_state(state, None), None);
+    }
+
+    #[tokio::test]
+    async fn a_calendar_api_not_enabled_in_the_cloud_project_says_so_with_its_console_link() {
+        const USER: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let body = api_error::DISABLED_ANSWER.replace("tasks.googleapis.com", "calendar-json.googleapis.com").replace("Google Tasks API", "Google Calendar API");
+        let app = axum::Router::new().route(
+            "/users/me/calendarList",
+            axum::routing::get(move || {
+                let body = body.clone();
+                async move { (axum::http::StatusCode::FORBIDDEN, body) }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_string_lossy().to_string();
+        crate::auth::user_data::provision_user_data(&dir, USER).unwrap();
+        let pool = db::pool::DbPoolManager::new(dir, 2, Duration::from_secs(600), 10);
+        db::pool::with_user_db(&pool, USER, |c| {
+            c.execute("INSERT INTO google_accounts (id, email, refresh_token_enc, access_token, access_expires) VALUES (1, 'me@example.com', x'00', 'token', 9999999999)", [])
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap();
+        let g = GoogleCalendar::for_tests(&format!("http://{addr}"));
+        let e = g.sync_account(&pool, USER, 1).await.unwrap_err();
+        assert_eq!(
+            e,
+            "Google Calendar API is not enabled in the Google Cloud project; enable it at https://console.developers.google.com/apis/api/calendar-json.googleapis.com/overview?project=123456789012"
+        );
     }
 }

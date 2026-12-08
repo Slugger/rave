@@ -1514,6 +1514,7 @@
         "needsScope": "Google heeft Rave nog geen toegang tot je taken gegeven.",
         "approve": "Toegang goedkeuren bij Google",
         "error": "Taken niet gesynchroniseerd: {reason}",
+        "apiDisabled": "Google Tasks staat niet aan voor de Google-aanmelding van deze server: de Tasks API is niet ingeschakeld in het Google Cloud-project. De beheerder van de server kan <link>de Tasks API inschakelen</link>; dat duurt een paar minuten, daarna worden de taken weer gesynchroniseerd.",
         "offQuestion": "Stoppen met het synchroniseren van de taken van {name}?",
         "limits": "Google Tasks bewaart een vervaldatum zonder tijd en geen prioriteit of herinneringen: die worden voor Google-lijsten niet aangeboden."
       },

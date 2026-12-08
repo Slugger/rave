@@ -1514,6 +1514,7 @@
         "needsScope": "Google has not given Rave access to your tasks yet.",
         "approve": "Approve access at Google",
         "error": "Tasks not synced: {reason}",
+        "apiDisabled": "Google Tasks is not turned on for this server's Google sign-in: the Tasks API is not enabled in its Google Cloud project. The server's administrator can <link>enable the Tasks API</link>; it takes a few minutes, then tasks are synced again.",
         "offQuestion": "Stop syncing the tasks of {name}?",
         "limits": "Google Tasks keep a due date without a time, and no priority or reminders: those are not offered for Google lists."
       },

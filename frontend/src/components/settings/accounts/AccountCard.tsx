@@ -663,6 +663,19 @@ function CalendarService({ account, ctx }: { account: ConnectedAccount; ctx: Acc
   );
 }
 
+/** A Google Cloud console page Google gave to enable an API (https, console hosts only). */
+function safeConsoleUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    const host = u.hostname;
+    const ok = u.protocol === "https:" && !u.username && !u.password && !u.port;
+    return ok && (host === "console.developers.google.com" || host === "console.cloud.google.com") ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Tasks: Google Tasks of the account's Google connection, two-way. Needs the
  * Tasks scope at Google, asked for (an added grant) when it is switched on;
@@ -698,9 +711,18 @@ function GoogleTasksService({ account, ctx }: { account: ConnectedAccount; ctx: 
     if (asking.list === null) toggle.mutate({ id: cal.id, enabled: false, keep }, done);
     else list.mutate({ id: cal.id, list: asking.list, enabled: false, keep }, done);
   };
-  let status: string | null = null;
+  let status: ReactNode = null;
+  const enableUrl = tasks?.error_code === "api_disabled" ? safeConsoleUrl(tasks.error_detail) : null;
   if (on && needsScope) status = t("needsScope");
   else if (on && tasks.status === "pending") status = tdav("pending");
+  else if (on && tasks.status === "error" && enableUrl)
+    status = t.rich("apiDisabled", {
+      link: (chunks) => (
+        <a href={enableUrl} target="_blank" rel="noopener noreferrer" className="underline">
+          {chunks}
+        </a>
+      ),
+    });
   else if (on && tasks.status === "error") status = t("error", { reason: tasks.error ?? "" });
   else if (on && tasks.last_ok_at) status = tdav("synced", { time: formatAgo(tasks.last_ok_at) });
   return (

@@ -35,6 +35,7 @@ use serde_json::{json, Value};
 use super::store::{self, CardList, Listed, RemoteRef, Stored};
 use super::vtodo::{self, DueInput, Patch, Todo};
 use super::TaskError;
+use crate::calendar::google::api_error::{self, Refusal};
 use crate::calendar::google::{GoogleCalendar, TASKS_SCOPE};
 use crate::db;
 
@@ -56,6 +57,11 @@ pub struct GoogleTasksView {
     /// pending | ok | error | needs_scope (null while off)
     pub status: Option<String>,
     pub error: Option<String>,
+    /// `api_disabled`: the Tasks API is not enabled in the Google Cloud
+    /// project of Rave's OAuth client; `error_detail` is the console page
+    /// that enables it. Read from `error` (no column of its own).
+    pub error_code: Option<String>,
+    pub error_detail: Option<String>,
     pub last_ok_at: Option<i64>,
     pub lists: Vec<CardList>,
 }
@@ -63,13 +69,17 @@ pub struct GoogleTasksView {
 pub fn view(conn: &Connection, account: i64) -> Result<GoogleTasksView, String> {
     let Some(mut v) = conn
         .query_row("SELECT tasks, task_status, task_error, task_last_ok_at FROM google_accounts WHERE id = ?1", [account], |r| {
-            Ok(GoogleTasksView { enabled: r.get::<_, i64>(0)? != 0, status: r.get(1)?, error: r.get(2)?, last_ok_at: r.get(3)?, lists: Vec::new() })
+            Ok(GoogleTasksView { enabled: r.get::<_, i64>(0)? != 0, status: r.get(1)?, error: r.get(2)?, last_ok_at: r.get(3)?, ..GoogleTasksView::default() })
         })
         .optional()
         .map_err(store::sql)?
     else {
         return Ok(GoogleTasksView::default());
     };
+    if let Some(url) = v.error.as_deref().and_then(api_error::disabled_url) {
+        v.error_code = Some("api_disabled".into());
+        v.error_detail = Some(url);
+    }
     v.lists = store::card_lists(conn, "google", account)?;
     Ok(v)
 }
@@ -255,10 +265,12 @@ impl<'a> GoogleTasks<'a> {
             404 | 410 => Ok(Got::Gone),
             401 | 403 => {
                 let text = resp.text().await.unwrap_or_default();
-                if text.contains("insufficient") || text.contains("SCOPE") || text.contains("scope") {
-                    Err(TaskError::NeedsScope)
-                } else {
-                    Err(TaskError::Google(format!("{what}: refused ({status})")))
+                let e = api_error::parse(&text);
+                e.log(status, what);
+                match e.refusal(api_error::TASKS_SERVICE) {
+                    Refusal::NeedsScope => Err(TaskError::NeedsScope),
+                    Refusal::ApiDisabled { url } => Err(TaskError::Google(api_error::disabled_message("Google Tasks API", &url))),
+                    Refusal::Other => Err(TaskError::Google(format!("{what}: refused ({status})"))),
                 }
             }
             s => Err(TaskError::Google(format!("{what}: Google answered {s}"))),

@@ -92,6 +92,8 @@ export interface AccountTasksView {
   enabled: boolean;
   status: "pending" | "ok" | "error" | "needs_scope" | null;
   error: string | null;
+  /** Google: `api_disabled` (the Tasks API is off in the Cloud project; `error_detail` is the console page that enables it). */
+  error_code?: string | null;
   error_detail?: string | null;
   last_ok_at: number | null;
   lists: AccountTaskList[];

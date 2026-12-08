@@ -1514,6 +1514,7 @@
         "needsScope": "Google ei ole vielä antanut Raven käyttää tehtäviäsi.",
         "approve": "Hyväksy käyttö Googlessa",
         "error": "Tehtäviä ei synkronoitu: {reason}",
+        "apiDisabled": "Google Tasks ei ole käytössä tämän palvelimen Google-kirjautumisessa: Tasks API:a ei ole otettu käyttöön sen Google Cloud -projektissa. Palvelimen ylläpitäjä voi <link>ottaa Tasks API:n käyttöön</link>; se kestää muutaman minuutin, minkä jälkeen tehtävät synkronoidaan taas.",
         "offQuestion": "Lopetetaanko tilin {name} tehtävien synkronointi?",
         "limits": "Google Tasks tallentaa määräpäivän ilman kellonaikaa eikä prioriteettia tai muistutuksia: niitä ei tarjota Google-listoille."
       },

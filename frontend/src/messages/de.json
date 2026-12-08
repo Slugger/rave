@@ -1514,6 +1514,7 @@
         "needsScope": "Google hat Rave noch keinen Zugriff auf Ihre Aufgaben gegeben.",
         "approve": "Zugriff bei Google erlauben",
         "error": "Aufgaben nicht synchronisiert: {reason}",
+        "apiDisabled": "Google Tasks ist für die Google-Anmeldung dieses Servers nicht eingeschaltet: Die Tasks API ist in seinem Google-Cloud-Projekt nicht aktiviert. Der Administrator des Servers kann <link>die Tasks API aktivieren</link>; nach ein paar Minuten werden die Aufgaben wieder synchronisiert.",
         "offQuestion": "Die Aufgaben von {name} nicht mehr synchronisieren?",
         "limits": "Google Tasks speichert ein Fälligkeitsdatum ohne Uhrzeit und keine Priorität oder Erinnerungen: Diese gibt es bei Google-Listen nicht."
       },

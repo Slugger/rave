@@ -1514,6 +1514,7 @@
         "needsScope": "Google aún no ha dado a Rave acceso a tus tareas.",
         "approve": "Autorizar el acceso en Google",
         "error": "Tareas sin sincronizar: {reason}",
+        "apiDisabled": "Google Tasks no está activado para el inicio de sesión de Google de este servidor: la API de Tasks no está habilitada en su proyecto de Google Cloud. El administrador del servidor puede <link>habilitar la API de Tasks</link>; tarda unos minutos y después las tareas vuelven a sincronizarse.",
         "offQuestion": "¿Dejar de sincronizar las tareas de {name}?",
         "limits": "Google Tasks guarda una fecha de vencimiento sin hora, y no prioridad ni recordatorios: no se ofrecen en las listas de Google."
       },

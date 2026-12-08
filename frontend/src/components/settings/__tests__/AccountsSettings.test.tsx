@@ -523,6 +523,35 @@ describe("Accounts", () => {
     }
   });
 
+  it("Google Tasks: an API not enabled in the Cloud project links to the console page that enables it", async () => {
+    const url = "https://console.developers.google.com/apis/api/tasks.googleapis.com/overview?project=123456789012";
+    const disabled = {
+      enabled: true,
+      status: "error" as const,
+      error: `Google Tasks API is not enabled in the Google Cloud project; enable it at ${url}`,
+      error_code: "api_disabled",
+      error_detail: url,
+      last_ok_at: null,
+      lists: [],
+    };
+    calendars = [{ ...gmailCalendar, tasks_scope: true, tasks: disabled }, workCalendar];
+    const view = renderIt();
+    const g = await card("Gmail");
+    const link = within(g).getByRole("link", { name: "enable the Tasks API" });
+    expect(link.getAttribute("href")).toBe(url);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    expect(within(g).getByRole("status").textContent).toContain("the Tasks API is not enabled in its Google Cloud project");
+    view.unmount();
+
+    // A link to anywhere else is not shown; the plain error is.
+    calendars = [{ ...gmailCalendar, tasks_scope: true, tasks: { ...disabled, error: "Google task lists: refused (403)", error_detail: "https://evil.example/x" } }, workCalendar];
+    renderIt();
+    const g2 = await card("Gmail");
+    expect(within(g2).queryByRole("link", { name: "enable the Tasks API" })).toBeNull();
+    expect(within(g2).getByText("Tasks not synced: Google task lists: refused (403)")).toBeDefined();
+  });
+
   it("asks what to do with the identity and calendar when removing, keeping mail", async () => {
     api.del.mockResolvedValue({ deleted: true });
     renderIt();
