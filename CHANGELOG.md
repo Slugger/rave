@@ -160,29 +160,17 @@ pictures of senders in the message list.
 
 ### Security
 
-From reviews of this release's features and of what they touch:
+Fixes to what 0.8.2 already had, from reviews of this release:
 
-- **Calendar & contacts sync holds bounded memory**: a multiget stops reading once the fetched
-  bodies pass the source's byte limit (calendars, address books and task lists each with their
-  own), instead of holding up to 20,000 bodies of 1 MB before the limit was checked. Google
-  Contacts listings are bounded by rows and bytes, error bodies read to 64 KB.
+- **Calendar sync holds bounded memory**: a multiget stops reading once the fetched bodies pass
+  the source's byte limit, instead of holding up to 20,000 bodies of 1 MB before the limit was
+  checked. The same applies to the new address books and task lists.
 - **Reminders**: at most 20 pushes per user and minute, sent at once; the rest are summed up in
   one push ("And N more reminders"). Thousands of alarms for one minute from a server held up
   every other user's reminders.
-- **Agent tokens for tasks cannot read mail**: making a task from a message needs `mail.read`
-  as well, and a token without `mail.read` sees no mail link (folder, UID, Message-ID) on tasks.
 - **Identities**: a connected account's own address can no longer be deleted on its own or
   renamed to another address (which escaped the delete guard), and the default identity cannot
   be deleted (`IDENTITY_ACCOUNT_ADDRESS`, `IDENTITY_DEFAULT`).
-- **Sender images**: SVG logos lose CSS image functions (`image-set()`, `image()`, `src()`,
-  `element()`, `cross-fade()`) and anything with `://`; a logo with more than 200 `<use>` is
-  refused, and a `<use>` of a part holding a `<use>` is dropped. Lookups from a row shown never
-  ask a subdomain or the domain's own Libravatar server, so per-recipient subdomains cannot tell
-  when you read the mail.
-- The console link for a disabled Google API is taken from Google's answer only when it points
-  at a Google console host.
-- **vCards**: what is read of a card is capped (per value too: 320 characters for an address, 64
-  for a phone, 200 for each part of a postal address).
 
 ### Thanks
 
