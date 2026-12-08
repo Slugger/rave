@@ -243,13 +243,17 @@ redirects at most) at two moments:
   up at that time, and Gravatar and Libravatar see the address's hash. A sender that
   gives every recipient its own domain can still tell from that when you looked at its mail,
   but not from a per-recipient subdomain or address of a shared domain.
+- **When the Contacts view shows a contact without a photo of its own**: each of its addresses
+  is looked up as for a row shown (registrable domain only), so with Gravatar and Libravatar on,
+  the hash of **every address in your contacts** you scroll past goes to them, not only those of
+  people who wrote to you.
 
 Results are kept per user under the image cache: an image for 30 days, "none" for 7 days (1 hour
 when a lookup failed). BIMI logos and site icons are kept once per domain, for every address
 there; Gravatar per address. The cache is kept under 32 MB per user (the oldest entries go).
 Lookups are limited: one at a time per domain over the server (other addresses wait for its
 answer), six at a time over the server and two per user, and 2,000 new ones per user and hour
-(and as many for new mail). A row whose lookup cannot start within a few seconds, or whose
+(rows, the conversation and the Contacts view together; as many again for new mail). A row whose lookup cannot start within a few seconds, or whose
 user's hourly lookups are used up, shows the letter, nothing is remembered and it is asked
 again on a later view. Gravatar and website icons tell those services about every sender you
 look at, which is why they are off by default. `AVATARS_ENABLED=false` turns the lookups off for
