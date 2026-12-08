@@ -1647,6 +1647,69 @@ async fn meetings_are_not_changed_or_deleted_by_agents() {
 }
 
 #[tokio::test]
+async fn google_events_are_judged_by_googles_own_organizer_mark() {
+    let e = env(Setup::default()).await;
+    e.db()
+        .execute_batch(
+            "INSERT INTO google_accounts (id, email, refresh_token_enc) VALUES (1, 'alice.g@gmail.example', x'00');
+             INSERT INTO google_calendars (account_id, calendar_id, summary, selected, default_reminders, access_role, color)
+               VALUES (1, 'alice.g@gmail.example', 'Alice', 1, '[]', 'owner', '#039be5'),
+                      (1, 'family123@group.calendar.google.com', 'Family', 1, '[]', 'owner', '#039be5');
+             INSERT INTO google_events (account_id, calendar_id, event_id, summary, start_time, end_time, all_day, organizer, attendees, guest_copy, recurring_event_id)
+               VALUES (1, 'alice.g@gmail.example', 'own', 'Gym', '2027-02-01T09:00:00Z', '2027-02-01T10:00:00Z', 0, 'alice.g@gmail.example', '[]', 0, NULL),
+                      (1, 'family123@group.calendar.google.com', 'fam', 'Dinner', '2027-02-02T17:00:00Z', '2027-02-02T18:00:00Z', 0, 'family123@group.calendar.google.com', '[]', 0, NULL),
+                      (1, 'alice.g@gmail.example', 'theirs', 'Their talk', '2027-02-03T09:00:00Z', '2027-02-03T10:00:00Z', 0, 'host@example.com', '[]', 1, NULL),
+                      (1, 'alice.g@gmail.example', 'odd', 'Odd', '2027-02-04T09:00:00Z', '2027-02-04T10:00:00Z', 0, 'alice.g@gmail.example', 'not json', 0, NULL),
+                      (1, 'alice.g@gmail.example', 'run_1', 'Run', '2027-02-05T09:00:00Z', '2027-02-05T10:00:00Z', 0, 'alice.g@gmail.example', '[]', 0, 'run'),
+                      (1, 'alice.g@gmail.example', 'run_2', 'Run', '2027-02-06T09:00:00Z', '2027-02-06T10:00:00Z', 0, 'alice.g@gmail.example', '[\"bob@example.com\"]', 0, 'run');",
+        )
+        .unwrap();
+    let refused = |text: &str| text.contains("attendees or is an invitation");
+    // The user's own event and a secondary calendar's: not meetings (Google
+    // is not set up in the test, so the change itself fails later).
+    for id in ["google:1:own", "google:1:fam"] {
+        let (_, text) = tool(&e, "update_event", json!({ "event_id": id, "location": "Home" })).await;
+        assert!(!refused(&text), "{id}: {text}");
+        let (_, text) = tool(&e, "delete_event", json!({ "event_id": id })).await;
+        assert!(!refused(&text), "{id}: {text}");
+    }
+    // Someone else's (Google says it is not self), and unreadable attendees: refused.
+    for id in ["google:1:theirs", "google:1:odd"] {
+        let (err, text) = tool(&e, "update_event", json!({ "event_id": id, "location": "Home" })).await;
+        assert!(err && refused(&text), "{id}: {text}");
+        let (err, text) = tool(&e, "delete_event", json!({ "event_id": id })).await;
+        assert!(err && refused(&text), "{id}: {text}");
+    }
+    // A series with a meeting in another occurrence: only scope this.
+    for scope in ["all", "following"] {
+        let (err, text) = tool(&e, "delete_event", json!({ "event_id": "google:1:run_1", "scope": scope })).await;
+        assert!(err && text.contains("An occurrence of this series"), "{scope}: {text}");
+    }
+    let (_, text) = tool(&e, "delete_event", json!({ "event_id": "google:1:run_1", "scope": "this" })).await;
+    assert!(!refused(&text) && !text.contains("An occurrence of this series"), "{text}");
+}
+
+#[tokio::test]
+async fn a_meeting_in_a_series_keeps_the_whole_series_from_agents() {
+    let e = env(Setup::default()).await;
+    let series = local_event(&e, "Standup", "2027-03-01T09:00:00", "2027-03-01T09:15:00", Some("FREQ=DAILY;COUNT=5"), "[]");
+    let days = events_on(&e, "2027-03-01", "2027-03-07").await;
+    let (second, third) = (days[1]["id"].as_str().unwrap().to_string(), days[2]["id"].as_str().unwrap().to_string());
+    // The third occurrence becomes a meeting (an override with a guest).
+    assert!(!tool(&e, "update_event", json!({ "event_id": third, "title": "Standup with Bob", "scope": "this" })).await.0);
+    e.db().execute("UPDATE calendar_events SET attendees = '[\"bob@example.com\"]' WHERE series_id = ?1", [&series]).unwrap();
+    for scope in ["all", "following"] {
+        let (err, text) = tool(&e, "update_event", json!({ "event_id": second, "title": "Renamed", "scope": scope })).await;
+        assert!(err && text.contains("An occurrence of this series"), "{scope}: {text}");
+        let (err, text) = tool(&e, "delete_event", json!({ "event_id": second, "scope": scope })).await;
+        assert!(err && text.contains("An occurrence of this series"), "{scope}: {text}");
+    }
+    assert_eq!(events_on(&e, "2027-03-01", "2027-03-07").await.len(), 5, "nothing deleted");
+    let (err, text) = tool(&e, "update_event", json!({ "event_id": second, "title": "Only this", "scope": "this" })).await;
+    assert!(!err, "{text}");
+}
+
+#[tokio::test]
 async fn tasks_are_deleted() {
     let e = env(Setup { scopes: "tasks.read tasks.write", ..Setup::default() }).await;
     let (_, text) = tool(&e, "create_task", json!({ "title": "Throw away" })).await;

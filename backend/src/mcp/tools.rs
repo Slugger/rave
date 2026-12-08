@@ -2184,21 +2184,96 @@ fn event_times(all_day: bool, start: &str, end: &str) -> Result<(String, String)
     Ok((start, end))
 }
 
+/// Whether an event's stored `attendees` (a JSON list) names anyone. Unreadable
+/// counts as attendees: an agent is refused rather than let through.
+fn has_attendees(json: &str) -> bool {
+    let j = json.trim();
+    !j.is_empty() && serde_json::from_str::<Option<Vec<Value>>>(j).map_or(true, |v| v.is_some_and(|v| !v.is_empty()))
+}
+
+/// One row of a series, as far as the meeting check goes.
+struct SeriesRow {
+    attendees: String,
+    organizer: String,
+    source: String,
+    guest_copy: bool,
+}
+
+/// Every stored row of the series `e` is part of: the master and its
+/// overrides in Rave's calendar, the instances of a Google series, the
+/// VEVENTs of the same CalDAV object or a Graph series' master and
+/// instances. An event outside a series is its own only row.
+fn series_rows(conn: &rusqlite::Connection, id: &str, series: Option<&str>) -> Result<Vec<SeriesRow>, String> {
+    let read = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Result<Vec<SeriesRow>, String> {
+        let mut st = conn.prepare(sql).map_err(|e| e.to_string())?;
+        st.query_map(p, |r| {
+            Ok(SeriesRow {
+                attendees: r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                organizer: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                source: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                guest_copy: r.get::<_, Option<i64>>(3)?.unwrap_or(0) != 0,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())
+    };
+    if let Some(rest) = id.strip_prefix("google:") {
+        let (account, event) = rest.split_once(':').ok_or("Not an event id")?;
+        let series = series.unwrap_or(event);
+        return read(
+            "SELECT attendees, '', '', guest_copy FROM google_events WHERE account_id = ?1 AND (recurring_event_id = ?2 OR event_id = ?2)",
+            &[&account, &series],
+        );
+    }
+    if let Some((calendar, event)) = crate::calendar::store::parse_cal_id(id) {
+        return read(
+            "WITH me AS (SELECT object_href, COALESCE(series_master_id, event_id) AS master FROM cal_events WHERE calendar_id = ?1 AND event_id = ?2)
+             SELECT attendees, '', '', guest_copy FROM cal_events
+             WHERE calendar_id = ?1 AND (event_id = ?2
+                OR object_href = (SELECT object_href FROM me)
+                OR series_master_id = (SELECT master FROM me)
+                OR event_id = (SELECT master FROM me))",
+            &[&calendar, &event],
+        );
+    }
+    let master = series.unwrap_or(id);
+    read("SELECT attendees, organizer, source, 0 FROM calendar_events WHERE id = ?1 OR series_id = ?1", &[&master])
+}
+
+const MEETING_REFUSAL: &str = "This event has attendees or is an invitation: agents do not change or delete meetings (the guests \
+would not be told). The user can change it in Rave.";
+
 /// The event as `GET /api/calendar/events/{id}` gives it, when an agent may
 /// change or delete it: not a meeting (attendees, an invitation, someone
-/// else's event), and a recurring one only with `scope`. Read-only
-/// calendars are refused by the calendar routes themselves.
+/// else's event), and a recurring one only with `scope`; with `following`
+/// or `all`, no other occurrence of the series may be a meeting either.
+/// Read-only calendars are refused by the calendar routes themselves.
+///
+/// Other calendars (Google, CalDAV, Microsoft) store an organizer for every
+/// event, the user's own too (or a secondary calendar's id), so there the
+/// provider's own "someone else organizes it" (`guest_copy`) decides; in
+/// Rave's own calendar an organizer that is none of the user's addresses does.
 async fn writable_event(ctx: &ToolCtx, id: &str, scope: Option<&str>) -> Result<(Value, Scope), ToolError> {
     let e = answer(routes::calendar::get_event(Extension(ctx.session.clone()), Extension(ctx.services.db_pool_manager.clone()), Path(id.to_string())).await)
         .await?;
-    let attendees = e["attendees"].as_str().and_then(|j| serde_json::from_str::<Vec<Value>>(j).ok()).unwrap_or_default();
-    let organizer = e["organizer"].as_str().unwrap_or("").trim().to_lowercase();
-    let mine = routes::calendar::my_addresses(&ctx.services.db_pool_manager, &ctx.session).await;
-    let others = !organizer.is_empty() && !mine.iter().any(|m| organizer.trim_start_matches("mailto:") == m.trim().to_lowercase());
-    if !attendees.is_empty() || others || e["guest_copy"].as_bool() == Some(true) || e["source"] == "invite" {
-        return Err("This event has attendees or is an invitation: agents do not change or delete meetings (the guests \
-would not be told). The user can change it in Rave."
-            .into());
+    let remote = crate::calendar::store::is_remote_id(id);
+    let mine: Vec<String> = routes::calendar::my_addresses(&ctx.services.db_pool_manager, &ctx.session)
+        .await
+        .into_iter()
+        .map(|m| m.trim().to_lowercase())
+        .collect();
+    let someone_elses = |organizer: &str| {
+        let o = organizer.trim().to_lowercase();
+        let o = o.trim_start_matches("mailto:");
+        !o.is_empty() && !mine.iter().any(|m| m == o)
+    };
+    let meeting = has_attendees(e["attendees"].as_str().unwrap_or(""))
+        || e["guest_copy"].as_bool() == Some(true)
+        || e["source"] == "invite"
+        || (!remote && someone_elses(e["organizer"].as_str().unwrap_or("")));
+    if meeting {
+        return Err(MEETING_REFUSAL.into());
     }
     let recurring = !e["recurrence_rule"].is_null() || !e["series_id"].is_null();
     let scope = match (recurring, scope.map(str::trim)) {
@@ -2212,6 +2287,18 @@ or all (every occurrence)."
         }
         (_, Some(other)) => return Err(format!("scope must be this, following or all, not {other}").into()),
     };
+    if recurring && scope != Scope::This {
+        let (id, series) = (id.to_string(), e["series_id"].as_str().map(str::to_string));
+        let rows = user_db(ctx, move |c| series_rows(c, &id, series.as_deref())).await?;
+        let sibling_meeting = rows
+            .iter()
+            .any(|r| has_attendees(&r.attendees) || r.guest_copy || r.source == "invite" || (!remote && someone_elses(&r.organizer)));
+        if sibling_meeting {
+            return Err("An occurrence of this series has attendees or is an invitation: agents do not change or delete \
+meetings (the guests would not be told). Use scope this for an occurrence without attendees, or the user can change it in Rave."
+                .into());
+        }
+    }
     Ok((e, scope))
 }
 
