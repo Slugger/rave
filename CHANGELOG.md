@@ -49,6 +49,12 @@ version may change configuration or behaviour. Details of each change are in
   marks it unread (the reading pane's bar and the desktop bulk bar showed the opposite of the
   phone's selection bar and the swipe actions).
 
+- **Settings → Reading → Show the inbox by account** (on by default) switches the per-account
+  entries under the Inbox off (`inbox_by_account` in the display settings, 11 languages). Then
+  each message shows the account it came through instead, in the message list (the account's
+  icon beside the date, its name in the tooltip) and in the reading pane (*via* and the account at the right end of the From line), by the same rule as those entries, so also for mail forwarded to this mailbox.
+  `fetched_from` on messages in lists and on `GET /api/messages/{folder}/{uid}`.
+
 ### Fixed
 
 - Linked headlines in HTML mail wrap at spaces again instead of mid-word ("Alan Jackso / n's");

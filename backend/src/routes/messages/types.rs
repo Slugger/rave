@@ -281,6 +281,9 @@ pub struct MessageSummary {
     pub thread_count: u32,
     /// Number of unread messages in this thread.
     pub unread_count: u32,
+    /// The connected account the message came through (its name as
+    /// `X-Rave-Fetched-From` carries it); `None`: directly, or not known yet.
+    pub fetched_from: Option<String>,
 }
 
 /// An email address entry for the detail response.
@@ -343,6 +346,8 @@ pub(crate) struct MessageDetailResponse {
     /// `crate::remote_images`). Always set; optional for older clients' types.
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub(crate) remote_images: Option<crate::remote_images::RemoteImages>,
+    /// See `MessageSummary::fetched_from`.
+    pub(crate) fetched_from: Option<String>,
 }
 
 /// A message summary within a thread.

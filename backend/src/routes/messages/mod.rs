@@ -394,6 +394,7 @@ pub async fn list_messages(
                 tags: msg_tags,
                 thread_count: t.thread_count,
                 unread_count: t.unread_count,
+                fetched_from: t.msg.fetched_from,
             }
         })
         .collect();
@@ -606,6 +607,7 @@ fn build_synthetic_message(uid: u32, folder: &str, raw_headers: &str, attachment
         to_addresses: String::from("[]"),
         cc_addresses: String::from("[]"),
         date_epoch: crate::db::messages::parse_date_epoch(&date),
+        fetched_from: None,
         date,
         flags: String::new(),
         size: 0,
@@ -993,6 +995,7 @@ pub async fn get_message(
         }),
         pgp_status,
         remote_images: Some(remote_images),
+        fetched_from: msg.fetched_from,
     })
     .into_response())
 }

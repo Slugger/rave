@@ -30,4 +30,8 @@ unsubscribe: UnsubscribeInfo | null, attachments: Array<AttachmentMeta>, thread:
  * "Show images" (Settings → Reading → Remote images, see
  * `crate::remote_images`). Always set; optional for older clients' types.
  */
-remote_images?: RemoteImages, };
+remote_images?: RemoteImages, 
+/**
+ * See `MessageSummary::fetched_from`.
+ */
+fetched_from: string | null, };
