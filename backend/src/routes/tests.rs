@@ -6728,6 +6728,11 @@
             assert_eq!(refused["error"]["code"], "IDENTITY_ACCOUNT_ADDRESS");
             let (_, list) = call(s.app.clone(), "GET", "/api/identities", a(&s), "").await;
             assert!(list["identities"].as_array().unwrap().iter().any(|i| i["id"] == own));
+            // Nor renamed (and then deleted as an address of its own); its case may change.
+            let (status, refused) = call(s.app.clone(), "PUT", &format!("/api/identities/{own}"), a(&s), r#"{"email":"other@gmail.com"}"#).await;
+            assert_eq!((status, refused["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("IDENTITY_ACCOUNT_ADDRESS")), "{refused}");
+            let (status, _) = call(s.app.clone(), "PUT", &format!("/api/identities/{own}"), a(&s), r#"{"email":"Anna@gmail.com"}"#).await;
+            assert_eq!(status, StatusCode::OK);
 
             // An alias of the account (a different address) can go.
             let alias = identity(&s, "news@gmail.com").await;
@@ -6735,6 +6740,12 @@
             assert_eq!((status, moved["account_id"].as_i64()), (StatusCode::OK, Some(account)), "{moved}");
             let (status, _) = call(s.app.clone(), "DELETE", &format!("/api/identities/{alias}"), a(&s), "").await;
             assert_eq!(status, StatusCode::OK);
+            // The default identity cannot.
+            let default = identity(&s, "boss@company.example").await;
+            let (status, _) = call(s.app.clone(), "PUT", &format!("/api/identities/{default}"), a(&s), r#"{"is_default":true}"#).await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, refused) = call(s.app.clone(), "DELETE", &format!("/api/identities/{default}"), a(&s), "").await;
+            assert_eq!((status, refused["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("IDENTITY_DEFAULT")), "{refused}");
             // So can an address of the mailbox.
             let mailbox = identity(&s, "anna@company.example").await;
             let (status, _) = call(s.app.clone(), "DELETE", &format!("/api/identities/{mailbox}"), a(&s), "").await;

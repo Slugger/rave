@@ -163,6 +163,12 @@ pub async fn update_identity_handler(
             return Ok(Err(Refused::EmailExists));
         }
         let Some(before) = db::identities::get_identity(conn, id)? else { return Ok(Ok((None, false))) };
+        // A connected account's own address is the account's: it is not
+        // changed here (renamed, it would no longer be guarded as the
+        // account's and could be deleted on its own).
+        if data.email.as_deref().is_some_and(|e| !e.trim().eq_ignore_ascii_case(before.email.trim())) && db::identities::is_account_own_address(conn, id)? {
+            return Ok(Err(Refused::OwnAddress));
+        }
         let moving = account_id.filter(|to| *to != before.account_id);
         if let Some(to) = moving {
             if let Some(to) = to
@@ -210,7 +216,8 @@ pub async fn update_identity_handler(
     match identity {
         Err(Refused::EmailExists) => Err(email_exists()),
         Err(Refused::NoAccount) => Err(AppError::BadRequest("No such account".to_string())),
-        Err(Refused::OwnAddress) => Err(AppError::BadRequest("A connected account's own address stays with the account".to_string())),
+        Err(Refused::OwnAddress) => Err(AppError::BadRequest("A connected account's own address stays with the account".to_string())
+            .with_code(crate::error::codes::IDENTITY_ACCOUNT_ADDRESS)),
         Ok(Some(identity)) => Ok(Json(identity).into_response()),
         Ok(None) => Err(AppError::NotFound("Identity not found".to_string())),
     }
@@ -223,22 +230,29 @@ pub async fn delete_identity_handler(
     Path(id): Path<i64>,
 ) -> Result<Response, AppError> {
     let outcome = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+        // The default identity stays (another is made the default first).
+        if db::identities::get_identity(conn, id)?.is_some_and(|i| i.is_default) {
+            return Ok(Err(crate::error::codes::IDENTITY_DEFAULT));
+        }
         // A connected account's own address goes only with the account.
         if db::identities::is_account_own_address(conn, id)? {
-            return Ok(None);
+            return Ok(Err(crate::error::codes::IDENTITY_ACCOUNT_ADDRESS));
         }
         let account = crate::fetch::source::identity_account(conn, id)?;
         let deleted = db::identities::delete_identity(conn, id)?;
         if deleted && let Some(account) = &account {
             crate::fetch::source::reclassify(conn, &[account])?;
         }
-        Ok(Some((deleted, account)))
+        Ok(Ok((deleted, account)))
     })
     .await
     .map_err(AppError::InternalError)?;
-    let Some((deleted, account)) = outcome else {
-        return Err(AppError::BadRequest("A connected account's own address is removed with the account".to_string())
-            .with_code(crate::error::codes::IDENTITY_ACCOUNT_ADDRESS));
+    let (deleted, account) = match outcome {
+        Ok(done) => done,
+        Err(code) if code == crate::error::codes::IDENTITY_DEFAULT => {
+            return Err(AppError::BadRequest("The default identity cannot be deleted; make another one the default first".to_string()).with_code(code));
+        }
+        Err(code) => return Err(AppError::BadRequest("A connected account's own address is removed with the account".to_string()).with_code(code)),
     };
     if deleted && account.is_some() {
         crate::realtime::sync::restart_source_backfill(&session.user_hash);
