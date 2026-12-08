@@ -106,22 +106,50 @@ export function relayServiceFor(address: string | null | undefined): RelayServic
   return COMPILED.find((c) => c.patterns.some((p) => p.test(a)))?.service;
 }
 
+/** The most characters of a display name looked at (as the server). */
+const MAX_NAME_CHARS = 200;
+/** Most suffixes taken off one name (as the server). */
+const MAX_STRIPS = 8;
+
+/** A trailing "(...)" or "[...]" with no bracket of its kind inside, after at least one character. */
+function stripBracket(s: string): string {
+  const close = s.at(-1);
+  if (close !== ")" && close !== "]") return s;
+  const open = close === ")" ? "(" : "[";
+  const i = s.lastIndexOf(open);
+  if (i < 1) return s;
+  const inside = s.slice(i + 1, -1);
+  if (inside.includes(open) || inside.includes(close)) return s;
+  return s.slice(0, i).trim();
+}
+
+/** Everything from the first " via " on (any case, any white space), after at least one character. */
+function stripVia(s: string): string {
+  const i = s.slice(1).search(/\svia\s/iu);
+  return i < 0 ? s : s.slice(0, i + 1).trim();
+}
+
 /**
  * The person's name in a relay's display name: without "(via Google Docs)",
  * "(Jira)", "[GitHub]", "via LinkedIn" and the quotes some add ("'Anna' via
- * Group"); a trailing "[bot]" stays. The same rules as the server's count.
+ * Group"); a trailing "[bot]" stays. The same rules as the server's count,
+ * on the first 200 characters, in linear time.
  */
 export function stripRelaySuffix(name: string): string {
-  let s = name.trim();
-  for (;;) {
+  let s = Array.from(name.trim().slice(0, MAX_NAME_CHARS * 2))
+    .slice(0, MAX_NAME_CHARS)
+    .join("")
+    .trim();
+  for (let round = 0; round < MAX_STRIPS; round++) {
     const before = s;
     // "[bot]" and "(bot)" stay: they say the name is no person's.
-    if (!/[([]bot[)\]]$/iu.test(s)) s = s.replace(/^(.+?)\s*(?:\([^()]*\)|\[[^[\]]*\])$/u, "$1").trim();
-    s = s.replace(/^(.+?)\s+via\s.*$/iu, "$1").trim();
+    if (!/[([]bot[)\]]$/iu.test(s)) s = stripBracket(s);
+    s = stripVia(s);
     const q = s.match(/^(['"])(.*)\1$/u);
     if (q) s = q[2].trim();
-    if (s === before) return s;
+    if (s === before) break;
   }
+  return s;
 }
 
 /** Letters and digits only, lower case: "GitHub Actions" -> "githubactions". */

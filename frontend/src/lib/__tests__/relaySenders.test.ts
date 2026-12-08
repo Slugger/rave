@@ -59,8 +59,22 @@ describe("suffixes come off", () => {
     ["GitHub", "GitHub"],
     ["dependabot[bot]", "dependabot[bot]"],
     ["(only brackets)", "(only brackets)"],
+    ["Anna VIA Group", "Anna"],
+    ["Anna   via x via y", "Anna"],
+    ["\u212A\u212A via x", "\u212A\u212A"],
+    ["İİİ Anna via X", "İİİ Anna"],
   ])("%s -> %s", (name, person) => {
     expect(stripRelaySuffix(name)).toBe(person);
+  });
+
+  it("clips long names and stays fast", () => {
+    const started = performance.now();
+    expect(stripRelaySuffix(`A${" ".repeat(50_000)}B`)).toBe("A");
+    expect(stripRelaySuffix(`A${" ".repeat(50_000)}`)).toBe("A");
+    expect(Array.from(stripRelaySuffix(`Anna${" (x)".repeat(20_000)}`)).length).toBeLessThanOrEqual(200);
+    expect(stripRelaySuffix(`Anna${" via x".repeat(20_000)}`)).toBe("Anna");
+    expect(stripRelaySuffix(`${"a".repeat(50_000)} via`)).toBe("a".repeat(200));
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
 
