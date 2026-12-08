@@ -26,7 +26,7 @@ import { MessageListItem } from "./MessageListItem";
 import type { MessageHeader } from "@/types/message";
 import { SnoozeSheet } from "./SnoozeSheet";
 import { useRowSwipe } from "@/hooks/useSwipeActions";
-import { isDraftsFolder } from "./FolderTree";
+import { formatFolderName, isDraftsFolder } from "./FolderTree";
 import { useListScope, useListTitle } from "@/hooks/useFolderSources";
 import { QuickFilterChips } from "@/components/mail/QuickFilterChips";
 import { BulkActionBar } from "./BulkActionBar";
@@ -124,10 +124,12 @@ export function MessageList() {
   // editing, so the message can't be sent a second time from Drafts.
   const { data: outboxData } = useOutboxList();
   const inDrafts = isDraftsFolder(activeFolder);
-  // The trash and the spam folder can be emptied in one go.
+  // The trash and the spam folder can be emptied in one go. The count is the
+  // whole folder's, from the folder list: emptying takes all of it.
   const { data: foldersData } = useFolders();
   const activeFolderEntry = foldersData?.folders.find((f) => f.name === activeFolder);
-  const emptyKind = activeFolderEntry ? emptiableKind(activeFolderEntry) : null;
+  const emptyKind = activeFolderEntry ? emptiableKind(activeFolderEntry, foldersData?.folders) : null;
+  const folderTotal = activeFolderEntry?.total_count ?? 0;
   const [emptyOpen, setEmptyOpen] = useState(false);
   const scheduledDrafts = useMemo(() => {
     const out = new Map<number, Date>();
@@ -630,7 +632,9 @@ export function MessageList() {
       {!isTagView && (
         <QuickFilterChips
           trailing={
-            emptyKind && totalCount > 0 ? (
+            // Not while a year, an account or a quick filter narrows the list:
+            // the button would empty more than is shown (the folder's menu still can).
+            emptyKind && folderTotal > 0 && activeYear === null && activeSource === null && listFilters.length === 0 ? (
               <EmptyFolderButton folder={activeFolder} kind={emptyKind} onOpen={() => setEmptyOpen(true)} />
             ) : undefined
           }
@@ -639,7 +643,13 @@ export function MessageList() {
 
       {/* Empty trash / spam: its button is at the end of the quick filter row */}
       {!isTagView && emptyKind && (
-        <EmptyFolderDialog folder={activeFolder} kind={emptyKind} open={emptyOpen} onOpenChange={setEmptyOpen} />
+        <EmptyFolderDialog
+          folder={activeFolder}
+          label={formatFolderName(activeFolder)}
+          total={folderTotal}
+          open={emptyOpen}
+          onOpenChange={setEmptyOpen}
+        />
       )}
 
       {/* Non-blocking refetch indicator */}

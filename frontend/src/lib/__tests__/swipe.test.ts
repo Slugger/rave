@@ -204,4 +204,17 @@ describe("emptiableKind", () => {
     expect(emptiableKind({ name: "INBOX" })).toBeNull();
     expect(emptiableKind({ name: "Archive", attributes: ["\\Archive"] })).toBeNull();
   });
+
+  it("takes whole names only, not a leaf", () => {
+    expect(emptiableKind({ name: "Work/Trash" })).toBeNull();
+    expect(emptiableKind({ name: "INBOX.Junk" })).toBeNull();
+    expect(emptiableKind({ name: "[Gmail]/Trash" })).toBe("trash");
+  });
+
+  it("leaves a plain Trash alone when another folder is flagged \\Trash", () => {
+    const folders = [{ name: "Trash" }, { name: "Gelöscht", attributes: ["\\Trash"] }, { name: "Spam" }];
+    expect(emptiableKind(folders[0], folders)).toBeNull();
+    expect(emptiableKind(folders[1], folders)).toBe("trash");
+    expect(emptiableKind(folders[2], folders)).toBe("spam");
+  });
 });

@@ -40,6 +40,9 @@ interface FolderContextMenuProps {
   folderName: string;
   /** The trash or the spam folder: offers to empty it. */
   emptyKind?: "trash" | "spam" | null;
+  /** The folder's name as shown and its message count, for the empty dialog. */
+  folderLabel?: string;
+  folderTotal?: number;
   onRename: () => void;
   children: ReactNode;
   onDragOver?: (e: React.DragEvent) => void;
@@ -53,6 +56,8 @@ interface FolderContextMenuProps {
 export function FolderContextMenu({
   folderName,
   emptyKind,
+  folderLabel,
+  folderTotal = 0,
   onRename,
   children,
   onDragOver,
@@ -201,7 +206,12 @@ export function FolderContextMenu({
             <MailOpen className="size-3.5" />
             {markAllRead.isPending ? t("marking") : t("markAllRead")}
           </button>
-          {emptyKind && (
+          {demo && emptyKind && (
+            <DemoLockedMenuItem reason="lockedJobs" icon={<Trash2 className="size-3.5" />}>
+              {emptyKind === "trash" ? t("emptyTrash") : t("emptySpam")}
+            </DemoLockedMenuItem>
+          )}
+          {!demo && emptyKind && (
           <button
             type="button"
             onClick={() => {
@@ -268,7 +278,13 @@ export function FolderContextMenu({
       document.body,
       )}
       {emptyKind && (
-        <EmptyFolderDialog folder={folderName} kind={emptyKind} open={emptyOpen} onOpenChange={setEmptyOpen} />
+        <EmptyFolderDialog
+          folder={folderName}
+          label={folderLabel ?? folderName}
+          total={folderTotal}
+          open={emptyOpen}
+          onOpenChange={setEmptyOpen}
+        />
       )}
     </div>
   );

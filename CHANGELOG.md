@@ -52,6 +52,10 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **Empty trash / Empty spam**: only the flagged trash or spam folder (or a plain Trash, Spam or
+  Junk when none is flagged) can be emptied; the button hides while the list is narrowed, the
+  dialog names the folder and count and waits for the server, and the demo locks it. Deleting for
+  good falls back to `EXPUNGE` when a server refuses `UID EXPUNGE`.
 - **AI agents (MCP)**: `create_contact` and `update_contact` no longer remove another contact
   that has the same address (also one of a read-only address book); they are refused (409
   `CONTACT_ADDRESS_TAKEN`). `update_event` and `delete_event` no longer refuse nearly every
