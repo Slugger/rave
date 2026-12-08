@@ -128,6 +128,21 @@ pub fn due_reminders(conn: &Connection, from: i64, to: i64) -> Result<Vec<DueRem
     Ok(all)
 }
 
+/// Reminders pushed one by one per user and minute; the rest go as one
+/// "and N more" push (a server that sets thousands of alarms for the same
+/// minute must not hold up everyone else's reminders).
+pub const MAX_PUSHES_PER_TICK: usize = 20;
+
+/// What to push to one user this minute: the reminders not pushed before,
+/// at most [`MAX_PUSHES_PER_TICK`], and how many more there were. All of
+/// them count as pushed, so the rest do not fire later either.
+fn plan(fired: &mut Fired, user: &str, due: Vec<DueReminder>, now: i64) -> (Vec<DueReminder>, usize) {
+    let mut fresh: Vec<DueReminder> = due.into_iter().filter(|r| fired.first_time(user, r, now)).collect();
+    let more = fresh.len().saturating_sub(MAX_PUSHES_PER_TICK);
+    fresh.truncate(MAX_PUSHES_PER_TICK);
+    (fresh, more)
+}
+
 /// Reminders already pushed, so one never fires twice (overlapping windows
 /// after the clock steps back, an event seen again after an edit).
 #[derive(Default)]
@@ -183,12 +198,18 @@ pub fn spawn(pool: Arc<db::pool::DbPoolManager>) {
                         tracing::warn!(error = %e, "Calendar reminders could not be read");
                         Vec::new()
                     });
-                for r in due {
-                    if !fired.first_time(&user, &r, now) {
-                        continue;
-                    }
-                    if let Err(e) = push.push_reminder(&user, &r).await {
+                let (send, more) = plan(&mut fired, &user, due, now);
+                // This user's reminders at once, not one after another.
+                let pushes = send.iter().map(|r| push.push_reminder(&user, r));
+                for result in futures::future::join_all(pushes).await {
+                    if let Err(e) = result {
                         tracing::warn!(error = %e, "Calendar reminder push failed");
+                    }
+                }
+                if more > 0 {
+                    tracing::info!(more, "Calendar reminders over the per-minute cap: one summary push");
+                    if let Err(e) = push.push_more_reminders(&user, more, now).await {
+                        tracing::warn!(error = %e, "Calendar reminder summary push failed");
                     }
                 }
             }
@@ -292,6 +313,29 @@ mod tests {
         titles.sort();
         assert_eq!(titles, ["Other", "Planning"]);
         assert!(!due.iter().any(|d| d.id == "google:1:e1"), "the local copy wins");
+    }
+
+    #[test]
+    fn a_flood_of_reminders_is_capped_and_the_rest_never_fire() {
+        let r = |i: usize| DueReminder {
+            id: format!("task:1:{i}"),
+            ical_uid: None,
+            title: format!("T{i}"),
+            start: "2026-12-03T09:00:00Z".into(),
+            location: String::new(),
+            meeting_url: None,
+            minutes_before: 0,
+        };
+        let mut fired = Fired::default();
+        let due: Vec<DueReminder> = (0..3000).map(r).collect();
+        let (send, more) = plan(&mut fired, "u", due.clone(), 100);
+        assert_eq!((send.len(), more), (MAX_PUSHES_PER_TICK, 3000 - MAX_PUSHES_PER_TICK));
+        assert_eq!(send[0].title, "T0");
+        // Seen again (an overlapping window): nothing, not even the ones summed up.
+        assert_eq!(plan(&mut fired, "u", due, 160), (Vec::new(), 0));
+        // Another user is not held to this one's.
+        let (send, more) = plan(&mut fired, "v", (0..5).map(r).collect(), 160);
+        assert_eq!((send.len(), more), (5, 0));
     }
 
     #[test]

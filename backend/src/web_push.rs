@@ -649,6 +649,21 @@ impl WebPush {
         self.deliver(user_hash, &subs, &reminder_payload(r, sound)).await
     }
 
+    /// The reminders over the per-minute cap
+    /// ([`crate::calendar::reminders::MAX_PUSHES_PER_TICK`]) as one push:
+    /// "And N more reminders", opening the calendar.
+    pub async fn push_more_reminders(&self, user_hash: &str, more: usize, now: i64) -> Result<(), String> {
+        let subs = self.store.list(user_hash).await;
+        if subs.is_empty() {
+            return Ok(());
+        }
+        let (enabled, sound) = self.enabled_and_sound(user_hash).await;
+        if !enabled {
+            return Ok(());
+        }
+        self.deliver(user_hash, &subs, &more_reminders_payload(more, now, sound)).await
+    }
+
     /// A snoozed conversation is back (when notifications are on): "Snoozed:
     /// <subject>", opening the message where it now is.
     pub async fn push_snoozed(&self, user_hash: &str, group_id: &str, folder: &str, uid: Option<u32>, subject: &str) -> Result<(), String> {
@@ -943,6 +958,22 @@ fn reminder_payload(r: &crate::calendar::reminders::DueReminder, sound: bool) ->
         kind: Some("reminder".to_string()),
         start: Some(r.start.clone()),
         location: Some(clip_chars(&r.location, REMINDER_TEXT_CHARS)).filter(|l| !l.is_empty()),
+        unread: None,
+        silent: !sound,
+    }
+}
+
+fn more_reminders_payload(more: usize, now: i64, sound: bool) -> Payload {
+    Payload {
+        title: if more == 1 { "And 1 more reminder".to_string() } else { format!("And {more} more reminders") },
+        body: "Open the calendar and tasks to see them".to_string(),
+        tag: format!("rav-cal-more-{now}"),
+        hash: "#/calendar".to_string(),
+        icon: Some("/icon-calendar-192.png".to_string()),
+        badge: Some("/icon-badge-calendar.png".to_string()),
+        kind: Some("reminder".to_string()),
+        start: None,
+        location: None,
         unread: None,
         silent: !sound,
     }
@@ -1489,6 +1520,16 @@ mod tests {
         assert_eq!(p.tag, "rav-cal-ev-1-2026-12-03T09:00:00Z-10");
         assert_eq!(p.body, "In 10 min");
         assert!(serde_json::to_vec(&p).unwrap().len() < 3000, "fits a push message");
+    }
+
+    #[test]
+    fn reminders_over_the_cap_are_summed_up_in_one_push() {
+        let p = more_reminders_payload(2980, 1_800_000_000, true);
+        assert_eq!(p.title, "And 2980 more reminders");
+        assert_eq!(more_reminders_payload(1, 0, true).title, "And 1 more reminder");
+        assert_eq!((p.kind.as_deref(), p.start.as_deref(), p.hash.as_str()), (Some("reminder"), None, "#/calendar"));
+        assert!(p.tag.starts_with("rav-cal-more-"));
+        assert!(fit_native(&p).is_some());
     }
 
     #[test]
