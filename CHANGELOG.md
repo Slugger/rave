@@ -28,6 +28,9 @@ version may change configuration or behaviour. Details of each change are in
 - A tag's badge in the folder list counts its unread messages, like a folder's: a tagged message
   stops counting when it is read and counts again when marked unread (single, bulk, swipe and
   "Mark all as read"). Settings → Tags keeps the total.
+- Read/unread icons are the same everywhere: an open envelope marks a message read, a closed one
+  marks it unread (the reading pane's bar and the desktop bulk bar showed the opposite of the
+  phone's selection bar and the swipe actions).
 
 ### Fixed
 

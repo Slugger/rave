@@ -625,17 +625,18 @@ export function MessageActionBar() {
               variants={feedbackMotionProps}
               className="inline-flex"
             >
+              {/* The icon shows the action: a closed envelope marks unread, an open one read. */}
               {isSeen ? (
-                <MailOpen className="size-4" />
-              ) : (
                 <Mail className="size-4" />
+              ) : (
+                <MailOpen className="size-4" />
               )}
             </motion.span>
           </AnimatePresence>
         ) : isSeen ? (
-          <MailOpen className="size-4" />
-        ) : (
           <Mail className="size-4" />
+        ) : (
+          <MailOpen className="size-4" />
         )}
         <span className="hidden xl:inline">{isSeen ? t("unread") : t("read")}</span>
       </Button>

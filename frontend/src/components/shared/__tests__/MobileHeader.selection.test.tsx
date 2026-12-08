@@ -117,12 +117,19 @@ describe("selecting messages on a phone", () => {
     render(<Column />);
     select([1, 2]);
     // One of them is unread, so the bar offers Mark as read.
+    expect(screen.getByRole("button", { name: "Mark as read" }).querySelector("svg")?.getAttribute("class")).toContain("lucide-mail-open");
+    // The More menu offers the other one, with its own icon.
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: "Mark as unread" }).querySelector("svg")?.getAttribute("class")).toMatch(/lucide-mail(?!-open)/);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Mark as read" })));
     expect(flags).toHaveBeenCalledWith({ folder: "INBOX", uids: [1, 2], flags: ["\\Seen"], add: true });
     expect(useUiStore.getState().selectedMessageUids).toEqual([]);
 
     select([2, 3]);
     expect(screen.getByRole("button", { name: "Mark as unread" })).toBeTruthy();
+    // A closed envelope marks unread (an open one marks read), as everywhere.
+    expect(screen.getByRole("button", { name: "Mark as unread" }).querySelector("svg")?.getAttribute("class")).toMatch(/lucide-mail(?!-open)/);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Archive" })));
     expect(bulkMove).toHaveBeenCalledWith({ fromFolder: "INBOX", toFolder: "Archive", uids: [2, 3] });
   });

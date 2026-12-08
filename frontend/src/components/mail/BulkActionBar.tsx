@@ -137,7 +137,7 @@ export function BulkActionBar() {
             actionClass,
           )}
         >
-          <Mail className="size-4" />
+          <MailOpen className="size-4" />
         </button>
       </ActionTooltip>
 
@@ -152,7 +152,7 @@ export function BulkActionBar() {
             actionClass,
           )}
         >
-          <MailOpen className="size-4" />
+          <Mail className="size-4" />
         </button>
       </ActionTooltip>
 

@@ -67,6 +67,13 @@ describe("SwipeableRow", () => {
     expect(bg.dataset.armed).toBe("false");
   });
 
+  it("shows an open envelope under an unread row (Mark as read)", () => {
+    const { row } = setup();
+    swipe(row, [[260, 100]]);
+    const icons = [...document.querySelectorAll("svg")].map((i) => i.getAttribute("class") ?? "");
+    expect(icons.some((c) => c.includes("lucide-mail-open"))).toBe(true);
+  });
+
   it("swipe right past the threshold performs the right action and springs back", () => {
     const { row, onAction, content } = setup();
     swipe(row, [[215, 100], [370, 100]]);

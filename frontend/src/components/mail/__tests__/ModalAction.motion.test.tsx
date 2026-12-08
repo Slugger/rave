@@ -478,6 +478,24 @@ describe("Modal and action motion transitions", () => {
     expect(screen.queryByTestId("message-action-move-feedback-transition")).toBeNull();
   });
 
+  it("shows an open envelope for Mark as read and a closed one for Mark as unread", () => {
+    const icon = (name: string) => screen.getByRole("button", { name }).querySelector("svg")?.getAttribute("class") ?? "";
+    for (const mode of ["medium", "off"] as const) {
+      mockUiState.effectiveAnimationMode = mode;
+      setMessage(["\\Seen"]);
+      const { unmount, rerender } = render(<MessageActionBar />);
+      expect(icon("Mark as unread")).toMatch(/lucide-mail(?!-open)/);
+      setMessage([]);
+      rerender(<MessageActionBar />);
+      expect(icon("Mark as read")).toContain("lucide-mail-open");
+      unmount();
+    }
+    mockUiState.selectedMessageUids = [...mockBulkUids];
+    render(<BulkActionBar />);
+    expect(icon("Mark as read")).toContain("lucide-mail-open");
+    expect(icon("Mark as unread")).toMatch(/lucide-mail(?!-open)/);
+  });
+
   it("fades the BulkActionBar in (it replaces the header's content, so no exit) and keeps static off-mode path", () => {
     mockUiState.effectiveAnimationMode = "medium";
     mockUiState.selectedMessageUids = [...mockBulkUids];
