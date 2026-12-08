@@ -45,13 +45,15 @@ export function stripPlus(email: string): string {
  *
  * 1. an identity whose address is in To or Cc;
  * 2. the same with sub-addresses dropped (`anna+news@` → `anna@`);
- * 3. the identity of the connected account that fetched the message
+ * 3. one of the mailbox's own identities (your own domains) on the same domain
+ *    as an address in To or Cc: mail to `info@example.com` is answered from
+ *    `anna@example.com`, also when it came in through a fetched account
+ *    (forwarded to Gmail and fetched from there);
+ * 4. the identity of the connected account that fetched the message
  *    (`X-Rave-Fetched-From`): the one with the account's own address, else
  *    the account's first;
- * 4. an identity on the same domain as an address in To or Cc (mail to
- *    `info@example.com` is answered from `anna@example.com`), the mailbox's
- *    own identities before those of connected accounts;
- * 5. null: the compose window takes the default identity.
+ * 5. any identity on the same domain as an address in To or Cc;
+ * 6. null: the compose window takes the default identity.
  */
 export function replyIdentityId(
   message: ReplySource,
@@ -68,6 +70,18 @@ export function replyIdentityId(
   const plus = identities.find((i) => stripped.includes(stripPlus(i.email)));
   if (plus) return plus.id;
 
+  const domainOf = (email: string) => email.slice(email.lastIndexOf("@") + 1).trim().toLowerCase();
+  const domains = recipients.filter((r) => r.includes("@")).map(domainOf);
+  const sameDomain = (pool: Identity[]) => {
+    for (const domain of domains) {
+      const hit = pool.find((i) => domainOf(i.email) === domain);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  const ownDomain = sameDomain(identities.filter((i) => i.account_id == null));
+  if (ownDomain) return ownDomain.id;
+
   const fetchedFrom = message.raw_headers ? extractHeader(message.raw_headers, "X-Rave-Fetched-From") : null;
   if (fetchedFrom) {
     const account = accounts.find((a) => fetchedFromValue(a.name) === fetchedFrom);
@@ -82,12 +96,5 @@ export function replyIdentityId(
     }
   }
 
-  const domainOf = (email: string) => email.slice(email.lastIndexOf("@") + 1).trim().toLowerCase();
-  const domains = recipients.filter((r) => r.includes("@")).map(domainOf);
-  for (const domain of domains) {
-    const sameDomain = identities.filter((i) => domainOf(i.email) === domain);
-    const pick = sameDomain.find((i) => i.account_id == null) ?? sameDomain[0];
-    if (pick) return pick.id;
-  }
-  return null;
+  return sameDomain(identities)?.id ?? null;
 }

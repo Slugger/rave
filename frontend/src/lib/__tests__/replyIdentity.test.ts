@@ -43,6 +43,12 @@ describe("the identity a reply is sent from", () => {
     expect(replyIdentityId(message(["x@other.example", "team@gmail.example"]), identities, accounts)).toBe(3);
   });
 
+  it("prefers your own domain over the account that fetched it (forwarded to Gmail, fetched from there)", () => {
+    expect(replyIdentityId(message(["sales@example.com"], [], "X-Rave-Fetched-From: Gmail\r\n"), identities, accounts)).toBe(1);
+    // A connected account's domain does not win over the fetching account.
+    expect(replyIdentityId(message(["boss@work.example"], [], "X-Rave-Fetched-From: Gmail\r\n"), identities, accounts)).toBe(3);
+  });
+
   it("drops a sub-address when nothing matches exactly", () => {
     expect(stripPlus("Anna+News@Example.com")).toBe("anna@example.com");
     expect(replyIdentityId(message(["anna+shop@example.com"]), identities, accounts)).toBe(1);
