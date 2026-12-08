@@ -42,6 +42,13 @@ pub struct AutocompleteParams {
 }
 
 /// JSON body for `POST /api/contacts`.
+///
+/// With the `id` of an existing contact this is a full replace, not a patch:
+/// a field left out is its default (empty), so leaving out `phones`,
+/// `emails`, `addresses`, `birthday`, `company` or `notes` clears them on the
+/// contact (and on its card in an address book). Send the whole contact as
+/// `GET /api/contacts/{id}` returns it, changed where wanted; the web
+/// interface always does.
 #[derive(Deserialize)]
 pub struct CreateContactBody {
     pub id: Option<String>,
@@ -172,6 +179,8 @@ pub async fn list_contacts_handler(
 /// `POST /api/contacts`
 ///
 /// Creates or updates a contact. Generates a UUID for `id` if not provided.
+/// An update replaces the whole contact: fields left out of the body are
+/// cleared (see [`CreateContactBody`]).
 pub async fn create_contact_handler(
     Extension(session): Extension<SessionState>,
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
