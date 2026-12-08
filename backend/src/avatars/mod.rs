@@ -772,7 +772,7 @@ impl Default for Limits {
             display_wait: Duration::from_secs(3),
             delivery_wait: Duration::from_secs(120),
             lookup_timeout: Duration::from_secs(12),
-            per_hour: 300,
+            per_hour: 2000,
             cache_bytes: 32 * 1024 * 1024,
             prune_every: 50,
         }

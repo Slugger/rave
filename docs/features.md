@@ -244,7 +244,7 @@ Results are kept per user under the image cache: an image for 30 days, "none" fo
 when a lookup failed). BIMI logos and site icons are kept once per domain, for every address
 there; Gravatar per address. The cache is kept under 32 MB per user (the oldest entries go).
 Lookups are limited: one at a time per domain over the server (other addresses wait for its
-answer), six at a time over the server and two per user, and 300 new ones per user and hour
+answer), six at a time over the server and two per user, and 2,000 new ones per user and hour
 (and as many for new mail). A row whose lookup cannot start within a few seconds, or whose
 user's hourly lookups are used up, shows the letter, nothing is remembered and it is asked
 again on a later view. Gravatar and website icons tell those services about every sender you
