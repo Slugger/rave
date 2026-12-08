@@ -274,7 +274,7 @@ export const MessageListItem = memo(function MessageListItem({
           className="flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted-foreground/20"
         >
           {isFlagged ? (
-            <Star className="size-3.5 fill-primary text-primary" />
+            <Star className="size-3.5 fill-amber-400 text-amber-400" />
           ) : (
             <Star className="size-3.5 text-muted-foreground/40" />
           )}
@@ -294,13 +294,13 @@ export const MessageListItem = memo(function MessageListItem({
         )}
 
         {/* Sender */}
-        <span className={cn("w-32 shrink-0 truncate font-normal", isFlagged ? "text-primary" : "text-muted-foreground")}>{sender}</span>
+        <span className={cn("w-32 shrink-0 truncate font-normal", "text-muted-foreground")}>{sender}</span>
 
         {/* Separator */}
         <span className="shrink-0 text-muted-foreground/50">&middot;</span>
 
         {/* Subject */}
-        <span className={cn("min-w-0 flex-1 truncate", isFlagged && "text-primary")}>{subject}</span>
+        <span className={cn("min-w-0 flex-1 truncate")}>{subject}</span>
 
         {/* Thread count badge */}
         {isThread && (
@@ -328,7 +328,7 @@ export const MessageListItem = memo(function MessageListItem({
         )}
 
         {/* Date */}
-        <span className={cn("shrink-0 text-xs", isFlagged ? "text-primary" : "text-muted-foreground")}>
+        <span className={cn("shrink-0 text-xs", "text-muted-foreground")}>
           {formattedDate}
         </span>
       </div>,
@@ -423,7 +423,7 @@ export const MessageListItem = memo(function MessageListItem({
 
           {/* Subject, tags, star */}
           <div className="flex items-center gap-1.5">
-            <span className={cn("min-w-0 flex-1 truncate text-sm", isUnread ? "font-medium text-foreground" : "text-foreground/80", isFlagged && "text-primary")}>
+            <span className={cn("min-w-0 flex-1 truncate text-sm", isUnread ? "font-medium text-foreground" : "text-foreground/80")}>
               {subject}
             </span>
             <TagDots tags={message.tags} />
@@ -434,7 +434,7 @@ export const MessageListItem = memo(function MessageListItem({
               onClick={toggleStar}
               className="flex size-5 shrink-0 items-center justify-center"
             >
-              <Star className={cn("size-4", isFlagged ? "fill-primary text-primary" : "text-muted-foreground/40")} />
+              <Star className={cn("size-4", isFlagged ? "fill-amber-400 text-amber-400" : "text-muted-foreground/40")} />
             </button>
           </div>
 
@@ -500,10 +500,10 @@ export const MessageListItem = memo(function MessageListItem({
       {/* Top row: sender + date + star */}
       <div className="flex items-center gap-2 pl-6">
         {/* Sender name */}
-        <span className={cn("min-w-0 flex-1 truncate text-xs font-normal", isFlagged ? "text-primary" : "text-muted-foreground")}>{sender}</span>
+        <span className={cn("min-w-0 flex-1 truncate text-xs font-normal", "text-muted-foreground")}>{sender}</span>
 
         {/* Date */}
-        <span className={cn("shrink-0 text-xs font-normal", isFlagged ? "text-primary" : "text-muted-foreground")}>
+        <span className={cn("shrink-0 text-xs font-normal", "text-muted-foreground")}>
           {formattedDate}
         </span>
 
@@ -515,7 +515,7 @@ export const MessageListItem = memo(function MessageListItem({
           className="flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted-foreground/20"
         >
           {isFlagged ? (
-            <Star className="size-3.5 fill-primary text-primary" />
+            <Star className="size-3.5 fill-amber-400 text-amber-400" />
           ) : (
             <Star className="size-3.5 text-muted-foreground/40" />
           )}
@@ -540,7 +540,7 @@ export const MessageListItem = memo(function MessageListItem({
         </button>
 
         <span className="min-w-0 flex-1 truncate text-sm">
-          <span className={cn(isUnread ? "font-medium" : "font-normal", isFlagged ? "text-primary" : "text-foreground")}>
+          <span className={cn(isUnread ? "font-medium" : "font-normal", "text-foreground")}>
             {subject}
           </span>
           {message.snippet && (

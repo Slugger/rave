@@ -105,14 +105,14 @@ function SearchResultRow({
         <span className={cn(
           "min-w-0 flex-1 truncate text-sm",
           isUnread ? "font-semibold" : "font-medium",
-          isFlagged ? "text-primary" : "text-foreground",
+          "text-foreground",
         )}>
           <Highlighted text={sender} ranges={senderRanges} />
         </span>
         <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
           {formatFolderName(result.folder_name)}
         </span>
-        <span className={cn("shrink-0 text-xs", isFlagged ? "text-primary" : "text-muted-foreground")}>
+        <span className={cn("shrink-0 text-xs", "text-muted-foreground")}>
           {formattedDate}
         </span>
         {/* The row is a button, so the star is a span with the button role. */}
@@ -126,7 +126,7 @@ function SearchResultRow({
           }}
           className="flex size-5 shrink-0 items-center justify-center rounded-sm hover:bg-muted-foreground/20"
         >
-          <Star className={cn("size-3.5", isFlagged ? "fill-primary text-primary" : "text-muted-foreground/40")} />
+          <Star className={cn("size-3.5", isFlagged ? "fill-amber-400 text-amber-400" : "text-muted-foreground/40")} />
         </span>
       </div>
 
@@ -135,7 +135,7 @@ function SearchResultRow({
         <span className={cn(
           "min-w-0 flex-1 truncate text-sm",
           isUnread ? "font-medium" : "font-normal",
-          isFlagged ? "text-primary" : "text-foreground",
+          "text-foreground",
         )}>
           {result.subject ? <Highlighted text={result.subject} ranges={hl?.subject} /> : tm("noSubject")}
         </span>

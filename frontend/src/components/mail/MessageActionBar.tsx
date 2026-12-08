@@ -633,14 +633,14 @@ export function MessageActionBar() {
               className="inline-flex"
             >
               {isFlagged ? (
-                <Star className="size-4 fill-primary text-primary" />
+                <Star className="size-4 fill-amber-400 text-amber-400" />
               ) : (
                 <Star className="size-4" />
               )}
             </motion.span>
           </AnimatePresence>
         ) : isFlagged ? (
-          <Star className="size-4 fill-primary text-primary" />
+          <Star className="size-4 fill-amber-400 text-amber-400" />
         ) : (
           <Star className="size-4" />
         )}
@@ -719,7 +719,7 @@ export function MessageActionBar() {
             ? [
                 {
                   key: "star",
-                  icon: isFlagged ? <Star className="size-3.5 fill-primary text-primary" /> : <Star className="size-3.5" />,
+                  icon: isFlagged ? <Star className="size-3.5 fill-amber-400 text-amber-400" /> : <Star className="size-3.5" />,
                   label: starLabel,
                   onSelect: handleToggleStar,
                   shortcut: shortcutHint(bindings, "star"),
