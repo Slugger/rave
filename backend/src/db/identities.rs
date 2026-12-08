@@ -227,6 +227,18 @@ pub fn delete_identity(conn: &Connection, id: i64) -> Result<bool, String> {
     Ok(deleted > 0)
 }
 
+/// Whether this identity is a connected account's own address (the account's
+/// login, linked to it): it goes with the account, never on its own.
+pub fn is_account_own_address(conn: &Connection, id: i64) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM identities i JOIN fetch_accounts f ON f.id = i.account_id
+                       WHERE i.id = ?1 AND lower(f.username) = lower(i.email))",
+        params![id],
+        |r| r.get(0),
+    )
+    .map_err(|e| format!("Failed to check identity: {e}"))
+}
+
 /// The identity of a connected account's address: an identity with that
 /// address that belongs to no other account is linked to it, else one is
 /// created (named `name`). Returns its id.

@@ -6711,6 +6711,42 @@
             assert_eq!(status, StatusCode::BAD_REQUEST);
         }
 
+        /// A connected account's own address goes only with the account; its
+        /// aliases and the mailbox's addresses are deleted as usual.
+        #[tokio::test]
+        async fn an_accounts_own_address_is_not_deleted_on_its_own() {
+            let s = setup(MockSmtpClient::new(), true);
+            let body = r#"{"name":"Gmail","host":"imap.gmail.com","port":993,"security":"tls","username":"anna@gmail.com","password":"secret"}"#;
+            let (status, created) = call(s.app.clone(), "POST", "/api/fetch-accounts", a(&s), body).await;
+            assert_eq!(status, StatusCode::CREATED, "{created}");
+            let account = created["id"].as_i64().unwrap();
+            let (_, list) = call(s.app.clone(), "GET", "/api/identities", a(&s), "").await;
+            let own = list["identities"].as_array().unwrap().iter().find(|i| i["email"] == "anna@gmail.com").unwrap()["id"].as_i64().unwrap();
+
+            let (status, refused) = call(s.app.clone(), "DELETE", &format!("/api/identities/{own}"), a(&s), "").await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+            assert_eq!(refused["error"]["code"], "IDENTITY_ACCOUNT_ADDRESS");
+            let (_, list) = call(s.app.clone(), "GET", "/api/identities", a(&s), "").await;
+            assert!(list["identities"].as_array().unwrap().iter().any(|i| i["id"] == own));
+
+            // An alias of the account (a different address) can go.
+            let alias = identity(&s, "news@gmail.com").await;
+            let (status, moved) = call(s.app.clone(), "PUT", &format!("/api/identities/{alias}"), a(&s), &format!(r#"{{"account_id":{account}}}"#)).await;
+            assert_eq!((status, moved["account_id"].as_i64()), (StatusCode::OK, Some(account)), "{moved}");
+            let (status, _) = call(s.app.clone(), "DELETE", &format!("/api/identities/{alias}"), a(&s), "").await;
+            assert_eq!(status, StatusCode::OK);
+            // So can an address of the mailbox.
+            let mailbox = identity(&s, "anna@company.example").await;
+            let (status, _) = call(s.app.clone(), "DELETE", &format!("/api/identities/{mailbox}"), a(&s), "").await;
+            assert_eq!(status, StatusCode::OK);
+
+            // Once the account is removed (keeping its addresses), the address is the mailbox's and can go.
+            let (status, _) = call(s.app.clone(), "DELETE", &format!("/api/fetch-accounts/{account}?identity=keep&calendar=keep"), a(&s), "").await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, _) = call(s.app.clone(), "DELETE", &format!("/api/identities/{own}"), a(&s), "").await;
+            assert_eq!(status, StatusCode::OK);
+        }
+
         #[tokio::test]
         async fn a_rejected_login_is_not_saved() {
             let s = setup(MockSmtpClient::new().with_error(crate::smtp::error::SmtpError::AuthenticationFailed), true);

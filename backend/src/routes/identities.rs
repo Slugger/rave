@@ -222,16 +222,24 @@ pub async fn delete_identity_handler(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Path(id): Path<i64>,
 ) -> Result<Response, AppError> {
-    let (deleted, account) = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+    let outcome = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
+        // A connected account's own address goes only with the account.
+        if db::identities::is_account_own_address(conn, id)? {
+            return Ok(None);
+        }
         let account = crate::fetch::source::identity_account(conn, id)?;
         let deleted = db::identities::delete_identity(conn, id)?;
         if deleted && let Some(account) = &account {
             crate::fetch::source::reclassify(conn, &[account])?;
         }
-        Ok((deleted, account))
+        Ok(Some((deleted, account)))
     })
     .await
     .map_err(AppError::InternalError)?;
+    let Some((deleted, account)) = outcome else {
+        return Err(AppError::BadRequest("A connected account's own address is removed with the account".to_string())
+            .with_code(crate::error::codes::IDENTITY_ACCOUNT_ADDRESS));
+    };
     if deleted && account.is_some() {
         crate::realtime::sync::restart_source_backfill(&session.user_hash);
     }
