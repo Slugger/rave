@@ -3140,6 +3140,7 @@
     "confirmDelete": "Ta bort uppgiften?",
     "readOnly": "Du kan inte ändra uppgiften: listan är skrivskyddad.",
     "conflict": "Uppgiften ändrades samtidigt någon annanstans. Den senaste versionen visas; försök igen.",
+    "unreachable": "Det gick inte att nå uppgiftsservern. Försök igen om en stund.",
     "mailGone": "Mejlet finns inte längre kvar.",
     "mailUnknown": "Mejlets mapp är inte känd än; försök igen om en stund.",
     "makeTask": "Gör uppgift",

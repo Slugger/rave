@@ -3140,6 +3140,7 @@
     "confirmDelete": "Supprimer cette tâche ?",
     "readOnly": "Vous ne pouvez pas modifier cette tâche : sa liste est en lecture seule.",
     "conflict": "La tâche a été modifiée ailleurs en même temps. Sa dernière version est affichée ; réessayez.",
+    "unreachable": "Impossible de joindre le serveur de tâches. Réessayez dans un instant.",
     "mailGone": "L'e-mail n'existe plus.",
     "mailUnknown": "Le dossier de l'e-mail n'est pas encore connu ; réessayez dans un instant.",
     "makeTask": "Créer une tâche",

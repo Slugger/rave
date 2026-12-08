@@ -42,10 +42,13 @@ pub mod codes {
     pub const NEEDS_SCOPE: &str = "TASKS_NEEDS_SCOPE";
     pub const LIMIT: &str = "TASK_LIMIT";
     pub const SERVER: &str = "TASK_SERVER";
+    /// The task server could not be reached (no connection, or no answer in time).
+    pub const SERVER_UNREACHABLE: &str = "TASK_SERVER_UNREACHABLE";
     pub const DISCOVERY: &str = "TASKS_DISCOVERY";
 }
 
 pub fn task_error(e: TaskError) -> AppError {
+    use crate::calendar::http::codes as http_codes;
     match e {
         TaskError::NotFound => AppError::NotFound("No such task or list".to_string()),
         TaskError::ReadOnly => AppError::Status { status: StatusCode::FORBIDDEN, code: codes::READ_ONLY, message: "This list is read-only".to_string() },
@@ -63,6 +66,10 @@ pub fn task_error(e: TaskError) -> AppError {
             message: "Approve Google Tasks for this account at Google first".to_string(),
         },
         TaskError::Limit => AppError::Status { status: StatusCode::FORBIDDEN, code: codes::LIMIT, message: "Too many tasks".to_string() },
+        TaskError::Server(f) if matches!(f.code, http_codes::CONNECT | http_codes::TIMEOUT) => {
+            AppError::Status { status: StatusCode::BAD_GATEWAY, code: codes::SERVER_UNREACHABLE, message: "Couldn't reach the task server".to_string() }
+                .with_detail(f.code)
+        }
         TaskError::Server(f) => AppError::Status { status: StatusCode::BAD_GATEWAY, code: codes::SERVER, message: "The task server refused this".to_string() }
             .with_detail(f.code),
         TaskError::Google(e) => {
@@ -385,4 +392,21 @@ pub async fn set_google_list(
     }
     let view = google_view(&pool, &session.user_hash, account).await?;
     Ok(Json(serde_json::json!({ "tasks": view, "needs_scope": view.status.as_deref() == Some("needs_scope") })).into_response())
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use crate::calendar::http::{codes as http_codes, FetchFail};
+
+    fn code_of(e: TaskError) -> &'static str {
+        task_error(e).error_code()
+    }
+
+    #[test]
+    fn a_server_out_of_reach_is_not_a_refusal() {
+        assert_eq!(code_of(TaskError::Server(FetchFail::new(http_codes::CONNECT))), codes::SERVER_UNREACHABLE);
+        assert_eq!(code_of(TaskError::Server(FetchFail::new(http_codes::TIMEOUT))), codes::SERVER_UNREACHABLE);
+        assert_eq!(code_of(TaskError::Server(FetchFail::new(http_codes::HTTP_STATUS))), codes::SERVER);
+    }
 }

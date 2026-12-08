@@ -50,6 +50,7 @@ export function taskErrorMessage(err: unknown): string {
     if (err.code === "TASK_CONFLICT") return translate("tasks")("conflict");
     if (err.code === "TASK_READ_ONLY") return translate("tasks")("readOnly");
     if (err.code === "TASK_MAIL_GONE") return translate("tasks")("mailGone");
+    if (err.code === "TASK_SERVER_UNREACHABLE") return translate("tasks")("unreachable");
   }
   return errorMessage(err);
 }

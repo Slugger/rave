@@ -3140,6 +3140,7 @@
     "confirmDelete": "Deze taak verwijderen?",
     "readOnly": "Je kunt deze taak niet wijzigen: de lijst is alleen-lezen.",
     "conflict": "De taak is tegelijk ergens anders gewijzigd. De nieuwste versie wordt getoond; probeer het opnieuw.",
+    "unreachable": "De takenserver is niet bereikbaar. Probeer het zo opnieuw.",
     "mailGone": "De e-mail is er niet meer.",
     "mailUnknown": "De map van de e-mail is nog niet bekend; probeer het zo opnieuw.",
     "makeTask": "Taak maken",

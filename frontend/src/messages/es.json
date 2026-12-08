@@ -3140,6 +3140,7 @@
     "confirmDelete": "¿Eliminar esta tarea?",
     "readOnly": "No puedes cambiar esta tarea: su lista es de solo lectura.",
     "conflict": "La tarea se cambió en otro sitio al mismo tiempo. Se muestra su última versión; inténtalo de nuevo.",
+    "unreachable": "No se pudo conectar con el servidor de tareas. Inténtalo de nuevo en un momento.",
     "mailGone": "El correo ya no está.",
     "mailUnknown": "Aún no se conoce la carpeta del correo; inténtalo en un momento.",
     "makeTask": "Crear tarea",

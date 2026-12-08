@@ -3140,6 +3140,7 @@
     "confirmDelete": "Delete this task?",
     "readOnly": "You cannot change this task: its list is read-only.",
     "conflict": "The task was changed elsewhere at the same time. Its latest version is shown; try again.",
+    "unreachable": "Couldn't reach the task server. Try again in a moment.",
     "mailGone": "The email is no longer there.",
     "mailUnknown": "The email's folder is not known yet; try again in a moment.",
     "makeTask": "Make task",

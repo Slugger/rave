@@ -3140,6 +3140,7 @@
     "confirmDelete": "Poistetaanko tehtävä?",
     "readOnly": "Et voi muuttaa tehtävää: sen lista on vain luku.",
     "conflict": "Tehtävää muutettiin samaan aikaan muualla. Uusin versio näytetään; yritä uudelleen.",
+    "unreachable": "Tehtäväpalvelimeen ei saatu yhteyttä. Yritä hetken päästä uudelleen.",
     "mailGone": "Viestiä ei enää ole.",
     "mailUnknown": "Viestin kansio ei ole vielä tiedossa; yritä hetken päästä uudelleen.",
     "makeTask": "Tee tehtävä",

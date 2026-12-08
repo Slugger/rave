@@ -3140,6 +3140,7 @@
     "confirmDelete": "Diese Aufgabe löschen?",
     "readOnly": "Sie können diese Aufgabe nicht ändern: Ihre Liste ist schreibgeschützt.",
     "conflict": "Die Aufgabe wurde gleichzeitig anderswo geändert. Die neueste Fassung wird angezeigt; versuchen Sie es erneut.",
+    "unreachable": "Der Aufgabenserver ist nicht erreichbar. Versuchen Sie es gleich noch einmal.",
     "mailGone": "Die E-Mail ist nicht mehr vorhanden.",
     "mailUnknown": "Der Ordner der E-Mail ist noch nicht bekannt; versuchen Sie es gleich noch einmal.",
     "makeTask": "Aufgabe erstellen",

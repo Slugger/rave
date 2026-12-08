@@ -3140,6 +3140,7 @@
     "confirmDelete": "Slet opgaven?",
     "readOnly": "Du kan ikke ændre opgaven: listen er skrivebeskyttet.",
     "conflict": "Opgaven blev ændret et andet sted samtidig. Den seneste version vises; prøv igen.",
+    "unreachable": "Opgaveserveren kunne ikke nås. Prøv igen om lidt.",
     "mailGone": "E-mailen findes ikke længere.",
     "mailUnknown": "E-mailens mappe kendes ikke endnu; prøv igen om lidt.",
     "makeTask": "Lav opgave",

@@ -3140,6 +3140,7 @@
     "confirmDelete": "Eliminare questa attività?",
     "readOnly": "Non puoi modificare questa attività: il suo elenco è di sola lettura.",
     "conflict": "L'attività è stata modificata altrove nello stesso momento. Viene mostrata l'ultima versione; riprova.",
+    "unreachable": "Impossibile raggiungere il server delle attività. Riprova tra poco.",
     "mailGone": "L'email non esiste più.",
     "mailUnknown": "La cartella dell'email non è ancora nota; riprova tra poco.",
     "makeTask": "Crea attività",

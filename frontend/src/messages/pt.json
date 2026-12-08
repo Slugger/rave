@@ -3140,6 +3140,7 @@
     "confirmDelete": "Excluir esta tarefa?",
     "readOnly": "Você não pode alterar esta tarefa: a lista é somente leitura.",
     "conflict": "A tarefa foi alterada em outro lugar ao mesmo tempo. A versão mais recente é exibida; tente de novo.",
+    "unreachable": "Não foi possível acessar o servidor de tarefas. Tente novamente em instantes.",
     "mailGone": "O e-mail não existe mais.",
     "mailUnknown": "A pasta do e-mail ainda não é conhecida; tente de novo em instantes.",
     "makeTask": "Criar tarefa",
