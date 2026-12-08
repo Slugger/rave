@@ -3192,6 +3192,19 @@
     "linksBack": "Die Aufgabe verweist zurück auf diese E-Mail.",
     "created": "Aufgabe erstellt",
     "show": "Anzeigen",
+    "search": "Aufgaben durchsuchen",
+    "searchHeading": "Suchergebnisse",
+    "searchEmpty": "Keine Aufgaben gefunden",
+    "searchCount": "{count, plural, one {# Aufgabe gefunden} other {# Aufgaben gefunden}}",
+    "searchLimit": "Die ersten {count} gefundenen Aufgaben. Weitere Wörter grenzen die Suche ein.",
+    "source": {
+      "google": "Google Tasks: {account}",
+      "caldav": "CalDAV: {account}",
+      "readOnly": "schreibgeschützt",
+      "readOnlyHint": "Schreibgeschützt: Der Server erlaubt keine Änderungen an dieser Liste.",
+      "kept": "behalten",
+      "keptHint": "In Rave behalten: wird nicht mehr mit dem Konto synchronisiert"
+    },
     "detach": {
       "legend": "Was mit den Aufgaben in Rave geschieht",
       "keep": "Aufgaben in Rave behalten",

@@ -3192,6 +3192,19 @@
     "linksBack": "De taak linkt terug naar deze e-mail.",
     "created": "Taak gemaakt",
     "show": "Tonen",
+    "search": "Taken zoeken",
+    "searchHeading": "Zoekresultaten",
+    "searchEmpty": "Geen taken gevonden",
+    "searchCount": "{count, plural, one {# taak gevonden} other {# taken gevonden}}",
+    "searchLimit": "De eerste {count} gevonden taken. Voeg woorden toe om de zoekopdracht te verfijnen.",
+    "source": {
+      "google": "Google Tasks: {account}",
+      "caldav": "CalDAV: {account}",
+      "readOnly": "alleen-lezen",
+      "readOnlyHint": "Alleen-lezen: de server staat geen wijzigingen aan deze lijst toe.",
+      "kept": "bewaard",
+      "keptHint": "Bewaard in Rave: wordt niet meer met het account gesynchroniseerd"
+    },
     "detach": {
       "legend": "Wat er met de taken in Rave gebeurt",
       "keep": "De taken in Rave houden",

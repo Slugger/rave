@@ -63,6 +63,12 @@ version may change configuration or behaviour. Details of each change are in
   address-book icon with book and account as tooltip, and the full card names the book under the
   name, read-only books with a lock.
 
+- **Tasks: search and list origins**: a search above the lists (× and Escape clear it) finds
+  words in the title or notes across all lists, open tasks first, each hit with its list, due
+  date and done state, and opens the task in its list (`GET /api/tasks?q=`, at most 200 hits).
+  Account headings show Google's G or a calendar icon with the account as tooltip; read-only
+  lists show a lock and kept (detached) lists a "kept" badge.
+
 ### Fixed
 
 - **Empty trash / Empty spam**: only the flagged trash or spam folder (or a plain Trash, Spam or

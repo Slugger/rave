@@ -3192,6 +3192,19 @@
     "linksBack": "L'attività rimanda a questa email.",
     "created": "Attività creata",
     "show": "Mostra",
+    "search": "Cerca attività",
+    "searchHeading": "Risultati della ricerca",
+    "searchEmpty": "Nessuna attività trovata",
+    "searchCount": "{count, plural, one {# attività trovata} other {# attività trovate}}",
+    "searchLimit": "Le prime {count} attività trovate. Aggiungi parole per restringere la ricerca.",
+    "source": {
+      "google": "Google Tasks: {account}",
+      "caldav": "CalDAV: {account}",
+      "readOnly": "sola lettura",
+      "readOnlyHint": "Sola lettura: il server non consente di modificare questo elenco.",
+      "kept": "conservato",
+      "keptHint": "Conservato in Rave: non più sincronizzato con l'account"
+    },
     "detach": {
       "legend": "Cosa succede alle attività in Rave",
       "keep": "Mantieni le attività in Rave",

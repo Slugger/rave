@@ -2000,6 +2000,7 @@ async fn list_tasks(ctx: &ToolCtx, a: ListTasksArgs) -> Result<ToolOutput, ToolE
         status: Some(a.status.unwrap_or_else(|| "open".to_string())),
         due_from: a.due_from,
         due_to: a.due_to,
+        q: None,
     };
     let v = answer(routes::tasks::list_tasks(Extension(ctx.session.clone()), pool(), Query(q)).await).await?;
     let all = v["tasks"].as_array().cloned().unwrap_or_default();

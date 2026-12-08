@@ -3192,6 +3192,19 @@
     "linksBack": "The task links back to this email.",
     "created": "Task made",
     "show": "Show",
+    "search": "Search tasks",
+    "searchHeading": "Search results",
+    "searchEmpty": "No tasks found",
+    "searchCount": "{count, plural, one {# task found} other {# tasks found}}",
+    "searchLimit": "The first {count} tasks found. Add words to narrow the search.",
+    "source": {
+      "google": "Google Tasks: {account}",
+      "caldav": "CalDAV: {account}",
+      "readOnly": "read-only",
+      "readOnlyHint": "Read-only: the server does not let you change this list.",
+      "kept": "kept",
+      "keptHint": "Kept in Rave: no longer synced with the account"
+    },
     "detach": {
       "legend": "What happens to the tasks in Rave",
       "keep": "Keep the tasks in Rave",

@@ -3192,6 +3192,19 @@
     "linksBack": "A tarefa tem um link para este e-mail.",
     "created": "Tarefa criada",
     "show": "Ver",
+    "search": "Pesquisar tarefas",
+    "searchHeading": "Resultados da pesquisa",
+    "searchEmpty": "Nenhuma tarefa encontrada",
+    "searchCount": "{count, plural, one {# tarefa encontrada} other {# tarefas encontradas}}",
+    "searchLimit": "As primeiras {count} tarefas encontradas. Adicione palavras para refinar a pesquisa.",
+    "source": {
+      "google": "Google Tasks: {account}",
+      "caldav": "CalDAV: {account}",
+      "readOnly": "somente leitura",
+      "readOnlyHint": "Somente leitura: o servidor não permite alterar esta lista.",
+      "kept": "mantida",
+      "keptHint": "Mantida no Rave: não é mais sincronizada com a conta"
+    },
     "detach": {
       "legend": "O que acontece com as tarefas no Rave",
       "keep": "Manter as tarefas no Rave",

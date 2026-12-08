@@ -3192,6 +3192,19 @@
     "linksBack": "Oppgaven lenker tilbake til e-posten.",
     "created": "Oppgaven er opprettet",
     "show": "Vis",
+    "search": "Søk i oppgaver",
+    "searchHeading": "Søkeresultater",
+    "searchEmpty": "Fant ingen oppgaver",
+    "searchCount": "{count, plural, one {# oppgave funnet} other {# oppgaver funnet}}",
+    "searchLimit": "De første {count} oppgavene som ble funnet. Legg til ord for å snevre inn søket.",
+    "source": {
+      "google": "Google Tasks: {account}",
+      "caldav": "CalDAV: {account}",
+      "readOnly": "skrivebeskyttet",
+      "readOnlyHint": "Skrivebeskyttet: serveren lar deg ikke endre listen.",
+      "kept": "beholdt",
+      "keptHint": "Beholdt i Rave: synkroniseres ikke lenger med kontoen"
+    },
     "detach": {
       "legend": "Hva som skjer med oppgavene i Rave",
       "keep": "Behold oppgavene i Rave",

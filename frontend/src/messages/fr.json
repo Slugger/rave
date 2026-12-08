@@ -3192,6 +3192,19 @@
     "linksBack": "La tâche renvoie à cet e-mail.",
     "created": "Tâche créée",
     "show": "Afficher",
+    "search": "Rechercher des tâches",
+    "searchHeading": "Résultats de la recherche",
+    "searchEmpty": "Aucune tâche trouvée",
+    "searchCount": "{count, plural, one {# tâche trouvée} other {# tâches trouvées}}",
+    "searchLimit": "Les {count} premières tâches trouvées. Ajoutez des mots pour affiner la recherche.",
+    "source": {
+      "google": "Google Tasks : {account}",
+      "caldav": "CalDAV : {account}",
+      "readOnly": "lecture seule",
+      "readOnlyHint": "Lecture seule : le serveur ne permet pas de modifier cette liste.",
+      "kept": "conservée",
+      "keptHint": "Conservée dans Rave : n'est plus synchronisée avec le compte"
+    },
     "detach": {
       "legend": "Ce que deviennent les tâches dans Rave",
       "keep": "Garder les tâches dans Rave",

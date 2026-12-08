@@ -3192,6 +3192,19 @@
     "linksBack": "Uppgiften länkar tillbaka till mejlet.",
     "created": "Uppgiften skapad",
     "show": "Visa",
+    "search": "Sök uppgifter",
+    "searchHeading": "Sökresultat",
+    "searchEmpty": "Inga uppgifter hittades",
+    "searchCount": "{count, plural, one {# uppgift hittades} other {# uppgifter hittades}}",
+    "searchLimit": "De första {count} uppgifterna som hittades. Lägg till ord för att smalna av sökningen.",
+    "source": {
+      "google": "Google Tasks: {account}",
+      "caldav": "CalDAV: {account}",
+      "readOnly": "skrivskyddad",
+      "readOnlyHint": "Skrivskyddad: servern låter dig inte ändra listan.",
+      "kept": "sparad",
+      "keptHint": "Sparad i Rave: synkas inte längre med kontot"
+    },
     "detach": {
       "legend": "Vad som händer med uppgifterna i Rave",
       "keep": "Behåll uppgifterna i Rave",
