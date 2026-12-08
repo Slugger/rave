@@ -10,20 +10,21 @@ Thunderbird do: one account, several services.
 
 Settings → My account → **Accounts** is one page:
 
-- **Addresses** (on top, from two addresses or one connected account): every address you send
-  from, with ★ for the default and its sender name, where its mail arrives (*Receives in*: the
-  mailbox, a connected account, or — when that account's receiving is off), how it goes out
-  (*Sends via*: `via Gmail`, `via smtp.mailgun.org (user)`, `via this server`, or a red
-  `cannot send yet`), the first words of its signature and its Reply-To. The address opens its
-  form and the route its *Send through* form, in place. On phones each row takes two lines.
-  **Add address** here is the one place addresses are added while the overview shows; its form
+- **Addresses** (on top): the one place addresses are managed. Every address you send from, with
+  ★ for the default and its sender name, where its mail arrives (*Receives in*: the mailbox, a
+  connected account, or — when that account's receiving is off), how it goes out (*Sends via*:
+  `via Gmail`, `via smtp.mailgun.org (user)`, `via this server`, or a red `cannot send yet`), the
+  first words of its signature and its Reply-To. The address opens its form (name, signature,
+  Reply-To, *Receives in*, default, and **Delete**, which asks first) and the route its *Send
+  through* form, in place. On phones each row takes two lines. **Add address** adds one; its form
   (and an address's) asks where the mail arrives (*Receives in*: the mailbox or a connected
-  account), which decides the card it is listed on. A connected account's own address stays with
-  the account.
-- **Mailbox** (the first card): the mailbox you sign in to Rave with, and its addresses and
-  aliases (those that belong to no connected account), with links to Sign-in, Security, Filters,
-  Vacation and Server → Status (storage). Its *Add address* shows only while there is no overview
-  (one address and no connected account).
+  account), which decides the card that counts it. The default address cannot be deleted (make
+  another one the default first), and a connected account's own address stays with the account:
+  it has no *Delete* and goes when the account is removed.
+- **Mailbox** (the first card): the mailbox you sign in to Rave with, with links to Sign-in,
+  Security, Filters, Vacation and Server → Status (storage). Its summary counts its addresses and
+  aliases (those that belong to no connected account) and how many leave by another route
+  (`3 addresses · 3 via Mailgun`); the count is a link to the table on top.
 - **Connected accounts**: a card per other account (Gmail, a Google Workspace account,
   Outlook.com, a work account, ...) with its services:
   - **Mail, receive**: Rave fetches new mail from the account into this mailbox, also while no Rave
@@ -31,18 +32,19 @@ Settings → My account → **Accounts** is one page:
     mail at the source and teaches the source's spam filter what you mark as spam here.
   - **Mail, send**: the account's login may be used for sending; its own addresses go out
     through the account's SMTP server with the same sign-in.
-  - **Addresses**: the account's addresses (made from its address when the account is added),
-    each with its name, signature, Reply-To and route. Another one (an alias at the provider) is
-    added in the overview with *Receives in* set to the account, or an existing address is moved
-    there; while *Send* is on it goes out through the account like the account's own address
-    (unless it has a route of its own), otherwise it gets no route until one is chosen.
+  - **Addresses**: counted in the card's summary (a link to the table on top, where they are
+    edited); the account's own address is made from it when the account is added. Another one
+    (an alias at the provider) is added in the table with *Receives in* set to the account, or an
+    existing address is moved there; while *Send* is on it goes out through the account like the
+    account's own address (unless it has a route of its own), otherwise it gets no route until
+    one is chosen.
   - **Calendar**: for Google accounts, the account's calendars (see
     [google-calendar.md](google-calendar.md)), with the same Google sign-in. Calendars of other
     providers (CalDAV) and contacts are marked *coming later*.
 - **Outgoing servers**: the SMTP servers addresses send through (Mailgun, SendGrid, Amazon SES or
   any other host), one card per host and login, made from the addresses' *Send through* settings
   (nothing is stored for them: each address keeps its own login). A card lists the addresses that
-  use it, as links to them.
+  use it, as links to their rows in the table.
 
 An address always lives under the account where its mail arrives (`identities.account_id`; the
 mailbox when none), whatever it sends through: a Gmail alias that goes out through Mailgun stays on
@@ -503,7 +505,7 @@ it is saved. Turned off, every route through the account goes (its own addresses
 address routed through it); the card lists those addresses and asks first, and the answer names
 them (`unrouted`).
 
-For any address, the route chip on its row (or in the Addresses overview) opens *Send through*,
+For any address, the route chip on its row in the Addresses table opens *Send through*,
 which picks how mail goes out:
 
 - **This server's mail server (default)**: `SMTP_HOST` with your own login, as before. Only offered
@@ -592,7 +594,7 @@ and point `TLS_CA_CERT_PATH` at it or at the CA that signed it.
 
 ## Reply-To
 
-Every identity can have a Reply-To (on its row under its account, or from the Addresses overview). It is
+Every identity can have a Reply-To (set in its form in the Addresses table). It is
 added to mail sent as that identity on every send path, and to the copy saved in Sent.
 
 ## One identity per address, and replies

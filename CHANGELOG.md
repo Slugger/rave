@@ -20,6 +20,11 @@ version may change configuration or behaviour. Details of each change are in
   off for the server; never in the demo. No migration: the settings are kept in `user_meta`.
 - **A long subject unfolds**: the reading pane shows a subject in two lines at most; a tap or click on a
   cut-off one shows all of it, and another folds it again.
+- **Selecting messages without the list jumping, and with the mouse**: the bar with the selection's
+  actions takes the place of the list's header (on phones, of the top bar) at the same height
+  instead of appearing above the list. Without sender circles every row has a checkbox at its left
+  edge, with them the circle shows a faint check on hover; a click adds the row, Shift-click the
+  range from the last one, and the tooltip says so.
 - **Contacts from CalDAV accounts (CardDAV), both ways** ([calendar.md](docs/calendar.md)): a
   *Sync contacts* switch on the account's card finds its address books (iCloud, Fastmail,
   Nextcloud, Radicale, Baïkal...) with the same app password. Cards with an email address become
@@ -54,6 +59,13 @@ version may change configuration or behaviour. Details of each change are in
 - **Address books one by one**: each address book on the account's card has its own switch (off: listed,
   not synced, its contacts leave Rave; on: synced at once).
   `PUT /api/calendar/caldav/{id}/books/{book}`; migration V100.
+- A contact of Rave's own that a card takes over (same address) gets its own fields back when the
+  card goes away, its address book is switched off or the account's contacts are turned off; a
+  read-only address book does not take one over (it would no longer be editable). Migration V102.
+- A change to a contact whose card was changed elsewhere meanwhile writes only the fields changed
+  in Rave on the fresh card, so the other changes stay.
+- Cards are read with at most 50 email addresses, phone numbers and postal addresses each and a
+  note of at most 10,000 characters; what is not changed in Rave stays on the card as it is.
 - Contacts synced by an earlier version are read again from their stored vCards at the next sync
   (nothing is fetched), so kinds, photos, birthdays and postal addresses are filled in; migration
   V101.
@@ -86,6 +98,18 @@ version may change configuration or behaviour. Details of each change are in
 - A contact from an address book shows the book's name (its account too when two accounts have a
   book of that name), the full text as its tooltip.
 - The calendar & contacts account's texts are translated into German.
+
+### Fixed
+
+- **Junk in the reading pane** now uses the server's detected junk folder, including folders named
+  `Junk`, and reports a move failure instead of displaying a premature success message.
+- **Contacts from address books**: a contact of Rave's own that a card took over is Rave's own
+  again, with its own address, as soon as the card's first address changes (it could keep the
+  card's address after the card was gone); changes made in Rave while it was linked are kept when
+  the card lets go. Changing a card with more than 50 addresses, phones or postal addresses, or
+  with over-long values, no longer drops the ones Rave does not show, and a long note is no longer
+  cut when something else changes. A note of Rave's own contacts is no longer cut at 10,000
+  characters.
 
 ## [0.8.2] – 2026-12-07
 

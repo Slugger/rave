@@ -155,9 +155,8 @@ describe("Accounts", () => {
     expect(within(g).getAllByTestId("service-chip").map((c) => c.textContent)).toEqual(["Receiving", "Sending", "Calendar"]);
     expect(within(g).getByTestId("account-status").textContent).toMatch(/3 messages today/);
     expect(g.querySelector('[data-provider="google"]')).not.toBeNull();
-    // Its address, not the mailbox's own, with its signature's first words.
-    expect(within(g).getByText("Anna <anna@gmail.com>")).toBeDefined();
-    expect(within(g).getByText(/Signature: \/Anna/)).toBeDefined();
+    // Its address counted (listed in the table on top), not the mailbox's own.
+    expect(within(g).getByTestId("address-summary").textContent).toMatch(/^1 address/);
     expect(within(g).queryByText(/anna@here.example/)).toBeNull();
     // Its Google calendar, linked to the same account.
     expect(within(g).getByRole("switch", { name: "Calendar" }).getAttribute("aria-checked")).toBe("true");
@@ -621,7 +620,7 @@ describe("Accounts", () => {
     const g = await card("Gmail");
     expect(within(g).getAllByTestId("service-chip").map((c) => c.textContent)).toEqual(["Tar emot", "Skickar", "Kalender"]);
     expect(within(g).getByText(/3 meddelanden i dag/)).toBeDefined();
-    expect(within(g).getByText("Adresser")).toBeDefined();
+    expect(within(g).getByTestId("address-summary").textContent).toMatch(/^1 adress/);
     expect(within(g).getByText("Kommer senare")).toBeDefined();
     const d = await card("Work");
     expect(within(d).getByText(/Hämtad e-post läggs direkt i den här mappen/)).toBeDefined();
@@ -683,27 +682,84 @@ describe("Accounts", () => {
       expect(server.textContent).toContain("smtp.mailgun.org · login postmaster@mg.example");
       expect(within(server).getByTestId("used-by").textContent).toBe("Used by:info@here.example,news@gmail.com");
       expect(screen.getAllByRole("article", { name: "Mailgun" })).toHaveLength(1);
-      // Following a link opens the card the address lives in.
+      // Following a link points at the address's row in the table on top; no card opens for it.
       const g = await closedCard("Gmail");
       expect(isOpen(g)).toBe(false);
       fireEvent.click(within(server).getByRole("button", { name: "news@gmail.com" }));
-      await waitFor(() => expect(isOpen(g)).toBe(true));
-      expect(document.getElementById("address-13")).not.toBeNull();
+      const row = document.getElementById("address-13")!;
+      expect(screen.getByTestId("accounts-overview").contains(row)).toBe(true);
+      await waitFor(() => expect(row.classList.contains("settings-flash")).toBe(true));
+      expect(isOpen(g)).toBe(false);
     });
 
-    it("keeps an alias under its own account, with a chip for the route it leaves by", async () => {
+    it("counts an alias on its own account's card and manages it in the table, with a chip for its route", async () => {
       renderIt();
       const g = await card("Gmail");
-      const row = within(g).getAllByTestId("identity-row").find((r) => r.textContent?.includes("news@gmail.com"))!;
-      expect(within(row).getByTestId("route-chip").textContent).toBe("via Mailgun");
+      // The card counts its addresses; they are listed only in the table on top.
       expect(within(g).getByTestId("address-summary").textContent).toMatch(/2 addresses.*1 via Mailgun/);
-      // Not under the mailbox.
+      expect(within(g).queryByText(/news@gmail.com/)).toBeNull();
       const m = await card("Mailbox");
-      expect(within(m).queryByText(/news@gmail.com/)).toBeNull();
-      expect(within(m).getAllByTestId("identity-row")).toHaveLength(2);
+      expect(within(m).getByTestId("address-summary").textContent).toMatch(/2 addresses.*1 via Mailgun/);
+      expect(within(m).queryByText(/info@here.example/)).toBeNull();
+      const row = rowOf("news@gmail.com");
+      expect(row.textContent).toContain("Gmail");
+      expect(within(row).getByTestId("route-chip").textContent).toBe("via Mailgun");
       // The chip opens the Send-through form in place.
       fireEvent.click(within(row).getByTestId("route-chip"));
-      expect(within(row).getByTestId("send-through")).toBeDefined();
+      expect(within(screen.getByTestId("accounts-overview")).getByTestId("send-through")).toBeDefined();
+    });
+
+    it("links a card's address count to the table on top", async () => {
+      renderIt();
+      const g = await card("Gmail");
+      const link = within(g).getByRole("button", { name: /2 addresses.*Show in the address table/ });
+      fireEvent.click(link);
+      const section = document.getElementById("setting-accounts-overview")!;
+      expect(section.contains(screen.getByTestId("accounts-overview"))).toBe(true);
+      await waitFor(() => expect(section.classList.contains("settings-flash")).toBe(true));
+    });
+
+    it("deletes an address from its form in the table, after asking", async () => {
+      api.del.mockResolvedValue({ status: "deleted" });
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      try {
+        renderIt();
+        await screen.findByTestId("accounts-overview");
+        fireEvent.click(within(rowOf("info@here.example")).getByRole("button", { name: "Edit info@here.example" }));
+        const form = screen.getByTestId("identity-form");
+        fireEvent.click(within(form).getByRole("button", { name: "Delete info@here.example" }));
+        expect(confirm).toHaveBeenCalledWith(expect.stringContaining("info@here.example"));
+        await waitFor(() => expect(api.del).toHaveBeenCalledWith("/identities/12"));
+        await waitFor(() => expect(screen.queryByTestId("identity-form")).toBeNull());
+        // An alias of a connected account is deleted the same way.
+        fireEvent.click(within(rowOf("news@gmail.com")).getByRole("button", { name: "Edit news@gmail.com" }));
+        fireEvent.click(within(screen.getByTestId("identity-form")).getByRole("button", { name: "Delete news@gmail.com" }));
+        await waitFor(() => expect(api.del).toHaveBeenCalledWith("/identities/13"));
+      } finally {
+        confirm.mockRestore();
+      }
+    });
+
+    it("keeps the default address and a connected account's own address", async () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      try {
+        renderIt();
+        await screen.findByTestId("accounts-overview");
+        // The default: the button says why, and nothing is asked or deleted.
+        fireEvent.click(within(rowOf("anna@here.example")).getByRole("button", { name: "Edit anna@here.example" }));
+        const button = within(screen.getByTestId("identity-form")).getByRole("button", { name: "Delete anna@here.example" });
+        expect(button.getAttribute("aria-disabled")).toBe("true");
+        expect(button.getAttribute("title")).toBe("Cannot delete default identity");
+        fireEvent.click(button);
+        expect(toast.error).toHaveBeenCalledWith("Cannot delete the default identity");
+        // The account's own address goes with the account: no Delete.
+        fireEvent.click(within(rowOf("anna@gmail.com")).getByRole("button", { name: "Edit anna@gmail.com" }));
+        expect(within(screen.getByTestId("identity-form")).queryByRole("button", { name: /Delete/ })).toBeNull();
+        expect(confirm).not.toHaveBeenCalled();
+        expect(api.del).not.toHaveBeenCalled();
+      } finally {
+        confirm.mockRestore();
+      }
     });
 
     it("says an address cannot send yet when this server has no outgoing server", async () => {
@@ -805,11 +861,11 @@ describe("Accounts", () => {
       expect(isOpen(m)).toBe(false);
       act(() => useSettingsTarget.getState().request("setting-mailbox"));
       await waitFor(() => expect(isOpen(m)).toBe(true));
-      // An address row inside an account's card.
+      // An address is a row of the table on top: no card has to open for it.
       const g = await closedCard("Gmail");
       act(() => useSettingsTarget.getState().request("address-10"));
-      await waitFor(() => expect(isOpen(g)).toBe(true));
-      expect(document.getElementById("address-10")).not.toBeNull();
+      expect(screen.getByTestId("accounts-overview").contains(document.getElementById("address-10"))).toBe(true);
+      expect(isOpen(g)).toBe(false);
     });
 
     it("works without storage", async () => {
@@ -841,15 +897,17 @@ describe("Accounts", () => {
       identities = [...mailboxIdentities, gmailIdentity];
     });
 
-    it("shows the mailbox first, its own addresses and links to where the rest lives", async () => {
+    it("shows the mailbox first, counts its own addresses and links to where the rest lives", async () => {
       renderIt();
       const articles = await screen.findAllByRole("article");
       expect(articles[0].getAttribute("aria-label")).toBe("Mailbox");
       const m = await card("Mailbox");
       expect(within(m).getByText("Server: mail.here.example")).toBeDefined();
-      expect(within(m).getAllByTestId("identity-row")).toHaveLength(2);
+      // Counted, not listed: the table on top is where addresses are managed.
+      expect(within(m).getByTestId("address-summary").textContent).toMatch(/^2 addresses/);
+      expect(within(m).queryByText(/info@here.example/)).toBeNull();
+      expect(within(m).queryByRole("button", { name: /^Edit / })).toBeNull();
       expect(within(m).queryByText(/anna@gmail.com/)).toBeNull();
-      expect(within(m).getByText(/replies to support@here.example/)).toBeDefined();
       expect(within(m).getByTestId("mailbox-links").textContent).toMatch(/Security.*Filters.*Vacation/);
       expect(within(m).getByRole("button", { name: "Server → Status" })).toBeDefined();
     });
@@ -857,10 +915,10 @@ describe("Accounts", () => {
     it("saves a Reply-To", async () => {
       api.put.mockResolvedValue({});
       renderIt();
-      const m = await card("Mailbox");
-      fireEvent.click(within(m).getByRole("button", { name: "Edit info@here.example" }));
-      fireEvent.change(within(m).getByLabelText("Reply-To"), { target: { value: "help@here.example" } });
-      fireEvent.click(within(m).getByRole("button", { name: /Save/ }));
+      const overview = await screen.findByTestId("accounts-overview");
+      fireEvent.click(within(overview).getByRole("button", { name: "Edit info@here.example" }));
+      fireEvent.change(within(overview).getByLabelText("Reply-To"), { target: { value: "help@here.example" } });
+      fireEvent.click(within(overview).getByRole("button", { name: /Save/ }));
       await waitFor(() => expect(api.put).toHaveBeenCalledWith("/identities/2", expect.objectContaining({ reply_to: "help@here.example" })));
     });
 
@@ -883,6 +941,18 @@ describe("Accounts", () => {
       await waitFor(() =>
         expect(api.post).toHaveBeenCalledWith("/identities", expect.objectContaining({ email: "anna.news@gmail.com", account_id: 1 })),
       );
+    });
+
+    it("shows the table on top with a single address and no connected account too", async () => {
+      accounts = [];
+      calendars = [];
+      identities = [mailboxIdentities[0]];
+      renderIt();
+      const overview = await screen.findByTestId("accounts-overview");
+      expect(within(overview).getAllByTestId("overview-row")).toHaveLength(1);
+      const m = await card("Mailbox");
+      expect(within(m).queryByRole("button", { name: /Add address/ })).toBeNull();
+      expect(screen.getByRole("button", { name: /Add address/ })).toBeDefined();
     });
 
     it("moves an address to the account its mail arrives in; an account's own address stays", async () => {
@@ -914,7 +984,8 @@ describe("Accounts", () => {
       renderIt("sv");
       expect(await screen.findByText(/Din brevlåda exporterades av en administratör den/)).toBeDefined();
       const m = await card("Brevlåda");
-      expect(within(m).getByText(/svar till support@here.example/)).toBeDefined();
+      expect(within(m).getByRole("button", { name: /2 adresser.*Visa i adresstabellen/ })).toBeDefined();
+      expect(within(screen.getByTestId("accounts-overview")).getByText(/svar till support@here.example/)).toBeDefined();
       // Addresses are added in the overview on top, not on the card.
       expect(within(m).queryByRole("button", { name: /Lägg till adress/ })).toBeNull();
       expect(screen.getByRole("button", { name: /Lägg till adress/ })).toBeDefined();

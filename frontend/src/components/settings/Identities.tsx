@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import dynamic from "next/dynamic";
-import { Check, Loader2, Pencil, Star, Trash2 } from "lucide-react";
+import { Check, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useCreateIdentity, useDeleteIdentity, useUpdateIdentity } from "@/hooks/useIdentities";
@@ -11,9 +11,6 @@ import { sanitizeHtml } from "@/lib/sanitize";
 import { useTranslations } from "@/lib/i18n";
 import type { Identity } from "@/types/identity";
 import { CheckRow, fieldLabelClass, inputClass } from "./SettingsUi";
-import { SendThroughForm } from "./SendThrough";
-import { signaturePreview } from "./accounts/model";
-import { RouteChip, useRouting } from "./accounts/RouteChip";
 
 const RichTextEditor = dynamic(() => import("@/components/mail/RichTextEditor").then((mod) => mod.RichTextEditor), {
   ssr: false,
@@ -65,6 +62,9 @@ export function IdentityForm({
   saving,
   fixedEmail = false,
   receiveOptions,
+  onDelete,
+  deleting = false,
+  deleteBlocked,
 }: {
   initial: IdentityFormData;
   onSave: (data: IdentityFormData) => void;
@@ -74,6 +74,11 @@ export function IdentityForm({
   fixedEmail?: boolean;
   /** With these, the form asks where the address's mail arrives (its account). */
   receiveOptions?: ReceiveOption[];
+  /** An existing address that may be deleted: a Delete button beside Save. */
+  onDelete?: () => void;
+  deleting?: boolean;
+  /** Why it cannot be deleted (the default address): the button says so instead. */
+  deleteBlocked?: string;
 }) {
   const [form, setForm] = useState<IdentityFormData>(initial);
   const t = useTranslations("settings.identities");
@@ -179,6 +184,21 @@ export function IdentityForm({
         <Button type="button" variant="ghost" onClick={onCancel}>
           {tc("cancel")}
         </Button>
+        {onDelete && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="ml-auto text-destructive hover:bg-destructive/10 hover:text-destructive aria-disabled:opacity-50"
+            onClick={onDelete}
+            disabled={deleting}
+            aria-disabled={deleteBlocked ? true : undefined}
+            title={deleteBlocked}
+            aria-label={t("deleteItem", { name: initial.email })}
+          >
+            {deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+            {tc("delete")}
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -224,99 +244,26 @@ export function useSaveIdentity() {
   return { save, saving: create.isPending || update.isPending };
 }
 
-/** One line under an identity: default, the signature's first words, Reply-To. */
-export function identitySummary(identity: Identity, t: ReturnType<typeof useTranslations<"settings.identities">>, ta: ReturnType<typeof useTranslations<"settings.accounts">>): string {
-  const signature = signaturePreview(identity.signature_html);
-  return [
-    identity.is_default ? t("default") : null,
-    signature ? ta("signaturePreview", { text: signature }) : t("noSignature"),
-    identity.reply_to ? t("replyToShort", { address: identity.reply_to }) : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
 /**
- * An address as a row: name and address, a summary (signature's first words,
- * Reply-To), its route as a chip that opens the Send-through form in place,
- * and buttons to edit and delete it. Its id (`address-<id>`) is what links to
- * it point at.
+ * Deleting an address after asking: not the default one (said why), with the
+ * usual toasts. `done` runs once it is gone.
  */
-export function IdentityRow({ identity, fixedEmail = false }: { identity: Identity; fixedEmail?: boolean }) {
+export function useDeleteAddress() {
   const t = useTranslations("settings.identities");
-  const ta = useTranslations("settings.accounts");
-  const tc = useTranslations("common");
-  const [open, setOpen] = useState<"edit" | "send" | null>(null);
-  const { identitySmtp, route } = useRouting();
   const remove = useDeleteIdentity();
-  const { save, saving } = useSaveIdentity();
-
-  const del = () => {
+  const del = (identity: Identity, done?: () => void) => {
     if (identity.is_default) {
       toast.error(t("cannotDeleteDefault"));
       return;
     }
     if (!window.confirm(t("confirmDelete", { email: identity.email }))) return;
     remove.mutate(identity.id, {
-      onSuccess: () => toast.success(t("deleted")),
-      onError: (e) => toast.error(t("deleteFailed", { error: e.message })),
+      onSuccess: () => {
+        toast.success(t("deleted"));
+        done?.();
+      },
+      onError: (e) => toast.error(t("deleteFailed", { error: errorMessage(e) })),
     });
   };
-
-  if (open === "edit") {
-    return (
-      <div className="p-3" id={`address-${identity.id}`}>
-        <IdentityForm
-          initial={identityFormData(identity)}
-          fixedEmail={fixedEmail}
-          saving={saving}
-          onCancel={() => setOpen(null)}
-          onSave={(data) => save(identity.id, data, identity.account_id ?? null, () => setOpen(null))}
-        />
-      </div>
-    );
-  }
-
-  return (
-    <div data-testid="identity-row" id={`address-${identity.id}`} className="scroll-mt-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-        <div className="flex min-w-0 flex-1 basis-48 items-center gap-3">
-          {identity.is_default && <Star className="size-4 shrink-0 fill-primary text-primary" aria-label={t("default")} />}
-          <div className="min-w-0">
-            <div className="truncate text-sm font-medium">
-              {identity.display_name ? `${identity.display_name} <${identity.email}>` : identity.email}
-            </div>
-            <p className="mt-0.5 text-xs text-muted-foreground">{identitySummary(identity, t, ta)}</p>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <RouteChip
-            route={route(identity)}
-            email={identity.email}
-            expanded={identitySmtp ? open === "send" : undefined}
-            onClick={identitySmtp ? () => setOpen(open === "send" ? null : "send") : undefined}
-          />
-          <Button type="button" variant="ghost" size="icon" onClick={() => setOpen("edit")} title={tc("edit")} aria-label={t("editItem", { name: identity.email })}>
-            <Pencil className="size-4" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={del}
-            disabled={identity.is_default}
-            title={identity.is_default ? t("cannotDeleteDefaultTitle") : tc("delete")}
-            aria-label={t("deleteItem", { name: identity.email })}
-          >
-            <Trash2 className="size-4" />
-          </Button>
-        </div>
-      </div>
-      {open === "send" && (
-        <div className="px-4 pb-4">
-          <SendThroughForm identity={identity} onDone={() => setOpen(null)} />
-        </div>
-      )}
-    </div>
-  );
+  return { del, deleting: remove.isPending };
 }

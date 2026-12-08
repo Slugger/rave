@@ -4,7 +4,7 @@ import { Fragment, useState } from "react";
 import { Star } from "lucide-react";
 import { useTranslations } from "@/lib/i18n";
 import type { Identity } from "@/types/identity";
-import { emptyIdentity, IdentityForm, identityFormData, useSaveIdentity, type ReceiveOption } from "../Identities";
+import { emptyIdentity, IdentityForm, identityFormData, useDeleteAddress, useSaveIdentity, type ReceiveOption } from "../Identities";
 import { SendThroughForm } from "../SendThrough";
 import { signaturePreview } from "./model";
 import { RouteChip, useRouting } from "./RouteChip";
@@ -15,7 +15,7 @@ export interface OverviewRow {
   receivesIn: string | null;
   /** Whether its mail is fetched here (false for a switched-off account); true when left out. */
   fetched?: boolean;
-  /** A connected account's own address: shown, not edited. */
+  /** A connected account's own address: shown, not edited, and only removed with its account. */
   fixedEmail?: boolean;
 }
 
@@ -23,8 +23,10 @@ export interface OverviewRow {
  * Every address at a glance, on top of the Accounts page: the address (★ for
  * the default, its sender name beneath), where it is received, how it sends
  * (a chip), its signature's first words and its Reply-To. The address opens
- * its form and the chip its Send-through form, in a row below. On phones each
- * row takes two lines.
+ * its form (where it is also deleted) and the chip its Send-through form, in a
+ * row below. The one place addresses are managed: the cards only count them.
+ * Each row is `address-<id>`, what links to an address point at. On phones
+ * each row takes two lines.
  */
 export function AccountsOverview({
   rows,
@@ -41,8 +43,10 @@ export function AccountsOverview({
 }) {
   const t = useTranslations("settings.accounts");
   const ti = useTranslations("settings.identities");
+  const tm = useTranslations("settings.mailbox");
   const { identitySmtp, route } = useRouting();
   const { save, saving } = useSaveIdentity();
+  const { del, deleting } = useDeleteAddress();
   const [open, setOpen] = useState<{ id: number; form: "edit" | "send" } | null>(null);
   const showReplyTo = rows.some((r) => r.identity.reply_to);
   const columns = showReplyTo ? 5 : 4;
@@ -71,12 +75,19 @@ export function AccountsOverview({
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
+            {rows.length === 0 && !adding && (
+              <tr>
+                <td colSpan={columns} className="px-3 py-4 text-muted-foreground">
+                  {tm("noAddresses")}
+                </td>
+              </tr>
+            )}
             {rows.map(({ identity: i, receivesIn, fetched = true, fixedEmail }) => {
               const signature = signaturePreview(i.signature_html, 5);
               const receives = receivesIn ?? t("receivesNone");
               return (
                 <Fragment key={i.id}>
-                  <tr data-testid="overview-row" className="align-top">
+                  <tr data-testid="overview-row" id={`address-${i.id}`} className="scroll-mt-6 align-top">
                     <td className="min-w-0 px-3 py-2">
                       <button
                         type="button"
@@ -121,6 +132,9 @@ export function AccountsOverview({
                             saving={saving}
                             onCancel={() => setOpen(null)}
                             onSave={(data) => save(i.id, data, i.account_id ?? null, () => setOpen(null))}
+                            onDelete={fixedEmail ? undefined : () => del(i, () => setOpen(null))}
+                            deleting={deleting}
+                            deleteBlocked={i.is_default ? ti("cannotDeleteDefaultTitle") : undefined}
                           />
                         ) : (
                           <SendThroughForm identity={i} onDone={() => setOpen(null)} />

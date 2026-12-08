@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ComponentType, type ReactNode } from "react";
-import { CalendarDays, Check, Contact, Download, KeyRound, ListTodo, Loader2, Lock, Mail, Pencil, RefreshCw, Send, Trash2, UserRound } from "lucide-react";
+import { CalendarDays, Check, Contact, Download, KeyRound, ListTodo, Loader2, Lock, Mail, Pencil, RefreshCw, Send, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -30,7 +30,6 @@ import { cn } from "@/lib/utils";
 import { EVENT_COLORS, getEventColorClasses } from "@/components/calendar/calendarUtils";
 import { ApiRequestError } from "@/lib/apiErrors";
 import type { Identity } from "@/types/identity";
-import { IdentityRow } from "../Identities";
 import { SendThroughForm } from "../SendThrough";
 import { CheckRow, fieldLabelClass, inputClass, StatusBadge } from "../SettingsUi";
 import { formatAgo } from "../format";
@@ -428,29 +427,7 @@ function MailService({ account, ctx }: { account: ConnectedAccount; ctx: Account
           </div>
         )}
       </ServiceRow>
-      <AccountAddresses account={account} />
     </>
-  );
-}
-
-/** The account's addresses (added and moved here from the overview on top, by where their mail arrives). */
-function AccountAddresses({ account }: { account: ConnectedAccount }) {
-  const t = useTranslations("settings.accounts");
-  return (
-    <ServiceRow
-      icon={UserRound}
-      title={t("addressesHeading")}
-      description={account.identities.length === 0 ? t("noAddressesHere") : undefined}
-      testId="service-addresses"
-    >
-      {account.identities.length > 0 && (
-        <div className="divide-y divide-border rounded-md border border-border bg-background">
-          {account.identities.map((i) => (
-            <IdentityRow key={i.id} identity={i} fixedEmail={i.email.toLowerCase() === account.email.toLowerCase()} />
-          ))}
-        </div>
-      )}
-    </ServiceRow>
   );
 }
 

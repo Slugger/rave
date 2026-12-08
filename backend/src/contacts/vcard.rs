@@ -24,7 +24,8 @@
 //!   `NOTE`, `BDAY` (without a year: `--MMDD` in vCard 4.0, Apple's
 //!   `X-APPLE-OMIT-YEAR=1604` in 3.0), and `REV`. Everything else (photos, postal
 //!   addresses, birthdays, other apps' X- properties, other cards in the
-//!   object) stays as the server sent it.
+//!   object) stays as the server sent it, and so do entries Rave does not
+//!   read (beyond the caps, below) and a long note that was not changed.
 //! - **New cards** ([`new_card`]) are vCard 3.0, which every CardDAV server
 //!   accepts, with `PRODID:-//Rave//EN` and the given `UID`.
 //! - Lines written are folded at 75 octets, on character boundaries, with CRLF.
@@ -114,10 +115,11 @@ pub struct Fields {
 }
 
 /// A postal address from an `ADR` value (post-office box, extended
-/// address, street, locality, region, postal code, country).
+/// address, street, locality, region, postal code, country), each part
+/// clipped.
 fn postal_of(l: &Line, body: &[Line]) -> PostalAddress {
     let c = components(&l.value);
-    let part = |i: usize| c.get(i).map(|s| s.trim().to_string()).unwrap_or_default();
+    let part = |i: usize| c.get(i).map(|s| clip(s, MAX_ADDRESS_PART_CHARS)).unwrap_or_default();
     let street = [part(0), part(1), part(2)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
     PostalAddress { street, city: part(3), region: part(4), postal_code: part(5), country: part(6), kind: kind_of(l, body) }.cleaned()
 }
@@ -134,6 +136,11 @@ pub fn normalize_birthday(v: &str) -> String {
     let v = v.trim();
     let v = v.split('T').next().unwrap_or_default();
     let digits: String = v.chars().filter(|c| *c != '-').collect();
+    // Digits alone before any slicing ("1.Mär90" is 8 bytes, its 'ä' is
+    // not on a char boundary).
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return String::new();
+    }
     let (year, rest) = if v.starts_with("--") {
         (None, digits.as_str())
     } else if digits.len() == 8 {
@@ -141,7 +148,7 @@ pub fn normalize_birthday(v: &str) -> String {
     } else {
         return String::new();
     };
-    if rest.len() != 4 || !rest.chars().all(|c| c.is_ascii_digit()) || (v.starts_with("--") && v.len() > 7) {
+    if rest.len() != 4 || (v.starts_with("--") && v.len() > 7) {
         return String::new();
     }
     let (month, day): (u32, u32) = (rest[..2].parse().unwrap_or(0), rest[2..].parse().unwrap_or(0));
@@ -165,8 +172,56 @@ fn birthday_line(birthday: &str, v4: bool) -> Option<String> {
     (!birthday.is_empty()).then(|| if v4 { format!("BDAY:{}", birthday.replace('-', "")) } else { format!("BDAY:{birthday}") })
 }
 
+// What Rave reads of a card ([`parse`]) is capped; what the user types is
+// not ([`Fields::cleaned`]): a contact of Rave's own keeps a long note as it
+// did before address books (the request body limit bounds it), and a card
+// written from the form holds what was typed. A card's entries and values
+// beyond the caps stay on the server as they are when the contact is
+// changed in Rave ([`edit`]).
+
+/// Most email addresses, phone numbers and postal addresses read of a card.
+pub const MAX_ENTRIES: usize = 50;
+/// Longest note, and name or company, read of a card (characters; clipped).
+pub const MAX_NOTE_CHARS: usize = 10_000;
+pub const MAX_TEXT_CHARS: usize = 500;
+/// Longest email address read of a card (longer ones are not read).
+pub const MAX_EMAIL_CHARS: usize = 320;
+/// Longest phone number, and each part of a postal address, read of a card (clipped).
+pub const MAX_PHONE_CHARS: usize = 64;
+pub const MAX_ADDRESS_PART_CHARS: usize = 200;
+
+/// A value of a card clipped to `max` characters, trimmed before and after
+/// (so clipping it again changes nothing).
+fn clip(v: &str, max: usize) -> String {
+    crate::calendar::ics::clip_chars(v.trim(), max).trim_end().to_string()
+}
+
+/// A phone number of a card as Rave reads it.
+fn card_phone(v: &str) -> String {
+    clip(&phone(v), MAX_PHONE_CHARS)
+}
+
 impl Fields {
-    /// Trimmed, empty entries and repeated addresses (case-insensitive) dropped.
+    /// `base` with what changed from `had` to `self` (field by field): a
+    /// change written on a card that was changed elsewhere meanwhile keeps
+    /// the other changes there.
+    pub fn changes_onto(&self, had: &Fields, base: &Fields) -> Fields {
+        fn pick<T: Clone + PartialEq>(wanted: &T, had: &T, base: &T) -> T {
+            if wanted != had { wanted.clone() } else { base.clone() }
+        }
+        Fields {
+            name: pick(&self.name, &had.name, &base.name),
+            emails: pick(&self.emails, &had.emails, &base.emails),
+            phones: pick(&self.phones, &had.phones, &base.phones),
+            company: pick(&self.company, &had.company, &base.company),
+            notes: pick(&self.notes, &had.notes, &base.notes),
+            birthday: pick(&self.birthday, &had.birthday, &base.birthday),
+            addresses: pick(&self.addresses, &had.addresses, &base.addresses),
+        }
+    }
+
+    /// Trimmed, empty entries and repeated addresses (case-insensitive)
+    /// dropped. Not capped: the caps are on what is read of a card.
     pub fn cleaned(mut self) -> Self {
         self.name = self.name.trim().to_string();
         self.company = self.company.trim().to_string();
@@ -373,26 +428,26 @@ fn read_card(lines: &[Line]) -> Card {
     let mut emails: Vec<(bool, Entry)> = Vec::new();
     for l in lines {
         match l.name.as_str() {
-            "FN" if card.fields.name.is_empty() => card.fields.name = unescape(l.value.trim()).trim().to_string(),
+            "FN" if card.fields.name.is_empty() => card.fields.name = clip(&unescape(l.value.trim()), MAX_TEXT_CHARS),
             "N" if n_name.is_empty() => {
                 let c = components(&l.value);
                 let (family, given) = (c.first().map(|s| s.trim()).unwrap_or(""), c.get(1).map(|s| s.trim()).unwrap_or(""));
-                n_name = format!("{given} {family}").trim().to_string();
+                n_name = clip(&format!("{given} {family}"), MAX_TEXT_CHARS);
             }
             "EMAIL" => {
                 let a = address(&l.value);
-                if !a.is_empty() {
+                if !a.is_empty() && a.chars().count() <= MAX_EMAIL_CHARS {
                     emails.push((is_pref(l), Entry { value: a, kind: kind_of(l, lines) }));
                 }
             }
             "TEL" => {
-                let p = phone(&l.value);
+                let p = card_phone(&l.value);
                 if !p.is_empty() {
                     card.fields.phones.push(Entry { value: p, kind: kind_of(l, lines) });
                 }
             }
-            "ORG" if card.fields.company.is_empty() => card.fields.company = components(&l.value).into_iter().next().unwrap_or_default().trim().to_string(),
-            "NOTE" if card.fields.notes.is_empty() => card.fields.notes = unescape(&l.value).trim().to_string(),
+            "ORG" if card.fields.company.is_empty() => card.fields.company = clip(&components(&l.value).into_iter().next().unwrap_or_default(), MAX_TEXT_CHARS),
+            "NOTE" if card.fields.notes.is_empty() => card.fields.notes = clip(&unescape(&l.value), MAX_NOTE_CHARS),
             "PHOTO" if card.photo.is_none() => card.photo = photo_of(l),
             "ADR" => card.fields.addresses.push(postal_of(l, lines)),
             "BDAY" if card.fields.birthday.is_empty() && !l.params.iter().any(|p| p == "VALUE=TEXT") => {
@@ -413,7 +468,12 @@ fn read_card(lines: &[Line]) -> Card {
     // The preferred address first, the others in their order.
     emails.sort_by_key(|(pref, _)| !*pref);
     card.fields.emails = emails.into_iter().map(|(_, a)| a).collect();
-    card.fields = std::mem::take(&mut card.fields).cleaned();
+    let mut f = std::mem::take(&mut card.fields).cleaned();
+    // A card with absurdly many: the first ones ([`edit`] keeps the rest).
+    f.emails.truncate(MAX_ENTRIES);
+    f.phones.truncate(MAX_ENTRIES);
+    f.addresses.truncate(MAX_ENTRIES);
+    card.fields = f;
     card
 }
 
@@ -526,13 +586,14 @@ fn entry_lines(prop: &str, e: &Entry, v4: bool, next: &mut usize) -> Vec<String>
     vec![format!("{group}.{line}"), format!("{group}.X-ABLABEL:{}", escape(&e.kind.label))]
 }
 
-/// The `prop` lines (`EMAIL`, `TEL`) of `body` changed to `want`: a line
-/// whose value and kind stay is kept as written (`keep` may change it), the
-/// others are written new; labels of lines not kept are removed.
-fn set_entries(body: &mut Vec<Line>, prop: &str, want: &[Entry], v4: bool, value_of: fn(&str) -> String, keep: &dyn Fn(&Line) -> String) {
+/// The `prop` lines (`EMAIL`, `TEL`) of `body` changed from `shown` to
+/// `want`: a line whose value and kind stay is kept as written (`keep` may
+/// change it), the others are written new; labels of lines not kept are
+/// removed. Lines not `shown` stay ([`set_lines`]).
+fn set_entries(body: &mut Vec<Line>, prop: &str, (shown, want): (&[Entry], &[Entry]), v4: bool, value_of: fn(&str) -> String, keep: &dyn Fn(&Line) -> String) {
     let same = |a: &Entry, b: &Entry| a.kind == b.kind && if prop == "EMAIL" { a.value.eq_ignore_ascii_case(&b.value) } else { a.value == b.value };
     let read = |l: &Line, body: &[Line]| Entry { value: value_of(&l.value), kind: kind_of(l, body) };
-    set_lines(body, prop, want, &read, &same, &|e, next| entry_lines(prop, e, v4, next), keep);
+    set_lines(body, prop, (shown, want), &read, &same, &|e, next| entry_lines(prop, e, v4, next), keep);
 }
 
 /// The lines of a new `ADR`: its kind as `TYPE`, a label in group `itemN`.
@@ -548,15 +609,17 @@ fn postal_lines(a: &PostalAddress, v4: bool, next: &mut usize) -> Vec<String> {
     vec![format!("{group}.{line}"), format!("{group}.X-ABLABEL:{}", escape(&a.kind.label))]
 }
 
-/// The `prop` lines of `body` changed to `want`: a line read (`read`) the
-/// same (`same`) as a wanted one is kept as written (`keep` may change it),
-/// with its label; the others are written new (`write`); labels of lines not
-/// kept are removed.
+/// The `prop` lines of `body` changed from `shown` (what Rave read of them)
+/// to `want`: a line read (`read`) the same (`same`) as a wanted one is kept
+/// as written (`keep` may change it), with its label; the others are written
+/// new (`write`); labels of lines not kept are removed. Lines Rave did not
+/// show (beyond [`MAX_ENTRIES`], an address too long to read, an empty one)
+/// are not the user's to remove: they stay as written, after the others.
 #[allow(clippy::type_complexity)]
 fn set_lines<T>(
     body: &mut Vec<Line>,
     prop: &str,
-    want: &[T],
+    (shown, want): (&[T], &[T]),
     read: &dyn Fn(&Line, &[Line]) -> T,
     same: &dyn Fn(&T, &T) -> bool,
     write: &dyn Fn(&T, &mut usize) -> Vec<String>,
@@ -575,6 +638,12 @@ fn set_lines<T>(
                 new.extend(label_of(&l.group));
             }
             None => new.extend(write(e, &mut next)),
+        }
+    }
+    for (i, (l, o)) in old.iter().enumerate() {
+        if !kept.contains(&i) && !shown.iter().any(|s| same(s, o)) {
+            new.push(keep(l));
+            new.extend(label_of(&l.group));
         }
     }
     // Labels move with their lines (kept) or go with them.
@@ -617,11 +686,11 @@ pub fn edit(raw: &str, want: &Fields, now: chrono::DateTime<chrono::Utc>) -> Opt
     if have.emails != want.emails {
         // Kept lines lose their preference when there are several, so the
         // first one is the first read.
-        let several = have.emails.len() > 1 || want.emails.len() > 1;
-        set_entries(&mut body, "EMAIL", &want.emails, v4, address, &|l| if several { without_pref(&l.text) } else { l.text.clone() });
+        let several = body.iter().filter(|l| l.name == "EMAIL").count() > 1 || want.emails.len() > 1;
+        set_entries(&mut body, "EMAIL", (&have.emails, &want.emails), v4, address, &|l| if several { without_pref(&l.text) } else { l.text.clone() });
     }
     if have.phones != want.phones {
-        set_entries(&mut body, "TEL", &want.phones, v4, phone, &|l| l.text.clone());
+        set_entries(&mut body, "TEL", (&have.phones, &want.phones), v4, card_phone, &|l| l.text.clone());
     }
     if have.company != want.company {
         let new = if want.company.is_empty() { vec![] } else { vec![format!("ORG:{}", escape(&want.company))] };
@@ -632,7 +701,7 @@ pub fn edit(raw: &str, want: &Fields, now: chrono::DateTime<chrono::Utc>) -> Opt
         replace_all(&mut body, "NOTE", new);
     }
     if have.addresses != want.addresses {
-        set_lines(&mut body, "ADR", &want.addresses, &postal_of, &|a, b| a == b, &|a, next| postal_lines(a, v4, next), &|l| l.text.clone());
+        set_lines(&mut body, "ADR", (&have.addresses, &want.addresses), &postal_of, &|a, b| a == b, &|a, next| postal_lines(a, v4, next), &|l| l.text.clone());
     }
     if have.birthday != want.birthday {
         replace_all(&mut body, "BDAY", birthday_line(&want.birthday, v4).into_iter().collect());
@@ -844,6 +913,89 @@ item2.TEL:2\r\nitem2.X-ABLABEL:_$!<Mobile>!$_\r\nEND:VCARD\r\n";
     }
 
     #[test]
+    fn absurd_cards_are_read_capped_and_left_as_they_are_where_unchanged() {
+        let mails: String = (0..60).map(|i| format!("EMAIL:u{i}@example.com\r\n")).collect();
+        let note = "n".repeat(20_000);
+        let raw = format!("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Many\r\n{mails}NOTE:{note}\r\nEND:VCARD\r\n");
+        let f = parse(&raw).unwrap().fields;
+        assert_eq!((f.emails.len(), f.notes.chars().count()), (MAX_ENTRIES, MAX_NOTE_CHARS));
+        // Only the name changed: the long note and every address stay on the card.
+        let mut want = f.clone();
+        want.name = "Fewer".into();
+        let out = edit(&raw, &want, now()).unwrap();
+        let unfolded = out.replace("\r\n ", "");
+        assert!(unfolded.contains(&format!("NOTE:{note}\r\n")) && out.contains("EMAIL:u59@example.com") && out.contains("FN:Fewer"));
+    }
+
+    #[test]
+    fn entries_beyond_the_caps_stay_when_a_shown_one_is_removed() {
+        let mails: String = (0..60).map(|i| format!("EMAIL:u{i}@example.com\r\n")).collect();
+        let tels: String = (0..60).map(|i| format!("item{i}.TEL:{i}\r\nitem{i}.X-ABLABEL:L{i}\r\n")).collect();
+        let adrs: String = (0..60).map(|i| format!("ADR:;;Gatan {i};Ort;;;\r\n")).collect();
+        let raw = format!("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Many\r\n{mails}{tels}{adrs}END:VCARD\r\n");
+        let f = parse(&raw).unwrap().fields;
+        assert_eq!((f.emails.len(), f.phones.len(), f.addresses.len()), (MAX_ENTRIES, MAX_ENTRIES, MAX_ENTRIES));
+        let mut want = f.clone();
+        want.emails.remove(3);
+        want.phones.remove(3);
+        want.addresses.remove(3);
+        let out = edit(&raw, &want, now()).unwrap();
+        let count = |p: &str| out.lines().filter(|l| l.contains(p)).count();
+        assert_eq!((count("EMAIL:"), count(".TEL:"), count("ADR:"), count("X-ABLABEL")), (59, 59, 59, 59), "{out}");
+        assert!(!out.contains("u3@example.com") && !out.contains("item3.") && !out.contains("Gatan 3;"));
+        assert!(out.contains("EMAIL:u59@example.com\r\n") && out.contains("item59.TEL:59\r\nitem59.X-ABLABEL:L59\r\n") && out.contains("ADR:;;Gatan 59;Ort;;;\r\n"));
+        // What is read stays the first ones.
+        assert_eq!(parse(&out).unwrap().fields.emails[3].value, "u4@example.com");
+    }
+
+    #[test]
+    fn a_note_clipped_at_whitespace_reads_the_same_each_time() {
+        let note = format!("{} {}", "n".repeat(MAX_NOTE_CHARS - 1), "m".repeat(500));
+        let raw = format!("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Long\r\nEMAIL:l@example.com\r\nNOTE:{note}\r\nEND:VCARD\r\n");
+        let f = parse(&raw).unwrap().fields;
+        assert_eq!(f.notes.chars().count(), MAX_NOTE_CHARS - 1);
+        assert_eq!(f.clone().cleaned(), f, "cleaning again changes nothing");
+        assert_eq!(edit(&raw, &f, now()), None);
+        let mut want = f;
+        want.name = "Longer".into();
+        let out = edit(&raw, &want, now()).unwrap().replace("\r\n ", "");
+        assert!(out.contains(&format!("NOTE:{note}\r\n")), "the whole note stays");
+    }
+
+    #[test]
+    fn what_the_user_types_is_not_capped() {
+        let f = Fields { notes: "n".repeat(MAX_NOTE_CHARS + 10), phones: (0..60).map(|i| Entry::from(i.to_string().as_str())).collect(), ..Default::default() };
+        let c = f.cleaned();
+        assert_eq!((c.notes.chars().count(), c.phones.len()), (MAX_NOTE_CHARS + 10, 60));
+    }
+
+    #[test]
+    fn long_values_of_cards_are_clipped_or_not_read_and_stay_as_written() {
+        let long_mail = format!("{}@example.com", "a".repeat(MAX_EMAIL_CHARS));
+        let long_tel = "1".repeat(100);
+        let long_street = "s".repeat(300);
+        let raw = format!(
+            "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:L\r\nEMAIL:{long_mail}\r\nEMAIL:ok@example.com\r\nTEL:{long_tel}\r\nADR:;;{long_street};Ort;;;\r\nitem1.TEL:2\r\nitem1.X-ABLABEL:{}\r\nEND:VCARD\r\n",
+            "x".repeat(100)
+        );
+        let f = parse(&raw).unwrap().fields;
+        assert_eq!(values(&f.emails), ["ok@example.com"], "too long to be an address");
+        assert_eq!(f.phones[0].value.len(), MAX_PHONE_CHARS);
+        assert_eq!(f.phones[1].kind.label.chars().count(), 60);
+        assert_eq!(f.addresses[0].street.len(), MAX_ADDRESS_PART_CHARS);
+        // Something else changed in each list: the long ones stay as written.
+        let mut want = f.clone();
+        want.emails.push("new@example.com".into());
+        want.phones.push("3".into());
+        want.addresses.push(PostalAddress { city: "Lund".into(), ..Default::default() });
+        let out = edit(&raw, &want, now()).unwrap().replace("\r\n ", "");
+        for kept in [format!("EMAIL:{long_mail}\r\n"), format!("TEL:{long_tel}\r\n"), format!("ADR:;;{long_street};Ort;;;\r\n"), "new@example.com".into(), "TEL:3\r\n".into()] {
+            assert!(out.contains(&kept), "{kept} in {out}");
+        }
+        assert_eq!(parse(&out).unwrap().fields, want.cleaned());
+    }
+
+    #[test]
     fn birthdays_with_and_without_the_year() {
         for (raw, want) in [
             ("1985-04-12", "1985-04-12"),
@@ -855,6 +1007,11 @@ item2.TEL:2\r\nitem2.X-ABLABEL:_$!<Mobile>!$_\r\nEND:VCARD\r\n";
             ("1985-02-30", ""),
             ("April", ""),
             ("", ""),
+            // Not digits: nothing (8 bytes with a multibyte char once panicked).
+            ("1.Mär90", ""),
+            ("--Mä12", ""),
+            ("1.2.1990", ""),
+            ("１９８５０４１２", ""),
         ] {
             assert_eq!(normalize_birthday(raw), want, "{raw}");
         }
@@ -863,6 +1020,7 @@ item2.TEL:2\r\nitem2.X-ABLABEL:_$!<Mobile>!$_\r\nEND:VCARD\r\n";
         assert_eq!(parse(&card("3.0", "BDAY;VALUE=date:1985-04-12")).unwrap().fields.birthday, "1985-04-12");
         assert_eq!(parse(&card("4.0", "BDAY:--0412")).unwrap().fields.birthday, "--04-12");
         assert_eq!(parse(&card("4.0", "BDAY;VALUE=text:circa 1800")).unwrap().fields.birthday, "");
+        assert_eq!(parse(&card("3.0", "BDAY:1.Mär90")).unwrap().fields.birthday, "");
 
         // Written as each version reads it; removed when cleared.
         let v3 = card("3.0", "BDAY:1985-04-12");

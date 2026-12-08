@@ -206,13 +206,33 @@ fn escape_like(term: &str) -> String {
 // Public API
 // ---------------------------------------------------------------------------
 
-/// Insert or replace a contact. All fields are written.
+/// Insert or replace a contact. All fields are written. Atomic, in a
+/// transaction or not (a savepoint of its own).
 pub fn upsert_contact(conn: &Connection, contact: &Contact) -> Result<(), String> {
+    conn.execute_batch("SAVEPOINT upsert_contact").map_err(|e| format!("Failed to upsert contact: {e}"))?;
+    let r = upsert_contact_rows(conn, contact);
+    let end = if r.is_ok() { "RELEASE upsert_contact" } else { "ROLLBACK TO upsert_contact; RELEASE upsert_contact" };
+    conn.execute_batch(end).map_err(|e| format!("Failed to upsert contact: {e}"))?;
+    r
+}
+
+fn upsert_contact_rows(conn: &Connection, contact: &Contact) -> Result<(), String> {
+    // Another contact with the address gives way (as INSERT OR REPLACE did);
+    // the row itself is updated in place, so columns not in `Contact`
+    // (card_read, local_fields) keep their values.
+    conn.execute("DELETE FROM contacts WHERE email = ?2 AND id <> ?1", params![contact.id, contact.email])
+        .map_err(|e| format!("Failed to upsert contact: {e}"))?;
     conn.execute(
-        "INSERT OR REPLACE INTO contacts
+        "INSERT INTO contacts
             (id, email, name, company, notes, is_favorite, last_contacted,
              contact_count, source, created_at, updated_at, book_id, card_href, phones, emails, email_kind, photo, birthday, addresses)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+         ON CONFLICT(id) DO UPDATE SET email = excluded.email, name = excluded.name, company = excluded.company,
+            notes = excluded.notes, is_favorite = excluded.is_favorite, last_contacted = excluded.last_contacted,
+            contact_count = excluded.contact_count, source = excluded.source, created_at = excluded.created_at,
+            updated_at = excluded.updated_at, book_id = excluded.book_id, card_href = excluded.card_href,
+            phones = excluded.phones, emails = excluded.emails, email_kind = excluded.email_kind, photo = excluded.photo,
+            birthday = excluded.birthday, addresses = excluded.addresses",
         params![
             contact.id,
             contact.email,
@@ -599,6 +619,30 @@ mod tests {
             updated_at: "2024-01-01 00:00:00".to_string(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn an_upsert_keeps_the_columns_it_does_not_write_and_is_all_or_nothing() {
+        let conn = open_test_db();
+        upsert_contact(&conn, &sample_contact("c1", "alice@example.com", "Alice")).unwrap();
+        conn.execute("UPDATE contacts SET card_read = 3, local_fields = '{\"x\":1}' WHERE id = 'c1'", []).unwrap();
+        upsert_contact(&conn, &sample_contact("c1", "alice@example.com", "Alice A")).unwrap();
+        let kept: (i64, String, String) =
+            conn.query_row("SELECT card_read, local_fields, name FROM contacts WHERE id = 'c1'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!(kept, (3, r#"{"x":1}"#.to_string(), "Alice A".to_string()));
+
+        // The insert fails after the other contact with the address was
+        // deleted: that one is back.
+        conn.execute_batch("CREATE TEMP TRIGGER refuse BEFORE INSERT ON contacts WHEN NEW.id = 'c2' BEGIN SELECT RAISE(ABORT, 'refused'); END").unwrap();
+        assert!(upsert_contact(&conn, &sample_contact("c2", "alice@example.com", "Other")).is_err());
+        assert_eq!(get_contact_by_email(&conn, "alice@example.com").unwrap().unwrap().id, "c1");
+        // In a transaction too, which goes on.
+        conn.execute_batch("BEGIN").unwrap();
+        assert!(upsert_contact(&conn, &sample_contact("c2", "alice@example.com", "Other")).is_err());
+        upsert_contact(&conn, &sample_contact("c3", "bob@example.com", "Bob")).unwrap();
+        conn.execute_batch("COMMIT").unwrap();
+        assert_eq!(get_contact_by_email(&conn, "alice@example.com").unwrap().unwrap().id, "c1");
+        assert!(get_contact(&conn, "c3").unwrap().is_some());
     }
 
     #[test]

@@ -195,6 +195,8 @@ pub mod codes {
     pub const EMAIL_REQUIRED: &str = "EMAIL_REQUIRED";
     /// Another identity already has this address (case-insensitive).
     pub const IDENTITY_EMAIL_EXISTS: &str = "IDENTITY_EMAIL_EXISTS";
+    /// A connected account's own address: it goes with the account, not on its own.
+    pub const IDENTITY_ACCOUNT_ADDRESS: &str = "IDENTITY_ACCOUNT_ADDRESS";
     pub const SUBJECT_TOO_LONG: &str = "SUBJECT_TOO_LONG";
     pub const TEMPLATE_TOO_LARGE: &str = "TEMPLATE_TOO_LARGE";
     /// A settings value the server does not accept; `detail` has the field.
