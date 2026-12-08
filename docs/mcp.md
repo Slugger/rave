@@ -170,8 +170,12 @@ UID.
     rather than guessing.
   - Events with attendees, invitations (also ones you were sent by mail) and events someone
     else organizes are refused: changing or deleting a meeting would mean telling the guests,
-    and agents do not send invitations or cancellations. Read-only calendars (subscriptions,
-    shared calendars you cannot write) are refused by the calendar itself.
+    and agents do not send invitations or cancellations. For a connected calendar "someone
+    else organizes it" is what the calendar says (Google's and Microsoft's own organizer mark,
+    for CalDAV the organizer compared with your addresses, connected accounts' included), since
+    Google names an organizer for every event, your own too. With `following` or `all`, the
+    change is refused when any occurrence of the series is a meeting. Read-only calendars
+    (subscriptions, shared calendars you cannot write) are refused by the calendar itself.
 - **`respond_to_invitation`**: accept, tentatively accept or decline, either an event in a
   connected calendar or an invitation mail. The organizer is told (by their calendar or by a
   reply mail), as when you answer in Rave. A reply mail needs `mail.send` too (see
@@ -205,7 +209,15 @@ UID.
   optional `address_book_id` (only a writable book). `update_contact` starts from the contact
   as it is and applies only the fields given (the web's route replaces the whole contact, so
   the tool never leaves a field out); a list (emails, phones, addresses) given replaces that
-  list. Contacts in read-only address books are refused.
+  list. Contacts in read-only address books are refused, and so is an email address another
+  contact already has (the agent is told to update that one; the web's form would replace
+  Rave's own contact with that address, an agent's call never removes one). Entries are capped
+  as cards are read: an email address at 320 characters, a phone number at 64, a postal address
+  part at 200, a label at 60.
+- What a token that may change something sees: the tools that change an item answer with a
+  short summary of it (an event's or task's title and time, a contact's name and main address),
+  so a token with `calendar.write`, `tasks.write` or `contacts.write` but without the matching
+  read scope still learns the title or name of the items it changed.
 
 - **`get_vacation`**: whether the vacation reply is on (and replying today), its first and
   last day, subject, text and how often one sender gets it.
@@ -251,7 +263,8 @@ UID.
 - **Activity log**: every tool call (also refused ones) is logged with the token, the tool, a
   summary of its arguments (no message bodies; long values cut short), the outcome, how many
   results and how long it took. A changed or deleted event is logged with its id and the
-  recurrence scope used, a contact or task with its id. A sent draft is logged with its recipients (addresses only), its
+  recurrence scope used, a contact or task with its id; a deleted event, task or contact also
+  with its title or name (cut at 80 characters). A sent draft is logged with its recipients (addresses only), its
   subject (cut at 80 characters) and the Outbox id; an invitation answer with the organizer's
   address and how it went (`mail`, `google`, `caldav`, `microsoft`). Calls refused by the rate
   limit write one *limited* entry per minute, however many there were. Settings → AI agents shows

@@ -45,6 +45,24 @@ version may change configuration or behaviour. Details of each change are in
   (`GET /api/relay-senders`). The service's own mail ("GitHub", "github-actions[bot]") keeps the
   big logo.
 
+### Fixed
+
+- **AI agents (MCP)**: `create_contact` and `update_contact` no longer remove another contact
+  that has the same address (also one of a read-only address book); they are refused (409
+  `CONTACT_ADDRESS_TAKEN`). `update_event` and `delete_event` no longer refuse nearly every
+  Google and Microsoft event (judged by the calendar's own organizer mark), and refuse
+  `following`/`all` when any occurrence of the series is a meeting. Deleted events, tasks and
+  contacts are named in the activity log; contact entries are capped.
+- **Contacts**: the contact form no longer replaces a contact of an address book that has the
+  address it saves (409 `CONTACT_ADDRESS_TAKEN`; Rave's own still gives way), and refuses a new
+  address with a line break. vCard export escapes addresses; re-importing a file with cards
+  without an address no longer duplicates them, and a nameless contact no longer gets its
+  phone, company or address as its name after an export and import or a CardDAV round trip.
+- **Relay-sender avatars**: a sender name that changes length when lower-cased (such as the
+  Kelvin sign) no longer fails `GET /api/relay-senders`; long names are clipped (and stored
+  sender names capped at 512 characters), Junk and Trash no longer count, and one scan runs
+  per user at a time.
+
 ## [0.9.0] – 2026-12-08
 
 Tasks, contacts synced both ways with CardDAV servers and Google, a new Contacts view, and
