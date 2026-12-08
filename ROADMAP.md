@@ -7,8 +7,6 @@ is in the [changelog](CHANGELOG.md).
 
 ## Next
 
-- **Contacts without an email address**: phone-only contacts synced from Google and CardDAV and
-  imported from vCards (today only contacts with an address come in).
 - **AI agents (MCP), more of Rave**: full contact details and search by phone (`contacts.read`),
   creating and changing contacts (`contacts.write`, off by default), changing and deleting
   events, deleting tasks, and reading the vacation reply, filters and tags.

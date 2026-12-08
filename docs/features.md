@@ -133,8 +133,9 @@ More in [calendar](calendar.md).
   ...): their calendars, their address books or both, with one app password; each calendar and
   each address book can be switched on or off. Contacts from an address book are synced both
   ways, with phone numbers, email addresses and postal addresses by kind, birthdays and photos.
-  Contacts without an email address (phone numbers only) are not synced from address books or
-  Google, nor imported from vCards, yet; that is planned for the next release.
+  Contacts without an email address (a phone number, a name or a company is enough) come in from
+  address books, Google and vCard files too; they are never matched to another contact, and
+  are not offered as recipients.
 - Google Contacts (*Sync contacts* on a Google account): its My Contacts as an address book, both
   ways, with photos; your own contacts with the same address are linked, not doubled, and stay
   yours if you switch it off ([google-calendar.md](google-calendar.md)).

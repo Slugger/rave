@@ -8,6 +8,20 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **Contacts without an email address** ([features.md](docs/features.md)): phone-only contacts
+  (a name, a phone number or a company is enough) are synced from Google Contacts and CardDAV
+  address books both ways, imported from vCard files (one without an address is the same contact
+  as one with the same name and a shared phone number, else a new one) and exported with their
+  phone numbers, and can be made in the contact form. The Contacts view lists them by name, then
+  company, then phone, with the phone where the address would be and no compose button. They are
+  never matched to, nor take over, another contact (matching stays by address), and compose,
+  recipient suggestions and the MCP `lookup_contact` leave them out. A Google account's first
+  sync counts them among the contacts added. Apple's contact groups (`KIND:group` cards) are not
+  contacts. `POST /api/contacts` takes an empty `email`; a contact needs a name, an address, a
+  phone or a company (400 `CONTACT_EMPTY`). Migration V106 (the address stays unique when there
+  is one; contacts without one have it empty). Contacts without an address that a Google
+  account's switch-off kept in Rave before are not matched when it is switched on again.
+
 - **Relay-sender avatars** ([features.md](docs/features.md#sender-images)): mail a service
   sends on someone's behalf from one shared address ("Derek Battams
   <notifications@github.com>", "Peter Meiser via LinkedIn") shows the person's letter and colour
