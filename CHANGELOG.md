@@ -6,6 +6,10 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.10.1] – 2026-12-08
+
+A fix for the calendar's week view on phones, and search results you can select.
+
 ### Added
 
 - **Selecting search results**: hits can be selected as in a folder (the sender's circle or the
@@ -25,6 +29,10 @@ version may change configuration or behaviour. Details of each change are in
   properties of undefined (reading 'getFullYear')" when an event lies outside the three days
   shown; the view was remembered, so the calendar stayed broken until the setting was cleared (#20).
 - The sidebar no longer shows an empty band above the mailbox size on wide screens.
+
+### Thanks
+
+- [@Psychoboy](https://github.com/Psychoboy) for the calendar crash report (#20).
 
 ## [0.10.0] – 2026-12-08
 
