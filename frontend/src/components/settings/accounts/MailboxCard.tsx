@@ -1,14 +1,11 @@
 "use client";
 
-import { useState } from "react";
-import { Inbox, Plus } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Inbox } from "lucide-react";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { useTranslations } from "@/lib/i18n";
 import type { SettingsTabId } from "@/lib/settingsRegistry";
 import type { Identity } from "@/types/identity";
-import { emptyIdentity, IdentityForm, IdentityRow, useSaveIdentity } from "../Identities";
 import { StatusBadge } from "../SettingsUi";
 import { AddressSummary } from "./AddressSummary";
 import { CardShell, ServiceChip } from "./CardShell";
@@ -25,24 +22,20 @@ function TabLink({ tab, children }: { tab: SettingsTabId; children: React.ReactN
 /**
  * The mailbox you sign in to Rave with, as the first card: its server, where
  * signing in, security, filters, vacation and storage live (links, not
- * copies), and its addresses (those that belong to no connected account).
+ * copies). Its addresses (those that belong to no connected account) are
+ * counted in the summary, a link to the address table on top where they are
+ * managed.
  */
 export function MailboxCard({
   identities,
   open,
   onToggle,
   smtpDefault,
-  canAdd = true,
-  overviewId,
 }: {
   identities: Identity[];
   open: boolean;
   onToggle: () => void;
   smtpDefault: boolean;
-  /** Adding addresses here; off while the overview on top shows (it adds them, with where they arrive). */
-  canAdd?: boolean;
-  /** When the overview is not shown, its search target is this card's addresses. */
-  overviewId?: string;
 }) {
   const t = useTranslations("settings.mailbox");
   const ta = useTranslations("settings.accounts");
@@ -50,8 +43,6 @@ export function MailboxCard({
   const accounts = useAuthStore((s) => s.accounts);
   const activeId = useAuthStore((s) => s.activeAccountId);
   const me = accounts.find((a) => a.id === activeId) ?? accounts[0];
-  const [adding, setAdding] = useState(false);
-  const { save, saving } = useSaveIdentity();
   const title = ta("mailboxCard");
 
   return (
@@ -98,34 +89,6 @@ export function MailboxCard({
           </p>
           <p>{ta.rich("storageLink", { link: (chunks) => <TabLink tab="status">{chunks}</TabLink> })}</p>
         </div>
-        <section id={overviewId} className="scroll-mt-6" aria-label={t("addresses")}>
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-1 pt-3">
-            <div className="min-w-0 flex-1">
-              <h4 className="text-sm font-medium">{t("addresses")}</h4>
-              <p className="text-xs text-muted-foreground">{t("addressesDescription")}</p>
-            </div>
-            {canAdd && !adding && (
-              <Button variant="outline" size="sm" onClick={() => setAdding(true)}>
-                <Plus className="size-4" />
-                {t("addAddress")}
-              </Button>
-            )}
-          </div>
-          {canAdd && adding && (
-            <div className="p-3">
-              <IdentityForm initial={emptyIdentity} saving={saving} onCancel={() => setAdding(false)} onSave={(d) => save(null, d, null, () => setAdding(false))} />
-            </div>
-          )}
-          {identities.length === 0 && !adding ? (
-            <p className="p-4 text-sm text-muted-foreground">{t("noAddresses")}</p>
-          ) : (
-            <div className="divide-y divide-border">
-              {identities.map((identity) => (
-                <IdentityRow key={identity.id} identity={identity} />
-              ))}
-            </div>
-          )}
-        </section>
       </div>
     </CardShell>
   );

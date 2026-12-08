@@ -18,6 +18,7 @@ import { SettingsLoading, SettingsPage, SettingsSection } from "../SettingsUi";
 import { AccountCard, accountProblem } from "./AccountCard";
 import { AccountsOverview, type OverviewRow } from "./AccountsOverview";
 import { AddAccountForm } from "./AddAccountForm";
+import { OVERVIEW_ID } from "./AddressSummary";
 import { CalDavAccountCard } from "./CalDavAccountCard";
 import { CalDavDialog } from "./CalDavDialog";
 import { CalendarSubscriptions } from "./CalendarSubscriptions";
@@ -61,11 +62,11 @@ function announceOutcome(): "mail" | "calendar" | null {
 }
 
 /**
- * Settings → My account → Accounts: every address at a glance on top, then
- * one collapsible card per account: the mailbox you sign in with, your
- * connected accounts (Gmail, a work account...) and the outgoing servers your
- * addresses send through (Mailgun...). Each address lives under the account
- * its mail arrives in; how it sends is a chip on its row.
+ * Settings → My account → Accounts: every address on top (the one place they
+ * are added, edited and deleted), then one collapsible card per account: the
+ * mailbox you sign in with, your connected accounts (Gmail, a work account...)
+ * and the outgoing servers your addresses send through (Mailgun...). A card
+ * counts the addresses whose mail arrives in it, as a link to the table.
  */
 export function AccountsSettings() {
   const t = useTranslations("settings.accounts");
@@ -111,7 +112,6 @@ export function AccountsSettings() {
   const accounts = connectedAccounts(listAccounts ? (fetch.data?.accounts ?? []) : [], allIdentities, google.data?.accounts ?? []);
   const servers = identitySmtp ? outgoingServers(allIdentities) : [];
   const mailboxIdentities = allIdentities.filter((i) => ownerKey(i, accounts) === MAILBOX_KEY);
-  const showOverview = allIdentities.length >= 2 || accounts.length > 0;
 
   const cards = [
     { key: MAILBOX_KEY, error: null },
@@ -137,8 +137,8 @@ export function AccountsSettings() {
   const target = useSettingsTarget((s) => s.id);
   const targetSeq = useSettingsTarget((s) => s.seq);
   const claims: Record<string, string[]> = {
-    [MAILBOX_KEY]: ["setting-mailbox", ...(showOverview ? [] : ["setting-accounts-overview"]), ...mailboxIdentities.map((i) => `address-${i.id}`)],
-    ...Object.fromEntries(accounts.map((a) => [a.key, [`account-card-${a.key}`, ...a.identities.map((i) => `address-${i.id}`)]])),
+    [MAILBOX_KEY]: ["setting-mailbox"],
+    ...Object.fromEntries(accounts.map((a) => [a.key, [`account-card-${a.key}`]])),
     ...Object.fromEntries(servers.map((s) => [s.key, ["setting-outgoing-servers", `account-card-${s.key}`]])),
   };
   const claimed = target ? Object.keys(claims).filter((k) => claims[k].includes(target)) : [];
@@ -230,24 +230,22 @@ export function AccountsSettings() {
       {fetch.isError && fetchEnabled && <p className="text-sm text-destructive">{t("loadFailed")}</p>}
       {adding && <AddAccountForm ctx={ctx} onDone={() => setAdding(false)} />}
 
-      {showOverview && (
-        <SettingsSection
-          id="setting-accounts-overview"
-          title={t("overview")}
-          description={t("overviewDescription")}
-          card={false}
-          actions={
-            !addingAddress && (
-              <Button type="button" variant="outline" size="sm" onClick={() => setAddingAddress(true)}>
-                <Plus className="size-4" />
-                {tm("addAddress")}
-              </Button>
-            )
-          }
-        >
-          <AccountsOverview rows={rows} receiveOptions={receiveOptions} adding={addingAddress} onAddDone={() => setAddingAddress(false)} />
-        </SettingsSection>
-      )}
+      <SettingsSection
+        id={OVERVIEW_ID}
+        title={t("overview")}
+        description={t("overviewDescription")}
+        card={false}
+        actions={
+          !addingAddress && (
+            <Button type="button" variant="outline" size="sm" onClick={() => setAddingAddress(true)}>
+              <Plus className="size-4" />
+              {tm("addAddress")}
+            </Button>
+          )
+        }
+      >
+        <AccountsOverview rows={rows} receiveOptions={receiveOptions} adding={addingAddress} onAddDone={() => setAddingAddress(false)} />
+      </SettingsSection>
 
       <div className="space-y-4">
         <MailboxCard
@@ -255,8 +253,6 @@ export function AccountsSettings() {
           open={cardsOpen.isOpen(MAILBOX_KEY)}
           onToggle={() => cardsOpen.toggle(MAILBOX_KEY)}
           smtpDefault={smtpDefault}
-          canAdd={!showOverview}
-          overviewId={showOverview ? undefined : "setting-accounts-overview"}
         />
       </div>
 
