@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -216,6 +216,17 @@ pub fn upsert_contact(conn: &Connection, contact: &Contact) -> Result<(), String
     upsert_in_savepoint(conn, contact, false)
 }
 
+/// Another contact than `id` whose main address is exactly `email`: whether
+/// it is in an address book. `None` when there is none (or `email` is empty).
+pub fn address_holder(conn: &Connection, email: &str, id: &str) -> Result<Option<bool>, String> {
+    if email.is_empty() {
+        return Ok(None);
+    }
+    conn.query_row("SELECT book_id IS NOT NULL FROM contacts WHERE email = ?1 AND id <> ?2 LIMIT 1", params![email, id], |r| r.get::<_, bool>(0))
+        .optional()
+        .map_err(|e| format!("Failed to read contacts: {e}"))
+}
+
 /// [`upsert_contact`] for the contact form (and older clients that relied on
 /// INSERT OR REPLACE): another contact with this very address gives way.
 /// Only for a change the user made; syncs never remove contacts this way.
@@ -234,8 +245,9 @@ fn upsert_in_savepoint(conn: &Connection, contact: &Contact, replace: bool) -> R
 fn upsert_contact_rows(conn: &Connection, contact: &Contact, replace: bool) -> Result<(), String> {
     if replace {
         // Only another contact with this very address: contacts without one
-        // never give way to each other.
-        conn.execute("DELETE FROM contacts WHERE email = ?2 AND email <> '' AND id <> ?1", params![contact.id, contact.email])
+        // never give way to each other, nor one of an address book (the
+        // insert then fails on the unique address).
+        conn.execute("DELETE FROM contacts WHERE email = ?2 AND email <> '' AND id <> ?1 AND book_id IS NULL", params![contact.id, contact.email])
             .map_err(|e| format!("Failed to upsert contact: {e}"))?;
     }
     conn.execute(

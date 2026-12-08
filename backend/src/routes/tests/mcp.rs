@@ -1515,6 +1515,48 @@ async fn contacts_in_read_only_address_books_are_refused() {
     assert_eq!(c.company, "", "unchanged");
 }
 
+#[tokio::test]
+async fn agents_never_take_another_contacts_address() {
+    let e = env(Setup::default()).await;
+    let book = {
+        let conn = e.db();
+        conn.execute("INSERT INTO cal_sources (kind, name, url_enc, contacts) VALUES ('caldav', 'Server', x'00', 1)", []).unwrap();
+        let source = conn.last_insert_rowid();
+        conn.execute("INSERT INTO card_books (source_id, remote_id, name, can_write) VALUES (?1, 'shared', 'Shared', 0)", [source]).unwrap();
+        conn.last_insert_rowid()
+    };
+    add_contact(
+        &e,
+        crate::db::contacts::Contact { id: "ro".into(), email: "ro@example.com".into(), name: "Read Only".into(), book_id: Some(book), ..Default::default() },
+    );
+    let zoe = crate::db::contacts::get_contact_by_email(&e.db(), "zoe@example.com").unwrap().unwrap();
+    for address in ["zoe@example.com", "ro@example.com"] {
+        let (err, text) = tool(&e, "create_contact", json!({ "name": "Impostor", "emails": [address] })).await;
+        assert!(err && text.contains("A contact with that address exists; update that one"), "{text}");
+    }
+    // Updating another contact to the address: refused the same way.
+    let (_, text) = tool(&e, "create_contact", json!({ "name": "Per", "emails": ["per@example.com"] })).await;
+    let per = data_of(&text)["id"].as_str().unwrap().to_string();
+    for address in ["zoe@example.com", "ro@example.com"] {
+        let (err, text) = tool(&e, "update_contact", json!({ "contact_id": per, "emails": [address] })).await;
+        assert!(err && text.contains("update that one"), "{text}");
+    }
+    let conn = e.db();
+    let kept = crate::db::contacts::get_contact(&conn, &zoe.id).unwrap().unwrap();
+    assert_eq!((kept.email.as_str(), kept.name.as_str()), ("zoe@example.com", "Zoe Example"));
+    let ro = crate::db::contacts::get_contact(&conn, "ro").unwrap().unwrap();
+    assert_eq!((ro.email.as_str(), ro.book_id), ("ro@example.com", Some(book)));
+    assert_eq!(crate::db::contacts::get_contact(&conn, &per).unwrap().unwrap().email, "per@example.com");
+    // Its own address again is no clash.
+    assert!(!tool(&e, "update_contact", json!({ "contact_id": per, "name": "Per P" })).await.0);
+    let errors: Vec<String> = {
+        let mut st = conn.prepare("SELECT tool || ': ' || error FROM mcp_audit WHERE outcome = 'error' ORDER BY id").unwrap();
+        st.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+    };
+    assert_eq!(errors.len(), 4, "{errors:?}");
+    assert!(errors.iter().all(|x| x.contains("update that one")), "{errors:?}");
+}
+
 fn local_event(e: &Env, title: &str, start: &str, end: &str, rule: Option<&str>, attendees: &str) -> String {
     let mut ev: crate::db::calendar::CreateEvent = serde_json::from_value(json!({
         "title": title, "start_time": start, "end_time": end, "recurrence_rule": rule, "attendees": attendees,

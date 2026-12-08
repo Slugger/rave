@@ -2375,6 +2375,7 @@
       "calendarServerFailed": "Il server del calendario non ha accettato la modifica ({detail}).",
       "contactConflict": "Il contatto è stato modificato altrove ed è stato ricaricato. Controllalo e riprova.",
       "contactEmpty": "Un contatto ha bisogno di un nome, un indirizzo email, un numero di telefono o un'azienda.",
+      "contactAddressTaken": "Esiste già un contatto con questo indirizzo in una rubrica. Modifica quello.",
       "passkeyRequired": "Conferma con la tua passkey",
       "accountNeedsAdmin": "Questo account non può accedere finché un amministratore non lo ha esaminato.",
       "loginNotAddress": "Accedi con il tuo indirizzo email completo.",

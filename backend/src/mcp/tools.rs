@@ -753,6 +753,7 @@ const OWN_TEXT_CODES: &[&str] = &[
     crate::error::codes::MCP_REFUSED,
     crate::error::codes::CONTACT_CONFLICT,
     crate::error::codes::CONTACT_EMPTY,
+    crate::error::codes::CONTACT_ADDRESS_TAKEN,
     crate::error::codes::CALENDAR_CONFLICT,
     crate::error::codes::CALENDAR_NOT_ORGANIZER,
     crate::calendar::subscriptions::api_codes::READ_ONLY,

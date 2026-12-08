@@ -2375,6 +2375,7 @@
       "calendarServerFailed": "The calendar server did not accept the change ({detail}).",
       "contactConflict": "The contact was changed elsewhere and has been reloaded. Check it and try again.",
       "contactEmpty": "A contact needs a name, an email address, a phone number or a company.",
+      "contactAddressTaken": "A contact with that address already exists in an address book. Change that one instead.",
       "passkeyRequired": "Confirm with your passkey",
       "accountNeedsAdmin": "This account cannot sign in until an administrator has looked at it.",
       "loginNotAddress": "Sign in with your full email address.",

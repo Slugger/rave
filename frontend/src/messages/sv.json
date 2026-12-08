@@ -2375,6 +2375,7 @@
       "calendarServerFailed": "Kalenderservern tog inte emot ändringen ({detail}).",
       "contactConflict": "Kontakten ändrades någon annanstans och har lästs in på nytt. Kontrollera den och försök igen.",
       "contactEmpty": "En kontakt behöver ett namn, en e-postadress, ett telefonnummer eller ett företag.",
+      "contactAddressTaken": "En kontakt med den adressen finns redan i en adressbok. Ändra den i stället.",
       "passkeyRequired": "Bekräfta med din nyckel",
       "accountNeedsAdmin": "Kontot kan inte logga in förrän en administratör har tittat på det.",
       "loginNotAddress": "Logga in med hela din e-postadress.",

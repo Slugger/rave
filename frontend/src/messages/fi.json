@@ -2375,6 +2375,7 @@
       "calendarServerFailed": "Kalenteripalvelin ei hyväksynyt muutosta ({detail}).",
       "contactConflict": "Yhteystietoa muutettiin muualla, ja se ladattiin uudelleen. Tarkista se ja yritä uudelleen.",
       "contactEmpty": "Yhteystiedolla on oltava nimi, sähköpostiosoite, puhelinnumero tai yritys.",
+      "contactAddressTaken": "Osoitekirjassa on jo yhteystieto tällä osoitteella. Muokkaa sitä sen sijaan.",
       "passkeyRequired": "Vahvista pääsyavaimellasi",
       "accountNeedsAdmin": "Tilille ei voi kirjautua ennen kuin ylläpitäjä on tarkistanut sen.",
       "loginNotAddress": "Kirjaudu sisään koko sähköpostiosoitteellasi.",

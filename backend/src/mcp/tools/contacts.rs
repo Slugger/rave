@@ -6,7 +6,6 @@
 
 use axum::Extension;
 use axum::extract::Path;
-use axum::Json;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -168,7 +167,8 @@ fn check(a: &ContactArgs) -> Result<(), ToolError> {
 /// contact, `body` as the route takes it.
 async fn save(ctx: &ToolCtx, body: Value) -> Result<Value, ToolError> {
     let body: routes::contacts::CreateContactBody = serde_json::from_value(body).map_err(|e| ToolError::from(format!("Invalid arguments: {e}")))?;
-    answer(routes::contacts::create_contact_handler(Extension(ctx.session.clone()), Extension(ctx.services.db_pool_manager.clone()), Json(body)).await).await
+    // Never removes another contact that has the address: refused instead.
+    answer(routes::contacts::save_contact(&ctx.session, &ctx.services.db_pool_manager, body, routes::contacts::Replacing::Never).await).await
 }
 
 /// The route's body for a contact: the main address apart from the others.

@@ -2375,6 +2375,7 @@
       "calendarServerFailed": "De agendaserver heeft de wijziging niet geaccepteerd ({detail}).",
       "contactConflict": "Het contact is elders gewijzigd en opnieuw geladen. Controleer het en probeer het opnieuw.",
       "contactEmpty": "Een contact heeft een naam, een e-mailadres, een telefoonnummer of een bedrijf nodig.",
+      "contactAddressTaken": "Er bestaat al een contact met dit adres in een adresboek. Wijzig dat contact in plaats daarvan.",
       "passkeyRequired": "Bevestig met je toegangssleutel",
       "accountNeedsAdmin": "Dit account kan pas inloggen nadat een beheerder ernaar heeft gekeken.",
       "loginNotAddress": "Log in met je volledige e-mailadres.",

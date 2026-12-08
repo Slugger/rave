@@ -2375,6 +2375,7 @@
       "calendarServerFailed": "O servidor de agenda não aceitou a alteração ({detail}).",
       "contactConflict": "O contato foi alterado em outro lugar e foi recarregado. Verifique-o e tente novamente.",
       "contactEmpty": "Um contato precisa de um nome, um endereço de e-mail, um telefone ou uma empresa.",
+      "contactAddressTaken": "Já existe um contato com esse endereço em uma agenda. Altere esse contato.",
       "passkeyRequired": "Confirme com sua chave de acesso",
       "accountNeedsAdmin": "Esta conta não pode fazer login até que um administrador a tenha verificado.",
       "loginNotAddress": "Inicie sessão com o seu endereço de e-mail completo.",

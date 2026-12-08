@@ -190,6 +190,36 @@ pub async fn create_contact_handler(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Json(body): Json<CreateContactBody>,
 ) -> Result<Response, AppError> {
+    save_contact(&session, &db_pool_manager, body, Replacing::Form).await
+}
+
+/// Whether a save may remove another contact that has its main address.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Replacing {
+    /// The contact form: the user typed the address, so another of Rave's
+    /// own contacts with it gives way; one of an address book never does.
+    Form,
+    /// An AI agent: never; the save is refused.
+    Never,
+}
+
+/// The refusal when another contact has the address.
+fn address_taken() -> AppError {
+    AppError::Status {
+        status: axum::http::StatusCode::CONFLICT,
+        code: crate::error::codes::CONTACT_ADDRESS_TAKEN,
+        message: "A contact with that address exists; update that one".to_string(),
+    }
+}
+
+/// [`create_contact_handler`] with the choice of [`Replacing`].
+pub async fn save_contact(
+    session: &SessionState,
+    db_pool_manager: &Arc<db::pool::DbPoolManager>,
+    body: CreateContactBody,
+    replacing: Replacing,
+) -> Result<Response, AppError> {
+    let db_pool_manager = Arc::clone(db_pool_manager);
     let existing = match body.id.clone() {
         Some(id) => db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| db::contacts::get_contact(conn, &id))
             .await
@@ -209,6 +239,21 @@ pub async fn create_contact_handler(
     if wanted.is_blank() {
         return Err(AppError::BadRequest("A contact needs a name, an address, a phone number or a company".to_string())
             .with_code(crate::error::codes::CONTACT_EMPTY));
+    }
+
+    // Another contact with the main address (exactly, as the unique index
+    // and the replacing upsert compare it): only one of Rave's own gives way,
+    // and only to the contact form.
+    if let Some(main) = wanted.emails.first().map(|e| e.value.clone()).filter(|v| !v.is_empty()) {
+        let me = body.id.clone().unwrap_or_default();
+        let holder = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| db::contacts::address_holder(conn, &main, &me))
+            .await
+            .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
+        if let Some(in_book) = holder
+            && (replacing == Replacing::Never || in_book)
+        {
+            return Err(address_taken());
+        }
     }
 
     // A contact of an address book: the change goes to the server first.

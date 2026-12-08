@@ -2375,6 +2375,7 @@
       "calendarServerFailed": "El servidor de calendario no aceptó el cambio ({detail}).",
       "contactConflict": "El contacto se cambió en otro lugar y se ha vuelto a cargar. Revísalo e inténtalo de nuevo.",
       "contactEmpty": "Un contacto necesita un nombre, una dirección de correo, un teléfono o una empresa.",
+      "contactAddressTaken": "Ya existe un contacto con esa dirección en una libreta de direcciones. Modifica ese en su lugar.",
       "passkeyRequired": "Confirma con tu llave de acceso",
       "accountNeedsAdmin": "Esta cuenta no puede iniciar sesión hasta que un administrador la haya revisado.",
       "loginNotAddress": "Inicia sesión con tu dirección de correo electrónico completa.",
