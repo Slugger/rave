@@ -7,17 +7,17 @@ is in the [changelog](CHANGELOG.md).
 
 ## Next
 
+- **Your own keyboard shortcuts**: change single keys on top of the Gmail, Outlook or Thunderbird
+  set.
+
+## Later
+
 - **Webhooks for new mail**: a signed HTTP POST to an address you choose when mail matching a
   rule arrives (to an address, in a folder, with a tag), with the message id and a little metadata
   but no content, retried until it is taken. Lets an agent or a tool such as n8n act at once
   instead of polling, e.g. answering simple support questions through MCP and handing the rest to
   a person. Comes with loop protection: mail sent by agents carries `Auto-Submitted`, and
   auto-replies, lists and no-reply senders do not trigger a reply.
-- **Your own keyboard shortcuts**: change single keys on top of the Gmail, Outlook or Thunderbird
-  set.
-
-## Later
-
 - **Outlook / Microsoft 365 mail through Microsoft Graph**, for tenants where IMAP is turned off.
 - **Single sign-on (OIDC)** for signing in to Rave.
 - **Invitations from CalDAV calendars**: mail invitations and updates to guests for servers that
