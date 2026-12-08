@@ -7,6 +7,8 @@ is in the [changelog](CHANGELOG.md).
 
 ## Next
 
+- **One-click installs on home-server platforms**: Unraid Community Apps, the CasaOS/ZimaOS and
+  Umbrel app stores (both take a Compose stack), and TrueNAS apps.
 - **Your own keyboard shortcuts**: change single keys on top of the Gmail, Outlook or Thunderbird
   set.
 
