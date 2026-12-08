@@ -48,7 +48,7 @@ export function SenderBadge({ address }: { address: string | undefined }) {
   return (
     <span
       aria-hidden="true"
-      className="absolute -bottom-[6%] -right-[6%] size-[42%] overflow-hidden rounded-full bg-white ring-2 ring-background dark:bg-zinc-700"
+      className="absolute -bottom-[6%] -right-[6%] size-[42%] overflow-hidden rounded-full bg-white ring-2 ring-background dark:bg-background"
       data-testid="sender-badge"
     >
       {/* eslint-disable-next-line @next/next/no-img-element -- an API image, not a static asset */}
