@@ -350,12 +350,12 @@ mod tests {
     #[test]
     fn mail_in_an_accounts_own_folder_that_names_no_account_is_its() {
         let mut own = SourceMatcher::default();
-        own.add("me@drivec.example", "Drivec");
-        own.set_owner("Drivec");
-        let imported = SourceFacts { delivered_to: vec!["me@drivec.example".into()], to: vec![addr("me@drivec.example")], ..Default::default() };
-        assert_eq!(own.classify(&imported), "Drivec");
-        assert_eq!(own.classify(&SourceFacts { to: vec![addr("list@example.org")], ..Default::default() }), "Drivec");
-        assert_eq!(own.classify(&SourceFacts { header: "PayPal Security".into(), ..Default::default() }), "Drivec");
+        own.add("me@company.example", "Company");
+        own.set_owner("Company");
+        let imported = SourceFacts { delivered_to: vec!["me@company.example".into()], to: vec![addr("me@company.example")], ..Default::default() };
+        assert_eq!(own.classify(&imported), "Company");
+        assert_eq!(own.classify(&SourceFacts { to: vec![addr("list@example.org")], ..Default::default() }), "Company");
+        assert_eq!(own.classify(&SourceFacts { header: "PayPal Security".into(), ..Default::default() }), "Company");
         // In the inbox such mail is direct.
         assert_eq!(matcher().classify(&SourceFacts { to: vec![addr("list@example.org")], ..Default::default() }), "");
     }

@@ -1869,10 +1869,10 @@ mod tests {
         let conn = open_test_db();
         conn.execute_batch(
             "INSERT INTO fetch_accounts (id, name, host, username, auth, password_enc, created_at, updated_at, deliver_folder)
-                 VALUES (1, 'Drivec', 'imap.example.com', 'me@drivec.example', 'password', x'00', 0, 0, 'Drivec');",
+                 VALUES (1, 'Company', 'imap.example.com', 'me@company.example', 'password', x'00', 0, 0, 'Company');",
         )
         .unwrap();
-        for (folder, source) in [("INBOX", "Work"), ("Drivec", "Drivec"), ("Archive", "Work")] {
+        for (folder, source) in [("INBOX", "Work"), ("Company", "Company"), ("Archive", "Work")] {
             ensure_folder(&conn, folder);
             upsert_message(&conn, folder, 1, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "S", from_address: "a@example.com", from_name: "", to_json: "[]", cc_json: "[]", date: "", date_epoch: 1, flags_csv: "", size: 1, has_attachments: false, snippet: "", reaction: None })
                 .unwrap();
@@ -1880,7 +1880,7 @@ mod tests {
         }
         let shown = |folder: &str| get_single_message(&conn, folder, 1).unwrap().unwrap().fetched_from;
         assert_eq!(shown("INBOX").as_deref(), Some("Work"));
-        assert_eq!(shown("Drivec").as_deref(), Some("Drivec"));
+        assert_eq!(shown("Company").as_deref(), Some("Company"));
         assert_eq!(shown("Archive"), None, "moved out of the inbox: not shown");
         assert_eq!(get_messages_in(&conn, "Archive", ListFilter::default(), 0, 10).unwrap()[0].fetched_from, None);
     }

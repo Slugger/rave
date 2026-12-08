@@ -1766,9 +1766,9 @@ mod tests {
         crate::auth::user_data::provision_user_data(data_dir.path().to_str().unwrap(), &user_hash).unwrap();
         let db_pool_manager = test_db_pool_manager(data_dir.path());
         db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| {
-            let fields = db::fetch_accounts::AccountFields { username: "me@drivec.example".into(), ..test_account("Drivec", Some("Drivec")) };
+            let fields = db::fetch_accounts::AccountFields { username: "me@company.example".into(), ..test_account("Company", Some("Company")) };
             db::fetch_accounts::insert_account(conn, &fields, b"x", 1)?;
-            for folder in ["INBOX", "Drivec"] {
+            for folder in ["INBOX", "Company"] {
                 db::folders::upsert_folder(conn, UpsertFolderParams { name: folder, delimiter: None, parent: None, flags_csv: "", is_subscribed: true, total_count: 2, unread_count: 0, uid_validity: 1, highest_modseq: 0 })?;
             }
             let msg = |folder: &str, uid: u32, raw: &str| -> Result<(), String> {
@@ -1777,9 +1777,9 @@ mod tests {
                 Ok(())
             };
             // Imported into the account's folder: addressed to it, without the header.
-            msg("Drivec", 2329, "Delivered-To: me@drivec.example\r\nFrom: me@here.example\r\nTo: me@drivec.example\r\n")?;
+            msg("Company", 2329, "Delivered-To: me@company.example\r\nFrom: me@here.example\r\nTo: me@company.example\r\n")?;
             // There too, addressed to no account: still the account's.
-            msg("Drivec", 2330, "From: news@example.org\r\nTo: list@example.org\r\n")?;
+            msg("Company", 2330, "From: news@example.org\r\nTo: list@example.org\r\n")?;
             // Direct inbox mail stays direct.
             msg("INBOX", 1, "From: news@example.org\r\nTo: me@here.example\r\n")?;
             Ok(())
@@ -1801,15 +1801,15 @@ mod tests {
             .unwrap()
         };
         let row = |f: &str, uid: u32, v: Option<&str>| (f.to_string(), uid, v.map(str::to_string));
-        let classified = vec![row("Drivec", 2329, Some("Drivec")), row("Drivec", 2330, Some("Drivec")), row("INBOX", 1, Some(""))];
+        let classified = vec![row("Company", 2329, Some("Company")), row("Company", 2330, Some("Company")), row("INBOX", 1, Some(""))];
 
         assert_eq!(backfill_sources(ctx).await.as_deref(), Some("INBOX"));
-        assert_eq!(backfill_sources(ctx).await.as_deref(), Some("Drivec"));
+        assert_eq!(backfill_sources(ctx).await.as_deref(), Some("Company"));
         assert!(backfill_sources(ctx).await.is_none());
         assert_eq!(sources().await, classified);
 
         // An account change resets the account's folder as well as the inbox.
-        let reset = db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| crate::fetch::source::reclassify(conn, &["Drivec"])).await.unwrap();
+        let reset = db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| crate::fetch::source::reclassify(conn, &["Company"])).await.unwrap();
         assert_eq!(reset, 3);
         restart_source_backfill(&user_hash);
         while backfill_sources(ctx).await.is_some() {}
@@ -1830,10 +1830,10 @@ mod tests {
         crate::auth::user_data::provision_user_data(data_dir.path().to_str().unwrap(), &user_hash).unwrap();
         let db_pool_manager = test_db_pool_manager(data_dir.path());
         let filtered = |name: &str, username: &str| db::fetch_accounts::AccountFields { username: username.into(), apply_filters: true, ..test_account(name, None) };
-        let drivec = db::pool::with_user_db(&db_pool_manager, &user_hash, move |conn| {
+        let company = db::pool::with_user_db(&db_pool_manager, &user_hash, move |conn| {
             db::fetch_accounts::insert_account(conn, &filtered("Gmail", "first.last@gmail.com"), b"x", 1)?;
-            let drivec = db::fetch_accounts::insert_account(conn, &filtered("Drivec", "me@drivec.example"), b"x", 2)?;
-            for folder in ["INBOX", "Drivec"] {
+            let company = db::fetch_accounts::insert_account(conn, &filtered("Company", "me@company.example"), b"x", 2)?;
+            for folder in ["INBOX", "Company"] {
                 db::folders::upsert_folder(conn, UpsertFolderParams { name: folder, delimiter: None, parent: None, flags_csv: "", is_subscribed: true, total_count: 3, unread_count: 0, uid_validity: 1, highest_modseq: 0 })?;
             }
             let msg = |folder: &str, uid: u32, to: &str, raw: &str| -> Result<(), String> {
@@ -1843,16 +1843,16 @@ mod tests {
                 Ok(())
             };
             // Delivered by the outside fetcher: no header, addressed to the account.
-            msg("Drivec", 10, "me@drivec.example", "Delivered-To: me@drivec.example\r\nTo: me@drivec.example\r\n")?;
+            msg("Company", 10, "me@company.example", "Delivered-To: me@company.example\r\nTo: me@company.example\r\n")?;
             // Forwarded to Gmail, fetched by the Gmail account, filed by Sieve.
-            msg("Drivec", 11, "me@drivec.example", "X-Rave-Fetched-From: Gmail\r\nDelivered-To: firstlast@gmail.com\r\nTo: me@drivec.example\r\n")?;
+            msg("Company", 11, "me@company.example", "X-Rave-Fetched-From: Gmail\r\nDelivered-To: firstlast@gmail.com\r\nTo: me@company.example\r\n")?;
             // A list mail there that names no account.
-            msg("Drivec", 12, "list@example.org", "Delivered-To: list@example.org\r\nTo: list@example.org\r\n")?;
-            // Fetched by the Drivec account, filed by no rule.
-            msg("INBOX", 1, "me@drivec.example", "X-Rave-Fetched-From: Drivec\r\nDelivered-To: me@drivec.example\r\nTo: me@drivec.example\r\n")?;
+            msg("Company", 12, "list@example.org", "Delivered-To: list@example.org\r\nTo: list@example.org\r\n")?;
+            // Fetched by the Company account, filed by no rule.
+            msg("INBOX", 1, "me@company.example", "X-Rave-Fetched-From: Company\r\nDelivered-To: me@company.example\r\nTo: me@company.example\r\n")?;
             // Direct mail.
             msg("INBOX", 2, "me@here.example", "To: me@here.example\r\n")?;
-            Ok(drivec)
+            Ok(company)
         })
         .await
         .unwrap();
@@ -1872,15 +1872,15 @@ mod tests {
         };
         let row = |f: &str, uid: u32, v: &str| (f.to_string(), uid, Some(v.to_string()));
 
-        // No folder of its own: the Drivec folder is no source folder.
+        // No folder of its own: the Company folder is no source folder.
         let folders = db::pool::with_user_db(&db_pool_manager, &user_hash, crate::fetch::source::source_folders).await.unwrap();
         assert_eq!(folders, vec!["INBOX".to_string()]);
 
         // The folder chosen (Settings saves it and resets the sources).
         db::pool::with_user_db(&db_pool_manager, &user_hash, move |conn| {
-            let fields = db::fetch_accounts::AccountFields { deliver_folder: Some("Drivec".into()), ..filtered("Drivec", "me@drivec.example") };
-            db::fetch_accounts::update_account(conn, drivec, &fields, None, 3)?;
-            crate::fetch::source::reclassify(conn, &["Drivec"])
+            let fields = db::fetch_accounts::AccountFields { deliver_folder: Some("Company".into()), ..filtered("Company", "me@company.example") };
+            db::fetch_accounts::update_account(conn, company, &fields, None, 3)?;
+            crate::fetch::source::reclassify(conn, &["Company"])
         })
         .await
         .unwrap();
@@ -1888,7 +1888,7 @@ mod tests {
         while backfill_sources(ctx).await.is_some() {}
         assert_eq!(
             sources().await,
-            vec![row("Drivec", 10, "Drivec"), row("Drivec", 11, "Drivec"), row("Drivec", 12, "Drivec"), row("INBOX", 1, "Drivec"), row("INBOX", 2, "")]
+            vec![row("Company", 10, "Company"), row("Company", 11, "Company"), row("Company", 12, "Company"), row("INBOX", 1, "Company"), row("INBOX", 2, "")]
         );
     }
 

@@ -492,8 +492,8 @@ mod tests {
             "INSERT INTO fetch_accounts (id, name, host, username, auth, password_enc, created_at, updated_at)
                  VALUES (1, 'Work', 'imap.work.example', 'anna@work.example', 'password', x'00', 0, 0);
              INSERT INTO fetch_accounts (id, name, host, username, auth, password_enc, created_at, updated_at, deliver_folder)
-                 VALUES (2, 'Drivec', 'imap.drivec.example', 'anna@drivec.example', 'password', x'00', 0, 0, 'Drivec');
-             INSERT INTO folders (name) VALUES ('INBOX'), ('Lists'), ('Drivec');",
+                 VALUES (2, 'Company', 'imap.company.example', 'anna@company.example', 'password', x'00', 0, 0, 'Company');
+             INSERT INTO folders (name) VALUES ('INBOX'), ('Lists'), ('Company');",
         )
         .unwrap();
         let rows = [
@@ -502,8 +502,8 @@ mod tests {
             ("INBOX", 3, Some("")),
             ("INBOX", 4, None),
             ("Lists", 5, Some("PayPal Security")),
-            ("Drivec", 6, Some("")),
-            ("Drivec", 7, Some("Drivec")),
+            ("Company", 6, Some("")),
+            ("Company", 7, Some("Company")),
         ];
         for (folder, uid, source) in rows {
             conn.execute(
@@ -535,12 +535,12 @@ mod tests {
             }
             conn.execute(
                 "INSERT INTO fetch_accounts (id, name, host, username, auth, password_enc, created_at, updated_at, deliver_folder, apply_filters)
-                 VALUES (1, 'Drivec', 'imap.drivec.example', 'anna@drivec.example', 'password', x'00', 0, 0, NULLIF(?1, ''), ?2)",
+                 VALUES (1, 'Company', 'imap.company.example', 'anna@company.example', 'password', x'00', 0, 0, NULLIF(?1, ''), ?2)",
                 rusqlite::params![deliver, filters],
             )
             .unwrap();
-            conn.execute_batch("INSERT INTO folders (name) VALUES ('INBOX'), ('Drivec');").unwrap();
-            for (folder, uid, source) in [("INBOX", 1, Some("")), ("INBOX", 2, Some("Drivec")), ("INBOX", 3, None), ("Drivec", 4, Some("Drivec"))] {
+            conn.execute_batch("INSERT INTO folders (name) VALUES ('INBOX'), ('Company');").unwrap();
+            for (folder, uid, source) in [("INBOX", 1, Some("")), ("INBOX", 2, Some("Company")), ("INBOX", 3, None), ("Company", 4, Some("Company"))] {
                 conn.execute(
                     "INSERT INTO messages (folder, uid, subject, from_address, from_name, to_addresses, cc_addresses, date, flags, fetched_from) VALUES (?1, ?2, '', '', '', '[]', '[]', '', '', ?3)",
                     rusqlite::params![folder, uid, source],
@@ -553,9 +553,9 @@ mod tests {
             stmt.query_map([], |r| r.get::<_, Option<String>>(0)).unwrap().map(Result::unwrap).collect::<Vec<_>>()
         };
         let s = |v: &str| Some(v.to_string());
-        assert_eq!(migrate("Drivec", 1), vec![None, None, None, s("Drivec")]);
-        let unchanged = vec![s(""), s("Drivec"), None, s("Drivec")];
-        assert_eq!(migrate("Drivec", 0), unchanged);
+        assert_eq!(migrate("Company", 1), vec![None, None, None, s("Company")]);
+        let unchanged = vec![s(""), s("Company"), None, s("Company")];
+        assert_eq!(migrate("Company", 0), unchanged);
         assert_eq!(migrate("", 1), unchanged);
         assert_eq!(migrate("inbox", 1), unchanged);
     }
