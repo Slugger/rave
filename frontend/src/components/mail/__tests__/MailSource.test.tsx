@@ -117,7 +117,11 @@ describe("which account an inbox message belongs to, with the inbox not split by
 describe("the reading pane's line orders the account as the language does", () => {
   it("Finnish puts kautta after the name", () => {
     setMailSources({ shown: true, accounts: new Map([["Gmail", { label: "Gmail", full: "Gmail (anna@gmail.com)", provider: "google" }]]) });
-    render(createElement(IntlProvider, { locale: "fi", messages: fi }, createElement(MailSourceLine, { fetchedFrom: "Gmail" })));
+    render(
+      <IntlProvider locale="fi" messages={fi}>
+        <MailSourceLine fetchedFrom="Gmail" />
+      </IntlProvider>,
+    );
     expect(screen.getByTestId("mail-source-line").textContent).toBe("Gmail kautta");
   });
 });
