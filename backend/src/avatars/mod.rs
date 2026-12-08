@@ -12,7 +12,9 @@
 //!    else Gravatar, else Libravatar's own server: SHA-256 of the address
 //!    with `d=404`, so "no image" is a 404.
 //! 4. The domain's icon (`/apple-touch-icon.png`, then `/favicon.ico`, on the
-//!    address's domain and then its registrable domain), never for freemail.
+//!    address's domain and then its registrable domain), never for freemail;
+//!    when neither has one, the icon their home pages declare
+//!    (`<link rel="icon">`, [`site_icon`]).
 //!
 //! Images are fetched with the image proxy's client (`crate::image_proxy`:
 //! public addresses only, no cookies or Referer, redirects checked), at most
@@ -27,6 +29,7 @@
 //! of the address's hash): `RUST_LOG=info,rav_email_server::avatars=debug`.
 
 pub mod bimi;
+pub mod site_icon;
 pub mod svg;
 
 use std::path::{Path, PathBuf};
@@ -166,6 +169,8 @@ pub trait Net: Send + Sync {
     async fn txt(&self, name: &str) -> Result<Vec<String>, Failure>;
     async fn srv(&self, name: &str) -> Option<(String, u16)>;
     async fn get(&self, url: &str) -> Result<(Vec<u8>, String), Failure>;
+    /// One request for an HTML page (redirects given back, not followed).
+    async fn page(&self, url: &url::Url) -> Result<site_icon::PageAnswer, Failure>;
 }
 
 /// The real network: DNS through the system resolver, HTTP through the image proxy's client.
@@ -187,12 +192,19 @@ impl Net for LiveNet {
     }
 
     async fn get(&self, url: &str) -> Result<(Vec<u8>, String), Failure> {
-        self.proxy.fetch_capped(url, MAX_IMAGE_BYTES).await.map_err(|e| match e {
-            FetchError::Failed(m) if m.starts_with("HTTP 5") || m.starts_with("HTTP 429") => {
-                Failure { miss: Miss::Transient, reason: m }
-            }
-            FetchError::Failed(m) | FetchError::NotAllowed(m) => Failure { miss: Miss::Missing, reason: m },
-        })
+        self.proxy.fetch_capped(url, MAX_IMAGE_BYTES).await.map_err(failure_of)
+    }
+
+    async fn page(&self, url: &url::Url) -> Result<site_icon::PageAnswer, Failure> {
+        self.proxy.fetch_page_once(url, site_icon::MAX_PAGE_BYTES).await.map_err(failure_of)
+    }
+}
+
+/// A fetch error as a miss: server errors and rate limits are retried soon.
+fn failure_of(e: FetchError) -> Failure {
+    match e {
+        FetchError::Failed(m) if m.starts_with("HTTP 5") || m.starts_with("HTTP 429") => Failure { miss: Miss::Transient, reason: m },
+        FetchError::Failed(m) | FetchError::NotAllowed(m) => Failure { miss: Miss::Missing, reason: m },
     }
 }
 
@@ -356,9 +368,12 @@ pub async fn resolve(net: &dyn Net, email: &str, sources: Sources) -> Resolved {
         if freemail {
             no_image(domain, Source::Favicon, "freemail domain skipped");
         } else {
-            for host in std::iter::once(domain).chain(org.as_deref()) {
+            let hosts: Vec<&str> = std::iter::once(domain).chain(org.as_deref()).collect();
+            let mut tried = Vec::new();
+            for host in &hosts {
                 for path in ["/apple-touch-icon.png", "/favicon.ico"] {
                     let at = format!("{host}{path}");
+                    tried.push(format!("https://{at}"));
                     match net.get(&format!("https://{at}")).await {
                         Ok((bytes, ct)) => {
                             let len = bytes.len();
@@ -375,6 +390,11 @@ pub async fn resolve(net: &dyn Net, email: &str, sources: Sources) -> Resolved {
                             }
                         }
                     }
+                }
+            }
+            for host in &hosts {
+                if let Some((bytes, content_type)) = site_icon::from_home_page(net, domain, host, &tried, &mut retry_soon).await {
+                    return Resolved::Image { bytes, content_type, source: Source::Favicon };
                 }
             }
         }
@@ -627,6 +647,7 @@ pub mod tests {
         pub txt: HashMap<String, Result<Vec<String>, Miss>>,
         pub srv: HashMap<String, (String, u16)>,
         pub http: HashMap<String, Result<(Vec<u8>, String), Miss>>,
+        pub pages: HashMap<String, Result<site_icon::PageAnswer, Miss>>,
         pub asked: Mutex<Vec<String>>,
     }
 
@@ -641,6 +662,14 @@ pub mod tests {
         }
         pub fn http_miss(mut self, url: &str, miss: Miss) -> Self {
             self.http.insert(url.into(), Err(miss));
+            self
+        }
+        pub fn page(mut self, url: &str, html: &str) -> Self {
+            self.pages.insert(url.into(), Ok(site_icon::PageAnswer::Html(html.as_bytes().to_vec())));
+            self
+        }
+        pub fn redirect(mut self, url: &str, to: &str) -> Self {
+            self.pages.insert(url.into(), Ok(site_icon::PageAnswer::Redirect(url::Url::parse(to).unwrap())));
             self
         }
         fn asked(&self) -> Vec<String> {
@@ -661,6 +690,10 @@ pub mod tests {
         async fn get(&self, url: &str) -> Result<(Vec<u8>, String), Failure> {
             self.asked.lock().unwrap().push(url.to_string());
             self.http.get(url).cloned().unwrap_or(Err(Miss::Missing)).map_err(Failure::from)
+        }
+        async fn page(&self, url: &url::Url) -> Result<site_icon::PageAnswer, Failure> {
+            self.asked.lock().unwrap().push(format!("page {url}"));
+            self.pages.get(url.as_str()).cloned().unwrap_or(Err(Miss::Missing)).map_err(Failure::from)
         }
     }
 
@@ -848,6 +881,62 @@ pub mod tests {
 
         let net = FakeNet::default().http_miss("https://example.com/favicon.ico", Miss::Transient);
         assert_eq!(resolve(&net, "a@example.com", Sources { favicon: true, ..Default::default() }).await, Resolved::Nothing { retry_soon: true });
+    }
+
+    #[tokio::test]
+    async fn the_icon_the_home_page_declares_when_the_usual_paths_have_none() {
+        let favicon = Sources { favicon: true, ..Default::default() };
+        // loopia.se-like: the home page redirects to www., which declares its icons.
+        let head = r#"<html><head><link rel="icon" href="/img/fav-16.png" sizes="16x16"><link rel="icon" type="image/png" sizes="64x64" href="/img/fav-64.png"></head>"#;
+        let net = FakeNet::default()
+            .redirect("https://shop.example/", "https://www.shop.example/sv")
+            .page("https://www.shop.example/sv", head)
+            .http("https://www.shop.example/img/fav-64.png", PNG, "image/png");
+        let r = resolve(&net, "info@shop.example", favicon).await;
+        assert!(matches!(r, Resolved::Image { source: Source::Favicon, content_type: "image/png", .. }), "{r:?}");
+        assert_eq!(
+            net.asked(),
+            vec![
+                "https://shop.example/apple-touch-icon.png",
+                "https://shop.example/favicon.ico",
+                "page https://shop.example/",
+                "page https://www.shop.example/sv",
+                "https://www.shop.example/img/fav-64.png",
+            ]
+        );
+
+        // A subdomain: its own home page, then the registrable domain's.
+        let net = FakeNet::default()
+            .page("https://example.com/", r#"<link rel="apple-touch-icon" href="https://cdn.example.net/touch.png">"#)
+            .http("https://cdn.example.net/touch.png", PNG, "image/png");
+        let r = resolve(&net, "a@news.example.com", favicon).await;
+        assert!(matches!(r, Resolved::Image { source: Source::Favicon, .. }), "{r:?}");
+        assert!(net.asked().contains(&"page https://news.example.com/".to_string()));
+
+        // The declared icon must pass the raster checks; HTML is not an image.
+        let net = FakeNet::default().page("https://shop.example/", head).http("https://shop.example/img/fav-64.png", b"<html>", "image/png");
+        assert_eq!(resolve(&net, "info@shop.example", favicon).await, Resolved::Nothing { retry_soon: false });
+
+        // Redirects elsewhere, over http, or too many are not followed.
+        for to in ["https://evil.example/", "http://www.shop.example/", "https://www.shop.example:8443/"] {
+            let net = FakeNet::default().redirect("https://shop.example/", to).page(to, head).http("https://evil.example/img/fav-64.png", PNG, "image/png");
+            assert_eq!(resolve(&net, "info@shop.example", favicon).await, Resolved::Nothing { retry_soon: false }, "{to}");
+            assert!(!net.asked().contains(&format!("page {to}")), "{to} not fetched");
+        }
+        let net = FakeNet::default()
+            .redirect("https://shop.example/", "https://www.shop.example/1")
+            .redirect("https://www.shop.example/1", "https://www.shop.example/2")
+            .redirect("https://www.shop.example/2", "https://www.shop.example/3")
+            .redirect("https://www.shop.example/3", "https://www.shop.example/4")
+            .page("https://www.shop.example/4", head)
+            .http("https://www.shop.example/img/fav-64.png", PNG, "image/png");
+        assert_eq!(resolve(&net, "info@shop.example", favicon).await, Resolved::Nothing { retry_soon: false });
+        assert!(!net.asked().contains(&"page https://www.shop.example/4".to_string()));
+
+        // A home page that fails is retried soon.
+        let mut net = FakeNet::default();
+        net.pages.insert("https://shop.example/".into(), Err(Miss::Transient));
+        assert_eq!(resolve(&net, "info@shop.example", favicon).await, Resolved::Nothing { retry_soon: true });
     }
 
     #[tokio::test]
