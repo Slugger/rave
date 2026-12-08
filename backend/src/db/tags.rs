@@ -734,11 +734,12 @@ pub fn get_messages_by_tag(
     let sql = format!(
         "SELECT uid, folder, message_id, in_reply_to, references_header,
                 subject, from_address, from_name, to_addresses, cc_addresses,
-                date, flags, has_attachments, size, snippet, reaction, date_epoch, fetched_from
+                date, flags, has_attachments, size, snippet, reaction, date_epoch, {}
          FROM messages
          WHERE {}
          ORDER BY date_epoch DESC
          LIMIT ?3 OFFSET ?4",
+        crate::fetch::source::SHOWN_SOURCE_SQL,
         has_tag_sql(1, 2)
     );
     let mut stmt = conn

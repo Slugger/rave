@@ -493,9 +493,10 @@ describe("Modal and action motion transitions", () => {
     expect(screen.getByTestId("message-action-archive-feedback-transition")).toBeTruthy();
     expect(screen.getByTestId("message-action-move-feedback-transition")).toBeTruthy();
 
-    fireEvent.click(screen.getByText("Move to Trash"));
-    fireEvent.click(screen.getByText("Archive"));
-    fireEvent.click(screen.getByText("Move to..."));
+    // Icons with a name (Automatic shows text only on the reply buttons).
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to..." }));
 
     const actionSerialized = [
       latestByTestId("message-action-star-feedback-transition")?.getAttribute("data-motion-props") ?? "",

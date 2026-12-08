@@ -940,7 +940,12 @@
       "dateFormat": "Format de date",
       "dateFormatDescription": "Comment les dates et les heures sont écrites",
       "dateFormatBrowser": "Navigateur",
-      "dateFormatIso": "ISO 2026-12-03 14:00"
+      "dateFormatIso": "ISO 2026-12-03 14:00",
+      "readingButtons": "Boutons du volet de lecture",
+      "readingButtonsDescription": "Automatique n'affiche le texte que sur Répondre, Répondre à tous et Transférer, et seulement les icônes quand le volet de lecture est étroit",
+      "readingButtonsAuto": "Automatique",
+      "readingButtonsText": "Texte sur tous",
+      "readingButtonsIcons": "Icônes seules"
     },
     "palette": {
       "names": {
@@ -1003,6 +1008,11 @@
         "label": "Format de date",
         "description": "Comment les dates et les heures sont écrites",
         "keywords": "iso, date, heure, 24 heures, horloge"
+      },
+      "readingButtons": {
+        "label": "Boutons du volet de lecture",
+        "description": "Texte ou icônes sur les boutons du volet de lecture",
+        "keywords": "barre d'outils, barre d'actions, icônes, libellés, texte, boutons, compact"
       },
       "readingPane": {
         "label": "Volet de lecture",
@@ -1911,8 +1921,7 @@
     "tomorrow": "Demain",
     "undoFailed": "Échec de l’annulation : {error}",
     "unsnoozeFailed": "Impossible de sortir de l’attente : {error}",
-    "unsnoozed": "Sorti de l’attente",
-    "withShortcut": "{label} ({key})"
+    "unsnoozed": "Sorti de l’attente"
   },
   "tags": {
     "localOnly": "Ce serveur de messagerie n’autorise pas les étiquettes (mots-clés IMAP) dans ce dossier. L’étiquette est conservée uniquement dans Rave ; les autres logiciels de messagerie ne la verront pas.",
@@ -2021,7 +2030,8 @@
       "read": "Lu",
       "print": "Imprimer",
       "makeTask": "Créer une tâche",
-      "makeTaskHint": "Créer une tâche avec un lien vers cet e-mail"
+      "makeTaskHint": "Créer une tâche avec un lien vers cet e-mail",
+      "withShortcut": "{label} ({key})"
     },
     "toasts": {
       "movedToTrash": "Placé dans la corbeille",

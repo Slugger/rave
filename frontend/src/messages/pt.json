@@ -940,7 +940,12 @@
       "dateFormat": "Formato de data",
       "dateFormatDescription": "Como datas e horas são escritas",
       "dateFormatBrowser": "Navegador",
-      "dateFormatIso": "ISO 2026-12-03 14:00"
+      "dateFormatIso": "ISO 2026-12-03 14:00",
+      "readingButtons": "Botões do painel de leitura",
+      "readingButtonsDescription": "Automático mostra texto só em Responder, Responder a todos e Encaminhar, e só ícones quando o painel de leitura está estreito",
+      "readingButtonsAuto": "Automático",
+      "readingButtonsText": "Texto em todos",
+      "readingButtonsIcons": "Só ícones"
     },
     "palette": {
       "names": {
@@ -1003,6 +1008,11 @@
         "label": "Formato de data",
         "description": "Como datas e horas são escritas",
         "keywords": "iso, data, hora, 24 horas, relógio"
+      },
+      "readingButtons": {
+        "label": "Botões do painel de leitura",
+        "description": "Texto ou ícones nos botões do painel de leitura",
+        "keywords": "barra de ferramentas, barra de ações, ícones, rótulos, texto, botões, compacto"
       },
       "readingPane": {
         "label": "Painel de leitura",
@@ -1911,8 +1921,7 @@
     "tomorrow": "Amanhã",
     "undoFailed": "Não foi possível desfazer: {error}",
     "unsnoozeFailed": "Não foi possível cancelar o adiamento: {error}",
-    "unsnoozed": "Adiamento cancelado",
-    "withShortcut": "{label} ({key})"
+    "unsnoozed": "Adiamento cancelado"
   },
   "tags": {
     "localOnly": "Este servidor de e-mail não permite marcadores (palavras-chave IMAP) nesta pasta. O marcador fica salvo só no Rave; outros programas de e-mail não vão vê-lo.",
@@ -2021,7 +2030,8 @@
       "read": "Lida",
       "print": "Imprimir",
       "makeTask": "Criar tarefa",
-      "makeTaskHint": "Criar uma tarefa com um link para este e-mail"
+      "makeTaskHint": "Criar uma tarefa com um link para este e-mail",
+      "withShortcut": "{label} ({key})"
     },
     "toasts": {
       "movedToTrash": "Movida para a lixeira",

@@ -940,7 +940,12 @@
       "dateFormat": "Päivämäärän muoto",
       "dateFormatDescription": "Miten päivämäärät ja kellonajat kirjoitetaan",
       "dateFormatBrowser": "Selain",
-      "dateFormatIso": "ISO 2026-12-03 14:00"
+      "dateFormatIso": "ISO 2026-12-03 14:00",
+      "readingButtons": "Lukuruudun painikkeet",
+      "readingButtonsDescription": "Automaattinen näyttää tekstin vain painikkeissa Vastaa, Vastaa kaikille ja Välitä, ja pelkät kuvakkeet, kun lukuruutu on kapea",
+      "readingButtonsAuto": "Automaattinen",
+      "readingButtonsText": "Teksti kaikissa",
+      "readingButtonsIcons": "Vain kuvakkeet"
     },
     "palette": {
       "names": {
@@ -1003,6 +1008,11 @@
         "label": "Päivämäärän muoto",
         "description": "Miten päivämäärät ja kellonajat kirjoitetaan",
         "keywords": "iso, päivämäärä, aika, 24 tuntia, kello"
+      },
+      "readingButtons": {
+        "label": "Lukuruudun painikkeet",
+        "description": "Teksti tai kuvakkeet lukuruudun painikkeissa",
+        "keywords": "työkalurivi, toimintopalkki, kuvakkeet, nimet, teksti, painikkeet, tiivis"
       },
       "readingPane": {
         "label": "Lukuruutu",
@@ -1911,8 +1921,7 @@
     "tomorrow": "Huomenna",
     "undoFailed": "Kumoaminen epäonnistui: {error}",
     "unsnoozeFailed": "Torkutuksen peruminen epäonnistui: {error}",
-    "unsnoozed": "Torkutus peruttu",
-    "withShortcut": "{label} ({key})"
+    "unsnoozed": "Torkutus peruttu"
   },
   "tags": {
     "localOnly": "Tämä postipalvelin ei salli tunnisteita (IMAP-avainsanoja) tässä kansiossa. Tunniste säilytetään vain Ravessa; muut sähköpostiohjelmat eivät näe sitä.",
@@ -2021,7 +2030,8 @@
       "read": "Luettu",
       "print": "Tulosta",
       "makeTask": "Tee tehtävä",
-      "makeTaskHint": "Tee tehtävä, jossa on linkki takaisin tähän viestiin"
+      "makeTaskHint": "Tee tehtävä, jossa on linkki takaisin tähän viestiin",
+      "withShortcut": "{label} ({key})"
     },
     "toasts": {
       "movedToTrash": "Siirretty roskakoriin",

@@ -85,12 +85,23 @@ describe("AppearanceSettings", () => {
       animation_mode: null,
       palette: "rave",
       date_format: "browser",
+      reading_pane_buttons: "auto",
     });
+  });
+
+  it("saves the reading pane buttons, Automatic when never chosen", () => {
+    render(<AppearanceSettings />);
+    const row = within(document.getElementById("setting-reading-buttons") as HTMLElement);
+    expect(row.getByRole("button", { name: "Automatic" }).getAttribute("aria-pressed")).toBe("true");
+    for (const [label, value] of [["Text on all", "text"], ["Icons only", "icons"], ["Automatic", "auto"]] as const) {
+      fireEvent.click(row.getByRole("button", { name: label }));
+      expect(mockMutate).toHaveBeenLastCalledWith({ reading_pane_buttons: value }, expect.objectContaining({ onError: expect.any(Function) }));
+    }
   });
 
   it("gives every searchable row of the tab its anchor id", () => {
     render(<AppearanceSettings />);
-    for (const id of ["setting-theme", "setting-palette", "setting-density", "setting-animations", "setting-language", "setting-date-format"]) {
+    for (const id of ["setting-theme", "setting-palette", "setting-density", "setting-reading-buttons", "setting-animations", "setting-language", "setting-date-format"]) {
       expect(document.getElementById(id)).not.toBeNull();
     }
   });

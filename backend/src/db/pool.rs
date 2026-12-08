@@ -367,6 +367,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (104, include_str!("../../migrations/V104__google_contacts.sql")),
     (105, include_str!("../../migrations/V105__card_book_ids_and_photo_retries.sql")),
     (106, include_str!("../../migrations/V106__contacts_without_address.sql")),
+    (107, include_str!("../../migrations/V107__inbox_source_known_accounts.sql")),
 ];
 
 #[cfg(test)]
@@ -473,6 +474,51 @@ mod tests {
         let mut stmt = conn.prepare("SELECT uid, fetched_from FROM messages ORDER BY uid").unwrap();
         let rows: Vec<(u32, Option<String>)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
         assert_eq!(rows, vec![(1, None), (2, Some("Work".into())), (3, None), (4, Some(String::new()))]);
+    }
+
+    /// V107 makes inbox rows whose source names no connected account (a
+    /// forged `X-Rave-Fetched-From`) and every row of a folder an account
+    /// delivers into unknown again; the inbox's accounts' rows and direct
+    /// mail, and other folders, stay.
+    #[test]
+    fn known_accounts_migration_resets_unknown_inbox_sources() {
+        let conn = Connection::open_in_memory().unwrap();
+        for &(version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < 107) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {version};")).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO fetch_accounts (id, name, host, username, auth, password_enc, created_at, updated_at)
+                 VALUES (1, 'Work', 'imap.work.example', 'anna@work.example', 'password', x'00', 0, 0);
+             INSERT INTO fetch_accounts (id, name, host, username, auth, password_enc, created_at, updated_at, deliver_folder)
+                 VALUES (2, 'Drivec', 'imap.drivec.example', 'anna@drivec.example', 'password', x'00', 0, 0, 'Drivec');
+             INSERT INTO folders (name) VALUES ('INBOX'), ('Lists'), ('Drivec');",
+        )
+        .unwrap();
+        let rows = [
+            ("INBOX", 1, Some("Work")),
+            ("INBOX", 2, Some("PayPal Security")),
+            ("INBOX", 3, Some("")),
+            ("INBOX", 4, None),
+            ("Lists", 5, Some("PayPal Security")),
+            ("Drivec", 6, Some("")),
+            ("Drivec", 7, Some("Drivec")),
+        ];
+        for (folder, uid, source) in rows {
+            conn.execute(
+                "INSERT INTO messages (folder, uid, subject, from_address, from_name, to_addresses, cc_addresses, date, flags, fetched_from) VALUES (?1, ?2, '', '', '', '[]', '[]', '', '', ?3)",
+                rusqlite::params![folder, uid, source],
+            )
+            .unwrap();
+        }
+        let (_, v107) = MIGRATIONS.iter().find(|(v, _)| *v == 107).unwrap();
+        conn.execute_batch(v107).unwrap();
+        let mut stmt = conn.prepare("SELECT uid, fetched_from FROM messages ORDER BY uid").unwrap();
+        let got: Vec<(u32, Option<String>)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+        assert_eq!(
+            got,
+            vec![(1, Some("Work".into())), (2, None), (3, Some(String::new())), (4, None), (5, Some("PayPal Security".into())), (6, None), (7, None)]
+        );
     }
 
     /// V083 makes CalDAV calendars the server lets the user write to

@@ -28,7 +28,12 @@ thread_count: number,
  */
 unread_count: number, 
 /**
- * The connected account the message came through (its name as
- * `X-Rave-Fetched-From` carries it); `None`: directly, or not known yet.
+ * The connected account the message belongs to (its name as
+ * `X-Rave-Fetched-From` carries it, `fetch::source`): the account it was
+ * addressed to, the one that fetched it first when it is among them,
+ * else the fetching account (in a folder of one account's own, that
+ * account). `None`: your own address's mail, not known yet, or in a
+ * folder other than the inbox and those accounts deliver into (only
+ * their sources are kept current).
  */
 fetched_from: string | null, };

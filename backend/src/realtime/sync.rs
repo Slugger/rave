@@ -156,9 +156,9 @@ pub(crate) async fn run_sync(ctx: SyncCtx<'_>) -> Result<(), String> {
         event_bus.publish(user_hash, MailEvent::FolderUpdated { folder: None }).await;
     }
 
-    // ── Which account inbox mail came from, for mail cached before V085 ─
-    if backfill_sources(ctx).await {
-        event_bus.publish(user_hash, MailEvent::FolderUpdated { folder: Some("INBOX".to_string()) }).await;
+    // ── Which account mail belongs to, for mail cached before V085 ─
+    if let Some(folder) = backfill_sources(ctx).await {
+        event_bus.publish(user_hash, MailEvent::FolderUpdated { folder: Some(folder) }).await;
     }
 
     // ── Deep index phase: fetch & index bodies if enabled ────────────
@@ -435,12 +435,26 @@ async fn backfill_snippets(user_hash: &str, db_pool_manager: &db::pool::DbPoolMa
     Ok(updated > 0)
 }
 
-/// How far each user's source backfill has got in the inbox: a generation
-/// (bumped by `restart_source_backfill`) and the lowest uid done. In memory:
-/// after a restart it starts over from the top, which only rereads messages
-/// whose source is still unknown.
-static SOURCE_BACKFILL: std::sync::LazyLock<std::sync::Mutex<HashMap<String, (u64, u32)>>> =
+/// How far each user's source backfill has got: a generation (bumped by
+/// `restart_source_backfill`), the folder it is in (an index into
+/// `fetch::source::source_folders`, `usize::MAX` when done) and the lowest
+/// uid done there. In memory: after a restart it starts over from the top,
+/// which only rereads messages whose source is still unknown.
+static SOURCE_BACKFILL: std::sync::LazyLock<std::sync::Mutex<HashMap<String, SourceBackfill>>> =
     std::sync::LazyLock::new(Default::default);
+
+#[derive(Clone, Copy)]
+struct SourceBackfill {
+    generation: u64,
+    folder: usize,
+    before: u32,
+}
+
+impl Default for SourceBackfill {
+    fn default() -> Self {
+        SourceBackfill { generation: 0, folder: 0, before: u32::MAX }
+    }
+}
 
 /// Inbox messages the source backfill looks at per cycle.
 const SOURCE_BACKFILL_PER_CYCLE: u32 = 2000;
@@ -450,45 +464,56 @@ const SOURCE_BACKFILL_PER_CYCLE: u32 = 2000;
 /// does not record its progress.
 pub fn restart_source_backfill(user_hash: &str) {
     if let Ok(mut m) = SOURCE_BACKFILL.lock() {
-        let entry = m.entry(user_hash.to_string()).or_insert((0, u32::MAX));
-        *entry = (entry.0.wrapping_add(1), u32::MAX);
+        let entry = m.entry(user_hash.to_string()).or_default();
+        *entry = SourceBackfill { generation: entry.generation.wrapping_add(1), ..Default::default() };
     }
 }
 
 /// Record the backfill's progress, unless it was restarted meanwhile.
-fn note_source_backfill(user_hash: &str, generation: u64, next_before: u32) {
+fn note_source_backfill(user_hash: &str, progress: SourceBackfill) {
     if let Ok(mut m) = SOURCE_BACKFILL.lock() {
-        let entry = m.entry(user_hash.to_string()).or_insert((0, u32::MAX));
-        if entry.0 == generation {
-            entry.1 = next_before;
+        let entry = m.entry(user_hash.to_string()).or_default();
+        if entry.generation == progress.generation {
+            *entry = progress;
         }
     }
 }
 
-/// Fill in which connected account inbox mail whose source is unknown
-/// belongs to (`messages.fetched_from`; cached before V085, or reset by V087
-/// or an account change): see `fetch::source` for the rules. The facts come
-/// from the cached raw headers (where the body was opened) and the To/Cc
-/// columns, else from the server (the small header fetch the sync uses), a
-/// bounded batch per cycle, newest first, so a large inbox is done over a few
-/// cycles without holding up the sync. True when any source was stored.
-async fn backfill_sources(ctx: SyncCtx<'_>) -> bool {
+/// Fill in which connected account mail whose source is unknown belongs to
+/// (`messages.fetched_from`; cached before V085, or reset by V087, V107 or an
+/// account change), in the inbox and then each folder an account delivers
+/// into (`fetch::source::source_folders`): see `fetch::source` for the rules.
+/// The facts come from the cached raw headers (where the body was opened) and
+/// the To/Cc columns, else from the server (the small header fetch the sync
+/// uses), a bounded batch per cycle, newest first, so a large folder is done
+/// over a few cycles without holding up the sync. The folder whose sources
+/// were stored, if any.
+async fn backfill_sources(ctx: SyncCtx<'_>) -> Option<String> {
     use crate::fetch::source::{SourceFacts, SourceMatcher};
     let SyncCtx { user_hash, creds, imap_client, db_pool_manager, .. } = ctx;
-    const FOLDER: &str = crate::fetch::source::BACKFILL_FOLDER;
-    let (generation, before) = SOURCE_BACKFILL.lock().map_or((0, u32::MAX), |m| m.get(user_hash).copied().unwrap_or((0, u32::MAX)));
-    if before == 0 {
-        return false;
+    let mut progress = SOURCE_BACKFILL.lock().map_or_else(|_| SourceBackfill::default(), |m| m.get(user_hash).copied().unwrap_or_default());
+    if progress.folder == usize::MAX {
+        return None;
     }
-    let batch = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
-        db::messages::unknown_source_batch(conn, FOLDER, before, SOURCE_BACKFILL_PER_CYCLE)
-    })
-    .await
-    .unwrap_or_default();
-    let Some(lowest) = batch.iter().map(|m| m.uid).min() else {
-        note_source_backfill(user_hash, generation, 0);
-        return false;
+    let folders = db::pool::with_user_db(db_pool_manager, user_hash, crate::fetch::source::source_folders).await.unwrap_or_default();
+    // The first folder from where it got to with unknown sources left.
+    let (folder, batch) = loop {
+        let Some(folder) = folders.get(progress.folder).cloned() else {
+            note_source_backfill(user_hash, SourceBackfill { folder: usize::MAX, ..progress });
+            return None;
+        };
+        let (name, before) = (folder.clone(), progress.before);
+        let batch = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
+            db::messages::unknown_source_batch(conn, &name, before, SOURCE_BACKFILL_PER_CYCLE)
+        })
+        .await
+        .unwrap_or_default();
+        if before > 0 && !batch.is_empty() {
+            break (folder, batch);
+        }
+        progress = SourceBackfill { folder: progress.folder + 1, before: u32::MAX, ..progress };
     };
+    let lowest = batch.iter().map(|m| m.uid).min()?;
 
     let mut facts: Vec<(u32, SourceFacts)> = Vec::with_capacity(batch.len());
     let mut remote: Vec<u32> = Vec::new();
@@ -503,7 +528,7 @@ async fn backfill_sources(ctx: SyncCtx<'_>) -> bool {
     // The next batch: below this one.
     let mut next_before = lowest;
     for chunk in remote.rchunks(BACKFILL_CHUNK) {
-        let (headers, gave_up) = fetch_headers_resilient(imap_client, creds, FOLDER, chunk, &mut consecutive_failures).await;
+        let (headers, gave_up) = fetch_headers_resilient(imap_client, creds, &folder, chunk, &mut consecutive_failures).await;
         // A header without the field list (an odd server) is classified by
         // its recipients rather than being asked for again every cycle.
         facts.extend(headers.iter().map(|h| (h.uid, SourceFacts::from_header(h).unwrap_or_else(|| SourceFacts { to: h.to.clone(), cc: h.cc.clone(), ..Default::default() }))));
@@ -513,23 +538,26 @@ async fn backfill_sources(ctx: SyncCtx<'_>) -> bool {
             break;
         }
     }
-    note_source_backfill(user_hash, generation, next_before);
+    note_source_backfill(user_hash, SourceBackfill { before: next_before, ..progress });
     if facts.is_empty() {
-        return false;
+        return None;
     }
     // The accounts are read where the sources are written, so an account
     // change that resets rows meanwhile is not undone by a stale view.
+    let name = folder.clone();
     let stored = db::pool::with_user_db(db_pool_manager, user_hash, move |conn| {
-        let matcher = SourceMatcher::load(conn, FOLDER)?;
+        let matcher = SourceMatcher::load(conn, &name)?;
         let sources: Vec<(u32, String)> = facts.iter().map(|(uid, f)| (*uid, matcher.classify(f))).collect();
-        db::messages::set_fetched_from_batch(conn, FOLDER, &sources)
+        db::messages::set_fetched_from_batch(conn, &name, &sources)
     })
     .await
     .unwrap_or(0);
     if stored > 0 {
-        tracing::info!(stored, "Inbox mail sources filled in");
+        tracing::info!(stored, folder = %folder, "Mail sources filled in");
+        Some(folder)
+    } else {
+        None
     }
-    stored > 0
 }
 
 /// What fetching and indexing a body (or its attachments) needs.
@@ -1616,6 +1644,10 @@ mod tests {
                 db::messages::upsert_message(conn, "INBOX", uid, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "Old", from_address: "carol@example.com", from_name: "Carol", to_json: "[]", cc_json: "[]", date: "", date_epoch: i64::from(uid), flags_csv: "", size: 1, has_attachments: false, snippet: "", reaction: None })?;
             }
             db::messages::set_fetched_from(conn, "INBOX", 4, Some("Known"))?;
+            // The accounts the headers name (a header naming none would not count).
+            for name in ["Work", "Gmail"] {
+                db::fetch_accounts::insert_account(conn, &test_account(name, None), b"x", 1)?;
+            }
             // Opened before: its headers are cached (below Dovecot's own).
             conn.execute("UPDATE messages SET raw_headers = 'Return-Path: <a@example.com>\r\nX-Rave-Fetched-From: Gmail\r\nFrom: a@example.com\r\n' WHERE uid = 5", [])
                 .map_err(|e| e.to_string())?;
@@ -1633,9 +1665,9 @@ mod tests {
         let event_bus = EventBus::new();
         let search_engine = crate::search::engine::SearchEngine::new(data_dir.path().to_path_buf());
         let ctx = SyncCtx { user_hash: &user_hash, creds: &creds, imap_client: mock.as_ref(), event_bus: &event_bus, search_engine: &search_engine, db_pool_manager: &db_pool_manager };
-        assert!(backfill_sources(ctx).await);
+        assert!(backfill_sources(ctx).await.is_some());
         // Done: nothing is asked again.
-        assert!(!backfill_sources(ctx).await);
+        assert!(backfill_sources(ctx).await.is_none());
 
         let sources: Vec<(u32, Option<String>)> = db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| {
             let mut stmt = conn.prepare("SELECT uid, fetched_from FROM messages ORDER BY uid").map_err(|e| e.to_string())?;
@@ -1665,6 +1697,7 @@ mod tests {
             // Opened before: forwarded by the account's server, then delivered here.
             conn.execute("UPDATE messages SET raw_headers = 'Delivered-To: me@example.com\r\nDelivered-To: Work@Example.com\r\nTo: list@example.org\r\n' WHERE uid = 1", [])
                 .map_err(|e| e.to_string())?;
+            db::fetch_accounts::insert_account(conn, &test_account("Gmail", None), b"x", 1)?;
             Ok(())
         })
         .await
@@ -1693,18 +1726,14 @@ mod tests {
         };
         let s = |v: &str| Some(v.to_string());
 
-        // No accounts yet: only the header counts.
-        assert!(backfill_sources(ctx).await);
-        assert!(!backfill_sources(ctx).await);
+        // No work account yet: only the Gmail header counts.
+        assert!(backfill_sources(ctx).await.is_some());
+        assert!(backfill_sources(ctx).await.is_none());
         assert_eq!(sources().await, vec![s(""), s(""), s("Gmail"), s("")]);
 
         // The account is added: its rows reset, the backfill starts over.
         let reset = db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| {
-            let fields = db::fetch_accounts::AccountFields {
-                name: "Work".into(), host: "imap.example.com".into(), port: 993, security: "tls".into(), username: "work@example.com".into(),
-                auth: "password".into(), fetch_spam: false, enabled: true, apply_filters: false, cleanup_days: None, backfill_days: None,
-                local_login: "me@example.com".into(), deliver_folder: None,
-            };
+            let fields = db::fetch_accounts::AccountFields { username: "work@example.com".into(), ..test_account("Work", None) };
             db::fetch_accounts::insert_account(conn, &fields, b"x", 1)?;
             crate::fetch::source::reclassify(conn, &["Work"])
         })
@@ -1713,8 +1742,78 @@ mod tests {
         assert_eq!(reset, 4);
         assert_eq!(sources().await, vec![None, None, None, None]);
         restart_source_backfill(&user_hash);
-        assert!(backfill_sources(ctx).await);
+        assert!(backfill_sources(ctx).await.is_some());
         assert_eq!(sources().await, vec![s("Work"), s("Work"), s("Work"), s("")]);
+    }
+
+    /// An account with a login that is no address (it matches no recipient).
+    fn test_account(name: &str, deliver_folder: Option<&str>) -> db::fetch_accounts::AccountFields {
+        db::fetch_accounts::AccountFields {
+            name: name.into(), host: "imap.example.com".into(), port: 993, security: "tls".into(), username: format!("{}-login", name.to_lowercase()),
+            auth: "password".into(), fetch_spam: false, enabled: true, apply_filters: false, cleanup_days: None, backfill_days: None,
+            local_login: "me@example.com".into(), deliver_folder: deliver_folder.map(str::to_string),
+        }
+    }
+
+    /// A folder an account delivers into is that account's inbox: its old
+    /// and imported mail (no `X-Rave-Fetched-From`) is the account's, by
+    /// recipient or else because it is there; the backfill goes on to it
+    /// after the inbox, and an account change resets it too.
+    #[tokio::test]
+    async fn source_backfill_covers_the_folders_accounts_deliver_into() {
+        let data_dir = TempDir::new().unwrap();
+        let user_hash = crate::auth::user_data::hash_email("sources-deliver-folder@example.com");
+        crate::auth::user_data::provision_user_data(data_dir.path().to_str().unwrap(), &user_hash).unwrap();
+        let db_pool_manager = test_db_pool_manager(data_dir.path());
+        db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| {
+            let fields = db::fetch_accounts::AccountFields { username: "me@drivec.example".into(), ..test_account("Drivec", Some("Drivec")) };
+            db::fetch_accounts::insert_account(conn, &fields, b"x", 1)?;
+            for folder in ["INBOX", "Drivec"] {
+                db::folders::upsert_folder(conn, UpsertFolderParams { name: folder, delimiter: None, parent: None, flags_csv: "", is_subscribed: true, total_count: 2, unread_count: 0, uid_validity: 1, highest_modseq: 0 })?;
+            }
+            let msg = |folder: &str, uid: u32, raw: &str| -> Result<(), String> {
+                db::messages::upsert_message(conn, folder, uid, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "S", from_address: "me@here.example", from_name: "Me", to_json: "[]", cc_json: "[]", date: "", date_epoch: i64::from(uid), flags_csv: "", size: 1, has_attachments: false, snippet: "", reaction: None })?;
+                conn.execute("UPDATE messages SET raw_headers = ?1 WHERE folder = ?2 AND uid = ?3", rusqlite::params![raw, folder, uid]).map_err(|e| e.to_string())?;
+                Ok(())
+            };
+            // Imported into the account's folder: addressed to it, without the header.
+            msg("Drivec", 2329, "Delivered-To: me@drivec.example\r\nFrom: me@here.example\r\nTo: me@drivec.example\r\n")?;
+            // There too, addressed to no account: still the account's.
+            msg("Drivec", 2330, "From: news@example.org\r\nTo: list@example.org\r\n")?;
+            // Direct inbox mail stays direct.
+            msg("INBOX", 1, "From: news@example.org\r\nTo: me@here.example\r\n")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let mock = Arc::new(MockImapClient::new());
+        let creds = test_creds();
+        let event_bus = EventBus::new();
+        let search_engine = crate::search::engine::SearchEngine::new(data_dir.path().to_path_buf());
+        let ctx = SyncCtx { user_hash: &user_hash, creds: &creds, imap_client: mock.as_ref(), event_bus: &event_bus, search_engine: &search_engine, db_pool_manager: &db_pool_manager };
+        let sources = || async {
+            db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| {
+                let mut stmt = conn.prepare("SELECT folder, uid, fetched_from FROM messages ORDER BY folder, uid").map_err(|e| e.to_string())?;
+                let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, Option<String>>(2)?))).map_err(|e| e.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+            })
+            .await
+            .unwrap()
+        };
+        let row = |f: &str, uid: u32, v: Option<&str>| (f.to_string(), uid, v.map(str::to_string));
+        let classified = vec![row("Drivec", 2329, Some("Drivec")), row("Drivec", 2330, Some("Drivec")), row("INBOX", 1, Some(""))];
+
+        assert_eq!(backfill_sources(ctx).await.as_deref(), Some("INBOX"));
+        assert_eq!(backfill_sources(ctx).await.as_deref(), Some("Drivec"));
+        assert!(backfill_sources(ctx).await.is_none());
+        assert_eq!(sources().await, classified);
+
+        // An account change resets the account's folder as well as the inbox.
+        let reset = db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| crate::fetch::source::reclassify(conn, &["Drivec"])).await.unwrap();
+        assert_eq!(reset, 3);
+        restart_source_backfill(&user_hash);
+        while backfill_sources(ctx).await.is_some() {}
+        assert_eq!(sources().await, classified);
     }
 
     #[test]

@@ -14,8 +14,20 @@
 //! 2. else the account in `Delivered-To` / `X-Original-To` (Bcc, lists),
 //!    again the fetching account when it is there, else the first (top to
 //!    bottom, as the servers added them);
-//! 3. else the account that fetched it;
-//! 4. else "" (direct mail).
+//! 3. else the account that fetched it, when that is the name of an account
+//!    that delivers into the folder;
+//! 4. else, in a folder of one account's own ("deliver to folder"), that
+//!    account (the folder is its inbox: imported or older mail without the
+//!    header); in the inbox "" (direct mail).
+//!
+//! `X-Rave-Fetched-From` is only a hint. Rave adds it at the top of what it
+//! fetches, but a sender can put the same header in mail delivered here
+//! directly, and the header fetch (`HEADER.FIELDS`) does not say where in the
+//! header it stood, so it cannot be told apart from Rave's own. Its value
+//! therefore only counts when it names one of the folder's accounts: a forged
+//! one can at most pick one of the user's own accounts, which addressing the
+//! mail to that account's address does anyway, and never puts a name of the
+//! sender's choosing ("PayPal Security") on the message.
 //!
 //! An account's addresses are its login (when it is an address) and the
 //! addresses of the identities that belong to it (`identities.account_id`).
@@ -28,15 +40,41 @@
 //! What is stored is the account's name (`deliver::fetched_from_value`), as
 //! the header carries it, so a rename moves both kinds of rows alike.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::Connection;
 
 use crate::imap::types::{EmailAddress, ImapMessageHeader};
 
-/// The folder whose old mail the sync worker classifies (the backfill), and
+/// The inbox: with the folders accounts deliver into (`source_folders`), the
+/// folders whose old mail the sync worker classifies (the backfill), and
 /// whose rows are classified again when an account's addresses change.
 pub const BACKFILL_FOLDER: &str = "INBOX";
+
+/// The folders whose sources are kept current: the inbox and every folder an
+/// account delivers into ("deliver to folder", that account's inbox). The
+/// sync worker's backfill classifies their unknown rows, and an account
+/// change resets them (`reclassify`).
+pub fn source_folders(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut folders = vec![BACKFILL_FOLDER.to_string()];
+    for a in crate::db::fetch_accounts::list_accounts(conn)? {
+        if let Some(f) = a.deliver_folder.filter(|f| !f.is_empty() && !f.eq_ignore_ascii_case(BACKFILL_FOLDER))
+            && !folders.contains(&f)
+        {
+            folders.push(f);
+        }
+    }
+    Ok(folders)
+}
+
+/// The source a message shows (lists, the reader: `messages.fetched_from` as
+/// read into `CachedMessage`), as a column of `messages`: only in the source
+/// folders (`source_folders`). Elsewhere a row keeps what it was classified
+/// as when it arrived, against that folder's accounts (none, mostly), and is
+/// not classified again when an account changes, so a message moved out of
+/// the inbox could name another account there than it did in the inbox.
+pub const SHOWN_SOURCE_SQL: &str =
+    "CASE WHEN folder = 'INBOX' OR folder IN (SELECT deliver_folder FROM fetch_accounts) THEN fetched_from END";
 
 /// An address as accounts are matched by: lower case, without angle
 /// brackets; Gmail addresses without dots and `+suffix`, as gmail.com.
@@ -119,6 +157,13 @@ pub fn envelope_recipients_in(headers: &[u8]) -> Vec<String> {
 pub struct SourceMatcher {
     /// Normalised address → the account's stored name.
     by_address: HashMap<String, String>,
+    /// The accounts' stored names: what an `X-Rave-Fetched-From` value must
+    /// be to count.
+    names: HashSet<String>,
+    /// A folder of one account's own ("deliver to folder", not the inbox):
+    /// that account, for mail that names no account (step 4 of the module
+    /// docs), as the folder is its inbox.
+    owner: Option<String>,
 }
 
 impl SourceMatcher {
@@ -142,6 +187,11 @@ impl SourceMatcher {
         let mut accounts: Vec<_> = accounts.into_iter().filter(|a| a.delivers_into(folder)).collect();
         accounts.sort_by_key(|a| a.id);
         let mut matcher = SourceMatcher::default();
+        if let [only] = accounts.as_slice()
+            && !folder.eq_ignore_ascii_case(BACKFILL_FOLDER)
+        {
+            matcher.owner = Some(super::deliver::fetched_from_value(&only.name)).filter(|n| !n.is_empty());
+        }
         for a in &accounts {
             let name = super::deliver::fetched_from_value(&a.name);
             let own = identities.get(&a.id).into_iter().flatten();
@@ -152,9 +202,14 @@ impl SourceMatcher {
         Ok(matcher)
     }
 
-    /// An account address (the first account to name it keeps it).
+    /// An account address (the first account to name it keeps it). The
+    /// account counts even when `address` is not one (a login without '@').
     pub fn add(&mut self, address: &str, name: &str) {
-        if !address.contains('@') || name.is_empty() {
+        if name.is_empty() {
+            return;
+        }
+        self.names.insert(name.to_string());
+        if !address.contains('@') {
             return;
         }
         self.by_address.entry(normalize_address(address)).or_insert_with(|| name.to_string());
@@ -166,9 +221,10 @@ impl SourceMatcher {
 
     /// A message's source (see the module docs): the account it was
     /// addressed to (the fetching one first), else the one that fetched it,
-    /// else "" (direct).
+    /// else "" (direct). The fetching account only counts when its name is
+    /// one of this folder's accounts.
     pub fn classify(&self, facts: &SourceFacts) -> String {
-        let fetched = facts.header.as_str();
+        let fetched = if self.names.contains(&facts.header) { facts.header.as_str() } else { "" };
         let pick = |found: Vec<&String>| -> Option<String> {
             if !fetched.is_empty() && found.iter().any(|n| n.as_str() == fetched) {
                 return Some(fetched.to_string());
@@ -183,20 +239,39 @@ impl SourceMatcher {
         if let Some(name) = pick(delivered) {
             return name;
         }
+        if fetched.is_empty()
+            && let Some(owner) = &self.owner
+        {
+            return owner.clone();
+        }
         fetched.to_string()
+    }
+
+    /// Mail that names no account belongs to `name`: the folder is that
+    /// account's own (see `load`).
+    #[cfg(test)]
+    pub fn set_owner(&mut self, name: &str) {
+        self.owner = Some(name.to_string());
     }
 }
 
 /// An account's addresses or folder changed (added, removed, its login or
-/// identities changed): the inbox's sources become unknown again, for the
-/// sync worker's backfill to classify anew
+/// identities changed): the sources of the inbox and of every folder an
+/// account delivers into (`source_folders`, read after the change) become
+/// unknown again, for the sync worker's backfill to classify anew
 /// (`realtime::sync::restart_source_backfill`). All of them, since a message
 /// another account fetched can belong to the changed one by its recipients.
-/// `_account_names` is kept for the callers' record. Returns how many rows
-/// were reset.
+/// A folder no account delivers into any more keeps its rows, which are no
+/// longer shown (`SHOWN_SOURCE_SQL`). `_account_names` is kept for the
+/// callers' record. Returns how many rows were reset.
 pub fn reclassify(conn: &Connection, _account_names: &[&str]) -> Result<usize, String> {
-    conn.execute("UPDATE messages SET fetched_from = NULL WHERE folder = ?1 AND fetched_from IS NOT NULL", [BACKFILL_FOLDER])
-        .map_err(|e| format!("Failed to reset message sources: {e}"))
+    let mut reset = 0;
+    for folder in source_folders(conn)? {
+        reset += conn
+            .execute("UPDATE messages SET fetched_from = NULL WHERE folder = ?1 AND fetched_from IS NOT NULL", [&folder])
+            .map_err(|e| format!("Failed to reset message sources: {e}"))?;
+    }
+    Ok(reset)
 }
 
 /// The name of the connected account an identity belongs to, if any (an
@@ -227,8 +302,26 @@ mod tests {
         m.add("other@example.org", "Other");
         // Already the older account's: stays with it.
         m.add("work@example.com", "Other");
+        // A login that is not an address: the account still counts.
+        m.add("fetcher-login", "Fetched");
         m
     }
+
+    #[test]
+    fn a_fetched_from_header_naming_no_account_is_ignored() {
+        // Direct mail whose sender wrote the header: not shown as a source.
+        let forged = SourceFacts { header: "PayPal Security".into(), to: vec![addr("me@example.com")], ..Default::default() };
+        assert_eq!(matcher().classify(&forged), "");
+        // Nor does it beat the account the mail was addressed to.
+        let addressed = SourceFacts { header: "PayPal Security".into(), to: vec![addr("work@example.com")], ..Default::default() };
+        assert_eq!(matcher().classify(&addressed), "Work");
+        // An account of another folder is no account here.
+        let mut inbox = SourceMatcher::default();
+        inbox.add("first.last@gmail.com", "Gmail");
+        assert_eq!(inbox.classify(&SourceFacts { header: "Work".into(), ..Default::default() }), "");
+        assert_eq!(inbox.classify(&SourceFacts { header: "Gmail".into(), ..Default::default() }), "Gmail");
+    }
+
 
     #[test]
     fn the_address_it_was_sent_to_beats_the_account_that_fetched_it() {
@@ -244,6 +337,19 @@ mod tests {
         assert_eq!(matcher().classify(&list), "Fetched");
         let bcc = SourceFacts { header: "Gmail".into(), delivered_to: vec!["first.last@gmail.com".into(), "work@example.com".into()], to: vec![addr("list@example.org")], ..Default::default() };
         assert_eq!(matcher().classify(&bcc), "Gmail");
+    }
+
+    #[test]
+    fn mail_in_an_accounts_own_folder_that_names_no_account_is_its() {
+        let mut own = SourceMatcher::default();
+        own.add("me@drivec.example", "Drivec");
+        own.set_owner("Drivec");
+        let imported = SourceFacts { delivered_to: vec!["me@drivec.example".into()], to: vec![addr("me@drivec.example")], ..Default::default() };
+        assert_eq!(own.classify(&imported), "Drivec");
+        assert_eq!(own.classify(&SourceFacts { to: vec![addr("list@example.org")], ..Default::default() }), "Drivec");
+        assert_eq!(own.classify(&SourceFacts { header: "PayPal Security".into(), ..Default::default() }), "Drivec");
+        // In the inbox such mail is direct.
+        assert_eq!(matcher().classify(&SourceFacts { to: vec![addr("list@example.org")], ..Default::default() }), "");
     }
 
     #[test]

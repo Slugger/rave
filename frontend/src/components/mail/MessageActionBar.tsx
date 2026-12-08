@@ -1,7 +1,7 @@
 "use client";
 
 import { useSwipeActions } from "@/hooks/useSwipeActions";
-import { useState, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   Reply,
   ReplyAll,
@@ -14,9 +14,7 @@ import {
   ShieldOff,
   ShieldCheck,
   Loader2,
-  Printer,
-  AlarmClockOff,
-  ListTodo,
+  FolderInput,
 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { toast } from "sonner";
@@ -54,9 +52,13 @@ import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { usePrintMessage } from "@/hooks/usePrintMessage";
 import { useJunkSender } from "@/hooks/useFilters";
 import { useSnoozedFolder } from "@/hooks/useSnooze";
-import { SnoozeMenu, useSnoozeWithUndo, useUnsnoozeNow } from "./SnoozeMenu";
+import { useSnoozeWithUndo, useUnsnoozeNow } from "./SnoozeMenu";
+import { MessageMoreMenu } from "./MessageMoreMenu";
 import { useTranslations } from "@/lib/i18n";
 import { rememberUndo, useShortcutHandlers } from "@/lib/shortcuts/handlers";
+import { shortcutHint, useShortcutBindings } from "@/lib/shortcuts/useShortcutBindings";
+import type { ShortcutAction } from "@/lib/shortcuts/presets";
+import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 
 /** Find the identity whose email matches one of the To/CC addresses. */
 function formatAddressList(addresses: EmailAddress[]): string {
@@ -65,10 +67,34 @@ function formatAddressList(addresses: EmailAddress[]): string {
     .join(", ");
 }
 
+/**
+ * Below this width (of the bar itself, as the reading pane's width varies)
+ * Automatic drops the text of Reply, Reply all and Forward too.
+ */
+export const NARROW_ACTION_BAR_PX = 620;
+
+/** Whether the element is narrower than `threshold` pixels (false until measured). */
+function useNarrowerThan(ref: RefObject<HTMLElement | null>, threshold: number): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width;
+      // 0 while hidden: keep the last answer.
+      if (width) setNarrow(width < threshold);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [ref, threshold]);
+  return narrow;
+}
+
 export function MessageActionBar() {
   const t = useTranslations("reader.actions");
   const tt = useTranslations("reader.toasts");
   const tc = useTranslations("common");
+  const tg = useTranslations("tags");
   const activeFolder = useUiStore((s) => s.activeFolder);
   const selectedMessageUid = useUiStore((s) => s.selectedMessageUid);
   const updateFlags = useUpdateFlags();
@@ -102,6 +128,21 @@ export function MessageActionBar() {
   const snoozeWithUndo = useSnoozeWithUndo();
   const unsnoozeNow = useUnsnoozeNow();
   const printMessage = usePrintMessage();
+
+  // Settings → Appearance → Reading pane buttons: which buttons show their text.
+  const { data: prefs } = useDisplayPreferences();
+  const buttonsMode = prefs?.reading_pane_buttons ?? "auto";
+  const barRef = useRef<HTMLDivElement>(null);
+  const narrow = useNarrowerThan(barRef, NARROW_ACTION_BAR_PX);
+  const primaryText = buttonsMode === "text" || (buttonsMode === "auto" && !narrow);
+  const allText = buttonsMode === "text";
+  const bindings = useShortcutBindings();
+  /** A tooltip: the label, and the keyboard shortcut when the set has one. */
+  const tip = (label: string, action?: ShortcutAction) => {
+    const key = action ? shortcutHint(bindings, action) : null;
+    return key ? t("withShortcut", { label, key }) : label;
+  };
+  const buttonSize = (text: boolean) => (text ? "sm" : "icon-sm");
 
   const deleteLabel = activeFolder === "Trash" ? t("deletePermanently") : t("moveToTrash");
   const isSeen = data?.flags.includes("\\Seen") ?? false;
@@ -399,10 +440,33 @@ export function MessageActionBar() {
     makeTask: handleMakeTask,
   });
 
+  const moveLabel = t("moveTo");
+  const moveTip = tip(moveLabel, "moveTo");
+  const movePlaceholder = (busy: boolean) => (
+    <Button aria-label={moveLabel} variant="ghost" size={buttonSize(allText)} className="shrink-0 gap-1.5" disabled>
+      {busy ? <Loader2 className="size-4 animate-spin" /> : <FolderInput className="size-4" />}
+      {allText && <span>{moveLabel}</span>}
+    </Button>
+  );
+  const moveMenu = (onMove: (toFolder: string) => void) => (
+    <MoveToFolderMenu
+      currentFolder={activeFolder}
+      open={moveMenuOpen}
+      onOpenChange={setMoveMenuOpen}
+      showLabel={allText}
+      tooltip={moveTip}
+      onMove={onMove}
+    />
+  );
+  const readLabel = isSeen ? t("markAsUnread") : t("markAsRead");
+  const starLabel = isFlagged ? t("unstar") : t("star");
+
   return (
     <ActionTooltipProvider>
     <AnimatedDiv
+      ref={barRef}
       data-testid="message-action-bar-transition"
+      data-buttons={buttonsMode}
       variants={barMotionProps}
       initial="initial"
       animate="animate"
@@ -410,34 +474,34 @@ export function MessageActionBar() {
       className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border px-2 py-1"
     >
       {/* Reply */}
-      <ActionTooltip label={t("reply")}>
-        <Button aria-label={t("reply")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleReply}>
+      <ActionTooltip label={tip(t("reply"), "reply")}>
+        <Button aria-label={t("reply")} variant="ghost" size={buttonSize(primaryText)} className="shrink-0 gap-1.5" disabled={disabled} onClick={handleReply}>
           <Reply className="size-4" />
-          <span className="hidden xl:inline">{t("reply")}</span>
+          {primaryText && <span>{t("reply")}</span>}
         </Button>
       </ActionTooltip>
 
       {/* Reply All — disabled for 1-to-1 conversations */}
-      <ActionTooltip label={t("replyAll")}>
-        <Button aria-label={t("replyAll")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled || isDirectConversation} onClick={handleReplyAll}>
+      <ActionTooltip label={tip(t("replyAll"), "replyAll")}>
+        <Button aria-label={t("replyAll")} variant="ghost" size={buttonSize(primaryText)} className="shrink-0 gap-1.5" disabled={disabled || isDirectConversation} onClick={handleReplyAll}>
           <ReplyAll className="size-4" />
-          <span className="hidden xl:inline">{t("replyAll")}</span>
+          {primaryText && <span>{t("replyAll")}</span>}
         </Button>
       </ActionTooltip>
 
       {/* Forward */}
-      <ActionTooltip label={t("forward")}>
-        <Button aria-label={t("forward")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleForward}>
+      <ActionTooltip label={tip(t("forward"), "forward")}>
+        <Button aria-label={t("forward")} variant="ghost" size={buttonSize(primaryText)} className="shrink-0 gap-1.5" disabled={disabled} onClick={handleForward}>
           <Forward className="size-4" />
-          <span className="hidden xl:inline">{t("forward")}</span>
+          {primaryText && <span>{t("forward")}</span>}
         </Button>
       </ActionTooltip>
 
       <div className="mx-0.5 h-5 w-px shrink-0 bg-border" />
 
       {/* Delete */}
-      <ActionTooltip label={deleteLabel}>
-      <Button aria-label={deleteLabel} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleDelete}>
+      <ActionTooltip label={tip(deleteLabel, "delete")}>
+      <Button aria-label={deleteLabel} variant="ghost" size={buttonSize(allText)} className="shrink-0 gap-1.5" disabled={disabled} onClick={handleDelete}>
         {shouldAnimate ? (
           <AnimatePresence mode="wait" initial={false}>
             <motion.span
@@ -460,13 +524,13 @@ export function MessageActionBar() {
         ) : (
           <Trash2 className="size-4" />
         )}
-        <span className="hidden xl:inline">{deleteLabel}</span>
+        {allText && <span>{deleteLabel}</span>}
       </Button>
       </ActionTooltip>
 
       {/* Archive */}
-      <ActionTooltip label={t("archive")}>
-      <Button aria-label={t("archive")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled || !archiveFolder || activeFolder === archiveFolder} onClick={handleArchive}>
+      <ActionTooltip label={tip(t("archive"), "archive")}>
+      <Button aria-label={t("archive")} variant="ghost" size={buttonSize(allText)} className="shrink-0 gap-1.5" disabled={disabled || !archiveFolder || activeFolder === archiveFolder} onClick={handleArchive}>
         {shouldAnimate ? (
           <AnimatePresence mode="wait" initial={false}>
             <motion.span
@@ -489,28 +553,9 @@ export function MessageActionBar() {
         ) : (
           <Archive className="size-4" />
         )}
-        <span className="hidden xl:inline">{t("archive")}</span>
+        {allText && <span>{t("archive")}</span>}
       </Button>
       </ActionTooltip>
-
-      {/* Snooze (in the Snoozed folder: a new time), and Unsnooze there */}
-      <SnoozeMenu
-        open={snoozeMenuOpen && !disabled}
-        onOpenChange={setSnoozeMenuOpen}
-        disabled={disabled || activeFolder === "Trash"}
-        onPick={(at) => {
-          if (!data) return;
-          snoozeWithUndo(activeFolder, [data.uid], at);
-        }}
-      />
-      {inSnoozed && (
-        <ActionTooltip label={t("unsnoozeHint")}>
-          <Button aria-label={t("unsnooze")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={() => data && unsnoozeNow([data.uid])}>
-            <AlarmClockOff className="size-4" />
-            <span className="hidden xl:inline">{t("unsnooze")}</span>
-          </Button>
-        </ActionTooltip>
-      )}
 
       {/* Move to */}
       {shouldAnimate ? (
@@ -526,65 +571,48 @@ export function MessageActionBar() {
             className="inline-flex"
           >
             {actionFeedback === "move" ? (
-              <Button variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled>
-                <Loader2 className="size-4 animate-spin" />
-                <span className="hidden xl:inline">{t("moveTo")}</span>
-              </Button>
+              movePlaceholder(true)
             ) : disabled ? (
-              <Button variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled>
-                <span className="hidden xl:inline">{t("moveTo")}</span>
-              </Button>
+              movePlaceholder(false)
             ) : (
-              <MoveToFolderMenu
-                currentFolder={activeFolder}
-                open={moveMenuOpen}
-                onOpenChange={setMoveMenuOpen}
-                onMove={(toFolder) => {
-                  setActionFeedback("move");
-                  moveMessage.mutate(
-                    { fromFolder: activeFolder, toFolder, uid: data.uid },
-                    { onSettled: () => setActionFeedback(null) },
-                  );
-                }}
-              />
+              moveMenu((toFolder) => {
+                setActionFeedback("move");
+                moveMessage.mutate(
+                  { fromFolder: activeFolder, toFolder, uid: data.uid },
+                  { onSettled: () => setActionFeedback(null) },
+                );
+              })
             )}
           </motion.span>
         </AnimatePresence>
       ) : disabled ? (
-        <Button variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled>
-          <span className="hidden xl:inline">{t("moveTo")}</span>
-        </Button>
+        movePlaceholder(false)
       ) : (
-        <MoveToFolderMenu
-          currentFolder={activeFolder}
-          open={moveMenuOpen}
-          onOpenChange={setMoveMenuOpen}
-          onMove={(toFolder) => {
-            moveMessage.mutate({ fromFolder: activeFolder, toFolder, uid: data.uid });
-          }}
-        />
+        moveMenu((toFolder) => {
+          moveMessage.mutate({ fromFolder: activeFolder, toFolder, uid: data.uid });
+        })
       )}
 
       {/* Junk / Not Junk */}
       {inSpam ? (
         <ActionTooltip label={t("notJunkHint")}>
-          <Button aria-label={t("notJunk")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleNotJunk}>
+          <Button aria-label={t("notJunk")} variant="ghost" size={buttonSize(allText)} className="shrink-0 gap-1.5" disabled={disabled} onClick={handleNotJunk}>
             <ShieldCheck className="size-4" />
-            <span className="hidden xl:inline">{t("notJunkShort")}</span>
+            {allText && <span>{t("notJunkShort")}</span>}
           </Button>
         </ActionTooltip>
       ) : (
-        <ActionTooltip label={t("markAsJunk")}>
-          <Button aria-label={t("markAsJunk")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleJunk}>
+        <ActionTooltip label={tip(t("markAsJunk"), "spam")}>
+          <Button aria-label={t("markAsJunk")} variant="ghost" size={buttonSize(allText)} className="shrink-0 gap-1.5" disabled={disabled} onClick={handleJunk}>
             <ShieldOff className="size-4" />
-            <span className="hidden xl:inline">{t("junk")}</span>
+            {allText && <span>{t("junk")}</span>}
           </Button>
         </ActionTooltip>
       )}
 
       {/* Star/Unstar */}
-      <ActionTooltip label={isFlagged ? t("unstar") : t("star")}>
-      <Button aria-label={isFlagged ? t("unstar") : t("star")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleToggleStar}>
+      <ActionTooltip label={tip(starLabel, "star")}>
+      <Button aria-label={starLabel} variant="ghost" size={buttonSize(allText)} className="shrink-0 gap-1.5" disabled={disabled} onClick={handleToggleStar}>
         {shouldAnimate ? (
           <AnimatePresence mode="wait" initial={false}>
             <motion.span
@@ -609,13 +637,13 @@ export function MessageActionBar() {
         ) : (
           <Star className="size-4" />
         )}
-        <span className="hidden xl:inline">{isFlagged ? t("unstar") : t("star")}</span>
+        {allText && <span>{starLabel}</span>}
       </Button>
       </ActionTooltip>
 
       {/* Mark read/unread */}
-      <ActionTooltip label={isSeen ? t("markAsUnread") : t("markAsRead")}>
-      <Button aria-label={isSeen ? t("markAsUnread") : t("markAsRead")} variant="ghost" size="sm" className="shrink-0 gap-1.5" disabled={disabled} onClick={handleToggleRead}>
+      <ActionTooltip label={tip(readLabel, isSeen ? "markUnread" : "markRead")}>
+      <Button aria-label={readLabel} variant="ghost" size={buttonSize(allText)} className="shrink-0 gap-1.5" disabled={disabled} onClick={handleToggleRead}>
         {shouldAnimate ? (
           <AnimatePresence mode="wait" initial={false}>
             <motion.span
@@ -641,46 +669,38 @@ export function MessageActionBar() {
         ) : (
           <MailOpen className="size-4" />
         )}
-        <span className="hidden xl:inline">{isSeen ? t("unread") : t("read")}</span>
-      </Button>
-      </ActionTooltip>
-
-      {/* Print */}
-      <ActionTooltip label={t("print")}>
-      <Button
-        aria-label={t("print")}
-        variant="ghost"
-        size="sm"
-        className="shrink-0 gap-1.5"
-        disabled={disabled}
-        onClick={() => {
-          if (data) printMessage(data);
-        }}
-      >
-        <Printer className="size-4" />
-        <span className="hidden xl:inline">{t("print")}</span>
-      </Button>
-      </ActionTooltip>
-
-      {/* Make a task from this message */}
-      <ActionTooltip label={t("makeTaskHint")}>
-      <Button
-        aria-label={t("makeTask")}
-        variant="ghost"
-        size="sm"
-        className="shrink-0 gap-1.5"
-        disabled={disabled}
-        onClick={handleMakeTask}
-      >
-        <ListTodo className="size-4" />
-        <span className="hidden xl:inline">{t("makeTask")}</span>
+        {allText && <span>{isSeen ? t("unread") : t("read")}</span>}
       </Button>
       </ActionTooltip>
 
       {/* Tags */}
       {data && (
-        <TagPicker folder={activeFolder} uid={data.uid} open={tagMenuOpen} onOpenChange={setTagMenuOpen} />
+        <TagPicker
+          folder={activeFolder}
+          uid={data.uid}
+          open={tagMenuOpen}
+          onOpenChange={setTagMenuOpen}
+          showLabel={allText}
+          tooltip={tip(tg("tags"), "label")}
+        />
       )}
+
+      {/* More: Snooze (in the Snoozed folder a new time, and Unsnooze), Print, Make task */}
+      <MessageMoreMenu
+        disabled={disabled}
+        showLabel={allText}
+        snoozeOpen={!!snoozeMenuOpen}
+        onSnoozeOpenChange={setSnoozeMenuOpen}
+        snoozeDisabled={activeFolder === "Trash"}
+        onSnooze={(at) => {
+          if (data) snoozeWithUndo(activeFolder, [data.uid], at);
+        }}
+        onUnsnooze={inSnoozed ? () => data && unsnoozeNow([data.uid]) : undefined}
+        onPrint={() => {
+          if (data) printMessage(data);
+        }}
+        onMakeTask={handleMakeTask}
+      />
     </AnimatedDiv>
     </ActionTooltipProvider>
   );

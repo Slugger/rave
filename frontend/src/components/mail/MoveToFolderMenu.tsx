@@ -11,6 +11,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import { createScaleFadeVariants } from "@/lib/motion/variants";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { useTranslations } from "@/lib/i18n";
+import { ActionTooltip } from "./ActionTooltip";
 
 interface MoveToFolderMenuProps {
   currentFolder: string;
@@ -18,6 +19,10 @@ interface MoveToFolderMenuProps {
   /** Controlled open state (the move shortcut opens the reading pane's menu). */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Show "Move to..." beside the icon (default), or the icon alone. */
+  showLabel?: boolean;
+  /** A tooltip on the button (inside an ActionTooltipProvider). */
+  tooltip?: string;
 }
 
 export function MoveToFolderMenu({
@@ -25,6 +30,8 @@ export function MoveToFolderMenu({
   onMove,
   open: openProp,
   onOpenChange,
+  showLabel = true,
+  tooltip,
 }: MoveToFolderMenuProps) {
   const t = useTranslations("moveTo");
   const [openState, setOpenState] = useState(false);
@@ -58,17 +65,23 @@ export function MoveToFolderMenu({
     return () => document.removeEventListener("mousedown", handleClick);
   }, [open, setOpen]);
 
+  const button = (
+    <Button
+      aria-label={t("moveTo")}
+      aria-expanded={open}
+      variant="ghost"
+      size={showLabel ? "sm" : "icon-sm"}
+      onClick={() => setOpen(!open)}
+      className="shrink-0 gap-1.5"
+    >
+      <FolderInput className="size-4" />
+      {showLabel && <span>{t("moveTo")}</span>}
+    </Button>
+  );
+
   return (
     <div ref={containerRef} className="relative">
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => setOpen(!open)}
-        className="gap-1.5"
-      >
-        <FolderInput className="size-4" />
-        {t("moveTo")}
-      </Button>
+      {tooltip ? <ActionTooltip label={tooltip}>{button}</ActionTooltip> : button}
 
       <AnimatePresence>
         {open ? (

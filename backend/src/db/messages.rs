@@ -27,9 +27,11 @@ pub struct CachedMessage {
     pub snippet: String,
     pub reaction: Option<String>,
     pub date_epoch: i64,
-    /// The connected account the message came through (`messages.fetched_from`:
-    /// its name as `X-Rave-Fetched-From` carries it); `None` when it came
-    /// directly or is not known yet.
+    /// The connected account the message belongs to (`messages.fetched_from`,
+    /// see `fetch::source`: by recipient, the fetching account preferred; its
+    /// name as `X-Rave-Fetched-From` carries it); `None` for your own
+    /// address's mail, when not known yet, or outside the inbox and the
+    /// folders accounts deliver into (`fetch::source::SHOWN_SOURCE_SQL`).
     pub fetched_from: Option<String>,
 }
 
@@ -62,10 +64,13 @@ fn row_to_cached_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<CachedMess
 }
 
 /// The SELECT column list used by all queries that return `CachedMessage`.
+/// The source last, as shown (`fetch::source::SHOWN_SOURCE_SQL`, spelled out
+/// for `format!`; a test keeps them the same).
 const MSG_SELECT_COLS: &str =
     "uid, folder, message_id, in_reply_to, references_header,
      subject, from_address, from_name, to_addresses, cc_addresses,
-     date, flags, has_attachments, size, snippet, reaction, date_epoch, fetched_from";
+     date, flags, has_attachments, size, snippet, reaction, date_epoch,
+     CASE WHEN folder = 'INBOX' OR folder IN (SELECT deliver_folder FROM fetch_accounts) THEN fetched_from END";
 
 /// Compute the canonical thread_id for a message.
 ///
@@ -477,7 +482,7 @@ pub fn count_by_year(conn: &Connection, folder: &str, tz_offset_min: i32) -> Res
 
 /// Store which connected account a message belongs to (`messages.fetched_from`,
 /// V085): the account's name as `fetch::source` classifies it (its
-/// `X-Rave-Fetched-From` header, else its recipients), "" for direct mail.
+/// recipients, else its `X-Rave-Fetched-From` header), "" for direct mail.
 /// `None` (headers not fetched) leaves it unknown.
 pub fn set_fetched_from(conn: &Connection, folder: &str, uid: u32, fetched_from: Option<&str>) -> Result<(), String> {
     let Some(value) = fetched_from else {
@@ -1856,6 +1861,28 @@ mod tests {
         assert_eq!(rename_fetched_from(&conn, "Work", "Job").unwrap(), 30);
         assert_eq!(count_messages_in(&conn, "INBOX", ListFilter { source: Some("Job".into()), ..Default::default() }).unwrap(), 30);
         assert_eq!(rename_fetched_from(&conn, "", "Job").unwrap(), 0);
+    }
+
+    #[test]
+    fn the_source_is_shown_in_the_inbox_and_the_folders_accounts_deliver_into() {
+        assert!(MSG_SELECT_COLS.ends_with(crate::fetch::source::SHOWN_SOURCE_SQL), "the select spells out SHOWN_SOURCE_SQL");
+        let conn = open_test_db();
+        conn.execute_batch(
+            "INSERT INTO fetch_accounts (id, name, host, username, auth, password_enc, created_at, updated_at, deliver_folder)
+                 VALUES (1, 'Drivec', 'imap.example.com', 'me@drivec.example', 'password', x'00', 0, 0, 'Drivec');",
+        )
+        .unwrap();
+        for (folder, source) in [("INBOX", "Work"), ("Drivec", "Drivec"), ("Archive", "Work")] {
+            ensure_folder(&conn, folder);
+            upsert_message(&conn, folder, 1, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "S", from_address: "a@example.com", from_name: "", to_json: "[]", cc_json: "[]", date: "", date_epoch: 1, flags_csv: "", size: 1, has_attachments: false, snippet: "", reaction: None })
+                .unwrap();
+            set_fetched_from(&conn, folder, 1, Some(source)).unwrap();
+        }
+        let shown = |folder: &str| get_single_message(&conn, folder, 1).unwrap().unwrap().fetched_from;
+        assert_eq!(shown("INBOX").as_deref(), Some("Work"));
+        assert_eq!(shown("Drivec").as_deref(), Some("Drivec"));
+        assert_eq!(shown("Archive"), None, "moved out of the inbox: not shown");
+        assert_eq!(get_messages_in(&conn, "Archive", ListFilter::default(), 0, 10).unwrap()[0].fetched_from, None);
     }
 
     #[test]

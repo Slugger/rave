@@ -48,6 +48,13 @@ version may change configuration or behaviour. Details of each change are in
 - Read/unread icons are the same everywhere: an open envelope marks a message read, a closed one
   marks it unread (the reading pane's bar and the desktop bulk bar showed the opposite of the
   phone's selection bar and the swipe actions).
+- The reading pane's button bar is compact and fits on one line: Print, Make task and Snooze
+  (and Unsnooze in the Snoozed folder) moved into a *⋯* menu at its end, as on phones, still
+  reached by their shortcuts. **Settings → Appearance → Reading pane buttons** chooses the text:
+  *Automatic* (default; text only on Reply, Reply all and Forward, and none when the pane is
+  narrow), *Text on all* or *Icons only* (`reading_pane_buttons` in the display settings, 11
+  languages). Icon buttons name their action and its shortcut in the tooltip; Tags looks like the
+  other buttons instead of greyed out.
 
 - **Settings → Reading → Show the inbox by account** (on by default) switches the per-account
   entries under the Inbox off (`inbox_by_account` in the display settings, 11 languages). Then

@@ -1832,6 +1832,12 @@
             msg(8, "\\Flagged", false, Some(""));
             // Not known yet.
             msg(9, "\\Seen", false, None);
+            // Outside the inbox: shown in the folder an account delivers into, not elsewhere.
+            for folder in ["Lists", "Archive"] {
+                crate::db::folders::upsert_folder(&conn, UpsertFolderParams { name: folder, delimiter: Some("/"), parent: None, flags_csv: "", is_subscribed: true, total_count: 1, unread_count: 0, uid_validity: 7, highest_modseq: 0 }).unwrap();
+                crate::db::messages::upsert_message(&conn, folder, 1, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject: "L", from_address: "a@example.com", from_name: "A", to_json: "[]", cc_json: "[]", date: "", date_epoch: 1000, flags_csv: "\\Seen", size: 1, has_attachments: false, snippet: "", reaction: None }).unwrap();
+                crate::db::messages::set_fetched_from(&conn, folder, 1, Some("Lists")).unwrap();
+            }
             conn.execute("UPDATE folders SET messages_updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')", []).unwrap();
             (work, elsewhere)
         };
@@ -1874,6 +1880,13 @@
         let from: Vec<(u64, serde_json::Value)> = json["messages"].as_array().unwrap().iter().map(|m| (m["uid"].as_u64().unwrap(), m["fetched_from"].clone())).collect();
         assert_eq!(from[..2], [(9, serde_json::Value::Null), (8, serde_json::Value::Null)], "not known yet, direct");
         assert!(from.iter().filter(|(uid, _)| *uid <= 4).all(|(_, f)| f == "Work"));
+        // Outside the inbox only in a folder an account delivers into: elsewhere (moved
+        // there) the stored source is not shown.
+        for (folder, shown) in [("Lists", serde_json::json!("Lists")), ("Archive", serde_json::Value::Null)] {
+            let id = crate::folder_cipher::FolderCipher::from_session_token(&token).encrypt(folder);
+            let (_, json) = call(format!("/api/folders/{id}/messages?threads=false")).await;
+            assert_eq!((uids(&json), json["messages"][0]["fetched_from"].clone()), (vec![1], shown), "{folder}");
+        }
 
         // Quick filters, alone, together, and with an account.
         let (_, json) = call(format!("/api/folders/{inbox_id}/messages?unread=1&per_page=2&page=1")).await;

@@ -4,6 +4,8 @@ import { useState, useRef, useCallback, useMemo } from "react";
 import { AnimatePresence } from "framer-motion";
 import { Tag, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { ActionTooltip } from "./ActionTooltip";
 import { useTranslations } from "@/lib/i18n";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { useMenuKeyboard } from "@/hooks/useMenuKeyboard";
@@ -23,9 +25,13 @@ interface TagPickerProps {
   /** Controlled open state (the label shortcut opens the reading pane's picker). */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Show "Tags" beside the icon (default), or the icon alone. */
+  showLabel?: boolean;
+  /** A tooltip on the button (inside an ActionTooltipProvider). */
+  tooltip?: string;
 }
 
-export function TagPicker({ folder, uid, open, onOpenChange }: TagPickerProps) {
+export function TagPicker({ folder, uid, open, onOpenChange, showLabel = true, tooltip }: TagPickerProps) {
   const tr = useTranslations("tags");
   const [openState, setOpenState] = useState(false);
   const isOpen = open ?? openState;
@@ -59,20 +65,24 @@ export function TagPicker({ folder, uid, open, onOpenChange }: TagPickerProps) {
     }
   };
 
+  // The same as the other buttons of the reading pane's bar.
+  const button = (
+    <Button
+      aria-label={tr("tags")}
+      aria-expanded={isOpen}
+      variant="ghost"
+      size={showLabel ? "sm" : "icon-sm"}
+      onClick={() => setIsOpen(!isOpen)}
+      className={cn("shrink-0 gap-1.5", isOpen && "bg-accent text-accent-foreground")}
+    >
+      <Tag className="size-4" />
+      {showLabel && <span>{tr("tags")}</span>}
+    </Button>
+  );
+
   return (
     <div className="relative" ref={menuRef}>
-      <button
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className={cn(
-          "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-          "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-          isOpen && "bg-accent text-accent-foreground",
-        )}
-      >
-        <Tag className="size-4" />
-        <span className="hidden xl:inline">{tr("tags")}</span>
-      </button>
+      {tooltip ? <ActionTooltip label={tooltip}>{button}</ActionTooltip> : button}
 
       <AnimatePresence>
         {isOpen && (

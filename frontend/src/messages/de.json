@@ -940,7 +940,12 @@
       "dateFormat": "Datumsformat",
       "dateFormatDescription": "Wie Datum und Uhrzeit geschrieben werden",
       "dateFormatBrowser": "Browser",
-      "dateFormatIso": "ISO 2026-12-03 14:00"
+      "dateFormatIso": "ISO 2026-12-03 14:00",
+      "readingButtons": "Schaltflächen im Lesebereich",
+      "readingButtonsDescription": "Automatisch zeigt nur bei Antworten, Allen antworten und Weiterleiten Text, und nur Symbole, wenn der Lesebereich schmal ist",
+      "readingButtonsAuto": "Automatisch",
+      "readingButtonsText": "Text bei allen",
+      "readingButtonsIcons": "Nur Symbole"
     },
     "palette": {
       "names": {
@@ -1003,6 +1008,11 @@
         "label": "Datumsformat",
         "description": "Wie Datum und Uhrzeit geschrieben werden",
         "keywords": "ISO, Datum, Uhrzeit, 24 Stunden, Uhr"
+      },
+      "readingButtons": {
+        "label": "Schaltflächen im Lesebereich",
+        "description": "Text oder Symbole auf den Schaltflächen des Lesebereichs",
+        "keywords": "Symbolleiste, Aktionsleiste, Symbole, Icons, Beschriftung, Text, Schaltflächen, kompakt"
       },
       "readingPane": {
         "label": "Lesebereich",
@@ -1911,8 +1921,7 @@
     "tomorrow": "Morgen",
     "undoFailed": "Rückgängig machen fehlgeschlagen: {error}",
     "unsnoozeFailed": "Zurückholen fehlgeschlagen: {error}",
-    "unsnoozed": "Zurückgeholt",
-    "withShortcut": "{label} ({key})"
+    "unsnoozed": "Zurückgeholt"
   },
   "tags": {
     "localOnly": "Dieser Mailserver erlaubt in diesem Ordner keine Tags (IMAP-Schlüsselwörter). Der Tag wird nur in Rave gespeichert; andere Mailprogramme sehen ihn nicht.",
@@ -2021,7 +2030,8 @@
       "read": "Gelesen",
       "print": "Drucken",
       "makeTask": "Aufgabe erstellen",
-      "makeTaskHint": "Aufgabe mit einem Link zurück zu dieser E-Mail erstellen"
+      "makeTaskHint": "Aufgabe mit einem Link zurück zu dieser E-Mail erstellen",
+      "withShortcut": "{label} ({key})"
     },
     "toasts": {
       "movedToTrash": "In den Papierkorb verschoben",

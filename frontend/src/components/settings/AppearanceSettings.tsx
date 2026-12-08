@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
-import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
+import { useDisplayPreferences, type ReadingPaneButtons } from "@/hooks/useDisplayPreferences";
 import { getDateFormat, setDateFormat, type DateFormat } from "@/lib/dateLocale";
 import { applyPalette } from "@/lib/palette";
 import { runThemeSpreadTransition } from "@/lib/motion/theme-spread";
@@ -68,7 +68,7 @@ export function AppearanceSettings() {
     const dateChanges = dateFormat !== "browser";
     void setLanguagePref("auto");
     save(
-      { density: "comfortable", theme: "system", language: "auto", animation_mode: null, palette: "rave", date_format: "browser" },
+      { density: "comfortable", theme: "system", language: "auto", animation_mode: null, palette: "rave", date_format: "browser", reading_pane_buttons: "auto" },
       dateChanges
         ? () => {
             setDateFormat("browser");
@@ -111,6 +111,18 @@ export function AppearanceSettings() {
               { value: "comfortable", label: t("densityComfortable") },
             ]}
             onChange={changeDensity}
+          />
+        </SettingsRow>
+        <SettingsRow id="setting-reading-buttons" label={t("readingButtons")} description={t("readingButtonsDescription")}>
+          <SegmentedControl<ReadingPaneButtons>
+            ariaLabel={t("readingButtons")}
+            value={prefs.reading_pane_buttons ?? "auto"}
+            options={[
+              { value: "auto", label: t("readingButtonsAuto") },
+              { value: "text", label: t("readingButtonsText") },
+              { value: "icons", label: t("readingButtonsIcons") },
+            ]}
+            onChange={(reading_pane_buttons) => save({ reading_pane_buttons })}
           />
         </SettingsRow>
         <SettingsRow id="setting-animations" label={t("animations")} description={t("animationsDescription")}>

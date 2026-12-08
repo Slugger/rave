@@ -940,7 +940,12 @@
       "dateFormat": "Datumformat",
       "dateFormatDescription": "Hur datum och tider skrivs",
       "dateFormatBrowser": "Webbläsaren",
-      "dateFormatIso": "ISO 2026-12-03 14:00"
+      "dateFormatIso": "ISO 2026-12-03 14:00",
+      "readingButtons": "Knappar i läsfönstret",
+      "readingButtonsDescription": "Automatiskt visar text bara på Svara, Svara alla och Vidarebefordra, och bara ikoner när läsfönstret är smalt",
+      "readingButtonsAuto": "Automatiskt",
+      "readingButtonsText": "Text på alla",
+      "readingButtonsIcons": "Bara ikoner"
     },
     "palette": {
       "names": {
@@ -1003,6 +1008,11 @@
         "label": "Datumformat",
         "description": "Hur datum och tider skrivs",
         "keywords": "iso, datum, tid, klocka, 24 timmar"
+      },
+      "readingButtons": {
+        "label": "Knappar i läsfönstret",
+        "description": "Text eller ikoner på läsfönstrets knappar",
+        "keywords": "verktygsfält, knapprad, ikoner, etiketter, text, knappar, kompakt"
       },
       "readingPane": {
         "label": "Läsfönster",
@@ -1911,8 +1921,7 @@
     "tomorrow": "Imorgon",
     "undoFailed": "Det gick inte att ångra: {error}",
     "unsnoozeFailed": "Det gick inte att avsluta snooze: {error}",
-    "unsnoozed": "Snooze avslutad",
-    "withShortcut": "{label} ({key})"
+    "unsnoozed": "Snooze avslutad"
   },
   "tags": {
     "localOnly": "E-postservern tillåter inte etiketter (IMAP-nyckelord) i den här mappen. Etiketten sparas bara i Rave; andra e-postprogram ser den inte.",
@@ -2021,7 +2030,8 @@
       "read": "Läst",
       "print": "Skriv ut",
       "makeTask": "Gör uppgift",
-      "makeTaskHint": "Gör en uppgift med en länk tillbaka till mejlet"
+      "makeTaskHint": "Gör en uppgift med en länk tillbaka till mejlet",
+      "withShortcut": "{label} ({key})"
     },
     "toasts": {
       "movedToTrash": "Flyttat till papperskorgen",

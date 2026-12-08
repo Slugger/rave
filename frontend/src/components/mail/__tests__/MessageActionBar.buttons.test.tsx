@@ -1,0 +1,226 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { prefs, printMessage, unsnoozeNow } = vi.hoisted(() => ({
+  prefs: { reading_pane_buttons: undefined as "auto" | "text" | "icons" | undefined },
+  printMessage: vi.fn(),
+  unsnoozeNow: vi.fn(),
+}));
+
+const message = {
+  uid: 7,
+  flags: ["\\Seen"],
+  subject: "Quarterly report",
+  raw_headers: "Message-ID: <q@example.com>",
+  from_address: "boss@example.com",
+  to_addresses: [{ address: "me@example.com", name: "Me" }],
+  cc_addresses: [{ address: "colleague@example.com", name: "C" }],
+  date: "2026-12-01T09:00:00Z",
+  text: "hello",
+  html: null,
+};
+
+vi.mock("@/hooks/useDisplayPreferences", () => ({
+  useDisplayPreferences: () => ({ data: prefs }),
+}));
+vi.mock("@/hooks/useMessages", () => ({
+  useMessage: () => ({ data: message }),
+  useUpdateFlags: () => ({ mutate: vi.fn() }),
+  useMoveMessage: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useDeleteMessage: () => ({ mutate: vi.fn() }),
+}));
+vi.mock("@/hooks/useSwipeActions", () => ({
+  useSwipeActions: () => ({ folders: { archive: "Archive", spam: "Junk" }, archiveOpen: vi.fn(async () => {}) }),
+}));
+vi.mock("@/hooks/useCompose", () => ({ useReplyDraft: () => ({ data: null }) }));
+vi.mock("@/hooks/useReplyIdentity", () => ({ useReplyIdentity: () => () => null }));
+vi.mock("@/hooks/useSpamReport", () => ({ useReportSpam: () => ({ mutate: vi.fn() }), useReportHam: () => ({ mutate: vi.fn() }) }));
+vi.mock("@/hooks/useFilters", () => ({ useJunkSender: () => ({ mutate: vi.fn() }) }));
+vi.mock("@/hooks/usePrintMessage", () => ({ usePrintMessage: () => printMessage }));
+vi.mock("@/hooks/useSnooze", () => ({
+  useSnoozedFolder: () => "Snoozed",
+  useSnooze: () => ({ mutateAsync: vi.fn(async () => ({ message_ids: [] })) }),
+  useUnsnooze: () => ({ mutate: vi.fn() }),
+}));
+vi.mock("../SnoozeMenu", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../SnoozeMenu")>()),
+  useSnoozeWithUndo: () => vi.fn(),
+  useUnsnoozeNow: () => unsnoozeNow,
+}));
+vi.mock("@/hooks/useFolders", () => ({ useFolders: () => ({ data: { folders: [{ name: "INBOX" }, { name: "Archive" }] } }) }));
+vi.mock("@/hooks/useTags", () => ({
+  useTags: () => ({ data: { tags: [{ id: "t-1", name: "Work", color: "#0ea5e9" }] } }),
+  useMessageTags: () => ({ data: { tags: [] } }),
+  useAddTagToMessage: () => ({ mutate: vi.fn() }),
+  useRemoveTagFromMessage: () => ({ mutate: vi.fn() }),
+}));
+
+import { MessageActionBar, NARROW_ACTION_BAR_PX } from "../MessageActionBar";
+import { useUiStore } from "@/stores/useUiStore";
+import { runShortcutHandler } from "@/lib/shortcuts/handlers";
+
+/** ResizeObserver stand-in: the test says how wide the bar is. */
+let observed: ((width: number) => void) | null = null;
+class FakeResizeObserver {
+  constructor(private cb: ResizeObserverCallback) {}
+  observe() {
+    observed = (width) => this.cb([{ contentRect: { width } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+  }
+  unobserve() {}
+  disconnect() {
+    observed = null;
+  }
+}
+
+const PRIMARY = ["Reply", "Reply all", "Forward"];
+const OTHERS = ["Move to Trash", "Archive", "Move to...", "Mark as junk", "Star", "Mark as unread", "Tags", "More actions"];
+
+/** Whether a button (by its accessible name) shows text beside its icon. */
+function hasText(name: string): boolean {
+  const button = screen.getByRole("button", { name });
+  return (button.textContent ?? "").trim().length > 0;
+}
+
+function setWidth(width: number) {
+  act(() => observed?.(width));
+}
+
+describe("MessageActionBar buttons", () => {
+  beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    prefs.reading_pane_buttons = undefined;
+    printMessage.mockClear();
+    unsnoozeNow.mockClear();
+    useUiStore.setState({
+      activeFolder: "INBOX",
+      selectedMessageUid: 7,
+      effectiveAnimationMode: "off",
+      snoozeMenuOpen: false,
+      tagMenuOpen: false,
+      moveMenuOpen: false,
+      makeTaskFor: null,
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("Automatic (the default): text on Reply, Reply all and Forward only", () => {
+    render(<MessageActionBar />);
+    setWidth(900);
+    for (const name of PRIMARY) expect(hasText(name), name).toBe(true);
+    for (const name of OTHERS) expect(hasText(name), name).toBe(false);
+  });
+
+  it("Automatic in a narrow reading pane: icons only, also on the reply buttons", () => {
+    render(<MessageActionBar />);
+    setWidth(NARROW_ACTION_BAR_PX - 1);
+    for (const name of [...PRIMARY, ...OTHERS]) expect(hasText(name), name).toBe(false);
+    setWidth(NARROW_ACTION_BAR_PX + 100);
+    for (const name of PRIMARY) expect(hasText(name), name).toBe(true);
+  });
+
+  it("Text on all buttons: every button has its text, whatever the width", () => {
+    prefs.reading_pane_buttons = "text";
+    render(<MessageActionBar />);
+    setWidth(400);
+    for (const name of [...PRIMARY, ...OTHERS]) expect(hasText(name), name).toBe(true);
+  });
+
+  it("Icons only: no button has text, each has a name", () => {
+    prefs.reading_pane_buttons = "icons";
+    render(<MessageActionBar />);
+    setWidth(1400);
+    for (const name of [...PRIMARY, ...OTHERS]) expect(hasText(name), name).toBe(false);
+  });
+
+  it("works the same in the animated variant", () => {
+    useUiStore.setState({ effectiveAnimationMode: "medium" });
+    render(<MessageActionBar />);
+    setWidth(900);
+    expect(screen.getByTestId("message-action-bar-transition")).toBeTruthy();
+    for (const name of PRIMARY) expect(hasText(name), name).toBe(true);
+    for (const name of OTHERS) expect(hasText(name), name).toBe(false);
+  });
+
+  it("Print, Make task and Snooze are in the More menu, not on the bar", () => {
+    render(<MessageActionBar />);
+    for (const name of [/print/i, /make task/i, /^snooze/i, /unsnooze/i]) expect(screen.queryByRole("button", { name })).toBeNull();
+
+    const more = screen.getByRole("button", { name: "More actions" });
+    expect(more.getAttribute("aria-haspopup")).toBe("menu");
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    const menu = screen.getByRole("menu", { name: "More actions" });
+    const items = within(menu).getAllByRole("menuitem").map((i) => i.textContent);
+    expect(items).toEqual([expect.stringMatching(/^Snooze/), "Print", expect.stringMatching(/^Make task/)]);
+
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Print" }));
+    expect(printMessage).toHaveBeenCalledWith(message);
+    expect(screen.queryByRole("menu", { name: "More actions" })).toBeNull();
+
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("menuitem", { name: /make task/i }));
+    expect(useUiStore.getState().makeTaskFor).toEqual({ folder: "INBOX", uid: 7, subject: "Quarterly report" });
+
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("menuitem", { name: /snooze/i }));
+    expect(useUiStore.getState().snoozeMenuOpen).toBe(true);
+    expect(screen.getByRole("menu", { name: "Snooze until" })).toBeTruthy();
+  });
+
+  it("the More menu has Unsnooze in the Snoozed folder", () => {
+    useUiStore.setState({ activeFolder: "Snoozed" });
+    render(<MessageActionBar />);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Unsnooze" }));
+    expect(unsnoozeNow).toHaveBeenCalledWith([7]);
+  });
+
+  it("the More menu works from the keyboard: arrows move, Escape closes and returns the focus", async () => {
+    render(<MessageActionBar />);
+    const more = screen.getByRole("button", { name: "More actions" });
+    more.focus();
+    fireEvent.keyDown(more, { key: "ArrowDown" });
+    const menu = screen.getByRole("menu", { name: "More actions" });
+    const [snooze, print] = within(menu).getAllByRole("menuitem");
+    await vi.waitFor(() => expect(document.activeElement).toBe(snooze));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(print);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "More actions" })).toBeNull();
+    expect(document.activeElement).toBe(more);
+  });
+
+  it("the shortcuts still reach what is in the More menu and the other menus", () => {
+    render(<MessageActionBar />);
+    // The snooze shortcut opens the picker (under the More button).
+    act(() => useUiStore.getState().setSnoozeMenuOpen(true));
+    expect(screen.getByRole("menu", { name: "Snooze until" })).toBeTruthy();
+    act(() => useUiStore.getState().setSnoozeMenuOpen(false));
+    // Make task runs the reader's handler.
+    act(() => void runShortcutHandler("reader", "makeTask"));
+    expect(useUiStore.getState().makeTaskFor?.uid).toBe(7);
+    // Tags and Move to open their menus.
+    act(() => useUiStore.getState().setTagMenuOpen(true));
+    expect(screen.getByText("Work")).toBeTruthy();
+    act(() => useUiStore.getState().setMoveMenuOpen(true));
+    expect(screen.getByRole("button", { name: "Move to..." }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("tooltips name the keyboard shortcut", () => {
+    render(<MessageActionBar />);
+    // Radix renders the tooltip text on hover/focus; the trigger carries the label as its name.
+    const tags = screen.getByRole("button", { name: "Tags" });
+    fireEvent.focus(tags);
+    expect(screen.getAllByText("Tags (L)").length).toBeGreaterThan(0);
+  });
+
+  it("Tags looks like the other buttons (not greyed out)", () => {
+    render(<MessageActionBar />);
+    const tags = screen.getByRole("button", { name: "Tags" });
+    const star = screen.getByRole("button", { name: "Star" });
+    expect(tags.className).not.toContain("text-muted-foreground");
+    expect(tags.getAttribute("data-variant")).toBe(star.getAttribute("data-variant"));
+    expect(tags.getAttribute("data-size")).toBe(star.getAttribute("data-size"));
+  });
+});

@@ -940,7 +940,12 @@
       "dateFormat": "Formato de fecha",
       "dateFormatDescription": "Cómo se escriben las fechas y horas",
       "dateFormatBrowser": "Navegador",
-      "dateFormatIso": "ISO 2026-12-03 14:00"
+      "dateFormatIso": "ISO 2026-12-03 14:00",
+      "readingButtons": "Botones del panel de lectura",
+      "readingButtonsDescription": "Automático muestra texto solo en Responder, Responder a todos y Reenviar, y solo iconos cuando el panel de lectura es estrecho",
+      "readingButtonsAuto": "Automático",
+      "readingButtonsText": "Texto en todos",
+      "readingButtonsIcons": "Solo iconos"
     },
     "palette": {
       "names": {
@@ -1003,6 +1008,11 @@
         "label": "Formato de fecha",
         "description": "Cómo se escriben las fechas y horas",
         "keywords": "iso, fecha, hora, 24 horas, reloj"
+      },
+      "readingButtons": {
+        "label": "Botones del panel de lectura",
+        "description": "Texto o iconos en los botones del panel de lectura",
+        "keywords": "barra de herramientas, barra de acciones, iconos, etiquetas, texto, botones, compacto"
       },
       "readingPane": {
         "label": "Panel de lectura",
@@ -1911,8 +1921,7 @@
     "tomorrow": "Mañana",
     "undoFailed": "No se pudo deshacer: {error}",
     "unsnoozeFailed": "No se pudo dejar de posponer: {error}",
-    "unsnoozed": "Ya no está pospuesto",
-    "withShortcut": "{label} ({key})"
+    "unsnoozed": "Ya no está pospuesto"
   },
   "tags": {
     "localOnly": "Este servidor de correo no permite etiquetas (palabras clave IMAP) en esta carpeta. La etiqueta solo se guarda en Rave; otros programas de correo no la verán.",
@@ -2021,7 +2030,8 @@
       "read": "Leído",
       "print": "Imprimir",
       "makeTask": "Crear tarea",
-      "makeTaskHint": "Crear una tarea con un enlace a este correo"
+      "makeTaskHint": "Crear una tarea con un enlace a este correo",
+      "withShortcut": "{label} ({key})"
     },
     "toasts": {
       "movedToTrash": "Movido a la papelera",

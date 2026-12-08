@@ -940,7 +940,12 @@
       "dateFormat": "Formato data",
       "dateFormatDescription": "Come vengono scritte date e ore",
       "dateFormatBrowser": "Browser",
-      "dateFormatIso": "ISO 2026-12-03 14:00"
+      "dateFormatIso": "ISO 2026-12-03 14:00",
+      "readingButtons": "Pulsanti del riquadro di lettura",
+      "readingButtonsDescription": "Automatico mostra il testo solo su Rispondi, Rispondi a tutti e Inoltra, e solo le icone quando il riquadro di lettura è stretto",
+      "readingButtonsAuto": "Automatico",
+      "readingButtonsText": "Testo su tutti",
+      "readingButtonsIcons": "Solo icone"
     },
     "palette": {
       "names": {
@@ -1003,6 +1008,11 @@
         "label": "Formato data",
         "description": "Come vengono scritte date e ore",
         "keywords": "iso, data, ora, 24 ore, orologio"
+      },
+      "readingButtons": {
+        "label": "Pulsanti del riquadro di lettura",
+        "description": "Testo o icone sui pulsanti del riquadro di lettura",
+        "keywords": "barra degli strumenti, barra delle azioni, icone, etichette, testo, pulsanti, compatto"
       },
       "readingPane": {
         "label": "Riquadro di lettura",
@@ -1911,8 +1921,7 @@
     "tomorrow": "Domani",
     "undoFailed": "Impossibile annullare: {error}",
     "unsnoozeFailed": "Impossibile annullare il posticipo: {error}",
-    "unsnoozed": "Posticipo annullato",
-    "withShortcut": "{label} ({key})"
+    "unsnoozed": "Posticipo annullato"
   },
   "tags": {
     "localOnly": "Questo server di posta non consente etichette (parole chiave IMAP) in questa cartella. L'etichetta viene salvata solo in Rave; gli altri programmi di posta non la vedranno.",
@@ -2021,7 +2030,8 @@
       "read": "Letto",
       "print": "Stampa",
       "makeTask": "Crea attività",
-      "makeTaskHint": "Crea un'attività con un collegamento a questa email"
+      "makeTaskHint": "Crea un'attività con un collegamento a questa email",
+      "withShortcut": "{label} ({key})"
     },
     "toasts": {
       "movedToTrash": "Spostato nel cestino",

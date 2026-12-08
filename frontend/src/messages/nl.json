@@ -940,7 +940,12 @@
       "dateFormat": "Datumnotatie",
       "dateFormatDescription": "Hoe datums en tijden worden geschreven",
       "dateFormatBrowser": "Browser",
-      "dateFormatIso": "ISO 2026-12-03 14:00"
+      "dateFormatIso": "ISO 2026-12-03 14:00",
+      "readingButtons": "Knoppen in het leesvenster",
+      "readingButtonsDescription": "Automatisch toont alleen tekst bij Beantwoorden, Allen beantwoorden en Doorsturen, en alleen pictogrammen als het leesvenster smal is",
+      "readingButtonsAuto": "Automatisch",
+      "readingButtonsText": "Tekst bij alle",
+      "readingButtonsIcons": "Alleen pictogrammen"
     },
     "palette": {
       "names": {
@@ -1003,6 +1008,11 @@
         "label": "Datumnotatie",
         "description": "Hoe datums en tijden worden geschreven",
         "keywords": "iso, datum, tijd, 24-uurs, klok"
+      },
+      "readingButtons": {
+        "label": "Knoppen in het leesvenster",
+        "description": "Tekst of pictogrammen op de knoppen van het leesvenster",
+        "keywords": "werkbalk, actiebalk, pictogrammen, iconen, labels, tekst, knoppen, compact"
       },
       "readingPane": {
         "label": "Leesvenster",
@@ -1911,8 +1921,7 @@
     "tomorrow": "Morgen",
     "undoFailed": "Ongedaan maken mislukt: {error}",
     "unsnoozeFailed": "Kan uitstellen niet opheffen: {error}",
-    "unsnoozed": "Niet meer uitgesteld",
-    "withShortcut": "{label} ({key})"
+    "unsnoozed": "Niet meer uitgesteld"
   },
   "tags": {
     "localOnly": "Deze mailserver staat geen labels (IMAP-trefwoorden) toe in deze map. Het label wordt alleen in Rave bewaard; andere e-mailprogramma's zien het niet.",
@@ -2021,7 +2030,8 @@
       "read": "Gelezen",
       "print": "Afdrukken",
       "makeTask": "Taak maken",
-      "makeTaskHint": "Taak maken met een link terug naar deze e-mail"
+      "makeTaskHint": "Taak maken met een link terug naar deze e-mail",
+      "withShortcut": "{label} ({key})"
     },
     "toasts": {
       "movedToTrash": "Naar prullenbak verplaatst",

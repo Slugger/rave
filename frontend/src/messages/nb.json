@@ -940,7 +940,12 @@
       "dateFormat": "Datoformat",
       "dateFormatDescription": "Hvordan datoer og klokkeslett skrives",
       "dateFormatBrowser": "Nettleser",
-      "dateFormatIso": "ISO 2026-12-03 14:00"
+      "dateFormatIso": "ISO 2026-12-03 14:00",
+      "readingButtons": "Knapper i leseruten",
+      "readingButtonsDescription": "Automatisk viser bare tekst på Svar, Svar alle og Videresend, og bare ikoner når leseruten er smal",
+      "readingButtonsAuto": "Automatisk",
+      "readingButtonsText": "Tekst på alle",
+      "readingButtonsIcons": "Bare ikoner"
     },
     "palette": {
       "names": {
@@ -1003,6 +1008,11 @@
         "label": "Datoformat",
         "description": "Hvordan datoer og klokkeslett skrives",
         "keywords": "iso, dato, tid, 24 timer, klokke"
+      },
+      "readingButtons": {
+        "label": "Knapper i leseruten",
+        "description": "Tekst eller ikoner på leserutens knapper",
+        "keywords": "verktøylinje, knapperad, ikoner, etiketter, tekst, knapper, kompakt"
       },
       "readingPane": {
         "label": "Leserute",
@@ -1911,8 +1921,7 @@
     "tomorrow": "I morgen",
     "undoFailed": "Kunne ikke angre: {error}",
     "unsnoozeFailed": "Kunne ikke avbryte utsettelsen: {error}",
-    "unsnoozed": "Utsettelse avbrutt",
-    "withShortcut": "{label} ({key})"
+    "unsnoozed": "Utsettelse avbrutt"
   },
   "tags": {
     "localOnly": "Denne e-postserveren tillater ikke etiketter (IMAP-nøkkelord) i denne mappen. Etiketten lagres bare i Rave; andre e-postprogrammer ser den ikke.",
@@ -2021,7 +2030,8 @@
       "read": "Lest",
       "print": "Skriv ut",
       "makeTask": "Lag oppgave",
-      "makeTaskHint": "Lag en oppgave med en lenke tilbake til e-posten"
+      "makeTaskHint": "Lag en oppgave med en lenke tilbake til e-posten",
+      "withShortcut": "{label} ({key})"
     },
     "toasts": {
       "movedToTrash": "Flyttet til papirkurven",

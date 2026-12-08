@@ -1,10 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlarmClock, CalendarClock } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
+import { CalendarClock } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { ActionTooltip } from "./ActionTooltip";
 import { useSnooze, useUnsnooze } from "@/hooks/useSnooze";
 import {
   formatSnoozeTime,
@@ -13,11 +12,9 @@ import {
   toLocalInputValue,
   tomorrowMorning,
 } from "@/lib/snooze";
-import { cn } from "@/lib/utils";
 import { DateTimeField } from "@/components/calendar/DateTimeField";
 import { translate, useTranslations } from "@/lib/i18n";
 import { rememberUndo } from "@/lib/shortcuts/handlers";
-import { shortcutHint, useShortcutBindings } from "@/lib/shortcuts/useShortcutBindings";
 
 /** The quick picks and a custom date and time. */
 export function SnoozePicker({ onPick }: { onPick: (at: Date) => void }) {
@@ -75,81 +72,6 @@ export function SnoozePicker({ onPick }: { onPick: (at: Date) => void }) {
           {t("pickDateTime")}
         </button>
       )}
-    </div>
-  );
-}
-
-/** A Snooze button that opens the picker below it. */
-export function SnoozeMenu({
-  open,
-  onOpenChange,
-  onPick,
-  disabled,
-  label: labelProp,
-  showLabel = "xl",
-  withTooltip = true,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onPick: (at: Date) => void;
-  disabled?: boolean;
-  label?: string;
-  /** When the button shows its text: from the xl breakpoint, or always. */
-  showLabel?: "xl" | "always";
-  /** Inside an ActionTooltipProvider (the reading pane's action bar). */
-  withTooltip?: boolean;
-}) {
-  const t = useTranslations("snooze");
-  const label = labelProp ?? t("snooze");
-  const snoozeKey = shortcutHint(useShortcutBindings(), "snooze");
-  const ref = useRef<HTMLDivElement>(null);
-  const button = (
-    <Button
-      aria-label={label}
-      aria-expanded={open}
-      variant="ghost"
-      size="sm"
-      className="shrink-0 gap-1.5"
-      disabled={disabled}
-      onClick={() => onOpenChange(!open)}
-    >
-      <AlarmClock className="size-4" />
-      <span className={cn(showLabel === "xl" && "hidden xl:inline")}>{label}</span>
-    </Button>
-  );
-
-  useEffect(() => {
-    if (!open) return;
-    function onDown(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) onOpenChange(false);
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onOpenChange(false);
-      }
-    }
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [open, onOpenChange]);
-
-  return (
-    <div ref={ref} className="relative">
-      {withTooltip ? <ActionTooltip label={snoozeKey ? t("withShortcut", { label, key: snoozeKey }) : label}>{button}</ActionTooltip> : button}
-      {open && !disabled ? (
-        <div className="absolute left-0 top-full z-50 mt-1 min-w-[220px] rounded-md border border-border bg-popover shadow-md">
-          <SnoozePicker
-            onPick={(at) => {
-              onOpenChange(false);
-              onPick(at);
-            }}
-          />
-        </div>
-      ) : null}
     </div>
   );
 }

@@ -940,7 +940,12 @@
       "dateFormat": "Date format",
       "dateFormatDescription": "How dates and times are written",
       "dateFormatBrowser": "Browser",
-      "dateFormatIso": "ISO 2026-12-03 14:00"
+      "dateFormatIso": "ISO 2026-12-03 14:00",
+      "readingButtons": "Reading pane buttons",
+      "readingButtonsDescription": "Automatic shows text on Reply, Reply all and Forward only, and icons alone when the reading pane is narrow",
+      "readingButtonsAuto": "Automatic",
+      "readingButtonsText": "Text on all",
+      "readingButtonsIcons": "Icons only"
     },
     "palette": {
       "names": {
@@ -1003,6 +1008,11 @@
         "label": "Date format",
         "description": "How dates and times are written",
         "keywords": "iso, date, time, 24-hour, clock"
+      },
+      "readingButtons": {
+        "label": "Reading pane buttons",
+        "description": "Text or icons on the reading pane's buttons",
+        "keywords": "toolbar, action bar, icons, labels, text, buttons, compact"
       },
       "readingPane": {
         "label": "Reading pane",
@@ -1911,8 +1921,7 @@
     "tomorrow": "Tomorrow",
     "undoFailed": "Undo failed: {error}",
     "unsnoozeFailed": "Could not unsnooze: {error}",
-    "unsnoozed": "Unsnoozed",
-    "withShortcut": "{label} ({key})"
+    "unsnoozed": "Unsnoozed"
   },
   "tags": {
     "localOnly": "This mail server does not allow tags (IMAP keywords) in this folder. The tag is kept in Rave only; other mail programs won't see it.",
@@ -2021,7 +2030,8 @@
       "read": "Read",
       "print": "Print",
       "makeTask": "Make task",
-      "makeTaskHint": "Make a task with a link back to this email"
+      "makeTaskHint": "Make a task with a link back to this email",
+      "withShortcut": "{label} ({key})"
     },
     "toasts": {
       "movedToTrash": "Moved to trash",

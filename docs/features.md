@@ -84,8 +84,12 @@ More in [attachment search](attachment-search.md).
 - Attachment previews: images, and PDFs drawn with pdf.js (page counter, zoom, pinch on phones).
   Word, Excel, PowerPoint and OpenDocument files open as PDF too when the server has
   [Gotenberg](../deploy/stack/README.md#office-previews) (optional, `OFFICE_CONVERTER_URL`).
-- Print a message from the toolbar, also on phones and in the Android app (Android's print
-  service, or *Save as PDF*).
+- Print a message from the toolbar's *⋯* menu, also on phones and in the Android app (Android's
+  print service, or *Save as PDF*).
+- The reading pane's buttons fit on one line: Reply, Reply all and Forward with their text, the
+  rest as icons whose tooltips name the action and its shortcut, and Snooze, Print and *Make task*
+  in the *⋯* menu. *Settings → Appearance → Reading pane buttons* puts text on all of them or on
+  none; *Automatic* drops the text of the reply buttons too when the pane is narrow.
 - Quick filters above the message list: *Unread*, *Starred* and *Attachments*, alone or together,
   in any folder, year of the archive or account's inbox. Over search results the same chips add
   or take out their search operator (`is:unread`, `is:starred`, `has:attachment`) in the search

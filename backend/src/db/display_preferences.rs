@@ -32,6 +32,12 @@ const META_LIST_AVATARS_WIDE: &str = "display.list_avatars_wide";
 pub const AFTER_DELETE_CHOICES: &[&str] = &["next", "list"];
 pub const DEFAULT_AFTER_DELETE: &str = "next";
 const META_AFTER_DELETE: &str = "display.after_delete";
+/// The reading pane's action buttons (Settings → Appearance): text on Reply,
+/// Reply all and Forward only ("auto"), on all of them ("text"), or icons only
+/// ("icons"). In `user_meta`.
+pub const READING_PANE_BUTTONS_CHOICES: &[&str] = &["auto", "text", "icons"];
+pub const DEFAULT_READING_PANE_BUTTONS: &str = "auto";
+const META_READING_PANE_BUTTONS: &str = "display.reading_pane_buttons";
 const META_INBOX_BY_ACCOUNT: &str = "display.inbox_by_account";
 
 /// Checks a sender image source list ("" = none) and returns it in canonical order.
@@ -70,6 +76,9 @@ fn with_meta(conn: &Connection, mut prefs: DisplayPreferences) -> Result<Display
     prefs.after_delete = meta_get(conn, META_AFTER_DELETE)?
         .filter(|v| AFTER_DELETE_CHOICES.contains(&v.as_str()))
         .unwrap_or_else(|| DEFAULT_AFTER_DELETE.to_string());
+    prefs.reading_pane_buttons = meta_get(conn, META_READING_PANE_BUTTONS)?
+        .filter(|v| READING_PANE_BUTTONS_CHOICES.contains(&v.as_str()))
+        .unwrap_or_else(|| DEFAULT_READING_PANE_BUTTONS.to_string());
     prefs.inbox_by_account = meta_get(conn, META_INBOX_BY_ACCOUNT)?.is_none_or(|v| v != "0");
     Ok(prefs)
 }
@@ -149,6 +158,8 @@ pub struct DisplayPreferences {
     /// After Delete or Junk in the reader: "next" opens the next message,
     /// "list" goes back to the message list (see AFTER_DELETE_CHOICES).
     pub after_delete: String,
+    /// Text or icons on the reading pane's buttons (see READING_PANE_BUTTONS_CHOICES).
+    pub reading_pane_buttons: String,
     /// The inbox's mail per connected account, as entries under it in the
     /// folder tree (default on).
     pub inbox_by_account: bool,
@@ -205,6 +216,8 @@ pub struct UpdateDisplayPreferences {
     pub list_avatars_wide: Option<bool>,
     #[serde(default)]
     pub after_delete: Option<String>,
+    #[serde(default)]
+    pub reading_pane_buttons: Option<String>,
     #[serde(default)]
     pub inbox_by_account: Option<bool>,
 }
@@ -293,6 +306,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 list_avatars_phone: true,
                 list_avatars_wide: false,
                 after_delete: String::new(),
+                reading_pane_buttons: String::new(),
                 inbox_by_account: true,
             })
         },
@@ -333,6 +347,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             list_avatars_phone: true,
             list_avatars_wide: false,
             after_delete: String::new(),
+            reading_pane_buttons: String::new(),
             inbox_by_account: true,
         }),
         Err(e) => Err(format!("Failed to get display preferences: {e}")),
@@ -540,6 +555,12 @@ pub fn update_preferences(
             return Err(format!("Invalid after_delete: {v}"));
         }
         meta_set(conn, META_AFTER_DELETE, v)?;
+    }
+    if let Some(v) = data.reading_pane_buttons.as_deref() {
+        if !READING_PANE_BUTTONS_CHOICES.contains(&v) {
+            return Err(format!("Invalid reading_pane_buttons: {v}"));
+        }
+        meta_set(conn, META_READING_PANE_BUTTONS, v)?;
     }
     if let Some(v) = &sender_images {
         meta_set(conn, META_SENDER_IMAGES, v)?;
@@ -1320,6 +1341,7 @@ mod tests {
         assert_eq!(get_preferences(&conn).unwrap().quick_filters.as_deref(), Some("unread,attachments"), "a rejected value changes nothing");
         assert_eq!(set(None).unwrap().quick_filters, None, "null goes back to the default");
     }
+
     #[test]
     fn inbox_by_account_defaults_on_and_round_trips() {
         let conn = crate::db::pool::open_test_db();
@@ -1368,5 +1390,19 @@ mod tests {
         assert!(set("previous").is_err());
         assert_eq!(get_preferences(&conn).unwrap().after_delete, "list", "a rejected value changes nothing");
         assert_eq!(set("next").unwrap().after_delete, "next");
+    }
+
+    #[test]
+    fn reading_pane_buttons_defaults_to_auto_and_is_kept_in_user_meta() {
+        let conn = crate::db::pool::open_test_db();
+        assert_eq!(get_preferences(&conn).unwrap().reading_pane_buttons, "auto");
+        let set = |v: &str| update_preferences(&conn, &UpdateDisplayPreferences { reading_pane_buttons: Some(v.into()), ..Default::default() });
+        assert_eq!(set("icons").unwrap().reading_pane_buttons, "icons");
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { theme: Some("dark".into()), ..Default::default() }).unwrap();
+        assert_eq!(prefs.reading_pane_buttons, "icons", "other updates leave it alone");
+        assert!(set("labels").is_err());
+        assert_eq!(get_preferences(&conn).unwrap().reading_pane_buttons, "icons", "a rejected value changes nothing");
+        assert_eq!(set("text").unwrap().reading_pane_buttons, "text");
+        assert_eq!(set("auto").unwrap().reading_pane_buttons, "auto");
     }
 }

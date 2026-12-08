@@ -8,6 +8,9 @@ import type { AfterDelete, ReadingPanePosition } from "@/stores/useUiStore";
 import type { ReaderSwipeAction, SwipeAction } from "@/lib/swipe";
 import type { ShortcutPresetId } from "@/lib/shortcuts/presets";
 
+/** Settings → Appearance → Reading pane buttons. */
+export type ReadingPaneButtons = "auto" | "text" | "icons";
+
 export interface DisplayPreferences {
   density: "compact" | "comfortable";
   theme: "light" | "dark" | "system";
@@ -55,6 +58,8 @@ export interface DisplayPreferences {
   list_avatars_wide?: boolean;
   /** After Delete or Junk in the reader: open the next message (default) or return to the list. */
   after_delete?: AfterDelete;
+  /** Text on the reading pane's buttons: the three reply buttons (auto, default), all, or none. */
+  reading_pane_buttons?: ReadingPaneButtons;
 }
 
 interface UpdateDisplayPreferences {
@@ -92,6 +97,7 @@ interface UpdateDisplayPreferences {
   list_avatars_phone?: boolean;
   list_avatars_wide?: boolean;
   after_delete?: AfterDelete;
+  reading_pane_buttons?: ReadingPaneButtons;
 }
 
 /** Tabs shown next to Mail on phones until the user chooses (Settings › Mobile). */
