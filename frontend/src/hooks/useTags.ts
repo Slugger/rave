@@ -7,6 +7,7 @@ import { translate } from "@/lib/i18n";
 import { apiGet, apiPost, apiPut, apiDelete } from "@/lib/api";
 import { resolveFolderId } from "@/lib/folders";
 import { noteOwnFlagChange } from "@/lib/ownFlagChanges";
+import { refreshSearchResults } from "@/lib/searchCache";
 import type { Tag, MessageTag } from "@/types/tag";
 import type { TagMessagesResult } from "@/types/generated/TagMessagesResult";
 import type { MessageDetail, MessageHeader } from "@/types/message";
@@ -279,6 +280,7 @@ export function useBulkAddTag() {
     onSuccess: (result, { tagId }) => {
       noteLocalOnly(result);
       refreshTagViews(queryClient, tagId);
+      refreshSearchResults(queryClient);
     },
     onError: (_err, { tagId, messages }) => reloadTagged(queryClient, tagId, messages),
   });

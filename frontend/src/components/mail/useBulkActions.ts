@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { messageSelectionKey, selectedMessageRef } from "@/lib/messageSelection";
+import { messageSelectionKey, selectedMessageRef, selectsAcrossFolders } from "@/lib/messageSelection";
 import { toast } from "sonner";
 import { useUiStore } from "@/stores/useUiStore";
 import {
@@ -27,13 +27,16 @@ export type BulkMenuOpeners = {
 
 /**
  * The actions on the selected messages, shared by the desktop's bar above the
- * list and the phone's selection app bar. It also answers the keyboard
+ * list (or the search results) and the phone's selection app bar. Each
+ * selected message is acted on in its own folder, as tag lists and search
+ * results span folders; the mutations then reload the search results. It also answers the keyboard
  * shortcuts while there is a selection, so only one of the two bars may be
  * mounted at a time.
  */
 export function useBulkActions(openers: BulkMenuOpeners) {
   const t = useTranslations("bulk");
-  const activeTagId = useUiStore((s) => s.activeTagId);
+  // Tag lists and search results span folders: their selection keys carry the folder.
+  const acrossFolders = useUiStore(selectsAcrossFolders);
   const selectedUids = useUiStore((s) => s.selectedMessageUids);
   const activeFolder = useUiStore((s) => s.activeFolder);
   const clearBulkSelection = useUiStore((s) => s.clearBulkSelection);
@@ -92,7 +95,7 @@ export function useBulkActions(openers: BulkMenuOpeners) {
   // If the message open in the reading pane leaves this folder, close it.
   const closeOpenIfSelected = (targetFolder?: string) => {
     if (selectedMessageUid === null || activeFolder === targetFolder) return;
-    const key = messageSelectionKey({ uid: selectedMessageUid, folder_name: activeFolder }, !!activeTagId);
+    const key = messageSelectionKey({ uid: selectedMessageUid, folder_name: activeFolder }, acrossFolders);
     if (selectedUids.includes(key)) selectMessage(null);
   };
 

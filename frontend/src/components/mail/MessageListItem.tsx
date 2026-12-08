@@ -52,7 +52,7 @@ const CHECK_PATH = "M2.5 6l2.5 2.5 4.5-5";
  * always there as in Gmail: a click toggles the row, Shift-click selects the
  * range from the last toggled row, and neither opens the message.
  */
-function RowCheckbox({
+export function RowCheckbox({
   selected,
   onToggle,
   title,

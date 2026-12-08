@@ -16,10 +16,11 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { messageSelectionKey } from "@/lib/messageSelection";
+import { messageSelectionKey, selectsAcrossFolders } from "@/lib/messageSelection";
 import { useUiStore } from "@/stores/useUiStore";
 import { useMessages } from "@/hooks/useMessages";
 import { useTagMessages } from "@/hooks/useTags";
+import { useShownSearchResults } from "@/hooks/useSearch";
 import { useListScope } from "@/hooks/useFolderSources";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { useMenuKeyboard } from "@/hooks/useMenuKeyboard";
@@ -28,6 +29,7 @@ import { getMotionTokens } from "@/lib/motion/config";
 import type { MotionVariants } from "@/lib/motion/variants";
 import { useTranslations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import type { MessageHeader } from "@/types/message";
 import { formatFolderName } from "./FolderTree";
 import { SnoozePicker } from "./SnoozeMenu";
 import { useBulkActions } from "./useBulkActions";
@@ -42,7 +44,8 @@ const itemClass =
 /**
  * The phone's top app bar while messages are selected (as in Gmail): close,
  * the count, the common actions and a More menu with the rest. It takes the
- * place of the folder bar at the same height, so the list below never moves.
+ * place of the folder bar (or the search field) at the same height, so the
+ * list below never moves. While searching it acts on the search results.
  */
 export function SelectionAppBar() {
   const t = useTranslations("bulk");
@@ -61,22 +64,26 @@ export function SelectionAppBar() {
   });
   const { selectedUids, activeFolder, folders, allTags, isBusy } = actions;
 
-  // The loaded list: for Select all and to offer Mark read or Mark unread.
+  // The loaded list (or search results): for Select all and to offer Mark read or Mark unread.
   const activeTagId = useUiStore((s) => s.activeTagId);
+  const acrossFolders = useUiStore(selectsAcrossFolders);
   const scope = useListScope();
   const listFolder = useUiStore((s) => s.activeFolder);
   const { data: folderData, isPlaceholderData } = useMessages(listFolder, scope);
   const { data: tagData } = useTagMessages(activeTagId);
-  const listMessages = useMemo(
-    () => activeTagId ? (tagData?.messages ?? []) : isPlaceholderData ? [] : (folderData?.pages.flatMap((p) => p.messages) ?? []),
-    [activeTagId, tagData, folderData, isPlaceholderData],
+  const searchResults = useShownSearchResults();
+  const listMessages = useMemo<Pick<MessageHeader, "uid" | "folder_name" | "flags">[]>(
+    () =>
+      searchResults
+        ?? (activeTagId ? (tagData?.messages ?? []) : isPlaceholderData ? [] : (folderData?.pages.flatMap((p) => p.messages) ?? [])),
+    [searchResults, activeTagId, tagData, folderData, isPlaceholderData],
   );
   const selectAllMessages = useUiStore((s) => s.selectAllMessages);
   const allSelected = listMessages.length > 0 && selectedUids.length >= listMessages.length;
   const anyUnread = useMemo(() => {
     const selected = new Set(selectedUids);
-    return listMessages.some((m) => selected.has(messageSelectionKey(m, !!activeTagId)) && !m.flags.includes("\\Seen"));
-  }, [listMessages, selectedUids, activeTagId]);
+    return listMessages.some((m) => selected.has(messageSelectionKey(m, acrossFolders)) && !m.flags.includes("\\Seen"));
+  }, [listMessages, selectedUids, acrossFolders]);
 
   const mode = useUiStore((s) => s.effectiveAnimationMode);
   const fade = useMemo<MotionVariants>(() => {
@@ -205,7 +212,7 @@ export function SelectionAppBar() {
                   role="menuitem"
                   data-menu-item
                   onClick={run(() =>
-                    allSelected ? actions.clearBulkSelection() : selectAllMessages(listMessages.map((m) => messageSelectionKey(m, !!activeTagId))),
+                    allSelected ? actions.clearBulkSelection() : selectAllMessages(listMessages.map((m) => messageSelectionKey(m, acrossFolders))),
                   )}
                   className={itemClass}
                 >

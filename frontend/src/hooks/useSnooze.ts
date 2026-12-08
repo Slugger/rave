@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InfiniteData } from "@tanstack/react-query";
 import { apiGet, apiPost } from "@/lib/api";
 import { resolveFolderId } from "@/lib/folders";
+import { refreshSearchResults } from "@/lib/searchCache";
 import { useUiStore } from "@/stores/useUiStore";
 import type { MessagesResponse } from "@/types/message";
 import { DEFAULT_SNOOZED_FOLDER, rememberSnoozedFolder } from "@/lib/snoozedFolder";
@@ -110,6 +111,7 @@ export function useSnooze() {
       void queryClient.invalidateQueries({ queryKey: ["tag-messages"] });
       void queryClient.invalidateQueries({ queryKey: ["folders"] });
       void queryClient.invalidateQueries({ queryKey: ["snoozes"] });
+      refreshSearchResults(queryClient);
     },
   });
 }
@@ -128,6 +130,7 @@ export function useUnsnooze() {
       void queryClient.invalidateQueries({ queryKey: ["tag-messages"] });
       void queryClient.invalidateQueries({ queryKey: ["folders"] });
       void queryClient.invalidateQueries({ queryKey: ["snoozes"] });
+      refreshSearchResults(queryClient);
     },
   });
 }

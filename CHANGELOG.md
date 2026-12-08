@@ -6,6 +6,14 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **Selecting search results**: hits can be selected as in a folder (the sender's circle or the
+  row's box, Ctrl/⌘-click, Shift-click for a range, the selection shortcuts such as `x` and `* a`),
+  and the selection bar takes the place of the results' header (on a phone, the top bar). Delete
+  to the trash, move, archive, mark read or unread, star, tag and snooze act on each hit in its
+  own folder, and the results reload afterwards.
+
 ### Changed
 
 - Starred mail has an amber star (like a favourite contact) and keeps its normal text colour,

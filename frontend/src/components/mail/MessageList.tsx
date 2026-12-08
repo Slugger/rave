@@ -32,6 +32,7 @@ import { formatFolderName, isDraftsFolder } from "./FolderTree";
 import { useListScope, useListTitle } from "@/hooks/useFolderSources";
 import { QuickFilterChips } from "@/components/mail/QuickFilterChips";
 import { BulkActionBar } from "./BulkActionBar";
+import { SelectAllCheckbox } from "./SelectAllCheckbox";
 import { EmptyFolderButton, EmptyFolderDialog } from "./EmptyFolderDialog";
 import { useFolders } from "@/hooks/useFolders";
 import { emptiableKind } from "@/lib/swipe";
@@ -576,40 +577,13 @@ export function MessageList() {
         <div className={cn("flex items-center gap-2", desktopSelecting && "min-w-0 flex-1")}>
           {/* Select all checkbox */}
           {!isLoading && !isError && (
-            <button
-              type="button"
-              role="checkbox"
-              aria-checked={allSelected ? true : someSelected ? "mixed" : false}
-              aria-label={allSelected ? t("deselectAll") : t("selectAll")}
-              disabled={messages.length === 0 || showingPrevious}
-              onClick={handleSelectAllToggle}
-              className={cn(
-                "flex size-4 shrink-0 items-center justify-center rounded border transition-colors transition-opacity",
-                messages.length === 0 ? 'opacity-50'
-                  : allSelected || someSelected
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-muted-foreground/40 bg-transparent hover:border-primary",
-              )}
-            >
-              {allSelected && (
-                <svg
-                  className="size-3"
-                  viewBox="0 0 12 12"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M2.5 6l2.5 2.5 4.5-5" />
-                </svg>
-              )}
-              {someSelected && (
-                <svg className="size-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <path d="M3 6h6" />
-                </svg>
-              )}
-            </button>
+            <SelectAllCheckbox
+              allSelected={allSelected}
+              someSelected={someSelected}
+              empty={messages.length === 0}
+              disabled={showingPrevious}
+              onToggle={handleSelectAllToggle}
+            />
           )}
           {desktopSelecting ? (
             <BulkActionBar />

@@ -62,6 +62,10 @@ const { mockUiState, mockUseSearch } = vi.hoisted(() => ({
     searchSortOrder: "date_desc" as "date_desc" | "date_asc",
     setSearchSortOrder: vi.fn(),
     setSearchResultCount: vi.fn(),
+    selectedMessageUids: [] as string[],
+    toggleBulkSelect: vi.fn(),
+    selectAllMessages: vi.fn(),
+    clearBulkSelection: vi.fn(),
   },
   mockUseSearch: vi.fn(),
 }));

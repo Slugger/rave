@@ -17,6 +17,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import { applyFolderUnread, resolveFolderId } from "@/lib/folders";
 import { useFolders } from "@/hooks/useFolders";
 import { noteOwnFlagChange } from "@/lib/ownFlagChanges";
+import { refreshSearchResults } from "@/lib/searchCache";
 import type { FoldersResponse } from "@/types/folder";
 import type { MessagesResponse, MessageDetail, MessageHeader } from "@/types/message";
 import type { BulkMessageOpResponse } from "@/types/generated/BulkMessageOpResponse";
@@ -477,6 +478,7 @@ export function useBulkUpdateFlags() {
       if (flags.includes("\\Seen")) void queryClient.invalidateQueries({ queryKey: ["tags"] });
       queryClient.invalidateQueries({ queryKey: ["messages", folder] });
       queryClient.invalidateQueries({ queryKey: ["folders"] });
+      refreshSearchResults(queryClient);
     },
   });
 }
@@ -504,6 +506,7 @@ export function useBulkMoveMessages() {
       queryClient.invalidateQueries({ queryKey: ["messages", fromFolder] });
       queryClient.invalidateQueries({ queryKey: ["messages", toFolder] });
       queryClient.invalidateQueries({ queryKey: ["folders"] });
+      refreshSearchResults(queryClient);
     },
   });
 }
@@ -520,6 +523,7 @@ export function useBulkDeleteMessages() {
       void queryClient.invalidateQueries({ queryKey: ["tag-messages"] });
       queryClient.invalidateQueries({ queryKey: ["messages", folder] });
       queryClient.invalidateQueries({ queryKey: ["folders"] });
+      refreshSearchResults(queryClient);
     },
   });
 }

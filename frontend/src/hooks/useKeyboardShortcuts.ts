@@ -3,7 +3,7 @@
 import { useEffect, useCallback, useMemo, useRef } from "react";
 import { useUiStore } from "@/stores/useUiStore";
 import { useUpdateFlags, useMessages } from "@/hooks/useMessages";
-import { messageSelectionKey } from "@/lib/messageSelection";
+import { messageSelectionKey, selectsAcrossFolders } from "@/lib/messageSelection";
 import { useTagMessages } from "@/hooks/useTags";
 import { useSearch } from "@/hooks/useSearch";
 import { useListScope } from "@/hooks/useFolderSources";
@@ -30,7 +30,7 @@ function focusSettingsSearch() {
   setTimeout(() => visible()?.focus(), 50);
 }
 
-const hasFlag = (m: MessageHeader, flag: string) => m.flags.includes(flag);
+const hasFlag = (m: { flags: string }, flag: string) => m.flags.includes(flag);
 
 /** A focused control that Enter or Space presses (a button, a link, a menu item). */
 function isPressable(el: Element | null): boolean {
@@ -85,7 +85,10 @@ export function useKeyboardShortcuts() {
 
   const selectSearchResult = useCallback(
     (result: SearchResultItem) => {
+      // A selection in the results stays (its keys carry each hit's folder).
+      const kept = useUiStore.getState().selectedMessageUids;
       setActiveFolder(result.folder_name);
+      if (kept.length > 0) useUiStore.getState().selectAllMessages(kept);
       selectMessage(result.uid);
       (document.activeElement as HTMLElement)?.blur?.();
       useUiStore.getState().setKeyboardNav(true);
@@ -165,9 +168,12 @@ export function useKeyboardShortcuts() {
       ui.setActiveFolder(folder);
     }
 
-    function selectWhere(pred: (m: MessageHeader) => boolean) {
+    /** Select the rows on screen that match: the search results while searching, else the list. */
+    function selectWhere(pred: (m: { flags: string }) => boolean) {
       const ui = useUiStore.getState();
-      const uids = state.current.folderMessages.filter(pred).map((m) => messageSelectionKey(m, !!ui.activeTagId));
+      const { hasActiveSearch, searchResults, folderMessages } = state.current;
+      const rows: Pick<MessageHeader, "uid" | "folder_name" | "flags">[] = hasActiveSearch ? searchResults : folderMessages;
+      const uids = rows.filter(pred).map((m) => messageSelectionKey(m, selectsAcrossFolders(ui)));
       if (uids.length) ui.selectAllMessages(uids);
       else ui.clearBulkSelection();
     }
@@ -346,7 +352,7 @@ export function useKeyboardShortcuts() {
           ui.setSnoozeMenuOpen(true);
           return true;
         case "select":
-          ui.toggleBulkSelect(messageSelectionKey({ uid, folder_name: activeFolder }, !!ui.activeTagId));
+          ui.toggleBulkSelect(messageSelectionKey({ uid, folder_name: activeFolder }, selectsAcrossFolders(ui)));
           return true;
         default:
           return false;
@@ -365,8 +371,11 @@ export function useKeyboardShortcuts() {
         searchInput.blur();
       }
 
-      // Ctrl/⌘+A in search results selects the search text (Rave's own, in every set).
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === "a" && ui.searchActive && searchInput) {
+      // Ctrl/⌘+A in search results selects the search text (Rave's own), unless
+      // the shortcut set selects all with it (Outlook, Thunderbird): then it
+      // selects the results, as in a folder, outside the search field.
+      const ctrlASelectsAll = !inSearchField && !!resolveBindings(ui.shortcutPreset).selectAll?.includes("Ctrl+a");
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === "a" && ui.searchActive && searchInput && !ctrlASelectsAll) {
         e.preventDefault();
         searchInput.focus();
         searchInput.select();

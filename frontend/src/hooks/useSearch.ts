@@ -8,7 +8,9 @@ import {
   isValidCommittedSearch,
   normalizeSearchQuery,
 } from "@/lib/search-parser";
-import type { SearchResponse } from "@/types/message";
+import type { SearchResponse, SearchResultItem } from "@/types/message";
+import { useUiStore } from "@/stores/useUiStore";
+import { showsSearchResults } from "@/lib/messageSelection";
 
 export interface SearchFilters {
   from?: string;
@@ -140,4 +142,16 @@ export function useSearch(
   );
 
   return { ...local, data, isSearchingServer: wantServer && server.isFetching };
+}
+
+/**
+ * The loaded search results while they are on screen (a committed search),
+ * else null: the same query as SearchResults, so the same cached data.
+ */
+export function useShownSearchResults(): SearchResultItem[] | null {
+  const shown = useUiStore(showsSearchResults);
+  const searchQuery = useUiStore((s) => s.searchQuery);
+  const sort = useUiStore((s) => s.searchSortOrder);
+  const { data } = useSearch(shown ? searchQuery : "", undefined, sort);
+  return useMemo(() => (shown ? (data?.pages.flatMap((p) => p.results) ?? []) : null), [shown, data]);
 }

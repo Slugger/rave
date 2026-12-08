@@ -40,6 +40,7 @@ function ListHeader() {
   const scope = useListScope();
   const title = useListTitle();
   const searchOpen = useUiStore((s) => s.mobileSearchOpen || s.searchActive);
+  const searchActive = useUiStore((s) => s.searchActive);
   const setSearchOpen = useUiStore((s) => s.setMobileSearchOpen);
   const clearSearch = useUiStore((s) => s.clearSearch);
   const { data } = useFolderMessages(activeFolder, scope);
@@ -64,7 +65,8 @@ function ListHeader() {
         >
           <ChevronLeft className="size-6" />
         </button>
-        <SearchBar embedded autoFocus />
+        {/* Focused when opened, not when it comes back after a selection in the results. */}
+        <SearchBar embedded autoFocus={!searchActive} />
       </div>
     );
   }

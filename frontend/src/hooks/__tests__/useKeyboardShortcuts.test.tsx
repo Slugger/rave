@@ -36,7 +36,7 @@ const { mockUiState, mockSearchData, mockMessages, updateFlags } = vi.hoisted(()
   updateFlags: vi.fn(),
   mockSearchData: {
     results: [],
-  },
+  } as { results: never[]; data?: { pages: { results: { uid: number; folder_name: string; flags: string }[] }[] } },
 }));
 
 vi.mock("@/hooks/useTags", () => ({ useTagMessages: () => ({ data: undefined }) }));
@@ -309,6 +309,36 @@ describe("useKeyboardShortcuts", () => {
       expect(mockUiState.selectMessage).not.toHaveBeenCalled();
     });
 
+    it("in search results, x and * select hits by their folder", () => {
+      mockUiState.searchActive = true;
+      mockUiState.searchQuery = "from:noreply@example.com";
+      mockUiState.activeFolder = "Work";
+      mockSearchData.data = { pages: [{ results: [
+        { uid: 7, folder_name: "Work", flags: "\\Seen" },
+        { uid: 7, folder_name: "INBOX", flags: "" },
+        { uid: 3, folder_name: "Work", flags: "\\Seen \\Flagged" },
+      ] }] };
+      try {
+        renderHook(() => useKeyboardShortcuts());
+        press("x");
+        expect(mockUiState.toggleBulkSelect).toHaveBeenCalledWith("7:Work");
+        press("*", { shiftKey: true });
+        press("a");
+        expect(mockUiState.selectAllMessages).toHaveBeenLastCalledWith(["7:Work", "7:INBOX", "3:Work"]);
+        press("*", { shiftKey: true });
+        press("u");
+        expect(mockUiState.selectAllMessages).toHaveBeenLastCalledWith(["7:INBOX"]);
+        press("*", { shiftKey: true });
+        press("s");
+        expect(mockUiState.selectAllMessages).toHaveBeenLastCalledWith(["3:Work"]);
+      } finally {
+        mockUiState.searchActive = false;
+        mockUiState.searchQuery = "";
+        mockUiState.activeFolder = "INBOX";
+        delete mockSearchData.data;
+      }
+    });
+
     it("v and l open the move and tag menus", () => {
       renderHook(() => useKeyboardShortcuts());
       press("v");
@@ -351,6 +381,32 @@ describe("useKeyboardShortcuts", () => {
       press("u");
       expect(updateFlags).toHaveBeenLastCalledWith({ folder: "INBOX", uid: 7, flags: ["\\Seen"], add: false });
       expect(mockUiState.selectMessage).not.toHaveBeenCalled();
+    });
+
+    it("Outlook: Ctrl+A in search results selects the hits, in the search field its text", () => {
+      mockUiState.shortcutPreset = "outlook";
+      mockUiState.searchActive = true;
+      mockUiState.searchQuery = "from:noreply@example.com";
+      mockSearchData.data = { pages: [{ results: [{ uid: 7, folder_name: "Work", flags: "" }, { uid: 2, folder_name: "INBOX", flags: "" }] }] };
+      const searchInput = document.createElement("input");
+      searchInput.setAttribute("data-search-input", "");
+      document.body.appendChild(searchInput);
+      mockUiState.selectAllMessages.mockClear();
+      try {
+        renderHook(() => useKeyboardShortcuts());
+        press("a", { ctrlKey: true });
+        expect(mockUiState.selectAllMessages).toHaveBeenLastCalledWith(["7:Work", "2:INBOX"]);
+        searchInput.focus();
+        mockUiState.selectAllMessages.mockClear();
+        press("a", { ctrlKey: true });
+        expect(mockUiState.selectAllMessages).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(searchInput);
+      } finally {
+        mockUiState.searchActive = false;
+        mockUiState.searchQuery = "";
+        delete mockSearchData.data;
+        searchInput.remove();
+      }
     });
 
     it("Thunderbird: m toggles read", () => {

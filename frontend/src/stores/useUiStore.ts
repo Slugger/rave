@@ -316,10 +316,20 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   setListAvatars: (phone, wide) => set({ listAvatarsPhone: phone, listAvatarsWide: wide }),
   setDensity: (density) => set({ density }),
   setTheme: (theme) => set({ theme }),
-  setSearchQuery: (query) => set({ searchQuery: query }),
-  setSearchActive: (active) => set({ searchActive: active }),
+  // A selection belongs to the list it was made in: a new search, or going in
+  // or out of the search results, ends it.
+  setSearchQuery: (query) =>
+    set((s) => (s.searchQuery === query ? {} : { searchQuery: query, selectedMessageUids: [], bulkSelectMode: false })),
+  setSearchActive: (active) =>
+    set((s) => (s.searchActive === active ? {} : { searchActive: active, selectedMessageUids: [], bulkSelectMode: false })),
   setMobileSearchOpen: (open) => set({ mobileSearchOpen: open }),
-  clearSearch: () => set({ searchQuery: "", searchActive: false, searchResultCount: null }),
+  clearSearch: () =>
+    set((s) => ({
+      searchQuery: "",
+      searchActive: false,
+      searchResultCount: null,
+      ...(s.searchActive ? { selectedMessageUids: [], bulkSelectMode: false } : {}),
+    })),
   // On a phone, Settings opens at its list of tabs.
   setViewMode: (mode) =>
     set((s) =>

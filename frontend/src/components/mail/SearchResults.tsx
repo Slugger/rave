@@ -12,6 +12,10 @@ import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/useUiStore";
 import { useSearch } from "@/hooks/useSearch";
 import { useUpdateFlags } from "@/hooks/useMessages";
+import { useIsMobile } from "@/hooks/useIsMobile";
+import { messageSelectionKey, type MessageSelectionKey } from "@/lib/messageSelection";
+import { showListAvatars } from "@/lib/senderImages";
+import type { AnimationMode } from "@/lib/motion/config";
 import { useRememberSearch } from "@/hooks/useRecentSearches";
 import {
   getFilterLabel,
@@ -24,6 +28,13 @@ import type { SearchResultItem } from "@/types/message";
 import { useTranslations } from "@/lib/i18n";
 import { formatFolderName } from "./FolderTree";
 import { SearchQuickFilterChips } from "./QuickFilterChips";
+import { AvatarSelectToggle } from "./SenderAvatar";
+import { RowCheckbox } from "./MessageListItem";
+import { BulkActionBar } from "./BulkActionBar";
+import { SelectAllCheckbox } from "./SelectAllCheckbox";
+
+/** Search results span folders: each hit's selection key carries its folder. */
+const resultKey = (result: SearchResultItem): MessageSelectionKey => messageSelectionKey(result, true);
 
 const formatDate = (dateStr: string) => formatListDate(dateStr);
 
@@ -54,10 +65,20 @@ function SearchResultRow({
   result,
   isSelected,
   onClick,
+  isBulkSelected,
+  onBulkToggle,
+  showAvatar,
+  mobile,
+  animationMode,
 }: {
   result: SearchResultItem;
   isSelected: boolean;
-  onClick: () => void;
+  onClick: (e: React.MouseEvent | React.KeyboardEvent) => void;
+  isBulkSelected: boolean;
+  onBulkToggle: (result: SearchResultItem, shift: boolean) => void;
+  showAvatar: boolean;
+  mobile: boolean;
+  animationMode: AnimationMode;
 }) {
   const tm = useTranslations("mailList");
   const ts = useTranslations("search");
@@ -67,8 +88,14 @@ function SearchResultRow({
   const senderRanges = result.from_name ? hl?.from_name : hl?.from_address;
   const formattedDate = formatDate(result.date);
   const isUnread = !result.flags.includes("\\Seen");
-  // Kept here so a click shows at once; the search results are not refetched.
-  const [isFlagged, setIsFlagged] = useState(result.flags.includes("\\Flagged"));
+  // Kept here so a click shows at once; follows the results when they reload.
+  const flaggedInResult = result.flags.includes("\\Flagged");
+  const [isFlagged, setIsFlagged] = useState(flaggedInResult);
+  const [shownFlagged, setShownFlagged] = useState(flaggedInResult);
+  if (shownFlagged !== flaggedInResult) {
+    setShownFlagged(flaggedInResult);
+    setIsFlagged(flaggedInResult);
+  }
   const updateFlags = useUpdateFlags();
   const toggleStar = (e: React.MouseEvent | React.KeyboardEvent) => {
     e.stopPropagation();
@@ -80,102 +107,136 @@ function SearchResultRow({
       { onError: () => setIsFlagged(!add) },
     );
   };
+  const toggleBulk = (shift: boolean) => onBulkToggle(result, shift);
+  // How to select more than one, on hover (no tooltips on a phone).
+  const selectHint = mobile ? undefined : tm("selectHint");
 
+  // A div with the button role: the selection circle or box inside is a button.
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+        e.preventDefault();
+        onClick(e);
+      }}
+      // Shift-click would otherwise select the text between the two rows.
+      onMouseDown={(e) => {
+        if (e.shiftKey) e.preventDefault();
+      }}
       data-search-result-folder={result.folder_name}
       data-search-result-uid={result.uid}
+      data-bulk-selected={isBulkSelected ? "true" : undefined}
       className={cn(
-        "flex w-full cursor-pointer flex-col gap-0.5 border-b border-border px-3 py-2 text-left transition-colors",
+        "group/row flex w-full cursor-pointer items-start gap-2 border-b border-border px-3 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         "hover:bg-accent active:bg-accent/70",
         isUnread ? "bg-background" : "bg-transparent",
         isSelected && "bg-accent hover:bg-accent active:bg-accent/70",
       )}
     >
-      {/* Top row: unread dot, sender, folder badge, date */}
-      <div className="flex items-center gap-2">
-        <span
-          className={cn(
-            "size-1.5 shrink-0 rounded-full",
-            isUnread ? "bg-primary" : "bg-transparent",
-          )}
+      {/* Selection: the sender's circle when list circles are on, else a box. */}
+      {showAvatar ? (
+        <AvatarSelectToggle
+          name={result.from_name}
+          address={result.from_address}
+          selected={isBulkSelected}
+          onToggle={toggleBulk}
+          animationMode={animationMode}
+          title={selectHint}
+          className={mobile ? "mt-0.5 size-10 text-base" : "mt-0.5 size-9 text-sm"}
+          checkClassName={mobile ? undefined : "size-4"}
         />
-        <span className={cn(
-          "min-w-0 flex-1 truncate text-sm",
-          isUnread ? "font-semibold" : "font-medium",
-          "text-foreground",
-        )}>
-          <Highlighted text={sender} ranges={senderRanges} />
+      ) : (
+        <span className="mt-1 flex">
+          <RowCheckbox selected={isBulkSelected} onToggle={toggleBulk} title={selectHint} />
         </span>
-        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-          {formatFolderName(result.folder_name)}
-        </span>
-        <span className={cn("shrink-0 text-xs", "text-muted-foreground")}>
-          {formattedDate}
-        </span>
-        {/* The row is a button, so the star is a span with the button role. */}
-        <span
-          role="button"
-          tabIndex={0}
-          aria-label={isFlagged ? tm("unstar") : tm("star")}
-          onClick={toggleStar}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") toggleStar(e);
-          }}
-          className="flex size-5 shrink-0 items-center justify-center rounded-sm hover:bg-muted-foreground/20"
-        >
-          <Star className={cn("size-3.5", isFlagged ? "fill-amber-400 text-amber-400" : "text-muted-foreground/40")} />
-        </span>
-      </div>
-
-      {/* Subject + attachment */}
-      <div className="flex items-center gap-2 pl-3.5">
-        <span className={cn(
-          "min-w-0 flex-1 truncate text-sm",
-          isUnread ? "font-medium" : "font-normal",
-          "text-foreground",
-        )}>
-          {result.subject ? <Highlighted text={result.subject} ranges={hl?.subject} /> : tm("noSubject")}
-        </span>
-        <TagDots tags={result.tags} />
-        {result.has_attachments && (
-          <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
-        )}
-      </div>
-
-      {/* Snippet */}
-      {result.snippet && !result.attachment_match?.snippet && (
-        <p className="truncate pl-3.5 text-xs text-muted-foreground" data-testid="search-snippet">
-          <Highlighted text={result.snippet} ranges={hl?.snippet} />
-        </p>
       )}
-
-      {/* Where in the attachments it matched. The snippet is text from an
-          untrusted file: rendered as text (the terms in <mark>), never as HTML. */}
-      {result.attachment_match && (
-        <p className="flex min-w-0 items-center gap-1 pl-3.5 text-xs text-muted-foreground" data-testid="attachment-match">
-          <Paperclip className="size-3 shrink-0" aria-hidden />
-          <span className="shrink-0 font-medium">
-            <AttachmentLabel
-              label={ts("matchInAttachment", { name: NAME_SLOT })}
-              name={result.attachment_match.name}
-              ranges={result.attachment_match.name_highlights}
-            />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        {/* Top row: unread dot, sender, folder badge, date */}
+        <div className="flex items-center gap-2">
+          <span
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              isUnread ? "bg-primary" : "bg-transparent",
+            )}
+          />
+          <span className={cn(
+            "min-w-0 flex-1 truncate text-sm",
+            isUnread ? "font-semibold" : "font-medium",
+            "text-foreground",
+          )}>
+            <Highlighted text={sender} ranges={senderRanges} />
           </span>
-          {result.attachment_match.snippet && (
-            <span className="min-w-0 truncate">
-              –{" "}
-              <Highlighted
-                text={result.attachment_match.snippet}
-                ranges={result.attachment_match.snippet_highlights}
+          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+            {formatFolderName(result.folder_name)}
+          </span>
+          <span className={cn("shrink-0 text-xs", "text-muted-foreground")}>
+            {formattedDate}
+          </span>
+          {/* The row is a button, so the star is a span with the button role. */}
+          <span
+            role="button"
+            tabIndex={0}
+            aria-label={isFlagged ? tm("unstar") : tm("star")}
+            onClick={toggleStar}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") toggleStar(e);
+            }}
+            className="flex size-5 shrink-0 items-center justify-center rounded-sm hover:bg-muted-foreground/20"
+          >
+            <Star className={cn("size-3.5", isFlagged ? "fill-amber-400 text-amber-400" : "text-muted-foreground/40")} />
+          </span>
+        </div>
+
+        {/* Subject + attachment */}
+        <div className="flex items-center gap-2 pl-3.5">
+          <span className={cn(
+            "min-w-0 flex-1 truncate text-sm",
+            isUnread ? "font-medium" : "font-normal",
+            "text-foreground",
+          )}>
+            {result.subject ? <Highlighted text={result.subject} ranges={hl?.subject} /> : tm("noSubject")}
+          </span>
+          <TagDots tags={result.tags} />
+          {result.has_attachments && (
+            <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
+          )}
+        </div>
+
+        {/* Snippet */}
+        {result.snippet && !result.attachment_match?.snippet && (
+          <p className="truncate pl-3.5 text-xs text-muted-foreground" data-testid="search-snippet">
+            <Highlighted text={result.snippet} ranges={hl?.snippet} />
+          </p>
+        )}
+
+        {/* Where in the attachments it matched. The snippet is text from an
+            untrusted file: rendered as text (the terms in <mark>), never as HTML. */}
+        {result.attachment_match && (
+          <p className="flex min-w-0 items-center gap-1 pl-3.5 text-xs text-muted-foreground" data-testid="attachment-match">
+            <Paperclip className="size-3 shrink-0" aria-hidden />
+            <span className="shrink-0 font-medium">
+              <AttachmentLabel
+                label={ts("matchInAttachment", { name: NAME_SLOT })}
+                name={result.attachment_match.name}
+                ranges={result.attachment_match.name_highlights}
               />
             </span>
-          )}
-        </p>
-      )}
-    </button>
+            {result.attachment_match.snippet && (
+              <span className="min-w-0 truncate">
+                –{" "}
+                <Highlighted
+                  text={result.attachment_match.snippet}
+                  ranges={result.attachment_match.snippet_highlights}
+                />
+              </span>
+            )}
+          </p>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -192,6 +253,15 @@ export function SearchResults() {
   const searchSortOrder = useUiStore((s) => s.searchSortOrder);
   const setSearchSortOrder = useUiStore((s) => s.setSearchSortOrder);
   const setSearchResultCount = useUiStore((s) => s.setSearchResultCount);
+  const selectedMessageUids = useUiStore((s) => s.selectedMessageUids);
+  const toggleBulkSelect = useUiStore((s) => s.toggleBulkSelect);
+  const selectAllMessages = useUiStore((s) => s.selectAllMessages);
+  const clearBulkSelection = useUiStore((s) => s.clearBulkSelection);
+  const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
+  const isMobile = useIsMobile();
+  const listAvatarsPhone = useUiStore((s) => s.listAvatarsPhone);
+  const listAvatarsWide = useUiStore((s) => s.listAvatarsWide);
+  const showAvatars = showListAvatars({ list_avatars_phone: listAvatarsPhone, list_avatars_wide: listAvatarsWide }, isMobile);
   const listTransition = {
     initial: { opacity: 0, y: 6 },
     animate: {
@@ -304,14 +374,85 @@ export function SearchResults() {
   }, [hasNextPage, fetchNextPage]);
 
   const rememberSearch = useRememberSearch();
-  const handleResultClick = useCallback(
+  // Anchor for Shift-click range selection.
+  const anchorKeyRef = useRef<MessageSelectionKey | null>(null);
+
+  /** Open a hit; a selection stays, as in a folder (its keys carry each hit's folder). */
+  const openResult = useCallback(
     (result: SearchResultItem) => {
       rememberSearch(searchQuery);
       setActiveFolder(result.folder_name);
+      if (selectedMessageUids.length > 0) selectAllMessages(selectedMessageUids);
       selectMessage(result.uid);
     },
-    [rememberSearch, searchQuery, setActiveFolder, selectMessage],
+    [rememberSearch, searchQuery, setActiveFolder, selectMessage, selectAllMessages, selectedMessageUids],
   );
+
+  // As in the message list: Ctrl/⌘-click toggles a hit, Shift-click selects the
+  // range from the last clicked or toggled one, a plain click opens it.
+  const handleResultClick = useCallback(
+    (result: SearchResultItem, e: React.MouseEvent | React.KeyboardEvent) => {
+      const key = resultKey(result);
+      if (e.metaKey || e.ctrlKey) {
+        // Starting a selection while reading a hit takes that one in too.
+        const open = results.find((r) => r.folder_name === activeFolder && r.uid === selectedMessageUid);
+        const openKey = open ? resultKey(open) : null;
+        if (selectedMessageUids.length === 0 && openKey != null && openKey !== key) {
+          selectAllMessages([openKey, key]);
+        } else {
+          toggleBulkSelect(key);
+        }
+        anchorKeyRef.current = key;
+        return;
+      }
+      if (e.shiftKey && anchorKeyRef.current != null) {
+        const keys = results.map(resultKey);
+        const a = keys.indexOf(anchorKeyRef.current);
+        const b = keys.indexOf(key);
+        if (a !== -1 && b !== -1) {
+          selectAllMessages(keys.slice(Math.min(a, b), Math.max(a, b) + 1));
+          return;
+        }
+      }
+      anchorKeyRef.current = key;
+      openResult(result);
+    },
+    [results, activeFolder, selectedMessageUid, selectedMessageUids, selectAllMessages, toggleBulkSelect, openResult],
+  );
+
+  // The circle or box: toggles the hit, or with Shift adds the range from the
+  // last toggled (or clicked) one.
+  const handleBulkToggle = useCallback(
+    (result: SearchResultItem, shift: boolean) => {
+      const key = resultKey(result);
+      const anchor = anchorKeyRef.current;
+      anchorKeyRef.current = key;
+      if (shift && anchor != null && anchor !== key) {
+        const keys = results.map(resultKey);
+        const a = keys.indexOf(anchor);
+        const b = keys.indexOf(key);
+        if (a !== -1 && b !== -1) {
+          const range = keys.slice(Math.min(a, b), Math.max(a, b) + 1);
+          selectAllMessages([...selectedMessageUids, ...range.filter((k) => !selectedMessageUids.includes(k))]);
+          return;
+        }
+      }
+      toggleBulkSelect(key);
+    },
+    [results, selectedMessageUids, selectAllMessages, toggleBulkSelect],
+  );
+
+  // Select all takes the loaded results.
+  const selectedSet = useMemo(() => new Set(selectedMessageUids), [selectedMessageUids]);
+  const allSelected = results.length > 0 && results.every((r) => selectedSet.has(resultKey(r)));
+  const someSelected = selectedMessageUids.length > 0 && !allSelected;
+  const handleSelectAllToggle = useCallback(() => {
+    if (allSelected) clearBulkSelection();
+    else selectAllMessages(results.map(resultKey));
+  }, [allSelected, results, clearBulkSelection, selectAllMessages]);
+  // Wider layouts: the count and sort row turns into the selection bar in
+  // place, as the list's header does (phones use the top app bar).
+  const desktopSelecting = !isMobile && selectedMessageUids.length > 0;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -350,13 +491,32 @@ export function SearchResults() {
         <>
           {/* Result count header */}
           {results.length > 0 && (
-            <div className="shrink-0 border-b border-border px-3 py-1">
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-muted-foreground">
-                  {results.length < totalCount
-                    ? t("showingOf", { shown: results.length, total: totalCount })
-                    : t("resultCount", { count: totalCount })}
-                </span>
+            <div
+              data-testid="search-results-header"
+              data-selecting={desktopSelecting ? "true" : undefined}
+              className={cn("shrink-0 border-b border-border px-3 py-1", desktopSelecting && "bg-muted/50")}
+            >
+              <div className="flex h-6 items-center justify-between gap-2">
+                <div className={cn("flex min-w-0 items-center gap-2", desktopSelecting && "flex-1")}>
+                  <span className="hidden md:flex">
+                    <SelectAllCheckbox
+                      allSelected={allSelected}
+                      someSelected={someSelected}
+                      empty={results.length === 0}
+                      onToggle={handleSelectAllToggle}
+                    />
+                  </span>
+                  {desktopSelecting ? (
+                    <BulkActionBar />
+                  ) : (
+                    <span className="truncate text-xs text-muted-foreground">
+                      {results.length < totalCount
+                        ? t("showingOf", { shown: results.length, total: totalCount })
+                        : t("resultCount", { count: totalCount })}
+                    </span>
+                  )}
+                </div>
+                {!desktopSelecting && (
                 <button
                   type="button"
                   onClick={() => setSearchSortOrder(searchSortOrder === "date_desc" ? "date_asc" : "date_desc")}
@@ -370,6 +530,7 @@ export function SearchResults() {
                   )}
                   {t("date")}
                 </button>
+                )}
               </div>
               {parsed.filters.length > 0 && (
                 <div className="mt-1 flex flex-wrap gap-1">
@@ -420,7 +581,12 @@ export function SearchResults() {
                           activeFolder === result.folder_name &&
                           selectedMessageUid === result.uid
                         }
-                        onClick={() => handleResultClick(result)}
+                        onClick={(e) => handleResultClick(result, e)}
+                        isBulkSelected={selectedSet.has(resultKey(result))}
+                        onBulkToggle={handleBulkToggle}
+                        showAvatar={showAvatars}
+                        mobile={isMobile}
+                        animationMode={effectiveAnimationMode}
                       />
                     </AnimatedDiv>
                   ))}
