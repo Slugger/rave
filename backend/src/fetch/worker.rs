@@ -140,7 +140,7 @@ impl FetchService {
             }
         }
         let importing = jobs.iter().any(|j| j.state == db::fetch_import::state::RUNNING);
-        let enabled: Vec<_> = accounts.into_iter().filter(|a| a.enabled).collect();
+        let enabled: Vec<_> = accounts.into_iter().filter(|a| a.enabled && !self.is_own_mailbox(&a.local_login, &a.username)).collect();
         let wanted: HashMap<i64, i64> = enabled.iter().map(|a| (a.id, a.updated_at)).collect();
         {
             let mut tasks = self.workers.tasks.lock().unwrap();
@@ -223,7 +223,7 @@ impl FetchService {
     /// Start an account's import (or resume it): a stopped or finished one
     /// runs from where it stood. One per user.
     pub async fn import_start(self: &Arc<Self>, user_hash: &str, id: i64) -> Result<(), FetchError> {
-        self.load(user_hash, id).await?;
+        self.load_fetchable(user_hash, id).await?;
         let now = super::now();
         let started = db::pool::with_user_db(&self.db, user_hash, move |c| {
             if db::fetch_import::running(c)?.is_some_and(|other| other != id) {
@@ -329,7 +329,7 @@ impl FetchService {
     /// gone or no longer has this folder.
     async fn watch_folder(&self, user: &str, id: i64, role: Role, wake: &Notify) -> Result<(), FetchError> {
         let account = match self.load(user, id).await {
-            Ok(a) if a.enabled => a,
+            Ok(a) if a.enabled && !self.is_own_mailbox(&a.local_login, &a.username) => a,
             _ => return Ok(()),
         };
         let fail = |e: FetchError| async move {
