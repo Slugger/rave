@@ -6,133 +6,190 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+Tasks, contacts synced both ways with CardDAV servers and Google, a new Contacts view, and
+pictures of senders in the message list.
+
+### Upgrading
+
+- **Take a backup first** (`./rave-stack backup`, or your own of the data directory): migrations
+  V095–V105 run by themselves at the first request of each user. A user database whose
+  migrations fail is no longer used half-migrated: that user gets an error (the log says why)
+  and it is tried again at the next request.
+- **New setting `AVATARS_ENABLED`** (default `true`): the server looks up sender images.
+  `false` turns the lookups off for everyone (contacts' own photos still show). It is in the
+  stack's `.env.example`, so `./rave-stack update` lists it.
+- **Google Tasks and Google Contacts** use the same OAuth client as Google calendars, but need
+  more in its Google Cloud project before a user turns them on: enable the **Google Tasks API**
+  and/or the **People API**, and add the scopes `https://www.googleapis.com/auth/tasks` and/or
+  `https://www.googleapis.com/auth/contacts` to the OAuth consent screen. Then turn *Sync tasks*
+  or *Sync contacts* on in Rave on the Google account's card; Rave asks Google once more, for
+  that scope only. Accounts connected before keep working without them
+  ([google-calendar.md](docs/google-calendar.md)).
+- **Known limitation:** contacts without an email address (phone numbers only) are not synced
+  from Google or CardDAV, nor imported from vCards, yet. They stay at the source untouched.
+  Planned for the next release.
+- **API:** the default identity and a connected account's own address can no longer be deleted
+  through the API (`DELETE /api/identities/{id}` answers 400 `IDENTITY_DEFAULT` or
+  `IDENTITY_ACCOUNT_ADDRESS`). `POST /api/contacts` with an `id` replaces the whole contact:
+  fields left out (`phones`, `birthday`, ...) are cleared, so send the contact as
+  `GET /api/contacts/{id}` returns it.
+
 ### Added
 
-- **Sender images** ([docs/features.md](docs/features.md#sender-images)): the message list,
-  the conversation and the reading pane show a picture per sender: your contact's photo (once
-  contacts have photos), the domain's BIMI logo (only with an enforcing DMARC policy, never for
-  freemail), Gravatar/Libravatar or the website's icon (both off by default), else the coloured
-  letter. Rave's server looks them up and caches them (30 days, "none" 7 days); the browser never
-  contacts anyone else. SVG logos are rebuilt from an allow-list and shown only as images. Settings
-  → Reading → Senders chooses the sources and whether the list shows the circles on phones (on)
-  and on wider screens (off, new: a compact circle at the start of each row). On a phone, selecting
-  a message flips its circle round to a check. `AVATARS_ENABLED` (default on) switches the lookups
-  off for the server; never in the demo. No migration: the settings are kept in `user_meta`.
-- **A long subject unfolds**: the reading pane shows a subject in two lines at most; a tap or click on a
-  cut-off one shows all of it, and another folds it again.
-- **Selecting messages without the list jumping, and with the mouse**: the bar with the selection's
-  actions takes the place of the list's header (on phones, of the top bar) at the same height
-  instead of appearing above the list. Without sender circles every row has a checkbox at its left
-  edge, with them the circle shows a faint check on hover; a click adds the row, Shift-click the
-  range from the last one, and the tooltip says so.
-- **Google Contacts, both ways** ([google-calendar.md](docs/google-calendar.md)): a *Sync
-  contacts* switch on a Google account's card syncs its My Contacts through the People API as an
-  address book (*My Contacts*, offered in *Save in*): names, addresses, phones, postal addresses,
-  company, notes, birthdays and photos (fetched from Google's photo hosts, placeholders skipped).
-  Google is asked for the contacts scope only then (an added grant, *Approve access at Google*);
-  a People API not enabled in the Cloud project is shown with the console link. Incremental with
-  sync tokens (a full listing when one expires), pages of 1000, stored in batches, 429s backed
-  off; edits send only the changed fields with the etag and, when Google changed the contact
-  meanwhile, go on top of Google's copy (the same field changed on both sides keeps Google's and
-  reports a conflict). Contacts of Rave's own with any of a Google contact's addresses are linked,
-  not doubled (the earliest address in Google's order wins; others stay untouched), and the first
-  sync's result is shown on the card until dismissed. Switching it off or removing the account
-  keeps the contacts in Rave (with photos) or removes them from Rave, never at Google.
-  `PUT /api/contacts/google/{account}`, `DELETE /api/contacts/google/{account}/summary`,
-  `contacts=1` on `/api/calendar/google/connect`, `contacts=keep|remove` on account removal;
-  migration V104 (address books of Google accounts, `contact_photos`). Needs the People API
-  enabled and the `.../auth/contacts` scope on the consent screen.
-- **Contacts from CalDAV accounts (CardDAV), both ways** ([calendar.md](docs/calendar.md)): a
-  *Sync contacts* switch on the account's card finds its address books (iCloud, Fastmail,
-  Nextcloud, Radicale, Baïkal...) with the same app password. Cards with an email address become
-  contacts (name, addresses, phones, company, notes; a contact of Rave's own with the same address
-  is linked); changes, new contacts (*Save in* an address book) and deletions are written back,
-  editing only what changed in the card and retrying once on a concurrent change. Contacts gain
-  phone numbers and more email addresses. `PUT /api/calendar/caldav/{id}/contacts`,
-  `GET /api/contacts/books`, `book_id`/`phones`/`emails` on contacts; migration V095. A contact
-  from an address book names it and its account on the contact's card.
-- **Calendars, contacts or both** per calendar & contacts account: chosen when adding
-  (`calendars`/`contacts` on `POST /api/calendar/caldav`), switched on the card
-  (`PUT /api/calendar/caldav/{id}/calendars`); an account for contacts only syncs no calendars and
-  may be on a server without CalDAV. One of them stays on. Migration V096.
-- **Kinds of phone numbers and addresses** (Mobile, Home, Work, Main, fax, Pager or a label of
-  your own): read from and written to the vCard (`TYPE`, Apple's `X-ABLABEL`), shown on the
-  contact's card with an icon per kind (mobile, main number, fax, pager, work, home; for phones,
-  email and postal addresses alike), chosen per row in the contact
-  form, kept for Rave's own contacts too. `phones`/`emails` on contacts are entries
-  `{value, types, label}` (plain strings are still accepted), the first address's is
-  `email_kind`; migration V097.
-- **Photos from address books**: a vCard's photo is shown for the contact (list and card) and for
-  mail from any of its addresses (phone message list, conversation view), the letter where there is
-  none. Inline photos only (JPEG, PNG, GIF, WebP by their bytes, at most 1 MB), photos at a URL are
-  not fetched. `GET /api/contacts/{id}/photo?v=` (kept by the browser, the version changes with the
-  photo), `GET /api/contacts/photos` (by address), `photo` on contacts; migration V098.
-- **Birthdays and postal addresses on contacts**: read from and written to the vCard (`BDAY`, with or
-  without the year as vCard 4.0 and Apple write it; `ADR` with its kind and label, kept as written
-  while unchanged), shown on the contact's card and edited in the form (day, month, optional year;
-  street, postal code, city, region, country); in the export too. `birthday`/`addresses` on
-  contacts; migration V099.
-- A calendar & contacts account can be **renamed** on its card.
-- **Address books one by one**: each address book on the account's card has its own switch (off: listed,
-  not synced, its contacts leave Rave; on: synced at once).
-  `PUT /api/calendar/caldav/{id}/books/{book}`; migration V100.
-- A contact of Rave's own that a card takes over (same address) gets its own fields back when the
-  card goes away, its address book is switched off or the account's contacts are turned off; a
-  read-only address book does not take one over (it would no longer be editable). Migration V102.
-- A change to a contact whose card was changed elsewhere meanwhile writes only the fields changed
-  in Rave on the fresh card, so the other changes stay.
-- Cards are read with at most 50 email addresses, phone numbers and postal addresses each and a
-  note of at most 10,000 characters; what is not changed in Rave stays on the card as it is.
-- Contacts synced by an earlier version are read again from their stored vCards at the next sync
-  (nothing is fetched), so kinds, photos, birthdays and postal addresses are filled in; migration
-  V101.
-- **Tasks** ([tasks.md](docs/tasks.md)): a Tasks view of its own next to Mail, Contacts and
-  Calendar (a phone layout, and a bottom tab you can add): lists of Rave's own, the task lists
-  (VTODO) of calendar & contacts accounts (*Sync tasks* on the account's card, a switch per list)
-  and Google Tasks (*Sync tasks* on the Google account; Google is asked for the Tasks scope only
+- **Tasks** ([tasks.md](docs/tasks.md)): a Tasks view next to Mail, Contacts and Calendar (with
+  a phone layout, and a bottom tab you can add): lists of Rave's own, the task lists (VTODO) of
+  calendar & contacts accounts (*Sync tasks* on the account's card, a switch per list) and
+  Google Tasks (*Sync tasks* on the Google account; Google is asked for the Tasks scope only
   then), both ways. Title, notes, due date or time, priority, subtasks (`RELATED-TO`), done, and
-  reminders through the calendar's notifications (web push, the Android app). Only the fields you
-  change are written, with `If-Match`; a change made elsewhere meanwhile to other fields is kept,
-  one to the same field is shown as a conflict. **Make task** from an email (the reading pane's
-  action bar, the phone's *…* menu, Shift+T in every shortcut set) with a link back to the mail
-  (`X-RAVE-MESSAGE`) and *Open email*. Tasks with a due date show in the calendar with a checkbox.
-  Tasks are never lost when their source goes away: a list switched off or deleted on the server,
-  an account removed or its Tasks switched off keeps them in Rave as a list of its own unless you
-  choose to remove them from Rave (nothing is deleted on the server). MCP tools `list_tasks`,
-  `create_task`, `complete_task`, `update_task` with the scopes `tasks.read` and `tasks.write`.
-  `/api/tasks`; migration V103.
-- **Selecting messages without the list jumping, and with the mouse**: the bar with the selection's
-  actions takes the place of the list's header (on phones, of the top bar) at the same height
-  instead of appearing above the list. Without sender circles every row has a checkbox at its left
-  edge, with them the circle shows a faint check on hover; a click adds the row, Shift-click the
-  range from the last one, and the tooltip says so.
+  reminders through the calendar's notifications (web push, the Android app). Only the fields
+  you change are written, with `If-Match`; a change made elsewhere to other fields is kept, one
+  to the same field is shown as a conflict. **Make task** from an email (the reading pane's
+  action bar, the phone's *…* menu, **Shift+T** in every shortcut set) links back to the mail
+  (`X-RAVE-MESSAGE`, *Open email*). Tasks with a due date show in the calendar with a checkbox.
+  Tasks are never lost when their source goes away: a list switched off or deleted on the
+  server, an account removed or its Tasks switched off keeps them in Rave as a list of its own
+  unless you choose to remove them from Rave (nothing is deleted on the server); doing so again
+  joins the copy made before. Kept copies are capped at 100 lists of Rave's own and 200 MB per
+  user; past that the list stays on the account, switched off, and the card says why. A task
+  server out of reach answers `TASK_SERVER_UNREACHABLE` ("Couldn't reach the task server"). Task
+  dates follow the *Date format* setting. MCP tools `list_tasks`, `create_task`,
+  `complete_task`, `update_task` with the scopes `tasks.read` and `tasks.write`. `/api/tasks`;
+  migration V103.
+- **Contacts from calendar & contacts accounts (CardDAV), both ways**
+  ([calendar.md](docs/calendar.md#contacts-carddav)), contributed by Peter Meiser (#4): a *Sync
+  contacts* switch on the account's card finds its address books (iCloud, Fastmail, Nextcloud,
+  Radicale, Baïkal...) with the same app password, and each address book has its own switch
+  (off: listed, not synced, its contacts leave Rave). Cards with an email address become
+  contacts with their name, addresses, phones, postal addresses, birthday, company, notes and
+  photo; changes, new contacts (*Save in* an address book) and deletions are written back,
+  editing only what changed in the card (`If-Match`, a concurrent change retried once on the
+  fresh card, other changes kept). A contact of Rave's own with the same address is linked, not
+  doubled, and gets its own details back (with the changes made in Rave meanwhile) when the card
+  goes away, its book is switched off or the account's contacts are turned off; an address book
+  never deletes another contact. Read-only address books are shown but do not take a contact
+  over. A contact shows its address book's name on its card (its account's too when two accounts
+  have a book of that name). Cards are read with at most 50 email addresses, phone numbers and
+  postal addresses each and a note of 10,000 characters (Rave's own contacts' notes are not
+  cut); what Rave does not read stays on the card. Contacts synced by an earlier version are
+  read again from their stored vCards at the next sync (nothing fetched).
+  `PUT /api/calendar/caldav/{id}/contacts`, `PUT /api/calendar/caldav/{id}/books/{book}`,
+  `GET /api/contacts/books`; migrations V095, V100, V101, V102, V105.
+- **Calendars, contacts or both** per calendar & contacts account: chosen when adding
+  (`calendars`/`contacts` on `POST /api/calendar/caldav`) and switched on the card
+  (`PUT /api/calendar/caldav/{id}/calendars`); an account for contacts only syncs no calendars
+  and may be on a server without CalDAV. One of calendars, contacts and tasks stays on. The
+  account can be renamed on its card. Migration V096.
+- **Google Contacts, both ways**
+  ([google-calendar.md](docs/google-calendar.md#what-google-contacts-does)): a *Sync contacts*
+  switch on a Google account's card syncs its My Contacts through the People API as an address
+  book (*My Contacts*, offered in *Save in*): names, addresses, phones, postal addresses,
+  company, notes, birthdays and photos (from Google's photo hosts only, placeholders skipped;
+  failing photos retried later, not blocking the rest). Google is asked for the contacts scope
+  only then (*Approve access at Google*). Incremental with sync tokens (a full listing when
+  one expires), 429s backed off, one sync at a time per account; edits send only the changed
+  fields with the etag and, when Google changed the contact meanwhile, go on top of Google's copy
+  (the same field changed on both sides keeps Google's and reports a conflict). Contacts of
+  Rave's own with any of a Google contact's addresses are linked, not doubled (the earliest
+  address in Google's order wins; others stay untouched), and the first sync's result is shown
+  on the card until dismissed. Switching it off or removing the account keeps the contacts in
+  Rave (with photos) or removes them from Rave, never at Google. At most 20,000 contacts and
+  50 MB per account. `PUT /api/contacts/google/{account}`,
+  `DELETE /api/contacts/google/{account}/summary`, `contacts=1` on
+  `/api/calendar/google/connect`, `contacts=keep|remove` on account removal; migration V104.
+- **More on every contact**: phone numbers and more email addresses, each with its kind
+  (*Mobile*, *Home*, *Work*, *Main*, fax, *Pager* or a label of your own; vCard `TYPE` and Apple's
+  `X-ABLABEL`) and an icon per kind on the contact's card, chosen per row in the form; **postal
+  addresses** (street, postal code, city, region, country) and a **birthday** (with or without
+  the year, as vCard 4.0 and Apple write it); in the export too. **Photos** from address books
+  (inline JPEG, PNG, GIF or WebP up to 1 MB; photos at a URL are not fetched) show for the
+  contact and for mail from any of its addresses. `phones`/`emails` are entries
+  `{value, types, label}` (plain strings still accepted), `email_kind` the first address's,
+  `birthday`, `addresses`, `book_id`, `photo` on contacts; `GET /api/contacts/{id}/photo?v=`,
+  `GET /api/contacts/photos`. Migrations V097, V098, V099.
+- **Sender images** ([features.md](docs/features.md#sender-images)): the message list, the
+  conversation and the reading pane show a picture per sender: the contact's photo, the domain's
+  BIMI logo (only with an enforcing DMARC policy, never for freemail), Gravatar/Libravatar or the
+  website's icon (both off by default), else the coloured letter. Rave's server looks them up
+  (when new mail arrives, and for a row shown only the registrable domain), over https on port
+  443 only, and caches them (30 days, "none" 7 days, at most 32 MB per user, 2,000 new lookups
+  per user and hour); the browser never contacts anyone else. SVG logos are rebuilt from an
+  allow-list and shown only as images. The Contacts view uses them for contacts without a photo.
+  Settings → Reading → Senders chooses the sources and whether the list shows the circles on
+  phones (on) and on wider screens (off). `GET /api/avatars`, `AVATARS_ENABLED`; never in the
+  demo. No migration: the settings are kept in `user_meta`.
+- **Selecting messages without the list jumping, and with the mouse**: the selection's actions
+  take the place of the list's header (on phones, of the top bar) at the same height instead of
+  appearing above the list. Without sender circles every row has a checkbox at its left edge;
+  with them the circle shows a faint check on hover, and on a phone it flips round to a check. A
+  click adds the row, Shift-click the range from the last one.
+- **A long subject unfolds**: the reading pane shows a subject in two lines at most; a tap or
+  click on a cut-off one shows all of it, and another folds it again.
 
 ### Changed
 
-- **Contacts** ([features.md](docs/features.md#calendar)): the list holds the whole address book,
-  sorted # A–Z Å Ä Ö (other accents with their letter) under letter headings, with an A–Ö rail
-  along its edge to press or drag over (a toolbar of buttons for the keyboard and screen readers)
-  and the current letter pinned on top. The search filters at once by name, any address, company
-  or phone. On a wider screen the right side shows the cards of the contacts from the top of the
-  list onwards, the selected one in full; on a phone the list opens a contact as before.
+- **Contacts view** ([features.md](docs/features.md#calendar)): the whole address book in one
+  list, sorted # A–Z Å Ä Ö (other accents with their letter) under letter headings, with an A–Ö
+  rail along its edge to press or drag over (a toolbar of buttons for the keyboard and screen
+  readers) and the current letter pinned on top. The search filters at once by name, any
+  address, company or phone. On a wider screen the cards of the contacts from the top of the
+  list fill the right side, the selected one in full; on a phone the list opens a contact as
+  before.
+- **Addresses are managed only in the table** on top of Settings → My account → Accounts: the
+  mailbox and account cards no longer list them a second time; their summaries count them and
+  link to the table. *Delete* moved into an address's form, asks first, and is not offered for
+  the default address or a connected account's own address.
+- CalDAV accounts are called **calendar & contacts accounts** in the interface; their texts are
+  translated into German too.
+- The repeat rule's end date in the event form follows the *Date format* setting.
+- Google Tasks and Calendar: an API not enabled in the OAuth client's Cloud project is said in
+  words on the account's card, with a link to the console page that enables it.
 - Backend: the CardDAV and vCard code is in `src/contacts`, the WebDAV session and what CalDAV
   and CardDAV do alike with a collection in `src/dav`.
-- CalDAV accounts are now called **calendar & contacts accounts** in the interface.
-- A contact from an address book shows the book's name (its account too when two accounts have a
-  book of that name), the full text as its tooltip.
-- The calendar & contacts account's texts are translated into German.
 
 ### Fixed
 
-- **Junk in the reading pane** now uses the server's detected junk folder, including folders named
-  `Junk`, and reports a move failure instead of displaying a premature success message.
-- **Contacts from address books**: a contact of Rave's own that a card took over is Rave's own
-  again, with its own address, as soon as the card's first address changes (it could keep the
-  card's address after the card was gone); changes made in Rave while it was linked are kept when
-  the card lets go. Changing a card with more than 50 addresses, phones or postal addresses, or
-  with over-long values, no longer drops the ones Rave does not show, and a long note is no longer
-  cut when something else changes. A note of Rave's own contacts is no longer cut at 10,000
-  characters.
+- **Junk in the reading pane** (#6) uses the server's detected junk folder, also one named
+  `Junk`, and reports a failed move or a missing junk folder instead of showing success first.
+- **A server Rave cannot parse is no longer "unreachable"**: an IMAP response that does not
+  follow the protocol answers `SERVER_PROTOCOL` ("The mail server answered in a way Rave could
+  not read", with a hint to report the server software) instead of `SERVER_UNREACHABLE`, and the
+  log shows the response as text (cut to 200 characters) instead of a byte array.
+- **`./rave-stack update` says each restart once, with its reason** (its files changed, or no
+  record of what it read, to be sure), and names only services that are running, the dry run
+  too.
+
+### Security
+
+From reviews of this release's features and of what they touch:
+
+- **Calendar & contacts sync holds bounded memory**: a multiget stops reading once the fetched
+  bodies pass the source's byte limit (calendars, address books and task lists each with their
+  own), instead of holding up to 20,000 bodies of 1 MB before the limit was checked. Google
+  Contacts listings are bounded by rows and bytes, error bodies read to 64 KB.
+- **Reminders**: at most 20 pushes per user and minute, sent at once; the rest are summed up in
+  one push ("And N more reminders"). Thousands of alarms for one minute from a server held up
+  every other user's reminders.
+- **Agent tokens for tasks cannot read mail**: making a task from a message needs `mail.read`
+  as well, and a token without `mail.read` sees no mail link (folder, UID, Message-ID) on tasks.
+- **Identities**: a connected account's own address can no longer be deleted on its own or
+  renamed to another address (which escaped the delete guard), and the default identity cannot
+  be deleted (`IDENTITY_ACCOUNT_ADDRESS`, `IDENTITY_DEFAULT`).
+- **Sender images**: SVG logos lose CSS image functions (`image-set()`, `image()`, `src()`,
+  `element()`, `cross-fade()`) and anything with `://`; a logo with more than 200 `<use>` is
+  refused, and a `<use>` of a part holding a `<use>` is dropped. Lookups from a row shown never
+  ask a subdomain or the domain's own Libravatar server, so per-recipient subdomains cannot tell
+  when you read the mail.
+- The console link for a disabled Google API is taken from Google's answer only when it points
+  at a Google console host.
+- **vCards**: what is read of a card is capped (per value too: 320 characters for an address, 64
+  for a phone, 200 for each part of a postal address).
+
+### Thanks
+
+- Peter Meiser ([@meiser79](https://github.com/meiser79)) for contacts from CardDAV address books,
+  both ways (#4).
+- Derek Battams ([@Slugger](https://github.com/Slugger)) for the Junk folder fix in the reading
+  pane (#6).
 
 ## [0.8.2] – 2026-12-07
 
@@ -667,7 +724,7 @@ The fixes:
 - **Invitation answers in the event** for CalDAV meetings too (they were answered only from the
   mail's card), and **Edit hidden** for CalDAV meetings someone else organizes.
 
-- **CalDAV calendars are two-way** ([calendar.md](docs/calendar.md#caldav-accounts-nextcloud-icloud-fastmail-radicale)):
+- **CalDAV calendars are two-way** ([calendar.md](docs/calendar.md#calendar--contacts-accounts-caldavcarddav-nextcloud-icloud-fastmail-radicale)):
   events in calendars the server lets you change (its `current-user-privilege-set`) are created,
   edited and deleted from Rave; the event form lists those calendars next to Rave's own and
   Google's. Edits change only the touched lines of the event as the server has it (other apps'
@@ -684,7 +741,7 @@ The fixes:
   mail. Meetings organized by someone else are refused (`CALENDAR_NOT_ORGANIZER`); read-only
   calendars and subscriptions stay read-only; not in the demo. Migration V083 (occurrence keys
   and rules on CalDAV instances; calendars re-expanded once).
-- **CalDAV accounts** ([calendar.md](docs/calendar.md#caldav-accounts-nextcloud-icloud-fastmail-radicale)):
+- **CalDAV accounts** ([calendar.md](docs/calendar.md#calendar--contacts-accounts-caldavcarddav-nextcloud-icloud-fastmail-radicale)):
   Settings → Accounts → *Add calendar account (CalDAV)* with presets for iCloud, Fastmail,
   Nextcloud, Radicale/Baïkal and other servers (server URL, user name, app password; *Find server*
   from an email address without sending the password). The calendars are found first
