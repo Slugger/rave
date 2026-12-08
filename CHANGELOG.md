@@ -6,6 +6,13 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Changed
+
+- **The demo mailbox has more HTML mail**: 20 recent messages of the usual kinds (newsletters,
+  receipts, shipping updates, invitations, security mail, product news, a dark and an adaptive
+  marketing mail, code-review notifications, travel bookings) and HTML meeting invitations, with
+  inline images only, so the demo shows the HTML reader, its themes and the light/dark toggle.
+
 ## [0.10.1] – 2026-12-08
 
 A fix for the calendar's week view on phones, and search results you can select.
