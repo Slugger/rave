@@ -543,7 +543,9 @@ async fn a_contact_of_raves_own_gets_its_fields_back_when_the_card_lets_go() {
     f.save_local(own).await;
     f.svc.set_contacts(USER, f.id, true).await.unwrap();
     f.sync().await;
-    let bo = f.contact("bo@example.com").await.unwrap();
+    // It keeps its own spelling of the address.
+    assert!(f.contact("bo@example.com").await.is_none());
+    let bo = f.contact("Bo@example.com").await.unwrap();
     assert_eq!((bo.id.as_str(), bo.name.as_str(), bo.notes.as_str(), bo.phones.len()), ("mine-bo", "Bo Berg", "", 0), "the card's while linked");
 
     // The address book switched off: Rave's own fields are back.
@@ -559,7 +561,7 @@ async fn a_contact_of_raves_own_gets_its_fields_back_when_the_card_lets_go() {
     // Linked again, then the card deleted on the server: back again.
     db::pool::with_user_db(&f.pool, USER, move |c| contacts::set_book(c, id, book, true)).await.unwrap();
     f.sync().await;
-    assert_eq!(f.contact("bo@example.com").await.unwrap().name, "Bo Berg");
+    assert_eq!(f.contact("Bo@example.com").await.unwrap().name, "Bo Berg");
     fake.lock().unwrap().cards.remove("bo.vcf");
     fake.lock().unwrap().ctag += 1;
     f.sync().await;
@@ -569,7 +571,7 @@ async fn a_contact_of_raves_own_gets_its_fields_back_when_the_card_lets_go() {
     // And when the account's contacts are turned off.
     fake.lock().unwrap().put("bo.vcf", BO);
     f.sync().await;
-    assert_eq!(f.contact("bo@example.com").await.unwrap().name, "Bo Berg");
+    assert_eq!(f.contact("Bo@example.com").await.unwrap().name, "Bo Berg");
     f.svc.set_contacts(USER, f.id, false).await.unwrap();
     assert_eq!(f.contact("Bo@example.com").await.unwrap().notes, "Met at the fair");
 }
@@ -718,4 +720,163 @@ async fn changes_made_in_rave_while_linked_stay_when_the_card_lets_go() {
     assert_eq!(after.email, "bo@new.example");
     let back = f.contact("bo@example.com").await.unwrap();
     assert_eq!((back.id.as_str(), back.notes.as_str(), back.book_id), ("mine-bo", "New note", None));
+}
+
+// ---------------------------------------------------------------------------
+// Matching cards to contacts, on the database alone
+// ---------------------------------------------------------------------------
+
+/// A migrated database with one address book (CardDAV, or Google's when
+/// `google`), writable unless `read_only`.
+fn book_db(google: bool, read_only: bool) -> (rusqlite::Connection, i64) {
+    let conn = db::pool::open_test_db();
+    conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+    let (source, gid): (Option<i64>, Option<i64>) = if google { (None, Some(1)) } else { (Some(1), None) };
+    conn.execute(
+        "INSERT INTO card_books (source_id, google_id, remote_id, name, can_write) VALUES (?1, ?2, 'book', 'Book', ?3)",
+        rusqlite::params![source, gid, !read_only as i64],
+    )
+    .unwrap();
+    let book = conn.last_insert_rowid();
+    (conn, book)
+}
+
+fn own_at(id: &str, email: &str, created: &str) -> Contact {
+    Contact { created_at: created.into(), ..local(id, email, id) }
+}
+
+fn card(uid: &str, emails: &[&str]) -> String {
+    let mails: String = emails.iter().map(|e| format!("EMAIL:{e}\r\n")).collect();
+    format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:{uid}\r\nFN:Card {uid}\r\n{mails}END:VCARD\r\n")
+}
+
+fn apply(conn: &rusqlite::Connection, book: i64, uid: &str, emails: &[&str]) {
+    let raw = card(uid, emails);
+    conn.execute(
+        "INSERT INTO card_objects (book_id, href, url_path, raw) VALUES (?1, ?2, ?2, ?3) ON CONFLICT (book_id, href) DO UPDATE SET raw = excluded.raw",
+        rusqlite::params![book, uid, raw],
+    )
+    .unwrap();
+    apply_card(conn, book, uid, vcard::parse(&raw).as_ref()).unwrap();
+}
+
+fn by_id(conn: &rusqlite::Connection, id: &str) -> Option<Contact> {
+    crate::db::contacts::get_contact(conn, id).unwrap()
+}
+
+fn all_emails(conn: &rusqlite::Connection) -> Vec<String> {
+    let mut v: Vec<String> = crate::db::contacts::list_contacts(conn, None, 100, 0).unwrap().into_iter().map(|c| c.email).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn a_card_takes_over_the_very_address_or_the_oldest_and_keeps_its_spelling_never_deleting_a_twin() {
+    let (conn, book) = book_db(false, false);
+    crate::db::contacts::upsert_contact(&conn, &own_at("lower", "bo@example.com", "2020-01-01 00:00:00")).unwrap();
+    crate::db::contacts::upsert_contact(&conn, &own_at("mixed", "Bo@Example.com", "2021-01-01 00:00:00")).unwrap();
+    // The very address: that contact, the other untouched.
+    apply(&conn, book, "c1", &["Bo@Example.com"]);
+    let mixed = by_id(&conn, "mixed").unwrap();
+    assert_eq!((mixed.book_id, mixed.email.as_str()), (Some(book), "Bo@Example.com"));
+    let lower = by_id(&conn, "lower").unwrap();
+    assert_eq!((lower.book_id, lower.email.as_str(), lower.name.as_str()), (None, "bo@example.com", "lower"));
+    // Neither spelling: the oldest, which keeps its own spelling.
+    apply(&conn, book, "c2", &["BO@EXAMPLE.COM"]);
+    let lower = by_id(&conn, "lower").unwrap();
+    assert_eq!((lower.book_id, lower.email.as_str(), lower.name.as_str()), (Some(book), "bo@example.com", "Card c2"));
+    assert_eq!(all_emails(&conn), ["Bo@Example.com", "bo@example.com"]);
+    // Read again: the same.
+    apply(&conn, book, "c1", &["Bo@Example.com"]);
+    apply(&conn, book, "c2", &["BO@EXAMPLE.COM"]);
+    assert_eq!((by_id(&conn, "lower").unwrap().card_href.as_deref(), by_id(&conn, "mixed").unwrap().card_href.as_deref()), (Some("c2"), Some("c1")));
+}
+
+#[test]
+fn a_cards_address_changing_to_the_case_of_a_contact_of_raves_own_does_not_delete_that_contact() {
+    for read_only in [false, true] {
+        let (conn, book) = book_db(false, read_only);
+        apply(&conn, book, "c1", &["bo@example.com"]);
+        let card_contact = contact_of_card(&conn, book, "c1").unwrap().unwrap();
+        crate::db::contacts::upsert_contact(&conn, &own_at("own", "Bo@Example.com", "2021-01-01 00:00:00")).unwrap();
+        apply(&conn, book, "c1", &["Bo@Example.com"]);
+        let own = by_id(&conn, "own").expect("the contact of Rave's own stays");
+        assert!(own.is_favorite && own.contact_count == 7);
+        if read_only {
+            assert_eq!(own.book_id, None);
+            assert_eq!(by_id(&conn, &card_contact.id).unwrap().email, "bo@example.com", "keeps its address");
+        } else {
+            assert_eq!((own.book_id, own.email.as_str()), (Some(book), "Bo@Example.com"), "taken over");
+            assert!(by_id(&conn, &card_contact.id).is_none(), "the card's old contact made way");
+        }
+    }
+}
+
+#[test]
+fn a_contact_that_cannot_get_its_address_back_is_folded_into_the_one_that_has_it() {
+    let (conn, book) = book_db(false, false);
+    apply(&conn, book, "c1", &["evil@elsewhere.example"]);
+    // As an earlier Rave left it: "a" followed its card to the card's
+    // address; its own (bo@) is another contact of Rave's own's now.
+    let mut a = contact_of_card(&conn, book, "c1").unwrap().unwrap();
+    a.is_favorite = true;
+    a.contact_count = 9;
+    a.source = "manual".into();
+    crate::db::contacts::upsert_contact(&conn, &a).unwrap();
+    let snapshot = OwnFields {
+        name: "Bo".into(),
+        email: "bo@example.com".into(),
+        email_kind: Default::default(),
+        emails: vec![Entry::from("bo@home.example")],
+        phones: vec![Entry::from("+46 8 9")],
+        company: String::new(),
+        notes: "Owes me a beer".into(),
+        birthday: String::new(),
+        addresses: vec![],
+    };
+    conn.execute("UPDATE contacts SET local_fields = ?2, card_read = 1 WHERE id = ?1", rusqlite::params![a.id, serde_json::to_string(&snapshot).unwrap()]).unwrap();
+    let mut b = own_at("b", "bo@example.com", "2022-01-01 00:00:00");
+    (b.name, b.is_favorite, b.contact_count, b.company) = ("Bo B".into(), false, 2, "Berg AB".into());
+    crate::db::contacts::upsert_contact(&conn, &b).unwrap();
+    conn.execute("INSERT INTO contact_groups (id, name) VALUES ('g1', 'Friends')", []).unwrap();
+    conn.execute("INSERT INTO contact_group_members (group_id, contact_id) VALUES ('g1', ?1)", [&a.id]).unwrap();
+
+    // The CARD_READ repair reads the card again: "a" is let go.
+    reread_book(&conn, book).unwrap();
+    assert!(by_id(&conn, &a.id).is_none(), "folded, not kept with the card's address");
+    let b = by_id(&conn, "b").unwrap();
+    assert_eq!((b.name.as_str(), b.company.as_str(), b.notes.as_str()), ("Bo B", "Berg AB", "Owes me a beer"), "only what b lacked");
+    assert_eq!((b.is_favorite, b.contact_count), (true, 9));
+    assert_eq!((b.phones.clone(), b.emails.clone()), (vec![Entry::from("+46 8 9")], vec![Entry::from("bo@home.example")]));
+    let groups: i64 = conn.query_row("SELECT COUNT(*) FROM contact_group_members WHERE contact_id = 'b' AND group_id = 'g1'", [], |r| r.get(0)).unwrap();
+    assert_eq!(groups, 1);
+    // The card goes on with a contact of its own.
+    assert!(contact_of_card(&conn, book, "c1").unwrap().is_some_and(|c| c.email == "evil@elsewhere.example"));
+}
+
+#[test]
+fn a_google_person_whose_first_address_another_person_has_goes_by_its_next_one() {
+    let (conn, book) = book_db(true, false);
+    apply(&conn, book, "p1", &["shared@example.com"]);
+    apply(&conn, book, "p2", &["shared@example.com", "second@example.com"]);
+    let p2 = contact_of_card(&conn, book, "p2").unwrap().expect("a contact of its own");
+    assert_eq!((p2.email.as_str(), crate::db::contacts::values(&p2.emails)), ("second@example.com", vec!["shared@example.com"]));
+    // Read again: the same contact, the same address.
+    apply(&conn, book, "p2", &["shared@example.com", "second@example.com"]);
+    let again = contact_of_card(&conn, book, "p2").unwrap().unwrap();
+    assert_eq!((again.id, again.email, again.emails.len()), (p2.id, "second@example.com".to_string(), 1));
+    assert_eq!(contact_of_card(&conn, book, "p1").unwrap().unwrap().email, "shared@example.com");
+    // A new person is refused before it is written when every address is a book contact's.
+    let f = |m: &[&str]| Fields { emails: m.iter().map(|e| Entry::from(*e)).collect(), ..Fields::default() };
+    assert!(!would_get_contact(&conn, book, &f(&["SHARED@example.com", "second@example.com"])).unwrap());
+    assert!(would_get_contact(&conn, book, &f(&["shared@example.com", "third@example.com"])).unwrap());
+
+    // CardDAV's go by their first address.
+    let (conn, book) = book_db(false, false);
+    apply(&conn, book, "c1", &["shared@example.com"]);
+    apply(&conn, book, "c2", &["shared@example.com", "second@example.com"]);
+    assert!(contact_of_card(&conn, book, "c2").unwrap().is_none());
+    assert!(!would_get_contact(&conn, book, &f(&["shared@example.com", "third@example.com"])).unwrap());
+    crate::db::contacts::upsert_contact(&conn, &own_at("own", "mine@example.com", "2020-01-01 00:00:00")).unwrap();
+    assert!(would_get_contact(&conn, book, &f(&["Mine@example.com"])).unwrap(), "a contact of Rave's own is taken over");
 }

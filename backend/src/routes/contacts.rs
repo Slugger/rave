@@ -269,7 +269,8 @@ pub async fn create_contact_handler(
             addresses: wanted.addresses,
         };
 
-        db::contacts::upsert_contact(conn, &contact)?;
+        // The user saved this address: another contact with it gives way.
+        db::contacts::upsert_contact_replacing(conn, &contact)?;
 
         Ok(contact)
     })

@@ -195,7 +195,9 @@ fn birthday_line(birthday: &str, v4: bool) -> Option<String> {
 // did before address books (the request body limit bounds it), and a card
 // written from the form holds what was typed. A card's entries and values
 // beyond the caps stay on the server as they are when the contact is
-// changed in Rave ([`edit`]).
+// changed in Rave ([`edit`]): a field the user did not change is not
+// written. One they did change (a note read clipped, edited) is written as
+// they saved it, without what was beyond the clip.
 
 /// Most email addresses, phone numbers and postal addresses read of a card.
 pub const MAX_ENTRIES: usize = 50;
@@ -236,6 +238,32 @@ impl Fields {
             birthday: pick(&self.birthday, &had.birthday, &base.birthday),
             addresses: pick(&self.addresses, &had.addresses, &base.addresses),
         }
+    }
+
+    /// Addresses that differ from one of `had`'s in case only spelled as in
+    /// `had`: a case-only difference is no change to write (a contact a card
+    /// took over keeps its own spelling of the card's address).
+    pub fn spelled_as(mut self, had: &Fields) -> Self {
+        for w in &mut self.emails {
+            if let Some(h) = had.emails.iter().find(|h| h.value.eq_ignore_ascii_case(&w.value)) {
+                w.value = h.value.clone();
+            }
+        }
+        self
+    }
+
+    /// The addresses in `had`'s order (those it has, then the new ones): an
+    /// address book's order (Google's primary first) stays when Rave showed
+    /// them in another (a taken-over contact's own address first).
+    pub fn in_order_of(mut self, had: &Fields) -> Self {
+        let mut rest = std::mem::take(&mut self.emails);
+        for h in &had.emails {
+            if let Some(i) = rest.iter().position(|w| w.value.eq_ignore_ascii_case(&h.value)) {
+                self.emails.push(rest.remove(i));
+            }
+        }
+        self.emails.extend(rest);
+        self
     }
 
     /// Trimmed, empty entries and repeated addresses (case-insensitive)

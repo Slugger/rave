@@ -271,7 +271,11 @@ impl OwnFields {
 /// their fields are kept to be put back by [`release`].
 fn take_over(conn: &Connection, mut c: Contact, f: &Fields, photo: Option<&vcard::Photo>, book: i64, href: &str, now: &str) -> Result<(), String> {
     let own = (c.book_id.is_none()).then(|| OwnFields::of(&c));
-    c.email = f.emails[0].value.clone();
+    // The contact keeps its own spelling of the address: another contact of
+    // Rave's own may have the card's spelling.
+    if !c.email.eq_ignore_ascii_case(&f.emails[0].value) {
+        c.email = f.emails[0].value.clone();
+    }
     set_fields(&mut c, f, photo, book, href, now);
     crate::db::contacts::upsert_contact(conn, &c)?;
     if let Some(own) = own {
@@ -303,7 +307,9 @@ struct Holder {
 /// is taken back from a card's contact that has it now (that card is read
 /// again after, and may take the contact over as any card would). When a
 /// contact of Rave's own has it, the released one cannot have its address
-/// back and must not keep the card's: it is removed.
+/// back and must not keep the card's: it is folded into that contact
+/// ([`fold_into`]: what it has of its own fills what that one lacks) and
+/// removed.
 fn release(conn: &Connection, filter: &str, p: impl rusqlite::Params + Clone) -> Result<(), String> {
     let kept: Vec<(String, String)> = {
         let mut st = conn.prepare(&format!("SELECT id, local_fields FROM contacts WHERE {filter} AND local_fields IS NOT NULL")).map_err(|e| e.to_string())?;
@@ -325,11 +331,12 @@ fn release(conn: &Connection, filter: &str, p: impl rusqlite::Params + Clone) ->
             conn.execute("DELETE FROM contacts WHERE id = ?1", [&h.id]).map_err(|e| e.to_string())?;
             displaced.extend(h.card.clone());
         }
-        if holders.iter().any(|h| !h.from_card && h.exact) {
+        if let Some(twin) = holders.iter().find(|h| !h.from_card && h.exact) {
             // Another contact of Rave's own has this very address: this one
-            // keeps it in another case when it has that, else it goes.
+            // keeps it in another case when it has that, else it is folded
+            // into that one.
             if !c.email.eq_ignore_ascii_case(&own.email) {
-                conn.execute("DELETE FROM contacts WHERE id = ?1", [&id]).map_err(|e| e.to_string())?;
+                fold_into(conn, &c, own, &twin.id)?;
                 continue;
             }
         } else {
@@ -357,6 +364,82 @@ fn release(conn: &Connection, filter: &str, p: impl rusqlite::Params + Clone) ->
             apply_card(conn, book, &href, vcard::parse(&raw).as_ref())?;
         }
     }
+    Ok(())
+}
+
+/// A contact of Rave's own (`from`, with its own fields `own`) that cannot
+/// have its address back because `into` has it: what `from` has fills what
+/// `into` lacks (name, company, notes, birthday, phones, other addresses and
+/// postal addresses when `into` has none; the favourite mark, the larger
+/// count and the later last-contacted date; its groups; its own photo when
+/// `into` has none), then `from` goes. When `into` is itself taken over by a
+/// card, its kept fields (`local_fields`) are filled instead of the card's.
+fn fold_into(conn: &Connection, from: &Contact, own: OwnFields, into: &str) -> Result<(), String> {
+    let Some(mut target) = db::contacts::get_contact(conn, into)? else { return Ok(()) };
+    let mut merged: Vec<&'static str> = Vec::new();
+    let kept = OwnFields::of_contact(conn, into)?;
+    let mut fields = kept.clone().unwrap_or_else(|| OwnFields::of(&target));
+    macro_rules! fill {
+        ($f:ident) => {
+            if fields.$f.is_empty() && !own.$f.is_empty() {
+                fields.$f = own.$f.clone();
+                merged.push(stringify!($f));
+            }
+        };
+    }
+    fill!(name);
+    fill!(company);
+    fill!(notes);
+    fill!(birthday);
+    fill!(phones);
+    fill!(addresses);
+    if fields.emails.is_empty() {
+        let others: Vec<db::contacts::Entry> = own.emails.iter().filter(|e| !e.value.eq_ignore_ascii_case(&fields.email)).cloned().collect();
+        if !others.is_empty() {
+            fields.emails = others;
+            merged.push("emails");
+        }
+    }
+    match kept {
+        Some(_) => {
+            let json = serde_json::to_string(&fields).map_err(|e| e.to_string())?;
+            conn.execute("UPDATE contacts SET local_fields = ?2 WHERE id = ?1", params![into, json]).map_err(|e| e.to_string())?;
+        }
+        None => {
+            (target.name, target.emails, target.phones, target.company, target.notes, target.birthday, target.addresses) =
+                (fields.name, fields.emails, fields.phones, fields.company, fields.notes, fields.birthday, fields.addresses);
+        }
+    }
+    if from.is_favorite && !target.is_favorite {
+        target.is_favorite = true;
+        merged.push("favourite");
+    }
+    if from.contact_count > target.contact_count {
+        target.contact_count = from.contact_count;
+        merged.push("count");
+    }
+    if from.last_contacted > target.last_contacted {
+        target.last_contacted = from.last_contacted.clone();
+    }
+    db::contacts::upsert_contact(conn, &target)?;
+    let groups = conn
+        .execute("INSERT OR IGNORE INTO contact_group_members (group_id, contact_id) SELECT group_id, ?2 FROM contact_group_members WHERE contact_id = ?1", params![from.id, into])
+        .map_err(|e| e.to_string())?;
+    if groups > 0 {
+        merged.push("groups");
+    }
+    let photo = conn
+        .execute(
+            "INSERT OR IGNORE INTO contact_photos (contact_id, mime, data, version) SELECT ?2, mime, data, version FROM contact_photos WHERE contact_id = ?1",
+            params![from.id, into],
+        )
+        .map_err(|e| e.to_string())?;
+    if photo > 0 && target.book_id.is_none() && target.photo.is_empty() {
+        conn.execute("UPDATE contacts SET photo = (SELECT version FROM contact_photos WHERE contact_id = ?1) WHERE id = ?1", [into]).map_err(|e| e.to_string())?;
+        merged.push("photo");
+    }
+    conn.execute("DELETE FROM contacts WHERE id = ?1", [&from.id]).map_err(|e| e.to_string())?;
+    tracing::info!(merged = %merged.join(","), "A released contact whose address another contact of Rave's own has was folded into that one");
     Ok(())
 }
 
@@ -466,13 +549,11 @@ pub fn apply_card(conn: &Connection, book: i64, href: &str, card: Option<&vcard:
 /// `f` with `address` (one of its addresses, in any case) first, as written
 /// in `address`: a contact of Rave's own that a Google card took over keeps
 /// its own address as its first one. CardDAV's (`all` false) keep the card's
-/// as it is (its first address is the contact's, as the card writes it).
+/// order (its first address is the contact's) but the contact's spelling of
+/// it, so that a contact of Rave's own with the card's spelling keeps its own.
 fn led_by(f: &Fields, address: &str, all: bool) -> Fields {
     let mut f = f.clone();
-    if !all {
-        return f;
-    }
-    if let Some(i) = f.emails.iter().position(|e| e.value.eq_ignore_ascii_case(address)) {
+    if let Some(i) = f.emails.iter().position(|e| e.value.eq_ignore_ascii_case(address)).filter(|i| all || *i == 0) {
         let mut e = f.emails.remove(i);
         e.value = address.to_string();
         f.emails.insert(0, e);
@@ -493,15 +574,44 @@ fn matches_all_addresses(conn: &Connection, book: i64) -> Result<bool, String> {
 /// The contact of Rave's own a card with these addresses takes over (Google's
 /// books): the one with the card's earliest address (in the card's order,
 /// its preferred one first), that very address before another case of it,
-/// then the oldest id. Deterministic: the same card and contacts always give
-/// the same one.
+/// then the oldest (`created_at`, then id). Deterministic: the same card and
+/// contacts always give the same one.
 fn own_contact_for(conn: &Connection, emails: &[vcard::Entry]) -> Result<Option<Contact>, String> {
     for e in emails {
-        if let Some(c) = contact_where(conn, "email = ?1 COLLATE NOCASE AND book_id IS NULL ORDER BY email = ?1 DESC, id LIMIT 1", [&e.value])? {
+        if let Some(c) = contact_where(conn, "email = ?1 COLLATE NOCASE AND book_id IS NULL ORDER BY email = ?1 DESC, created_at, id LIMIT 1", [&e.value])? {
             return Ok(Some(c));
         }
     }
     Ok(None)
+}
+
+/// The first of `emails` no contact has (in any case).
+fn free_address(conn: &Connection, emails: &[vcard::Entry]) -> Result<Option<String>, String> {
+    for e in emails {
+        let held: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM contacts WHERE email = ?1 COLLATE NOCASE)", [&e.value], |r| r.get(0)).map_err(|e| e.to_string())?;
+        if !held {
+            return Ok(Some(e.value.clone()));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether a new card with `fields` in `book` would get a contact (checked
+/// before it is written to the server, so a refusal leaves nothing there): a
+/// CardDAV card's first address, any of a Google card's addresses, must not
+/// be another address-book contact's.
+pub(crate) fn would_get_contact(conn: &Connection, book: i64, fields: &Fields) -> Result<bool, String> {
+    let all = matches_all_addresses(conn, book)?;
+    let scope: &[vcard::Entry] = if all { &fields.emails } else { &fields.emails[..fields.emails.len().min(1)] };
+    for e in scope {
+        let book_held: bool = conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM contacts WHERE email = ?1 COLLATE NOCASE AND book_id IS NOT NULL)", [&e.value], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if !book_held {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The contact for a card with an address.
@@ -540,7 +650,10 @@ fn contact_from_card(conn: &Connection, book: i64, href: &str, card: &vcard::Car
     }
     // The address the contact goes by: a taken-over contact's own, else the card's first.
     let lead = own_email.clone().unwrap_or_else(|| f.emails[0].value.clone());
-    let mut holder = contact_where(conn, "email = ?1 COLLATE NOCASE", [&lead])?;
+    // Who has it: that very address first, then the card's own contact,
+    // then the oldest; the same each time.
+    let mine_id = linked.as_ref().map(|c| c.id.clone()).unwrap_or_default();
+    let mut holder = contact_where(conn, "email = ?1 COLLATE NOCASE ORDER BY email = ?1 DESC, id = ?2 DESC, created_at, id LIMIT 1", params![lead, mine_id])?;
     if all && own_email.is_none()
         && let Some(own) = own_contact_for(conn, &f.emails)?
     {
@@ -568,8 +681,9 @@ fn contact_from_card(conn: &Connection, book: i64, href: &str, card: &vcard::Car
                 // Another's: everything but the address.
                 let mut mine = mine;
                 let (email, kind) = (mine.email.clone(), mine.email_kind.clone());
-                set_fields(&mut mine, f, photo, book, href, &now);
+                set_fields(&mut mine, &led_by(f, &email, all), photo, book, href, &now);
                 (mine.email, mine.email_kind) = (email, kind);
+                mine.emails.retain(|e| !e.value.eq_ignore_ascii_case(&mine.email));
                 crate::db::contacts::upsert_contact(conn, &mine)
             }
         }
@@ -579,7 +693,16 @@ fn contact_from_card(conn: &Connection, book: i64, href: &str, card: &vcard::Car
             set_fields(&mut mine, &led, photo, book, href, &now);
             crate::db::contacts::upsert_contact(conn, &mine)
         }
-        (None, Some(other)) if other.book_id.is_some() || !writable => Ok(()),
+        (None, Some(other)) if other.book_id.is_some() || !writable => {
+            // Google's: the card's first address no contact has goes first
+            // (one person's address another person of the book has too).
+            // CardDAV's go by their first address only.
+            let Some(free) = all.then(|| free_address(conn, &f.emails)).transpose()?.flatten() else { return Ok(()) };
+            let led = led_by(f, &free, true);
+            let mut c = Contact { id: uuid::Uuid::new_v4().to_string(), email: free, source: "carddav".into(), created_at: now.clone(), ..Contact::default() };
+            set_fields(&mut c, &led, photo, book, href, &now);
+            crate::db::contacts::upsert_contact(conn, &c)
+        }
         (None, Some(other)) => {
             let led = led_by(f, &other.email, all);
             take_over(conn, other, &led, photo, book, href, &now)
@@ -1145,6 +1268,12 @@ impl CalDavAccounts {
         if !can_write {
             return Err(EditError::ReadOnly);
         }
+        // Refused before anything is written: a card left on the server
+        // would come back as a second one when the user tries again.
+        let check = fields.clone();
+        if !db::pool::with_user_db(&self.pool, user, move |c| would_get_contact(c, book, &check)).await.map_err(internal)? {
+            return Err(EditError::Invalid("Another contact already has this address".into()));
+        }
         let (row, password) = self.edit_session(user, source).await?;
         let session = self.session_for(&row, &password);
         let uid = uuid::Uuid::new_v4().to_string();
@@ -1189,6 +1318,10 @@ impl CalDavAccounts {
         // (what they saw); on a card changed elsewhere meanwhile only that is
         // written, the rest stays as the server has it now.
         let had = vcard::parse(&raw).map(|c| c.fields.cleaned());
+        let fields = match &had {
+            Some(h) => fields.spelled_as(h),
+            None => fields,
+        };
         let r = self
             .write_card(user, &session, &t, raw, etag, |raw| {
                 let target = match (&had, vcard::parse(raw)) {
