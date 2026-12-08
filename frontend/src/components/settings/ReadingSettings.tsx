@@ -52,6 +52,10 @@ export function ReadingSettings() {
     layout.setReadingPane("right");
     layout.setConversationView(true);
     layout.setMarkReadDelay(0);
+    if (prefs?.after_delete === "list") {
+      useUiStore.getState().setAfterDelete("next");
+      updatePrefs.mutate({ after_delete: "next" });
+    }
     if (prefs?.archive_by_year === false) updatePrefs.mutate({ archive_by_year: true });
     if (prefs?.light_emails_dark && prefs.light_emails_dark !== "dim") updatePrefs.mutate({ light_emails_dark: "dim" });
     setEmailDim(DEFAULT_EMAIL_DIM);
@@ -182,6 +186,22 @@ export function ReadingSettings() {
             value={String(prefs.mark_read_delay ?? 0)}
             options={markReadOptions}
             onChange={(v) => layout.setMarkReadDelay(Number(v))}
+          />
+        </SettingsRow>
+        <SettingsRow id="setting-after-delete" label={t("afterDelete")} description={t("afterDeleteDescription")}>
+          <SegmentedControl
+            ariaLabel={t("afterDelete")}
+            value={prefs.after_delete === "list" ? "list" : "next"}
+            options={[
+              { value: "next", label: t("afterDeleteNext") },
+              { value: "list", label: t("afterDeleteList") },
+            ]}
+            onChange={(v) => {
+              const choice = v === "list" ? "list" : "next";
+              // At once on this device; saved with the account for the others.
+              useUiStore.getState().setAfterDelete(choice);
+              updatePrefs.mutate({ after_delete: choice });
+            }}
           />
         </SettingsRow>
       </SettingsSection>

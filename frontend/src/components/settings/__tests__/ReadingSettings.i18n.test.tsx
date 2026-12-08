@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { renderWithIntl } from "@/test/intl";
 import { ReadingSettings } from "../ReadingSettings";
@@ -31,6 +31,23 @@ describe("settings in Swedish", () => {
     expect(screen.getByText("5 s")).toBeDefined();
     expect(screen.getByText("Aldrig")).toBeDefined();
     expect(screen.getByText("Visa arkivet per år")).toBeDefined();
+  });
+
+  it("after Delete or Junk: the next message by default, or back to the list", () => {
+    renderWithIntl(<ReadingSettings />);
+    const group = screen.getByRole("group", { name: "After Delete or Junk" });
+    const option = (name: string) => within(group).getByRole("button", { name });
+    expect(option("Open next message").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(option("Return to message list"));
+    expect(updatePrefs).toHaveBeenLastCalledWith({ after_delete: "list" });
+    expect(useUiStore.getState().afterDelete).toBe("list");
+    useUiStore.getState().setAfterDelete("next");
+  });
+
+  it("after Delete or Junk in Swedish", () => {
+    renderWithIntl(<ReadingSettings />, { locale: "sv" });
+    expect(screen.getByText("Efter Radera eller Skräppost")).toBeDefined();
+    expect(screen.getByText("Tillbaka till meddelandelistan")).toBeDefined();
   });
 
   it("archive by year is on by default and switches off", () => {

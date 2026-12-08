@@ -27,6 +27,11 @@ pub const DEFAULT_SENDER_IMAGES: &str = "contacts,bimi";
 const META_SENDER_IMAGES: &str = "display.sender_images";
 const META_LIST_AVATARS_PHONE: &str = "display.list_avatars_phone";
 const META_LIST_AVATARS_WIDE: &str = "display.list_avatars_wide";
+/// What the reader shows after Delete or Junk (Settings → Reading): the next
+/// message ("next") or the message list ("list"). In `user_meta`.
+pub const AFTER_DELETE_CHOICES: &[&str] = &["next", "list"];
+pub const DEFAULT_AFTER_DELETE: &str = "next";
+const META_AFTER_DELETE: &str = "display.after_delete";
 
 /// Checks a sender image source list ("" = none) and returns it in canonical order.
 fn normalize_sender_images(value: &str) -> Result<String, String> {
@@ -61,6 +66,9 @@ fn with_meta(conn: &Connection, mut prefs: DisplayPreferences) -> Result<Display
         .unwrap_or_else(|| DEFAULT_SENDER_IMAGES.to_string());
     prefs.list_avatars_phone = meta_get(conn, META_LIST_AVATARS_PHONE)?.is_none_or(|v| v != "0");
     prefs.list_avatars_wide = meta_get(conn, META_LIST_AVATARS_WIDE)?.is_some_and(|v| v == "1");
+    prefs.after_delete = meta_get(conn, META_AFTER_DELETE)?
+        .filter(|v| AFTER_DELETE_CHOICES.contains(&v.as_str()))
+        .unwrap_or_else(|| DEFAULT_AFTER_DELETE.to_string());
     Ok(prefs)
 }
 
@@ -136,6 +144,9 @@ pub struct DisplayPreferences {
     /// layouts (default off).
     pub list_avatars_phone: bool,
     pub list_avatars_wide: bool,
+    /// After Delete or Junk in the reader: "next" opens the next message,
+    /// "list" goes back to the message list (see AFTER_DELETE_CHOICES).
+    pub after_delete: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -187,6 +198,8 @@ pub struct UpdateDisplayPreferences {
     pub list_avatars_phone: Option<bool>,
     #[serde(default)]
     pub list_avatars_wide: Option<bool>,
+    #[serde(default)]
+    pub after_delete: Option<String>,
 }
 
 fn deserialize_animation_mode_field<'de, D>(
@@ -272,6 +285,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 sender_images: String::new(),
                 list_avatars_phone: true,
                 list_avatars_wide: false,
+                after_delete: String::new(),
             })
         },
     );
@@ -310,6 +324,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             sender_images: String::new(),
             list_avatars_phone: true,
             list_avatars_wide: false,
+            after_delete: String::new(),
         }),
         Err(e) => Err(format!("Failed to get display preferences: {e}")),
     }?;
@@ -511,6 +526,12 @@ pub fn update_preferences(
 
     // Kept in user_meta (checked before anything is written).
     let sender_images = data.sender_images.as_deref().map(normalize_sender_images).transpose()?;
+    if let Some(v) = data.after_delete.as_deref() {
+        if !AFTER_DELETE_CHOICES.contains(&v) {
+            return Err(format!("Invalid after_delete: {v}"));
+        }
+        meta_set(conn, META_AFTER_DELETE, v)?;
+    }
     if let Some(v) = &sender_images {
         meta_set(conn, META_SENDER_IMAGES, v)?;
     }
@@ -1311,5 +1332,18 @@ mod tests {
         assert!(set(UpdateDisplayPreferences { sender_images: Some("contacts,clearbit".into()), ..Default::default() }).is_err());
         assert_eq!(get_preferences(&conn).unwrap().sender_images, "contacts,gravatar,favicon", "a rejected value changes nothing");
         assert_eq!(set(UpdateDisplayPreferences { sender_images: Some(String::new()), ..Default::default() }).unwrap().sender_images, "", "none");
+    }
+
+    #[test]
+    fn after_delete_defaults_to_next_and_is_kept_in_user_meta() {
+        let conn = crate::db::pool::open_test_db();
+        assert_eq!(get_preferences(&conn).unwrap().after_delete, "next", "opens the next message, as before");
+        let set = |v: &str| update_preferences(&conn, &UpdateDisplayPreferences { after_delete: Some(v.into()), ..Default::default() });
+        assert_eq!(set("list").unwrap().after_delete, "list");
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { theme: Some("dark".into()), ..Default::default() }).unwrap();
+        assert_eq!(prefs.after_delete, "list", "other updates leave it alone");
+        assert!(set("previous").is_err());
+        assert_eq!(get_preferences(&conn).unwrap().after_delete, "list", "a rejected value changes nothing");
+        assert_eq!(set("next").unwrap().after_delete, "next");
     }
 }

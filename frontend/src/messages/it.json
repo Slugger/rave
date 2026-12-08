@@ -149,6 +149,10 @@
       "markRead": "Segna come letto",
       "markReadDescription": "Quando un messaggio aperto viene segnato come letto. Se passi oltre prima, resta da leggere.",
       "markReadOnOpen": "All'apertura",
+      "afterDelete": "Dopo Elimina o Spam",
+      "afterDeleteDescription": "Cosa mostra il lettore quando elimini il messaggio aperto o lo segni come spam, anche con una scorciatoia da tastiera.",
+      "afterDeleteNext": "Apri il messaggio successivo",
+      "afterDeleteList": "Torna all'elenco dei messaggi",
       "quickFilters": "Filtri rapidi",
       "quickFiltersDescription": "I pulsanti Da leggere, Speciali e Allegati sopra l'elenco dei messaggi e i risultati di ricerca. Scegli quali mostrare, oppure nascondi la riga. Salvato con il tuo account.",
       "quickFilterChips": "Pulsanti mostrati",
@@ -1003,6 +1007,11 @@
         "label": "Segna come letto",
         "description": "Quando un messaggio aperto viene segnato come letto",
         "keywords": "da leggere, letto, ritardo"
+      },
+      "afterDelete": {
+        "label": "Dopo Elimina o Spam",
+        "description": "Apri il messaggio successivo o torna all'elenco",
+        "keywords": "elimina, spam, posta indesiderata, successivo, elenco, chiudi"
       },
       "quickFilters": {
         "label": "Filtri rapidi",

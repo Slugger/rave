@@ -149,6 +149,10 @@
       "markRead": "Als gelesen markieren",
       "markReadDescription": "Wann eine geöffnete Nachricht als gelesen markiert wird. Wechselst du vorher weiter, bleibt sie ungelesen.",
       "markReadOnOpen": "Beim Öffnen",
+      "afterDelete": "Nach Löschen oder Spam",
+      "afterDeleteDescription": "Was die Leseansicht zeigt, nachdem du die geöffnete Nachricht löschst oder als Spam markierst, auch per Tastenkürzel.",
+      "afterDeleteNext": "Nächste Nachricht öffnen",
+      "afterDeleteList": "Zurück zur Nachrichtenliste",
       "quickFilters": "Schnellfilter",
       "quickFiltersDescription": "Die Schaltflächen Ungelesen, Markiert und Anhänge über der Nachrichtenliste und den Suchergebnissen. Wähle, welche angezeigt werden, oder blende die Zeile aus. Wird mit deinem Konto gespeichert.",
       "quickFilterChips": "Angezeigte Schaltflächen",
@@ -1003,6 +1007,11 @@
         "label": "Als gelesen markieren",
         "description": "Wann eine geöffnete Nachricht als gelesen markiert wird",
         "keywords": "ungelesen, gesehen, Verzögerung"
+      },
+      "afterDelete": {
+        "label": "Nach Löschen oder Spam",
+        "description": "Nächste Nachricht öffnen oder zur Liste zurückkehren",
+        "keywords": "löschen, spam, junk, nächste, liste, schließen"
       },
       "quickFilters": {
         "label": "Schnellfilter",

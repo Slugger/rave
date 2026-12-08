@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiPut } from "@/lib/api";
 import { useServerCapability } from "@/hooks/usePgp";
 import type { AnimationMode } from "@/lib/motion/config";
-import type { ReadingPanePosition } from "@/stores/useUiStore";
+import type { AfterDelete, ReadingPanePosition } from "@/stores/useUiStore";
 import type { ReaderSwipeAction, SwipeAction } from "@/lib/swipe";
 import type { ShortcutPresetId } from "@/lib/shortcuts/presets";
 
@@ -51,6 +51,8 @@ export interface DisplayPreferences {
   /** Sender circles in the message list: phones (default on), wider layouts (default off). */
   list_avatars_phone?: boolean;
   list_avatars_wide?: boolean;
+  /** After Delete or Junk in the reader: open the next message (default) or return to the list. */
+  after_delete?: AfterDelete;
 }
 
 interface UpdateDisplayPreferences {
@@ -85,6 +87,7 @@ interface UpdateDisplayPreferences {
   sender_images?: string;
   list_avatars_phone?: boolean;
   list_avatars_wide?: boolean;
+  after_delete?: AfterDelete;
 }
 
 /** Tabs shown next to Mail on phones until the user chooses (Settings › Mobile). */

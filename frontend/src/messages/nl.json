@@ -149,6 +149,10 @@
       "markRead": "Markeren als gelezen",
       "markReadDescription": "Wanneer een geopend bericht als gelezen wordt gemarkeerd. Ga je eerder verder, dan blijft het ongelezen.",
       "markReadOnOpen": "Bij openen",
+      "afterDelete": "Na Verwijderen of Spam",
+      "afterDeleteDescription": "Wat de leesweergave toont nadat je het geopende bericht verwijdert of als spam markeert, ook met een sneltoets.",
+      "afterDeleteNext": "Volgend bericht openen",
+      "afterDeleteList": "Terug naar de berichtenlijst",
       "quickFilters": "Snelfilters",
       "quickFiltersDescription": "De knoppen Ongelezen, Met ster en Bijlagen boven de berichtenlijst en de zoekresultaten. Kies welke worden getoond, of verberg de rij. Opgeslagen bij je account.",
       "quickFilterChips": "Getoonde knoppen",
@@ -1003,6 +1007,11 @@
         "label": "Markeren als gelezen",
         "description": "Wanneer een geopend bericht als gelezen wordt gemarkeerd",
         "keywords": "ongelezen, gelezen, vertraging"
+      },
+      "afterDelete": {
+        "label": "Na Verwijderen of Spam",
+        "description": "Volgend bericht openen of terug naar de lijst",
+        "keywords": "verwijderen, ongewenst, spam, volgende, lijst, sluiten"
       },
       "quickFilters": {
         "label": "Snelfilters",

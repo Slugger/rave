@@ -293,6 +293,33 @@ export function useUpdateFlags() {
   });
 }
 
+/** Why the open message leaves the list: Delete or Junk follow Settings → Reading. */
+export type Removal = "delete" | "junk";
+
+/**
+ * The open message is leaving the list (moved or deleted). Normally the next
+ * message opens (or the previous one at the end); after Delete or Junk with
+ * "Return to message list" chosen, nothing is selected, so phones show the
+ * list again and split views keep the list with no message open.
+ */
+export function selectAfterRemoval(queryClient: QueryClient, folder: string, uid: number, removal?: Removal): void {
+  const { selectedMessageUid, selectMessage, afterDelete } = useUiStore.getState();
+  if (selectedMessageUid !== uid) return;
+  if (removal && afterDelete === "list") {
+    selectMessage(null);
+    return;
+  }
+  const prev = queryClient.getQueryData<InfiniteData<MessagesResponse>>(shownListKey(folder));
+  if (!prev) {
+    selectMessage(null);
+    return;
+  }
+  const allMessages = prev.pages.flatMap((p) => p.messages);
+  const idx = allMessages.findIndex((m) => m.uid === uid);
+  const nextMsg = allMessages[idx + 1] ?? allMessages[idx - 1] ?? null;
+  selectMessage(nextMsg?.uid ?? null);
+}
+
 export function useMoveMessage() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -304,6 +331,8 @@ export function useMoveMessage() {
       fromFolder: string;
       toFolder: string;
       uid: number;
+      /** Set for Delete (to Trash) and Junk: Settings → Reading's "After Delete or Junk" applies. */
+      removal?: Removal;
     }) =>
       // new_uid: the message's UID in the destination (null if it could not be found),
       // used to undo the move.
@@ -312,20 +341,8 @@ export function useMoveMessage() {
         to_folder: resolveFolderId(queryClient, toFolder),
         uid,
       }),
-    onMutate: async ({ fromFolder, toFolder, uid }) => {
-      // Auto-advance: if the moved message is selected, select the next (or previous) message.
-      const { selectedMessageUid, selectMessage } = useUiStore.getState();
-      if (selectedMessageUid === uid) {
-        const prev = queryClient.getQueryData<InfiniteData<MessagesResponse>>(shownListKey(fromFolder));
-        if (prev) {
-          const allMessages = prev.pages.flatMap((p) => p.messages);
-          const idx = allMessages.findIndex((m) => m.uid === uid);
-          const nextMsg = allMessages[idx + 1] ?? allMessages[idx - 1] ?? null;
-          selectMessage(nextMsg?.uid ?? null);
-        } else {
-          selectMessage(null);
-        }
-      }
+    onMutate: async ({ fromFolder, toFolder, uid, removal }) => {
+      selectAfterRemoval(queryClient, fromFolder, uid, removal);
 
       // Cancel in-flight fetches so they don't overwrite our optimistic update.
       await Promise.all([
@@ -408,19 +425,7 @@ export function useDeleteMessage() {
     mutationFn: ({ folder, uid }: { folder: string; uid: number }) =>
       apiDelete(`/messages/${encodeURIComponent(resolveFolderId(queryClient, folder))}/${uid}`),
     onMutate: async ({ folder, uid }) => {
-      // Auto-advance: if the deleted message is selected, select the next (or previous) message.
-      const { selectedMessageUid, selectMessage } = useUiStore.getState();
-      if (selectedMessageUid === uid) {
-        const prev = queryClient.getQueryData<InfiniteData<MessagesResponse>>(shownListKey(folder));
-        if (prev) {
-          const allMessages = prev.pages.flatMap((p) => p.messages);
-          const idx = allMessages.findIndex((m) => m.uid === uid);
-          const nextMsg = allMessages[idx + 1] ?? allMessages[idx - 1] ?? null;
-          selectMessage(nextMsg?.uid ?? null);
-        } else {
-          selectMessage(null);
-        }
-      }
+      selectAfterRemoval(queryClient, folder, uid, "delete");
 
       // Optimistic removal from cache.
       await queryClient.cancelQueries({ queryKey: ["messages", folder] });

@@ -149,6 +149,10 @@
       "markRead": "Marcar como lida",
       "markReadDescription": "Quando uma mensagem aberta é marcada como lida. Se você passar para outra antes disso, ela continua não lida.",
       "markReadOnOpen": "Ao abrir",
+      "afterDelete": "Depois de Excluir ou Spam",
+      "afterDeleteDescription": "O que o leitor mostra quando você exclui a mensagem aberta ou a marca como spam, também com um atalho de teclado.",
+      "afterDeleteNext": "Abrir a próxima mensagem",
+      "afterDeleteList": "Voltar à lista de mensagens",
       "quickFilters": "Filtros rápidos",
       "quickFiltersDescription": "Os botões Não lidas, Com estrela e Anexos acima da lista de mensagens e dos resultados da busca. Escolha quais aparecem ou oculte a linha. Salvo com sua conta.",
       "quickFilterChips": "Botões exibidos",
@@ -1003,6 +1007,11 @@
         "label": "Marcar como lida",
         "description": "Quando uma mensagem aberta é marcada como lida",
         "keywords": "não lida, vista, atraso"
+      },
+      "afterDelete": {
+        "label": "Depois de Excluir ou Spam",
+        "description": "Abrir a próxima mensagem ou voltar à lista",
+        "keywords": "excluir, apagar, spam, lixo eletrônico, próxima, lista, fechar"
       },
       "quickFilters": {
         "label": "Filtros rápidos",

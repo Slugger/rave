@@ -149,6 +149,10 @@
       "markRead": "Mark as read",
       "markReadDescription": "When an opened message is marked as read. Moving on before then leaves it unread.",
       "markReadOnOpen": "On open",
+      "afterDelete": "After Delete or Junk",
+      "afterDeleteDescription": "What the reader shows once you delete the open message or mark it as junk, also with a keyboard shortcut.",
+      "afterDeleteNext": "Open next message",
+      "afterDeleteList": "Return to message list",
       "quickFilters": "Quick filters",
       "quickFiltersDescription": "Unread, Starred and Attachments chips above the message list and over search results. Choose which chips are shown, or hide the row. Saved with your account.",
       "quickFilterChips": "Chips shown",
@@ -1003,6 +1007,11 @@
         "label": "Mark as read",
         "description": "When an opened message is marked as read",
         "keywords": "unread, seen, delay"
+      },
+      "afterDelete": {
+        "label": "After Delete or Junk",
+        "description": "Open the next message or return to the list",
+        "keywords": "delete, junk, spam, next, list, advance, close"
       },
       "quickFilters": {
         "label": "Quick filters",

@@ -149,6 +149,10 @@
       "markRead": "Markera som läst",
       "markReadDescription": "När ett öppnat meddelande markeras som läst. Går du vidare innan dess förblir det oläst.",
       "markReadOnOpen": "När det öppnas",
+      "afterDelete": "Efter Radera eller Skräppost",
+      "afterDeleteDescription": "Vad läsfönstret visar när du raderar det öppna meddelandet eller markerar det som skräppost, även med ett kortkommando.",
+      "afterDeleteNext": "Öppna nästa meddelande",
+      "afterDeleteList": "Tillbaka till meddelandelistan",
       "quickFilters": "Snabbfilter",
       "quickFiltersDescription": "Knapparna Olästa, Stjärnmärkta och Bilagor ovanför meddelandelistan och sökresultaten. Välj vilka som visas, eller dölj raden. Sparas med ditt konto.",
       "quickFilterChips": "Knappar som visas",
@@ -1003,6 +1007,11 @@
         "label": "Markera som läst",
         "description": "När ett öppnat meddelande markeras som läst",
         "keywords": "oläst, läst, fördröjning"
+      },
+      "afterDelete": {
+        "label": "Efter Radera eller Skräppost",
+        "description": "Öppna nästa meddelande eller gå tillbaka till listan",
+        "keywords": "radera, ta bort, skräppost, spam, nästa, lista, stäng"
       },
       "quickFilters": {
         "label": "Snabbfilter",

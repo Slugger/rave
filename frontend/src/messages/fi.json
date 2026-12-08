@@ -149,6 +149,10 @@
       "markRead": "Merkitse luetuksi",
       "markReadDescription": "Milloin avattu viesti merkitään luetuksi. Jos siirryt eteenpäin ennen sitä, viesti jää lukemattomaksi.",
       "markReadOnOpen": "Avattaessa",
+      "afterDelete": "Poiston tai roskapostin jälkeen",
+      "afterDeleteDescription": "Mitä lukunäkymä näyttää, kun poistat avoimen viestin tai merkitset sen roskapostiksi, myös pikanäppäimellä.",
+      "afterDeleteNext": "Avaa seuraava viesti",
+      "afterDeleteList": "Palaa viestiluetteloon",
       "quickFilters": "Pikasuodattimet",
       "quickFiltersDescription": "Lukemattomat-, Tähdelliset- ja Liitteet-painikkeet viestiluettelon ja hakutulosten yläpuolella. Valitse, mitkä näytetään, tai piilota rivi. Tallennetaan tiliisi.",
       "quickFilterChips": "Näytettävät painikkeet",
@@ -1003,6 +1007,11 @@
         "label": "Merkitse luetuksi",
         "description": "Milloin avattu viesti merkitään luetuksi",
         "keywords": "lukematon, nähty, viive"
+      },
+      "afterDelete": {
+        "label": "Poiston tai roskapostin jälkeen",
+        "description": "Avaa seuraava viesti tai palaa luetteloon",
+        "keywords": "poista, roskaposti, spam, seuraava, luettelo, sulje"
       },
       "quickFilters": {
         "label": "Pikasuodattimet",

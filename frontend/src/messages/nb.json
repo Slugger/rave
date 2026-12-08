@@ -149,6 +149,10 @@
       "markRead": "Merk som lest",
       "markReadDescription": "Når en åpnet melding merkes som lest. Går du videre før det, forblir den ulest.",
       "markReadOnOpen": "Ved åpning",
+      "afterDelete": "Etter Slett eller Søppelpost",
+      "afterDeleteDescription": "Hva leseruten viser når du sletter den åpne meldingen eller merker den som søppelpost, også med en hurtigtast.",
+      "afterDeleteNext": "Åpne neste melding",
+      "afterDeleteList": "Tilbake til meldingslisten",
       "quickFilters": "Hurtigfiltre",
       "quickFiltersDescription": "Knappene Uleste, Stjernemerket og Vedlegg over meldingslisten og søkeresultatene. Velg hvilke som vises, eller skjul raden. Lagres med kontoen din.",
       "quickFilterChips": "Knapper som vises",
@@ -1003,6 +1007,11 @@
         "label": "Merk som lest",
         "description": "Når en åpnet melding merkes som lest",
         "keywords": "ulest, sett, forsinkelse"
+      },
+      "afterDelete": {
+        "label": "Etter Slett eller Søppelpost",
+        "description": "Åpne neste melding eller gå tilbake til listen",
+        "keywords": "slett, søppelpost, spam, neste, liste, lukk"
       },
       "quickFilters": {
         "label": "Hurtigfiltre",

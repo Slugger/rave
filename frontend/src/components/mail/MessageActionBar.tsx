@@ -26,6 +26,7 @@ import {
   useUpdateFlags,
   useMoveMessage,
   useDeleteMessage,
+  type Removal,
 } from "@/hooks/useMessages";
 import { MoveToFolderMenu } from "./MoveToFolderMenu";
 import { TagPicker } from "./TagPicker";
@@ -231,12 +232,12 @@ export function MessageActionBar() {
    * Move right away (so you can go through mail quickly) and offer Undo, which
    * moves the message back using its new UID in the destination.
    */
-  const moveWithUndo = (toFolder: string, label: string) => {
+  const moveWithUndo = (toFolder: string, label: string, removal?: Removal) => {
     if (!data) return;
     const uid = data.uid;
     const folder = activeFolder;
     moveMessage.mutate(
-      { fromFolder: folder, toFolder, uid },
+      { fromFolder: folder, toFolder, uid, removal },
       {
         onSettled: () => setActionFeedback(null),
         onSuccess: (res) => {
@@ -262,12 +263,14 @@ export function MessageActionBar() {
     if (!data) return;
     setActionFeedback("delete");
     if (activeFolder !== "Trash") {
-      moveWithUndo("Trash", tt("movedToTrash"));
+      moveWithUndo("Trash", tt("movedToTrash"), "delete");
       return;
     }
     // Deleting from Trash is permanent, so it still waits a moment for Undo.
     const uid = data.uid;
     const folder = activeFolder;
+    // "Return to message list": back at once; Undo leaves the message in the list.
+    if (useUiStore.getState().afterDelete === "list") useUiStore.getState().selectMessage(null);
     let cancelled = false;
     const undo = () => { cancelled = true; setActionFeedback(null); };
     rememberUndo(undo);
@@ -303,7 +306,7 @@ export function MessageActionBar() {
     const sender = data.from_address;
     reportSpam.mutate({ folder, uid });
     try {
-      await moveMessage.mutateAsync({ fromFolder: folder, toFolder: spamFolder, uid });
+      await moveMessage.mutateAsync({ fromFolder: folder, toFolder: spamFolder, uid, removal: "junk" });
     } catch (error) {
       toast.error(tt("failed", { error: error instanceof Error ? error.message : String(error) }));
       return;

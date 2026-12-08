@@ -93,6 +93,9 @@ More in [attachment search](attachment-search.md).
   list's header (on phones, of the top bar) so the list does not move. On a phone the circle
   flips round to a check.
 - A long subject in the reading pane is cut at two lines; a click or tap unfolds it.
+- After Delete or Junk the reader opens the next message, or with Settings → Reading → *After
+  Delete or Junk* set to *Return to message list*, goes back to the list with nothing open (also
+  for keyboard shortcuts and deleting for good from Trash). Undo works either way.
 - [Keyboard shortcuts](keyboard-shortcuts.md) in three sets, like Outlook on the web offers:
   Gmail's (the default), Outlook's or Thunderbird's, or none. `?` shows the keys of the set in use.
 - Light and dark themes in seven colour palettes (Rave, Nordic, Forest, Ocean, Rosé, Graphite and

@@ -22,6 +22,10 @@ version may change configuration or behaviour. Details of each change are in
   `UnsetEnvironment=` in `rave.service`). An other account of that login for the very mailbox it
   is handed on to (`MAIL_PROXY_USER`) would fetch every message into itself: Rave switches its
   receiving off at start and greys the switch out; sending and its addresses stay.
+- **After Delete or Junk** (Settings → Reading): open the next message (as before) or return to
+  the message list with nothing open; for Delete and Junk from the reader, their keyboard
+  shortcuts and deleting for good from Trash. Saved with the account (`after_delete` in the
+  display preferences).
 
 ### Changed
 

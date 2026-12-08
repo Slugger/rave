@@ -89,6 +89,12 @@ export function PreferencesLoader() {
     if (markReadDelay !== undefined) useUiStore.getState().setMarkReadDelay(markReadDelay);
   }, [markReadDelay]);
 
+  // After Delete or Junk: the next message or the list.
+  const afterDelete = data?.after_delete;
+  useEffect(() => {
+    useUiStore.getState().setAfterDelete(afterDelete === "list" ? "list" : "next");
+  }, [afterDelete]);
+
   // Sender circles in the message list (phones on, wider layouts off by default).
   const listAvatarsPhone = data?.list_avatars_phone;
   const listAvatarsWide = data?.list_avatars_wide;

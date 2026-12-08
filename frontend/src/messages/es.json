@@ -149,6 +149,10 @@
       "markRead": "Marcar como leído",
       "markReadDescription": "Cuándo se marca como leído un mensaje abierto. Si pasas a otro antes, sigue sin leer.",
       "markReadOnOpen": "Al abrir",
+      "afterDelete": "Después de Eliminar o Spam",
+      "afterDeleteDescription": "Lo que muestra el lector cuando eliminas el mensaje abierto o lo marcas como spam, también con un atajo de teclado.",
+      "afterDeleteNext": "Abrir el siguiente mensaje",
+      "afterDeleteList": "Volver a la lista de mensajes",
       "quickFilters": "Filtros rápidos",
       "quickFiltersDescription": "Los botones No leídos, Destacados y Adjuntos encima de la lista de mensajes y de los resultados de búsqueda. Elige cuáles se muestran u oculta la fila. Se guarda con tu cuenta.",
       "quickFilterChips": "Botones mostrados",
@@ -1003,6 +1007,11 @@
         "label": "Marcar como leído",
         "description": "Cuándo se marca como leído un mensaje abierto",
         "keywords": "no leído, visto, retraso"
+      },
+      "afterDelete": {
+        "label": "Después de Eliminar o Spam",
+        "description": "Abrir el siguiente mensaje o volver a la lista",
+        "keywords": "eliminar, borrar, spam, correo no deseado, siguiente, lista, cerrar"
       },
       "quickFilters": {
         "label": "Filtros rápidos",

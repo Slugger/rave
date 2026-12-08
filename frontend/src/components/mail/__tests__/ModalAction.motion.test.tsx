@@ -56,6 +56,8 @@ const {
   mockUseMessage,
   mockBulkUids,
   mockMove,
+  mockMoveMutate,
+  mockDeleteMutate,
 } = vi.hoisted(() => ({
   mockUiState: {
     effectiveAnimationMode: "medium" as "rich" | "medium" | "subtle" | "off",
@@ -69,6 +71,8 @@ const {
     setSearchActive: vi.fn(),
     setShortcutsOpen: vi.fn(),
     clearBulkSelection: vi.fn(),
+    afterDelete: "next" as "next" | "list",
+    selectMessage: vi.fn(),
   },
   mockComposeState: {
     isOpen: true,
@@ -113,6 +117,8 @@ const {
   },
   mockUseMessage: vi.fn(),
   mockMove: vi.fn(async (args: unknown) => { void args; return {}; }),
+  mockMoveMutate: vi.fn(),
+  mockDeleteMutate: vi.fn(),
   mockBulkUids: [101, 102] as number[],
 }));
 
@@ -221,8 +227,8 @@ vi.mock("@/hooks/useSnooze", () => ({
 vi.mock("@/hooks/useMessages", () => ({
   useMessage: mockUseMessage,
   useUpdateFlags: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(async () => ({})) }),
-  useMoveMessage: () => ({ mutate: vi.fn(), mutateAsync: mockMove }),
-  useDeleteMessage: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(async () => ({})) }),
+  useMoveMessage: () => ({ mutate: mockMoveMutate, mutateAsync: mockMove }),
+  useDeleteMessage: () => ({ mutate: mockDeleteMutate, mutateAsync: vi.fn(async () => ({})) }),
   useBulkUpdateFlags: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(async () => ({ failed_uids: [] })) }),
   useBulkMoveMessages: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(async () => ({ failed_uids: [] })) }),
   useBulkDeleteMessages: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(async () => ({ failed_uids: [] })) }),
@@ -330,13 +336,44 @@ describe("Modal and action motion transitions", () => {
     setMessage();
     const { rerender } = render(<MessageActionBar />);
     fireEvent.click(screen.getByRole("button", { name: /mark as junk/i }));
-    await waitFor(() => expect(mockMove).toHaveBeenCalledWith({ fromFolder: "INBOX", toFolder: "Junk", uid: 1 }));
+    // Junk follows Settings → Reading's "After Delete or Junk".
+    await waitFor(() => expect(mockMove).toHaveBeenCalledWith({ fromFolder: "INBOX", toFolder: "Junk", uid: 1, removal: "junk" }));
     mockUiState.activeFolder = "Junk";
     rerender(<MessageActionBar />);
     fireEvent.click(screen.getByRole("button", { name: /^not junk$/i }));
     await waitFor(() => expect(mockMove).toHaveBeenCalledWith({ fromFolder: "Junk", toFolder: "INBOX", uid: 1 }));
     mockUiState.activeFolder = "INBOX";
   });
+  it("Delete marks the move as a removal, so After Delete or Junk applies", () => {
+    mockMoveMutate.mockClear();
+    mockUiState.activeFolder = "INBOX";
+    setMessage();
+    render(<MessageActionBar />);
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+    expect(mockMoveMutate).toHaveBeenCalledWith({ fromFolder: "INBOX", toFolder: "Trash", uid: 1, removal: "delete" }, expect.anything());
+  });
+
+  it("deleting for good from Trash returns to the list at once when chosen, and still waits for Undo", () => {
+    vi.useFakeTimers();
+    try {
+      mockDeleteMutate.mockClear();
+      mockUiState.selectMessage.mockClear();
+      mockUiState.activeFolder = "Trash";
+      mockUiState.afterDelete = "list";
+      setMessage();
+      render(<MessageActionBar />);
+      fireEvent.click(screen.getByRole("button", { name: /delete permanently/i }));
+      expect(mockUiState.selectMessage).toHaveBeenCalledWith(null);
+      expect(mockDeleteMutate).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(5000);
+      expect(mockDeleteMutate).toHaveBeenCalledWith({ folder: "Trash", uid: 1 }, expect.anything());
+    } finally {
+      vi.useRealTimers();
+      mockUiState.activeFolder = "INBOX";
+      mockUiState.afterDelete = "next";
+    }
+  });
+
   it("applies ComposeDialog modal transitions and send-state feedback for non-off modes", () => {
     mockUiState.effectiveAnimationMode = "medium";
     mockComposeState.isOpen = true;

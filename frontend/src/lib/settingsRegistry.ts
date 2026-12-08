@@ -184,6 +184,7 @@ export const SETTINGS_INDEX: IndexDef[] = [
   { tab: "reading", id: "setting-archive-by-year", key: "archiveByYear" },
   { tab: "reading", id: "setting-darken-light-emails", key: "darkenLightEmails" },
   { tab: "reading", id: "setting-mark-read", key: "markRead" },
+  { tab: "reading", id: "setting-after-delete", key: "afterDelete" },
   { tab: "reading", id: "setting-quick-filters", key: "quickFilters" },
   { tab: "reading", id: "setting-sender-images", key: "senderImages" },
   { tab: "reading", id: "setting-list-avatars", key: "listAvatars" },

@@ -16,6 +16,9 @@ function isPhoneWidth(): boolean {
 
 export type ReadingPanePosition = "right" | "bottom" | "off";
 
+/** What the reader shows after Delete or Junk (Settings → Reading). */
+export type AfterDelete = "next" | "list";
+
 interface PersistedSettings {
   sidebarWidth: number;
   messageListWidth: number;
@@ -113,6 +116,8 @@ export interface UiState {
   conversationView: boolean;
   /** Seconds before an opened message is marked read: 0 = when opened, -1 = never. */
   markReadDelay: number;
+  /** After Delete or Junk in the reader (account setting): open the next message or go back to the list. */
+  afterDelete: AfterDelete;
   /** Sender circles in the message list (account setting): phones, wider layouts. */
   listAvatarsPhone: boolean;
   listAvatarsWide: boolean;
@@ -177,6 +182,7 @@ export interface UiState {
   setReadingPane: (position: ReadingPanePosition) => void;
   setConversationView: (on: boolean) => void;
   setMarkReadDelay: (seconds: number) => void;
+  setAfterDelete: (choice: AfterDelete) => void;
   setListAvatars: (phone: boolean, wide: boolean) => void;
   setDensity: (density: "compact" | "comfortable") => void;
   setTheme: (theme: ThemeMode) => void;
@@ -229,6 +235,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
   lastReadingPane: initial.lastReadingPane,
   conversationView: initial.conversationView,
   markReadDelay: 0,
+  afterDelete: "next",
   listAvatarsPhone: true,
   listAvatarsWide: false,
   density: "comfortable",
@@ -308,6 +315,7 @@ export const useUiStore: UseBoundStore<StoreApi<UiState>> = create<UiState>((set
     set({ conversationView: on });
   },
   setMarkReadDelay: (seconds) => set({ markReadDelay: seconds }),
+  setAfterDelete: (choice) => set({ afterDelete: choice }),
   setListAvatars: (phone, wide) => set({ listAvatarsPhone: phone, listAvatarsWide: wide }),
   setDensity: (density) => set({ density }),
   setTheme: (theme) => set({ theme }),

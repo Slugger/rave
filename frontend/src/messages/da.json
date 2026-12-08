@@ -149,6 +149,10 @@
       "markRead": "Markér som læst",
       "markReadDescription": "Hvornår en åbnet besked markeres som læst. Går du videre før da, forbliver den ulæst.",
       "markReadOnOpen": "Ved åbning",
+      "afterDelete": "Efter Slet eller Spam",
+      "afterDeleteDescription": "Hvad læseruden viser, når du sletter den åbne besked eller markerer den som spam, også med en genvejstast.",
+      "afterDeleteNext": "Åbn næste besked",
+      "afterDeleteList": "Tilbage til beskedlisten",
       "quickFilters": "Hurtigfiltre",
       "quickFiltersDescription": "Knapperne Ulæste, Stjernemarkeret og Vedhæftede filer over beskedlisten og søgeresultaterne. Vælg hvilke der vises, eller skjul rækken. Gemmes med din konto.",
       "quickFilterChips": "Viste knapper",
@@ -1003,6 +1007,11 @@
         "label": "Markér som læst",
         "description": "Hvornår en åbnet besked markeres som læst",
         "keywords": "ulæst, læst, set, forsinkelse"
+      },
+      "afterDelete": {
+        "label": "Efter Slet eller Spam",
+        "description": "Åbn næste besked eller gå tilbage til listen",
+        "keywords": "slet, spam, uønsket, næste, liste, luk"
       },
       "quickFilters": {
         "label": "Hurtigfiltre",
