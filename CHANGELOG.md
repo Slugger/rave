@@ -6,6 +6,19 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.9.1] – 2026-12-08
+
+Contacts without an email address, AI agents that can work with contacts and change events,
+emptying the trash in one go, and service notifications that show who they are from.
+
+### Upgrading
+
+- Migration V106 runs by itself (contacts may now be without an address). Google Contacts and
+  CardDAV contacts that have only a phone number come in at the next sync.
+- **AI agents (MCP)**: the new scopes (`contacts.read`, `contacts.write`, `settings.read`) are not
+  added to existing tokens. Make a new token in Settings → AI agents to use the new tools.
+- **Proxmox/LXC**: `rave-admin update --file <package>` installs a package you built yourself.
+
 ### Added
 
 - **AI agents (MCP): contacts, changing events, deleting tasks, reading settings**
@@ -71,25 +84,25 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
-- **Empty trash / Empty spam**: only the flagged trash or spam folder (or a plain Trash, Spam or
-  Junk when none is flagged) can be emptied; the button hides while the list is narrowed, the
-  dialog names the folder and count and waits for the server, and the demo locks it. Deleting for
-  good falls back to `EXPUNGE` when a server refuses `UID EXPUNGE`.
-- **AI agents (MCP)**: `create_contact` and `update_contact` no longer remove another contact
-  that has the same address (also one of a read-only address book); they are refused (409
-  `CONTACT_ADDRESS_TAKEN`). `update_event` and `delete_event` no longer refuse nearly every
-  Google and Microsoft event (judged by the calendar's own organizer mark), and refuse
-  `following`/`all` when any occurrence of the series is a meeting. Deleted events, tasks and
-  contacts are named in the activity log; contact entries are capped.
+- **Deleting for good** falls back to `EXPUNGE` when a server refuses `UID EXPUNGE` (the refusal
+  was silently ignored and the messages stayed, flagged deleted).
 - **Contacts**: the contact form no longer replaces a contact of an address book that has the
   address it saves (409 `CONTACT_ADDRESS_TAKEN`; Rave's own still gives way), and refuses a new
   address with a line break. vCard export escapes addresses; re-importing a file with cards
   without an address no longer duplicates them, and a nameless contact no longer gets its
   phone, company or address as its name after an export and import or a CardDAV round trip.
-- **Relay-sender avatars**: a sender name that changes length when lower-cased (such as the
-  Kelvin sign) no longer fails `GET /api/relay-senders`; long names are clipped (and stored
-  sender names capped at 512 characters), Junk and Trash no longer count, and one scan runs
-  per user at a time.
+- Sender names are stored at most 512 characters long.
+
+### Thanks
+
+- Peter Meiser ([@meiser79](https://github.com/meiser79)) for Empty trash / Empty spam (#8) and
+  `rave-admin update --file` (#10).
+- Derek Battams ([@Slugger](https://github.com/Slugger)) for ignoring the stack's local Compose
+  override (#9).
+
+If Rave is useful to you, the best help is telling someone who might need it, or opening an issue
+when something doesn't work for you. Bug reports from setups other than mine are what make it
+better.
 
 ## [0.9.0] – 2026-12-08
 
