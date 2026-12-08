@@ -82,7 +82,7 @@ describe("sidebar tags", () => {
     jobs.current = [{ id: "j", state: "running", title: "Projects", done: 10, total: 40 }];
     render(<TagSection />);
     expect(screen.getByText("Projects: 10 of 40")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Manage tags…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Manage tags" }));
     expect(useUiStore.getState().viewMode).toBe("settings");
     expect(useUiStore.getState().settingsTab).toBe("tags");
   });

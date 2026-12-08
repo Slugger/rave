@@ -226,13 +226,6 @@ export function TagSection() {
         </button>
       )}
 
-      <button
-        type="button"
-        onClick={openSettings}
-        className="rounded-md px-3 py-1 text-left text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-      >
-        {t("manageLink")}
-      </button>
 
       {/* Inline create form */}
       <AnimatePresence initial={false}>

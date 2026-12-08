@@ -1058,6 +1058,19 @@ export function FolderTree() {
           </div>
         )}
 
+        {/* New folder, right under the folders */}
+        <div className="px-1 pb-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="w-full justify-start gap-2 text-muted-foreground hover:text-foreground"
+            onClick={() => setCreateDialogOpen(true)}
+          >
+            <FolderPlus className="size-4" />
+            {t("newFolder")}
+          </Button>
+        </div>
+
         {/* Saved searches */}
         <SavedSearchSection />
 
@@ -1067,15 +1080,6 @@ export function FolderTree() {
 
       {/* New folder button + settings + mailbox space */}
       <div className="border-t border-sidebar-border p-2">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="w-full justify-start gap-2 text-muted-foreground hover:text-foreground"
-          onClick={() => setCreateDialogOpen(true)}
-        >
-          <FolderPlus className="size-4" />
-          {t("newFolder")}
-        </Button>
         <Button
           variant="ghost"
           size="sm"
