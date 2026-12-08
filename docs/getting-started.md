@@ -17,7 +17,10 @@ docker compose up -d
 ./rave-stack adduser you@example.com  # asks for a password (10+ characters)
 ```
 
-Open `http://127.0.0.1:3001` on that machine and sign in. For other devices, put it behind HTTPS:
+Open `http://127.0.0.1:3001` on that machine and sign in. Without the `adduser` line, Rave shows
+*Create the first administrator* instead, which asks for the setup code Rave printed at start
+(`docker compose logs rave | grep -A4 'first-run setup'`); see
+[first-run setup](configuration.md#first-run-setup). For other devices, put it behind HTTPS:
 your own reverse proxy ([examples](reverse-proxy.md)), or the bundled Caddy with
 `docker compose --profile caddy up -d` (ports 80 and 443 open, DNS pointing at the host).
 
@@ -49,8 +52,9 @@ $EDITOR .env                          # IMAP_HOST, SMTP_HOST
 docker compose up -d
 ```
 
-It answers on `http://127.0.0.1:3001`. `.env.example` sets `ENVIRONMENT=production`, whose cookies
-need HTTPS; for a quick test over plain HTTP set `ENVIRONMENT=development`. People sign in with
+It answers on `http://127.0.0.1:3001`. Its cookies are `Secure` when the browser comes over HTTPS
+and plain over HTTP (`COOKIE_SECURE=auto`), so a quick test over plain HTTP works as it is; with an
+https `WEBAUTHN_RP_ORIGIN` they are always `Secure`. People sign in with
 their own mail login. Attachment search needs a Tika server
 ([attachment search](attachment-search.md)); [existing mail server](mail-server.md)
 lists what your mail server adds (IMAP NOTIFY, ManageSieve, LMTP). On a Virtualmin server, run it with

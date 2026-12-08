@@ -190,7 +190,9 @@ case $RAVE_HTTPS in
     ;;
   none)
     RAVE_HOST=0.0.0.0
-    ENVIRONMENT=development
+    # Plain cookies over http by themselves (COOKIE_SECURE=auto, an http
+    # WEBAUTHN_RP_ORIGIN); production keeps cross-origin requests out.
+    ENVIRONMENT=production
     TRUSTED=${RAVE_TRUSTED_PROXIES:-127.0.0.1/32}
     URL="http://$RAVE_DOMAIN:$RAVE_PORT"
     ;;

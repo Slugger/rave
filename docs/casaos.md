@@ -23,22 +23,31 @@ press *Install*.
      → *OK*.
    - **ZimaOS:** the **+** next to *Apps* → *Install Custom App* → *YAML* (top right) → paste the
      file.
-3. In the **rave** service, set `RAVE_ADMINS` to your login (`admin`, or an address such as
-   `you@example.com`) and `RAVE_ADMIN_PASSWORD` to its password, 10 characters or more.
-4. Press *Install*. The first start pulls three images (about 900 MB) and takes a minute or two.
+3. Press *Install*. The first start pulls three images (about 900 MB) and takes a minute or two.
 
-The first start creates that user, while Rave has no users yet; later changes to
-`RAVE_ADMIN_PASSWORD` do nothing. If you left the defaults, the login is `admin` and the password
-`change-me-now`: change it right away in Settings → My account → Security.
+There is nothing to fill in first: no user and no default password. You make the first
+administrator in the browser.
 
 ## First steps
 
-1. Open Rave from the dashboard (`http://<your server's address>:3011`) and sign in.
-2. Add your mail accounts: Settings → My account → Accounts → *Add account*. A Gmail
+1. Open Rave from the dashboard (`http://<your server's address>:3011`). With no users yet it
+   shows **Create the first administrator**.
+2. Find the **setup code** in Rave's log. Rave prints it when it starts, between the lines
+   `Rave first-run setup`:
+   - **CasaOS:** the app's menu → *Settings*, the *Terminal and Logs* icon at the top → *Logs*.
+   - **ZimaOS:** the app's menu → *Logs*.
+   - **A shell on the host:** `docker logs rave 2>&1 | grep -A4 'first-run setup'`.
+
+   Copy the code into the page, choose a login (`admin`, or an address such as
+   `you@example.com`) and a password, and press *Create administrator*. Then sign in with them.
+   The code changes when Rave restarts, works only while Rave has no users, and the page is gone
+   for good once the administrator exists. It keeps someone else on your network from claiming
+   a fresh install first: they would need your server's log too.
+3. Add your mail accounts: Settings → My account → Accounts → *Add account*. A Gmail
    [app password](https://myaccount.google.com/apppasswords) works straight away; see
    [other accounts](other-accounts.md) for *Sign in with Google* and *Sign in with Microsoft*.
    Under *Existing mail*, choose how much of the old mail to bring in.
-3. More people: Settings → Administration → Users. Before that page opens, an administrator
+4. More people: Settings → Administration → Users. Before that page opens, an administrator
    needs two-step verification (an authenticator app, under Settings → My account → Security).
    On a home network you can set `RAVE_ADMIN_REQUIRE_2FA=false` instead.
 
@@ -59,16 +68,25 @@ connected accounts. Uninstalling keeps these folders unless you tick *Delete use
 
 ## HTTPS and use from outside
 
-Over plain http the app runs with `ENVIRONMENT=development`, so the browser keeps Rave's sign-in
-cookie without HTTPS. Passkeys, push notifications and installing Rave as an app need HTTPS. For
-those, and before you open Rave to the internet:
+The app runs with `COOKIE_SECURE=auto`: over plain http on the LAN the sign-in cookie is a plain
+one, so the browser keeps it, and over https it is `Secure`, so the browser never sends it over
+plain http ([details](configuration.md#cookies-over-http-and-https)). Passkeys, push
+notifications and installing Rave as an app need HTTPS. For those, and before you open Rave to
+the internet:
 
 1. Put an HTTPS reverse proxy in front of port 3011, such as Nginx Proxy Manager, Caddy or Traefik
-   (all available as CasaOS apps; [examples](reverse-proxy.md)).
-2. In the rave service, set `ENVIRONMENT=production`. For passkeys, also set
-   `WEBAUTHN_RP_ID=mail.example.com` and `WEBAUTHN_RP_ORIGIN=https://mail.example.com`.
+   (all available as CasaOS apps; [examples](reverse-proxy.md)). Nothing to change in Rave for
+   the cookies: the proxy's `X-Forwarded-Proto: https` (or the page's own https address) makes
+   them `Secure`.
+2. For passkeys, set `WEBAUTHN_RP_ID=mail.example.com` and
+   `WEBAUTHN_RP_ORIGIN=https://mail.example.com` in the rave service. With an https
+   `WEBAUTHN_RP_ORIGIN` every cookie is `Secure`, so sign in through the proxy's address from
+   then on, not over http on port 3011.
 
-Never use `ENVIRONMENT=development` on a port that the internet can reach.
+Up to 0.10 the app ran with `ENVIRONMENT=development` for plain http and created the first
+administrator from `RAVE_ADMINS` and `RAVE_ADMIN_PASSWORD`. An install made then keeps its users
+and settings; you can set `ENVIRONMENT=production` and remove `RAVE_ADMIN_PASSWORD`. Keep
+`RAVE_ADMINS`: there it is what makes your administrator one.
 
 ## Updating
 

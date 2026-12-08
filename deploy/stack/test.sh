@@ -83,6 +83,7 @@ RAVE_DOMAIN=localhost
 RAVE_PORT=$PORT
 # Plain http in the test, so no Secure cookies.
 RAVE_ENVIRONMENT=development
+RAVE_COOKIE_SECURE=false
 # The fake provider: plain IMAP on a private address and port 31143.
 FETCH_ALLOW_PLAIN_IMAP=true
 FETCH_ALLOW_PRIVATE_HOSTS=true

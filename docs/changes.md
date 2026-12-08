@@ -12,6 +12,20 @@ branch (search index, sync, sessions, UI and ports of oxi fixes), and two securi
 
 *Server side*
 
+- **First-run setup** ([configuration.md](configuration.md#first-run-setup)): `GET /api/setup`
+  tells the sign-in page whether the server has a user directory that lists nobody;
+  `POST /api/setup` (`code`, `login`, `password`; CSRF header, rate-limited per address) adds the
+  first user through `USER_DIRECTORY_COMMAND` with the setup code printed in the log at start
+  (about 99 bits, new on every start, compared in constant time). The user list is read again
+  under a lock before the addition, so concurrent requests make one administrator; afterwards
+  `DATA_DIR/first-admin.json` closes the page for good (`410 SETUP_CLOSED`). That login is an
+  administrator while `RAVE_ADMINS` is empty (`AppConfig::is_admin`); with `RAVE_ADMINS` set only a
+  login it names can be made (`SETUP_LOGIN_NOT_ADMIN`). Off in `DEMO_MODE`.
+- **`COOKIE_SECURE`** ([configuration.md](configuration.md#cookies-over-http-and-https)): `auto`
+  (default), `true`, `false`, in place of `ENVIRONMENT` for the `Secure` flag of every cookie
+  (`routes::SecureCookies`): with `auto` any sign of https (an https `WEBAUTHN_RP_ORIGIN`,
+  `X-Forwarded-Proto`/`Forwarded: proto=https`, an https `Origin` or `Referer`) makes it `Secure`;
+  headers only ever add the flag.
 - **Passkeys for two-step verification** ([features.md](features.md#two-step-verification-and-passkeys)):
   a second kind of passkey, asked for after the password like TOTP (webauthn-rs `SecurityKey`,
   user verification preferred, no PRF), in its own table `mfa_second_factor_keys` (V092). The

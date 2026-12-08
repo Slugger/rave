@@ -10,9 +10,22 @@ version may change configuration or behaviour. Details of each change are in
 
 - **CasaOS and ZimaOS app** ([deploy/casaos](deploy/casaos/docker-compose.yml),
   [docs](docs/casaos.md)): Rave, Dovecot and Tika as one app for the CasaOS/ZimaOS dashboard,
-  on port 3011 over plain http on the LAN, with the first administrator created from
-  `RAVE_ADMINS` and `RAVE_ADMIN_PASSWORD` on the first start (no shell needed). Tested on
-  CasaOS 0.4.15 and ZimaOS 1.8.1.
+  on port 3011 over plain http on the LAN; the first administrator is made on the first-run page
+  (no shell needed, no default password). Tested on CasaOS 0.4.15 and ZimaOS 1.8.1.
+- **First-run setup** ([docs](docs/configuration.md#first-run-setup)): on a server with a user
+  directory and no users yet, the web app shows *Create the first administrator* instead of the
+  sign-in. It needs the setup code Rave prints in its log at start (new on every start), works
+  only while the user list is empty (two requests at once make one administrator), adds the user
+  through `USER_DIRECTORY_COMMAND` as Administration → Users does, and closes for good afterwards
+  (`DATA_DIR/first-admin.json`). The login made there is an administrator while `RAVE_ADMINS` is
+  empty. Never in the demo. `rave-stack adduser` and `rave-admin adduser` work as before.
+- **`COOKIE_SECURE`** (`auto`, the default, `true` or `false`; [docs](docs/configuration.md#cookies-over-http-and-https)):
+  the cookies' `Secure` flag is its own setting. `auto` makes every cookie Rave sets (sign-in,
+  session, the OAuth nonces) `Secure` when the browser came over https (`WEBAUTHN_RP_ORIGIN` is
+  https, `X-Forwarded-Proto`/`Forwarded` says so, or the page's `Origin`/`Referer` is https), and
+  leaves it off on plain http, so a LAN address over http no longer needs
+  `ENVIRONMENT=development`. Headers only ever add the flag. The log says at start which mode is
+  in effect.
 
 ### Fixed
 
@@ -22,6 +35,10 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- **`ENVIRONMENT` no longer decides whether cookies are `Secure`** (`COOKIE_SECURE` does; see
+  Added). `ENVIRONMENT=production` now only keeps cross-origin requests out, and is what every
+  real install should use, also over plain http on a LAN. Installs that reach Rave only over
+  https and want the flag whatever their proxy sends can set `COOKIE_SECURE=true`.
 - **The demo mailbox has more HTML mail**: 20 recent messages of the usual kinds (newsletters,
   receipts, shipping updates, invitations, security mail, product news, a dark and an adaptive
   marketing mail, code-review notifications, travel bookings) and HTML meeting invitations, with

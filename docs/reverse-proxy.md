@@ -8,7 +8,7 @@ only allow the parts below on a secure origin.
 | Installing Rave as an app (PWA) | Service workers only run on HTTPS (or `localhost`). |
 | Push notifications | Web Push needs a service worker. |
 | Passkeys | WebAuthn needs a secure origin that matches `WEBAUTHN_RP_ORIGIN`. |
-| Session cookies | With `ENVIRONMENT=production` (recommended) they are `Secure`, which browsers drop over plain HTTP. |
+| Session cookies | `Secure` over HTTPS (`COOKIE_SECURE=auto`: the proxy's `X-Forwarded-Proto: https`, the page's https `Origin`, or an https `WEBAUTHN_RP_ORIGIN`), so the browser never sends them over plain HTTP. See [cookies](configuration.md#cookies-over-http-and-https). |
 
 What the proxy must do:
 

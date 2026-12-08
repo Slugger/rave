@@ -70,8 +70,11 @@ services:
       # responder (fetching itself needs no login with LMTP).
       BACKGROUND_WATCH: "true"
       # --- Web -------------------------------------------------------------
-      # production: Secure cookies, which need HTTPS (or http://localhost).
+      # production: no cross-origin requests.
       ENVIRONMENT: ${RAVE_ENVIRONMENT:-production}
+      # auto: Secure cookies, as WEBAUTHN_RP_ORIGIN below is https (they need
+      # HTTPS, or http://localhost); false only for a test over plain http.
+      COOKIE_SECURE: ${RAVE_COOKIE_SECURE:-auto}
       # Forwarded client addresses are believed from these (the reverse proxy
       # or Caddy reach Rave from a Docker network).
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}

@@ -31,7 +31,8 @@ The essentials:
 | `CUSTOM_SERVERS_ALLOW_PLAIN_IMAP` | `false`  | With `ALLOW_CUSTOM_MAIL_SERVERS`: also allow plain (unencrypted) IMAP to a custom server. Off, such a sign-in is refused (403): the password would cross the network in the clear. The configured server uses `TLS_ENABLED` as set |
 | `SESSION_TIMEOUT_HOURS`      | `24`          | Session expiry in hours                                                        |
 | `STATIC_DIR`                 | `./static`    | Frontend static files directory                                                |
-| `ENVIRONMENT`                | `development` | `production` marks session cookies `Secure` and refuses cross-origin requests: use it behind HTTPS. Over plain HTTP the browser drops those cookies, so `development` is what makes a quick test work |
+| `ENVIRONMENT`                | `development` | `production` refuses cross-origin requests (no permissive CORS): use it for every real install. It no longer decides the cookies' `Secure` flag (it did up to 0.10): `COOKIE_SECURE` does |
+| `COOKIE_SECURE`              | `auto`        | The `Secure` flag on every cookie Rave sets (sign-in, session, the OAuth nonce of connected accounts and Google Calendar). `auto`: `Secure` when the browser reached Rave over https, so plain http on a LAN address works without `ENVIRONMENT=development`; see [Cookies over http and https](#cookies-over-http-and-https). `true`: always (a browser then keeps no sign-in over plain http). `false`: never, not even over https; only for something in front of Rave that needs it. Any other value stops Rave at start; the log says at start which mode is in effect |
 | `WEBAUTHN_RP_ORIGIN`         | none          | WebAuthn relying party origin (e.g. `https://box.example.com`); must match exactly |
 | `SIEVE_HOST`                 | none          | ManageSieve server hostname; when set, filters are also pushed as Sieve scripts |
 | `SIEVE_PORT`                 | `4190`        | ManageSieve server port                                                        |
@@ -42,8 +43,8 @@ The essentials:
 | `PASSWORD_CHANGE_COMMAND`    | none          | Helper program that changes mailbox passwords; enables Settings → Security → Password |
 | `PASSWORD_MIN_LENGTH`        | `8`           | Minimum length of a new password                                              |
 | `PASSWORD_CHANGE_TIMEOUT_SECS` | `10`        | Seconds the password helper (and the user directory helper) may run before it is killed |
-| `USER_DIRECTORY_COMMAND`     | none          | User directory helper (list, add, reset, disable, enable users); enables Settings → Administration → Users for `RAVE_ADMINS`. Also changes passwords when `PASSWORD_CHANGE_COMMAND` is unset |
-| `RAVE_ADMINS`                | none          | Administrators: logins, comma-separated (case does not matter). Only settable here, never from the web |
+| `USER_DIRECTORY_COMMAND`     | none          | User directory helper (list, add, reset, disable, enable users); enables Settings → Administration → Users for `RAVE_ADMINS`, and the [first-run setup](#first-run-setup) while it lists nobody. Also changes passwords when `PASSWORD_CHANGE_COMMAND` is unset |
+| `RAVE_ADMINS`                | none          | Administrators: logins, comma-separated (case does not matter). Only settable here; the web adds no administrator except the first one, once, on the [first-run setup](#first-run-setup) page, and that one only while `RAVE_ADMINS` is empty |
 | `RAVE_ADMIN_REQUIRE_2FA`     | `true`        | Administrators need two-step verification (an authenticator app or a passkey) before any admin route answers them (403 `ADMIN_2FA_REQUIRED`, also for re-authentication). Operators who reach Rave only on a private network may set it to `false`: then it is only recommended |
 | `LOGIN_CASE`                 | `exact`       | How Rave names the data directory of a login (two-step verification, passkeys, settings, the search index). Sign-in finds a person's directory whatever the case they type, in both modes, so another spelling never reaches the mailbox without its second factor; a new directory is named by the lower-case login. `exact`: a directory made earlier under another spelling (by older versions, which kept `Anna@` and `anna@` apart) stays where it is. `lower`: it is moved to the lower-case name at that person's next sign-in. When two directories could be the login's (or the one of the spelling typed lacks the two-step verification of another), sign-in is refused with `ACCOUNT_NEEDS_ADMIN` and the directories are logged: remove or merge the extra one (`rav-email-server user-dir <login>` shows which one sign-in uses). The login sent to the mail server is the one typed (without spaces around it), or, with `USER_DIRECTORY_COMMAND`, the one the directory lists, in its spelling. Logins are compared in Unicode lower case (`ÖRJAN@` is `örjan@`). See [One data directory per person](#one-data-directory-per-person). Any other value stops Rave at start |
 | `LOGIN_REQUIRE_ADDRESS`      | `false`       | Logins must be full addresses (`local@domain`); anything else is refused before the mail server is asked (400 `LOGIN_NOT_ADDRESS`). Set it when the mail server also accepts a bare name for an address (Dovecot's `auth_default_realm`) and there is no user directory: see [One data directory per person](#one-data-directory-per-person). The Docker stack and the LXC install leave it `false` (their users may be bare names, and their Dovecot has no default realm); set it there in `.env` (stack) or under your settings in `/etc/rave/rave.env` (LXC) when every user is a full address |
@@ -160,6 +161,64 @@ The session itself must also have gone through two-step verification:
 signed in with the password and a factor (or a passwordless passkey with
 passkey-only on), or stepped up by the re-authentication with one;
 otherwise the admin calls answer `REAUTH_REQUIRED`.
+
+### First-run setup
+
+On a server with a user directory and no users at all, the web app shows
+*Create the first administrator* instead of the sign-in: a setup code, a
+login (an address such as `you@example.com`, or a short name such as
+`admin` unless `LOGIN_REQUIRE_ADDRESS` is set), and a password by the
+usual rules (`PASSWORD_MIN_LENGTH`), twice. The user is added through
+`USER_DIRECTORY_COMMAND` as *Add user* does (with the stack's helper that
+is Dovecot's passwd file, as `rave-stack adduser` writes it), signs in
+next, and is an administrator. This is for installs without a shell, such
+as [CasaOS and ZimaOS](casaos.md); `rave-stack adduser` and
+`rave-admin adduser` work as before.
+
+- **The setup code** is printed in Rave's log when it starts (and again the
+  first time the page is asked for), as plain lines and as the
+  `setup_code` field of a log entry: `docker logs rave` (or `podman logs`),
+  `journalctl -u rave`, or the app's log in CasaOS and ZimaOS. So someone
+  who finds a fresh install on the network cannot take it: they would also
+  need to read its log. It is 20 random characters (about 99 bits),
+  changes on every start, is compared in constant time, and the page is
+  rate-limited per address like the sign-in.
+- **Only while the user list is empty**, read again under a lock just
+  before the user is added: two requests at once make one administrator,
+  the other is told to sign in.
+- **Once only.** Afterwards `DATA_DIR/first-admin.json` closes the page for
+  good, even if every user is removed later; a server found with users
+  writes it too. It names the administrator the page made.
+- **Who is administrator.** The login made on the page is an administrator
+  as long as `RAVE_ADMINS` is empty. Once `RAVE_ADMINS` is set it alone
+  decides (include that login to keep them). With `RAVE_ADMINS` set before
+  the first start, the page only makes one of the logins it names.
+- Never in `DEMO_MODE`, and not without `USER_DIRECTORY_COMMAND`.
+
+## Cookies over http and https
+
+Rave's cookies are `HttpOnly` where scripts need not read them and always
+`SameSite=Strict` (the OAuth nonce cookies `Lax`, so they come back with the
+provider's redirect). Whether they are also `Secure`, so the browser never
+sends them over plain http, is `COOKIE_SECURE`. With `auto` (the default)
+a cookie is `Secure` when anything says the browser came over https:
+`WEBAUTHN_RP_ORIGIN` starts with `https://` (then every cookie is), the
+proxy sends `X-Forwarded-Proto: https` or `Forwarded: proto=https`, or the
+page's `Origin` or `Referer` is https. Only a request with none of these
+(plain http straight to Rave, or a proxy that says http) gets cookies
+without it.
+
+These headers can only add `Secure`, never take it away, so forging one
+gains nothing: it changes only the answer to the request that carries it,
+and a cookie marked `Secure` over plain http is merely not kept by that
+browser. That is also why a forwarded https from an address outside
+`TRUSTED_PROXIES` still counts (it is logged once: list the proxy there, so
+Rave sees the clients' addresses). An https request that arrives with none
+of the signs (a proxy that sends no `X-Forwarded-Proto`, on a server
+without `WEBAUTHN_RP_ORIGIN`) would get cookies without `Secure` on its
+`GET` requests; the sign-in itself is a `POST`, whose `Origin` browsers
+always send. Set `COOKIE_SECURE=true` where Rave is only ever reached over
+https and you want that to hold whatever the proxy sends.
 
 With a user directory only the logins it lists can sign in, in the spelling
 it lists them (lower case). An alias the mail server also accepts, such as

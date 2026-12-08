@@ -33,21 +33,22 @@ services:
         condition: service_healthy
       rave-tika:
         condition: service_started
-    # Creates the first administrator from RAVE_ADMINS and RAVE_ADMIN_PASSWORD
-    # while the user list is still empty (configs: rave-start.sh), then starts
-    # Rave.
+    # Locks down the data folder (configs: rave-start.sh), then starts Rave.
+    # The first administrator is made in the browser: Rave shows "Create the
+    # first administrator" while there are no users, with a setup code that
+    # it prints in this container's log.
     entrypoint: ["/bin/sh", "/stack/rave-start.sh"]
     configs:
       - source: rave-start.sh
         target: /stack/rave-start.sh
     environment:
-      # --- First sign-in --------------------------------------------------
-      RAVE_ADMINS: admin
-      RAVE_ADMIN_PASSWORD: change-me-now
-      # --- Web on the LAN -------------------------------------------------
-      # Plain http on the LAN IP needs cookies without the Secure flag:
-      # development. Behind an HTTPS reverse proxy, set production.
-      ENVIRONMENT: development
+      # --- Administrators -------------------------------------------------
+      # Empty: the login made on the first-run page is the administrator.
+      RAVE_ADMINS: ""
+      # --- Web on the LAN and behind HTTPS ---------------------------------
+      ENVIRONMENT: production
+      # auto: Secure cookies over https, not over http on the LAN.
+      COOKIE_SECURE: auto
       # Administrators need two-step verification (an authenticator app)
       # before Settings -> Administration opens.
       RAVE_ADMIN_REQUIRE_2FA: "true"
@@ -119,13 +120,10 @@ services:
       envs:
         - container: RAVE_ADMINS
           description:
-            en_US: Administrator login(s), comma-separated. The first one is created on the first start.
-        - container: RAVE_ADMIN_PASSWORD
+            en_US: Optional. Administrator logins, comma-separated. Empty, the login made on the first-run page is the administrator.
+        - container: COOKIE_SECURE
           description:
-            en_US: Password of the first administrator, used only on the first start (10+ characters). Change it afterwards in Settings -> Security.
-        - container: ENVIRONMENT
-          description:
-            en_US: development for plain http on the LAN; production behind an HTTPS reverse proxy.
+            en_US: auto marks the sign-in cookies Secure over https and not over plain http on the LAN; true always.
         - container: RAVE_ADMIN_REQUIRE_2FA
           description:
             en_US: true makes administrators set up an authenticator app before they can manage users.
@@ -199,35 +197,13 @@ networks:
 configs:
   rave-start.sh:
     content: |
-      # Rave for CasaOS: the first administrator, then Rave. No dollar
-      # signs (see the top of docker-compose.yml), and short lines: ZimaOS
-      # rewrites long ones and then cannot save the app's settings.
+      # Rave for CasaOS. No dollar signs (see the top of
+      # docker-compose.yml), and short lines: ZimaOS rewrites long ones
+      # and then cannot save the app's settings.
       #
       # CasaOS creates the app's folders world-writable; this one holds
       # the keys that decrypt connected accounts.
       chmod 0700 /data
-      cd /etc/dovecot/auth
-      if [ ! -s passwd ] &&
-        printenv RAVE_ADMINS | grep -q . &&
-        printenv RAVE_ADMIN_PASSWORD | grep -q .
-      then
-        printenv RAVE_ADMINS | cut -d, -f1 | tr -d ' \r\n' |
-          tr A-Z a-z > /tmp/first-login
-        echo "rave-casaos: no users yet; creating the administrator" \
-          `cat /tmp/first-login`
-        {
-          printf '{"op":"add","username":"'
-          cat /tmp/first-login
-          printf '","password":"'
-          printenv RAVE_ADMIN_PASSWORD | tr -d '\r\n' |
-            sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
-          printf '"}'
-        } | /app/rav-email-server user-directory passwd-file passwd ||
-          echo "rave-casaos: the first administrator could not be" \
-            "created (see above); check RAVE_ADMINS and" \
-            "RAVE_ADMIN_PASSWORD (10+ characters)"
-        rm -f /tmp/first-login
-      fi
       cd /app
       exec /app/rav-email-server
 
@@ -451,11 +427,11 @@ x-casaos:
   tips:
     before_install:
       en_US: |
-        Before you install, set RAVE_ADMINS (your login, e.g. admin or you@example.com) and RAVE_ADMIN_PASSWORD (10 or more characters) in the rave service. That user is created on the first start. Left unchanged, the login is admin with the password change-me-now: change it at once in Settings -> My account -> Security.
+        After the install, open Rave: it asks you to create the first administrator. It wants a setup code, which Rave prints in its log when it starts: open the app's log (CasaOS: the app's settings, Terminal and Logs; ZimaOS: the app's menu, Logs) and copy the code from the lines "Rave first-run setup". The code changes when Rave restarts.
 
-        Then open Rave, sign in, and add your mail accounts under Settings -> My account -> Accounts. More people: Settings -> Administration -> Users (the administrator needs an authenticator app first).
+        Then sign in and add your mail accounts under Settings -> My account -> Accounts. More people: Settings -> Administration -> Users (the administrator needs an authenticator app first).
 
-        Rave runs over plain http on the LAN (ENVIRONMENT=development). For use outside your home, put it behind an HTTPS reverse proxy and set ENVIRONMENT=production. Needs about 2 GB of free memory with attachment search.
+        Rave runs over plain http on the LAN. For use outside your home, put it behind an HTTPS reverse proxy: the sign-in cookies then become Secure by themselves (COOKIE_SECURE=auto). Needs about 2 GB of free memory with attachment search.
   website: https://rave.sensnology.se
   repo: https://github.com/henrikekblad/rave
   docs: https://rave.sensnology.se/docs/casaos

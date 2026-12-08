@@ -290,8 +290,8 @@ source after N days.
 ## HTTPS
 
 Rave must be served over HTTPS for anything but a test on `localhost`: sessions use `Secure`
-cookies (`RAVE_ENVIRONMENT=production`, the default), and the installable app, push
-notifications and passkeys need a secure origin.
+cookies (`COOKIE_SECURE=auto` with the stack's https `WEBAUTHN_RP_ORIGIN`), and the installable
+app, push notifications and passkeys need a secure origin.
 
 **Your own reverse proxy (expected).** Rave listens on `127.0.0.1:3001` (`RAVE_BIND`,
 `RAVE_PORT`). Proxy `https://<RAVE_DOMAIN>/` to it, WebSockets included;
@@ -313,8 +313,9 @@ docker compose --profile caddy up -d
 Caddy gets and renews a Let's Encrypt certificate by itself (see `Caddyfile`). Keep
 `RAVE_BIND=127.0.0.1`: Caddy reaches Rave over the Docker network.
 
-**Plain http on a LAN, for a test only:** `RAVE_ENVIRONMENT=development` and `RAVE_BIND=0.0.0.0`.
-Never on the internet: cookies are then not `Secure` and cross-origin checks are relaxed.
+**Plain http on a LAN, for a test only:** `RAVE_COOKIE_SECURE=false` and `RAVE_BIND=0.0.0.0`.
+Never on the internet: cookies are then not `Secure`. (Up to 0.10 this was
+`RAVE_ENVIRONMENT=development`, which no longer changes the cookies.)
 
 ## Several users
 
