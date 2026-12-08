@@ -38,4 +38,15 @@ async fn the_form_replaces_only_raves_own_contact_with_the_address() {
     let id = v["id"].as_str().unwrap().to_string();
     let (status, v) = send_json(app.clone(), "POST", "/api/contacts", Some(json!({ "id": id, "email": "own@example.com", "name": "Newer" }).to_string()), auth).await;
     assert_eq!(status, StatusCode::OK, "{v}");
+
+    // New addresses: none with a line break, the ones after the first plausible.
+    for body in [
+        json!({ "email": "x@example.com\r\nX-EVIL:1", "name": "X" }),
+        json!({ "email": "x@example.com", "name": "X", "emails": ["y@example.com\nX-EVIL:1"] }),
+        json!({ "email": "x@example.com", "name": "X", "emails": ["not an address"] }),
+    ] {
+        let (status, v) = send_json(app.clone(), "POST", "/api/contacts", Some(body.to_string()), auth).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {v}");
+    }
+    assert!(crate::db::contacts::get_contact_by_email(&conn, "x@example.com").unwrap().is_none());
 }

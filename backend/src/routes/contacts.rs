@@ -240,6 +240,21 @@ pub async fn save_contact(
         return Err(AppError::BadRequest("A contact needs a name, an address, a phone number or a company".to_string())
             .with_code(crate::error::codes::CONTACT_EMPTY));
     }
+    // A new address: no line breaks or other control characters in any (they
+    // would end a vCard line), and the ones after the first plausible. One the
+    // contact already has stays as it is.
+    let had: std::collections::HashSet<String> = existing
+        .iter()
+        .flat_map(|c| std::iter::once(c.email.to_lowercase()).chain(c.emails.iter().map(|e| e.value.to_lowercase())))
+        .collect();
+    for (i, e) in wanted.emails.iter().enumerate() {
+        if had.contains(&e.value.to_lowercase()) {
+            continue;
+        }
+        if e.value.chars().any(char::is_control) || (i > 0 && !db::contacts::is_plausible_address(&e.value)) {
+            return Err(AppError::BadRequest(format!("Not an email address: {}", e.value.escape_debug())));
+        }
+    }
 
     // Another contact with the main address (exactly, as the unique index
     // and the replacing upsert compare it): only one of Rave's own gives way,
@@ -639,12 +654,14 @@ pub async fn delete_contact_handler(
 // vCard import/export
 // ---------------------------------------------------------------------------
 
-/// Escape special characters in a vCard field value.
+/// Escape special characters in a vCard field value (a line break of any
+/// kind as `\n`, so a value never ends its line).
 fn vcard_escape(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace(',', "\\,")
         .replace(';', "\\;")
-        .replace('\n', "\\n")
+        .replace("\r\n", "\n")
+        .replace(['\r', '\n'], "\\n")
 }
 
 /// Serialize a Contact to vCard 3.0 format: its addresses and phone
@@ -664,9 +681,15 @@ fn contact_to_vcard(c: &Contact) -> String {
     }
     .shown_name();
     lines.push(format!("FN:{}", vcard_escape(&shown)));
-    lines.push(format!("N:{};;;;", vcard_escape(&shown)));
-    for email in std::iter::once(c.email.as_str()).chain(c.emails.iter().map(|e| e.value.as_str())).filter(|e| !e.trim().is_empty()) {
-        lines.push(format!("EMAIL:{email}"));
+    // A contact without a name has an empty N: its FN is not read back as one.
+    lines.push(format!("N:{};;;;", vcard_escape(c.name.trim())));
+    // An address with a control character in it (stored before addresses
+    // were checked) is left out: no value may end its line.
+    for email in std::iter::once(c.email.as_str())
+        .chain(c.emails.iter().map(|e| e.value.as_str()))
+        .filter(|e| !e.trim().is_empty() && !e.chars().any(char::is_control))
+    {
+        lines.push(format!("EMAIL:{}", vcard_escape(email.trim())));
     }
     for phone in c.phones.iter().filter(|p| !p.value.trim().is_empty()) {
         lines.push(format!("TEL:{}", vcard_escape(&phone.value)));
@@ -681,7 +704,7 @@ fn contact_to_vcard(c: &Contact) -> String {
     if let Some(md) = c.birthday.strip_prefix("--") {
         lines.push(format!("BDAY;X-APPLE-OMIT-YEAR=1604:1604-{md}"));
     } else if !c.birthday.is_empty() {
-        lines.push(format!("BDAY:{}", c.birthday));
+        lines.push(format!("BDAY:{}", vcard_escape(&c.birthday)));
     }
 
     lines.push("END:VCARD".to_string());
@@ -716,6 +739,8 @@ fn parse_vcards(data: &str) -> Vec<ParsedVCard> {
     let mut notes = String::new();
     let mut phones: Vec<String> = Vec::new();
     let mut group = false;
+    // The name in N ("First Last"), apart from FN.
+    let mut n_name = String::new();
 
     for line in unfolded.lines() {
         let line = line.trim();
@@ -723,6 +748,7 @@ fn parse_vcards(data: &str) -> Vec<ParsedVCard> {
         if line.eq_ignore_ascii_case("BEGIN:VCARD") {
             in_vcard = true;
             name.clear();
+            n_name.clear();
             email.clear();
             company.clear();
             notes.clear();
@@ -734,10 +760,20 @@ fn parse_vcards(data: &str) -> Vec<ParsedVCard> {
         if line.eq_ignore_ascii_case("END:VCARD") {
             // A card with an address, or without one but with a name, a
             // phone number or a company; not a contact group (Apple's).
+            // FN, else N. A card without a name has its address, company or
+            // first phone as FN (Rave's export too): that is no name.
+            let fallback = [email.trim(), company.trim(), phones.first().map_or("", |p| p.trim())].into_iter().find(|v| !v.is_empty()).unwrap_or("");
+            let name = if name.trim().is_empty() {
+                n_name.clone()
+            } else if n_name.is_empty() && name.trim() == fallback {
+                String::new()
+            } else {
+                name.clone()
+            };
             let known = !email.is_empty() || !name.trim().is_empty() || !phones.is_empty() || !company.trim().is_empty();
             if in_vcard && known && !group {
                 results.push(ParsedVCard {
-                    name: name.clone(),
+                    name,
                     email: email.clone(),
                     company: company.clone(),
                     notes: notes.clone(),
@@ -783,15 +819,12 @@ fn parse_vcards(data: &str) -> Vec<ParsedVCard> {
                     name = value;
                 }
             "N"
-                // N:Last;First;Middle;Prefix;Suffix — use FN if available, else reconstruct
-                if name.is_empty() => {
+                // N:Last;First;Middle;Prefix;Suffix — FN is used if there is one.
+                if n_name.is_empty() => {
                     let parts: Vec<&str> = value.splitn(5, ';').collect();
                     let last = parts.first().unwrap_or(&"").trim();
                     let first = parts.get(1).unwrap_or(&"").trim();
-                    let combined = format!("{first} {last}").trim().to_string();
-                    if !combined.is_empty() {
-                        name = combined;
-                    }
+                    n_name = format!("{first} {last}").trim().to_string();
                 }
             "EMAIL"
                 if email.is_empty() => {
@@ -915,24 +948,37 @@ fn phone_key(p: &str) -> String {
     format!("{plus}{}", t.chars().filter(char::is_ascii_digit).collect::<String>())
 }
 
-/// The contact an imported card is the same as: by its address; a card
-/// without one by the same name (any case) and a shared phone number among
-/// the contacts without an address (none such: a new contact).
+/// The contact an imported card is the same as: by its address. A card
+/// without one only matches a contact without one: with a name and phone
+/// numbers, the same name (any case) and a shared phone number; with a name
+/// and no phone, the same name and company; without a name (a phone number
+/// or a company), a contact without a name that has the company and every
+/// phone number of the card. None such: a new contact, so importing the same
+/// file again changes nothing.
 fn import_match(conn: &rusqlite::Connection, entry: &ParsedVCard) -> Result<Option<Contact>, String> {
     if !entry.email.is_empty() {
         return db::contacts::get_contact_by_email(conn, &entry.email);
     }
     let name = entry.name.trim();
-    let keys: Vec<String> = entry.phones.iter().map(|p| phone_key(p)).filter(|k| k.trim_start_matches('+').len() >= 3).collect();
-    if name.is_empty() || keys.is_empty() {
-        return Ok(None);
-    }
-    let sql = format!("SELECT {} FROM contacts WHERE email = '' AND name = ?1 COLLATE NOCASE ORDER BY created_at, id", db::contacts::CONTACT_SELECT_COLS);
+    let company = entry.company.trim();
+    let keys: Vec<String> = entry.phones.iter().map(|p| phone_key(p)).filter(|k| !k.trim_start_matches('+').is_empty()).collect();
+    let sql = format!(
+        "SELECT {} FROM contacts WHERE email = '' AND trim(name) = ?1 COLLATE NOCASE ORDER BY created_at, id",
+        db::contacts::CONTACT_SELECT_COLS
+    );
     let mut st = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = st.query_map([name], db::contacts::row_to_contact).map_err(|e| e.to_string())?;
     for c in rows {
         let c = c.map_err(|e| e.to_string())?;
-        if c.phones.iter().any(|p| keys.contains(&phone_key(&p.value))) {
+        let theirs: Vec<String> = c.phones.iter().map(|p| phone_key(&p.value)).collect();
+        let same = if !name.is_empty() && !keys.is_empty() {
+            keys.iter().any(|k| k.trim_start_matches('+').len() >= 3 && theirs.contains(k))
+        } else if !name.is_empty() {
+            c.company.trim().eq_ignore_ascii_case(company)
+        } else {
+            (company.is_empty() || c.company.trim().eq_ignore_ascii_case(company)) && keys.iter().all(|k| theirs.contains(k))
+        };
+        if same {
             return Ok(Some(c));
         }
     }
@@ -1073,6 +1119,41 @@ mod vcard_tests {
         assert!(contact_to_vcard(company).contains("FN:Rör AB\r\n"));
         let back = parse_vcards(&out);
         assert_eq!((back[0].name.as_str(), back[0].email.as_str(), back[0].phones.as_slice()), ("The Plumber", "", &["+46 8 555 12".to_string()][..]));
+    }
+
+    #[test]
+    fn nameless_cards_are_imported_once_and_keep_no_name() {
+        let conn = crate::db::pool::open_test_db();
+        let vcf = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Anna\r\nORG:Acme\r\nEND:VCARD\r\n\
+                   BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Anna\r\nORG:Initech\r\nEND:VCARD\r\n\
+                   BEGIN:VCARD\r\nVERSION:3.0\r\nTEL:+46 8 555\r\nEND:VCARD\r\n\
+                   BEGIN:VCARD\r\nVERSION:3.0\r\nORG:Rör AB\r\nEND:VCARD\r\n\
+                   BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Rör AB\r\nORG:Rör AB\r\nTEL:08-1\r\nEND:VCARD\r\n";
+        assert_eq!(import_vcards(&conn, vcf).unwrap(), ImportCounts { created: 5, updated: 0, skipped: 0 });
+        assert_eq!(import_vcards(&conn, vcf).unwrap(), ImportCounts { created: 0, updated: 0, skipped: 5 }, "the same file again");
+        let all = db::contacts::list_contacts(&conn, None, 10, 0).unwrap();
+        assert!(all.iter().filter(|c| c.company == "Rör AB").all(|c| c.name.is_empty()), "the company in FN is no name");
+
+        // Exported and imported again: the same contacts, still without names.
+        let out: String = all.iter().map(contact_to_vcard).collect::<Vec<_>>().join("\r\n");
+        assert!(out.contains("FN:+46 8 555\r\nN:;;;;\r\n"), "{out}");
+        assert_eq!(import_vcards(&conn, &out).unwrap(), ImportCounts { created: 0, updated: 0, skipped: 5 });
+        let back = parse_vcards(&out);
+        assert!(back.iter().filter(|c| c.name != "Anna").all(|c| c.name.is_empty()), "{:?}", back.iter().map(|c| &c.name).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn exported_addresses_and_notes_never_end_their_line() {
+        let c = Contact {
+            email: "a@example.com".into(),
+            emails: vec![Entry::from("b@example.com\r\nX-EVIL:1"), Entry::from("c;d@example.com")],
+            notes: "one\r\ntwo\rthree".into(),
+            ..Contact::default()
+        };
+        let out = contact_to_vcard(&c);
+        assert!(!out.contains("X-EVIL:1\r\n") && !out.contains("b@example.com"), "{out}");
+        assert!(out.contains("EMAIL:c\\;d@example.com\r\n") && out.contains("NOTE:one\\ntwo\\nthree\r\n"), "{out}");
+        assert_eq!(out.matches("\r\n").count() + 1, out.lines().count());
     }
 
     #[test]

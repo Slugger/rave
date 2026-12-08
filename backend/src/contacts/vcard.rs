@@ -531,13 +531,19 @@ fn read_card(lines: &[Line]) -> Card {
             _ => {}
         }
     }
+    let from_fn = !card.fields.name.is_empty();
     if card.fields.name.is_empty() {
-        card.fields.name = n_name;
+        card.fields.name = n_name.clone();
     }
     // The preferred address first, the others in their order.
     emails.sort_by_key(|(pref, _)| !*pref);
     card.fields.emails = emails.into_iter().map(|(_, a)| a).collect();
     let mut f = std::mem::take(&mut card.fields).cleaned();
+    // A card without a name has its address, company or phone as `FN` (as
+    // Rave writes one): that is no name.
+    if from_fn && n_name.is_empty() && f.name == (Fields { name: String::new(), ..f.clone() }).shown_name().trim() {
+        f.name.clear();
+    }
     // A card with absurdly many: the first ones ([`edit`] keeps the rest).
     f.emails.truncate(MAX_ENTRIES);
     f.phones.truncate(MAX_ENTRIES);
@@ -909,8 +915,15 @@ ADR;type=HOME:;;Storgatan 1;Stockholm;;111 22;Sweden\r\nNOTE:Met at the fair\\, 
         let out = new_card("u", &f, now());
         assert!(out.contains("FN:+46 8 555\r\n") && !out.contains("EMAIL"), "{out}");
         assert_eq!(parse(&out).unwrap().fields.phones, f.phones);
+        assert_eq!(parse(&out).unwrap().fields.name, "", "the phone in FN is no name");
         let f = Fields { company: "Rör AB".into(), phones: vec!["1".into()], ..Default::default() };
         assert!(new_card("u", &f, now()).contains("FN:Rör AB\r\n"));
+        assert_eq!(parse(&new_card("u", &f, now())).unwrap().fields, f.clone().cleaned(), "read back the same, without a name");
+        let f = Fields { emails: vec!["x@example.com".into()], ..Default::default() };
+        assert_eq!(parse(&new_card("u", &f, now())).unwrap().fields.name, "");
+        // A card's own FN that is not the fallback, or one with a name in N, stays.
+        let named = "BEGIN:VCARD\r\nVERSION:3.0\r\nN:AB;Rör;;;\r\nFN:Rör AB\r\nORG:Rör AB\r\nEND:VCARD\r\n";
+        assert_eq!(parse(named).unwrap().fields.name, "Rör AB");
         // Its name cleared in an edit: FN shows the phone.
         let mut want = parse(raw).unwrap().fields;
         want.name = String::new();
