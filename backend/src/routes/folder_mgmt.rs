@@ -297,4 +297,66 @@ mod tests {
         assert!(matches!(other, AppError::Coded { detail: Some(ref d), .. } if d == "NO Permission denied"));
         assert_eq!(other.status_code(), axum::http::StatusCode::INTERNAL_SERVER_ERROR);
     }
+
+    /// A subfolder is just its full name (parent, delimiter, name): the route
+    /// passes it to the server as given and caches it, for `/` and `.` servers.
+    #[tokio::test]
+    async fn create_folder_takes_a_full_subfolder_name() {
+        use crate::imap::client::mock::MockImapClient;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let session = SessionState {
+            account_id: "acc-1".to_string(),
+            email: "alice@example.com".to_string(),
+            password: crate::test_support::FAKE_PASSWORD.to_string(),
+            user_hash: crate::auth::user_data::hash_email("alice@example.com"),
+            imap_host: "imap.example.com".to_string(),
+            imap_port: 993,
+            imap_tls: true,
+            smtp_host: "smtp.example.com".to_string(),
+            smtp_port: 587,
+            smtp_tls: true,
+            last_accessed: std::time::Instant::now(),
+            timeout_override: None,
+            folder_key: [0u8; 32],
+            auth_method: Default::default(),
+        };
+        crate::auth::user_data::provision_user_data(data_dir, &session.user_hash).unwrap();
+        let pool = Arc::new(db::pool::DbPoolManager::new(
+            data_dir.to_string(),
+            4,
+            std::time::Duration::from_secs(600),
+            500,
+        ));
+        let mock = Arc::new(MockImapClient::new());
+        let imap: Arc<dyn ImapClient> = mock.clone();
+
+        // "Kvitton/Årsvis" under Projects, and Work under INBOX on a "." server.
+        for name in ["Projects/Kvitton/&AMU-rsvis", "INBOX.Work"] {
+            let response = create_folder(
+                Extension(session.clone()),
+                Extension(imap.clone()),
+                Extension(pool.clone()),
+                Json(CreateFolderRequest { name: name.to_string() }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), axum::http::StatusCode::OK);
+        }
+
+        assert_eq!(
+            *mock.created_folders.lock().unwrap(),
+            vec!["Projects/Kvitton/&AMU-rsvis".to_string(), "INBOX.Work".to_string()]
+        );
+        let cached = db::pool::with_user_db(&pool, &session.user_hash, |conn| {
+            Ok((
+                db::folders::get_folder(conn, "Projects/Kvitton/&AMU-rsvis")?.is_some(),
+                db::folders::get_folder(conn, "INBOX.Work")?.is_some(),
+            ))
+        })
+        .await
+        .unwrap();
+        assert_eq!(cached, (true, true));
+    }
 }

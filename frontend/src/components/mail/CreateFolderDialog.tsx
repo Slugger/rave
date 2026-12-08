@@ -13,12 +13,26 @@ import { createFadeSlideVariants, createScaleFadeVariants } from "@/lib/motion/v
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { useTranslations } from "@/lib/i18n";
 
+/** The folder a new subfolder goes in. */
+export interface CreateFolderParent {
+  /** The parent's full IMAP name, as the server lists it (already IMAP UTF-7). */
+  name: string;
+  /** The server's hierarchy delimiter for it (the folder list's `delimiter`). */
+  delimiter: string;
+  /** The parent's name as the folder list shows it. */
+  label: string;
+}
+
 interface CreateFolderDialogProps {
   open: boolean;
   onClose: () => void;
+  /** Create a subfolder of this folder; without it, a top-level folder. */
+  parent?: CreateFolderParent | null;
+  /** Called with the new folder's full IMAP name once it exists. */
+  onCreated?: (name: string) => void;
 }
 
-export function CreateFolderDialog({ open, onClose }: CreateFolderDialogProps) {
+export function CreateFolderDialog({ open, onClose, parent, onCreated }: CreateFolderDialogProps) {
   const t = useTranslations("folderTree");
   const tc = useTranslations("common");
   const [name, setName] = useState("");
@@ -39,20 +53,30 @@ export function CreateFolderDialog({ open, onClose }: CreateFolderDialogProps) {
     }
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A subfolder's name is one level: the delimiter would make another folder in between.
+  const hasDelimiter = !!parent && name.includes(parent.delimiter);
+
   const handleSubmit = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
       const trimmed = name.trim();
-      if (!trimmed) return;
+      if (!trimmed || hasDelimiter) return;
 
+      // The parent's name is already the server's; only the new part is encoded.
+      const full = parent
+        ? parent.name + parent.delimiter + encodeImapUtf7(trimmed)
+        : encodeImapUtf7(trimmed);
       createFolder.mutate(
-        { name: encodeImapUtf7(trimmed) },
+        { name: full },
         {
-          onSuccess: () => onClose(),
+          onSuccess: () => {
+            onCreated?.(full);
+            onClose();
+          },
         },
       );
     },
-    [name, createFolder, onClose],
+    [name, hasDelimiter, parent, createFolder, onCreated, onClose],
   );
 
   return (
@@ -84,7 +108,7 @@ export function CreateFolderDialog({ open, onClose }: CreateFolderDialogProps) {
                 className="fixed left-1/2 top-1/2 z-50 w-full max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-popover p-6 shadow-lg"
               >
                 <Dialog.Title className="mb-4 text-base font-semibold text-foreground">
-                  {t("createTitle")}
+                  {parent ? t("createInTitle", { folder: parent.label }) : t("createTitle")}
                 </Dialog.Title>
 
                 <form onSubmit={handleSubmit}>
@@ -102,6 +126,12 @@ export function CreateFolderDialog({ open, onClose }: CreateFolderDialogProps) {
                     disabled={createFolder.isPending}
                     autoComplete="off"
                   />
+
+                  {hasDelimiter && parent && (
+                    <p className="mt-2 text-sm text-destructive">
+                      {t("nameHasDelimiter", { delimiter: parent.delimiter })}
+                    </p>
+                  )}
 
                   {createFolder.isError && (
                     <p className="mt-2 text-sm text-destructive">
@@ -123,7 +153,7 @@ export function CreateFolderDialog({ open, onClose }: CreateFolderDialogProps) {
                     <Button
                       type="submit"
                       size="sm"
-                      disabled={!name.trim() || createFolder.isPending}
+                      disabled={!name.trim() || hasDelimiter || createFolder.isPending}
                     >
                       {createFolder.isPending && (
                         <Loader2 className="size-3.5 animate-spin" />

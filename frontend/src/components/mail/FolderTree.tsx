@@ -374,6 +374,10 @@ function FolderItem({
     (a) => a.toLowerCase() === "\\noselect",
   );
 
+  // Subfolders need the server's delimiter, and none under a \NoInferiors folder.
+  const canHaveSubfolders =
+    !!folder.delimiter && !folder.attributes.some((a) => a.toLowerCase() === "\\noinferiors");
+
   // Left indent: 8px base + 8px per additional depth level.
   // The chevron/spacer (24px wide) sits after this indent before the icon.
   const indentPx = 8 + depth * 8;
@@ -545,6 +549,21 @@ function FolderItem({
       folderLabel={formatFolderName(folder.name)}
       folderTotal={folder.total_count}
       onRename={onStartRename}
+      subfolderParent={
+        canHaveSubfolders && folder.delimiter
+          ? {
+              name: folder.name,
+              delimiter: folder.delimiter,
+              label: specialFolderKey(folder.name) ? formatFolderName(folder.name) : displayName,
+            }
+          : null
+      }
+      onSubfolderCreated={(name) => {
+        // Open the parent so the new folder shows, and go to it.
+        if (isCollapsed) onToggleCollapse();
+        clearSearch();
+        setActiveFolder(name);
+      }}
       onDragOver={handleDragOver}
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}

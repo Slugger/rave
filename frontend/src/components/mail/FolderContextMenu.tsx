@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence } from "framer-motion";
-import { MailOpen, Pencil, Tags, Trash2 } from "lucide-react";
+import { FolderPlus, MailOpen, Pencil, Tags, Trash2 } from "lucide-react";
 import { useDeleteFolder, useMarkAllRead } from "@/hooks/useFolders";
 import { useLongPress } from "@/hooks/useLongPress";
 import { useServerCapability } from "@/hooks/usePgp";
@@ -15,6 +15,7 @@ import { createScaleFadeVariants } from "@/lib/motion/variants";
 import { useTranslations } from "@/lib/i18n";
 import { useArchiveTagsStore } from "@/stores/useArchiveTagsStore";
 import { EmptyFolderDialog } from "./EmptyFolderDialog";
+import { CreateFolderDialog, type CreateFolderParent } from "./CreateFolderDialog";
 
 /** System folders that cannot be renamed or deleted. */
 const SYSTEM_FOLDERS = new Set([
@@ -44,6 +45,10 @@ interface FolderContextMenuProps {
   folderLabel?: string;
   folderTotal?: number;
   onRename: () => void;
+  /** Offers "New subfolder…" in this folder; null when it can have none (`\NoInferiors`). */
+  subfolderParent?: CreateFolderParent | null;
+  /** Called with a new subfolder's full name once it exists. */
+  onSubfolderCreated?: (name: string) => void;
   children: ReactNode;
   onDragOver?: (e: React.DragEvent) => void;
   onDragEnter?: (e: React.DragEvent) => void;
@@ -59,6 +64,8 @@ export function FolderContextMenu({
   folderLabel,
   folderTotal = 0,
   onRename,
+  subfolderParent,
+  onSubfolderCreated,
   children,
   onDragOver,
   onDragEnter,
@@ -73,6 +80,7 @@ export function FolderContextMenu({
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [emptyOpen, setEmptyOpen] = useState(false);
+  const [subfolderOpen, setSubfolderOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const deleteFolder = useDeleteFolder();
   const openArchiveAsTags = useArchiveTagsStore((s) => s.open);
@@ -168,6 +176,7 @@ export function FolderContextMenu({
   }, [menuPos, menuSize]);
 
   return (
+    <>
     <div
       onContextMenu={handleContextMenu}
       onDragOver={onDragOver}
@@ -222,6 +231,19 @@ export function FolderContextMenu({
           >
             <Trash2 className="size-3.5" />
             {emptyKind === "trash" ? t("emptyTrash") : t("emptySpam")}
+          </button>
+          )}
+          {subfolderParent && (
+          <button
+            type="button"
+            onClick={() => {
+              closeMenu();
+              setSubfolderOpen(true);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent active:bg-accent/70"
+          >
+            <FolderPlus className="size-3.5" />
+            {t("newSubfolder")}
           </button>
           )}
           {!isSystem && (
@@ -287,5 +309,15 @@ export function FolderContextMenu({
         />
       )}
     </div>
+    {/* Outside the row: a long press or right-click in its field must not open this menu. */}
+    {subfolderParent && (
+      <CreateFolderDialog
+        open={subfolderOpen}
+        onClose={() => setSubfolderOpen(false)}
+        parent={subfolderParent}
+        onCreated={onSubfolderCreated}
+      />
+    )}
+    </>
   );
 }

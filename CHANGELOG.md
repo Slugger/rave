@@ -8,6 +8,9 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Added
 
+- **New subfolder…** in a folder's menu (right-click, or ⋯ on the phone): creates a folder inside it
+  with the server's separator (`/` or `.`), opens the parent and goes to the new folder. Not offered
+  for `\NoInferiors` folders; a name containing the separator is refused.
 - **`rav-email-server user-reset-mail <login>`**: forgets the cached mail and the search index of a
   login whose mailbox behind the same server changed (a Dovecot proxying the login to another
   server), keeping settings, accounts and two-step verification; read again at the next sign-in.
