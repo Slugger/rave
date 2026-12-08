@@ -6,6 +6,14 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **CasaOS and ZimaOS app** ([deploy/casaos](deploy/casaos/docker-compose.yml),
+  [docs](docs/casaos.md)): Rave, Dovecot and Tika as one app for the CasaOS/ZimaOS dashboard,
+  on port 3011 over plain http on the LAN, with the first administrator created from
+  `RAVE_ADMINS` and `RAVE_ADMIN_PASSWORD` on the first start (no shell needed). Tested on
+  CasaOS 0.4.15 and ZimaOS 1.8.1.
+
 ### Fixed
 
 - A mail whose only "attachments" are the images shown in its HTML (a Content-ID in

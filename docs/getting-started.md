@@ -25,6 +25,9 @@ your own reverse proxy ([examples](reverse-proxy.md)), or the bundled Caddy with
 pieces ([Proxmox LXC](proxmox.md)); on any Debian 13 machine, `deploy/lxc/install.sh` installs
 them from Debian packages and the release tarball.
 
+**On CasaOS or ZimaOS:** the same three pieces as one app, installed from the dashboard with no
+shell: [CasaOS and ZimaOS](casaos.md).
+
 <p align="center">
   <img src="screenshots/desktop-inbox.webp" alt="Rave after sign-in, with mail in it: folders with the Inbox expanded into its accounts, the message list with quick filters, and an open message" width="100%">
 </p>
