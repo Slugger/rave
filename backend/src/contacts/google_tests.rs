@@ -37,6 +37,8 @@ struct Mock {
     expire_tokens: bool,
     /// The next this many calls answered 429.
     rate_limited: u32,
+    /// Updates answered 400 FAILED_PRECONDITION with this message.
+    refuse_update: Option<String>,
 }
 
 type Shared = Arc<Mutex<Mock>>;
@@ -135,6 +137,9 @@ async fn one(State(st): State<Shared>, headers: HeaderMap, method: Method, AxPat
     match (method.as_str(), action) {
         ("GET", "") => Json(st.person(&id)).into_response(),
         ("PATCH", "updateContact") => {
+            if let Some(m) = &st.refuse_update {
+                return (StatusCode::BAD_REQUEST, json!({ "error": { "code": 400, "status": "FAILED_PRECONDITION", "message": m } }).to_string()).into_response();
+            }
             let mut p = st.person(&id);
             if body["etag"] != p["etag"] {
                 return (
@@ -705,4 +710,126 @@ fn kinds_go_both_ways() {
     }
     let custom = kind_of(&json!({ "type": "Boat", "formattedType": "Boat" }), false);
     assert_eq!((custom.label.as_str(), type_of(&custom, false).as_str()), ("Boat", "Boat"));
+}
+
+#[tokio::test]
+async fn a_name_only_edit_of_a_taken_over_contact_sends_only_the_name() {
+    let (f, mock) = fixture(standard(), Some(ALL_SCOPES)).await;
+    // Taken over by Anna's second address, in another spelling: Rave shows
+    // the contact's own address first.
+    f.own("own-home", "Anna@Home.example", "Anna (home)", &[]).await;
+    f.on().await;
+    let home = f.db(|c| db::contacts::get_contact(c, "own-home")).await.unwrap();
+    assert_eq!(home.email, "Anna@Home.example");
+    let mut want = fields(&home);
+    want.name = "Anna A.".into();
+    f.people().update_contact(&f.pool, USER, "own-home", &want).await.unwrap();
+    let m = mock.lock().unwrap();
+    let (_, q, body) = m.calls_of("PATCH").pop().unwrap();
+    assert_eq!(q["updatePersonFields"], "names");
+    assert!(body.get("emailAddresses").is_none());
+    assert_eq!(m.person("c1")["emailAddresses"][1]["metadata"]["primary"], true, "Google's primary untouched");
+}
+
+#[tokio::test]
+async fn a_conflict_keeps_the_users_own_fields_not_googles() {
+    let (f, mock) = fixture(standard(), Some(ALL_SCOPES)).await;
+    f.own("own-bo", "bo@example.com", "Bo", &[]).await;
+    f.on().await;
+    let bo = f.db(|c| db::contacts::get_contact(c, "own-bo")).await.unwrap();
+    {
+        let mut m = mock.lock().unwrap();
+        let mut p = m.person("c2");
+        p["biographies"] = json!([{ "value": "Google's note" }]);
+        m.put("c2", p);
+    }
+    let mut want = fields(&bo);
+    want.notes = "Rave's note".into();
+    want.company = "Berg AB".into();
+    assert_eq!(f.people().update_contact(&f.pool, USER, "own-bo", &want).await.unwrap_err(), EditError::Conflict);
+    // Removed from Rave: Bo is Rave's own again with its own note (not
+    // Google's) and the change that went through.
+    f.people().set_enabled(&f.pool, USER, 1, false, false).await.unwrap();
+    let back = f.db(|c| db::contacts::get_contact(c, "own-bo")).await.unwrap();
+    assert_eq!((back.notes.as_str(), back.company.as_str()), ("Bo's own note", "Berg AB"));
+}
+
+#[tokio::test]
+async fn entries_rave_did_not_read_stay_at_google() {
+    let mut m = standard();
+    let phones: Vec<Value> = (0..vcard::MAX_ENTRIES + 5).map(|i| json!({ "value": format!("+46 {i}") })).collect();
+    m.put("c5", json!({
+        "names": [{ "displayName": "Dup" }],
+        "emailAddresses": [{ "value": "dup@example.com" }, { "value": "DUP@example.com" }, { "value": format!("{}@example.com", "x".repeat(400)) }],
+        "phoneNumbers": phones
+    }));
+    let (f, mock) = fixture(m, Some(ALL_SCOPES)).await;
+    f.on().await;
+    let dup = f.contact("dup@example.com").await.unwrap();
+    assert_eq!((dup.emails.len(), dup.phones.len()), (0, vcard::MAX_ENTRIES));
+    let mut want = fields(&dup);
+    want.emails.push(Entry::from("new@example.com"));
+    want.phones.remove(0);
+    f.people().update_contact(&f.pool, USER, &dup.id, &want).await.unwrap();
+    let m = mock.lock().unwrap();
+    let (_, _, body) = m.calls_of("PATCH").pop().unwrap();
+    let mails: Vec<&str> = body["emailAddresses"].as_array().unwrap().iter().map(|e| e["value"].as_str().unwrap()).collect();
+    assert_eq!(mails.len(), 4, "{mails:?}");
+    assert!(mails.contains(&"DUP@example.com") && mails.contains(&"new@example.com"));
+    let phones: Vec<&str> = body["phoneNumbers"].as_array().unwrap().iter().map(|e| e["value"].as_str().unwrap()).collect();
+    assert_eq!(phones.len(), vcard::MAX_ENTRIES + 4, "the removed one goes, the unread ones stay");
+    assert!(!phones.contains(&"+46 0") && phones.contains(&"+46 54"));
+}
+
+#[tokio::test]
+async fn only_a_stale_etag_is_fetched_and_tried_again() {
+    let (f, mock) = fixture(standard(), Some(ALL_SCOPES)).await;
+    f.on().await;
+    let c = f.contact("bo@example.com").await.unwrap();
+    let mut want = fields(&c);
+    // Another failed precondition is no stale etag: not fetched and tried again.
+    mock.lock().unwrap().refuse_update = Some("Contact is read-only.".into());
+    want.notes = "y".into();
+    let e = f.people().update_contact(&f.pool, USER, &c.id, &want).await.unwrap_err();
+    assert!(matches!(e, EditError::Server(_)), "{e:?}");
+    assert_eq!(mock.lock().unwrap().calls_of("GET").iter().filter(|c| c.0 == "/people/c2").count(), 0, "not fetched again");
+    assert_eq!(mock.lock().unwrap().calls_of("PATCH").len(), 1);
+    mock.lock().unwrap().refuse_update = Some("Request person.etag is different than the current person.etag. Clear local cache and get the latest person.".into());
+    assert_eq!(f.people().update_contact(&f.pool, USER, &c.id, &want).await.unwrap_err(), EditError::Conflict);
+    assert_eq!(mock.lock().unwrap().calls_of("GET").iter().filter(|c| c.0 == "/people/c2").count(), 1, "a stale one is fetched");
+}
+
+#[tokio::test]
+async fn a_photo_that_fails_waits_and_does_not_hold_up_the_others() {
+    let mut m = standard();
+    m.put("c7", json!({ "emailAddresses": [{ "value": "bad@example.com" }], "photos": [{ "url": "https://lh3.googleusercontent.com/bad" }] }));
+    let (f, _) = fixture(m, Some(ALL_SCOPES)).await;
+    f.on().await;
+    assert!(!f.contact("anna@work.example").await.unwrap().photo.is_empty());
+    let book = f.book().await;
+    let (tries, at): (i64, i64) =
+        f.db(|c| c.query_row("SELECT photo_tries, photo_retry_at FROM card_objects WHERE href = 'people/c7'", [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)).await;
+    let now = chrono::Utc::now().timestamp();
+    assert_eq!(tries, 1);
+    assert!(at > now + 3000);
+    assert!(f.db(move |c| pending_photos(c, book, 10, now)).await.is_empty(), "not tried again at once");
+    assert_eq!(f.db(move |c| pending_photos(c, book, 10, now + 8 * 24 * 3600)).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_new_contact_is_refused_before_it_is_written_and_syncs_do_not_overlap() {
+    let (f, mock) = fixture(standard(), Some(ALL_SCOPES)).await;
+    f.on().await;
+    let book = f.book().await;
+    let taken = Fields { emails: vec![Entry::from("BO@example.com")], ..Fields::default() };
+    assert!(matches!(f.people().create_contact(&f.pool, USER, book, &taken).await, Err(EditError::Invalid(_))));
+    assert!(mock.lock().unwrap().calls_of("POST").is_empty(), "nothing left at Google");
+
+    mock.lock().unwrap().calls.clear();
+    assert!(f.g.claim_contact_sync(USER, 1));
+    f.sync().await.unwrap();
+    assert!(mock.lock().unwrap().calls.is_empty(), "one sync of the account at a time");
+    f.g.release_contact_sync(USER, 1);
+    f.sync().await.unwrap();
+    assert!(!mock.lock().unwrap().calls.is_empty());
 }

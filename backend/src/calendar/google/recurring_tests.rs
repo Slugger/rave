@@ -173,6 +173,7 @@ async fn fixture() -> Fixture {
         http: reqwest::Client::new(),
         api,
         last_sync: Mutex::new(Default::default()),
+        contact_syncs: Mutex::new(Default::default()),
     };
     Fixture { _tmp: tmp, pool, g, fake }
 }

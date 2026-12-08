@@ -10,7 +10,7 @@
 //!   events expanded to instances (`singleEvents`), from a year back. Rav
 //!   asks Google for changes (no push channel), so it needs no public address.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -63,6 +63,9 @@ pub struct GoogleCalendar {
     api: String,
     /// Last sync start per user (unix seconds).
     last_sync: Mutex<HashMap<String, i64>>,
+    /// (user, account) whose Google Contacts sync is running
+    /// (`contacts::google`: one at a time per account).
+    contact_syncs: Mutex<HashSet<(String, i64)>>,
 }
 
 static GLOBAL: OnceLock<Arc<GoogleCalendar>> = OnceLock::new();
@@ -89,6 +92,7 @@ pub fn init(config: &crate::config::AppConfig) -> Result<(), String> {
         http,
         api: API.to_string(),
         last_sync: Mutex::new(HashMap::new()),
+        contact_syncs: Mutex::new(HashSet::new()),
     }));
     Ok(())
 }
@@ -210,6 +214,7 @@ impl GoogleCalendar {
             http: reqwest::Client::new(),
             api: api.to_string(),
             last_sync: Mutex::new(HashMap::new()),
+            contact_syncs: Mutex::new(HashSet::new()),
         }
     }
 }
@@ -719,6 +724,17 @@ impl GoogleCalendar {
         })
         .await?;
         Ok(token)
+    }
+
+    /// Mark an account's Google Contacts sync as running; `false` when one
+    /// already is (the caller does not start another).
+    pub(crate) fn claim_contact_sync(&self, user_hash: &str, account: i64) -> bool {
+        self.contact_syncs.lock().unwrap_or_else(|e| e.into_inner()).insert((user_hash.to_string(), account))
+    }
+
+    /// The account's Google Contacts sync is over.
+    pub(crate) fn release_contact_sync(&self, user_hash: &str, account: i64) {
+        self.contact_syncs.lock().unwrap_or_else(|e| e.into_inner()).remove(&(user_hash.to_string(), account));
     }
 
     /// Sync in the background unless that was done within the last minute.
@@ -1343,6 +1359,7 @@ mod tests {
             http: reqwest::Client::new(),
             api: API.to_string(),
             last_sync: Mutex::new(HashMap::new()),
+            contact_syncs: Mutex::new(HashSet::new()),
         };
         let state_of = |url: &str| url.split("state=").nth(1).unwrap().split('&').next().unwrap().to_string();
         let ok = |user: &str, verifier: &str| Some((user.to_string(), verifier.to_string()));

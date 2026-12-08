@@ -8,7 +8,7 @@
 //!   whose grant lacks it keeps the switch on with the status `needs_scope`,
 //!   and the user approves at Google (`/api/calendar/google/connect?contacts=1`).
 //! - **Sync** with the account's calendars (and when the Contacts view opens,
-//!   at most once a minute): `people.connections.list` with a sync token
+//!   at most once a minute; one at a time per account): `people.connections.list` with a sync token
 //!   (`requestSyncToken`), pages of 1000; a sync token Google no longer takes
 //!   (410, `EXPIRED_SYNC_TOKEN`) or older than [`TOKEN_MAX_AGE_SECS`] starts
 //!   over with a full listing. Each person is kept as a vCard made by Rave
@@ -22,12 +22,19 @@
 //!   [`vcard::MAX_PHOTO_BYTES`]) and kept inline in the vCard. Google's
 //!   placeholders (`default: true`) are not. At most [`PHOTOS_PER_SYNC`] are
 //!   fetched per sync; a photo is fetched again only when its URL changes.
+//!   One that cannot be fetched waits (an hour, doubled each time, at most
+//!   a week), so it neither holds up the others nor is asked for each sync.
 //! - **Limits:** as CardDAV's (rows per book, bytes per book), and during a
 //!   listing a byte and row budget, so a huge account cannot exhaust memory;
 //!   429 (and Google's rate-limit refusals) back off and try again a few
 //!   times.
 //! - **Writes:** a change goes out with `people.updateContact`, only the
-//!   fields the user changed (`updatePersonFields`), with the stored etag.
+//!   fields the user changed (`updatePersonFields`), with the stored etag;
+//!   entries Rave did not read (beyond its caps, repeats) are sent back as
+//!   Google has them. A field the user changes is written as they saved it:
+//!   one Rave read clipped (a note over `vcard::MAX_NOTE_CHARS`, a name over
+//!   `vcard::MAX_TEXT_CHARS`) loses what was beyond the clip then; one they
+//!   did not change is not sent.
 //!   When Google has a newer copy (a stale etag), it is fetched, stored, and
 //!   only the user's fields go on top; a field changed on both sides keeps
 //!   Google's version and is reported as a conflict. New contacts:
@@ -60,10 +67,15 @@ const BOOK_REMOTE: &str = "people/me";
 /// The book's name (Google's own for these contacts).
 const BOOK_NAME: &str = "My Contacts";
 const PAGE_SIZE: &str = "1000";
-/// Pages read per listing at most (beyond [`MAX_CARDS_PER_BOOK`] anyway).
-const MAX_PAGES: usize = 40;
+/// Pages read per listing at most. Google may send pages far shorter than
+/// asked for; a listing is bounded by its rows and bytes
+/// ([`MAX_CARDS_PER_BOOK`], [`MAX_LISTING_BYTES`]), this only stops one
+/// that never ends.
+const MAX_PAGES: usize = 1000;
 /// Largest answer read from Google.
 const MAX_ANSWER_BYTES: usize = 16 * 1024 * 1024;
+/// Most of an error's answer read.
+const MAX_ERROR_BYTES: usize = 64 * 1024;
 /// Largest person kept (as Google sent it); larger ones are skipped.
 const MAX_PERSON_BYTES: usize = 256 * 1024;
 /// What one listing may hold in memory (persons as kept).
@@ -374,11 +386,35 @@ fn names_value(name: &str) -> Value {
     }
 }
 
-/// Entries for `want`: one Google already has the same (as Rave reads it)
-/// is sent back as Google wrote it, the others new.
-fn entries_value(stored: &[&Value], want: &[Entry], phone: bool) -> Value {
+/// Every entry of a field as Google sent it, the primary one first (what
+/// Rave writes back keeps those it did not read).
+fn all_entries<'a>(p: &'a Value, field: &str) -> Vec<&'a Value> {
+    let mut list: Vec<&Value> = p.get(field).and_then(Value::as_array).map(|a| a.iter().collect()).unwrap_or_default();
+    list.sort_by_key(|v| !is_primary(v));
+    list
+}
+
+/// The entries of `stored` that no wanted entry took (`used`) and that Rave
+/// did not show the user (each shown entry stands for one stored entry read
+/// the same, `like`): beyond the caps, too long to read, or a repeat of an
+/// address read once. They are not the user's to remove and stay, as a
+/// card's do (`vcard::set_lines`); the shown ones not wanted go.
+fn keep_unread<T>(stored: &[&Value], used: &HashSet<usize>, shown: &[T], like: impl Fn(&Value, &T) -> bool) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    for t in shown {
+        if let Some(i) = (0..stored.len()).find(|i| !seen.contains(i) && like(stored[*i], t)) {
+            seen.insert(i);
+        }
+    }
+    stored.iter().enumerate().filter(|(i, _)| !used.contains(i) && !seen.contains(i)).map(|(_, s)| sendable(s)).collect()
+}
+
+/// Entries for `want` (from `shown`, what Rave read): one Google already
+/// has the same (as Rave reads it) is sent back as Google wrote it, the
+/// others new; those Rave did not read stay ([`keep_unread`]).
+fn entries_value(stored: &[&Value], shown: &[Entry], want: &[Entry], phone: bool) -> Value {
     let mut used = HashSet::new();
-    let out: Vec<Value> = want
+    let mut out: Vec<Value> = want
         .iter()
         .map(|e| {
             let same = stored.iter().enumerate().find(|(i, s)| {
@@ -394,12 +430,16 @@ fn entries_value(stored: &[&Value], want: &[Entry], phone: bool) -> Value {
             }
         })
         .collect();
+    out.extend(keep_unread(stored, &used, shown, |s, e| {
+        let have = entry_of(s, phone);
+        have.kind == e.kind && if phone { have.value == e.value } else { have.value.eq_ignore_ascii_case(&e.value) }
+    }));
     Value::Array(out)
 }
 
-fn addresses_value(stored: &[&Value], want: &[PostalAddress]) -> Value {
+fn addresses_value(stored: &[&Value], shown: &[PostalAddress], want: &[PostalAddress]) -> Value {
     let mut used = HashSet::new();
-    let out: Vec<Value> = want
+    let mut out: Vec<Value> = want
         .iter()
         .map(|a| match stored.iter().enumerate().find(|(i, s)| !used.contains(i) && postal_of(s) == *a) {
             Some((i, s)) => {
@@ -418,6 +458,7 @@ fn addresses_value(stored: &[&Value], want: &[PostalAddress]) -> Value {
             }
         })
         .collect();
+    out.extend(keep_unread(stored, &used, shown, |s, a| postal_of(s) == *a));
     Value::Array(out)
 }
 
@@ -462,15 +503,15 @@ pub fn person_patch(person: &Value, had: &Fields, want: &Fields) -> (Value, Vec<
         fields.push("names");
     }
     if had.emails != want.emails {
-        body.insert("emailAddresses".into(), entries_value(&entries(person, "emailAddresses"), &want.emails, false));
+        body.insert("emailAddresses".into(), entries_value(&all_entries(person, "emailAddresses"), &had.emails, &want.emails, false));
         fields.push("emailAddresses");
     }
     if had.phones != want.phones {
-        body.insert("phoneNumbers".into(), entries_value(&entries(person, "phoneNumbers"), &want.phones, true));
+        body.insert("phoneNumbers".into(), entries_value(&all_entries(person, "phoneNumbers"), &had.phones, &want.phones, true));
         fields.push("phoneNumbers");
     }
     if had.addresses != want.addresses {
-        body.insert("addresses".into(), addresses_value(&entries(person, "addresses"), &want.addresses));
+        body.insert("addresses".into(), addresses_value(&all_entries(person, "addresses"), &had.addresses, &want.addresses));
         fields.push("addresses");
     }
     if had.company != want.company {
@@ -526,6 +567,26 @@ pub fn merge(had: &Fields, wanted: &Fields, server: &Fields) -> (Fields, bool) {
     (out, conflict)
 }
 
+/// Of what was sent (`sent`, the user's change merged onto Google's copy),
+/// the user's own changes: each field as the user wanted it where that went
+/// through, else as they had it (unchanged).
+pub fn users_part(had: &Fields, wanted: &Fields, sent: &Fields) -> Fields {
+    macro_rules! field {
+        ($f:ident) => {
+            if sent.$f == wanted.$f { wanted.$f.clone() } else { had.$f.clone() }
+        };
+    }
+    Fields {
+        name: field!(name),
+        emails: field!(emails),
+        phones: field!(phones),
+        company: field!(company),
+        notes: field!(notes),
+        birthday: field!(birthday),
+        addresses: field!(addresses),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The database
 // ---------------------------------------------------------------------------
@@ -567,7 +628,9 @@ fn put_person(conn: &Connection, book: i64, p: &Value) -> Result<(), String> {
     conn.execute(
         "INSERT INTO card_objects (book_id, href, url_path, etag, uid, raw, person, photo_src, photo_url) VALUES (?1, ?2, ?2, ?3, ?2, ?4, ?5, ?6, ?7)
          ON CONFLICT (book_id, href) DO UPDATE SET etag = excluded.etag, raw = excluded.raw, person = excluded.person,
-            photo_src = excluded.photo_src, photo_url = excluded.photo_url",
+            photo_src = excluded.photo_src, photo_url = excluded.photo_url,
+            photo_tries = CASE WHEN photo_src IS excluded.photo_src THEN photo_tries ELSE 0 END,
+            photo_retry_at = CASE WHEN photo_src IS excluded.photo_src THEN photo_retry_at ELSE NULL END",
         params![book, href, etag, raw, p.to_string(), src, photo_url],
     )
     .map_err(sql)?;
@@ -672,12 +735,34 @@ pub fn dismiss_summary(conn: &Connection, account: i64) -> Result<bool, String> 
 }
 
 /// Photos to fetch: persons whose photo URL is not the one their vCard's
-/// photo came from.
-fn pending_photos(conn: &Connection, book: i64, limit: usize) -> Result<Vec<(String, String)>, String> {
+/// photo came from, those not tried yet first; one that failed waits
+/// ([`photo_failed`]).
+fn pending_photos(conn: &Connection, book: i64, limit: usize, now: i64) -> Result<Vec<(String, String)>, String> {
     let mut st = conn
-        .prepare("SELECT href, photo_src FROM card_objects WHERE book_id = ?1 AND photo_src IS NOT NULL AND photo_src IS NOT photo_url ORDER BY href LIMIT ?2")
+        .prepare(
+            "SELECT href, photo_src FROM card_objects WHERE book_id = ?1 AND photo_src IS NOT NULL AND photo_src IS NOT photo_url
+               AND (photo_retry_at IS NULL OR photo_retry_at <= ?3)
+             ORDER BY photo_tries, href LIMIT ?2",
+        )
         .map_err(sql)?;
-    st.query_map(params![book, limit as i64], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?.collect::<Result<_, _>>().map_err(sql)
+    st.query_map(params![book, limit as i64, now], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?.collect::<Result<_, _>>().map_err(sql)
+}
+
+/// Longest wait before a photo that failed is tried again.
+const PHOTO_RETRY_MAX_SECS: i64 = 7 * 24 * 3600;
+
+/// A photo that could not be fetched (not one Google refused for good:
+/// [`set_photo`] with none): tried again after an hour, doubled each time,
+/// at most [`PHOTO_RETRY_MAX_SECS`]; a new URL starts over.
+fn photo_failed(conn: &Connection, book: i64, href: &str, src: &str, now: i64) -> Result<(), String> {
+    conn.execute(
+        "UPDATE card_objects SET photo_tries = photo_tries + 1,
+                photo_retry_at = ?4 + MIN(3600 * (1 << MIN(photo_tries, 10)), ?5)
+          WHERE book_id = ?1 AND href = ?2 AND photo_src = ?3",
+        params![book, href, src, now, PHOTO_RETRY_MAX_SECS],
+    )
+    .map_err(sql)?;
+    Ok(())
 }
 
 /// A person's photo from `src`, or none (not an image Rave shows): stored
@@ -715,11 +800,13 @@ struct Located {
     href: String,
     raw: String,
     person: Value,
+    /// The contact's first address as Rave shows it.
+    email: String,
 }
 
 fn locate(conn: &Connection, contact: &str) -> Result<Option<Located>, String> {
     conn.query_row(
-        "SELECT b.id, b.google_id, o.href, o.raw, o.person FROM contacts c JOIN card_books b ON b.id = c.book_id
+        "SELECT b.id, b.google_id, o.href, o.raw, o.person, c.email FROM contacts c JOIN card_books b ON b.id = c.book_id
          JOIN card_objects o ON o.book_id = b.id AND o.href = c.card_href WHERE c.id = ?1 AND b.google_id IS NOT NULL",
         [contact],
         |r| {
@@ -730,6 +817,7 @@ fn locate(conn: &Connection, contact: &str) -> Result<Option<Located>, String> {
                 href: r.get(2)?,
                 raw: r.get(3)?,
                 person: person.and_then(|p| serde_json::from_str(&p).ok()).unwrap_or(Value::Null),
+                email: r.get(5)?,
             })
         },
     )
@@ -864,8 +952,15 @@ impl<'a> GoogleContacts<'a> {
                 }
                 return serde_json::from_slice(&bytes).map(Some).map_err(|e| GError::Google(format!("{what}: {e}")));
             }
-            let body = resp.text().await.unwrap_or_default();
-            let e = api_error::parse(&body);
+            // An error's body is read only so far (it is parsed for its reason).
+            let mut resp = resp;
+            let mut body = Vec::new();
+            while body.len() < MAX_ERROR_BYTES
+                && let Ok(Some(chunk)) = resp.chunk().await
+            {
+                body.extend_from_slice(&chunk[..chunk.len().min(MAX_ERROR_BYTES - body.len())]);
+            }
+            let e = api_error::parse(&String::from_utf8_lossy(&body));
             let rate_limited = status == 429
                 || e.status == "RESOURCE_EXHAUSTED"
                 || matches!(e.reason.as_str(), "RATE_LIMIT_EXCEEDED" | "rateLimitExceeded" | "userRateLimitExceeded" | "quotaExceeded");
@@ -884,7 +979,10 @@ impl<'a> GoogleContacts<'a> {
                 410 => GError::Expired,
                 412 => GError::Stale,
                 400 | 409 if e.reason == "EXPIRED_SYNC_TOKEN" || e.message.to_ascii_lowercase().contains("sync token") => GError::Expired,
-                400 | 409 if e.status == "FAILED_PRECONDITION" || e.status == "ABORTED" => GError::Stale,
+                // A stale etag (Google: "Request person.etag is different
+                // than the current person.etag"); other failed
+                // preconditions are not fixed by fetching the person again.
+                400 | 409 if e.status == "ABORTED" || (e.status == "FAILED_PRECONDITION" && e.message.to_ascii_lowercase().contains("etag")) => GError::Stale,
                 401 | 403 => {
                     e.log(status, what);
                     match e.refusal(api_error::PEOPLE_SERVICE) {
@@ -923,22 +1021,25 @@ impl<'a> GoogleContacts<'a> {
             let v = self.send(req, "Google contacts").await?.unwrap_or_else(|| json!({}));
             for p in v.get("connections").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
                 let Some(name) = resource_name(p) else { continue };
+                // Deleted and skipped names count as rows and bytes too.
                 if p.pointer("/metadata/deleted").and_then(Value::as_bool) == Some(true) {
+                    bytes += name.len();
                     out.deleted.push(name.to_string());
-                    continue;
+                } else {
+                    let kept = trimmed(p);
+                    let size = kept.to_string().len();
+                    if size > MAX_PERSON_BYTES {
+                        bytes += name.len();
+                        out.skipped.push(name.to_string());
+                    } else {
+                        bytes += size;
+                        out.people.push(kept);
+                    }
                 }
-                let kept = trimmed(p);
-                let size = kept.to_string().len();
-                if size > MAX_PERSON_BYTES {
-                    out.skipped.push(name.to_string());
-                    continue;
-                }
-                bytes += size;
                 if bytes > MAX_LISTING_BYTES {
                     return Err(GError::Limit(codes::TOO_LARGE));
                 }
-                out.people.push(kept);
-                if out.people.len() as i64 > MAX_CARDS_PER_BOOK {
+                if out.people.len() as i64 > MAX_CARDS_PER_BOOK || (out.people.len() + out.deleted.len() + out.skipped.len()) as i64 > 2 * MAX_CARDS_PER_BOOK {
                     return Err(GError::Limit(codes::TOO_MANY_EVENTS));
                 }
             }
@@ -956,8 +1057,24 @@ impl<'a> GoogleContacts<'a> {
         Err(GError::Limit(codes::TOO_MANY_EVENTS))
     }
 
-    /// Sync an account's contacts (when its Contacts switch is on).
+    /// Sync an account's contacts (when its Contacts switch is on). One at a
+    /// time per account: while one runs, another is not started (`Ok`).
     pub async fn sync_account(&self, pool: &db::pool::DbPoolManager, user: &str, account: i64) -> Result<(), String> {
+        if !self.g.claim_contact_sync(user, account) {
+            tracing::debug!(account, "Google contacts sync already running; not started again");
+            return Ok(());
+        }
+        struct Running<'a>(&'a GoogleCalendar, &'a str, i64);
+        impl Drop for Running<'_> {
+            fn drop(&mut self) {
+                self.0.release_contact_sync(self.1, self.2);
+            }
+        }
+        let _running = Running(self.g, user, account);
+        self.sync_account_now(pool, user, account).await
+    }
+
+    async fn sync_account_now(&self, pool: &db::pool::DbPoolManager, user: &str, account: i64) -> Result<(), String> {
         let state = db::pool::with_user_db(pool, user, move |c| {
             c.query_row("SELECT contacts, scopes FROM google_accounts WHERE id = ?1", [account], |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, Option<String>>(1)?)))
                 .optional()
@@ -1038,12 +1155,18 @@ impl<'a> GoogleContacts<'a> {
 
     /// Fetch photos whose URL changed (at most [`PHOTOS_PER_SYNC`]).
     async fn fill_photos(&self, pool: &db::pool::DbPoolManager, user: &str, book: i64) {
-        let Ok(pending) = db::pool::with_user_db(pool, user, move |c| pending_photos(c, book, PHOTOS_PER_SYNC)).await else { return };
+        let now = chrono::Utc::now().timestamp();
+        let Ok(pending) = db::pool::with_user_db(pool, user, move |c| pending_photos(c, book, PHOTOS_PER_SYNC, now)).await else { return };
         for (href, src) in pending {
             let photo = match self.fetch_photo(&src).await {
                 PhotoGot::Photo(p) => Some(p),
                 PhotoGot::Refused => None,
-                PhotoGot::Failed => continue,
+                PhotoGot::Failed => {
+                    if let Err(e) = db::pool::with_user_db(pool, user, move |c| photo_failed(c, book, &href, &src, now)).await {
+                        tracing::warn!(error = %e, "Google contact photo failure not recorded");
+                    }
+                    continue;
+                }
             };
             if let Err(e) = db::pool::with_user_db(pool, user, move |c| set_photo(c, book, &href, &src, photo.as_ref())).await {
                 tracing::warn!(error = %e, "Google contact photo not stored");
@@ -1143,6 +1266,12 @@ impl<'a> GoogleContacts<'a> {
         .map_err(EditError::Internal)?
         .ok_or(EditError::NotFound)?;
         Self::needs_scope(pool, user, account).await?;
+        // Refused before anything is written: a person left at Google would
+        // come back as a second one when the user tries again.
+        let check = fields.clone();
+        if !db::pool::with_user_db(pool, user, move |c| address_books::would_get_contact(c, book, &check)).await.map_err(EditError::Internal)? {
+            return Err(EditError::Invalid("Another contact already has this address".into()));
+        }
         let token = self.token(pool, user, account).await?;
         let req = self.g.http().post(format!("{}/people:createContact", self.api)).bearer_auth(&token).query(&[("personFields", PERSON_FIELDS)]).json(&new_person(&fields));
         let p = self.send(req, "Google contact create").await?.ok_or_else(|| GError::Google("Google contact create: no answer".into()))?;
@@ -1162,6 +1291,15 @@ impl<'a> GoogleContacts<'a> {
         let id = contact_id.to_string();
         let loc = db::pool::with_user_db(pool, user, move |c| locate(c, &id)).await.map_err(EditError::Internal)?.ok_or(EditError::NotFound)?;
         let had = vcard::parse(&loc.raw).map(|c| c.fields.cleaned()).unwrap_or_default();
+        // Compared like with like: the form has the contact's addresses (a
+        // taken-over contact's own one first, in its own spelling), the
+        // stored card Google's. A case-only difference is none, and unless
+        // the user chose another first address, Google's order stays (its
+        // primary is not changed by the way Rave shows them).
+        let mut wanted = wanted.spelled_as(&had);
+        if wanted.emails.first().is_some_and(|e| e.value.eq_ignore_ascii_case(&loc.email)) {
+            wanted = wanted.in_order_of(&had);
+        }
         if had == wanted {
             return Self::contact_after(pool, user, loc.book, &loc.href).await;
         }
@@ -1174,6 +1312,10 @@ impl<'a> GoogleContacts<'a> {
             if fields.is_empty() {
                 break;
             }
+            // The person's top-level etag. Google's reference for
+            // `updateContact` asks for `person.metadata.sources` with each
+            // source's etag; the API takes the top-level etag (edits made
+            // from Rave reach Google with it), so that is what is sent.
             body["etag"] = person.get("etag").cloned().unwrap_or(Value::Null);
             let req = self
                 .g
@@ -1211,7 +1353,9 @@ impl<'a> GoogleContacts<'a> {
                 Err(e) => return Err(e.into()),
             }
         }
-        let (id, kept) = (contact_id.to_string(), target.clone());
+        // What a contact of Rave's own taken over keeps of the edit: only the
+        // user's changes that went to Google, never Google's side of a conflict.
+        let (id, kept) = (contact_id.to_string(), users_part(&had, &wanted, &target));
         db::pool::with_user_db(pool, user, move |c| address_books::keep_edit(c, &id, &had, &kept)).await.map_err(EditError::Internal)?;
         if conflict {
             tracing::warn!(account = loc.account, "Google contact: a field changed both in Rave and at Google; Google's kept");
