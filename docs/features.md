@@ -179,7 +179,9 @@ More in [browser, PWA and app](apps.md).
   threads, write drafts for you to review, organise mail, use the calendar, tasks and contacts, and
   read your vacation reply, filters and tags, with a token whose permissions you choose and an
   activity log ([MCP](mcp.md)).
-- English and Swedish, following the browser ([translations welcome](translating.md)).
+- 11 languages: English, Swedish, Danish, German, Spanish, Finnish, French, Italian, Norwegian
+  (bokmål), Dutch and Brazilian Portuguese. Automatic follows the browser, or choose one under
+  Settings → Appearance ([translations welcome](translating.md)).
 
 <p align="center">
   <img src="screenshots/phone-list.webp" alt="The message list on a phone, with the quick filters on top" width="25%">
