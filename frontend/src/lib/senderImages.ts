@@ -60,9 +60,11 @@ type Fetcher = (emails: string[]) => Promise<Record<string, string | null>>;
  * Collects the addresses rows ask for within a moment into one request
  * (at most `maxBatch`), with at most `maxConcurrent` requests at a time, so
  * scrolling a long list never floods the server and never waits on it.
+ * An address no longer wanted before its request goes out can be dropped
+ * (its loads resolve with undefined), so rows scrolled past are not asked for.
  */
 export function createSenderImageBatcher(fetcher: Fetcher, { delayMs = 25, maxBatch = 25, maxConcurrent = 2 } = {}) {
-  const waiting = new Map<string, ((v: string | null) => void)[]>();
+  const waiting = new Map<string, ((v: string | null | undefined) => void)[]>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running = 0;
 
@@ -88,7 +90,7 @@ export function createSenderImageBatcher(fetcher: Fetcher, { delayMs = 25, maxBa
   };
 
   return {
-    load(email: string): Promise<string | null> {
+    load(email: string): Promise<string | null | undefined> {
       return new Promise((resolve) => {
         const list = waiting.get(email);
         if (list) list.push(resolve);
@@ -100,6 +102,132 @@ export function createSenderImageBatcher(fetcher: Fetcher, { delayMs = 25, maxBa
           }, delayMs);
         }
       });
+    },
+    /** Takes `email` out of the queue if its request has not gone out yet. */
+    drop(email: string): void {
+      const list = waiting.get(email);
+      if (!list) return;
+      waiting.delete(email);
+      list.forEach((r) => r(undefined));
+    },
+  };
+}
+
+/** What the rows need to know to show sender images, the same for every row. */
+export interface SenderImageConfig {
+  sources: readonly SenderImageSource[];
+  /** The server's sources are in use, the server has them (AVATARS_ENABLED) and this is not the demo. */
+  askServer: boolean;
+  account: string | null;
+}
+
+interface Entry {
+  email: string;
+  /** The image path, null for none, undefined while not known. */
+  value: string | null | undefined;
+  at: number;
+  loading: boolean;
+  deferred: boolean;
+  listeners: Set<() => void>;
+}
+
+/**
+ * The sender images found by the server, shared by every row: one entry per
+ * account, sources and address, looked up when a row with the address is
+ * shown (through the batcher) and kept `ttlMs` (then looked up again the next
+ * time it is shown). Rows subscribe to their own address only, so an answer
+ * redraws just the rows of that sender. While lookups are paused (a fast
+ * scroll) the rows shown are only noted, and looked up when it settles if
+ * they are still there.
+ */
+export function createSenderImageStore(
+  batcher: Pick<ReturnType<typeof createSenderImageBatcher>, "load" | "drop">,
+  { ttlMs = 6 * 3600_000, now = () => Date.now() } = {},
+) {
+  let config: SenderImageConfig = { sources: [...DEFAULT_SENDER_IMAGES], askServer: false, account: null };
+  const configListeners = new Set<() => void>();
+  const entries = new Map<string, Entry>();
+  let paused = false;
+  let created = 0;
+
+  const prune = () => {
+    const t = now();
+    for (const [key, e] of entries) {
+      if (e.listeners.size === 0 && !e.loading && t - e.at > ttlMs) entries.delete(key);
+    }
+  };
+
+  const ensure = (e: Entry) => {
+    if (e.loading || (e.value !== undefined && now() - e.at <= ttlMs)) return;
+    if (paused) {
+      e.deferred = true;
+      return;
+    }
+    e.deferred = false;
+    e.loading = true;
+    void batcher.load(e.email).then((v) => {
+      e.loading = false;
+      if (v === undefined) {
+        // Dropped from the queue; asked again if a row came back for it meanwhile.
+        if (e.listeners.size > 0) ensure(e);
+        return;
+      }
+      e.value = v;
+      e.at = now();
+      e.listeners.forEach((l) => l());
+    });
+  };
+
+  return {
+    /** The key of an address under the current settings ("" = not looked up). */
+    keyFor(c: SenderImageConfig, email: string): string {
+      return c.askServer && email ? `${c.account ?? ""}\n${senderImagesSetting(c.sources)}\n${email}` : "";
+    },
+    getConfig: () => config,
+    setConfig(next: SenderImageConfig) {
+      if (
+        next.askServer === config.askServer &&
+        next.account === config.account &&
+        senderImagesSetting(next.sources) === senderImagesSetting(config.sources)
+      ) {
+        return;
+      }
+      config = next;
+      configListeners.forEach((l) => l());
+    },
+    subscribeConfig(listener: () => void) {
+      configListeners.add(listener);
+      return () => {
+        configListeners.delete(listener);
+      };
+    },
+    /** The image path for `key`: null for none, undefined while not known. */
+    read: (key: string): string | null | undefined => entries.get(key)?.value,
+    subscribe(key: string, email: string, listener: () => void) {
+      let e = entries.get(key);
+      if (!e) {
+        e = { email, value: undefined, at: 0, loading: false, deferred: false, listeners: new Set() };
+        entries.set(key, e);
+        if (++created % 500 === 0) prune();
+      }
+      const entry = e;
+      entry.listeners.add(listener);
+      ensure(entry);
+      return () => {
+        entry.listeners.delete(listener);
+        if (entry.listeners.size > 0) return;
+        entry.deferred = false;
+        if (entry.loading) batcher.drop(entry.email);
+      };
+    },
+    /** Pause new lookups (a fast scroll); resuming looks up the rows still shown. */
+    setPaused(value: boolean) {
+      if (paused === value) return;
+      paused = value;
+      if (paused) return;
+      for (const e of entries.values()) {
+        if (e.deferred && e.listeners.size > 0) ensure(e);
+      }
     },
   };
 }
