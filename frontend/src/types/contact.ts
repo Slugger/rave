@@ -54,6 +54,8 @@ export type ContactBook = {
   account: string;
   /** The server lets you change it: new contacts can be created in it. */
   can_write: boolean;
+  /** A calendar & contacts account's book, or a Google account's contacts. */
+  kind?: "carddav" | "google";
 };
 
 /** What the contact form saves. */

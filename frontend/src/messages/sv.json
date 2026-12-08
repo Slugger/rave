@@ -1511,9 +1511,31 @@
         "offQuestion": "Sluta synka uppgifterna för {name}?",
         "limits": "Google Tasks sparar ett förfallodatum utan klockslag och ingen prioritet eller påminnelse: de erbjuds inte för Google-listor."
       },
+      "googleContacts": {
+        "title": "Kontakter",
+        "on": "Google-kontakter (Mina kontakter) synkas åt båda hållen",
+        "off": "Visa kontots Google-kontakter i Rave",
+        "needsScope": "Google har inte gett Rave tillgång till dina kontakter än.",
+        "approve": "Godkänn åtkomst hos Google",
+        "error": "Kontakterna synkades inte: {reason}",
+        "apiDisabled": "Google-kontakter är inte påslaget för den här serverns Google-inloggning: People API är inte aktiverat i dess Google Cloud-projekt. Serverns administratör kan <link>aktivera People API</link>; det tar några minuter, sedan synkas kontakterna igen.",
+        "offQuestion": "Sluta synka kontakterna för {name}?",
+        "summary": "Första synkningen: {linked, plural, one {# kopplad till dina kontakter} other {# kopplade till dina kontakter}}, {added, plural, one {# tillagd} other {# tillagda}}.",
+        "dismissSummary": "Stäng",
+        "book": "{name}: {count, plural, one {# kontakt} other {# kontakter}}",
+        "limits": "Bara Mina kontakter synkas, inte Andra kontakter. Dina egna kontakter med samma e-postadress kopplas till Google-kontakten i stället för att dubbleras. Kontakter utan e-postadress finns bara kvar hos Google.",
+        "detachLegend": "Vad som händer med kontakterna i Rave",
+        "detachKeep": "Behåll kontakterna i Rave",
+        "detachKeepHint": "De blir Raves egna kontakter, som de är nu, med sina foton.",
+        "detachRemove": "Ta bort dem från Rave (de finns kvar hos Google)",
+        "detachRemoveHint": "Dina egna kontakter som var kopplade får tillbaka sina egna uppgifter. Inget tas bort hos Google i något fall."
+      },
       "removeTasks": "Dess uppgifter",
       "removeTasksKeep": "Behåll uppgifterna i Rave",
-      "removeTasksRemove": "Ta bort dem från Rave (de finns kvar hos Google)"
+      "removeTasksRemove": "Ta bort dem från Rave (de finns kvar hos Google)",
+      "removeContacts": "Dess kontakter",
+      "removeContactsKeep": "Behåll kontakterna i Rave",
+      "removeContactsRemove": "Ta bort dem från Rave (de finns kvar hos Google)"
     },
     "admin": {
       "title": "Användare",
@@ -2580,7 +2602,7 @@
       "created": "Skapad {date}",
       "lastContacted": "Senaste kontakt {date}",
       "interactions": "{count, plural, one {# interaktion} other {# interaktioner}}",
-      "source": "{source, select, manual {Tillagd av dig} imported {Importerad} auto {Från e-post} carddav {Från en adressbok} other {{source}}}",
+      "source": "{source, select, manual {Tillagd av dig} imported {Importerad} auto {Från e-post} carddav {Från en adressbok} google {Från Google} other {{source}}}",
       "call": "Ring {phone}",
       "fromBook": "Från adressboken {book} ({account})",
       "callKind": "Ring {phone} ({kind})"

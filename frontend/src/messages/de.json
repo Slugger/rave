@@ -1511,9 +1511,31 @@
         "offQuestion": "Die Aufgaben von {name} nicht mehr synchronisieren?",
         "limits": "Google Tasks speichert ein Fälligkeitsdatum ohne Uhrzeit und keine Priorität oder Erinnerungen: Diese gibt es bei Google-Listen nicht."
       },
+      "googleContacts": {
+        "title": "Kontakte",
+        "on": "Google Kontakte (Meine Kontakte) werden in beide Richtungen synchronisiert",
+        "off": "Die Google Kontakte dieses Kontos in Rave zeigen",
+        "needsScope": "Google hat Rave noch keinen Zugriff auf deine Kontakte gegeben.",
+        "approve": "Zugriff bei Google erlauben",
+        "error": "Kontakte nicht synchronisiert: {reason}",
+        "apiDisabled": "Google Kontakte ist für die Google-Anmeldung dieses Servers nicht eingeschaltet: Die People API ist in ihrem Google-Cloud-Projekt nicht aktiviert. Der Administrator des Servers kann <link>die People API aktivieren</link>; nach einigen Minuten werden die Kontakte wieder synchronisiert.",
+        "offQuestion": "Synchronisieren der Kontakte von {name} beenden?",
+        "summary": "Erste Synchronisierung: {linked, plural, one {# mit deinen Kontakten verknüpft} other {# mit deinen Kontakten verknüpft}}, {added, plural, one {# hinzugefügt} other {# hinzugefügt}}.",
+        "dismissSummary": "Schließen",
+        "book": "{name}: {count, plural, one {# Kontakt} other {# Kontakte}}",
+        "limits": "Nur Meine Kontakte werden synchronisiert, nicht Weitere Kontakte. Deine eigenen Kontakte mit derselben E-Mail-Adresse werden mit dem Google-Kontakt verknüpft statt verdoppelt. Kontakte ohne E-Mail-Adresse bleiben nur bei Google.",
+        "detachLegend": "Was mit den Kontakten in Rave geschieht",
+        "detachKeep": "Kontakte in Rave behalten",
+        "detachKeepHint": "Sie werden Raves eigene Kontakte, so wie sie jetzt sind, mit ihren Fotos.",
+        "detachRemove": "Aus Rave entfernen (sie bleiben bei Google)",
+        "detachRemoveHint": "Deine eigenen Kontakte, die verknüpft waren, bekommen ihre eigenen Angaben zurück. Bei Google wird in keinem Fall etwas gelöscht."
+      },
       "removeTasks": "Seine Aufgaben",
       "removeTasksKeep": "Aufgaben in Rave behalten",
-      "removeTasksRemove": "Aus Rave entfernen (sie bleiben bei Google)"
+      "removeTasksRemove": "Aus Rave entfernen (sie bleiben bei Google)",
+      "removeContacts": "Seine Kontakte",
+      "removeContactsKeep": "Kontakte in Rave behalten",
+      "removeContactsRemove": "Aus Rave entfernen (sie bleiben bei Google)"
     },
     "admin": {
       "title": "Benutzer",
@@ -2580,7 +2602,7 @@
       "created": "Erstellt {date}",
       "lastContacted": "Zuletzt kontaktiert {date}",
       "interactions": "{count, plural, one {# Interaktion} other {# Interaktionen}}",
-      "source": "{source, select, manual {Von dir hinzugefügt} imported {Importiert} auto {Aus E-Mails} carddav {Aus einem Adressbuch} other {{source}}}",
+      "source": "{source, select, manual {Von dir hinzugefügt} imported {Importiert} auto {Aus E-Mails} carddav {Aus einem Adressbuch} google {Von Google} other {{source}}}",
       "call": "{phone} anrufen",
       "fromBook": "Aus Adressbuch {book} ({account})",
       "callKind": "{phone} anrufen ({kind})"

@@ -26,6 +26,25 @@ export interface GoogleAccount {
   tasks?: AccountTasksView;
   /** Google has granted Rave the Tasks scope for this account. */
   tasks_scope?: boolean;
+  /** Its Google Contacts (absent from servers before Google Contacts). */
+  contacts?: GoogleContactsView;
+  /** Google has granted Rave the contacts scope for this account. */
+  contacts_scope?: boolean;
+}
+
+/** An account's Google Contacts (backend contacts/google.rs `GoogleContactsView`). */
+export interface GoogleContactsView {
+  enabled: boolean;
+  status: "pending" | "ok" | "error" | "needs_scope" | null;
+  error: string | null;
+  /** `api_disabled`: the People API is off in the Cloud project; `error_detail` enables it. */
+  error_code?: string | null;
+  error_detail?: string | null;
+  last_ok_at: number | null;
+  /** The account's address book ("My Contacts"). */
+  book?: { id: number; name: string; contacts: number; can_write: boolean; enabled: boolean } | null;
+  /** How the first sync went, until dismissed. */
+  summary?: { linked: number; added: number } | null;
 }
 
 export interface GoogleResponse {
@@ -47,18 +66,21 @@ function useRefresh() {
     void qc.invalidateQueries({ queryKey: ["calendar-events"] });
     void qc.invalidateQueries({ queryKey: ["task-lists"] });
     void qc.invalidateQueries({ queryKey: ["tasks"] });
+    void qc.invalidateQueries({ queryKey: ["contacts"] });
+    void qc.invalidateQueries({ queryKey: ["contact-books"] });
   };
 }
 
 /** Go to Google to connect an account for its calendars (`hint`: the address to sign in as). */
 export function useConnectGoogle() {
   return useMutation({
-    mutationFn: (arg?: string | { hint?: string; tasks?: boolean }) => {
-      const { hint, tasks } = typeof arg === "string" || arg === undefined ? { hint: arg, tasks: false } : arg;
+    mutationFn: (arg?: string | { hint?: string; tasks?: boolean; contacts?: boolean }) => {
+      const { hint, tasks, contacts } = typeof arg === "string" || arg === undefined ? { hint: arg, tasks: false, contacts: false } : arg;
       const q = new URLSearchParams();
       if (hint) q.set("hint", hint);
-      // Asks Google for the Tasks scope too (an added grant; calendars keep theirs).
+      // Asks Google for the Tasks or contacts scope too (an added grant; calendars keep theirs).
       if (tasks) q.set("tasks", "1");
+      if (contacts) q.set("contacts", "1");
       // In the Android app: back through the app (see backend routes/oauth_bounce.rs).
       if (isNativeApp()) q.set("app", "1");
       const query = q.toString();
@@ -83,13 +105,17 @@ export function useSyncGoogle() {
   return useMutation({ mutationFn: () => apiPost("/calendar/google/sync", {}), onSuccess: refresh });
 }
 
-/** Disconnect; `keepTasks` (the default) keeps its tasks in Rave as local lists. */
+/** Disconnect; `keepTasks` and `keepContacts` (the defaults) keep its tasks and contacts in Rave as its own. */
 export function useDisconnectGoogle() {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: (arg: number | { id: number; keepTasks?: boolean }) => {
-      const { id, keepTasks = true } = typeof arg === "number" ? { id: arg } : arg;
-      return apiDelete(`/calendar/google/accounts/${id}${keepTasks ? "" : "?tasks=remove"}`);
+    mutationFn: (arg: number | { id: number; keepTasks?: boolean; keepContacts?: boolean }) => {
+      const { id, keepTasks = true, keepContacts = true } = typeof arg === "number" ? { id: arg } : arg;
+      const q = new URLSearchParams();
+      if (!keepTasks) q.set("tasks", "remove");
+      if (!keepContacts) q.set("contacts", "remove");
+      const query = q.toString();
+      return apiDelete(`/calendar/google/accounts/${id}${query ? `?${query}` : ""}`);
     },
     onSuccess: refresh,
   });
@@ -116,4 +142,24 @@ export function useGoogleTaskList() {
       apiPut(`/tasks/google/${id}/lists/${list}`, keep === undefined ? { enabled } : { enabled, keep }),
     onSettled: refresh,
   });
+}
+
+/**
+ * The account's Google Contacts on or off (`keep`: its contacts stay in Rave
+ * as its own when switched off). `needs_scope`: Google has not granted the
+ * contacts scope yet; the user approves it at Google.
+ */
+export function useGoogleContactsSwitch() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: ({ id, enabled, keep }: { id: number; enabled: boolean; keep?: boolean }) =>
+      apiPut<{ contacts: GoogleContactsView; needs_scope: boolean }>(`/contacts/google/${id}`, keep === undefined ? { enabled } : { enabled, keep }),
+    onSettled: refresh,
+  });
+}
+
+/** The first sync's summary seen: not shown again. */
+export function useDismissGoogleContactsSummary() {
+  const refresh = useRefresh();
+  return useMutation({ mutationFn: (id: number) => apiDelete(`/contacts/google/${id}/summary`), onSettled: refresh });
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ComponentType, type ReactNode } from "react";
-import { CalendarDays, Check, Contact, Download, KeyRound, ListTodo, Loader2, Lock, Mail, Pencil, RefreshCw, Send, Trash2 } from "lucide-react";
+import { CalendarDays, Check, Contact, Download, KeyRound, ListTodo, Loader2, Lock, Mail, Pencil, RefreshCw, Send, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -18,7 +18,16 @@ import {
   type RemoveOptions,
   type SendResult,
 } from "@/hooks/useFetchAccounts";
-import { useConnectGoogle, useDisconnectGoogle, useGoogleTaskList, useGoogleTasksSwitch, useSelectGoogleCalendar, useSyncGoogle } from "@/hooks/useGoogleCalendars";
+import {
+  useConnectGoogle,
+  useDisconnectGoogle,
+  useDismissGoogleContactsSummary,
+  useGoogleContactsSwitch,
+  useGoogleTaskList,
+  useGoogleTasksSwitch,
+  useSelectGoogleCalendar,
+  useSyncGoogle,
+} from "@/hooks/useGoogleCalendars";
 import { DetachChoice } from "@/components/tasks/DetachChoice";
 import { useOAuthStart } from "@/hooks/useFetchAccounts";
 import { useGraphCalendars, useRefreshGraph, useRemoveGraph, useUpdateGraphCalendar, type GraphAccount } from "@/hooks/useGraphCalendars";
@@ -766,6 +775,102 @@ function GoogleTasksService({ account, ctx }: { account: ConnectedAccount; ctx: 
 }
 
 /**
+ * Contacts: Google Contacts ("My Contacts") of the account's Google
+ * connection, two-way, as an address book. Needs the contacts scope at
+ * Google, asked for (an added grant) when it is switched on; switching it
+ * off asks whether the contacts stay in Rave. After the first sync, how it
+ * went (contacts of Rave's own linked, contacts added) until dismissed.
+ */
+function GoogleContactsService({ account, ctx }: { account: ConnectedAccount; ctx: AccountsContext }) {
+  const t = useTranslations("settings.accounts.googleContacts");
+  const tdav = useTranslations("calendar.caldav");
+  const toggle = useGoogleContactsSwitch();
+  const dismiss = useDismissGoogleContactsSummary();
+  const connect = useConnectGoogle();
+  const [asking, setAsking] = useState(false);
+  const cal = account.calendar;
+  if (account.provider !== "google" || !ctx.googleConfigured || !cal) return null;
+  const contacts = cal.contacts;
+  const on = !!contacts?.enabled;
+  const needsScope = contacts?.status === "needs_scope" || (on && cal.contacts_scope === false);
+  const approve = () => connect.mutate({ hint: cal.email, contacts: true }, { onError: (e) => toast.error(errorMessage(e)) });
+  const switchOn = () =>
+    toggle.mutate(
+      { id: cal.id, enabled: true },
+      {
+        onSuccess: (r) => {
+          if (r.needs_scope) approve();
+        },
+        onError: (e) => toast.error(errorMessage(e)),
+      },
+    );
+  const confirmOff = (keep: boolean) =>
+    toggle.mutate({ id: cal.id, enabled: false, keep }, { onSettled: () => setAsking(false), onError: (e: Error) => toast.error(errorMessage(e)) });
+  let status: ReactNode = null;
+  const enableUrl = contacts?.error_code === "api_disabled" ? safeConsoleUrl(contacts.error_detail) : null;
+  if (on && needsScope) status = t("needsScope");
+  else if (on && contacts.status === "pending") status = tdav("pending");
+  else if (on && contacts.status === "error" && enableUrl)
+    status = t.rich("apiDisabled", {
+      link: (chunks) => (
+        <a href={enableUrl} target="_blank" rel="noopener noreferrer" className="underline">
+          {chunks}
+        </a>
+      ),
+    });
+  else if (on && contacts.status === "error") status = t("error", { reason: contacts.error ?? "" });
+  else if (on && contacts.last_ok_at) status = tdav("synced", { time: formatAgo(contacts.last_ok_at) });
+  const summary = on ? contacts.summary : null;
+  return (
+    <ServiceRow
+      icon={Contact}
+      title={t("title")}
+      description={on ? t("on") : t("off")}
+      testId="service-google-contacts"
+      control={
+        <Switch aria-label={t("title")} checked={on} disabled={toggle.isPending} onChange={(v: boolean) => (v ? switchOn() : setAsking(true))} />
+      }
+    >
+      {asking && (
+        <DetachChoice
+          message={t("offQuestion", { name: cal.email })}
+          confirmLabel={tdav("tasks.switchOff")}
+          pending={toggle.isPending}
+          onConfirm={confirmOff}
+          onCancel={() => setAsking(false)}
+          labels={{ legend: t("detachLegend"), keep: t("detachKeep"), keepHint: t("detachKeepHint"), remove: t("detachRemove"), removeHint: t("detachRemoveHint") }}
+        />
+      )}
+      {status && (
+        <p className={cn("text-xs", contacts?.status === "error" ? "text-destructive" : "text-muted-foreground")} role="status">
+          {status}
+        </p>
+      )}
+      {on && needsScope && (
+        <Button variant="outline" size="sm" onClick={approve} disabled={connect.isPending}>
+          {connect.isPending && <Loader2 className="size-4 animate-spin" />}
+          {t("approve")}
+        </Button>
+      )}
+      {summary && (
+        <div className="flex items-start gap-2 rounded-md border border-border bg-muted/60 p-2 text-xs" data-testid="google-contacts-summary">
+          <p className="min-w-0 flex-1">{t("summary", { linked: summary.linked, added: summary.added })}</p>
+          <button type="button" className="text-muted-foreground hover:text-foreground" aria-label={t("dismissSummary")} onClick={() => dismiss.mutate(cal.id)}>
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+      {on && contacts.book && !needsScope && (
+        <p className="text-xs text-muted-foreground" data-testid="google-contacts-book">
+          {t("book", { name: contacts.book.name, count: contacts.book.contacts })}
+        </p>
+      )}
+      {on && <p className="text-xs text-muted-foreground">{t("limits")}</p>}
+    </ServiceRow>
+  );
+}
+
+/**
  * Renaming an account: the name the inbox's per-account entries and the
  * account lists show, kept as typed (also the address itself). Empty names
  * it after its address. Another account's name is refused, so no two look
@@ -854,9 +959,10 @@ function RemovePanel({ account, ctx, onCancel }: { account: ConnectedAccount; ct
   const tc = useTranslations("common");
   const remove = useDeleteFetchAccount();
   const disconnect = useDisconnectGoogle();
-  const [opts, setOpts] = useState<RemoveOptions>({ identity: "keep", calendar: "keep", tasks: "keep" });
-  // Synced Google tasks leave with the calendar connection: they stay in Rave by default.
+  const [opts, setOpts] = useState<RemoveOptions>({ identity: "keep", calendar: "keep", tasks: "keep", contacts: "keep" });
+  // Synced Google tasks and contacts leave with the calendar connection: they stay in Rave by default.
   const hasTasks = !!account.calendar?.tasks?.enabled;
+  const hasContacts = !!account.calendar?.contacts?.enabled;
   const [routing, setRouting] = useState<number | null>(null);
   const mail = account.mail;
   // Addresses that send through the account and stay: they lose their route.
@@ -875,7 +981,10 @@ function RemovePanel({ account, ctx, onCancel }: { account: ConnectedAccount; ct
     };
     if (mail) remove.mutate({ id: mail.id, ...opts }, done);
     else if (account.calendar)
-      disconnect.mutate({ id: account.calendar.id, keepTasks: opts.tasks !== "remove" }, { onSuccess: () => done.onSuccess(), onError: done.onError });
+      disconnect.mutate(
+        { id: account.calendar.id, keepTasks: opts.tasks !== "remove", keepContacts: opts.contacts !== "remove" },
+        { onSuccess: () => done.onSuccess(), onError: done.onError },
+      );
   };
 
   const choice = (name: keyof RemoveOptions, value: string, label: string) => (
@@ -928,6 +1037,13 @@ function RemovePanel({ account, ctx, onCancel }: { account: ConnectedAccount; ct
           <legend className="mb-1 text-xs font-medium text-muted-foreground">{t("removeTasks")}</legend>
           {choice("tasks", "keep", t("removeTasksKeep"))}
           {choice("tasks", "remove", t("removeTasksRemove"))}
+        </fieldset>
+      )}
+      {hasContacts && (!mail || opts.calendar === "disconnect") && (
+        <fieldset className="space-y-1" data-testid="remove-contacts-choice">
+          <legend className="mb-1 text-xs font-medium text-muted-foreground">{t("removeContacts")}</legend>
+          {choice("contacts", "keep", t("removeContactsKeep"))}
+          {choice("contacts", "remove", t("removeContactsRemove"))}
         </fieldset>
       )}
       <p className="text-xs text-muted-foreground">{mail ? t("removeMailStays") : t("removeCalendarOnly")}</p>
@@ -1062,7 +1178,11 @@ export function AccountCard({
         <MailService account={account} ctx={ctx} />
         <CalendarService account={account} ctx={ctx} />
         <GoogleTasksService account={account} ctx={ctx} />
-        <ServiceRow icon={Contact} title={t("contacts")} description={t("contactsLater")} control={<ComingLater />} />
+        {account.provider === "google" && ctx.googleConfigured && account.calendar ? (
+          <GoogleContactsService account={account} ctx={ctx} />
+        ) : (
+          <ServiceRow icon={Contact} title={t("contacts")} description={t("contactsLater")} control={<ComingLater />} />
+        )}
       </div>
     </CardShell>
   );

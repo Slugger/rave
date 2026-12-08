@@ -18,6 +18,7 @@ export function DetachChoice({
   destructive,
   onConfirm,
   onCancel,
+  labels,
 }: {
   /** What is about to happen ("Switch off tasks for Work?"). */
   message: string;
@@ -26,8 +27,11 @@ export function DetachChoice({
   destructive?: boolean;
   onConfirm: (keep: boolean) => void;
   onCancel: () => void;
+  /** Other words than the tasks' (contacts): legend, keep, keepHint, remove, removeHint. */
+  labels?: { legend: string; keep: string; keepHint: string; remove: string; removeHint: string };
 }) {
-  const t = useTranslations("tasks.detach");
+  const tt = useTranslations("tasks.detach");
+  const t = (k: "legend" | "keep" | "keepHint" | "remove" | "removeHint") => labels?.[k] ?? tt(k);
   const tc = useTranslations("common");
   const [keep, setKeep] = useState(true);
   return (

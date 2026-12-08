@@ -1511,9 +1511,31 @@
         "offQuestion": "Lopetetaanko tilin {name} tehtävien synkronointi?",
         "limits": "Google Tasks tallentaa määräpäivän ilman kellonaikaa eikä prioriteettia tai muistutuksia: niitä ei tarjota Google-listoille."
       },
+      "googleContacts": {
+        "title": "Yhteystiedot",
+        "on": "Google-yhteystiedot (Omat yhteystiedot) synkronoidaan molempiin suuntiin",
+        "off": "Näytä tilin Google-yhteystiedot Ravessa",
+        "needsScope": "Google ei ole vielä antanut Ravelle pääsyä yhteystietoihisi.",
+        "approve": "Hyväksy pääsy Googlessa",
+        "error": "Yhteystietoja ei synkronoitu: {reason}",
+        "apiDisabled": "Google-yhteystiedot eivät ole käytössä tämän palvelimen Google-kirjautumisessa: People API:a ei ole otettu käyttöön sen Google Cloud -projektissa. Palvelimen ylläpitäjä voi <link>ottaa People API:n käyttöön</link>; se kestää muutaman minuutin, minkä jälkeen yhteystiedot synkronoidaan taas.",
+        "offQuestion": "Lopetetaanko tilin {name} yhteystietojen synkronointi?",
+        "summary": "Ensimmäinen synkronointi: {linked, plural, one {# yhdistetty yhteystietoihisi} other {# yhdistetty yhteystietoihisi}}, {added, plural, one {# lisätty} other {# lisätty}}.",
+        "dismissSummary": "Sulje",
+        "book": "{name}: {count, plural, one {# yhteystieto} other {# yhteystietoa}}",
+        "limits": "Vain Omat yhteystiedot synkronoidaan, ei Muita yhteystietoja. Omat yhteystietosi, joilla on sama sähköpostiosoite, yhdistetään Google-yhteystietoon eikä niitä tule kahdesti. Yhteystiedot ilman sähköpostiosoitetta jäävät vain Googleen.",
+        "detachLegend": "Mitä Raven yhteystiedoille tapahtuu",
+        "detachKeep": "Säilytä yhteystiedot Ravessa",
+        "detachKeepHint": "Niistä tulee Raven omia yhteystietoja sellaisinaan, kuvineen.",
+        "detachRemove": "Poista ne Ravesta (ne jäävät Googleen)",
+        "detachRemoveHint": "Yhdistetyt omat yhteystietosi saavat omat tietonsa takaisin. Googlesta ei poisteta mitään kummassakaan tapauksessa."
+      },
       "removeTasks": "Sen tehtävät",
       "removeTasksKeep": "Säilytä tehtävät Ravessa",
-      "removeTasksRemove": "Poista ne Ravesta (ne säilyvät Googlella)"
+      "removeTasksRemove": "Poista ne Ravesta (ne säilyvät Googlella)",
+      "removeContacts": "Sen yhteystiedot",
+      "removeContactsKeep": "Säilytä yhteystiedot Ravessa",
+      "removeContactsRemove": "Poista ne Ravesta (ne jäävät Googleen)"
     },
     "admin": {
       "title": "Käyttäjät",
@@ -2580,7 +2602,7 @@
       "created": "Luotu {date}",
       "lastContacted": "Viimeksi yhteydessä {date}",
       "interactions": "{count, plural, one {# yhteydenotto} other {# yhteydenottoa}}",
-      "source": "{source, select, manual {Lisätty itse} imported {Tuotu} auto {Sähköpostista} carddav {Osoitekirjasta} other {{source}}}",
+      "source": "{source, select, manual {Lisätty itse} imported {Tuotu} auto {Sähköpostista} carddav {Osoitekirjasta} google {Googlesta} other {{source}}}",
       "call": "Soita numeroon {phone}",
       "fromBook": "Osoitekirjasta {book} ({account})",
       "callKind": "Soita numeroon {phone} ({kind})"

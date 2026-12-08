@@ -1511,9 +1511,31 @@
         "offQuestion": "Stoppen met het synchroniseren van de taken van {name}?",
         "limits": "Google Tasks bewaart een vervaldatum zonder tijd en geen prioriteit of herinneringen: die worden voor Google-lijsten niet aangeboden."
       },
+      "googleContacts": {
+        "title": "Contacten",
+        "on": "Google Contacten (Mijn contacten) worden in beide richtingen gesynchroniseerd",
+        "off": "De Google Contacten van dit account in Rave tonen",
+        "needsScope": "Google heeft Rave nog geen toegang tot je contacten gegeven.",
+        "approve": "Toegang goedkeuren bij Google",
+        "error": "Contacten niet gesynchroniseerd: {reason}",
+        "apiDisabled": "Google Contacten staat niet aan voor de Google-aanmelding van deze server: de People API is niet ingeschakeld in het Google Cloud-project. De beheerder van de server kan <link>de People API inschakelen</link>; dat duurt een paar minuten, daarna worden de contacten weer gesynchroniseerd.",
+        "offQuestion": "Stoppen met het synchroniseren van de contacten van {name}?",
+        "summary": "Eerste synchronisatie: {linked, plural, one {# gekoppeld aan je contacten} other {# gekoppeld aan je contacten}}, {added, plural, one {# toegevoegd} other {# toegevoegd}}.",
+        "dismissSummary": "Sluiten",
+        "book": "{name}: {count, plural, one {# contact} other {# contacten}}",
+        "limits": "Alleen Mijn contacten worden gesynchroniseerd, niet Andere contacten. Je eigen contacten met hetzelfde e-mailadres worden aan het Google-contact gekoppeld in plaats van verdubbeld. Contacten zonder e-mailadres blijven alleen bij Google.",
+        "detachLegend": "Wat er met de contacten in Rave gebeurt",
+        "detachKeep": "De contacten in Rave houden",
+        "detachKeepHint": "Ze worden eigen contacten van Rave, zoals ze nu zijn, met hun foto's.",
+        "detachRemove": "Uit Rave verwijderen (ze blijven bij Google)",
+        "detachRemoveHint": "Je eigen contacten die gekoppeld waren, krijgen hun eigen gegevens terug. Bij Google wordt in geen geval iets verwijderd."
+      },
       "removeTasks": "De taken",
       "removeTasksKeep": "De taken in Rave houden",
-      "removeTasksRemove": "Uit Rave verwijderen (ze blijven bij Google)"
+      "removeTasksRemove": "Uit Rave verwijderen (ze blijven bij Google)",
+      "removeContacts": "De contacten",
+      "removeContactsKeep": "De contacten in Rave houden",
+      "removeContactsRemove": "Uit Rave verwijderen (ze blijven bij Google)"
     },
     "admin": {
       "title": "Gebruikers",
@@ -2580,7 +2602,7 @@
       "created": "Gemaakt op {date}",
       "lastContacted": "Laatste contact op {date}",
       "interactions": "{count, plural, one {# interactie} other {# interacties}}",
-      "source": "{source, select, manual {Door jou toegevoegd} imported {Geïmporteerd} auto {Uit e-mail} carddav {Uit een adresboek} other {{source}}}",
+      "source": "{source, select, manual {Door jou toegevoegd} imported {Geïmporteerd} auto {Uit e-mail} carddav {Uit een adresboek} google {Van Google} other {{source}}}",
       "call": "{phone} bellen",
       "fromBook": "Uit adresboek {book} ({account})",
       "callKind": "{phone} bellen ({kind})"

@@ -231,13 +231,17 @@ export interface RemoveOptions {
   calendar: "keep" | "disconnect";
   /** Google tasks of a disconnected calendar connection: kept in Rave as local lists (default) or removed from Rave. */
   tasks?: "keep" | "remove";
+  /** Google contacts of a disconnected calendar connection: kept in Rave as its own (default) or removed from Rave. */
+  contacts?: "keep" | "remove";
 }
 
 export function useDeleteFetchAccount() {
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: ({ id, identity = "keep", calendar = "keep", tasks = "keep" }: { id: number } & Partial<RemoveOptions>) =>
-      apiDelete<{ deleted: boolean; unrouted?: string[] }>(`/fetch-accounts/${id}?identity=${identity}&calendar=${calendar}${tasks === "remove" ? "&tasks=remove" : ""}`),
+    mutationFn: ({ id, identity = "keep", calendar = "keep", tasks = "keep", contacts = "keep" }: { id: number } & Partial<RemoveOptions>) =>
+      apiDelete<{ deleted: boolean; unrouted?: string[] }>(
+        `/fetch-accounts/${id}?identity=${identity}&calendar=${calendar}${tasks === "remove" ? "&tasks=remove" : ""}${contacts === "remove" ? "&contacts=remove" : ""}`,
+      ),
     onSuccess: invalidate,
   });
 }

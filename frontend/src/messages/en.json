@@ -1511,9 +1511,31 @@
         "offQuestion": "Stop syncing the tasks of {name}?",
         "limits": "Google Tasks keep a due date without a time, and no priority or reminders: those are not offered for Google lists."
       },
+      "googleContacts": {
+        "title": "Contacts",
+        "on": "Google Contacts (My Contacts) are synced both ways",
+        "off": "Show this account's Google Contacts in Rave",
+        "needsScope": "Google has not given Rave access to your contacts yet.",
+        "approve": "Approve access at Google",
+        "error": "Contacts not synced: {reason}",
+        "apiDisabled": "Google Contacts is not turned on for this server's Google sign-in: the People API is not enabled in its Google Cloud project. The server's administrator can <link>enable the People API</link>; it takes a few minutes, then contacts are synced again.",
+        "offQuestion": "Stop syncing the contacts of {name}?",
+        "summary": "First sync: {linked, plural, one {# linked to your contacts} other {# linked to your contacts}}, {added, plural, one {# added} other {# added}}.",
+        "dismissSummary": "Dismiss",
+        "book": "{name}: {count, plural, one {# contact} other {# contacts}}",
+        "limits": "Only My Contacts are synced, not Other contacts. Your own contacts with the same email address are linked to the Google contact, not doubled. Contacts without an email address stay at Google only.",
+        "detachLegend": "What happens to the contacts in Rave",
+        "detachKeep": "Keep the contacts in Rave",
+        "detachKeepHint": "They become Rave's own contacts, as they are now, with their photos.",
+        "detachRemove": "Remove them from Rave (they stay at Google)",
+        "detachRemoveHint": "Your own contacts that were linked get their own details back. Nothing is deleted at Google either way."
+      },
       "removeTasks": "Its tasks",
       "removeTasksKeep": "Keep the tasks in Rave",
-      "removeTasksRemove": "Remove them from Rave (they stay at Google)"
+      "removeTasksRemove": "Remove them from Rave (they stay at Google)",
+      "removeContacts": "Its contacts",
+      "removeContactsKeep": "Keep the contacts in Rave",
+      "removeContactsRemove": "Remove them from Rave (they stay at Google)"
     },
     "admin": {
       "title": "Users",
@@ -2580,7 +2602,7 @@
       "created": "Created {date}",
       "lastContacted": "Last contacted {date}",
       "interactions": "{count, plural, one {# interaction} other {# interactions}}",
-      "source": "{source, select, manual {Added by you} imported {Imported} auto {From email} carddav {From an address book} other {{source}}}",
+      "source": "{source, select, manual {Added by you} imported {Imported} auto {From email} carddav {From an address book} google {From Google} other {{source}}}",
       "call": "Call {phone}",
       "fromBook": "From address book {book} ({account})",
       "callKind": "Call {phone} ({kind})"

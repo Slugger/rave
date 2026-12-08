@@ -1511,9 +1511,31 @@
         "offQuestion": "Stop synkronisering af opgaverne for {name}?",
         "limits": "Google Tasks gemmer en forfaldsdato uden klokkeslæt og ingen prioritet eller påmindelser: de tilbydes ikke for Google-lister."
       },
+      "googleContacts": {
+        "title": "Kontakter",
+        "on": "Google-kontakter (Mine kontakter) synkroniseres begge veje",
+        "off": "Vis kontoens Google-kontakter i Rave",
+        "needsScope": "Google har endnu ikke givet Rave adgang til dine kontakter.",
+        "approve": "Godkend adgang hos Google",
+        "error": "Kontakterne blev ikke synkroniseret: {reason}",
+        "apiDisabled": "Google-kontakter er ikke slået til for denne servers Google-login: People API er ikke aktiveret i dets Google Cloud-projekt. Serverens administrator kan <link>aktivere People API</link>; det tager nogle minutter, derefter synkroniseres kontakterne igen.",
+        "offQuestion": "Stop med at synkronisere kontakterne for {name}?",
+        "summary": "Første synkronisering: {linked, plural, one {# knyttet til dine kontakter} other {# knyttet til dine kontakter}}, {added, plural, one {# tilføjet} other {# tilføjet}}.",
+        "dismissSummary": "Luk",
+        "book": "{name}: {count, plural, one {# kontakt} other {# kontakter}}",
+        "limits": "Kun Mine kontakter synkroniseres, ikke Andre kontakter. Dine egne kontakter med samme e-mailadresse knyttes til Google-kontakten i stedet for at blive dobbelte. Kontakter uden e-mailadresse bliver kun hos Google.",
+        "detachLegend": "Hvad der sker med kontakterne i Rave",
+        "detachKeep": "Behold kontakterne i Rave",
+        "detachKeepHint": "De bliver Raves egne kontakter, som de er nu, med deres billeder.",
+        "detachRemove": "Fjern dem fra Rave (de bliver hos Google)",
+        "detachRemoveHint": "Dine egne kontakter, der var knyttet, får deres egne oplysninger tilbage. Intet slettes hos Google i noget tilfælde."
+      },
       "removeTasks": "Dens opgaver",
       "removeTasksKeep": "Behold opgaverne i Rave",
-      "removeTasksRemove": "Fjern dem fra Rave (de bliver hos Google)"
+      "removeTasksRemove": "Fjern dem fra Rave (de bliver hos Google)",
+      "removeContacts": "Dens kontakter",
+      "removeContactsKeep": "Behold kontakterne i Rave",
+      "removeContactsRemove": "Fjern dem fra Rave (de bliver hos Google)"
     },
     "admin": {
       "title": "Brugere",
@@ -2580,7 +2602,7 @@
       "created": "Oprettet {date}",
       "lastContacted": "Senest kontaktet {date}",
       "interactions": "{count, plural, one {# interaktion} other {# interaktioner}}",
-      "source": "{source, select, manual {Tilføjet af dig} imported {Importeret} auto {Fra mail} carddav {Fra en adressebog} other {{source}}}",
+      "source": "{source, select, manual {Tilføjet af dig} imported {Importeret} auto {Fra mail} carddav {Fra en adressebog} google {Fra Google} other {{source}}}",
       "call": "Ring til {phone}",
       "fromBook": "Fra adressebogen {book} ({account})",
       "callKind": "Ring til {phone} ({kind})"

@@ -551,6 +551,99 @@ describe("Accounts", () => {
     expect(within(g2).getByText("Tasks not synced: Google task lists: refused (403)")).toBeDefined();
   });
 
+  it("Google Contacts: switched on asks Google for the contacts scope when it is missing", async () => {
+    api.put.mockResolvedValueOnce({ contacts: { enabled: true, status: "needs_scope", error: null, last_ok_at: null }, needs_scope: true });
+    const base = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (path: string) =>
+      path.startsWith("/calendar/google/connect") ? { url: "https://accounts.google.com/o/oauth2/v2/auth?contacts=1" } : base(path),
+    );
+    const assign = vi.fn();
+    const loc = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...loc, search: "", set href(v: string) { assign(v); } } });
+    try {
+      renderIt();
+      const g = await card("Gmail");
+      const sw = within(within(g).getByTestId("service-google-contacts")).getByRole("switch", { name: "Contacts" });
+      expect(sw.getAttribute("aria-checked")).toBe("false");
+      expect(within(g).getByText("Show this account's Google Contacts in Rave")).toBeDefined();
+      fireEvent.click(sw);
+      await waitFor(() => expect(api.put).toHaveBeenCalledWith("/contacts/google/5", { enabled: true }));
+      await waitFor(() => expect(api.get).toHaveBeenCalledWith("/calendar/google/connect?hint=anna%40gmail.com&contacts=1"));
+      await waitFor(() => expect(assign).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth?contacts=1"));
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: loc });
+    }
+  });
+
+  it("Google Contacts: the first sync's summary until dismissed, the book, and off asks to keep the contacts", async () => {
+    calendars = [
+      {
+        ...gmailCalendar,
+        contacts_scope: true,
+        contacts: {
+          enabled: true,
+          status: "ok",
+          error: null,
+          last_ok_at: null,
+          book: { id: 9, name: "My Contacts", contacts: 2152, can_write: true, enabled: true },
+          summary: { linked: 1840, added: 312 },
+        },
+      },
+      workCalendar,
+    ];
+    api.put.mockResolvedValue({});
+    api.del.mockResolvedValue({ status: "ok" });
+    renderIt();
+    const g = await card("Gmail");
+    const row = within(g).getByTestId("service-google-contacts");
+    expect(within(row).getByTestId("google-contacts-summary").textContent).toBe("First sync: 1,840 linked to your contacts, 312 added.");
+    expect(within(row).getByTestId("google-contacts-book").textContent).toBe("My Contacts: 2,152 contacts");
+    fireEvent.click(within(row).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith("/contacts/google/5/summary"));
+
+    fireEvent.click(within(row).getByRole("switch", { name: "Contacts" }));
+    const choice = within(row).getByTestId("detach-choice");
+    expect(within(choice).getByText("Stop syncing the contacts of anna@gmail.com?")).toBeDefined();
+    expect((within(choice).getByRole("radio", { name: /Keep the contacts in Rave/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(within(choice).getByRole("radio", { name: /Remove them from Rave/ }));
+    fireEvent.click(within(choice).getByRole("button", { name: "Stop syncing" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/contacts/google/5", { enabled: false, keep: false }));
+  });
+
+  it("Google Contacts: a People API not enabled in the Cloud project links to the console page that enables it", async () => {
+    const url = "https://console.developers.google.com/apis/api/people.googleapis.com/overview?project=123456789012";
+    calendars = [
+      {
+        ...gmailCalendar,
+        contacts_scope: true,
+        contacts: { enabled: true, status: "error", error: `People API is not enabled in the Google Cloud project; enable it at ${url}`, error_code: "api_disabled", error_detail: url, last_ok_at: null },
+      },
+      workCalendar,
+    ];
+    renderIt("sv");
+    const g = await card("Gmail");
+    const row = within(g).getByTestId("service-google-contacts");
+    const link = within(row).getByRole("link", { name: "aktivera People API" });
+    expect(link.getAttribute("href")).toBe(url);
+    expect(link.getAttribute("rel")).toContain("noopener");
+  });
+
+  it("removing a Google account asks whether its synced contacts stay in Rave", async () => {
+    calendars = [{ ...gmailCalendar, contacts_scope: true, contacts: { enabled: true, status: "ok", error: null, last_ok_at: null } }, workCalendar];
+    api.del.mockResolvedValue({ deleted: true });
+    renderIt();
+    const g = await card("Gmail");
+    fireEvent.click(within(g).getByRole("button", { name: "Remove Gmail" }));
+    const panel = within(g).getByTestId("remove-panel");
+    expect(within(panel).queryByTestId("remove-contacts-choice")).toBeNull();
+    fireEvent.click(within(panel).getByRole("radio", { name: /Disconnect/ }));
+    const choice = within(panel).getByTestId("remove-contacts-choice");
+    expect((within(choice).getByRole("radio", { name: "Keep the contacts in Rave" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(within(choice).getByRole("radio", { name: "Remove them from Rave (they stay at Google)" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith("/fetch-accounts/1?identity=keep&calendar=disconnect&contacts=remove"));
+  });
+
   it("asks what to do with the identity and calendar when removing, keeping mail", async () => {
     api.del.mockResolvedValue({ deleted: true });
     renderIt();
@@ -621,8 +714,10 @@ describe("Accounts", () => {
     expect(within(g).getAllByTestId("service-chip").map((c) => c.textContent)).toEqual(["Tar emot", "Skickar", "Kalender"]);
     expect(within(g).getByText(/3 meddelanden i dag/)).toBeDefined();
     expect(within(g).getByTestId("address-summary").textContent).toMatch(/^1 adress/);
-    expect(within(g).getByText("Kommer senare")).toBeDefined();
+    // A Google account's contacts sync with Google; others' come later.
+    expect(within(g).getByText("Visa kontots Google-kontakter i Rave")).toBeDefined();
     const d = await card("Work");
+    expect(within(d).getAllByText("Kommer senare").length).toBeGreaterThan(0);
     expect(within(d).getByText(/Hämtad e-post läggs direkt i den här mappen/)).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: /Lägg till konto/ }));
     expect(screen.getByRole("button", { name: /Fortsätt/ })).toBeDefined();

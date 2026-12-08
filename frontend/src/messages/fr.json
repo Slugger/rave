@@ -1511,9 +1511,31 @@
         "offQuestion": "Arrêter de synchroniser les tâches de {name} ?",
         "limits": "Google Tasks garde une date d'échéance sans heure, et ni priorité ni rappels : ils ne sont pas proposés pour les listes Google."
       },
+      "googleContacts": {
+        "title": "Contacts",
+        "on": "Les contacts Google (Mes contacts) sont synchronisés dans les deux sens",
+        "off": "Afficher les contacts Google de ce compte dans Rave",
+        "needsScope": "Google n'a pas encore donné à Rave l'accès à vos contacts.",
+        "approve": "Autoriser l'accès chez Google",
+        "error": "Contacts non synchronisés : {reason}",
+        "apiDisabled": "Google Contacts n'est pas activé pour la connexion Google de ce serveur : la People API n'est pas activée dans son projet Google Cloud. L'administrateur du serveur peut <link>activer la People API</link> ; cela prend quelques minutes, puis les contacts sont de nouveau synchronisés.",
+        "offQuestion": "Arrêter de synchroniser les contacts de {name} ?",
+        "summary": "Première synchronisation : {linked, plural, one {# lié à vos contacts} other {# liés à vos contacts}}, {added, plural, one {# ajouté} other {# ajoutés}}.",
+        "dismissSummary": "Fermer",
+        "book": "{name} : {count, plural, one {# contact} other {# contacts}}",
+        "limits": "Seuls Mes contacts sont synchronisés, pas les Autres contacts. Vos propres contacts ayant la même adresse e-mail sont liés au contact Google au lieu d'être en double. Les contacts sans adresse e-mail restent uniquement chez Google.",
+        "detachLegend": "Ce qu'il advient des contacts dans Rave",
+        "detachKeep": "Garder les contacts dans Rave",
+        "detachKeepHint": "Ils deviennent des contacts propres à Rave, tels qu'ils sont maintenant, avec leurs photos.",
+        "detachRemove": "Les retirer de Rave (ils restent chez Google)",
+        "detachRemoveHint": "Vos propres contacts qui étaient liés retrouvent leurs informations. Rien n'est supprimé chez Google dans aucun cas."
+      },
       "removeTasks": "Ses tâches",
       "removeTasksKeep": "Garder les tâches dans Rave",
-      "removeTasksRemove": "Les retirer de Rave (elles restent chez Google)"
+      "removeTasksRemove": "Les retirer de Rave (elles restent chez Google)",
+      "removeContacts": "Ses contacts",
+      "removeContactsKeep": "Garder les contacts dans Rave",
+      "removeContactsRemove": "Les retirer de Rave (ils restent chez Google)"
     },
     "admin": {
       "title": "Utilisateurs",
@@ -2580,7 +2602,7 @@
       "created": "Créé le {date}",
       "lastContacted": "Dernier contact le {date}",
       "interactions": "{count, plural, one {# échange} other {# échanges}}",
-      "source": "{source, select, manual {Ajouté par vous} imported {Importé} auto {Depuis un e-mail} carddav {D'un carnet d'adresses} other {{source}}}",
+      "source": "{source, select, manual {Ajouté par vous} imported {Importé} auto {Depuis un e-mail} carddav {D'un carnet d'adresses} google {De Google} other {{source}}}",
       "call": "Appeler le {phone}",
       "fromBook": "Du carnet d'adresses {book} ({account})",
       "callKind": "Appeler {phone} ({kind})"
