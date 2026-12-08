@@ -417,6 +417,9 @@ make_package rave-1.0.1-local "$PKG"
 mkdir -p "$TMP/healthy"
 printf '#!/bin/sh\nexit 0\n' >"$TMP/healthy/curl"
 chmod +x "$TMP/healthy/curl"
+# Refused: run in this shell, where ufile is (bash -c would not find it and
+# pass on "command not found").
+fails() { ! "$@"; }
 ufile() { PATH="$TMP/healthy:$PATH" RAVE_ADMIN_ROOT=$ROOT bash "$ADMIN" update "$@" >"$TMP/out" 2>&1; }
 check "update --file: runs" ufile --file "$PKG"
 check "update --file: current is the package's version" test "$(readlink "$O/current")" = "$O/1.0.1-local"
@@ -434,23 +437,23 @@ check "update --file: rave-admin left as it is" bash -c "! grep -qE 'Updated rav
 check "update --file: names the SHA-256" grep -q "SHA-256 $(sum "$PKG")" "$TMP/out"
 check "update --file: says how to go back" grep -q 'rave-admin rollback' "$TMP/out"
 # Refused, nothing changed.
-check "update --file: no version beside it" bash -c "! ufile --file '$PKG' 1.2.3"
-check "update --file: no file given" bash -c "! ufile --file"
-check "update --file: a missing file" bash -c "! ufile --file '$TMP/nope.tar.gz'"
+check "update --file: no version beside it" fails ufile --file "$PKG" 1.2.3
+check "update --file: no file given" fails ufile --file
+check "update --file: a missing file" fails ufile --file "$TMP/nope.tar.gz"
 OLD=$TMP/rave_0.9.5_linux_$ARCH.tar.gz
 make_package rave-0.9.5 "$OLD"
-check "update --file: older than current needs --yes" bash -c "! ufile --file '$OLD'"
+check "update --file: older than current needs --yes" fails ufile --file "$OLD"
 check "update --file: says rollback" grep -q 'rave-admin rollback' "$TMP/out"
 OTHER=$TMP/rave_1.0.2_linux_otherarch.tar.gz
 make_package rave-1.0.2 "$OTHER"
-check "update --file: another architecture refused" bash -c "! ufile --file '$OTHER'"
+check "update --file: another architecture refused" fails ufile --file "$OTHER"
 mkdir -p "$TMP/pkg-src/extra"
 echo x >"$TMP/pkg-src/extra/x"
 BAD=$TMP/rave_1.0.3_linux_$ARCH.tar.gz
 tar -C "$TMP/pkg-src" -czf "$BAD" rave-1.0.2 extra
-check "update --file: files outside rave-<version>/ refused" bash -c "! ufile --file '$BAD'"
+check "update --file: files outside rave-<version>/ refused" fails ufile --file "$BAD"
 echo junk >"$TMP/junk.tar.gz"
-check "update --file: not a package refused" bash -c "! ufile --file '$TMP/junk.tar.gz'"
+check "update --file: not a package refused" fails ufile --file "$TMP/junk.tar.gz"
 check "update --file: still on the package's version" test "$(readlink "$O/current")" = "$O/1.0.1-local"
 check "update --file: only for update" bash -c "! RAVE_ADMIN_ROOT='$ROOT' bash '$ADMIN' status --file '$PKG' >/dev/null 2>&1"
 
