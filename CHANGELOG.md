@@ -45,6 +45,11 @@ version may change configuration or behaviour. Details of each change are in
   (`GET /api/relay-senders`). The service's own mail ("GitHub", "github-actions[bot]") keeps the
   big logo.
 
+- **Empty trash / Empty spam**: a button above the list of the trash or spam folder and an entry in
+  that folder's menu delete everything in it for good, after asking (`POST /api/folders/{folder}/empty`;
+  other folders are refused, mail arriving meanwhile stays, fetched mail among it is noted for
+  cleanup at its account like any deletion for good).
+
 ### Fixed
 
 - **AI agents (MCP)**: `create_contact` and `update_contact` no longer remove another contact
