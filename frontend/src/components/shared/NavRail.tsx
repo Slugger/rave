@@ -113,22 +113,6 @@ export function NavRail() {
     <Tooltip.Provider delayDuration={400}>
       {/* From lg: only; phones and the compact desktop layout have the bottom tab bar. */}
       <div className="relative hidden lg:flex h-full w-14 flex-col items-center border-r border-border bg-sidebar py-3">
-        {/* Logo */}
-        {/* The logo goes to the inbox, as in most mail apps. */}
-        <button
-          type="button"
-          aria-label={t("inbox")}
-          title={t("inbox")}
-          onClick={() => {
-            setViewMode("mail");
-            useUiStore.getState().setActiveFolder("INBOX");
-          }}
-          className="mb-4 flex size-10 items-center justify-center rounded-lg transition-opacity hover:opacity-80"
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element -- static export, plain SVG */}
-          <img src="/icon.svg" alt="" className="size-8" />
-        </button>
-
         {/* Top actions */}
         <div className="flex flex-col items-center gap-1">
           <NavButton
