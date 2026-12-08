@@ -305,7 +305,9 @@ export function searchSettings(query: string, has: (r: SettingsRequirement) => b
     ];
     let score = 0;
     for (const term of terms) {
-      if (label.some((w) => w.startsWith(term))) score += label[0].startsWith(term) ? 4 : 3;
+      // In the label and one of its keywords as well: ahead of a label that only has the word
+      // ("konto" finds Connected accounts before "Visa inkorgen per konto").
+      if (label.some((w) => w.startsWith(term))) score += (label[0].startsWith(term) ? 4 : 3) + (keywords.includes(term) ? 0.5 : 0);
       else if (keywords.some((w) => w === term)) score += 2.5;
       else if (keywords.some((w) => w.startsWith(term))) score += 2;
       else if (rest.some((w) => w.startsWith(term))) score += 1;

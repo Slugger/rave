@@ -147,7 +147,7 @@
       "archiveByYear": "Archief per jaar tonen",
       "archiveByYearDescription": "De jaren van de map Archief eronder in de mappenlijst tonen, elk met het aantal berichten. Een jaar opent de berichten uit het archief van dat jaar.",
       "inboxByAccount": "Postvak IN per account tonen",
-      "inboxByAccountDescription": "De gekoppelde accounts die in Postvak IN bezorgen, staan eronder in de mappenlijst, elk met zijn ongelezen berichten. Een account opent de mail in Postvak IN die erlangs binnenkwam. Uitgeschakeld toont elk bericht in plaats daarvan via welk account het binnenkwam.",
+      "inboxByAccountDescription": "De gekoppelde accounts die in Postvak IN bezorgen, staan eronder in de mappenlijst, elk met zijn ongelezen berichten. Een account opent de mail in Postvak IN die erbij hoort: mail aan een van zijn adressen, anders mail die het heeft opgehaald. Uitgeschakeld toont elk bericht in plaats daarvan zijn account.",
       "markRead": "Markeren als gelezen",
       "markReadDescription": "Wanneer een geopend bericht als gelezen wordt gemarkeerd. Ga je eerder verder, dan blijft het ongelezen.",
       "markReadOnOpen": "Bij openen",
@@ -1887,7 +1887,7 @@
     "filterHint": "Hetzelfde als {operator} bij zoeken",
     "emptyFiltered": "Geen berichten voldoen aan de filters",
     "clearFilters": "Filters wissen",
-    "cameThrough": "Binnengekomen via {account}"
+    "mailFor": "Mail voor {account}"
   },
   "bulk": {
     "addTag": "Label toevoegen",
@@ -1941,7 +1941,7 @@
       "from": "Van:",
       "to": "Aan:",
       "cc": "Cc:",
-      "via": "via",
+      "via": "via <name>{account}</name>",
       "undisclosed": "verborgen ontvangers"
     },
     "view": {

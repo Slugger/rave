@@ -147,7 +147,7 @@
       "archiveByYear": "Mostrar el archivo por años",
       "archiveByYearDescription": "Muestra los años de la carpeta Archivo debajo de ella en la lista de carpetas, cada uno con su número de mensajes. Un año abre los mensajes archivados de ese año.",
       "inboxByAccount": "Mostrar la bandeja de entrada por cuenta",
-      "inboxByAccountDescription": "Las cuentas conectadas que entregan en la bandeja de entrada aparecen debajo de ella en la lista de carpetas, cada una con sus mensajes no leídos. Una cuenta abre el correo de la bandeja de entrada que llegó a través de ella. Desactivado, cada mensaje muestra en su lugar la cuenta por la que llegó.",
+      "inboxByAccountDescription": "Las cuentas conectadas que entregan en la bandeja de entrada aparecen debajo de ella en la lista de carpetas, cada una con sus mensajes no leídos. Una cuenta abre el correo de la bandeja de entrada que le pertenece: el enviado a una de sus direcciones o, si no, el que ella recogió. Desactivado, cada mensaje muestra en su lugar su cuenta.",
       "markRead": "Marcar como leído",
       "markReadDescription": "Cuándo se marca como leído un mensaje abierto. Si pasas a otro antes, sigue sin leer.",
       "markReadOnOpen": "Al abrir",
@@ -1887,7 +1887,7 @@
     "filterHint": "Igual que {operator} en la búsqueda",
     "emptyFiltered": "Ningún mensaje coincide con los filtros",
     "clearFilters": "Quitar filtros",
-    "cameThrough": "Llegó a través de {account}"
+    "mailFor": "Correo para {account}"
   },
   "bulk": {
     "addTag": "Añadir etiqueta",
@@ -1941,7 +1941,7 @@
       "from": "De:",
       "to": "Para:",
       "cc": "CC:",
-      "via": "vía",
+      "via": "vía <name>{account}</name>",
       "undisclosed": "destinatarios ocultos"
     },
     "view": {

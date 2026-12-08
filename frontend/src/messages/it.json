@@ -147,7 +147,7 @@
       "archiveByYear": "Mostra l'archivio per anno",
       "archiveByYearDescription": "Elenca gli anni della cartella Archivio sotto di essa nell'elenco delle cartelle, ognuno con il numero di messaggi. Un anno apre i messaggi dell'archivio di quell'anno.",
       "inboxByAccount": "Mostra la posta in arrivo per account",
-      "inboxByAccountDescription": "Gli account collegati che consegnano nella posta in arrivo compaiono sotto di essa nell'elenco delle cartelle, ciascuno con i suoi messaggi non letti. Un account apre la posta in arrivo giunta tramite esso. Disattivato, ogni messaggio mostra invece l'account tramite cui è arrivato.",
+      "inboxByAccountDescription": "Gli account collegati che consegnano nella posta in arrivo compaiono sotto di essa nell'elenco delle cartelle, ciascuno con i suoi messaggi non letti. Un account apre la posta in arrivo che gli appartiene: quella inviata a uno dei suoi indirizzi, altrimenti quella che ha scaricato. Disattivato, ogni messaggio mostra invece il suo account.",
       "markRead": "Segna come letto",
       "markReadDescription": "Quando un messaggio aperto viene segnato come letto. Se passi oltre prima, resta da leggere.",
       "markReadOnOpen": "All'apertura",
@@ -1887,7 +1887,7 @@
     "filterHint": "Come {operator} nella ricerca",
     "emptyFiltered": "Nessun messaggio corrisponde ai filtri",
     "clearFilters": "Cancella filtri",
-    "cameThrough": "Arrivato tramite {account}"
+    "mailFor": "Posta per {account}"
   },
   "bulk": {
     "addTag": "Aggiungi etichetta",
@@ -1941,7 +1941,7 @@
       "from": "Da:",
       "to": "A:",
       "cc": "Cc:",
-      "via": "tramite",
+      "via": "tramite <name>{account}</name>",
       "undisclosed": "destinatari nascosti"
     },
     "view": {

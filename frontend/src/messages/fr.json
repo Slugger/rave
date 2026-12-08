@@ -147,7 +147,7 @@
       "archiveByYear": "Afficher les archives par année",
       "archiveByYearDescription": "Lister les années du dossier Archives sous celui-ci dans la liste des dossiers, chacune avec son nombre de messages. Une année ouvre les messages archivés de cette année.",
       "inboxByAccount": "Afficher la boîte de réception par compte",
-      "inboxByAccountDescription": "Les comptes connectés qui distribuent dans la boîte de réception figurent sous celle-ci dans la liste des dossiers, chacun avec ses messages non lus. Un compte ouvre les messages de la boîte de réception arrivés par lui. Désactivé, chaque message indique à la place le compte par lequel il est arrivé.",
+      "inboxByAccountDescription": "Les comptes connectés qui distribuent dans la boîte de réception figurent sous celle-ci dans la liste des dossiers, chacun avec ses messages non lus. Un compte ouvre les messages de la boîte de réception qui lui appartiennent : ceux envoyés à l'une de ses adresses, sinon ceux qu'il a relevés. Désactivé, chaque message indique à la place son compte.",
       "markRead": "Marquer comme lu",
       "markReadDescription": "Quand un message ouvert est marqué comme lu. Passer à un autre avant ce délai le laisse non lu.",
       "markReadOnOpen": "À l’ouverture",
@@ -1887,7 +1887,7 @@
     "filterHint": "Comme {operator} dans la recherche",
     "emptyFiltered": "Aucun message ne correspond aux filtres",
     "clearFilters": "Effacer les filtres",
-    "cameThrough": "Arrivé via {account}"
+    "mailFor": "Courrier pour {account}"
   },
   "bulk": {
     "addTag": "Ajouter une étiquette",
@@ -1941,7 +1941,7 @@
       "from": "De :",
       "to": "À :",
       "cc": "Cc :",
-      "via": "via",
+      "via": "via <name>{account}</name>",
       "undisclosed": "destinataires non divulgués"
     },
     "view": {

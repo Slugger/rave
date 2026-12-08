@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
 import { useSenderImageSettings } from "@/hooks/useSenderImage";
 import { useRelaySenderSettings } from "@/hooks/useRelaySenders";
+import { useMailSourceSettings } from "@/hooks/useMailSources";
 import { resolveMotionConfig } from "@/lib/motion/config";
 import { clearThemeTransitionArtifacts } from "@/lib/motion/theme-spread";
 import { useUiStore } from "@/stores/useUiStore";
@@ -42,6 +43,8 @@ export function PreferencesLoader() {
   useSenderImageSettings();
   // Relay senders the server found in the mail (a person's letter, the service as a badge).
   useRelaySenderSettings();
+  // Which account inbox mail belongs to (with the inbox's per-account entries off).
+  useMailSourceSettings();
 
   useEffect(() => {
     clearThemeTransitionArtifacts();

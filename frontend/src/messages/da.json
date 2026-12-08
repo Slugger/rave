@@ -147,7 +147,7 @@
       "archiveByYear": "Vis arkivet efter år",
       "archiveByYearDescription": "Vis årene i mappen Arkiv under den i mappelisten, hver med sit antal beskeder. Et år åbner arkivets beskeder fra det år.",
       "inboxByAccount": "Vis indbakken efter konto",
-      "inboxByAccountDescription": "Vis de forbundne konti, der leverer til indbakken, under den i mappelisten, hver med sine ulæste beskeder. En konto åbner indbakkens mail, der kom via den. Slået fra viser hver besked i stedet, hvilken konto den kom via.",
+      "inboxByAccountDescription": "Vis de forbundne konti, der leverer til indbakken, under den i mappelisten, hver med sine ulæste beskeder. En konto åbner indbakkens mail, der hører til den: mail til en af dens adresser, ellers mail den har hentet. Slået fra viser hver besked i stedet sin konto.",
       "markRead": "Markér som læst",
       "markReadDescription": "Hvornår en åbnet besked markeres som læst. Går du videre før da, forbliver den ulæst.",
       "markReadOnOpen": "Ved åbning",
@@ -1887,7 +1887,7 @@
     "filterHint": "Det samme som {operator} i søgning",
     "emptyFiltered": "Ingen beskeder matcher filtrene",
     "clearFilters": "Ryd filtre",
-    "cameThrough": "Kom via {account}"
+    "mailFor": "Post til {account}"
   },
   "bulk": {
     "addTag": "Tilføj etiket",
@@ -1941,7 +1941,7 @@
       "from": "Fra:",
       "to": "Til:",
       "cc": "Cc:",
-      "via": "via",
+      "via": "via <name>{account}</name>",
       "undisclosed": "skjulte modtagere"
     },
     "view": {

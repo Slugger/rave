@@ -45,10 +45,13 @@ More in [other accounts](other-accounts.md).
   fetching account's, and the rest is your own address's (case-insensitive; Gmail addresses also
   without dots and `+suffix`). *Settings → Reading → Show the inbox by account* switches the
   entries off.
-- With those entries switched off, each message shows the account it belongs to instead (by the
-  same rule): its icon beside the date in the message list, with the account's name in the
-  tooltip, and *via* and the account at the right end of the From line in the reading pane. Mail of your own
-  address shows none.
+- With those entries switched off, each message in the inbox shows the account it belongs to
+  instead (by the same rule): its icon beside the date in the message list, with the account's
+  name in the tooltip, and *via* and the account at the right end of the From line in the reading
+  pane. So does mail in a folder an account delivers into ("Deliver to folder"), which counts as
+  that account's even when no address matches. Mail of your own address, and mail in other
+  folders, shows none; only a connected account is ever named (an `X-Rave-Fetched-From` header in
+  mail delivered directly is ignored unless it names one).
 - Each address sends through its own account's SMTP server, or one you choose.
 - Import a whole Gmail account once: All Mail with labels as tags, in the background within
   Gmail's daily limit, with an estimate first, progress on the card, Stop and Resume.

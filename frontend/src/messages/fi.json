@@ -147,7 +147,7 @@
       "archiveByYear": "Näytä arkisto vuosittain",
       "archiveByYearDescription": "Näytä Arkisto-kansion vuodet sen alla kansioluettelossa, kunkin viestimäärän kanssa. Vuosi avaa arkiston viestit kyseiseltä vuodelta.",
       "inboxByAccount": "Näytä saapuneet tileittäin",
-      "inboxByAccountDescription": "Saapuneisiin toimittavat yhdistetyt tilit näkyvät kansioluettelossa sen alla, kukin lukemattomine viesteineen. Tili avaa saapuneiden viestit, jotka tulivat sen kautta. Pois päältä jokainen viesti näyttää sen sijaan tilin, jonka kautta se tuli.",
+      "inboxByAccountDescription": "Saapuneisiin toimittavat yhdistetyt tilit näkyvät kansioluettelossa sen alla, kukin lukemattomine viesteineen. Tili avaa saapuneiden viestit, jotka kuuluvat sille: sen osoitteisiin lähetetyt, muuten sen noutamat. Pois päältä jokainen viesti näyttää sen sijaan tilinsä.",
       "markRead": "Merkitse luetuksi",
       "markReadDescription": "Milloin avattu viesti merkitään luetuksi. Jos siirryt eteenpäin ennen sitä, viesti jää lukemattomaksi.",
       "markReadOnOpen": "Avattaessa",
@@ -1887,7 +1887,7 @@
     "filterHint": "Sama kuin {operator} haussa",
     "emptyFiltered": "Mikään viesti ei vastaa suodattimia",
     "clearFilters": "Tyhjennä suodattimet",
-    "cameThrough": "Tuli tilin {account} kautta"
+    "mailFor": "Postia tilille {account}"
   },
   "bulk": {
     "addTag": "Lisää tunniste",
@@ -1941,7 +1941,7 @@
       "from": "Lähettäjä:",
       "to": "Vastaanottaja:",
       "cc": "Kopio:",
-      "via": "kautta",
+      "via": "<name>{account}</name> kautta",
       "undisclosed": "piilotetut vastaanottajat"
     },
     "view": {

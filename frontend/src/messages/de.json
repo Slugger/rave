@@ -147,7 +147,7 @@
       "archiveByYear": "Archiv nach Jahren anzeigen",
       "archiveByYearDescription": "Die Jahre des Archivordners darunter in der Ordnerliste anzeigen, jeweils mit der Anzahl der Nachrichten. Ein Jahr öffnet die archivierten Nachrichten aus diesem Jahr.",
       "inboxByAccount": "Posteingang nach Konten aufteilen",
-      "inboxByAccountDescription": "Die verbundenen Konten, die in den Posteingang zustellen, stehen in der Ordnerliste darunter, jeweils mit ihren ungelesenen Nachrichten. Ein Konto öffnet die Mail im Posteingang, die darüber kam. Ausgeschaltet zeigt stattdessen jede Nachricht, über welches Konto sie kam.",
+      "inboxByAccountDescription": "Die verbundenen Konten, die in den Posteingang zustellen, stehen in der Ordnerliste darunter, jeweils mit ihren ungelesenen Nachrichten. Ein Konto öffnet die Mail im Posteingang, die zu ihm gehört: Mail an eine seiner Adressen, sonst von ihm abgerufene Mail. Ausgeschaltet zeigt stattdessen jede Nachricht ihr Konto.",
       "markRead": "Als gelesen markieren",
       "markReadDescription": "Wann eine geöffnete Nachricht als gelesen markiert wird. Wechselst du vorher weiter, bleibt sie ungelesen.",
       "markReadOnOpen": "Beim Öffnen",
@@ -1887,7 +1887,7 @@
     "filterHint": "Wie {operator} in der Suche",
     "emptyFiltered": "Keine Nachrichten entsprechen den Filtern",
     "clearFilters": "Filter löschen",
-    "cameThrough": "Kam über {account}"
+    "mailFor": "Post für {account}"
   },
   "bulk": {
     "addTag": "Tag hinzufügen",
@@ -1941,7 +1941,7 @@
       "from": "Von:",
       "to": "An:",
       "cc": "Cc:",
-      "via": "über",
+      "via": "über <name>{account}</name>",
       "undisclosed": "nicht genannte Empfänger"
     },
     "view": {

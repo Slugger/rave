@@ -58,9 +58,20 @@ version may change configuration or behaviour. Details of each change are in
 
 - **Settings → Reading → Show the inbox by account** (on by default) switches the per-account
   entries under the Inbox off (`inbox_by_account` in the display settings, 11 languages). Then
-  each message shows the account it came through instead, in the message list (the account's
-  icon beside the date, its name in the tooltip) and in the reading pane (*via* and the account at the right end of the From line), by the same rule as those entries, so also for mail forwarded to this mailbox.
-  `fetched_from` on messages in lists and on `GET /api/messages/{folder}/{uid}`.
+  each message in the inbox, and in a folder an account delivers into, shows the account it
+  belongs to instead, by the same rule as those entries (the account it was sent to, else the
+  one that fetched it, so also mail forwarded to this mailbox): the account's icon beside the
+  date in the message list, with its name in the tooltip, and *via* and the account at the right
+  end of the From line in the reading pane. Only a connected account is ever shown. API:
+  `fetched_from` on messages in lists and on `GET /api/messages/{folder}/{uid}`, null for mail
+  in other folders.
+- The account mail belongs to only takes an `X-Rave-Fetched-From` header (which Rave adds to
+  what it fetches) into account when it names a connected account: a sender could put one in
+  mail delivered directly. A folder an account delivers into ("Deliver to folder") is that
+  account's inbox: its mail, also imported or older mail without the header, is the account's,
+  and it is classified again with the inbox when an account changes. Migration V107 makes such
+  folders' sources, and inbox sources naming no account, unknown again for the background
+  classification to fill in.
 
 ### Fixed
 

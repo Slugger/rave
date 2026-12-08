@@ -147,7 +147,7 @@
       "archiveByYear": "Show the archive by year",
       "archiveByYearDescription": "List the years of the Archive folder under it in the folder list, each with its number of messages. A year opens the archive's messages from that year.",
       "inboxByAccount": "Show the inbox by account",
-      "inboxByAccountDescription": "List the connected accounts that deliver into the Inbox under it in the folder list, each with its unread messages. An account opens the Inbox's mail that came through it. Switched off, each message shows the account it came through instead.",
+      "inboxByAccountDescription": "List the connected accounts that deliver into the Inbox under it in the folder list, each with its unread messages. An account opens the Inbox's mail that belongs to it: mail sent to one of its addresses, else mail it fetched. Switched off, each message shows its account instead.",
       "markRead": "Mark as read",
       "markReadDescription": "When an opened message is marked as read. Moving on before then leaves it unread.",
       "markReadOnOpen": "On open",
@@ -1887,7 +1887,7 @@
     "filterHint": "Same as {operator} in search",
     "emptyFiltered": "No messages match the filters",
     "clearFilters": "Clear filters",
-    "cameThrough": "Came through {account}"
+    "mailFor": "Mail for {account}"
   },
   "bulk": {
     "addTag": "Add tag",
@@ -1941,7 +1941,7 @@
       "from": "From:",
       "to": "To:",
       "cc": "Cc:",
-      "via": "via",
+      "via": "via <name>{account}</name>",
       "undisclosed": "undisclosed recipients"
     },
     "view": {
