@@ -113,6 +113,15 @@ impl std::fmt::Display for FetchError {
     }
 }
 
+/// The answer to [`ImageProxy::fetch_page_once`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageAnswer {
+    /// Where the server sends the browser (resolved against the page's URL).
+    Redirect(url::Url),
+    /// The start of the page (at most the bytes asked for).
+    Html(Vec<u8>),
+}
+
 /// Result of rewriting one message's HTML.
 pub struct Rewritten {
     pub html: String,
@@ -314,6 +323,60 @@ impl ImageProxy {
             return Ok((bytes, ct));
         }
         Err(FetchError::Failed("too many redirects".into()))
+    }
+
+    /// One request for an HTML page (a site's home page, read for the icons
+    /// its `<link rel="icon">` tags declare; `crate::avatars`), with the same
+    /// guards as images (public addresses only, no cookies or Referer). A
+    /// redirect is not followed but given back: the caller decides where it
+    /// may go. Only `text/html` (or XHTML); at most the first `max_bytes`
+    /// are read (the `<head>` is at the start).
+    pub async fn fetch_page_once(&self, url: &url::Url, max_bytes: usize) -> Result<PageAnswer, FetchError> {
+        check_target(url)?;
+        let resp = self
+            .client
+            .get(url.clone())
+            .header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml;q=0.9")
+            .header("Sec-Fetch-Dest", "document")
+            .header("Sec-Fetch-Mode", "navigate")
+            .header("Sec-Fetch-Site", "none")
+            .send()
+            .await
+            .map_err(request_failed)?;
+        if resp.status().is_redirection() {
+            let location = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| FetchError::Failed("redirect without Location".into()))?;
+            return url.join(location).map(PageAnswer::Redirect).map_err(|e| FetchError::Failed(e.to_string()));
+        }
+        if !resp.status().is_success() {
+            return Err(FetchError::Failed(format!("HTTP {}", resp.status())));
+        }
+        let ct = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if ct != "text/html" && ct != "application/xhtml+xml" {
+            return Err(FetchError::NotAllowed(format!("not HTML: {ct}")));
+        }
+        let mut resp = resp;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(request_failed)? {
+            let room = max_bytes - bytes.len();
+            bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
+            if bytes.len() >= max_bytes {
+                break;
+            }
+        }
+        Ok(PageAnswer::Html(bytes))
     }
 
     /// Delete cached images not used for `max_age` (run periodically).
