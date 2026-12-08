@@ -6,6 +6,12 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Fixed
+
+- A mail whose only "attachments" are the images shown in its HTML (a Content-ID in
+  multipart/related, even when marked as an attachment) no longer gets the paperclip in the list.
+  Mail already in the list keeps its mark until it is synced again.
+
 ### Changed
 
 - **The demo mailbox has more HTML mail**: 20 recent messages of the usual kinds (newsletters,
