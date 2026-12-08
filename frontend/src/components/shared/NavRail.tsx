@@ -111,7 +111,8 @@ export function NavRail() {
 
   return (
     <Tooltip.Provider delayDuration={400}>
-      <div className="relative hidden md:flex h-full w-14 flex-col items-center border-r border-border bg-sidebar py-3">
+      {/* From lg: only; phones and the compact desktop layout have the bottom tab bar. */}
+      <div className="relative hidden lg:flex h-full w-14 flex-col items-center border-r border-border bg-sidebar py-3">
         {/* Logo */}
         {/* The logo goes to the inbox, as in most mail apps. */}
         <button

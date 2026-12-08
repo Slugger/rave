@@ -99,7 +99,7 @@ export default function MailPage() {
   }
 
   const tabBarPadding =
-    bottomTabs.length > 1 ? "pb-[calc(env(safe-area-inset-bottom)+56px)] md:pb-0" : "pb-[env(safe-area-inset-bottom)] md:pb-0";
+    bottomTabs.length > 1 ? "pb-[calc(env(safe-area-inset-bottom)+56px)] lg:pb-0" : "pb-[env(safe-area-inset-bottom)] lg:pb-0";
 
   const content = shouldAnimateViews ? (
     <AnimatePresence mode="sync" initial={false}>

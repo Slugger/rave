@@ -5,6 +5,7 @@ import { useUiStore } from "@/stores/useUiStore";
 import { useMobileNav } from "@/hooks/useMobileNav";
 import { useDisplayPreferences, parseMobileNavTabs } from "@/hooks/useDisplayPreferences";
 import { useComposeStore } from "@/stores/useComposeStore";
+import { useIsCompactDesktop } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
 
@@ -36,8 +37,14 @@ const TAB_LABELS = {
 /**
  * The tabs the mobile bar shows: Mail first, then the optional ones in a fixed order.
  * With Mail alone the bar has nothing to switch between and is not shown.
+ *
+ * The compact desktop layout (a foldable's inner screen, a small tablet; see
+ * lib/breakpoints) has the bar instead of the nav rail and no floating button
+ * (a message is always open beside the list, and the phone's button turns
+ * into Reply), so Compose is always a tab there, in the middle.
  */
 export function useBottomTabs(): string[] {
+  const compact = useIsCompactDesktop();
   const { data: prefs } = useDisplayPreferences();
   const enabledTabs = parseMobileNavTabs(prefs?.mobile_nav_tabs);
   const mobileCompose = prefs?.mobile_compose ?? "fab";
@@ -48,6 +55,9 @@ export function useBottomTabs(): string[] {
     } else if (enabledTabs.includes(tab as OptionalTab)) {
       visibleTabs.push(tab);
     }
+  }
+  if (compact && !visibleTabs.includes("compose")) {
+    visibleTabs.splice(Math.ceil(visibleTabs.length / 2), 0, "compose");
   }
   return visibleTabs;
 }
@@ -102,7 +112,7 @@ export function BottomTabBar() {
 
   return (
     <nav
-      className="md:hidden fixed bottom-0 left-0 right-0 z-20 flex items-stretch border-t border-border bg-background"
+      className="lg:hidden fixed bottom-0 left-0 right-0 z-20 flex items-stretch border-t border-border bg-background"
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       aria-label={t("bottomNavigation")}
     >
