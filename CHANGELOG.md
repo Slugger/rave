@@ -34,6 +34,8 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- Linked headlines in HTML mail wrap at spaces again instead of mid-word ("Alan Jackso / n's");
+  only a link whose text is one long word, such as a URL, may still break anywhere.
 - Open tagged messages and apply bulk actions from their actual folders, including when an
   imported Gmail label has messages in several folders with the same IMAP UID.
 

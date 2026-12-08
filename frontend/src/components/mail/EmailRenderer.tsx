@@ -79,6 +79,14 @@ export function pageBackground(css: string): string | null {
   return null;
 }
 
+/** Marks a link whose text is one long word (a URL), which may break anywhere. */
+export const LONG_LINK_ATTR = "data-rave-long-link";
+
+/** A link text with no space to wrap at that could be wider than a narrow pane. */
+export function isUnbrokenLinkText(text: string): boolean {
+  return /^\S{25,}$/.test(text.trim());
+}
+
 export function EmailRenderer({
   html,
   text,
@@ -172,6 +180,7 @@ export function EmailRenderer({
         links.forEach((link) => {
           link.setAttribute("target", "_blank");
           link.setAttribute("rel", "noopener noreferrer");
+          if (isUnbrokenLinkText(link.textContent ?? "")) link.setAttribute(LONG_LINK_ATTR, "");
         });
 
         // The search terms, in the message's text nodes (no HTML is parsed).
@@ -491,7 +500,11 @@ export function EmailRenderer({
     }
     img { max-width: 100%; height: auto; }
     pre { white-space: pre-wrap; word-break: break-word; }
-    a { overflow-wrap: break-word; word-break: break-all; }
+    /* Link text wraps at spaces like other text (breaking every character split headlines
+       mid-word); a long unbroken address may break anywhere, also in a table
+       cell, so it never runs off the side (marked on load, see LONG_LINK_ATTR). */
+    a { overflow-wrap: break-word; }
+    a[${LONG_LINK_ATTR}] { overflow-wrap: anywhere; }
     ${transparentDarkCSS}
 
     /* Inversion filter - inverts all rendered colors including text */
