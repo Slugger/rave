@@ -1522,12 +1522,20 @@ pub mod tests {
         assert_eq!(remembered, 2);
 
         // Every slot taken (u1 two, u2 one): u4 answers "later" quickly, then finds it.
-        let mut round: Vec<_> = (6..=7).map(|i| timed("u1", format!("a@tarpit{i}.example"))).collect();
-        round.push(timed("u2", "a@tarpit8.example".into()));
-        round.push(timed("u4", "news@shop.example".into()));
-        let out = futures::future::join_all(round).await;
-        assert_eq!(out[3].0, Answer::Later, "{out:?}");
-        assert!(out[3].1 < Duration::from_millis(3000), "{out:?}");
+        // u4 asks only once the three slow lookups hold every slot (which
+        // future gets a slot first is not ordered on a busy test machine).
+        let mut slow: Vec<_> = (6..=7).map(|i| timed("u1", format!("a@tarpit{i}.example"))).collect();
+        slow.push(timed("u2", "a@tarpit8.example".into()));
+        let slots = Arc::clone(&svc.slots);
+        let late = async move {
+            while slots.available_permits() > 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            timed("u4", "news@shop.example".into()).await
+        };
+        let (_, (answer, took)) = tokio::join!(futures::future::join_all(slow), late);
+        assert_eq!(answer, Answer::Later, "{answer:?} after {took:?}");
+        assert!(took < Duration::from_millis(3000), "{took:?}");
         assert!(matches!(svc.lookup("u4", "news@shop.example", BIMI_ONLY, When::Display).await, Answer::Image { .. }));
     }
 
