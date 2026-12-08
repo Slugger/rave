@@ -206,8 +206,17 @@ fn escape_like(term: &str) -> String {
 // Public API
 // ---------------------------------------------------------------------------
 
-/// Insert or replace a contact. All fields are written.
+/// Insert or replace a contact. All fields are written. Atomic, in a
+/// transaction or not (a savepoint of its own).
 pub fn upsert_contact(conn: &Connection, contact: &Contact) -> Result<(), String> {
+    conn.execute_batch("SAVEPOINT upsert_contact").map_err(|e| format!("Failed to upsert contact: {e}"))?;
+    let r = upsert_contact_rows(conn, contact);
+    let end = if r.is_ok() { "RELEASE upsert_contact" } else { "ROLLBACK TO upsert_contact; RELEASE upsert_contact" };
+    conn.execute_batch(end).map_err(|e| format!("Failed to upsert contact: {e}"))?;
+    r
+}
+
+fn upsert_contact_rows(conn: &Connection, contact: &Contact) -> Result<(), String> {
     // Another contact with the address gives way (as INSERT OR REPLACE did);
     // the row itself is updated in place, so columns not in `Contact`
     // (card_read, local_fields) keep their values.
@@ -610,6 +619,30 @@ mod tests {
             updated_at: "2024-01-01 00:00:00".to_string(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn an_upsert_keeps_the_columns_it_does_not_write_and_is_all_or_nothing() {
+        let conn = open_test_db();
+        upsert_contact(&conn, &sample_contact("c1", "alice@example.com", "Alice")).unwrap();
+        conn.execute("UPDATE contacts SET card_read = 3, local_fields = '{\"x\":1}' WHERE id = 'c1'", []).unwrap();
+        upsert_contact(&conn, &sample_contact("c1", "alice@example.com", "Alice A")).unwrap();
+        let kept: (i64, String, String) =
+            conn.query_row("SELECT card_read, local_fields, name FROM contacts WHERE id = 'c1'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!(kept, (3, r#"{"x":1}"#.to_string(), "Alice A".to_string()));
+
+        // The insert fails after the other contact with the address was
+        // deleted: that one is back.
+        conn.execute_batch("CREATE TEMP TRIGGER refuse BEFORE INSERT ON contacts WHEN NEW.id = 'c2' BEGIN SELECT RAISE(ABORT, 'refused'); END").unwrap();
+        assert!(upsert_contact(&conn, &sample_contact("c2", "alice@example.com", "Other")).is_err());
+        assert_eq!(get_contact_by_email(&conn, "alice@example.com").unwrap().unwrap().id, "c1");
+        // In a transaction too, which goes on.
+        conn.execute_batch("BEGIN").unwrap();
+        assert!(upsert_contact(&conn, &sample_contact("c2", "alice@example.com", "Other")).is_err());
+        upsert_contact(&conn, &sample_contact("c3", "bob@example.com", "Bob")).unwrap();
+        conn.execute_batch("COMMIT").unwrap();
+        assert_eq!(get_contact_by_email(&conn, "alice@example.com").unwrap().unwrap().id, "c1");
+        assert!(get_contact(&conn, "c3").unwrap().is_some());
     }
 
     #[test]
