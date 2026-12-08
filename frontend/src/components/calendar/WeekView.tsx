@@ -103,7 +103,8 @@ export function WeekView({ weekStartsOn, showWeekNumbers = false, timeFormat, da
         allDay.push(event);
       } else {
         const startDate = new Date(event.start_time);
-        for (let i = 0; i < 7; i++) {
+        // The days shown: seven, or three on a phone (events of the rest of the week are fetched too).
+        for (let i = 0; i < days.length; i++) {
           if (isSameDay(startDate, days[i])) {
             timed.get(i)!.push(event);
             break;

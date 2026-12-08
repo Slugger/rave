@@ -6,6 +6,18 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Changed
+
+- Starred mail has an amber star (like a favourite contact) and keeps its normal text colour,
+  instead of the whole row in the accent colour.
+
+### Fixed
+
+- **The calendar's week view on a phone** (three days) no longer crashes with "Cannot read
+  properties of undefined (reading 'getFullYear')" when an event lies outside the three days
+  shown; the view was remembered, so the calendar stayed broken until the setting was cleared (#20).
+- The sidebar no longer shows an empty band above the mailbox size on wide screens.
+
 ## [0.10.0] – 2026-12-08
 
 Rave on foldables and small tablets, a compact reading pane, remote images on your terms,
