@@ -29,7 +29,7 @@ export function SenderImageFill({ address }: { address: string | undefined }) {
       draggable={false}
       referrerPolicy="no-referrer"
       onError={() => setFailed(src)}
-      className="absolute inset-0 size-full rounded-full bg-white object-cover dark:bg-zinc-700"
+      className="absolute inset-0 size-full rounded-full bg-white object-cover dark:bg-background"
       data-testid="sender-image"
     />
   );
