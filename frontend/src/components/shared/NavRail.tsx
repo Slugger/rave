@@ -146,14 +146,14 @@ export function NavRail() {
               </Tooltip.Content>
             </Tooltip.Portal>
           </Tooltip.Root>
+          {/* Mail above the line; the other apps (contacts, calendar, tasks) below it. */}
+          <div aria-hidden className="my-1.5 h-px w-8 bg-border" />
           <NavButton
             icon={<Users className="size-5" />}
             label={t("contacts")}
             active={viewMode === "contacts"}
             onClick={() => setViewMode(viewMode === "contacts" ? "mail" : "contacts")}
           />
-          {/* The calendar is its own app; the line sets it apart from mail. */}
-          <div aria-hidden className="my-1.5 h-px w-8 bg-border" />
           <NavButton
             icon={<Calendar className="size-5" />}
             label={t("calendar")}
