@@ -2680,6 +2680,12 @@
       "faxWork": "Fax travail",
       "pager": "Bipeur",
       "none": "Sans type"
+    },
+    "source": {
+      "label": "Source",
+      "raveHint": "Créés dans Rave, importés ou ajoutés depuis un e-mail",
+      "fromGoogle": "De Google ({account})",
+      "readOnly": "lecture seule"
     }
   },
   "auth": {

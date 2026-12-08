@@ -1,12 +1,13 @@
 "use client";
 
 import { appLocale } from "@/lib/dateLocale";
-import { Trash2, Building2, Mail, StickyNote, Clock, Tag, Users, Plus, Send, Pencil, Star, Cake, MapPin, BookUser, Phone, type LucideIcon } from "lucide-react";
+import { Trash2, Building2, Mail, StickyNote, Clock, Tag, Users, Plus, Send, Pencil, Star, Cake, MapPin, Phone, Lock, type LucideIcon } from "lucide-react";
 import { createElement, useState, useRef, useEffect, useMemo } from "react";
 import { AnimatePresence } from "framer-motion";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { useContactBooks, useUpdateContact } from "@/hooks/useContacts";
 import { ContactDialog } from "@/components/contacts/ContactDialog";
+import { BookIcon, bookLabel, useBookTitle } from "@/components/contacts/ContactSource";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/Chip";
 import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
@@ -131,6 +132,7 @@ export function ContactCard({
   // The address book (and account) a contact is kept in, by name.
   const { data: books } = useContactBooks(contact.book_id != null);
   const book = contact.book_id != null ? books?.find((b) => b.id === contact.book_id) : undefined;
+  const bookTitle = useBookTitle();
   const effectiveAnimationMode = useUiStore((s) => s.effectiveAnimationMode);
   const deletePopoverMotion = useMemo(() => createScaleFadeVariants(effectiveAnimationMode), [effectiveAnimationMode]);
 
@@ -325,6 +327,21 @@ export function ContactCard({
               </span>
             </div>
           )}
+          {/* The address book (and account) it is kept in, near the top. */}
+          {book && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs" title={bookTitle(book)}>
+              <BookIcon book={book} className="size-3.5 shrink-0" />
+              <span data-testid="contact-source" className="min-w-0 break-words font-medium text-foreground/80">
+                {bookLabel(book)}
+              </span>
+              {!book.can_write && (
+                <span data-testid="contact-source-readonly" className="inline-flex items-center gap-0.5 rounded-full bg-muted px-1.5 py-px text-muted-foreground">
+                  <Lock className="size-2.5" aria-hidden="true" />
+                  {t("source.readOnly")}
+                </span>
+              )}
+            </div>
+          )}
 
           <div className="mt-4 space-y-2">
             {(contact.emails ?? []).map((e) => (
@@ -456,16 +473,8 @@ export function ContactCard({
                   <span>{t("card.interactions", { count: contact.contact_count })}</span>
                 )}
               </div>
-              {/* Where it comes from, on a line of its own. */}
-              {book ? (
-                // The address book alone; its account too when another one has a book of that name.
-                <div className="flex items-start gap-1" title={t("card.fromBook", { book: book.name, account: book.account })}>
-                  <BookUser className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
-                  <span data-testid="contact-source" className="min-w-0 break-words">
-                    {(books ?? []).filter((b) => b.name === book.name).length > 1 ? `${book.name} · ${book.account}` : book.name}
-                  </span>
-                </div>
-              ) : (
+              {/* How Rave's own contacts came (a book's is shown under the name). */}
+              {!book && (
                 <div className="flex items-start gap-1">
                   <Tag className="mt-0.5 size-3 shrink-0" />
                   <span data-testid="contact-source" className="min-w-0 break-words">

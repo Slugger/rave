@@ -2680,6 +2680,12 @@
       "faxWork": "Fax lavoro",
       "pager": "Cercapersone",
       "none": "Nessun tipo"
+    },
+    "source": {
+      "label": "Origine",
+      "raveHint": "Creati in Rave, importati o aggiunti dalla posta",
+      "fromGoogle": "Da Google ({account})",
+      "readOnly": "sola lettura"
     }
   },
   "auth": {

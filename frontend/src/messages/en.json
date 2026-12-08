@@ -2680,6 +2680,12 @@
       "faxWork": "Work fax",
       "pager": "Pager",
       "none": "No type"
+    },
+    "source": {
+      "label": "Source",
+      "raveHint": "Made in Rave, imported or added from mail",
+      "fromGoogle": "From Google ({account})",
+      "readOnly": "read-only"
     }
   },
   "auth": {

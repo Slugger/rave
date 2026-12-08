@@ -2680,6 +2680,12 @@
       "faxWork": "Fax arbete",
       "pager": "Personsökare",
       "none": "Ingen typ"
+    },
+    "source": {
+      "label": "Källa",
+      "raveHint": "Skapade i Rave, importerade eller tillagda från e-post",
+      "fromGoogle": "Från Google ({account})",
+      "readOnly": "skrivskyddad"
     }
   },
   "auth": {

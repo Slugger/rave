@@ -2680,6 +2680,12 @@
       "faxWork": "Fax arbejde",
       "pager": "Personsøger",
       "none": "Ingen type"
+    },
+    "source": {
+      "label": "Kilde",
+      "raveHint": "Oprettet i Rave, importeret eller tilføjet fra e-mail",
+      "fromGoogle": "Fra Google ({account})",
+      "readOnly": "skrivebeskyttet"
     }
   },
   "auth": {

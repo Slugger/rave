@@ -8,7 +8,8 @@ import { ContactCard, InitialsAvatar, photoOf } from "@/components/contacts/Cont
 import { displayName, hasAddress, secondLine } from "@/hooks/useAllContacts";
 import { getMotionTokens, type AnimationMode } from "@/lib/motion/config";
 import { useTranslations } from "@/lib/i18n";
-import type { Contact, ContactGroup } from "@/types/contact";
+import { SourceBadge } from "@/components/contacts/ContactSource";
+import type { Contact, ContactBook, ContactGroup } from "@/types/contact";
 
 /** About one small card plus the gap (px), to fill the pane. */
 const CARD_W = 272 + 12;
@@ -28,6 +29,7 @@ export function ContactMasonry({
   onDelete,
   isDeleting,
   groups,
+  books,
   animationMode,
 }: {
   contacts: Contact[];
@@ -37,6 +39,8 @@ export function ContactMasonry({
   onDelete: (id: string) => void;
   isDeleting: boolean;
   groups: ContactGroup[];
+  /** Address books by id, for the source icon on each card. */
+  books?: Map<number, ContactBook>;
   animationMode: AnimationMode;
 }) {
   const paneRef = useRef<HTMLDivElement>(null);
@@ -106,7 +110,7 @@ export function ContactMasonry({
             </motion.div>
           ) : (
             <div key={c.id} data-testid="contact-mini-card" className="mb-3 break-inside-avoid">
-              <MiniCard contact={c} onClick={() => onSelect(c)} />
+              <MiniCard contact={c} book={c.book_id != null ? books?.get(c.book_id) : undefined} onClick={() => onSelect(c)} />
             </div>
           ),
         )}
@@ -115,7 +119,7 @@ export function ContactMasonry({
   );
 }
 
-function MiniCard({ contact, onClick }: { contact: Contact; onClick: () => void }) {
+function MiniCard({ contact, book, onClick }: { contact: Contact; book?: ContactBook; onClick: () => void }) {
   const t = useTranslations("contacts");
   const name = displayName(contact);
   const sub = secondLine(contact);
@@ -136,6 +140,7 @@ function MiniCard({ contact, onClick }: { contact: Contact; onClick: () => void 
           <div className="flex items-center gap-1">
             <span className="truncate text-sm font-medium">{name}</span>
             {contact.is_favorite && <Star className="size-3 shrink-0 fill-amber-400 text-amber-400" />}
+            {book && <SourceBadge book={book} className="ml-auto" />}
           </div>
           {sub && (
             <div className="flex items-center gap-1 truncate text-xs text-muted-foreground" data-testid="contact-mini-second-line">

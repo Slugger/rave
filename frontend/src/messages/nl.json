@@ -2680,6 +2680,12 @@
       "faxWork": "Fax werk",
       "pager": "Pieper",
       "none": "Geen type"
+    },
+    "source": {
+      "label": "Bron",
+      "raveHint": "Gemaakt in Rave, geïmporteerd of toegevoegd vanuit e-mail",
+      "fromGoogle": "Van Google ({account})",
+      "readOnly": "alleen-lezen"
     }
   },
   "auth": {

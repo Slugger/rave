@@ -55,6 +55,14 @@ version may change configuration or behaviour. Details of each change are in
   answer, `rave-admin rollback`, and older versions and copies removed. Refuses a package for
   another architecture, with files outside `rave-<version>/`, or older than the running version.
 
+### Changed
+
+- **Contacts: clear button, source filter and origin icons**: the search field has a × (Escape
+  clears it too); a source filter (All, Rave, each address book with its account; a menu when
+  there are many) beside the groups, remembered per device; rows and cards show a Google or
+  address-book icon with book and account as tooltip, and the full card names the book under the
+  name, read-only books with a lock.
+
 ### Fixed
 
 - **Empty trash / Empty spam**: only the flagged trash or spam folder (or a plain Trash, Spam or

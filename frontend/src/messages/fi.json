@@ -2680,6 +2680,12 @@
       "faxWork": "Faksi työ",
       "pager": "Hakulaite",
       "none": "Ei tyyppiä"
+    },
+    "source": {
+      "label": "Lähde",
+      "raveHint": "Luotu Ravessa, tuotu tai lisätty sähköpostista",
+      "fromGoogle": "Googlesta ({account})",
+      "readOnly": "vain luku"
     }
   },
   "auth": {
