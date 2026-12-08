@@ -180,7 +180,21 @@
       "listAvatars": "Näytä lähettäjäpallot viestiluettelossa",
       "listAvatarsDescription": "Lähettäjän kuva tai värillinen kirjain jokaisen rivin alussa.",
       "listAvatarsPhone": "Puhelimissa",
-      "listAvatarsWide": "Leveämmillä näytöillä"
+      "listAvatarsWide": "Leveämmillä näytöillä",
+      "privacySection": "Yksityisyys",
+      "remoteImages": "Etäkuvat",
+      "remoteImagesDescription": "Kuvat, jotka viesti hakee lähettäjän palvelimelta; ne voivat kertoa lähettäjälle, että avasit viestin. Viestin \"Näytä kuvat\" lataa ne aina.",
+      "remoteImagesProxy": "Lataa kuvavälityspalvelimen kautta",
+      "remoteImagesKnown": "Vain yhteystiedoilta ja sallituilta lähettäjiltä",
+      "remoteImagesNever": "Ei koskaan automaattisesti",
+      "remoteImagesNoProxy": "Palvelimella ei ole kuvavälityspalvelinta: kuvat tulisivat suoraan lähettäjän palvelimelta, joten ne odottavat \"Näytä kuvat\" -valintaa, ellet salli lähettäjää.",
+      "remoteImagesKnownHint": "Kuvat latautuvat itsestään yhteystiedoissasi oleville lähettäjille sekä alla oleville osoitteille ja verkkotunnuksille. Muusta postista ei haeta mitään ennen kuin valitset \"Näytä kuvat\".",
+      "allowedSenders": "Sallitut lähettäjät",
+      "allowedSendersPlaceholder": "nimi@example.com tai @example.com",
+      "allowedSendersEmpty": "Ei vielä sallittuja lähettäjiä.",
+      "allowedSendersInvalid": "Anna osoite (nimi@example.com) tai koko verkkotunnus (@example.com).",
+      "allowedSendersRemove": "Poista {entry}",
+      "remoteImagesSaveFailed": "Tallennus epäonnistui: {error}"
     },
     "composing": {
       "title": "Kirjoittaminen",
@@ -1318,6 +1332,11 @@
         "label": "Näytä lähettäjäpallot viestiluettelossa",
         "description": "Puhelimissa ja leveämmillä näytöillä",
         "keywords": "avatar, pallo, ympyrä, nimikirjaimet, kirjain, lähettäjän kuva, viestiluettelo"
+      },
+      "remoteImages": {
+        "label": "Etäkuvat",
+        "description": "Kuvat välityspalvelimen kautta, vain tutuilta lähettäjiltä tai ei koskaan",
+        "keywords": "kuvat, yksityisyys, seuranta, välityspalvelin, ulkoinen sisältö, sallitut lähettäjät"
       }
     },
     "mailbox": {
@@ -1940,7 +1959,10 @@
     },
     "remote": {
       "blocked": "Yksityisyytesi suojaamiseksi etäsisältö on estetty.",
-      "allow": "Salli"
+      "allow": "Näytä kuvat",
+      "alwaysAllow": "Näytä aina tämän lähettäjän kuvat",
+      "alwaysShown": "Lähettäjän {sender} kuvat näytetään tästä lähtien.",
+      "alwaysFailed": "Lähettäjää ei voitu sallia: {error}"
     },
     "pgp": {
       "encrypted": "Tämä viesti on PGP-salattu",

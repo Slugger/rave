@@ -548,6 +548,15 @@ struct BodyFetch<'a> {
 /// is configured). Returns the message date, or `Ok(None)` when the body
 /// could not be fetched (the message stays uncached and is retried in a
 /// later cycle).
+/// Whether the user's remote image setting lets the sync prefetch the images
+/// of mail from `from` (see `crate::remote_images`). A failure says no.
+async fn prefetch_allowed(db_pool_manager: &db::pool::DbPoolManager, user_hash: &str, from: &str) -> bool {
+    let from = from.to_string();
+    db::pool::with_user_db(db_pool_manager, user_hash, move |conn| crate::remote_images::may_prefetch(conn, &from))
+        .await
+        .unwrap_or(false)
+}
+
 async fn index_one_body(
     ctx: BodyFetch<'_>,
     folder: &String,
@@ -617,14 +626,16 @@ async fn index_one_body(
         .map_err(|e| format!("DB error: {e}"))?;
 
         // Prefetch remote images of recent mail through the image proxy, so that
-        // opening the message later sends nothing to the sender.
+        // opening the message later sends nothing to the sender. Only mail
+        // whose images would be shown by themselves (Settings → Reading →
+        // Remote images): otherwise no server hears of it before "Show images".
         if let (Some(proxy), Some(html), Some(m)) = (crate::image_proxy::global(), body.text_html.as_deref(), msg.as_ref()) {
             let max_age = i64::from(proxy.prefetch_days) * 24 * 3600;
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0);
-            if m.date_epoch > 0 && now - m.date_epoch <= max_age {
+            if m.date_epoch > 0 && now - m.date_epoch <= max_age && prefetch_allowed(db_pool_manager, user_hash, &m.from_address).await {
                 proxy.prefetch(user_hash, html);
             }
         }

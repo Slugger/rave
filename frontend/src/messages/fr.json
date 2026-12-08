@@ -180,7 +180,21 @@
       "listAvatars": "Afficher les pastilles des expéditeurs dans la liste des messages",
       "listAvatarsDescription": "L'image de l'expéditeur ou une lettre colorée au début de chaque ligne.",
       "listAvatarsPhone": "Sur les téléphones",
-      "listAvatarsWide": "Sur les écrans plus larges"
+      "listAvatarsWide": "Sur les écrans plus larges",
+      "privacySection": "Confidentialité",
+      "remoteImages": "Images distantes",
+      "remoteImagesDescription": "Images qu'un message charge depuis le serveur de l'expéditeur, ce qui peut lui indiquer que vous l'avez ouvert. « Afficher les images » dans un message les charge toujours.",
+      "remoteImagesProxy": "Charger via le proxy d'images",
+      "remoteImagesKnown": "Uniquement des contacts et expéditeurs autorisés",
+      "remoteImagesNever": "Jamais automatiquement",
+      "remoteImagesNoProxy": "Ce serveur n'a pas de proxy d'images : les images viendraient directement du serveur de l'expéditeur, elles attendent donc « Afficher les images », sauf si vous autorisez l'expéditeur.",
+      "remoteImagesKnownHint": "Les images se chargent d'elles-mêmes pour les expéditeurs de vos contacts et pour les adresses et domaines ci-dessous. Rien n'est récupéré pour les autres messages avant que vous cliquiez sur « Afficher les images ».",
+      "allowedSenders": "Expéditeurs autorisés",
+      "allowedSendersPlaceholder": "nom@example.com ou @example.com",
+      "allowedSendersEmpty": "Aucun expéditeur autorisé pour l'instant.",
+      "allowedSendersInvalid": "Saisissez une adresse (nom@example.com) ou un domaine entier (@example.com).",
+      "allowedSendersRemove": "Retirer {entry}",
+      "remoteImagesSaveFailed": "Enregistrement impossible : {error}"
     },
     "composing": {
       "title": "Rédaction",
@@ -1318,6 +1332,11 @@
         "label": "Afficher les pastilles des expéditeurs dans la liste des messages",
         "description": "Sur les téléphones et les écrans plus larges",
         "keywords": "avatar, pastille, cercle, initiales, lettre, image de l'expéditeur, liste des messages"
+      },
+      "remoteImages": {
+        "label": "Images distantes",
+        "description": "Images via le proxy, seulement des expéditeurs connus, ou jamais",
+        "keywords": "images, confidentialité, pistage, proxy, contenu distant, expéditeurs autorisés"
       }
     },
     "mailbox": {
@@ -1940,7 +1959,10 @@
     },
     "remote": {
       "blocked": "Pour protéger votre vie privée, les ressources distantes ont été bloquées.",
-      "allow": "Autoriser"
+      "allow": "Afficher les images",
+      "alwaysAllow": "Toujours afficher les images de cet expéditeur",
+      "alwaysShown": "Les images de {sender} sont désormais affichées.",
+      "alwaysFailed": "Impossible d'autoriser l'expéditeur : {error}"
     },
     "pgp": {
       "encrypted": "Ce message est chiffré avec PGP",

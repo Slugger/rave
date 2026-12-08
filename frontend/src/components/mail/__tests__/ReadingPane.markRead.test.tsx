@@ -46,6 +46,11 @@ vi.mock("@/stores/useAuthStore", () => ({
 
 vi.mock("@/hooks/useIsMobile", () => ({ useIsMobile: () => mockIsMobile.value }));
 
+vi.mock("@/hooks/useRemoteImages", () => ({
+  useRemoteImageSettings: () => ({ data: undefined }),
+  useAllowImagesFrom: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
 vi.mock("@/hooks/useMessages", () => ({
   useMessage: mockUseMessage,
   useUpdateFlags: () => ({ mutate: mockMutate }),

@@ -180,7 +180,21 @@
       "listAvatars": "Absenderkreise in der Nachrichtenliste anzeigen",
       "listAvatarsDescription": "Das Bild des Absenders oder ein farbiger Buchstabe am Anfang jeder Zeile.",
       "listAvatarsPhone": "Auf Smartphones",
-      "listAvatarsWide": "Auf breiteren Bildschirmen"
+      "listAvatarsWide": "Auf breiteren Bildschirmen",
+      "privacySection": "Datenschutz",
+      "remoteImages": "Externe Bilder",
+      "remoteImagesDescription": "Bilder, die eine Nachricht vom Server des Absenders lädt; das kann dem Absender verraten, dass du sie geöffnet hast. „Bilder anzeigen“ in einer Nachricht lädt sie immer.",
+      "remoteImagesProxy": "Über den Bild-Proxy laden",
+      "remoteImagesKnown": "Nur von Kontakten und erlaubten Absendern",
+      "remoteImagesNever": "Nie automatisch",
+      "remoteImagesNoProxy": "Dieser Server hat keinen Bild-Proxy: Die Bilder kämen direkt vom Server des Absenders, daher warten sie auf „Bilder anzeigen“, außer du erlaubst den Absender.",
+      "remoteImagesKnownHint": "Bilder laden von selbst bei Absendern in deinen Kontakten und bei den Adressen und Domains unten. Für andere Post wird nichts abgerufen, bevor du auf „Bilder anzeigen“ klickst.",
+      "allowedSenders": "Erlaubte Absender",
+      "allowedSendersPlaceholder": "name@example.com oder @example.com",
+      "allowedSendersEmpty": "Noch keine erlaubten Absender.",
+      "allowedSendersInvalid": "Gib eine Adresse (name@example.com) oder eine ganze Domain (@example.com) ein.",
+      "allowedSendersRemove": "{entry} entfernen",
+      "remoteImagesSaveFailed": "Speichern fehlgeschlagen: {error}"
     },
     "composing": {
       "title": "Verfassen",
@@ -1318,6 +1332,11 @@
         "label": "Absenderkreise in der Nachrichtenliste anzeigen",
         "description": "Auf Smartphones und breiteren Bildschirmen",
         "keywords": "Avatar, Kreis, Initialen, Buchstabe, Absenderbild, Nachrichtenliste"
+      },
+      "remoteImages": {
+        "label": "Externe Bilder",
+        "description": "Bilder über den Proxy, nur von bekannten Absendern oder nie",
+        "keywords": "bilder, datenschutz, tracking, proxy, externe inhalte, erlaubte absender"
       }
     },
     "mailbox": {
@@ -1940,7 +1959,10 @@
     },
     "remote": {
       "blocked": "Zum Schutz deiner Privatsphäre wurden externe Inhalte blockiert.",
-      "allow": "Erlauben"
+      "allow": "Bilder anzeigen",
+      "alwaysAllow": "Bilder von diesem Absender immer anzeigen",
+      "alwaysShown": "Bilder von {sender} werden ab jetzt angezeigt.",
+      "alwaysFailed": "Absender konnte nicht erlaubt werden: {error}"
     },
     "pgp": {
       "encrypted": "Diese Nachricht ist PGP-verschlüsselt",

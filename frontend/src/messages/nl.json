@@ -180,7 +180,21 @@
       "listAvatars": "Afzendercirkels tonen in de berichtenlijst",
       "listAvatarsDescription": "De afbeelding van de afzender of een gekleurde letter aan het begin van elke rij.",
       "listAvatarsPhone": "Op telefoons",
-      "listAvatarsWide": "Op bredere schermen"
+      "listAvatarsWide": "Op bredere schermen",
+      "privacySection": "Privacy",
+      "remoteImages": "Externe afbeeldingen",
+      "remoteImagesDescription": "Afbeeldingen die een bericht van de server van de afzender laadt, waardoor de afzender kan zien dat je het hebt geopend. ‘Afbeeldingen tonen’ in een bericht laadt ze altijd.",
+      "remoteImagesProxy": "Laden via de afbeeldingsproxy",
+      "remoteImagesKnown": "Alleen van contacten en toegestane afzenders",
+      "remoteImagesNever": "Nooit automatisch",
+      "remoteImagesNoProxy": "Deze server heeft geen afbeeldingsproxy: afbeeldingen zouden rechtstreeks van de server van de afzender komen, dus ze wachten op ‘Afbeeldingen tonen’, tenzij je de afzender toestaat.",
+      "remoteImagesKnownHint": "Afbeeldingen laden vanzelf voor afzenders in je contacten en voor de adressen en domeinen hieronder. Voor andere mail wordt niets opgehaald voordat je op ‘Afbeeldingen tonen’ klikt.",
+      "allowedSenders": "Toegestane afzenders",
+      "allowedSendersPlaceholder": "naam@example.com of @example.com",
+      "allowedSendersEmpty": "Nog geen toegestane afzenders.",
+      "allowedSendersInvalid": "Voer een adres (naam@example.com) of een heel domein (@example.com) in.",
+      "allowedSendersRemove": "{entry} verwijderen",
+      "remoteImagesSaveFailed": "Opslaan mislukt: {error}"
     },
     "composing": {
       "title": "Opstellen",
@@ -1318,6 +1332,11 @@
         "label": "Afzendercirkels tonen in de berichtenlijst",
         "description": "Op telefoons en bredere schermen",
         "keywords": "avatar, cirkel, initialen, letter, afzenderafbeelding, berichtenlijst"
+      },
+      "remoteImages": {
+        "label": "Externe afbeeldingen",
+        "description": "Afbeeldingen via de proxy, alleen van bekende afzenders of nooit",
+        "keywords": "afbeeldingen, privacy, tracking, proxy, externe inhoud, toegestane afzenders"
       }
     },
     "mailbox": {
@@ -1940,7 +1959,10 @@
     },
     "remote": {
       "blocked": "Externe inhoud is geblokkeerd om je privacy te beschermen.",
-      "allow": "Toestaan"
+      "allow": "Afbeeldingen tonen",
+      "alwaysAllow": "Afbeeldingen van deze afzender altijd tonen",
+      "alwaysShown": "Afbeeldingen van {sender} worden vanaf nu getoond.",
+      "alwaysFailed": "Kon de afzender niet toestaan: {error}"
     },
     "pgp": {
       "encrypted": "Dit bericht is versleuteld met PGP",

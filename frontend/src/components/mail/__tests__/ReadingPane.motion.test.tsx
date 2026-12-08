@@ -77,6 +77,11 @@ vi.mock("@/stores/useAuthStore", () => ({
   useAuthStore: (selector: (state: typeof mockAuthState) => unknown) => selector(mockAuthState),
 }));
 
+vi.mock("@/hooks/useRemoteImages", () => ({
+  useRemoteImageSettings: () => ({ data: undefined }),
+  useAllowImagesFrom: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
 vi.mock("@/hooks/useMessages", () => ({
   useMessage: mockUseMessage,
   useUpdateFlags: () => ({ mutate: vi.fn() }),

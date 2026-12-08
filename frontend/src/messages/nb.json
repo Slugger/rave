@@ -180,7 +180,21 @@
       "listAvatars": "Vis avsendersirkler i meldingslisten",
       "listAvatarsDescription": "Avsenderens bilde eller en farget bokstav først på hver rad.",
       "listAvatarsPhone": "På telefoner",
-      "listAvatarsWide": "På bredere skjermer"
+      "listAvatarsWide": "På bredere skjermer",
+      "privacySection": "Personvern",
+      "remoteImages": "Eksterne bilder",
+      "remoteImagesDescription": "Bilder som en melding henter fra avsenderens server, noe som kan fortelle avsenderen at du har åpnet den. «Vis bilder» i en melding viser dem alltid.",
+      "remoteImagesProxy": "Hent via bildeproxyen",
+      "remoteImagesKnown": "Bare fra kontakter og tillatte avsendere",
+      "remoteImagesNever": "Aldri automatisk",
+      "remoteImagesNoProxy": "Serveren har ingen bildeproxy: bildene ville kommet rett fra avsenderens server, så de venter på «Vis bilder» med mindre du tillater avsenderen.",
+      "remoteImagesKnownHint": "Bilder vises av seg selv for avsendere blant kontaktene dine og for adressene og domenene nedenfor. For annen post hentes ingenting før du klikker «Vis bilder».",
+      "allowedSenders": "Tillatte avsendere",
+      "allowedSendersPlaceholder": "navn@example.com eller @example.com",
+      "allowedSendersEmpty": "Ingen tillatte avsendere ennå.",
+      "allowedSendersInvalid": "Skriv inn en adresse (navn@example.com) eller et helt domene (@example.com).",
+      "allowedSendersRemove": "Fjern {entry}",
+      "remoteImagesSaveFailed": "Kunne ikke lagre: {error}"
     },
     "composing": {
       "title": "Skrive",
@@ -1318,6 +1332,11 @@
         "label": "Vis avsendersirkler i meldingslisten",
         "description": "På telefoner og bredere skjermer",
         "keywords": "avatar, sirkel, initialer, bokstav, avsenderbilde, meldingsliste"
+      },
+      "remoteImages": {
+        "label": "Eksterne bilder",
+        "description": "Bilder via proxyen, bare fra kjente avsendere eller aldri",
+        "keywords": "bilder, personvern, sporing, proxy, eksternt innhold, tillatte avsendere"
       }
     },
     "mailbox": {
@@ -1940,7 +1959,10 @@
     },
     "remote": {
       "blocked": "For å beskytte personvernet ditt er eksterne ressurser blokkert.",
-      "allow": "Tillat"
+      "allow": "Vis bilder",
+      "alwaysAllow": "Vis alltid bilder fra denne avsenderen",
+      "alwaysShown": "Bilder fra {sender} vises fra nå av.",
+      "alwaysFailed": "Kunne ikke tillate avsenderen: {error}"
     },
     "pgp": {
       "encrypted": "Denne meldingen er PGP-kryptert",

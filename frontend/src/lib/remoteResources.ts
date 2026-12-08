@@ -4,12 +4,53 @@
  * reader and printing.
  */
 
+export interface RemoteOptions {
+  /**
+   * Also the images the server pointed at its image proxy (`/api/img/`):
+   * they come from the sender's server too, only by way of Rave's, and wait
+   * for "Show images" when the user's remote image setting says so.
+   */
+  proxied?: boolean;
+}
+
+/** An image URL the server rewrote to its image proxy (any base path, absolute or not). */
+const PROXIED = String.raw`[^"'\s)>]*\/api\/img\/[^"'\s)>]*`;
+
+/** Take the image proxy's URLs out of `html` (images, srcset, background, CSS url()). */
+function stripProxiedImages(html: string): { cleaned: string; hasRemote: boolean } {
+  let hasRemote = false;
+  const blocked = () => {
+    hasRemote = true;
+  };
+  // src, srcset (any of its candidates) and the old background attribute.
+  let cleaned = html.replace(
+    new RegExp(String.raw`(\b(src|srcset|background)\s*=\s*)(["'])([^"']*\/api\/img\/[^"']*)\3`, "gi"),
+    (_m, prefix: string, name: string, quote: string, url: string) => {
+      blocked();
+      return `${prefix}${quote}${quote} data-blocked-${name.toLowerCase()}=${quote}${url}${quote}`;
+    },
+  );
+  cleaned = cleaned.replace(new RegExp(String.raw`url\(\s*(["']?)(${PROXIED})\1\s*\)`, "gi"), (_m, quote: string, url: string) => {
+    blocked();
+    return `url(${quote}${quote}) /* blocked: ${url} */`;
+  });
+  return { cleaned, hasRemote };
+}
+
 /**
  * Strip remote resource URLs from HTML, keeping data: and cid: URIs intact.
  * Returns the cleaned HTML and whether any remote resources were found.
  */
-export function stripRemoteResources(html: string): { cleaned: string; hasRemote: boolean } {
+export function stripRemoteResources(
+  html: string,
+  options: RemoteOptions = {},
+): { cleaned: string; hasRemote: boolean } {
   let hasRemote = false;
+  if (options.proxied) {
+    const proxied = stripProxiedImages(html);
+    html = proxied.cleaned;
+    hasRemote = proxied.hasRemote;
+  }
 
   // Remote URL pattern: matches both absolute (https?://) and protocol-relative (//host) URLs
   const remoteUrl = /(?:https?:)?\/\/[^\s"')>]+/i;
@@ -84,9 +125,13 @@ export function stripRemoteResources(html: string): { cleaned: string; hasRemote
   return { cleaned, hasRemote };
 }
 
-/** Check if HTML contains any remote resource URLs (http/https or protocol-relative). */
-export function hasRemoteResources(html: string | null): boolean {
+/**
+ * Check if HTML contains any remote resource URLs (http/https or
+ * protocol-relative), with `proxied` also images through the image proxy.
+ */
+export function hasRemoteResources(html: string | null, options: RemoteOptions = {}): boolean {
   if (!html) return false;
+  if (options.proxied && stripProxiedImages(html).hasRemote) return true;
   return (
     // A whole attribute name: Outlook keeps a link's original address in
     // originalsrc="…", which is not something the browser loads.

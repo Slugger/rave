@@ -8748,3 +8748,5 @@ mod sign_in_security;
 mod sign_in_sync;
 
 mod contacts;
+
+mod remote_images;

@@ -22,6 +22,11 @@ interface EmailRendererProps {
   html: string | null;
   text: string | null;
   blockRemoteResources?: boolean;
+  /**
+   * Also hold back the images the server pointed at its image proxy: the
+   * user's remote image setting wants "Show images" first for this message.
+   */
+  blockProxiedImages?: boolean;
   theme?: "light" | "dark" | "auto";
   emailTheme?: EmailTheme | null;
   /** Mail designed for a light background in the dark theme (automatic theme): dim it, invert it or show it as designed. */
@@ -40,6 +45,8 @@ const MAX_SAFE_CHARACTERS = 150000;
  * names the origin explicitly.
  */
 const imageProxyOrigin = typeof window !== "undefined" ? window.location.origin : "";
+/** Inline (cid:) images only, as a CSP source: this server's /api/inline/ path. */
+const inlineImagesSource = `${imageProxyOrigin}${process.env.NEXT_PUBLIC_BASE_PATH || ""}/api/inline/`;
 
 /**
  * The theme a message is shown in. Automatic follows the app, except that a
@@ -91,6 +98,7 @@ export function EmailRenderer({
   html,
   text,
   blockRemoteResources = false,
+  blockProxiedImages = false,
   theme = "auto",
   emailTheme,
   lightEmailsDark = "dim",
@@ -157,7 +165,7 @@ export function EmailRenderer({
   }, [emailTheme, resolvedTheme, isSystemDark]);
 
   // Compute a stable key for the iframe — when this changes, React remounts the iframe
-  const iframeKey = `${shouldInvert ? "inverted" : "normal"}-${isDark ? "dark" : "light"}-${blockRemoteResources}`;
+  const iframeKey = `${shouldInvert ? "inverted" : "normal"}-${isDark ? "dark" : "light"}-${blockRemoteResources}-${blockProxiedImages}`;
 
   const scrollerRef = useRef<HTMLDivElement>(null);
   const zoomRef = useRef<MailZoomController | null>(null);
@@ -260,7 +268,12 @@ export function EmailRenderer({
     }
     clipped = clipped.replace(/__RAV_DATA_(\d+)__/g, (_m, i: string) => dataUris[Number(i)] ?? "");
 
-    const processedHtml = blockRemoteResources ? stripRemoteResources(clipped) : { cleaned: clipped, hasRemote: false };
+    const processedHtml = blockRemoteResources
+      ? stripRemoteResources(clipped, { proxied: blockProxiedImages })
+      : { cleaned: clipped, hasRemote: false };
+    // Images held back: only inline (cid:) parts may come from this server,
+    // not the image proxy, whatever the stripping above missed.
+    const selfImages = blockRemoteResources && blockProxiedImages ? inlineImagesSource : imageProxyOrigin;
     const displayHtml = processedHtml.cleaned;
 
     // Extract the email's own background color from body tag (for padding bg matching)
@@ -468,7 +481,7 @@ export function EmailRenderer({
 <html class="${shouldInvert ? 'invert' : ''}">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: cid: ${imageProxyOrigin} ${blockRemoteResources || imageProxyOn ? '' : 'https: http:'}; media-src data:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: cid: ${selfImages} ${blockRemoteResources || imageProxyOn ? '' : 'https: http:'}; media-src data:;" />
   <meta name="color-scheme" content="${iframeColorScheme}" />
   <!-- Don't leak the webmail origin to remote hosts; some CDNs (e.g. LinkedIn) reject foreign referers -->
   <meta name="referrer" content="no-referrer" />
@@ -564,7 +577,7 @@ export function EmailRenderer({
   </style>
 </body>
 </html>`;
-  }, [html, imageProxyOn, blockRemoteResources, emailTheme, shouldInvert, isDark, clippedNotice]);
+  }, [html, imageProxyOn, blockRemoteResources, blockProxiedImages, emailTheme, shouldInvert, isDark, clippedNotice]);
 
   // A mail shrunk to fit (or zoomed by the reader): say so, with a toggle.
   const showZoom = !!wrappedHtml && !!zoom && (zoom.fit < 1 || !sameScale(zoom.scale, zoom.fit));

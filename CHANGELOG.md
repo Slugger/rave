@@ -31,6 +31,14 @@ version may change configuration or behaviour. Details of each change are in
   the message list with nothing open; for Delete and Junk from the reader, their keyboard
   shortcuts and deleting for good from Trash. Saved with the account (`after_delete` in the
   display preferences).
+- **Remote images** (Settings → Reading → Privacy): load them through the image proxy (the
+  default when `IMAGE_PROXY_ENABLED` is on), only for contacts and allowed senders (addresses
+  and whole domains on a list of your own, "Always show images from this sender" in the
+  message's banner), or never by themselves. Without the proxy images still wait for "Show
+  images" (the banner's button, formerly "Allow") unless the sender is allowed. Mail whose
+  images wait is not prefetched. API:
+  `GET`/`PUT /api/settings/remote-images`, `POST /api/settings/remote-images/senders`; a
+  message's `remote_images` says `load` or `ask`.
 
 ### Changed
 

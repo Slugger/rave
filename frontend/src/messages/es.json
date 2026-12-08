@@ -180,7 +180,21 @@
       "listAvatars": "Mostrar círculos de remitente en la lista de mensajes",
       "listAvatarsDescription": "La imagen del remitente o una letra de color al principio de cada fila.",
       "listAvatarsPhone": "En móviles",
-      "listAvatarsWide": "En pantallas más anchas"
+      "listAvatarsWide": "En pantallas más anchas",
+      "privacySection": "Privacidad",
+      "remoteImages": "Imágenes remotas",
+      "remoteImagesDescription": "Imágenes que un mensaje carga desde el servidor del remitente, lo que puede indicarle que lo abriste. \"Mostrar imágenes\" en un mensaje siempre las carga.",
+      "remoteImagesProxy": "Cargar a través del proxy de imágenes",
+      "remoteImagesKnown": "Solo de contactos y remitentes permitidos",
+      "remoteImagesNever": "Nunca automáticamente",
+      "remoteImagesNoProxy": "Este servidor no tiene proxy de imágenes: las imágenes vendrían directamente del servidor del remitente, así que esperan a \"Mostrar imágenes\" salvo que permitas al remitente.",
+      "remoteImagesKnownHint": "Las imágenes se cargan solas para remitentes de tus contactos y para las direcciones y dominios de abajo. Para el resto del correo no se descarga nada hasta que pulses \"Mostrar imágenes\".",
+      "allowedSenders": "Remitentes permitidos",
+      "allowedSendersPlaceholder": "nombre@example.com o @example.com",
+      "allowedSendersEmpty": "Aún no hay remitentes permitidos.",
+      "allowedSendersInvalid": "Introduce una dirección (nombre@example.com) o un dominio entero (@example.com).",
+      "allowedSendersRemove": "Quitar {entry}",
+      "remoteImagesSaveFailed": "No se pudo guardar: {error}"
     },
     "composing": {
       "title": "Redacción",
@@ -1318,6 +1332,11 @@
         "label": "Mostrar círculos de remitente en la lista de mensajes",
         "description": "En móviles y en pantallas más anchas",
         "keywords": "avatar, círculo, iniciales, letra, imagen del remitente, lista de mensajes"
+      },
+      "remoteImages": {
+        "label": "Imágenes remotas",
+        "description": "Imágenes por el proxy, solo de remitentes conocidos o nunca",
+        "keywords": "imágenes, privacidad, rastreo, proxy, contenido remoto, remitentes permitidos"
       }
     },
     "mailbox": {
@@ -1940,7 +1959,10 @@
     },
     "remote": {
       "blocked": "Para proteger tu privacidad, se han bloqueado los recursos remotos.",
-      "allow": "Permitir"
+      "allow": "Mostrar imágenes",
+      "alwaysAllow": "Mostrar siempre las imágenes de este remitente",
+      "alwaysShown": "Las imágenes de {sender} se mostrarán a partir de ahora.",
+      "alwaysFailed": "No se pudo permitir al remitente: {error}"
     },
     "pgp": {
       "encrypted": "Este mensaje está cifrado con PGP",

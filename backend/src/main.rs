@@ -31,6 +31,7 @@ mod smtp;
 mod auth;
 mod body_cache;
 mod realtime;
+mod remote_images;
 mod routes;
 mod search;
 mod secret_box;

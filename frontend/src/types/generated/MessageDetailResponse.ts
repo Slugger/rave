@@ -4,6 +4,7 @@ import type { AttachmentMeta } from "./AttachmentMeta";
 import type { EmailTheme } from "./EmailTheme";
 import type { FolderId } from "./FolderId";
 import type { PgpMessageStatus } from "./PgpMessageStatus";
+import type { RemoteImages } from "./RemoteImages";
 import type { ThreadMessage } from "./ThreadMessage";
 import type { UnsubscribeInfo } from "./UnsubscribeInfo";
 
@@ -23,4 +24,10 @@ folder_name: string, subject: string, from_address: string, from_name: string, t
  * Mailing-list unsubscribe options from `List-Unsubscribe`; `None` when
  * the message has none or is in Junk/Trash.
  */
-unsubscribe: UnsubscribeInfo | null, attachments: Array<AttachmentMeta>, thread: Array<ThreadMessage>, email_theme: EmailTheme | null, pgp_status: PgpMessageStatus | null, };
+unsubscribe: UnsubscribeInfo | null, attachments: Array<AttachmentMeta>, thread: Array<ThreadMessage>, email_theme: EmailTheme | null, pgp_status: PgpMessageStatus | null, 
+/**
+ * Whether the reader shows the remote images by itself or waits for
+ * "Show images" (Settings → Reading → Remote images, see
+ * `crate::remote_images`). Always set; optional for older clients' types.
+ */
+remote_images?: RemoteImages, };

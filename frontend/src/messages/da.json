@@ -180,7 +180,21 @@
       "listAvatars": "Vis afsendercirkler i beskedlisten",
       "listAvatarsDescription": "Afsenderens billede eller et farvet bogstav først i hver række.",
       "listAvatarsPhone": "På telefoner",
-      "listAvatarsWide": "På bredere skærme"
+      "listAvatarsWide": "På bredere skærme",
+      "privacySection": "Privatliv",
+      "remoteImages": "Eksterne billeder",
+      "remoteImagesDescription": "Billeder, som en besked henter fra afsenderens server, hvilket kan fortælle afsenderen, at du har åbnet den. \"Vis billeder\" i en besked viser dem altid.",
+      "remoteImagesProxy": "Hent via billedproxyen",
+      "remoteImagesKnown": "Kun fra kontakter og tilladte afsendere",
+      "remoteImagesNever": "Aldrig automatisk",
+      "remoteImagesNoProxy": "Serveren har ingen billedproxy: billederne ville komme direkte fra afsenderens server, så de venter på \"Vis billeder\", medmindre du tillader afsenderen.",
+      "remoteImagesKnownHint": "Billeder vises af sig selv for afsendere blandt dine kontakter og for adresserne og domænerne nedenfor. For anden post hentes intet, før du klikker på \"Vis billeder\".",
+      "allowedSenders": "Tilladte afsendere",
+      "allowedSendersPlaceholder": "navn@example.com eller @example.com",
+      "allowedSendersEmpty": "Ingen tilladte afsendere endnu.",
+      "allowedSendersInvalid": "Angiv en adresse (navn@example.com) eller et helt domæne (@example.com).",
+      "allowedSendersRemove": "Fjern {entry}",
+      "remoteImagesSaveFailed": "Kunne ikke gemme: {error}"
     },
     "composing": {
       "title": "Skrivning",
@@ -1318,6 +1332,11 @@
         "label": "Vis afsendercirkler i beskedlisten",
         "description": "På telefoner og bredere skærme",
         "keywords": "avatar, cirkel, initialer, bogstav, afsenderbillede, beskedliste"
+      },
+      "remoteImages": {
+        "label": "Eksterne billeder",
+        "description": "Billeder via proxyen, kun fra kendte afsendere eller aldrig",
+        "keywords": "billeder, privatliv, sporing, proxy, eksternt indhold, tilladte afsendere"
       }
     },
     "mailbox": {
@@ -1940,7 +1959,10 @@
     },
     "remote": {
       "blocked": "Eksterne ressourcer er blokeret for at beskytte dit privatliv.",
-      "allow": "Tillad"
+      "allow": "Vis billeder",
+      "alwaysAllow": "Vis altid billeder fra denne afsender",
+      "alwaysShown": "Billeder fra {sender} vises fremover.",
+      "alwaysFailed": "Kunne ikke tillade afsenderen: {error}"
     },
     "pgp": {
       "encrypted": "Denne besked er PGP-krypteret",

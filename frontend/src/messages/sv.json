@@ -180,7 +180,21 @@
       "listAvatars": "Visa avsändarcirklar i meddelandelistan",
       "listAvatarsDescription": "Avsändarens bild eller en färgad bokstav först på varje rad.",
       "listAvatarsPhone": "På telefoner",
-      "listAvatarsWide": "På bredare skärmar"
+      "listAvatarsWide": "På bredare skärmar",
+      "privacySection": "Integritet",
+      "remoteImages": "Externa bilder",
+      "remoteImagesDescription": "Bilder som ett meddelande hämtar från avsändarens server, vilket kan avslöja för avsändaren att du har öppnat det. \"Visa bilder\" i ett meddelande visar dem alltid.",
+      "remoteImagesProxy": "Hämta via bildproxyn",
+      "remoteImagesKnown": "Bara från kontakter och tillåtna avsändare",
+      "remoteImagesNever": "Aldrig automatiskt",
+      "remoteImagesNoProxy": "Servern har ingen bildproxy: bilderna skulle hämtas direkt från avsändarens server, så de väntar på \"Visa bilder\" om du inte tillåter avsändaren.",
+      "remoteImagesKnownHint": "Bilder visas direkt för avsändare bland dina kontakter och för adresserna och domänerna nedan. För annan post hämtas inget innan du klickar på \"Visa bilder\".",
+      "allowedSenders": "Tillåtna avsändare",
+      "allowedSendersPlaceholder": "namn@example.com eller @example.com",
+      "allowedSendersEmpty": "Inga tillåtna avsändare än.",
+      "allowedSendersInvalid": "Ange en adress (namn@example.com) eller en hel domän (@example.com).",
+      "allowedSendersRemove": "Ta bort {entry}",
+      "remoteImagesSaveFailed": "Kunde inte spara: {error}"
     },
     "composing": {
       "title": "Skriva",
@@ -1318,6 +1332,11 @@
         "label": "Visa avsändarcirklar i meddelandelistan",
         "description": "På telefoner och bredare skärmar",
         "keywords": "avatar, cirkel, initialer, bokstav, avsändarbild, meddelandelista"
+      },
+      "remoteImages": {
+        "label": "Externa bilder",
+        "description": "Bilder via proxyn, bara från kända avsändare eller aldrig",
+        "keywords": "bilder, integritet, spårning, proxy, externt innehåll, tillåtlista"
       }
     },
     "mailbox": {
@@ -1940,7 +1959,10 @@
     },
     "remote": {
       "blocked": "Fjärrinnehåll har blockerats för att skydda din integritet.",
-      "allow": "Tillåt"
+      "allow": "Visa bilder",
+      "alwaysAllow": "Visa alltid bilder från den här avsändaren",
+      "alwaysShown": "Bilder från {sender} visas från och med nu.",
+      "alwaysFailed": "Kunde inte tillåta avsändaren: {error}"
     },
     "pgp": {
       "encrypted": "Meddelandet är PGP-krypterat",

@@ -20,6 +20,7 @@ import {
   type SenderImageSource,
 } from "@/lib/senderImages";
 import { useServerCapability } from "@/hooks/usePgp";
+import { RemoteImagesSection } from "./RemoteImagesSection";
 
 /** Mark-as-read choices: seconds, 0 = when opened, -1 = never. */
 const MARK_READ_SECONDS = [2, 5, 10];
@@ -261,6 +262,8 @@ export function ReadingSettings() {
           </fieldset>
         </div>
       </SettingsSection>
+
+      <RemoteImagesSection />
 
       <SettingsSection title={t("keyboard")}>
         <SettingsRow id="setting-shortcut-set" label={t("shortcutSet")} description={t("shortcutSetDescription")}>

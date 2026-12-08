@@ -35,6 +35,7 @@ pub mod oauth_bounce;
 pub mod outbox;
 pub mod quota;
 pub mod relay_senders;
+pub mod remote_images;
 pub mod search;
 pub mod pgp;
 pub mod push;
@@ -780,6 +781,11 @@ pub fn create_router(svc: AppServices) -> Router {
             get(display_preferences::get_display_preferences)
                 .put(display_preferences::update_display_preferences),
         )
+        .route(
+            "/settings/remote-images",
+            get(remote_images::get_settings).put(remote_images::update_settings),
+        )
+        .route("/settings/remote-images/senders", post(remote_images::add_sender))
         .route(
             "/settings/notifications",
             get(notification_preferences::get_notification_preferences)

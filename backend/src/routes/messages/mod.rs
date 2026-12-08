@@ -945,6 +945,16 @@ pub async fn get_message(
         (html, _) => html,
     };
 
+    // The user's remote image setting for this sender. A failure blocks them
+    // (the safe side); "Show images" still loads them.
+    let remote_images = {
+        let from = msg.from_address.clone();
+        let proxy_on = crate::image_proxy::global().is_some();
+        db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| crate::remote_images::decide(conn, &from, proxy_on))
+            .await
+            .unwrap_or(crate::remote_images::RemoteImages::Ask)
+    };
+
     // Not offered for junk or deleted mail: unsubscribing confirms the address.
     let unsubscribe = if crate::folder_kind::is_excluded(&session.user_hash, &msg.folder) {
         None
@@ -978,6 +988,7 @@ pub async fn get_message(
             _ => EmailTheme::Light,
         }),
         pgp_status,
+        remote_images: Some(remote_images),
     })
     .into_response())
 }

@@ -180,7 +180,21 @@
       "listAvatars": "Show sender circles in the message list",
       "listAvatarsDescription": "The sender's image or a coloured letter at the start of each row.",
       "listAvatarsPhone": "On phones",
-      "listAvatarsWide": "On wider screens"
+      "listAvatarsWide": "On wider screens",
+      "privacySection": "Privacy",
+      "remoteImages": "Remote images",
+      "remoteImagesDescription": "Pictures a message loads from the sender's server, which can tell the sender that you opened it. \"Show images\" on a message always loads them.",
+      "remoteImagesProxy": "Load through the image proxy",
+      "remoteImagesKnown": "Only from contacts and allowed senders",
+      "remoteImagesNever": "Never automatically",
+      "remoteImagesNoProxy": "This server has no image proxy: images would come straight from the sender's server, so they wait for \"Show images\" unless you allow the sender.",
+      "remoteImagesKnownHint": "Images load by themselves for senders in your contacts and for the addresses and domains below. Nothing is fetched for other mail before you click \"Show images\".",
+      "allowedSenders": "Allowed senders",
+      "allowedSendersPlaceholder": "name@example.com or @example.com",
+      "allowedSendersEmpty": "No allowed senders yet.",
+      "allowedSendersInvalid": "Enter an address (name@example.com) or a whole domain (@example.com).",
+      "allowedSendersRemove": "Remove {entry}",
+      "remoteImagesSaveFailed": "Could not save: {error}"
     },
     "composing": {
       "title": "Composing",
@@ -1318,6 +1332,11 @@
         "label": "Show sender circles in the message list",
         "description": "On phones and on wider screens",
         "keywords": "avatar, circle, initials, letter, sender picture, message list"
+      },
+      "remoteImages": {
+        "label": "Remote images",
+        "description": "Load images through the proxy, only from known senders, or never",
+        "keywords": "images, pictures, privacy, tracking, proxy, remote content, allow list, senders"
       }
     },
     "mailbox": {
@@ -1940,7 +1959,10 @@
     },
     "remote": {
       "blocked": "To protect your privacy, remote resources have been blocked.",
-      "allow": "Allow"
+      "allow": "Show images",
+      "alwaysAllow": "Always show images from this sender",
+      "alwaysShown": "Images from {sender} are shown from now on.",
+      "alwaysFailed": "Could not allow the sender: {error}"
     },
     "pgp": {
       "encrypted": "This message is PGP encrypted",

@@ -338,6 +338,11 @@ pub(crate) struct MessageDetailResponse {
     pub(crate) thread: Vec<ThreadMessage>,
     pub(crate) email_theme: Option<EmailTheme>,
     pub(crate) pgp_status: Option<PgpMessageStatus>,
+    /// Whether the reader shows the remote images by itself or waits for
+    /// "Show images" (Settings → Reading → Remote images, see
+    /// `crate::remote_images`). Always set; optional for older clients' types.
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub(crate) remote_images: Option<crate::remote_images::RemoteImages>,
 }
 
 /// A message summary within a thread.

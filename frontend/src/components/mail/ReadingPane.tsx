@@ -42,6 +42,9 @@ import { AnimatedDiv } from "@/lib/motion/AnimatedDiv";
 import { markReadDelayMs } from "@/lib/layoutPrefs";
 import { EmailRenderer, hasRemoteResources } from "./EmailRenderer";
 import { remoteContentKey, useRemoteContentStore } from "@/stores/useRemoteContentStore";
+import { remoteImageView } from "@/lib/remoteImages";
+import { useAllowImagesFrom, useRemoteImageSettings } from "@/hooks/useRemoteImages";
+import { toast } from "sonner";
 import { ThreadView } from "./ThreadView";
 import { Button } from "@/components/ui/button";
 import type { MessageDetail } from "@/types/message";
@@ -87,10 +90,11 @@ type PgpBodyViewProps = {
   message: MessageDetail;
   emailTheme: "light" | "dark" | "auto";
   blockRemoteResources: boolean;
+  blockProxiedImages: boolean;
   lightEmailsDark: LightEmailsDark;
 };
 
-function PgpBodyView({ message, emailTheme, blockRemoteResources, lightEmailsDark }: PgpBodyViewProps) {
+function PgpBodyView({ message, emailTheme, blockRemoteResources, blockProxiedImages, lightEmailsDark }: PgpBodyViewProps) {
   const t = useTranslations("reader.pgp");
   const [pgpDecrypted, setPgpDecrypted] = useState<{ text: string; html: string | null; verified: import("@/types/pgp").DecryptResult["verified"] } | null>(null);
   const [pgpDecryptPassphrase, setPgpDecryptPassphrase] = useState("");
@@ -279,6 +283,7 @@ function PgpBodyView({ message, emailTheme, blockRemoteResources, lightEmailsDar
           html={message.html}
           text={message.text}
           blockRemoteResources={blockRemoteResources}
+          blockProxiedImages={blockProxiedImages}
           theme={emailTheme}
           emailTheme={message.email_theme}
           lightEmailsDark={lightEmailsDark}
@@ -318,6 +323,11 @@ export function ReadingPane() {
   });
   const allowedRemote = useRemoteContentStore((s) => s.allowed);
   const allowRemote = useRemoteContentStore((s) => s.allow);
+  const allowImagesFrom = useAllowImagesFrom();
+  // "Always show images from this sender" is offered in "Only from contacts
+  // and allowed senders", where the allow list counts.
+  const { data: remoteImageSettings } = useRemoteImageSettings();
+  const imageProxyOn = useServerCapability("image_proxy", false);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const queryClient = useQueryClient();
   const selectMessage = useUiStore((s) => s.selectMessage);
@@ -456,8 +466,20 @@ export function ReadingPane() {
   }
 
   const attachmentBaseUrl = `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/api/messages/${encodeURIComponent(data.folder_id)}/${data.uid}/attachments`;
-  const remoteAllowed = allowedRemote.has(messageKey);
-  const showRemoteBanner = !remoteAllowed && hasRemoteResources(data.html);
+  // Settings → Reading → Remote images (the server's decision for this
+  // sender), or "Show images" clicked for this message.
+  const remoteView = remoteImageView(data.remote_images, allowedRemote.has(messageKey), imageProxyOn);
+  const showRemoteBanner = remoteView.blockRemote && hasRemoteResources(data.html, { proxied: remoteView.blockProxied });
+  const sender = data.from_address?.trim() ?? "";
+  const alwaysShowImages = () => {
+    allowImagesFrom.mutate(sender, {
+      onSuccess: () => {
+        allowRemote(messageKey);
+        toast.success(t("remote.alwaysShown", { sender }));
+      },
+      onError: (e) => toast.error(t("remote.alwaysFailed", { error: e.message })),
+    });
+  };
 
   const cycleEmailTheme = () => {
     setEmailThemeState((prev) => {
@@ -709,6 +731,17 @@ export function ReadingPane() {
           >
             {t("remote.allow")}
           </Button>
+          {remoteView.heldBack && remoteImageSettings?.mode === "known" && sender.includes("@") && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 text-xs"
+              disabled={allowImagesFrom.isPending}
+              onClick={alwaysShowImages}
+            >
+              {t("remote.alwaysAllow")}
+            </Button>
+          )}
         </div>
       )}
 
@@ -728,7 +761,9 @@ export function ReadingPane() {
             key={`${data.folder_name}-${data.uid}`}
             message={data}
             emailTheme={emailTheme}
-            blockRemoteResources={!remoteAllowed} lightEmailsDark={lightEmailsDark} />
+            blockRemoteResources={remoteView.blockRemote}
+            blockProxiedImages={remoteView.blockProxied}
+            lightEmailsDark={lightEmailsDark} />
         )}
       </div>
     </div>

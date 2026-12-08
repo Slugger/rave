@@ -188,6 +188,7 @@ export const SETTINGS_INDEX: IndexDef[] = [
   { tab: "reading", id: "setting-quick-filters", key: "quickFilters" },
   { tab: "reading", id: "setting-sender-images", key: "senderImages" },
   { tab: "reading", id: "setting-list-avatars", key: "listAvatars" },
+  { tab: "reading", id: "setting-remote-images", key: "remoteImages" },
   // Composing
   { tab: "composing", id: "setting-compose-format", key: "composeFormat" },
   { tab: "composing", id: "setting-undo-send", key: "undoSend" },

@@ -18,6 +18,8 @@ export interface PrintOptions {
    * /api/img on this origin, and anything still remote must not load directly.
    */
   imageProxy?: boolean;
+  /** The images through the proxy wait for "Show images" too (Settings → Reading → Remote images). */
+  blockProxied?: boolean;
 }
 
 /**
@@ -84,7 +86,7 @@ export function buildPrintFrameDocument(email: PrintableEmail, options: PrintOpt
   const allowRemote = options.allowRemote ?? false;
   const html = email.html?.trim() ? email.html : null;
   const body = html
-    ? stripMetaRefresh(allowRemote ? html : stripRemoteResources(html).cleaned)
+    ? stripMetaRefresh(allowRemote ? html : stripRemoteResources(html, { proxied: options.blockProxied }).cleaned)
     : `<pre>${escapeHtml(email.text ?? "")}</pre>`;
 
   // Inline (cid:) images and proxied images are served by Rav itself
@@ -92,11 +94,13 @@ export function buildPrintFrameDocument(email: PrintableEmail, options: PrintOpt
   // remote content and the proxy is off, like the reader.
   const self = typeof window !== "undefined" ? window.location.origin : "";
   const remote = allowRemote && !options.imageProxy ? " https: http:" : "";
+  // Images held back: only the inline parts may come from this server.
+  const selfImages = !allowRemote && options.blockProxied ? `${self}${process.env.NEXT_PUBLIC_BASE_PATH || ""}/api/inline/` : self;
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ${self} data: cid:${remote}; media-src data:;" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ${selfImages} data: cid:${remote}; media-src data:;" />
 <style>${PRINT_FRAME_STYLE}</style>
 </head>
 <body>${body}</body>

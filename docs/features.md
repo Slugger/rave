@@ -213,6 +213,15 @@ More in [browser, PWA and app](apps.md).
 
 - Remote images through Rave's proxy, so senders never see your IP; tracking pixels dropped (on
   in the provided configurations).
+- Settings → Reading → Privacy → *Remote images* chooses when a message's images load by
+  themselves: *Load through the image proxy* (the default when the server has the proxy),
+  *Only from contacts and allowed senders* (any of a contact's addresses, and addresses or whole
+  domains such as `@example.com`, which also covers its subdomains, on your own list) or *Never
+  automatically*. Without the proxy images would come straight from the sender's server, so they
+  wait unless the sender is allowed. *Show images* on a message always loads them (through the
+  proxy when it is on); in *Only from contacts and allowed senders* the banner also offers *Always
+  show images from this sender*. Mail whose images wait is not prefetched, so no server hears of
+  it before you let it.
 - In-browser PGP, passkeys and TOTP. Passwords and tokens of connected accounts are stored
   encrypted (AES-256-GCM) under keys in the data volume and never sent to the browser.
 - Several users: an administrator page to add users, reset passwords, disable, export a
