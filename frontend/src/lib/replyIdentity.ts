@@ -48,7 +48,10 @@ export function stripPlus(email: string): string {
  * 3. the identity of the connected account that fetched the message
  *    (`X-Rave-Fetched-From`): the one with the account's own address, else
  *    the account's first;
- * 4. null: the compose window takes the default identity.
+ * 4. an identity on the same domain as an address in To or Cc (mail to
+ *    `info@example.com` is answered from `anna@example.com`), the mailbox's
+ *    own identities before those of connected accounts;
+ * 5. null: the compose window takes the default identity.
  */
 export function replyIdentityId(
   message: ReplySource,
@@ -77,6 +80,14 @@ export function replyIdentityId(
         identities.find((i) => i.email.toLowerCase() === own);
       if (match) return match.id;
     }
+  }
+
+  const domainOf = (email: string) => email.slice(email.lastIndexOf("@") + 1).trim().toLowerCase();
+  const domains = recipients.filter((r) => r.includes("@")).map(domainOf);
+  for (const domain of domains) {
+    const sameDomain = identities.filter((i) => domainOf(i.email) === domain);
+    const pick = sameDomain.find((i) => i.account_id == null) ?? sameDomain[0];
+    if (pick) return pick.id;
   }
   return null;
 }

@@ -37,6 +37,12 @@ describe("the identity a reply is sent from", () => {
     expect(replyIdentityId(message(["Anna@Gmail.example"]), identities, accounts)).toBe(3);
   });
 
+  it("falls back to an identity on the same domain, the mailbox's own first", () => {
+    expect(replyIdentityId(message(["sales@example.com"]), identities, accounts)).toBe(1);
+    expect(replyIdentityId(message(["support@work.example"]), identities, accounts)).toBe(5);
+    expect(replyIdentityId(message(["x@other.example", "team@gmail.example"]), identities, accounts)).toBe(3);
+  });
+
   it("drops a sub-address when nothing matches exactly", () => {
     expect(stripPlus("Anna+News@Example.com")).toBe("anna@example.com");
     expect(replyIdentityId(message(["anna+shop@example.com"]), identities, accounts)).toBe(1);
