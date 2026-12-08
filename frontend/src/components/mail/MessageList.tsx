@@ -1,6 +1,7 @@
 "use client";
 
 import { showListAvatars } from "@/lib/senderImages";
+import { setSenderImageLookupsPaused } from "@/hooks/useSenderImage";
 import { recallDraft } from "@/lib/recentDrafts";
 import { useRef, useCallback, useEffect, useMemo, useState, useLayoutEffect } from "react";
 import { toast } from "sonner";
@@ -22,6 +23,7 @@ import { useIsMobile } from "@/hooks/useIsMobile";
 import { useLayoutPrefs } from "@/hooks/useLayoutPrefs";
 import { useComposeStore } from "@/stores/useComposeStore";
 import { MessageListItem } from "./MessageListItem";
+import type { MessageHeader } from "@/types/message";
 import { SnoozeSheet } from "./SnoozeSheet";
 import { useRowSwipe } from "@/hooks/useSwipeActions";
 import { isDraftsFolder } from "./FolderTree";
@@ -31,6 +33,9 @@ import { BulkActionBar } from "./BulkActionBar";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "@/lib/i18n";
+
+/** Faster than this (about 50 rows a second) the list looks up no sender images. */
+const FAST_SCROLL_PX_PER_MS = 3;
 
 /** Pre-computed fade-slide variants keyed by animation mode — avoids per-render allocation. */
 const ROW_MOTION_VARIANTS_BY_MODE: Record<AnimationMode, MotionVariants> = Object.fromEntries(
@@ -318,13 +323,31 @@ export function MessageList() {
   // The row last scrolled into view, as "open|cursor" (see below).
   const scrolledToRef = useRef<string | null>(null);
 
+  const lastScrollRef = useRef<{ offset: number; at: number } | null>(null);
   // eslint-disable-next-line react-hooks/incompatible-library -- useVirtualizer is designed for this usage
   const virtualizer = useVirtualizer({
     count: messages.length,
     getScrollElement: () => parentRef.current,
     estimateSize: () => rowHeight,
     overscan: 10,
+    // A fast scroll (wheel flicks, the scrollbar dragged) looks up no sender
+    // images for the rows flying past; the rows shown when it settles are.
+    onChange: (instance) => {
+      const offset = instance.scrollOffset ?? 0;
+      const at = performance.now();
+      const last = lastScrollRef.current;
+      if (!instance.isScrolling) {
+        lastScrollRef.current = null;
+        setSenderImageLookupsPaused(false);
+        return;
+      }
+      lastScrollRef.current = { offset, at };
+      if (last && at > last.at && Math.abs(offset - last.offset) / (at - last.at) > FAST_SCROLL_PX_PER_MS) {
+        setSenderImageLookupsPaused(true);
+      }
+    },
   });
+  useEffect(() => () => setSenderImageLookupsPaused(false), []);
 
   // Another folder or tag starts at its newest message: the list element stays
   // mounted (the previous list is shown until the new one arrives), so it kept
@@ -472,6 +495,35 @@ export function MessageList() {
     },
     [selectAllMessages, toggleBulkSelect],
   );
+
+  // A row's click: one function per message for as long as the list is shown,
+  // so the memoized rows are not all drawn again on every scroll step.
+  const openRow = (message: MessageHeader, e: React.MouseEvent) => {
+    const isDraftMessage = message.flags.includes("\\Draft");
+    const scheduledFor = scheduledDrafts.get(message.uid);
+    if (isDraftMessage && scheduledFor) {
+      toast.info(t("scheduledInOutbox"));
+      if (isMobile) useUiStore.getState().setMobilePanelView("sidebar");
+      useUiStore.getState().setOutboxOpen(true);
+    } else if (isDraftMessage) {
+      setPendingDraft({ folder: message.folder_name, uid: message.uid });
+    } else {
+      handleClick(message.uid, e);
+    }
+  };
+  const openRowRef = useRef(openRow);
+  useEffect(() => {
+    openRowRef.current = openRow;
+  });
+  const rowClicks = useMemo(() => new WeakMap<MessageHeader, (e: React.MouseEvent) => void>(), []);
+  const rowClick = (message: MessageHeader) => {
+    let click = rowClicks.get(message);
+    if (!click) {
+      click = (e: React.MouseEvent) => openRowRef.current(message, e);
+      rowClicks.set(message, click);
+    }
+    return click;
+  };
 
   const allUids = messages.map((m) => m.uid);
   const allSelected =
@@ -691,18 +743,7 @@ export function MessageList() {
                       message={message}
                       isSelected={selectedMessageUid === message.uid}
                       density={density}
-                      onClick={(e) => {
-                        const scheduledFor = scheduledDrafts.get(message.uid);
-                        if (isDraftMessage && scheduledFor) {
-                          toast.info(t("scheduledInOutbox"));
-                          if (isMobile) useUiStore.getState().setMobilePanelView("sidebar");
-                          useUiStore.getState().setOutboxOpen(true);
-                        } else if (isDraftMessage) {
-                          setPendingDraft({ folder: message.folder_name, uid: message.uid });
-                        } else {
-                          handleClick(message.uid, e);
-                        }
-                      }}
+                      onClick={rowClick(message)}
                       mobile={isMobile}
                       snoozedUntil={inSnoozed ? snoozeTimes.get(message.uid) : undefined}
                       scheduledFor={isDraftMessage ? scheduledDrafts.get(message.uid) : undefined}

@@ -73,7 +73,7 @@ const { mockUiState, mockUseMessages } = vi.hoisted(() => ({
 
 const mobile = vi.hoisted(() => ({ value: true }));
 vi.mock("@/hooks/useIsMobile", () => ({ useIsMobile: () => mobile.value }));
-vi.mock("@/hooks/useSenderImage", () => ({ useSenderImage: () => undefined }));
+vi.mock("@/hooks/useSenderImage", () => ({ useSenderImage: () => undefined, setSenderImageLookupsPaused: () => {} }));
 
 vi.mock("@/hooks/useLayoutPrefs", () => ({
   useLayoutPrefs: () => ({ setReadingPane: vi.fn(), setConversationView: vi.fn(), setMarkReadDelay: vi.fn() }),
