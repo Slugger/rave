@@ -415,3 +415,31 @@ async fn a_listing_cut_at_its_limit_detaches_nothing() {
     assert_eq!(first, (0, 1), "the list past the cut stays as it is");
     assert_eq!(second, 1);
 }
+
+#[tokio::test]
+async fn a_server_out_of_reach_shows_on_the_tasks_too() {
+    let (base, _fake) = serve(with_tasks()).await;
+    let f = fixture();
+    let id = on(&f, &base).await;
+    assert_eq!(f.view(id).await.tasks.status.as_deref(), Some("ok"));
+    // The server gone from its address: nothing listens there any more.
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = gone.local_addr().unwrap().port();
+    drop(gone);
+    let origin = format!("http://127.0.0.1:{port}");
+    db::pool::with_user_db(&f.pool, USER, move |c| {
+        let home: String = c.query_row("SELECT home_url FROM cal_sources WHERE id = ?1", [id], |r| r.get(0)).map_err(store::sql)?;
+        let path = url::Url::parse(&home).unwrap().path().to_string();
+        c.execute(
+            "UPDATE cal_sources SET home_url = ?2, origins = ?3 WHERE id = ?1",
+            rusqlite::params![id, format!("{origin}{path}"), serde_json::json!([origin]).to_string()],
+        )
+        .map_err(store::sql)
+    })
+    .await
+    .unwrap();
+    assert!(f.sync(id).await.is_err());
+    let v = f.view(id).await;
+    assert_eq!(v.error.as_deref(), Some(codes::CONNECT));
+    assert_eq!((v.tasks.status.as_deref(), v.tasks.error.as_deref()), (Some("error"), Some(codes::CONNECT)), "not ok from the sync before");
+}

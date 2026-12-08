@@ -146,6 +146,22 @@ fn record(conn: &Connection, source: i64, now: i64, fail: Option<&FetchFail>) ->
     Ok(())
 }
 
+/// The account's server not reached (no connection, no answer, a refused
+/// password): the Tasks status says so too, when Tasks are on, so it does not
+/// read "ok" from an earlier sync. Other failures belong to the part that
+/// met them.
+pub(crate) fn record_unreached(conn: &Connection, source: i64, fail: &FetchFail) -> Result<(), String> {
+    if !matches!(fail.code, codes::CONNECT | codes::TIMEOUT | codes::AUTH | codes::REFUSED) {
+        return Ok(());
+    }
+    conn.execute(
+        "UPDATE cal_sources SET task_status = 'error', task_error = ?2, task_error_detail = ?3 WHERE id = ?1 AND tasks = 1",
+        params![source, fail.code, fail.detail],
+    )
+    .map_err(store::sql)?;
+    Ok(())
+}
+
 fn account_name(conn: &Connection, source: i64) -> Result<String, String> {
     conn.query_row("SELECT name FROM cal_sources WHERE id = ?1", [source], |r| r.get(0)).map_err(store::sql)
 }

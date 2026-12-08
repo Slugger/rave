@@ -979,7 +979,13 @@ impl CalDavAccounts {
     pub(crate) async fn failed(&self, user: &str, id: i64, row: &Row, fail: &FetchFail) {
         let (refresh, failures, fail) = (row.refresh_minutes, row.failures, fail.clone());
         let now = now();
-        let _ = db::pool::with_user_db(&self.pool, user, move |c| record_failure(c, id, now, refresh, failures, &fail)).await;
+        let _ = db::pool::with_user_db(&self.pool, user, move |c| {
+            record_failure(c, id, now, refresh, failures, &fail)?;
+            // The server not reached at all: the tasks were not synced
+            // either, whichever part of the sync found out.
+            crate::tasks::caldav::record_unreached(c, id, &fail)
+        })
+        .await;
     }
 
     /// Sync one account (claimed by the caller).
