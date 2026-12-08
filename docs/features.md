@@ -194,29 +194,55 @@ reading pane show a picture for each sender, from the first of these sources tha
    domain's `sp=`), never for freemail domains (gmail.com, outlook.com, hotmail.*, yahoo.*,
    icloud.com, proton.me, gmx.*, ... where anyone can have an address).
 3. **Gravatar and Libravatar** (off). The SHA-256 of the address: the domain's own Libravatar
-   server when it announces one (DNS SRV `_avatars-sec._tcp`), else Gravatar, else Libravatar,
-   always with `d=404`.
+   server when it announces one (DNS SRV `_avatars-sec._tcp`, asked on port 443 only, and only
+   for new mail, see below), else Gravatar, else Libravatar, always with `d=404`.
 4. **Website icons** (off). `/apple-touch-icon.png`, then `/favicon.ico` (the largest PNG inside
-   it), on the address's domain and then its registrable domain; never for freemail domains.
+   it), then the icon the home page declares, on the address's domain and then its registrable
+   domain; never for freemail domains.
 5. Otherwise the coloured letter, as before.
 
-**Privacy.** Your browser only ever loads these images from Rave. Rave's server does the
-lookups (through the same guarded client as the image proxy: public addresses only, no cookies
-or Referer, three redirects at most) when a row with the sender is shown, a few at a time, and
-keeps the result per user under the image cache: an image for 30 days, "none" for 7 days (1 hour
-when a lookup failed). What the outside sees is a DNS lookup or an image request from your server
-for a sender you received mail from; it learns nothing about when or whether you read it, much
-like the image proxy's prefetch. Gravatar and website icons tell those services about every
-sender you look at, which is why they are off by default. `AVATARS_ENABLED=false` turns the
-lookups off for the whole server; the public demo never makes them (contact photos only).
+**When lookups happen, and what the outside learns.** Your browser only ever loads these images
+from Rave. Rave's server does the lookups (through the same guarded client as the image proxy:
+public addresses only, https on port 443 only on every redirect, no cookies or Referer, three
+redirects at most) at two moments:
+
+- **When new mail arrives** (synced from the last `IMAGE_PREFETCH_DAYS`, like the image proxy's
+  prefetch), for its sender, in the background. This may ask the sender's own domain, a
+  subdomain too: `_dmarc` and `default._bimi` TXT records, the BIMI logo, the Libravatar SRV
+  record and server, the site's icons. The sender learns that the mail reached your server, at
+  the time it arrived, not whether or when you read it.
+- **When a row is shown** whose sender is not in the cache yet (older mail, another choice of
+  sources, an entry that expired). Then only the **registrable domain** is asked (`example.com`
+  for `news@u8f3a.mail.example.com`: its DMARC `sp=` policy, its BIMI record, its icons), never
+  the subdomain, and Gravatar and Libravatar's own server, never the domain's Libravatar server
+  (it would get the address's hash). A subdomain's own logo or icon is used only when it was
+  found when mail from it arrived. What is still visible: the registrable domain's DNS servers
+  (often only through your resolver's cache) and web server can see that the domain was looked
+  up at that time, and Gravatar and Libravatar see the address's hash. A sender that
+  gives every recipient its own domain can still tell from that when you looked at its mail,
+  but not from a per-recipient subdomain or address of a shared domain.
+
+Results are kept per user under the image cache: an image for 30 days, "none" for 7 days (1 hour
+when a lookup failed). BIMI logos and site icons are kept once per domain, for every address
+there; Gravatar per address. The cache is kept under 32 MB per user (the oldest entries go).
+Lookups are limited: one at a time per domain over the server (other addresses wait for its
+answer), six at a time over the server and two per user, and 300 new ones per user and hour
+(and as many for new mail). A row whose lookup cannot start within a few seconds, or whose
+user's hourly lookups are used up, shows the letter, nothing is remembered and it is asked
+again on a later view. Gravatar and website icons tell those services about every sender you
+look at, which is why they are off by default. `AVATARS_ENABLED=false` turns the lookups off for
+the whole server; the public demo never makes them (contact photos only).
 
 **Safety.** Only PNG, JPEG, GIF and WebP (recognised by their bytes, not the sender's
 Content-Type) and BIMI's SVG are kept, at most 256 KB, served with `nosniff`, `no-referrer` and
 `Content-Security-Policy: sandbox`. SVG logos are not passed through: they are parsed (no DTD or
 entities) and written out again from an allow-list close to BIMI's SVG Tiny PS profile (shapes,
 paths, gradients, text, plain styles). Scripts, event attributes, `foreignObject`, `image`,
-animation, links to other documents and every `url()` except `#fragment` are dropped, and the
-pages only ever show them through `<img>`, where browsers run no script anyway. Logos are not
+animation, links to other documents, every `url()` except `#fragment`, CSS image functions
+(`image-set()`, `image()`, `src()`, `element()`, `cross-fade()`) and anything with `://` are
+dropped; a logo with more than 200 `<use>` is refused, and a `<use>` of a part holding a `<use>`
+(copies of copies) is dropped. The pages only ever show them through `<img>`, where browsers run
+no script anyway. Logos are not
 rasterised: that would need an SVG renderer in the server for little gain once they are rebuilt
 this way.
 

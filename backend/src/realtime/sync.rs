@@ -1004,6 +1004,15 @@ async fn fetch_and_store_new(
 
     index_headers(search_engine, user_hash, folder_name, &headers).await;
 
+    // Sender images of new mail are looked up now, as it arrives, so showing
+    // the rows later asks no one (`crate::avatars`).
+    let senders: Vec<(String, i64)> = headers
+        .iter()
+        .filter(|h| !quiet.contains(&h.uid))
+        .filter_map(|h| h.from.first().map(|a| (a.address.clone(), h.date_epoch)))
+        .collect();
+    crate::avatars::prefetch_senders(db_pool_manager, user_hash, senders).await;
+
     let mut new = NewMessages { count: headers.len() as u32, loud: (headers.len() - quiet.len()) as u32, ..Default::default() };
     if let Some(latest) = headers.iter().filter(|h| !quiet.contains(&h.uid)).max_by_key(|h| h.uid) {
         new.latest_sender = latest.from.first().map(|a| a.name.clone().unwrap_or_else(|| a.address.clone()));
@@ -1846,6 +1855,44 @@ mod tests {
             }
         }
         assert!(saw_real_new_messages, "expected a FolderStateChanged event for the new message");
+    }
+
+    /// Sender images of new mail are looked up as it arrives (only recent
+    /// mail), so the rows shown later ask no one.
+    #[tokio::test]
+    async fn new_mail_senders_get_their_images_looked_up() {
+        use crate::avatars::tests::{service_with, FakeNet, LOGO};
+        let data_dir = TempDir::new().unwrap();
+        let user_hash = seed_user_with_one_message(data_dir.path(), 0).await;
+        let db_pool_manager = test_db_pool_manager(data_dir.path());
+        let net = Arc::new(
+            FakeNet::default()
+                .txt("_dmarc.shop.example", &["v=DMARC1; p=reject"])
+                .txt("default._bimi.shop.example", &["v=BIMI1; l=https://cdn.shop.example/logo.svg"])
+                .http("https://cdn.shop.example/logo.svg", LOGO.as_bytes(), "image/svg+xml"),
+        );
+        crate::avatars::install_for_this_thread(service_with(data_dir.path().to_str().unwrap(), net.clone(), Default::default()));
+
+        let mut fresh = new_header(2, "Fresh", "Dave");
+        fresh.from[0].address = "dave@shop.example".into();
+        fresh.date_epoch = now_epoch();
+        let mut old = new_header(3, "Old", "Eve");
+        old.from[0].address = "eve@old.example".into();
+        let mock = MockImapClient::new().with_headers(vec![new_header(1, "Existing", "Carol"), fresh, old]);
+        let search_engine = Arc::new(crate::search::engine::SearchEngine::new(data_dir.path().to_path_buf()));
+        run_sync(SyncCtx { user_hash: &user_hash, creds: &test_creds(), imap_client: &mock, event_bus: &EventBus::new(), search_engine: &search_engine, db_pool_manager: &db_pool_manager })
+            .await
+            .expect("sync should succeed");
+
+        for _ in 0..100 {
+            if net.asked().iter().any(|a| a.ends_with("logo.svg")) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let asked = net.asked();
+        assert!(asked.contains(&"https://cdn.shop.example/logo.svg".to_string()), "{asked:?}");
+        assert!(!asked.iter().any(|a| a.contains("old.example")), "old mail is not looked up: {asked:?}");
     }
 
     /// Mail an import put here (marked quiet, `crate::fetch::import`) is

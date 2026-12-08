@@ -2,8 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createSenderImageBatcher,
   createSenderImageStore,
+  LATER,
   parseSenderImages,
   pickSenderImage,
+  senderImageAnswers,
+  type SenderImageAnswer,
   senderImageKey,
   senderImagesSetting,
   showListAvatars,
@@ -117,16 +120,16 @@ describe("the shared sender image store", () => {
   const on = { sources: ["contacts", "bimi"] as const, askServer: true, account: "acc" };
 
   function setup() {
-    const pending = new Map<string, (v: string | null | undefined) => void>();
+    const pending = new Map<string, (v: SenderImageAnswer | undefined) => void>();
     const batcher = {
-      load: vi.fn((email: string) => new Promise<string | null | undefined>((r) => pending.set(email, r))),
+      load: vi.fn((email: string) => new Promise<SenderImageAnswer | undefined>((r) => pending.set(email, r))),
       drop: vi.fn((email: string) => {
         pending.get(email)?.(undefined);
         pending.delete(email);
       }),
     };
     let t = 0;
-    const store = createSenderImageStore(batcher, { ttlMs: 1000, now: () => t });
+    const store = createSenderImageStore(batcher, { ttlMs: 1000, retryMs: 100, now: () => t });
     store.setConfig({ ...on, sources: [...on.sources] });
     return { store, batcher, pending, tick: (ms: number) => (t += ms) };
   }
@@ -166,6 +169,29 @@ describe("the shared sender image store", () => {
     expect(batcher.load).toHaveBeenCalledTimes(2);
     // The old answer stays while it is asked again.
     expect(store.read(key)).toBeNull();
+  });
+
+  it("an address the server put off shows the letter and is asked again soon", async () => {
+    const { store, batcher, pending, tick } = setup();
+    const key = store.keyFor(store.getConfig(), "a@x.se");
+    const off = store.subscribe(key, "a@x.se", vi.fn());
+    pending.get("a@x.se")?.(LATER);
+    await flush();
+    off();
+    expect(store.read(key)).toBeNull();
+    store.subscribe(key, "a@x.se", vi.fn())();
+    expect(batcher.load).toHaveBeenCalledTimes(1);
+    tick(150);
+    store.subscribe(key, "a@x.se", vi.fn());
+    expect(batcher.load).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the server's later list", () => {
+    expect(senderImageAnswers({ avatars: { "a@x.se": "/img/a", "b@x.se": null }, later: ["b@x.se"] })).toEqual({
+      "a@x.se": "/img/a",
+      "b@x.se": LATER,
+    });
+    expect(senderImageAnswers({ avatars: { "a@x.se": null } })).toEqual({ "a@x.se": null });
   });
 
   it("a row gone before its request went out is dropped from it", () => {

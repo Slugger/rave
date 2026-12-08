@@ -54,7 +54,22 @@ export function senderImageKey(address: string | null | undefined): string {
   return /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(a) ? a : "";
 }
 
-type Fetcher = (emails: string[]) => Promise<Record<string, string | null>>;
+/**
+ * The server did not look an address up now (busy, or the hour's lookups
+ * are used up) and remembered nothing: shown as the letter, asked again on
+ * a later view (after `retryMs`).
+ */
+export const LATER = Symbol("later");
+export type SenderImageAnswer = string | null | typeof LATER;
+
+type Fetcher = (emails: string[]) => Promise<Record<string, SenderImageAnswer>>;
+
+/** The server's answer as the batcher passes it on: `later` addresses as LATER. */
+export function senderImageAnswers(r: { avatars: Record<string, string | null>; later?: string[] }): Record<string, SenderImageAnswer> {
+  const out: Record<string, SenderImageAnswer> = { ...r.avatars };
+  for (const e of r.later ?? []) out[e] = LATER;
+  return out;
+}
 
 /**
  * Collects the addresses rows ask for within a moment into one request
@@ -64,7 +79,7 @@ type Fetcher = (emails: string[]) => Promise<Record<string, string | null>>;
  * (its loads resolve with undefined), so rows scrolled past are not asked for.
  */
 export function createSenderImageBatcher(fetcher: Fetcher, { delayMs = 25, maxBatch = 25, maxConcurrent = 2 } = {}) {
-  const waiting = new Map<string, ((v: string | null | undefined) => void)[]>();
+  const waiting = new Map<string, ((v: SenderImageAnswer | undefined) => void)[]>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running = 0;
 
@@ -90,7 +105,7 @@ export function createSenderImageBatcher(fetcher: Fetcher, { delayMs = 25, maxBa
   };
 
   return {
-    load(email: string): Promise<string | null | undefined> {
+    load(email: string): Promise<SenderImageAnswer | undefined> {
       return new Promise((resolve) => {
         const list = waiting.get(email);
         if (list) list.push(resolve);
@@ -135,14 +150,15 @@ interface Entry {
  * The sender images found by the server, shared by every row: one entry per
  * account, sources and address, looked up when a row with the address is
  * shown (through the batcher) and kept `ttlMs` (then looked up again the next
- * time it is shown). Rows subscribe to their own address only, so an answer
+ * time it is shown). An address the server answers LATER for shows the
+ * letter and is asked again when shown after `retryMs`. Rows subscribe to their own address only, so an answer
  * redraws just the rows of that sender. While lookups are paused (a fast
  * scroll) the rows shown are only noted, and looked up when it settles if
  * they are still there.
  */
 export function createSenderImageStore(
   batcher: Pick<ReturnType<typeof createSenderImageBatcher>, "load" | "drop">,
-  { ttlMs = 6 * 3600_000, now = () => Date.now() } = {},
+  { ttlMs = 6 * 3600_000, retryMs = 60_000, now = () => Date.now() } = {},
 ) {
   let config: SenderImageConfig = { sources: [...DEFAULT_SENDER_IMAGES], askServer: false, account: null };
   const configListeners = new Set<() => void>();
@@ -172,8 +188,14 @@ export function createSenderImageStore(
         if (e.listeners.size > 0) ensure(e);
         return;
       }
-      e.value = v;
-      e.at = now();
+      if (v === LATER) {
+        // Looks expired `retryMs` from now.
+        e.value = null;
+        e.at = now() - ttlMs + retryMs;
+      } else {
+        e.value = v;
+        e.at = now();
+      }
       e.listeners.forEach((l) => l());
     });
   };

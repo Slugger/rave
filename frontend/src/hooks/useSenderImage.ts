@@ -10,6 +10,7 @@ import {
   createSenderImageStore,
   parseSenderImages,
   pickSenderImage,
+  senderImageAnswers,
   senderImageKey,
   usesServerSources,
 } from "@/lib/senderImages";
@@ -24,9 +25,9 @@ function imageUrl(path: string): string {
 }
 
 const batcher = createSenderImageBatcher((emails) =>
-  apiGet<{ avatars: Record<string, string | null> }>(`/avatars?emails=${encodeURIComponent(emails.join(","))}`).then(
-    (r) => r.avatars,
-  ),
+  apiGet<{ avatars: Record<string, string | null>; later?: string[] }>(
+    `/avatars?emails=${encodeURIComponent(emails.join(","))}`,
+  ).then(senderImageAnswers),
 );
 
 /**

@@ -250,16 +250,19 @@ impl ImageProxy {
     }
 
     async fn fetch(&self, url: &str) -> Result<(Vec<u8>, String), FetchError> {
-        self.fetch_capped(url, MAX_BYTES).await
+        self.fetch_capped(url, MAX_BYTES, Targets::Any).await
     }
 
     /// Fetch an image of at most `max_bytes` past the cache, with the same
     /// guards as every proxied image (public addresses only, image types,
-    /// no cookies or Referer). Used for sender images (`crate::avatars`).
-    pub async fn fetch_capped(&self, url: &str, max_bytes: usize) -> Result<(Vec<u8>, String), FetchError> {
+    /// no cookies or Referer). `targets`: what every hop (the URL and each
+    /// redirect) may be; sender images (`crate::avatars`) use
+    /// [`Targets::Https443`].
+    pub async fn fetch_capped(&self, url: &str, max_bytes: usize, targets: Targets) -> Result<(Vec<u8>, String), FetchError> {
         let mut current = url::Url::parse(url).map_err(|e| FetchError::NotAllowed(e.to_string()))?;
         for _ in 0..=MAX_REDIRECTS {
             check_target(&current)?;
+            targets.check(&current)?;
             let resp = self
                 .client
                 .get(current.clone())
@@ -280,7 +283,7 @@ impl ImageProxy {
                     .get(reqwest::header::LOCATION)
                     .and_then(|v| v.to_str().ok())
                     .ok_or_else(|| FetchError::Failed("redirect without Location".into()))?;
-                current = current.join(location).map_err(|e| FetchError::Failed(e.to_string()))?;
+                current = redirect_target(&current, location, targets)?;
                 continue;
             }
             if !resp.status().is_success() {
@@ -327,12 +330,14 @@ impl ImageProxy {
 
     /// One request for an HTML page (a site's home page, read for the icons
     /// its `<link rel="icon">` tags declare; `crate::avatars`), with the same
-    /// guards as images (public addresses only, no cookies or Referer). A
-    /// redirect is not followed but given back: the caller decides where it
-    /// may go. Only `text/html` (or XHTML); at most the first `max_bytes`
-    /// are read (the `<head>` is at the start).
+    /// guards as images (public addresses only, no cookies or Referer) and
+    /// only https on port 443 ([`Targets::Https443`]). A redirect is not
+    /// followed but given back: the caller decides where it may go. Only
+    /// `text/html` (or XHTML); at most the first `max_bytes` are read (the
+    /// `<head>` is at the start).
     pub async fn fetch_page_once(&self, url: &url::Url, max_bytes: usize) -> Result<PageAnswer, FetchError> {
         check_target(url)?;
+        Targets::Https443.check(url)?;
         let resp = self
             .client
             .get(url.clone())
@@ -416,6 +421,44 @@ fn touch(path: &std::path::Path) {
 
 fn is_safe_user_hash(h: &str) -> bool {
     !h.is_empty() && h.len() <= 128 && h.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// Where a redirect from `current` to `location` goes, when it may go there.
+fn redirect_target(current: &url::Url, location: &str, targets: Targets) -> Result<url::Url, FetchError> {
+    let next = current.join(location).map_err(|e| FetchError::Failed(e.to_string()))?;
+    check_target(&next)?;
+    targets.check(&next)?;
+    Ok(next)
+}
+
+/// Where a fetch (and each redirect on the way) may go, on top of [`check_target`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Targets {
+    /// Images in mail: http or https, any port.
+    Any,
+    /// Sender images: https on port 443 only, without user or password, on
+    /// every hop (no downgrade to http, no other services on the host).
+    Https443,
+}
+
+impl Targets {
+    pub fn check(self, url: &url::Url) -> Result<(), FetchError> {
+        match self {
+            Targets::Any => Ok(()),
+            Targets::Https443 => {
+                if url.scheme() != "https" {
+                    return Err(FetchError::NotAllowed(format!("not https: {}", url.scheme())));
+                }
+                if url.port_or_known_default() != Some(443) {
+                    return Err(FetchError::NotAllowed("port other than 443".into()));
+                }
+                if !url.username().is_empty() || url.password().is_some() {
+                    return Err(FetchError::NotAllowed("user or password in the URL".into()));
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 /// Only http(s), and no IP literal outside public ranges (hostnames are checked by
@@ -701,6 +744,44 @@ mod tests {
             assert!(check_target(&url::Url::parse(u).unwrap()).is_err(), "{u}");
         }
         assert!(check_target(&url::Url::parse("https://cdn.example.com/a.png").unwrap()).is_ok());
+    }
+
+    #[test]
+    fn sender_image_targets_are_https_on_443_only() {
+        let check = |u: &str| Targets::Https443.check(&url::Url::parse(u).unwrap()).is_ok();
+        assert!(check("https://cdn.example.com/a.png"));
+        assert!(check("https://cdn.example.com:443/a.png"));
+        for u in ["http://cdn.example.com/a.png", "http://cdn.example.com:443/a.png", "https://cdn.example.com:8443/a.png", "https://cdn.example.com:80/a.png", "https://u:p@cdn.example.com/a.png"] {
+            assert!(!check(u), "{u}");
+        }
+        // Mail images keep http and other ports.
+        for u in ["http://cdn.example.com/a.png", "https://cdn.example.com:8443/a.png"] {
+            assert!(Targets::Any.check(&url::Url::parse(u).unwrap()).is_ok(), "{u}");
+        }
+    }
+
+    #[test]
+    fn sender_image_redirects_stay_on_https_443() {
+        let from = url::Url::parse("https://cdn.example.com/logo.png").unwrap();
+        let strict = |to: &str| redirect_target(&from, to, Targets::Https443).map(|u| u.to_string());
+        assert_eq!(strict("/other.png").unwrap(), "https://cdn.example.com/other.png");
+        assert_eq!(strict("https://img.example.net/x.png").unwrap(), "https://img.example.net/x.png");
+        for to in ["http://cdn.example.com/logo.png", "//cdn.example.com:8443/x.png", "https://cdn.example.com:22/", "https://10.0.0.1/x.png", "ftp://cdn.example.com/x"] {
+            assert!(matches!(strict(to), Err(FetchError::NotAllowed(_))), "{to}");
+        }
+        // Mail images may still be redirected to http.
+        assert!(redirect_target(&from, "http://cdn.example.com/logo.png", Targets::Any).is_ok());
+    }
+
+    #[tokio::test]
+    async fn sender_image_fetches_refuse_http_before_asking_anyone() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let proxy = ImageProxy::new(dir.path().to_str().unwrap(), 0).unwrap();
+        for u in ["http://logo.invalid/a.svg", "https://logo.invalid:8443/a.svg"] {
+            assert!(matches!(proxy.fetch_capped(u, 1024, Targets::Https443).await, Err(FetchError::NotAllowed(_))), "{u}");
+        }
+        let page = url::Url::parse("http://logo.invalid/").unwrap();
+        assert!(matches!(proxy.fetch_page_once(&page, 1024).await, Err(FetchError::NotAllowed(_))));
     }
 
     #[test]
