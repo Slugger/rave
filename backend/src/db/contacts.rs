@@ -511,17 +511,30 @@ pub fn find_contacts(conn: &Connection, query: &str, limit: u32) -> Result<Vec<C
         .collect::<Result<_, _>>()
         .map_err(|e| format!("Failed to read contact row: {e}"))?;
     if let Some(digits) = phone_query_digits(q) {
-        let sql = format!("SELECT {CONTACT_SELECT_COLS} FROM contacts WHERE phones IS NOT NULL AND phones <> '[]'");
-        let mut stmt = conn.prepare(&sql).map_err(|e| format!("Failed to prepare find_contacts: {e}"))?;
-        let rows = stmt.query_map([], row_to_contact).map_err(|e| format!("Failed to query contacts: {e}"))?;
+        // Only the names and phones of every contact are read; the hits that
+        // make the limit in full after.
+        let mut stmt = conn
+            .prepare("SELECT id, name, phones FROM contacts WHERE phones IS NOT NULL AND phones <> '[]'")
+            .map_err(|e| format!("Failed to prepare find_contacts: {e}"))?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, json_list(r.get(2)?))))
+            .map_err(|e| format!("Failed to query contacts: {e}"))?;
+        // (lower-case name, id, the contact when already read)
+        let mut all: Vec<(String, String, Option<Contact>)> = found.drain(..).map(|c| (c.name.to_lowercase(), c.id.clone(), Some(c))).collect();
         for row in rows {
-            let c = row.map_err(|e| format!("Failed to read contact row: {e}"))?;
-            if !found.iter().any(|f| f.id == c.id) && c.phones.iter().any(|p| phone_matches(&p.value, &digits)) {
-                found.push(c);
+            let (id, name, phones) = row.map_err(|e| format!("Failed to read contact row: {e}"))?;
+            if !all.iter().any(|(_, f, _)| *f == id) && phones.iter().any(|p| phone_matches(&p.value, &digits)) {
+                all.push((name.to_lowercase(), id, None));
             }
         }
-        found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
-        found.truncate(limit as usize);
+        all.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        all.truncate(limit as usize);
+        for (_, id, have) in all {
+            match have {
+                Some(c) => found.push(c),
+                None => found.extend(get_contact(conn, &id)?),
+            }
+        }
     }
     Ok(found)
 }
