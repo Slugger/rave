@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   createSenderImageBatcher,
+  createSenderImageStore,
   parseSenderImages,
   pickSenderImage,
   senderImageKey,
@@ -90,5 +91,119 @@ describe("the lookup batcher", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("the lookup batcher drops addresses no longer shown", () => {
+  it("takes a waiting address out of the next request", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn(async (emails: string[]) => Object.fromEntries(emails.map((e) => [e, `/img/${e}`])));
+      const b = createSenderImageBatcher(fetcher, { delayMs: 10 });
+      const a = b.load("a@x.se");
+      const gone = b.load("b@x.se");
+      b.drop("b@x.se");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(await a).toBe("/img/a@x.se");
+      expect(await gone).toBeUndefined();
+      expect(fetcher).toHaveBeenCalledWith(["a@x.se"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("the shared sender image store", () => {
+  const on = { sources: ["contacts", "bimi"] as const, askServer: true, account: "acc" };
+
+  function setup() {
+    const pending = new Map<string, (v: string | null | undefined) => void>();
+    const batcher = {
+      load: vi.fn((email: string) => new Promise<string | null | undefined>((r) => pending.set(email, r))),
+      drop: vi.fn((email: string) => {
+        pending.get(email)?.(undefined);
+        pending.delete(email);
+      }),
+    };
+    let t = 0;
+    const store = createSenderImageStore(batcher, { ttlMs: 1000, now: () => t });
+    store.setConfig({ ...on, sources: [...on.sources] });
+    return { store, batcher, pending, tick: (ms: number) => (t += ms) };
+  }
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it("looks an address up once for all its rows and tells only them", async () => {
+    const { store, batcher, pending } = setup();
+    const key = store.keyFor(store.getConfig(), "a@x.se");
+    const other = store.keyFor(store.getConfig(), "b@x.se");
+    const rowA1 = vi.fn();
+    const rowA2 = vi.fn();
+    const rowB = vi.fn();
+    store.subscribe(key, "a@x.se", rowA1);
+    store.subscribe(key, "a@x.se", rowA2);
+    store.subscribe(other, "b@x.se", rowB);
+    expect(batcher.load).toHaveBeenCalledTimes(2);
+    expect(store.read(key)).toBeUndefined();
+    pending.get("a@x.se")?.("/img/a");
+    await flush();
+    expect(store.read(key)).toBe("/img/a");
+    expect(rowA1).toHaveBeenCalledTimes(1);
+    expect(rowA2).toHaveBeenCalledTimes(1);
+    expect(rowB).not.toHaveBeenCalled();
+  });
+
+  it("keeps a result for its lifetime, then asks again when shown", async () => {
+    const { store, batcher, pending, tick } = setup();
+    const key = store.keyFor(store.getConfig(), "a@x.se");
+    const off = store.subscribe(key, "a@x.se", vi.fn());
+    pending.get("a@x.se")?.(null);
+    await flush();
+    off();
+    store.subscribe(key, "a@x.se", vi.fn())();
+    expect(batcher.load).toHaveBeenCalledTimes(1);
+    tick(2000);
+    store.subscribe(key, "a@x.se", vi.fn());
+    expect(batcher.load).toHaveBeenCalledTimes(2);
+    // The old answer stays while it is asked again.
+    expect(store.read(key)).toBeNull();
+  });
+
+  it("a row gone before its request went out is dropped from it", () => {
+    const { store, batcher } = setup();
+    const key = store.keyFor(store.getConfig(), "a@x.se");
+    store.subscribe(key, "a@x.se", vi.fn())();
+    expect(batcher.drop).toHaveBeenCalledWith("a@x.se");
+  });
+
+  it("while paused only notes the rows, and looks up those still shown when resumed", () => {
+    const { store, batcher } = setup();
+    store.setPaused(true);
+    const shown = store.keyFor(store.getConfig(), "a@x.se");
+    const passed = store.keyFor(store.getConfig(), "b@x.se");
+    store.subscribe(shown, "a@x.se", vi.fn());
+    store.subscribe(passed, "b@x.se", vi.fn())();
+    expect(batcher.load).not.toHaveBeenCalled();
+    store.setPaused(false);
+    expect(batcher.load).toHaveBeenCalledTimes(1);
+    expect(batcher.load).toHaveBeenCalledWith("a@x.se");
+  });
+
+  it("keys by account and sources, and asks nothing without the server's part", () => {
+    const { store } = setup();
+    const c = store.getConfig();
+    expect(store.keyFor(c, "a@x.se")).not.toBe(store.keyFor({ ...c, account: "other" }, "a@x.se"));
+    expect(store.keyFor(c, "a@x.se")).not.toBe(store.keyFor({ ...c, sources: ["contacts", "gravatar"] }, "a@x.se"));
+    expect(store.keyFor({ ...c, askServer: false }, "a@x.se")).toBe("");
+    expect(store.keyFor(c, "")).toBe("");
+  });
+
+  it("tells the circles when the settings change, not when they stay the same", () => {
+    const { store } = setup();
+    const listener = vi.fn();
+    store.subscribeConfig(listener);
+    store.setConfig({ ...on, sources: ["bimi", "contacts"] });
+    expect(listener).not.toHaveBeenCalled();
+    store.setConfig({ ...on, sources: [...on.sources], askServer: false });
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 });

@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
+import { useSenderImageSettings } from "@/hooks/useSenderImage";
 import { resolveMotionConfig } from "@/lib/motion/config";
 import { clearThemeTransitionArtifacts } from "@/lib/motion/theme-spread";
 import { useUiStore } from "@/stores/useUiStore";
@@ -36,6 +37,8 @@ export function PreferencesLoader() {
   const setAnimationModeState = useUiStore((s) => s.setAnimationModeState);
   const theme = useUiStore((s) => s.theme);
   const queryClient = useQueryClient();
+  // Sender images: the sources and the server's part, once for every circle.
+  useSenderImageSettings();
 
   useEffect(() => {
     clearThemeTransitionArtifacts();
