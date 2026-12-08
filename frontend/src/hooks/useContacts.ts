@@ -1,30 +1,10 @@
 "use client";
 
-import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { apiGet, apiPost, apiPostFormData, apiDelete } from "@/lib/api";
 import { errorMessage } from "@/lib/apiErrors";
-import type { Contact, ContactBook, ContactInput, ContactsResponse } from "@/types/contact";
-
-const PAGE_SIZE = 30;
-
-export function useContacts(search?: string) {
-  return useInfiniteQuery({
-    queryKey: ["contacts", search ?? ""],
-    queryFn: ({ pageParam = 0 }) => {
-      const params = new URLSearchParams();
-      if (search) params.set("q", search);
-      params.set("limit", String(PAGE_SIZE));
-      params.set("offset", String(pageParam));
-      return apiGet<ContactsResponse>(`/contacts?${params.toString()}`);
-    },
-    initialPageParam: 0,
-    getNextPageParam: (lastPage, allPages) => {
-      const loaded = allPages.reduce((n, p) => n + p.contacts.length, 0);
-      return loaded < lastPage.total_count ? loaded : undefined;
-    },
-  });
-}
+import type { Contact, ContactBook, ContactInput } from "@/types/contact";
 
 /** Reload the lists after a write; a refused write (an address book's
  * server said no, or the contact changed there) shown, and the lists

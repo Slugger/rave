@@ -109,6 +109,12 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- **Contacts** ([features.md](docs/features.md#calendar)): the list holds the whole address book,
+  sorted # A–Z Å Ä Ö (other accents with their letter) under letter headings, with an A–Ö rail
+  along its edge to press or drag over (a toolbar of buttons for the keyboard and screen readers)
+  and the current letter pinned on top. The search filters at once by name, any address, company
+  or phone. On a wider screen the right side shows the cards of the contacts from the top of the
+  list onwards, the selected one in full; on a phone the list opens a contact as before.
 - Backend: the CardDAV and vCard code is in `src/contacts`, the WebDAV session and what CalDAV
   and CardDAV do alike with a collection in `src/dav`.
 - CalDAV accounts are now called **calendar & contacts accounts** in the interface.

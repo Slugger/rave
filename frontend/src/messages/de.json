@@ -2591,7 +2591,12 @@
     "empty": "Noch keine Kontakte",
     "addFirst": "Füge deinen ersten Kontakt hinzu",
     "backToContacts": "Zurück zu den Kontakten",
-    "selectContact": "Wähle einen Kontakt, um Details zu sehen",
+    "showContact": "{name} anzeigen",
+    "rail": {
+      "label": "Alphabetischer Index",
+      "jumpTo": "Zum Buchstaben {letter} springen",
+      "jumpToOther": "Zu Zahlen und Symbolen springen"
+    },
     "card": {
       "addFavorite": "Zu Favoriten hinzufügen",
       "removeFavorite": "Aus Favoriten entfernen",

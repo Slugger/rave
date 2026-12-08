@@ -196,11 +196,12 @@ export function ContactCard({
 
         <div className="min-w-0 flex-1">
           {/* The name with the actions beside it, the address below it over the whole width. */}
-          <div className="flex items-start justify-between gap-2">
+          {/* In a narrow card the actions wrap below instead of squeezing the name. */}
+          <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
             {contact.name ? (
-              <h2 className="line-clamp-2 min-w-0 pt-0.5 text-lg font-semibold text-foreground">{contact.name}</h2>
+              <h2 className="line-clamp-2 min-w-0 flex-1 basis-40 pt-0.5 text-lg font-semibold text-foreground">{contact.name}</h2>
             ) : (
-              <h2 className="min-w-0 break-all pt-0.5 text-lg font-medium text-muted-foreground">{contact.email}</h2>
+              <h2 className="min-w-0 flex-1 basis-40 break-all pt-0.5 text-lg font-medium text-muted-foreground">{contact.email}</h2>
             )}
             <div className="-mr-2 flex shrink-0 items-center gap-1">
               <Button

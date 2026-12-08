@@ -131,6 +131,10 @@ More in [calendar](calendar.md).
 - Google Contacts (*Sync contacts* on a Google account): its My Contacts as an address book, both
   ways, with photos; your own contacts with the same address are linked, not doubled, and stay
   yours if you switch it off ([google-calendar.md](google-calendar.md)).
+- Contacts: the whole address book in one list, sorted # A–Z Å Ä Ö with a letter per section and
+  an A–Ö rail to jump with (press, drag or the keyboard); the search filters as you type by name,
+  address, company or phone. On a wider screen the cards of the contacts in view fill the right
+  side, the selected one in full.
 
 <p align="center">
   <img src="screenshots/desktop-calendar-week.webp" alt="The calendar's week view with the week's events" width="100%">

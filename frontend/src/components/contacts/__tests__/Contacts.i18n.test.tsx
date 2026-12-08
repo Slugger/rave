@@ -29,15 +29,11 @@ vi.mock("framer-motion", async (importOriginal) => {
 const mutation = { mutate: vi.fn(), isPending: false, isSuccess: false, data: undefined };
 
 const bookList = vi.hoisted(() => ({ list: [{ id: 21, name: "Jobbet", account: "Nextcloud", can_write: true }] }));
+vi.mock("@/hooks/useAllContacts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useAllContacts")>();
+  return { ...actual, useAllContacts: () => ({ data: [contact], isLoading: false, error: null }) };
+});
 vi.mock("@/hooks/useContacts", () => ({
-  useContacts: () => ({
-    data: { pages: [{ contacts: [contact], total_count: 1 }] },
-    isLoading: false,
-    error: null,
-    fetchNextPage: vi.fn(),
-    hasNextPage: false,
-    isFetchingNextPage: false,
-  }),
   useCreateContact: () => mutation,
   useDeleteContact: () => mutation,
   useImportContacts: () => mutation,
@@ -69,31 +65,32 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 beforeAll(() => {
-  // jsdom has no IntersectionObserver (the list's infinite scroll).
-  globalThis.IntersectionObserver ??= class {
+  // jsdom has no ResizeObserver (the cards fill the pane) nor scrollIntoView.
+  globalThis.ResizeObserver ??= class {
     observe() {}
     disconnect() {}
     unobserve() {}
-    takeRecords() {
-      return [];
-    }
-  } as unknown as typeof IntersectionObserver;
+  } as unknown as typeof ResizeObserver;
+  Element.prototype.scrollIntoView ??= function () {};
 });
 
 describe("Contacts in Swedish", () => {
-  it("shows the panel, the list and the empty detail pane", () => {
+  it("shows the panel, the index and the cards", () => {
     renderWithIntl(<ContactsPanel />, { locale: "sv", wrapper });
     expect(screen.getByRole("heading", { name: "Kontakter" })).toBeTruthy();
     expect(screen.getByPlaceholderText("Sök kontakter…")).toBeTruthy();
     expect(screen.getByLabelText("Importera kontakter (.vcf)")).toBeTruthy();
     expect(screen.getByLabelText("Ny grupp")).toBeTruthy();
     expect(screen.getByText("Alla")).toBeTruthy();
-    expect(screen.getByText("Välj en kontakt för att se detaljer")).toBeTruthy();
+    const rail = screen.getByRole("toolbar", { name: "Alfabetiskt register" });
+    expect(rail.querySelector("[aria-label='Gå till bokstaven Å']")).toBeTruthy();
+    expect(rail.querySelector("[aria-label='Gå till siffror och symboler']")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Visa Anna Andersson" })).toBeTruthy();
   });
 
   it("shows a contact's card", () => {
     renderWithIntl(<ContactsPanel />, { locale: "sv", wrapper });
-    fireEvent.click(screen.getByText("Anna Andersson"));
+    fireEvent.click(screen.getByRole("button", { name: "Visa Anna Andersson" }));
     expect(screen.getByLabelText("Redigera kontakt")).toBeTruthy();
     expect(screen.getByLabelText("Lägg till i favoriter")).toBeTruthy();
     expect(screen.getByText("3 interaktioner")).toBeTruthy();

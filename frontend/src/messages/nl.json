@@ -2591,7 +2591,12 @@
     "empty": "Nog geen contacten",
     "addFirst": "Voeg je eerste contact toe",
     "backToContacts": "Terug naar contacten",
-    "selectContact": "Selecteer een contact om details te bekijken",
+    "showContact": "{name} tonen",
+    "rail": {
+      "label": "Alfabetische index",
+      "jumpTo": "Ga naar letter {letter}",
+      "jumpToOther": "Ga naar cijfers en symbolen"
+    },
     "card": {
       "addFavorite": "Toevoegen aan favorieten",
       "removeFavorite": "Verwijderen uit favorieten",

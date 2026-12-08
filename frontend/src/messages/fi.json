@@ -2591,7 +2591,12 @@
     "empty": "Ei vielä yhteystietoja",
     "addFirst": "Lisää ensimmäinen yhteystietosi",
     "backToContacts": "Takaisin yhteystietoihin",
-    "selectContact": "Valitse yhteystieto nähdäksesi tiedot",
+    "showContact": "Näytä {name}",
+    "rail": {
+      "label": "Aakkoshakemisto",
+      "jumpTo": "Siirry kirjaimeen {letter}",
+      "jumpToOther": "Siirry numeroihin ja symboleihin"
+    },
     "card": {
       "addFavorite": "Lisää suosikkeihin",
       "removeFavorite": "Poista suosikeista",

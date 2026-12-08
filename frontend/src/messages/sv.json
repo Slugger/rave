@@ -2591,7 +2591,12 @@
     "empty": "Inga kontakter ännu",
     "addFirst": "Lägg till din första kontakt",
     "backToContacts": "Tillbaka till kontakter",
-    "selectContact": "Välj en kontakt för att se detaljer",
+    "showContact": "Visa {name}",
+    "rail": {
+      "label": "Alfabetiskt register",
+      "jumpTo": "Gå till bokstaven {letter}",
+      "jumpToOther": "Gå till siffror och symboler"
+    },
     "card": {
       "addFavorite": "Lägg till i favoriter",
       "removeFavorite": "Ta bort från favoriter",

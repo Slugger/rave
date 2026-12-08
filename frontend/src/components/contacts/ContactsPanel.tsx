@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
-import { AnimatePresence } from "framer-motion";
 import {
   Search,
   UserPlus,
@@ -16,12 +15,15 @@ import {
   Star,
 } from "lucide-react";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { INDEX_LETTERS, displayName, filterContacts, indexContacts, useAllContacts } from "@/hooks/useAllContacts";
+import { LetterBubble, LetterRail } from "@/components/contacts/LetterRail";
+import { ContactMasonry } from "@/components/contacts/ContactMasonry";
 import { DemoLocked, LOCKED_CLASS } from "@/components/shared/DemoLocked";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/Chip";
 import { apiDownload } from "@/lib/api";
 import {
-  useContacts,
   useCreateContact,
   useDeleteContact,
   useImportContacts,
@@ -60,7 +62,7 @@ export function ContactsPanel() {
   const panelTransition = useMemo(() => createFadeSlideVariants(effectiveAnimationMode, "x"), [effectiveAnimationMode]);
   const isMobile = useIsMobile();
 
-  const { data, isLoading, error, fetchNextPage, hasNextPage, isFetchingNextPage } = useContacts(search || undefined);
+  const { data: everyone, isLoading, error } = useAllContacts();
   const createContact = useCreateContact();
   const deleteContact = useDeleteContact();
   const importContacts = useImportContacts();
@@ -72,40 +74,85 @@ export function ContactsPanel() {
   const deleteGroup = useDeleteGroup();
   const { data: groupMembersData } = useGroupMembers(activeGroupId);
 
-  const allContacts = useMemo(
-    () => data?.pages.flatMap((p) => p.contacts) ?? [],
-    [data],
-  );
-  const totalCount = data?.pages[0]?.total_count ?? 0;
-
-  // Sentinel ref for infinite scroll
-  const sentinelRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => { if (entry.isIntersecting && hasNextPage && !isFetchingNextPage) fetchNextPage(); },
-      { threshold: 0.1 },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
-
-  // When a group is selected, show only its members; otherwise show all contacts
-  const contacts = useMemo(() => {
+  // Sorted and indexed once per load; the search and the group only filter.
+  const indexed = useMemo(() => indexContacts(everyone ?? []), [everyone]);
+  const totalCount = indexed.length;
+  const byId = useMemo(() => new Map(indexed.map((r) => [r.contact.id, r.contact])), [indexed]);
+  const rows = useMemo(() => {
+    const found = filterContacts(indexed, search);
+    // When a group is selected, only its members.
     if (activeGroupId && groupMembersData) {
       const memberIds = new Set(groupMembersData.members.map((m) => m.id));
-      if (search) return allContacts.filter((c) => memberIds.has(c.id));
-      return groupMembersData.members;
+      return found.filter((r) => memberIds.has(r.contact.id));
     }
-    return allContacts;
-  }, [activeGroupId, groupMembersData, allContacts, search]);
+    return found;
+  }, [indexed, search, activeGroupId, groupMembersData]);
+  const contacts = useMemo(() => rows.map((r) => r.contact), [rows]);
+  const letterOf = useMemo(() => rows.map((r) => r.letter), [rows]);
 
-  // Derive selected contact from live data so edits propagate without re-selecting
+  // The selected contact from the live data, so edits show without selecting
+  // it again; gone once it is deleted (here or in its address book). It stays
+  // selected while a search or group hides it.
   const liveSelectedContact = useMemo(
-    () => allContacts.find((c) => c.id === selectedContact?.id) ?? selectedContact,
-    [allContacts, selectedContact],
+    () => (selectedContact ? (byId.get(selectedContact.id) ?? (everyone ? null : selectedContact)) : null),
+    [byId, everyone, selectedContact],
   );
+
+  // The list: virtual rows, an index letter per row, the A–Ö rail.
+  const listRef = useRef<HTMLDivElement>(null);
+  const presentLetters = useMemo(() => new Set(letterOf), [letterOf]);
+  const firstIndexOf = useMemo(() => {
+    const m = new Map<string, number>();
+    letterOf.forEach((l, i) => { if (!m.has(l)) m.set(l, i); });
+    return m;
+  }, [letterOf]);
+  // eslint-disable-next-line react-hooks/incompatible-library -- useVirtualizer is designed for this usage
+  const virtualizer = useVirtualizer({
+    count: contacts.length,
+    getScrollElement: () => listRef.current,
+    estimateSize: () => 56,
+    overscan: 8,
+  });
+  // A new search or group starts at the top of its list.
+  useEffect(() => {
+    listRef.current?.scrollTo?.({ top: 0 });
+  }, [search, activeGroupId]);
+  const [bubble, setBubble] = useState<string | null>(null);
+  const bubbleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flash = useCallback((l: string) => {
+    setBubble(l);
+    if (bubbleTimer.current) clearTimeout(bubbleTimer.current);
+    bubbleTimer.current = setTimeout(() => setBubble(null), 700);
+  }, []);
+  const jumpTo = useCallback(
+    (l: string) => {
+      const i = firstIndexOf.get(l);
+      if (i === undefined) return;
+      virtualizer.scrollToIndex(i, { align: "start" });
+      flash(l);
+    },
+    [firstIndexOf, virtualizer, flash],
+  );
+  // The letter at the top while scrolling fast.
+  const lastScroll = useRef({ top: 0, t: 0 });
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      const now = performance.now();
+      const speed = Math.abs(el.scrollTop - lastScroll.current.top) / Math.max(1, now - lastScroll.current.t);
+      lastScroll.current = { top: el.scrollTop, t: now };
+      if (speed > 2) {
+        const first = virtualizer.getVirtualItems().find((v) => v.end > el.scrollTop);
+        if (first) flash(letterOf[first.index]);
+      }
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [virtualizer, letterOf, flash]);
+  // The cards on the right start at the list's first row in view.
+  const topIndex = virtualizer.range?.startIndex ?? 0;
+  const topLetter = letterOf[topIndex] ?? null;
 
   const handleCreate = useCallback(
     (formData: {
@@ -129,14 +176,10 @@ export function ContactsPanel() {
   const handleDelete = useCallback(
     (id: string) => {
       deleteContact.mutate(id, {
-        onSuccess: () => {
-          if (selectedContact?.id === id) {
-            setSelectedContact(null);
-          }
-        },
+        onSuccess: () => setSelectedContact((s) => (s?.id === id ? null : s)),
       });
     },
-    [deleteContact, selectedContact],
+    [deleteContact],
   );
 
   const handleCreateGroup = useCallback(
@@ -182,8 +225,8 @@ export function ContactsPanel() {
     apiDownload("/contacts/export", "contacts.vcf").catch(() => {});
   }, []);
 
-  const showList = !isMobile || !selectedContact;
-  const showDetail = !isMobile || !!selectedContact;
+  const showList = !isMobile || !liveSelectedContact;
+  const showDetail = !isMobile || !!liveSelectedContact;
 
   return (
     <AnimatedDiv
@@ -343,7 +386,15 @@ export function ContactsPanel() {
         </div>
 
         {/* Contact list */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="relative min-h-0 flex-1">
+        {contacts.length > 0 && <LetterRail letters={INDEX_LETTERS} present={presentLetters} onLetter={jumpTo} />}
+        <LetterBubble letter={bubble} />
+        {topLetter && contacts.length > 0 && (
+          <div aria-hidden="true" className="pointer-events-none absolute left-0 right-5 top-0 z-10 bg-muted/90 px-4 py-1 text-xs font-semibold text-muted-foreground backdrop-blur-sm">
+            {topLetter}
+          </div>
+        )}
+        <div ref={listRef} data-testid="contacts-list" className="h-full overflow-y-auto">
           {isLoading && (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="size-5 animate-spin text-muted-foreground" />
@@ -380,58 +431,50 @@ export function ContactsPanel() {
             </div>
           )}
 
-          {contacts.map((contact) => (
-            <button
-              key={contact.id}
-              type="button"
-              onClick={() => setSelectedContact(contact)}
-              className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent ${
-                selectedContact?.id === contact.id ? "bg-accent" : ""
-              }`}
-            >
-              <InitialsAvatar
-                name={contact.name}
-                email={contact.email}
-                size="sm"
-                photo={photoOf(contact)}
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-sm font-medium text-foreground">
-                    {contact.name || contact.email}
-                  </span>
-                  {contact.is_favorite && (
-                    <Star className="size-3 shrink-0 fill-amber-400 text-amber-400" />
+          <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+            {virtualizer.getVirtualItems().map((item) => {
+              const contact = contacts[item.index];
+              const first = item.index === 0 || letterOf[item.index] !== letterOf[item.index - 1];
+              return (
+                <div
+                  key={contact.id}
+                  data-index={item.index}
+                  ref={virtualizer.measureElement}
+                  style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${item.start}px)` }}
+                >
+                  {first && (
+                    <div className="bg-muted/50 px-4 py-1 text-xs font-semibold text-muted-foreground">
+                      {letterOf[item.index]}
+                    </div>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedContact(contact)}
+                    className={`flex w-full items-center gap-3 py-2.5 pl-4 pr-7 text-left transition-colors hover:bg-accent ${
+                      liveSelectedContact?.id === contact.id ? "bg-primary/15 shadow-[inset_3px_0_0_var(--primary)]" : ""
+                    }`}
+                  >
+                    <InitialsAvatar name={contact.name} email={contact.email} size="sm" photo={photoOf(contact)} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-medium text-foreground">{displayName(contact)}</span>
+                        {contact.is_favorite && <Star className="size-3 shrink-0 fill-amber-400 text-amber-400" />}
+                      </div>
+                      {contact.name && <div className="truncate text-xs text-muted-foreground">{contact.email}</div>}
+                    </div>
+                  </button>
                 </div>
-                {contact.name && (
-                  <div className="truncate text-xs text-muted-foreground">
-                    {contact.email}
-                  </div>
-                )}
-                {contact.company && (
-                  <div className="truncate text-xs text-muted-foreground/70">
-                    {contact.company}
-                  </div>
-                )}
-              </div>
-            </button>
-          ))}
-
-          {/* Infinite scroll sentinel */}
-          <div ref={sentinelRef} className="h-1" />
-          {isFetchingNextPage && (
-            <div className="flex justify-center py-3">
-              <Loader2 className="size-4 animate-spin text-muted-foreground" />
-            </div>
-          )}
+              );
+            })}
+          </div>
+        </div>
         </div>
       </div>}
 
       {/* Detail pane */}
       {showDetail && <div className="flex min-w-0 flex-1 flex-col">
         {/* Mobile back button */}
-        {isMobile && selectedContact && (
+        {isMobile && liveSelectedContact && (
           <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-2">
             <button
               type="button"
@@ -441,46 +484,49 @@ export function ContactsPanel() {
             >
               <ChevronLeft className="size-5" />
             </button>
-            <span className="truncate text-sm font-semibold">{selectedContact.name || selectedContact.email}</span>
+            <span className="truncate text-sm font-semibold">{displayName(liveSelectedContact)}</span>
           </div>
         )}
+        {!isMobile ? (
+          <div className="min-h-0 flex-1">
+            <ContactMasonry
+              contacts={contacts}
+              start={topIndex}
+              selectedId={liveSelectedContact?.id ?? null}
+              onSelect={(c) => {
+                setSelectedContact(c);
+                const i = contacts.findIndex((x) => x.id === c.id);
+                if (i >= 0) virtualizer.scrollToIndex(i, { align: "auto" });
+              }}
+              onDelete={handleDelete}
+              isDeleting={deleteContact.isPending}
+              groups={groups}
+              animationMode={effectiveAnimationMode}
+            />
+          </div>
+        ) : (
         <div className="flex min-w-0 flex-1 items-center justify-center overflow-y-auto">
-          <AnimatePresence mode="wait" initial={false}>
-            {selectedContact ? (
-              <AnimatedDiv
-                key={`contact-detail-${selectedContact.id}`}
-                data-testid="contacts-detail-transition"
-                variants={panelTransition}
-                initial={panelTransition.initial}
-                animate={panelTransition.animate}
-                exit={panelTransition.exit}
-                className="w-full max-w-lg p-6"
-              >
-                <ContactCard
-                  contact={liveSelectedContact!}
-                  onDelete={handleDelete}
-                  isDeleting={deleteContact.isPending}
-                  groups={groups}
-                />
-              </AnimatedDiv>
-            ) : (
-              <AnimatedDiv
-                key="contacts-detail-empty"
-                data-testid="contacts-empty-transition"
-                variants={panelTransition}
-                initial={panelTransition.initial}
-                animate={panelTransition.animate}
-                exit={panelTransition.exit}
-                className="flex flex-col items-center gap-2"
-              >
-                <Users className="size-12 text-muted-foreground/30" />
-                <p className="text-sm text-muted-foreground">
-                  {t("selectContact")}
-                </p>
-              </AnimatedDiv>
-            )}
-          </AnimatePresence>
+          {/* On a phone the detail is shown only with a contact selected. */}
+          {liveSelectedContact && (
+            <AnimatedDiv
+              key={`contact-detail-${liveSelectedContact.id}`}
+              data-testid="contacts-detail-transition"
+              variants={panelTransition}
+              initial={panelTransition.initial}
+              animate={panelTransition.animate}
+              exit={panelTransition.exit}
+              className="w-full max-w-lg p-6"
+            >
+              <ContactCard
+                contact={liveSelectedContact}
+                onDelete={handleDelete}
+                isDeleting={deleteContact.isPending}
+                groups={groups}
+              />
+            </AnimatedDiv>
+          )}
         </div>
+        )}
       </div>}
 
       {/* Create contact dialog */}
