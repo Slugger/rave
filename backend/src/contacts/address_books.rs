@@ -15,9 +15,11 @@
 //! - **Contacts from vCards** ([`apply_card`]): one per vCard with an
 //!   address (the preferred one is the contact's `email`, the rest `emails`),
 //!   with name, phones, company and notes. A contact of Rave's own with that
-//!   address is taken over (its favourite mark and counts kept); an address
-//!   another vCard already has is left to that one. vCards without an
-//!   address are kept on the server and in `card_objects` only.
+//!   address is taken over (its favourite mark and counts kept; its own
+//!   fields come back when the card goes, with the changes made in Rave
+//!   meanwhile, and at once when the card's first address changes); an
+//!   address another vCard already has is left to that one. vCards without
+//!   an address are kept on the server and in `card_objects` only.
 //! - **Writes** from the contact form: a new contact `PUT <book>/<uuid>.vcf`
 //!   with `If-None-Match: *`, a change [`vcard::edit`] (only what changed)
 //!   with `If-Match`, a deletion `DELETE` with `If-Match`. A 412 fetches the
@@ -178,6 +180,46 @@ struct OwnFields {
 }
 
 impl OwnFields {
+    /// The kept fields of a contact a card took over (`None`: not taken over).
+    fn of_contact(conn: &Connection, id: &str) -> Result<Option<Self>, String> {
+        let json: Option<String> = conn
+            .query_row("SELECT local_fields FROM contacts WHERE id = ?1", [id], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?
+            .flatten();
+        Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
+    }
+
+    /// A change the user made in Rave to the card of a contact it took over
+    /// (from `had`, the card as they saw it, to `wanted`), made here too, so
+    /// that the contact keeps what they last saw when the card lets go of it.
+    /// A field they changed takes what they saved; of phones and postal
+    /// addresses only the entries they added go in and those they removed
+    /// go out (the card's other entries are the card's). Email addresses
+    /// never: the contact keeps its own (a card whose first address changes
+    /// lets go of it at once, [`contact_from_card`]).
+    fn take_edit(&mut self, had: &Fields, wanted: &Fields) {
+        fn scalar(own: &mut String, had: &str, wanted: &str) {
+            if had != wanted {
+                *own = wanted.to_string();
+            }
+        }
+        fn list<T: PartialEq + Clone>(own: &mut Vec<T>, had: &[T], wanted: &[T]) {
+            own.retain(|e| !had.contains(e) || wanted.contains(e));
+            for e in wanted {
+                if !had.contains(e) && !own.contains(e) {
+                    own.push(e.clone());
+                }
+            }
+        }
+        scalar(&mut self.name, &had.name, &wanted.name);
+        scalar(&mut self.company, &had.company, &wanted.company);
+        scalar(&mut self.notes, &had.notes, &wanted.notes);
+        scalar(&mut self.birthday, &had.birthday, &wanted.birthday);
+        list(&mut self.phones, &had.phones, &wanted.phones);
+        list(&mut self.addresses, &had.addresses, &wanted.addresses);
+    }
+
     fn of(c: &Contact) -> Self {
         Self {
             name: c.name.clone(),
@@ -207,20 +249,58 @@ fn take_over(conn: &Connection, mut c: Contact, f: &Fields, photo: Option<&vcard
     Ok(())
 }
 
+/// Another contact with the address a released one had of its own.
+struct Holder {
+    id: String,
+    /// Made from a card (not Rave's own).
+    from_card: bool,
+    /// Its book and card.
+    card: Option<(i64, String)>,
+    /// The very address, not another case of it.
+    exact: bool,
+}
+
 /// The contacts of Rave's own matching `filter` let go of their card: their
-/// own fields back as they were before it took them over (the address too,
-/// unless another contact has it now), no photo.
+/// own fields back as they were before it took them over (with the changes
+/// the user made in Rave meanwhile, [`OwnFields::take_edit`]), their own
+/// address, no photo.
+///
+/// A taken-over contact keeps its own address all along: a card whose first
+/// address changes lets go of it at once ([`contact_from_card`]). Contacts
+/// linked before that rule may hold the card's address instead; their own
+/// is taken back from a card's contact that has it now (that card is read
+/// again after, and may take the contact over as any card would). When a
+/// contact of Rave's own has it, the released one cannot have its address
+/// back and must not keep the card's: it is removed.
 fn release(conn: &Connection, filter: &str, p: impl rusqlite::Params + Clone) -> Result<(), String> {
     let kept: Vec<(String, String)> = {
         let mut st = conn.prepare(&format!("SELECT id, local_fields FROM contacts WHERE {filter} AND local_fields IS NOT NULL")).map_err(|e| e.to_string())?;
         st.query_map(p.clone(), |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?
     };
+    let mut displaced: Vec<(i64, String)> = Vec::new();
     for (id, json) in kept {
         let (Some(mut c), Ok(own)) = (db::contacts::get_contact(conn, &id)?, serde_json::from_str::<OwnFields>(&json)) else { continue };
-        let taken: bool = conn
-            .query_row("SELECT EXISTS(SELECT 1 FROM contacts WHERE email = ?1 COLLATE NOCASE AND id <> ?2)", params![own.email, id], |r| r.get(0))
-            .map_err(|e| e.to_string())?;
-        if !taken {
+        let holders: Vec<Holder> = {
+            let mut st = conn
+                .prepare("SELECT id, source = 'carddav', book_id, card_href, email = ?1 FROM contacts WHERE email = ?1 COLLATE NOCASE AND id <> ?2")
+                .map_err(|e| e.to_string())?;
+            st.query_map(params![own.email, id], |r| Ok(Holder { id: r.get(0)?, from_card: r.get(1)?, card: r.get::<_, Option<i64>>(2)?.zip(r.get::<_, Option<String>>(3)?), exact: r.get(4)? }))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?
+        };
+        for h in holders.iter().filter(|h| h.from_card) {
+            conn.execute("DELETE FROM contacts WHERE id = ?1", [&h.id]).map_err(|e| e.to_string())?;
+            displaced.extend(h.card.clone());
+        }
+        if holders.iter().any(|h| !h.from_card && h.exact) {
+            // Another contact of Rave's own has this very address: this one
+            // keeps it in another case when it has that, else it goes.
+            if !c.email.eq_ignore_ascii_case(&own.email) {
+                conn.execute("DELETE FROM contacts WHERE id = ?1", [&id]).map_err(|e| e.to_string())?;
+                continue;
+            }
+        } else {
             c.email = own.email;
         }
         (c.name, c.email_kind, c.emails, c.phones, c.company, c.notes, c.birthday, c.addresses) =
@@ -229,6 +309,33 @@ fn release(conn: &Connection, filter: &str, p: impl rusqlite::Params + Clone) ->
     }
     conn.execute(&format!("UPDATE contacts SET book_id = NULL, card_href = NULL, photo = '', local_fields = NULL WHERE {filter}"), p)
         .map_err(|e| e.to_string())?;
+    for (book, href) in displaced {
+        let raw: Option<String> = conn
+            .query_row("SELECT raw FROM card_objects WHERE book_id = ?1 AND href = ?2", params![book, href], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some(raw) = raw {
+            apply_card(conn, book, &href, vcard::parse(&raw).as_ref())?;
+        }
+    }
+    Ok(())
+}
+
+/// A change the user made in Rave to the card of contact `id`, from `had`
+/// to `wanted`, also made to what a contact of Rave's own that the card took
+/// over gets back ([`OwnFields::take_edit`]); when the write let go of it
+/// (the first address changed), to the contact itself, Rave's own again.
+fn keep_edit(conn: &Connection, id: &str, had: &Fields, wanted: &Fields) -> Result<(), String> {
+    if let Some(mut own) = OwnFields::of_contact(conn, id)? {
+        own.take_edit(had, wanted);
+        let json = serde_json::to_string(&own).map_err(|e| e.to_string())?;
+        conn.execute("UPDATE contacts SET local_fields = ?2 WHERE id = ?1", params![id, json]).map_err(|e| e.to_string())?;
+    } else if let Some(mut c) = db::contacts::get_contact(conn, id)?.filter(|c| c.book_id.is_none()) {
+        let mut own = OwnFields::of(&c);
+        own.take_edit(had, wanted);
+        (c.name, c.phones, c.company, c.notes, c.birthday, c.addresses) = (own.name, own.phones, own.company, own.notes, own.birthday, own.addresses);
+        db::contacts::upsert_contact(conn, &c)?;
+    }
     Ok(())
 }
 
@@ -250,7 +357,9 @@ fn set_fields(c: &mut Contact, f: &Fields, photo: Option<&vcard::Photo>, book: i
 /// What Rave reads of a vCard; one more each time it reads more (kinds,
 /// photos, birthdays, postal addresses...). Contacts made with an older
 /// reading are read again from their stored vCards ([`reread_cards`]).
-pub const CARD_READ: i64 = 1;
+/// 2: each value capped; a taken-over contact whose card has another first
+/// address is let go.
+pub const CARD_READ: i64 = 2;
 
 /// The account's contacts made with an older reading of their vCards, made
 /// again from the stored vCards (nothing is fetched).
@@ -305,7 +414,18 @@ fn contact_from_card(conn: &Connection, book: i64, href: &str, card: &vcard::Car
     let f = &card.fields;
     let primary = f.emails[0].value.clone();
     let now = now_text(conn)?;
-    let linked = contact_of_card(conn, book, href)?;
+    let mut linked = contact_of_card(conn, book, href)?;
+    // A contact of Rave's own that the card took over never holds an address
+    // that came from the card: when the card's first address is no longer
+    // the contact's own, the card lets go of it now (it is Rave's own again,
+    // as it was) and gets a contact of its own below.
+    if let Some(mine) = &linked
+        && let Some(own) = OwnFields::of_contact(conn, &mine.id)?
+        && !own.email.eq_ignore_ascii_case(&primary)
+    {
+        release(conn, "id = ?1", [&mine.id])?;
+        linked = None;
+    }
     let holder = contact_where(conn, "email = ?1 COLLATE NOCASE", [&primary])?;
     // A read-only book does not take over a contact of Rave's own: it would
     // become one that cannot be changed.
@@ -778,13 +898,25 @@ impl CalDavAccounts {
 
     async fn store_card(&self, user: &str, t: &CardTarget, etag: Option<&str>, raw: &str) -> Result<(), EditError> {
         let (book, href, path, etag, raw) = (t.book, t.href.clone(), t.url.path().to_string(), etag.map(str::to_string), raw.to_string());
+        let source = t.source;
         db::pool::with_user_db(&self.pool, user, move |c| {
             let tx = c.unchecked_transaction().map_err(|e| e.to_string())?;
+            // Switched off (or gone) meanwhile: not kept, as in a sync.
+            let on = tx
+                .query_row("SELECT enabled FROM card_books WHERE id = ?1 AND source_id = ?2", [book, source], |r| r.get::<_, i64>(0))
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if on != Some(1) {
+                return Ok(false);
+            }
             put_card(&tx, book, &href, &path, etag.as_deref(), &raw)?;
-            tx.commit().map_err(|e| e.to_string())
+            tx.commit().map_err(|e| e.to_string())?;
+            Ok(true)
         })
         .await
-        .map_err(internal)
+        .map_err(internal)?
+        .then_some(())
+        .ok_or(EditError::NotFound)
     }
 
     async fn forget_card(&self, user: &str, t: &CardTarget) -> Result<(), EditError> {
@@ -906,6 +1038,10 @@ impl CalDavAccounts {
             self.note_failure(user, t.source, &row, e).await;
         }
         r?;
+        if let Some(had) = had {
+            let (id, wanted) = (contact_id.to_string(), fields.clone());
+            db::pool::with_user_db(&self.pool, user, move |c| keep_edit(c, &id, &had, &wanted)).await.map_err(internal)?;
+        }
         self.contact_after(user, &t).await
     }
 

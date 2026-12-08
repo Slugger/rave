@@ -83,6 +83,13 @@ version may change configuration or behaviour. Details of each change are in
 
 - **Junk in the reading pane** now uses the server's detected junk folder, including folders named
   `Junk`, and reports a move failure instead of displaying a premature success message.
+- **Contacts from address books**: a contact of Rave's own that a card took over is Rave's own
+  again, with its own address, as soon as the card's first address changes (it could keep the
+  card's address after the card was gone); changes made in Rave while it was linked are kept when
+  the card lets go. Changing a card with more than 50 addresses, phones or postal addresses, or
+  with over-long values, no longer drops the ones Rave does not show, and a long note is no longer
+  cut when something else changes. A note of Rave's own contacts is no longer cut at 10,000
+  characters.
 
 ## [0.8.2] – 2026-12-07
 

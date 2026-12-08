@@ -518,6 +518,11 @@ async fn an_address_book_off_forgets_its_contacts_and_on_brings_them_back() {
     };
     db::pool::with_user_db(&f.pool, USER, move |c| store_book_batch(c, id, book, &batch)).await.unwrap();
     assert_eq!(f.contacts().await.len(), 1, "not stored");
+    // Nor a card written from Rave meanwhile.
+    let url = url::Url::parse(&format!("{base}addressbooks/alex/contacts/bo.vcf")).unwrap();
+    let t = CardTarget { book, source: id, href: "/addressbooks/alex/contacts/bo.vcf".into(), url };
+    assert_eq!(f.svc.store_card(USER, &t, Some("\"9\""), BO).await.unwrap_err(), edit::EditError::NotFound);
+    assert_eq!(f.contacts().await.len(), 1, "not stored");
 
     assert!(db::pool::with_user_db(&f.pool, USER, move |c| contacts::set_book(c, id, book, true)).await.unwrap());
     f.sync().await;
@@ -528,7 +533,7 @@ async fn an_address_book_off_forgets_its_contacts_and_on_brings_them_back() {
 }
 
 #[tokio::test]
-async fn a_contact_of_ravens_own_gets_its_fields_back_when_the_card_lets_go() {
+async fn a_contact_of_raves_own_gets_its_fields_back_when_the_card_lets_go() {
     let (base, fake) = serve().await;
     let f = fixture(&base).await;
     let mut own = local("mine-bo", "Bo@example.com", "Bo");
@@ -570,7 +575,7 @@ async fn a_contact_of_ravens_own_gets_its_fields_back_when_the_card_lets_go() {
 }
 
 #[tokio::test]
-async fn a_read_only_book_does_not_take_over_a_contact_of_ravens_own() {
+async fn a_read_only_book_does_not_take_over_a_contact_of_raves_own() {
     let (base, fake) = serve().await;
     fake.lock().unwrap().writable = false;
     let f = fixture(&base).await;
@@ -580,4 +585,137 @@ async fn a_read_only_book_does_not_take_over_a_contact_of_ravens_own() {
     let bo = f.contact("bo@example.com").await.unwrap();
     assert_eq!((bo.name.as_str(), bo.book_id), ("Bo", None), "stays editable");
     assert!(f.contact("anna@work.example").await.unwrap().book_id.is_some());
+}
+
+/// Rave's own Bo as the user had it: private notes, a phone, a birthday.
+fn own_bo() -> Contact {
+    let mut own = local("mine-bo", "bo@example.com", "Bo");
+    own.notes = "Owes me a beer".into();
+    own.phones = vec![Entry::new("+46 8 9", &["home"])];
+    own.birthday = "--04-12".into();
+    own
+}
+
+/// The fields of a contact that are the user's (not its counts or dates).
+fn own_view(c: &Contact) -> String {
+    format!("{:?}", (&c.id, &c.email, &c.name, &c.notes, &c.phones, &c.emails, &c.company, &c.birthday, c.book_id, c.is_favorite, &c.photo))
+}
+
+#[tokio::test]
+async fn a_card_that_changes_its_address_lets_go_of_a_contact_of_raves_own_at_once() {
+    let (base, fake) = serve().await;
+    let f = fixture(&base).await;
+    f.save_local(own_bo()).await;
+    let before = own_view(&f.contact("bo@example.com").await.unwrap());
+    f.svc.set_contacts(USER, f.id, true).await.unwrap();
+    // 1. The card takes Bo over.
+    f.sync().await;
+    assert_eq!(f.contact("bo@example.com").await.unwrap().name, "Bo Berg");
+
+    // 2. The card's address changes: Bo is Rave's own again at once, with
+    // its own address; the card has a contact of its own.
+    fake.lock().unwrap().put("bo.vcf", &BO.replace("bo@example.com", "evil@elsewhere.example"));
+    f.sync().await;
+    assert_eq!(own_view(&f.contact("bo@example.com").await.unwrap()), before);
+    let card = f.contact("evil@elsewhere.example").await.unwrap();
+    assert_ne!(card.id, "mine-bo");
+    assert_eq!((card.source.as_str(), card.notes.as_str(), card.book_id.is_some()), ("carddav", "", true));
+
+    // 3. A second card claims Bo's address: it takes Bo over, as any card would.
+    fake.lock().unwrap().put("bo2.vcf", &BO.replace("UID:bo", "UID:bo2").replace("FN:Bo Berg", "FN:Bo Two"));
+    f.sync().await;
+    let bo = f.contact("bo@example.com").await.unwrap();
+    assert_eq!((bo.id.as_str(), bo.name.as_str()), ("mine-bo", "Bo Two"));
+
+    // 4. Both cards deleted: Bo as it was before any card, nothing on the
+    // other address.
+    {
+        let mut s = fake.lock().unwrap();
+        s.cards.remove("bo.vcf");
+        s.cards.remove("bo2.vcf");
+        s.ctag += 1;
+    }
+    f.sync().await;
+    assert_eq!(own_view(&f.contact("bo@example.com").await.unwrap()), before);
+    assert!(f.contact("evil@elsewhere.example").await.is_none());
+    assert_eq!(f.contacts().await.iter().map(|c| c.email.as_str()).collect::<Vec<_>>(), ["anna@work.example", "bo@example.com"]);
+}
+
+#[tokio::test]
+async fn a_contact_linked_before_the_rule_gets_its_own_address_back() {
+    let (base, fake) = serve().await;
+    let f = fixture(&base).await;
+    f.save_local(own_bo()).await;
+    let before = own_view(&f.contact("bo@example.com").await.unwrap());
+    f.svc.set_contacts(USER, f.id, true).await.unwrap();
+    f.sync().await;
+    // As an earlier Rave left it: Bo followed its card to another address,
+    // and a second card's contact has Bo's own.
+    fake.lock().unwrap().put("bo2.vcf", &BO.replace("UID:bo", "UID:bo2").replace("FN:Bo Berg", "FN:Bo Two").replace("bo@example.com", "bo2@example.com"));
+    f.sync().await;
+    let book = f.view().await.books[0].id;
+    db::pool::with_user_db(&f.pool, USER, |c| {
+        c.execute("UPDATE contacts SET email = 'evil@elsewhere.example' WHERE id = 'mine-bo'", []).map_err(|e| e.to_string())?;
+        c.execute("UPDATE contacts SET email = 'bo@example.com' WHERE email = 'bo2@example.com'", []).map_err(|e| e.to_string())?;
+        c.execute("UPDATE card_objects SET raw = replace(raw, 'bo2@example.com', 'bo@example.com') WHERE href LIKE '%bo2.vcf'", []).map_err(|e| e.to_string())
+    })
+    .await
+    .unwrap();
+    // The card Bo followed is gone: Bo has its own address back; the second
+    // card's contact gives way and that card takes Bo over.
+    db::pool::with_user_db(&f.pool, USER, move |c| drop_card(c, book, "/addressbooks/alex/contacts/bo.vcf")).await.unwrap();
+    assert!(f.contact("evil@elsewhere.example").await.is_none());
+    let bo = f.contact("bo@example.com").await.unwrap();
+    assert_eq!((bo.id.as_str(), bo.name.as_str(), bo.book_id), ("mine-bo", "Bo Two", Some(book)));
+    f.svc.set_contacts(USER, f.id, false).await.unwrap();
+    assert_eq!(own_view(&f.contact("bo@example.com").await.unwrap()), before);
+}
+
+#[tokio::test]
+async fn changes_made_in_rave_while_linked_stay_when_the_card_lets_go() {
+    let (base, fake) = serve().await;
+    let f = fixture(&base).await;
+    f.save_local(own_bo()).await;
+    f.svc.set_contacts(USER, f.id, true).await.unwrap();
+    f.sync().await;
+    let bo = f.contact("bo@example.com").await.unwrap();
+    // The user renames Bo, adds a phone, writes a note; company and the
+    // card's second address untouched.
+    fake.lock().unwrap().put("bo.vcf", &BO.replace("ORG:Berg AB\r\n", "ORG:Berg AB\r\nEMAIL:bo@work.example\r\nTEL:+46 70 0\r\n"));
+    f.sync().await;
+    let want = vcard::Fields {
+        name: "Bo Bergman".into(),
+        emails: vec!["bo@example.com".into(), "bo@work.example".into()],
+        phones: vec!["+46 70 5".into()],
+        company: "Berg AB".into(),
+        notes: "Moved to Lund".into(),
+        ..Default::default()
+    };
+    let after = f.svc.update_contact(USER, &bo.id, &want).await.unwrap();
+    assert_eq!((after.id.as_str(), after.name.as_str(), after.notes.as_str()), ("mine-bo", "Bo Bergman", "Moved to Lund"));
+    assert!(fake.lock().unwrap().cards["bo.vcf"].data.contains("FN:Bo Bergman"));
+
+    // The card lets go: what the user saw last, with Bo's own address and
+    // phone; nothing the card brought (company, its address, its phone).
+    let (id, book) = (f.id, f.view().await.books[0].id);
+    db::pool::with_user_db(&f.pool, USER, move |c| contacts::set_book(c, id, book, false)).await.unwrap();
+    let back = f.contact("bo@example.com").await.unwrap();
+    assert_eq!((back.name.as_str(), back.notes.as_str(), back.company.as_str(), back.birthday.as_str(), back.book_id), ("Bo Bergman", "Moved to Lund", "", "--04-12", None));
+    assert_eq!(back.phones, [Entry::new("+46 8 9", &["home"]), Entry::from("+46 70 5")]);
+    assert!(back.emails.is_empty());
+
+    // Changing the address in Rave lets go too: Bo keeps the other changes
+    // made with it, the card goes on as a contact of its own.
+    db::pool::with_user_db(&f.pool, USER, move |c| contacts::set_book(c, id, book, true)).await.unwrap();
+    f.sync().await;
+    let bo = f.contact("bo@example.com").await.unwrap();
+    assert_eq!(bo.book_id, Some(book));
+    let mut want = want;
+    want.emails = vec!["bo@new.example".into()];
+    want.notes = "New note".into();
+    let after = f.svc.update_contact(USER, &bo.id, &want).await.unwrap();
+    assert_ne!(after.id, "mine-bo");
+    assert_eq!(after.email, "bo@new.example");
+    let back = f.contact("bo@example.com").await.unwrap();
+    assert_eq!((back.id.as_str(), back.notes.as_str(), back.book_id), ("mine-bo", "New note", None));
 }
