@@ -311,6 +311,9 @@ pub mod codes {
     pub const CALENDAR_SERVER_FAILED: &str = "CALENDAR_SERVER_FAILED";
     /// A CardDAV contact changed on its server meanwhile; Rave has reloaded it.
     pub const CONTACT_CONFLICT: &str = "CONTACT_CONFLICT";
+    /// A contact with nothing to know it by: it needs a name, an address, a
+    /// phone number or a company.
+    pub const CONTACT_EMPTY: &str = "CONTACT_EMPTY";
 }
 
 /// Whether a mail server's reply says the mailbox is over its quota (IMAP

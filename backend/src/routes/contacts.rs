@@ -49,9 +49,13 @@ pub struct AutocompleteParams {
 /// contact (and on its card in an address book). Send the whole contact as
 /// `GET /api/contacts/{id}` returns it, changed where wanted; the web
 /// interface always does.
+///
+/// `email` may be empty (or left out): a contact needs a name, an address, a
+/// phone number or a company.
 #[derive(Deserialize)]
 pub struct CreateContactBody {
     pub id: Option<String>,
+    #[serde(default)]
     pub email: String,
     #[serde(default)]
     pub name: String,
@@ -186,10 +190,6 @@ pub async fn create_contact_handler(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Json(body): Json<CreateContactBody>,
 ) -> Result<Response, AppError> {
-    if body.email.trim().is_empty() {
-        return Err(AppError::BadRequest("Email is required".to_string()).with_code(crate::error::codes::EMAIL_REQUIRED));
-    }
-
     let existing = match body.id.clone() {
         Some(id) => db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| db::contacts::get_contact(conn, &id))
             .await
@@ -206,6 +206,10 @@ pub async fn create_contact_handler(
         addresses: body.addresses.clone(),
     }
     .cleaned();
+    if wanted.is_blank() {
+        return Err(AppError::BadRequest("A contact needs a name, an address, a phone number or a company".to_string())
+            .with_code(crate::error::codes::CONTACT_EMPTY));
+    }
 
     // A contact of an address book: the change goes to the server first.
     let linked = existing.as_ref().filter(|c| c.book_id.is_some());
@@ -240,7 +244,8 @@ pub async fn create_contact_handler(
         return save_local(&db_pool_manager, &session.user_hash, contact).await;
     }
 
-    let first = wanted.emails.remove(0);
+    // Without an address: `email` empty.
+    let first = if wanted.emails.is_empty() { Entry::default() } else { wanted.emails.remove(0) };
     let contact = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         let now: String = conn
             .query_row("SELECT datetime('now')", [], |row| row.get(0))
@@ -278,7 +283,8 @@ pub async fn create_contact_handler(
             addresses: wanted.addresses,
         };
 
-        // The user saved this address: another contact with it gives way.
+        // The user saved this address: another contact with it gives way
+        // (never one without an address).
         db::contacts::upsert_contact_replacing(conn, &contact)?;
 
         Ok(contact)
@@ -596,16 +602,30 @@ fn vcard_escape(s: &str) -> String {
         .replace('\n', "\\n")
 }
 
-/// Serialize a Contact to vCard 3.0 format.
+/// Serialize a Contact to vCard 3.0 format: its addresses and phone
+/// numbers (a contact without an address has no `EMAIL`; its `FN` is the
+/// name, else the address, the company or the first phone number).
 fn contact_to_vcard(c: &Contact) -> String {
     let mut lines = Vec::new();
     lines.push("BEGIN:VCARD".to_string());
     lines.push("VERSION:3.0".to_string());
 
-    let name = if c.name.is_empty() { &c.email } else { &c.name };
-    lines.push(format!("FN:{}", vcard_escape(name)));
-    lines.push(format!("N:{};;;;", vcard_escape(name)));
-    lines.push(format!("EMAIL:{}", c.email));
+    let shown = Fields {
+        name: c.name.clone(),
+        emails: std::iter::once(Entry::from(c.email.as_str())).filter(|e| !e.value.is_empty()).collect(),
+        phones: c.phones.clone(),
+        company: c.company.clone(),
+        ..Fields::default()
+    }
+    .shown_name();
+    lines.push(format!("FN:{}", vcard_escape(&shown)));
+    lines.push(format!("N:{};;;;", vcard_escape(&shown)));
+    for email in std::iter::once(c.email.as_str()).chain(c.emails.iter().map(|e| e.value.as_str())).filter(|e| !e.trim().is_empty()) {
+        lines.push(format!("EMAIL:{email}"));
+    }
+    for phone in c.phones.iter().filter(|p| !p.value.trim().is_empty()) {
+        lines.push(format!("TEL:{}", vcard_escape(&phone.value)));
+    }
 
     if !c.company.is_empty() {
         lines.push(format!("ORG:{}", vcard_escape(&c.company)));
@@ -626,9 +646,11 @@ fn contact_to_vcard(c: &Contact) -> String {
 /// A parsed vCard entry with optional fields.
 struct ParsedVCard {
     name: String,
+    /// Empty: a card without an address.
     email: String,
     company: String,
     notes: String,
+    phones: Vec<String>,
 }
 
 /// Parse vCard data (potentially multiple entries) from a string.
@@ -647,6 +669,8 @@ fn parse_vcards(data: &str) -> Vec<ParsedVCard> {
     let mut email = String::new();
     let mut company = String::new();
     let mut notes = String::new();
+    let mut phones: Vec<String> = Vec::new();
+    let mut group = false;
 
     for line in unfolded.lines() {
         let line = line.trim();
@@ -657,16 +681,22 @@ fn parse_vcards(data: &str) -> Vec<ParsedVCard> {
             email.clear();
             company.clear();
             notes.clear();
+            phones.clear();
+            group = false;
             continue;
         }
 
         if line.eq_ignore_ascii_case("END:VCARD") {
-            if in_vcard && !email.is_empty() {
+            // A card with an address, or without one but with a name, a
+            // phone number or a company; not a contact group (Apple's).
+            let known = !email.is_empty() || !name.trim().is_empty() || !phones.is_empty() || !company.trim().is_empty();
+            if in_vcard && known && !group {
                 results.push(ParsedVCard {
                     name: name.clone(),
                     email: email.clone(),
                     company: company.clone(),
                     notes: notes.clone(),
+                    phones: std::mem::take(&mut phones),
                 });
             }
             in_vcard = false;
@@ -730,6 +760,14 @@ fn parse_vcards(data: &str) -> Vec<ParsedVCard> {
                 if notes.is_empty() => {
                     notes = value;
                 }
+            "TEL" => {
+                let v = value.trim();
+                let v = v.strip_prefix("tel:").unwrap_or(v).trim();
+                if !v.is_empty() && !phones.iter().any(|p| p == v) {
+                    phones.push(v.to_string());
+                }
+            }
+            "KIND" | "X-ADDRESSBOOKSERVER-KIND" if value.trim().eq_ignore_ascii_case("group") => group = true,
             _ => {}
         }
     }
@@ -817,6 +855,104 @@ pub struct ImportResponse {
     pub skipped: usize,
 }
 
+/// What an import did.
+#[derive(Debug, PartialEq)]
+struct ImportCounts {
+    created: usize,
+    updated: usize,
+    skipped: usize,
+}
+
+/// The digits of a phone number (and a leading `+`), for comparing.
+fn phone_key(p: &str) -> String {
+    let t = p.trim();
+    let plus = if t.starts_with('+') { "+" } else { "" };
+    format!("{plus}{}", t.chars().filter(char::is_ascii_digit).collect::<String>())
+}
+
+/// The contact an imported card is the same as: by its address; a card
+/// without one by the same name (any case) and a shared phone number among
+/// the contacts without an address (none such: a new contact).
+fn import_match(conn: &rusqlite::Connection, entry: &ParsedVCard) -> Result<Option<Contact>, String> {
+    if !entry.email.is_empty() {
+        return db::contacts::get_contact_by_email(conn, &entry.email);
+    }
+    let name = entry.name.trim();
+    let keys: Vec<String> = entry.phones.iter().map(|p| phone_key(p)).filter(|k| k.trim_start_matches('+').len() >= 3).collect();
+    if name.is_empty() || keys.is_empty() {
+        return Ok(None);
+    }
+    let sql = format!("SELECT {} FROM contacts WHERE email = '' AND name = ?1 COLLATE NOCASE ORDER BY created_at, id", db::contacts::CONTACT_SELECT_COLS);
+    let mut st = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let rows = st.query_map([name], db::contacts::row_to_contact).map_err(|e| e.to_string())?;
+    for c in rows {
+        let c = c.map_err(|e| e.to_string())?;
+        if c.phones.iter().any(|p| keys.contains(&phone_key(&p.value))) {
+            return Ok(Some(c));
+        }
+    }
+    Ok(None)
+}
+
+/// Import a .vcf file's cards. A card with an address updates the contact
+/// with it (only fields it lacks); a card without one (a phone number, a name
+/// or a company) updates a contact without an address with the same name and
+/// a shared phone number, else it is a new contact.
+fn import_vcards(conn: &rusqlite::Connection, vcf: &str) -> Result<ImportCounts, String> {
+    let now: String = conn
+        .query_row("SELECT datetime('now')", [], |row| row.get(0))
+        .map_err(|e| format!("Database error: {e}"))?;
+    let mut counts = ImportCounts { created: 0, updated: 0, skipped: 0 };
+    for entry in &parse_vcards(vcf) {
+        match import_match(conn, entry)? {
+            Some(mut c) => {
+                // Merge only empty fields (don't overwrite manual edits).
+                let mut changed = false;
+                if c.name.is_empty() && !entry.name.is_empty() {
+                    c.name = entry.name.clone();
+                    changed = true;
+                }
+                if c.company.is_empty() && !entry.company.is_empty() {
+                    c.company = entry.company.clone();
+                    changed = true;
+                }
+                if c.notes.is_empty() && !entry.notes.is_empty() {
+                    c.notes = entry.notes.clone();
+                    changed = true;
+                }
+                if c.phones.is_empty() && !entry.phones.is_empty() {
+                    c.phones = entry.phones.iter().map(|p| Entry::from(p.as_str())).collect();
+                    changed = true;
+                }
+                if changed {
+                    c.updated_at = now.clone();
+                    db::contacts::upsert_contact(conn, &c)?;
+                    counts.updated += 1;
+                } else {
+                    counts.skipped += 1;
+                }
+            }
+            None => {
+                let contact = Contact {
+                    id: Uuid::new_v4().to_string(),
+                    email: entry.email.clone(),
+                    name: entry.name.clone(),
+                    company: entry.company.clone(),
+                    notes: entry.notes.clone(),
+                    phones: entry.phones.iter().map(|p| Entry::from(p.as_str())).collect(),
+                    source: "imported".to_string(),
+                    created_at: now.clone(),
+                    updated_at: now.clone(),
+                    ..Contact::default()
+                };
+                db::contacts::upsert_contact(conn, &contact)?;
+                counts.created += 1;
+            }
+        }
+    }
+    Ok(counts)
+}
+
 /// `POST /api/contacts/import`
 ///
 /// Import contacts from an uploaded .vcf file (multipart form data).
@@ -844,77 +980,8 @@ pub async fn import_contacts_handler(
         return Err(AppError::BadRequest("No file uploaded".to_string()).with_code(crate::error::codes::CONTACTS_IMPORT_INVALID));
     }
 
-    struct ImportCounts {
-        created: usize,
-        updated: usize,
-        skipped: usize,
-    }
-
     let ImportCounts { created, updated, skipped } = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
-        let now: String = conn
-            .query_row("SELECT datetime('now')", [], |row| row.get(0))
-            .map_err(|e| format!("Database error: {e}"))?;
-
-        let parsed = parse_vcards(&vcf_content);
-
-        let mut created = 0usize;
-        let mut updated = 0usize;
-        let mut skipped = 0usize;
-
-        for entry in &parsed {
-            if entry.email.is_empty() {
-                skipped += 1;
-                continue;
-            }
-
-            let existing = db::contacts::get_contact_by_email(conn, &entry.email)?;
-
-            match existing {
-                Some(mut c) => {
-                    // Merge only empty fields (don't overwrite manual edits).
-                    let mut changed = false;
-                    if c.name.is_empty() && !entry.name.is_empty() {
-                        c.name = entry.name.clone();
-                        changed = true;
-                    }
-                    if c.company.is_empty() && !entry.company.is_empty() {
-                        c.company = entry.company.clone();
-                        changed = true;
-                    }
-                    if c.notes.is_empty() && !entry.notes.is_empty() {
-                        c.notes = entry.notes.clone();
-                        changed = true;
-                    }
-                    if changed {
-                        c.updated_at = now.clone();
-                        db::contacts::upsert_contact(conn, &c)?;
-                        updated += 1;
-                    } else {
-                        skipped += 1;
-                    }
-                }
-                None => {
-                    let contact = Contact {
-                        id: Uuid::new_v4().to_string(),
-                        email: entry.email.clone(),
-                        name: entry.name.clone(),
-                        company: entry.company.clone(),
-                        notes: entry.notes.clone(),
-                        is_favorite: false,
-                        last_contacted: None,
-                        contact_count: 0,
-                        source: "imported".to_string(),
-                        created_at: now.clone(),
-                        updated_at: now.clone(),
-                        ..Contact::default()
-                    };
-                    db::contacts::upsert_contact(conn, &contact)?;
-                    created += 1;
-                }
-            }
-        }
-
-        Ok(ImportCounts { created, updated, skipped })
+        import_vcards(conn, &vcf_content)
     })
     .await
     .map_err(|e| AppError::InternalError(format!("Database error: {e}")))?;
@@ -929,7 +996,39 @@ pub async fn import_contacts_handler(
 
 #[cfg(test)]
 mod vcard_tests {
-    use super::parse_vcards;
+    use super::*;
+
+    #[test]
+    fn cards_without_an_address_are_imported_once_and_exported() {
+        let conn = crate::db::pool::open_test_db();
+        let vcf = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:The Plumber\r\nTEL;TYPE=WORK:+46 8 555 12\r\nEND:VCARD\r\n\
+                   BEGIN:VCARD\r\nVERSION:3.0\r\nORG:Rör AB\r\nEND:VCARD\r\n\
+                   BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Family\r\nX-ADDRESSBOOKSERVER-KIND:group\r\nEND:VCARD\r\n\
+                   BEGIN:VCARD\r\nVERSION:3.0\r\nNOTE:nothing else\r\nEND:VCARD\r\n\
+                   BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Anna\r\nEMAIL:anna@example.com\r\nTEL:070-1\r\nEND:VCARD\r\n";
+        assert_eq!(import_vcards(&conn, vcf).unwrap(), ImportCounts { created: 3, updated: 0, skipped: 0 }, "the group and the empty card are not contacts");
+        let all = db::contacts::list_contacts(&conn, None, 10, 0).unwrap();
+        let plumber = all.iter().find(|c| c.name == "The Plumber").unwrap();
+        assert_eq!((plumber.email.as_str(), plumber.phones[0].value.as_str()), ("", "+46 8 555 12"));
+        assert_eq!(all.iter().find(|c| c.email == "anna@example.com").unwrap().phones[0].value, "070-1");
+
+        // Again: the same name and phone (written another way) is the same
+        // contact; another name with that phone is another one.
+        let again = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:the plumber\r\nTEL:+46 8 55512\r\nNOTE:Fixed the sink\r\nEND:VCARD\r\n\
+                     BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Painter\r\nTEL:+46 8 555 12\r\nEND:VCARD\r\n";
+        assert_eq!(import_vcards(&conn, again).unwrap(), ImportCounts { created: 1, updated: 1, skipped: 0 });
+        assert_eq!(db::contacts::get_contact(&conn, &plumber.id).unwrap().unwrap().notes, "Fixed the sink");
+        assert_eq!(db::contacts::count_contacts(&conn, None).unwrap(), 4);
+
+        // Exported with its phone and without an address; read back the same.
+        let plumber = db::contacts::get_contact(&conn, &plumber.id).unwrap().unwrap();
+        let out = contact_to_vcard(&plumber);
+        assert!(out.contains("FN:The Plumber\r\n") && out.contains("TEL:+46 8 555 12\r\n") && !out.contains("EMAIL"), "{out}");
+        let company = all.iter().find(|c| c.company == "Rör AB").unwrap();
+        assert!(contact_to_vcard(company).contains("FN:Rör AB\r\n"));
+        let back = parse_vcards(&out);
+        assert_eq!((back[0].name.as_str(), back[0].email.as_str(), back[0].phones.as_slice()), ("The Plumber", "", &["+46 8 555 12".to_string()][..]));
+    }
 
     #[test]
     fn reads_grouped_properties_as_written_by_thunderbird() {

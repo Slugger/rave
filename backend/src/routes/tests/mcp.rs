@@ -120,6 +120,9 @@ async fn env(setup: Setup) -> Env {
         }
         crate::db::tags::create_tag(&conn, "t1", "Receipts", "#888888").unwrap();
         crate::db::contacts::auto_add_contact(&conn, "zoe@example.com", "Zoe Example").unwrap();
+        // A contact without an address: not one to write to.
+        let phone_only = crate::db::contacts::Contact { id: "zoe-phone".into(), name: "Zoe Phone".into(), phones: vec!["+46 8 555".into()], ..Default::default() };
+        crate::db::contacts::upsert_contact(&conn, &phone_only).unwrap();
     }
 
     let server_db = Arc::new(crate::db::server::ServerDb::open_in_memory());
@@ -565,6 +568,7 @@ async fn folders_accounts_and_contacts() {
 
     let (_, text) = tool(&e, "lookup_contact", json!({ "query": "zoe" })).await;
     assert_eq!(data_of(&text)["people"][0]["address"], "zoe@example.com");
+    assert_eq!(data_of(&text)["people"].as_array().unwrap().len(), 1, "contacts without an address are not offered: {text}");
 }
 
 // ---------------------------------------------------------------------------
