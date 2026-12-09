@@ -1,0 +1,67 @@
+manifestVersion: 1.1
+id: rave
+storage:
+  dataRoot: data
+environment:
+  - name: RAVE_ADMIN_REQUIRE_2FA
+    services:
+      - web
+    default: "true"
+    options:
+      - "true"
+      - "false"
+    note: Administrators must set up an authenticator app before they can manage users. false only makes it a recommendation.
+  - name: RAVE_ADMINS
+    services:
+      - web
+    note: Optional. Administrator logins, comma-separated. Empty, the login made on the first-run page is the administrator.
+  - name: WEBAUTHN_RP_ID
+    services:
+      - web
+    note: For passkeys, the host name you open Rave by over https, e.g. mail.example.com. Set WEBAUTHN_RP_ORIGIN too.
+  - name: WEBAUTHN_RP_ORIGIN
+    services:
+      - web
+    note: For passkeys, the full https address you open Rave by, e.g. https://mail.example.com. Then sign in only over that address.
+category: social
+name: Rave
+version: "0.10.2"
+tagline: All your mail in one self-hosted mailbox
+description: >-
+  Rave is a fast webmail that collects the mail of your Gmail, Outlook.com, work and other
+  accounts into a mailbox of your own. It runs your filters on everything, sends each reply
+  through the account it belongs to, and searches all of it, including the text inside PDF and
+  Office attachments.
+
+
+  **First start:** open Rave and create the first administrator. The page asks for a setup
+  code, which Rave prints in its log when it starts: right-click Rave on the home screen,
+  choose Settings, then Advanced and View logs, and copy the code from the lines "Rave
+  first-run setup" (or Settings, Troubleshoot, App, Rave). The code changes when Rave
+  restarts. Then sign in and add your mail accounts under Settings, My account, Accounts.
+
+
+  Threads, quick filters, tags, snooze, scheduled send, templates, a calendar with CalDAV and
+  Google sync, keyboard shortcuts, and an installable app for phones and desktops. Several
+  people can each have their own mailbox: an administrator adds them under Settings,
+  Administration, Users.
+
+
+  This app includes Dovecot (the mailbox store) and Apache Tika (attachment search). There is
+  no mail server facing the internet: Rave fetches from your existing accounts and sends
+  through their SMTP servers. It needs about 2 GB of free memory with attachment search.
+releaseNotes: ""
+developer: Henrik Ekblad
+website: https://rave.sensnology.se
+dependencies: []
+repo: https://github.com/henrikekblad/rave
+support: https://github.com/henrikekblad/rave/issues
+port: 3311
+gallery: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+backupIgnore:
+  - data/rave/*/imgcache/*
+submitter: Henrik Ekblad
+submission: https://github.com/getumbrel/umbrel-apps/pull/0000

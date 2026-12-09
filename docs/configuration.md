@@ -172,14 +172,14 @@ usual rules (`PASSWORD_MIN_LENGTH`), twice. The user is added through
 `USER_DIRECTORY_COMMAND` as *Add user* does (with the stack's helper that
 is Dovecot's passwd file, as `rave-stack adduser` writes it), signs in
 next, and is an administrator. This is for installs without a shell, such
-as [CasaOS and ZimaOS](casaos.md), [Unraid](unraid.md) and
+as [CasaOS and ZimaOS](casaos.md), [umbrelOS](umbrel.md), [Unraid](unraid.md) and
 [TrueNAS](truenas.md); `rave-stack adduser`, `rave-aio adduser` and
 `rave-admin adduser` work as before.
 
 - **The setup code** is printed in Rave's log when it starts (and again the
   first time the page is asked for), as plain lines and as the
   `setup_code` field of a log entry: `docker logs rave` (or `podman logs`),
-  `journalctl -u rave`, or the app's log in CasaOS and ZimaOS. So someone
+  `journalctl -u rave`, or the app's log in CasaOS, ZimaOS and umbrelOS. So someone
   who finds a fresh install on the network cannot take it: they would also
   need to read its log. It is 20 random characters (about 99 bits),
   changes on every start, is compared in constant time, and the page is

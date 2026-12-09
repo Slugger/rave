@@ -31,6 +31,9 @@ them from Debian packages and the release tarball.
 **On CasaOS or ZimaOS:** the same three pieces as one app, installed from the dashboard with no
 shell: [CasaOS and ZimaOS](casaos.md).
 
+**On umbrelOS:** the same again, from a community app store, behind the Umbrel login:
+[umbrelOS](umbrel.md).
+
 **On Unraid or TrueNAS SCALE:** Rave and Dovecot in one container with one data folder, every
 setting a field in the platform's form, Tika as a second container if you want attachment search:
 [Unraid](unraid.md), [TrueNAS SCALE](truenas.md) ([the image](../deploy/aio/README.md)).

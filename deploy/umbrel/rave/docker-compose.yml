@@ -1,0 +1,345 @@
+# Rave for umbrelOS: the webmail, Dovecot as its mailbox store, and Apache
+# Tika for attachment search, as one app. See docs/umbrel.md.
+#
+# umbrelOS gives each service a container name (rave_web_1 and so on),
+# puts every service on its shared network (umbrel_main_network) and
+# sends the app's port (umbrel-app.yml) to APP_HOST:APP_PORT through its
+# own gateway, which asks for the Umbrel login first (except the paths in
+# PROXY_AUTH_WHITELIST).
+#
+# The scripts and configs below are the CasaOS app's (deploy/casaos), kept
+# free of dollar signs so the two stay easy to compare.
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: rave_web_1
+      APP_PORT: 3001
+      # The Umbrel login stays in front of all of Rave: nobody else on the
+      # network sees a fresh install's first-run page, and only people
+      # with an Umbrel login reach Rave's sign-in. That matters more here
+      # than elsewhere, as umbrelOS does not pass on the client's address
+      # (see TRUSTED_PROXIES below), so Rave's sign-in limits count every
+      # client as one. Only the web app manifest and its icons are open:
+      # the browser reads them without cookies, and installing Rave as an
+      # app needs them. The Android app and AI agents need the Umbrel
+      # login off (the app's settings: Require Umbrel login); see
+      # docs/umbrel.md.
+      PROXY_AUTH_WHITELIST: "/manifest.webmanifest,/icon*,/apple-touch-icon.png,/notification-icon.svg"
+
+  web:
+    image: ghcr.io/henrikekblad/rave:0.10.2@sha256:a684222fa62ad1c92d9d730bf16bfea7e3e62d6b0a01c6e28eee01e245ec7829
+    restart: on-failure
+    depends_on:
+      dovecot:
+        condition: service_healthy
+      tika:
+        condition: service_started
+    # Locks down the data folder (configs: rave-start.sh), then starts Rave.
+    # The first administrator is made in the browser: Rave shows "Create
+    # the first administrator" while there are no users, with a setup code
+    # that it prints in its log (the app's menu: Troubleshoot).
+    entrypoint: ["/bin/sh", "/stack/rave-start.sh"]
+    configs:
+      - source: rave-start.sh
+        target: /stack/rave-start.sh
+    environment:
+      # --- Administrators -------------------------------------------------
+      # Empty: the login made on the first-run page is the administrator.
+      RAVE_ADMINS: ""
+      # --- Web, behind umbrelOS ---------------------------------------------
+      ENVIRONMENT: production
+      # auto: Secure cookies over https (umbrelOS serves the app's port
+      # over both), plain ones over http on the LAN.
+      COOKIE_SECURE: auto
+      RAVE_ADMIN_REQUIRE_2FA: "true"
+      # umbrelOS's gateway (in umbreld, on the host) reaches Rave from the
+      # network's gateway address, 10.21.0.1. It replaces X-Forwarded-For
+      # with its own loopback address (127.0.0.1), never the browser's,
+      # so trusting it would gain nothing: Rave cannot tell clients apart
+      # behind umbrelOS either way, and its sign-in limits count them all
+      # as one. X-Forwarded-Proto is right, and is all COOKIE_SECURE=auto
+      # needs (headers only add Secure, so it needs no trust).
+      TRUSTED_PROXIES: ""
+      # --- Mail store (the dovecot service) ----------------------------------
+      IMAP_HOST: rave_dovecot_1
+      IMAP_PORT: "143"
+      TLS_ENABLED: "false"
+      ALLOW_CUSTOM_MAIL_SERVERS: "false"
+      SIEVE_HOST: rave_dovecot_1
+      SIEVE_PORT: "4190"
+      SIEVE_SCRIPT: active
+      LMTP_HOST: rave_dovecot_1
+      LMTP_PORT: "24"
+      LMTP_RECIPIENT: "{login}"
+      LOGIN_CASE: lower
+      LOGIN_REQUIRE_ADDRESS: "false"
+      PASSWORD_CHANGE_COMMAND: /app/rav-email-server user-directory passwd-file /etc/dovecot/auth/passwd
+      USER_DIRECTORY_COMMAND: /app/rav-email-server user-directory passwd-file /etc/dovecot/auth/passwd
+      DOVEADM_API_URL: http://rave_dovecot_1:8080/doveadm/v1
+      DOVEADM_API_KEY_FILE: /etc/dovecot/auth/doveadm-api.key
+      # --- Search -----------------------------------------------------------
+      TIKA_URL: http://rave_tika_1:9998
+      SERVER_SEARCH: "off"
+      # --- Connected accounts ----------------------------------------------
+      FETCH_ACCOUNTS_ENABLED: "true"
+      IDENTITY_SMTP_ENABLED: "true"
+      FETCH_MAX_ACCOUNTS: "10"
+      BACKGROUND_WATCH: "true"
+      # --- Sessions -----------------------------------------------------------
+      SESSION_PERSIST: "true"
+      SESSION_TIMEOUT_HOURS: "720"
+      DATA_DIR: /data
+      RUST_LOG: info,tantivy=warn,async_imap=warn
+    volumes:
+      - ${APP_DATA_DIR}/data/rave:/data
+      - ${APP_DATA_DIR}/data/auth:/etc/dovecot/auth
+      - ${APP_DATA_DIR}/data/mail:/srv/vmail:ro
+    networks:
+      - default
+      - internal
+
+  dovecot:
+    # The -root variant starts as root and runs mail as UID 1000, the
+    # owner umbrelOS gives the app's data folders.
+    image: dovecot/dovecot:2.4.5-root@sha256:f5b0afa9a3298ea84f4a6dd9afdb4be3361a985fd4a54c4c0aca4f5c31472eb2
+    restart: on-failure
+    command: ["sh", "/stack/dovecot-start.sh"]
+    configs:
+      - source: dovecot.conf
+        target: /etc/dovecot/dovecot.conf
+      - source: dovecot-start.sh
+        target: /stack/dovecot-start.sh
+      - source: rave-flags.sieve
+        target: /stack/rave-flags.sieve
+    volumes:
+      - ${APP_DATA_DIR}/data/auth:/etc/dovecot/auth
+      - ${APP_DATA_DIR}/data/mail:/srv/vmail
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "143"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+    # Only on the app's own network: Dovecot takes plain-text logins, and
+    # the doveadm API answers on port 8080.
+    networks:
+      - internal
+
+  tika:
+    # Reads PDF and Office attachments for search. Uses up to about 1.5 GB
+    # while it parses; idle it needs a few hundred MB.
+    image: apache/tika:3.4.0.0@sha256:9f3e5bb9da4229a971a4839416b3204499f20668ee834fa741a6a7504bbea7bf
+    restart: on-failure
+    entrypoint: ["/bin/sh", "/stack/tika-start.sh"]
+    configs:
+      - source: tika-start.sh
+        target: /stack/tika-start.sh
+    environment:
+      JAVA_TOOL_OPTIONS: -Xmx256m
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+    # No way out: it parses untrusted files.
+    networks:
+      - internal
+
+networks:
+  # Rave, Dovecot and Tika: no other app reaches Dovecot or Tika, and they
+  # reach nothing outside. Rave is on umbrelOS's network (default) too.
+  internal:
+    internal: true
+
+configs:
+  rave-start.sh:
+    content: |
+      # Rave for umbrelOS. umbrelOS creates the data folder for UID
+      # 1000; this one holds the keys that decrypt connected accounts.
+      chmod 0700 /data
+      cd /app
+      exec /app/rav-email-server
+
+  dovecot-start.sh:
+    content: |
+      # Dovecot for Rave on umbrelOS: deploy/stack/dovecot/start.sh with
+      # the stack's defaults (the CasaOS app's script).
+      set -eu
+      # Readable by the mail user, who runs the flags script on delivery.
+      mkdir -p /etc/dovecot/sieve
+      chmod 0755 /etc/dovecot/sieve
+      umask 077
+      mkdir -p /etc/dovecot/auth
+      cd /etc/dovecot/auth
+      # The user list is for root only (Rave and Dovecot's auth process).
+      chmod 0700 .
+      : >> passwd
+      # The doveadm API key Rave uses: made once, kept here.
+      if [ ! -s doveadm-api.key ]; then
+        od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > key.new
+        mv key.new doveadm-api.key
+      fi
+      chmod 0600 doveadm-api.key
+      {
+        printf 'doveadm_api_key = '
+        cat doveadm-api.key
+        echo
+      } > /etc/dovecot/doveadm-api.conf
+      umask 022
+      # A new mail folder belongs to root: hand its top directory to
+      # the mail user. An existing one keeps its owner.
+      find /srv/vmail -maxdepth 0 -user 0 \
+        -exec chown 1000:1000 {} + -exec chmod 0750 {} +
+      # Keeps fetched mail's read, starred and answered state.
+      cd /etc/dovecot/sieve
+      cp /stack/rave-flags.sieve rave-flags.sieve
+      /dovecot/bin/sievec rave-flags.sieve
+      exec /dovecot/sbin/dovecot -F
+
+  rave-flags.sieve:
+    content: |
+      # Rave puts X-Rave-Flags on the fetched mail it delivers.
+      require "imap4flags";
+      if header :contains "X-Rave-Flags" "seen" {
+        addflag "\\Seen";
+      }
+      if header :contains "X-Rave-Flags" "flagged" {
+        addflag "\\Flagged";
+      }
+      if header :contains "X-Rave-Flags" "answered" {
+        addflag "\\Answered";
+      }
+
+  dovecot.conf:
+    content: |
+      # Dovecot for Rave on umbrelOS: deploy/stack/dovecot/dovecot.conf
+      # with the stack's default storage settings written in.
+      dovecot_config_version = 2.4.3
+      dovecot_storage_version = 2.4.3
+      protocols = imap lmtp sieve
+      log_path = /dev/stdout
+
+      # Users: Rave's user list (Settings -> Administration -> Users).
+      passdb passwd-file {
+        passwd_file_path = /etc/dovecot/auth/passwd
+      }
+      userdb passwd-file {
+        passwd_file_path = /etc/dovecot/auth/passwd
+      }
+      service auth {
+        user = root
+      }
+      auth_username_format = %{user | lower}
+      # Only Rave reaches Dovecot, on the app's internal network.
+      auth_allow_cleartext = yes
+      auth_cache_size = 0
+
+      # Mail: Maildir per user, owned by UID 1000.
+      mail_uid = 1000
+      mail_gid = 1000
+      first_valid_uid = 1
+      first_valid_gid = 1
+      mail_driver = maildir
+      mail_home = /srv/vmail/%{user | domain}/%{user | username}
+      mail_path = %{home}/Maildir
+      mailbox_list_layout = maildir++
+      namespace inbox {
+        inbox = yes
+        separator = /
+        mailbox Sent {
+          special_use = \Sent
+          auto = subscribe
+        }
+        mailbox Drafts {
+          special_use = \Drafts
+          auto = subscribe
+        }
+        mailbox Junk {
+          special_use = \Junk
+          auto = subscribe
+        }
+        mailbox Trash {
+          special_use = \Trash
+          auto = subscribe
+        }
+        mailbox Archive {
+          special_use = \Archive
+          auto = subscribe
+        }
+      }
+
+      service imap-login {
+        inet_listener imap {
+          port = 143
+        }
+      }
+      ssl = no
+
+      # Fetched mail is delivered over LMTP, through the user's filters.
+      service lmtp {
+        inet_listener lmtp {
+          port = 24
+        }
+      }
+      protocol lmtp {
+        mail_plugins {
+          sieve = yes
+        }
+      }
+      lda_mailbox_autocreate = yes
+      lda_mailbox_autosubscribe = yes
+
+      # Filters: edited in Rave over ManageSieve.
+      service managesieve-login {
+        inet_listener sieve {
+          port = 4190
+        }
+      }
+      sieve_script personal {
+        driver = file
+        path = ~/sieve
+        active_path = ~/.dovecot.sieve
+      }
+      sieve_script rave_flags {
+        type = before
+        driver = file
+        path = /etc/dovecot/sieve/rave-flags.sieve
+      }
+      sieve_extensions {
+        vacation = no
+        enotify = no
+      }
+      sieve_max_redirects = 0
+
+      # doveadm HTTP API: user export and deletion from Rave.
+      service doveadm {
+        inet_listener http {
+          port = 8080
+        }
+      }
+      !include /etc/dovecot/doveadm-api.conf
+
+  tika-start.sh:
+    content: |
+      # Tika for Rave on umbrelOS: deploy/stack/tika/tika-config.xml,
+      # then the image's own start command (the CasaOS app's script).
+      #   taskTimeoutMillis: Rave gives up on an attachment after 30 s.
+      #   maxFiles: restart the parsing process now and then.
+      #   forkedJvmArgs: its heap, below the memory limit.
+      cd /tmp
+      {
+        printf '\074properties\076\074server\076\074params\076'
+        printf '\074taskTimeoutMillis\07660000'
+        printf '\074/taskTimeoutMillis\076'
+        printf '\074maxFiles\0762000\074/maxFiles\076'
+        printf '\074forkedJvmArgs\076'
+        printf '\074arg\076-Xmx1g\074/arg\076'
+        printf '\074arg\076-XX:+ExitOnOutOfMemoryError\074/arg\076'
+        printf '\074/forkedJvmArgs\076'
+        printf '\074/params\076\074/server\076\074/properties\076\n'
+      } > tika-config.xml
+      printenv TIKA_VERSION > tika-version
+      exec java \
+        -cp "/tika-server-standard-`cat tika-version`.jar:/tika-extras/*" \
+        org.apache.tika.server.core.TikaServerCli \
+        -h 0.0.0.0 -c /tmp/tika-config.xml
