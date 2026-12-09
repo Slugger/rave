@@ -1,18 +1,55 @@
 //! Matrix chat routes (feature `matrix`, spike): `/api/chat/*`. See
 //! [`crate::matrix`].
+//!
+//! Contract (the web app codes against it):
+//!
+//! - `GET /state` → `{mode: "internal"|"external", server_name, connected,
+//!   user_id, bridges_available}`.
+//! - `GET /rooms` → `{rooms: [Room], invites}`, newest first. `Room` =
+//!   `{id, name, encrypted, direct, is_group, network (null for plain
+//!   Matrix), unread, notifications, ts, last, avatar (null for now),
+//!   features (the bridge's `com.beeper.room_features` content or null)}`;
+//!   `last` = `{sender, sender_name, own, body, formatted, msgtype, type}` or
+//!   null. `is_group`: the bridge's room type, else not when direct, else
+//!   more than two joined members besides bridge bots.
+//! - `GET /rooms/{id}/timeline?back=N` (paginate back N events first) →
+//!   `{messages: [{event_id, sender, sender_name, own, ts, body, formatted,
+//!   msgtype, kind}], utd, prev_available}`, oldest first. `kind`:
+//!   `message`, `other` or `utd:…`; `body` plain text (null unless a
+//!   message), `formatted` HTML (`org.matrix.custom.html`, unsanitized: the
+//!   browser sanitizes) or null, both capped at 64 KiB. `sender_name` falls
+//!   back to the Matrix ID. `own`: sent by the user, here or from their phone
+//!   through a bridge.
+//! - `POST /rooms/{id}/messages` `{body}` (Markdown) → `{status: "queued"}`.
+//! - `POST /rooms/{id}/read` `{event_id}` → `{status: "ok"}`: read receipt
+//!   and read marker up to that event.
+//! - Unknown or not joined room → 404 `NOT_FOUND`; a malformed room ID → 400.
+//! - `GET /bridges/{id}/login` → while running `{login_id, step}`; for 10
+//!   minutes after it ended `{login_id, finished: {result: "complete" |
+//!   "error" | "cancelled", step (the last step, or `{type: "error",
+//!   errcode, error}`), at (ms)}}`; 404 when there was none.
+//! - WebSocket: `ChatMessage {room, room_name, sender, sender_name, own,
+//!   network, body, formatted, msgtype, event_id, ts}` for new messages;
+//!   `ChatRoomUpdate {room: Room}` when what the list shows of a room changed
+//!   (at most one per room and second); `ChatBridgeLogin {bridge, login_id,
+//!   step}`.
 
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use matrix_sdk::ruma::RoomId;
-use matrix_sdk_ui::timeline::TimelineItemContent;
+use matrix_sdk::event_cache::PaginationStatus;
+use matrix_sdk::ruma::{OwnedEventId, RoomId};
+use matrix_sdk::room::Receipts;
+use matrix_sdk::{Client, Room};
+use matrix_sdk_ui::timeline::{TimelineDetails, TimelineItemContent};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::auth::session::SessionState;
 use crate::error::AppError;
 use crate::matrix::bridges::{BridgeLogins, LoginError};
+use crate::matrix::rooms::{cap, content_fields, MAX_BODY};
 use crate::matrix::{self, MatrixManager, UserClient};
 
 /// A bridge refused a login step or could not be reached.
@@ -28,6 +65,14 @@ async fn client(user: &str) -> Result<std::sync::Arc<UserClient>, AppError> {
 
 fn room_id(id: &str) -> Result<&RoomId, AppError> {
     <&RoomId>::try_from(id).map_err(|_| AppError::BadRequest("bad room id".to_string()))
+}
+
+/// A room the user has joined; 404 for one unknown, invited or left.
+fn joined_room(client: &Client, id: &str) -> Result<Room, AppError> {
+    client
+        .get_room(room_id(id)?)
+        .filter(|r| r.state() == matrix_sdk::RoomState::Joined)
+        .ok_or_else(|| AppError::NotFound("No such chat".to_string()))
 }
 
 #[derive(Deserialize)]
@@ -69,6 +114,7 @@ pub async fn state(Extension(session): Extension<SessionState>) -> Result<Respon
         "server_name": m.internal().map(|i| i.server_name.as_str()),
         "connected": c.is_some(),
         "user_id": c.as_ref().and_then(|c| c.client.user_id().map(|u| u.to_string())),
+        "bridges_available": m.bridges().is_some_and(|b| b.configs().next().is_some()),
     }))
     .into_response())
 }
@@ -124,33 +170,7 @@ pub async fn crypto_state(Extension(session): Extension<SessionState>) -> Result
 pub async fn rooms(Extension(session): Extension<SessionState>) -> Result<Response, AppError> {
     let c = client(&session.user_hash).await?;
     let joined = c.client.joined_rooms();
-    let networks = futures::future::join_all(joined.iter().map(|r| c.network(r))).await;
-    let mut rooms = Vec::new();
-    for (room, network) in joined.into_iter().zip(networks) {
-        let last = match room.latest_event() {
-            matrix_sdk::latest_events::LatestEventValue::Remote(ev) => {
-                let v: serde_json::Value = ev.raw().deserialize_as().unwrap_or_default();
-                Some(json!({
-                    "sender": v["sender"],
-                    "body": v["content"]["body"],
-                    "type": v["type"],
-                }))
-            }
-            _ => None,
-        };
-        rooms.push(json!({
-            "id": room.room_id().as_str(),
-            "name": room.cached_display_name().map(|n| n.to_string()),
-            "encrypted": room.latest_encryption_state().await.map(|s| s.is_encrypted()).unwrap_or(false),
-            "direct": room.is_direct().await.unwrap_or(false),
-            // The bridged network (`whatsapp`, `signal`, ...), null for Matrix.
-            "network": network,
-            "unread": room.num_unread_messages(),
-            "notifications": room.num_unread_notifications(),
-            "ts": room.latest_event_timestamp().map(|t| u64::from(t.0)),
-            "last": last,
-        }));
-    }
+    let mut rooms = futures::future::join_all(joined.iter().map(|r| c.meta.summary(r))).await;
     rooms.sort_by_key(|r| std::cmp::Reverse(r["ts"].as_u64().unwrap_or(0)));
     let invites = c.client.invited_rooms().len();
     Ok(Json(json!({ "rooms": rooms, "invites": invites })).into_response())
@@ -171,32 +191,59 @@ pub async fn timeline(
     Query(q): Query<TimelineQuery>,
 ) -> Result<Response, AppError> {
     let c = client(&session.user_hash).await?;
-    let t = c.timeline(room_id(&id)?).await.map_err(AppError::InternalError)?;
+    let room = joined_room(&c.client, &id)?;
+    let t = c.timeline(room.room_id()).await.map_err(AppError::InternalError)?;
+    let mut hit_start = None;
     if q.back > 0 {
-        t.paginate_backwards(q.back.min(500)).await.map_err(|e| AppError::InternalError(e.to_string()))?;
+        let start = t.paginate_backwards(q.back.min(500)).await.map_err(|e| AppError::InternalError(e.to_string()))?;
+        hit_start = Some(start);
     }
+    let hit_start = match hit_start {
+        Some(h) => h,
+        None => match t.live_back_pagination_status().await {
+            Some((PaginationStatus::Idle { hit_timeline_start }, _)) => hit_timeline_start,
+            _ => false,
+        },
+    };
     let (mut messages, mut utd) = (Vec::new(), 0);
+    let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for item in t.items().await {
         let Some(ev) = item.as_event() else { continue };
         let content = ev.content();
-        let (body, kind) = match content {
-            c if c.as_message().is_some() => (Some(c.as_message().unwrap().body().to_string()), "message".to_string()),
+        let (body, formatted, msgtype, kind) = match content {
+            c if c.as_message().is_some() => {
+                let msg = c.as_message().unwrap();
+                let v = serde_json::to_value(msg.msgtype()).unwrap_or_default();
+                let (_, msgtype, formatted) = content_fields(&v);
+                (Some(cap(msg.body(), MAX_BODY)), formatted, msgtype, "message".to_string())
+            }
             c if c.is_unable_to_decrypt() => {
                 utd += 1;
-                (None, format!("utd:{:?}", c.as_unable_to_decrypt()))
+                (None, None, None, format!("utd:{:?}", c.as_unable_to_decrypt()))
             }
-            TimelineItemContent::MsgLike(_) => (None, "other".to_string()),
+            TimelineItemContent::MsgLike(_) => (None, None, None, "other".to_string()),
             _ => continue,
         };
+        let sender = ev.sender().as_str();
+        let sender_name = match (names.get(sender), ev.sender_profile()) {
+            (Some(n), _) => n.clone(),
+            (None, TimelineDetails::Ready(p)) if p.display_name.is_some() => p.display_name.clone().unwrap_or_default(),
+            (None, _) => c.meta.sender_name(&room, sender).await,
+        };
+        names.insert(sender.to_string(), sender_name.clone());
         messages.push(json!({
             "event_id": ev.event_id().map(|e| e.to_string()),
-            "sender": ev.sender().as_str(),
+            "sender": sender,
+            "sender_name": sender_name,
+            "own": ev.is_own() || c.meta.is_own(sender),
             "ts": u64::from(ev.timestamp().0),
             "body": body,
+            "formatted": formatted,
+            "msgtype": msgtype,
             "kind": kind,
         }));
     }
-    Ok(Json(json!({ "messages": messages, "utd": utd })).into_response())
+    Ok(Json(json!({ "messages": messages, "utd": utd, "prev_available": !hit_start })).into_response())
 }
 
 #[derive(Deserialize)]
@@ -212,8 +259,30 @@ pub async fn send(
     Json(b): Json<SendBody>,
 ) -> Result<Response, AppError> {
     let c = client(&session.user_hash).await?;
-    c.send_text(room_id(&id)?, &b.body).await.map_err(AppError::InternalError)?;
+    let room = joined_room(&c.client, &id)?;
+    c.send_text(room.room_id(), &b.body).await.map_err(AppError::InternalError)?;
     Ok(Json(json!({ "status": "queued" })).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct ReadBody {
+    pub event_id: String,
+}
+
+/// `POST /api/chat/rooms/{id}/read` `{event_id}`: the user has read up to
+/// this event (public read receipt and read marker), which clears the room's
+/// unread count at the next sync.
+pub async fn read(
+    Extension(session): Extension<SessionState>,
+    Path(id): Path<String>,
+    Json(b): Json<ReadBody>,
+) -> Result<Response, AppError> {
+    let c = client(&session.user_hash).await?;
+    let room = joined_room(&c.client, &id)?;
+    let event_id = OwnedEventId::try_from(b.event_id.as_str()).map_err(|_| AppError::BadRequest("bad event id".to_string()))?;
+    let receipts = Receipts::new().fully_read_marker(event_id.clone()).public_read_receipt(event_id);
+    room.send_multiple_receipts(receipts).await.map_err(|e| AppError::InternalError(format!("read receipt: {e}")))?;
+    Ok(Json(json!({ "status": "ok" })).into_response())
 }
 
 /// `GET /api/chat/debug`: the spike's numbers for this user.
@@ -320,16 +389,20 @@ pub async fn bridge_login_start(
 }
 
 /// `GET /api/chat/bridges/{id}/login`: the login in progress and its last
-/// step (for a client without the WebSocket).
+/// step, else how the last one ended (kept 10 minutes), for a client that
+/// missed the WebSocket.
 pub async fn bridge_login_current(
     Extension(session): Extension<SessionState>,
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {
     let (bridges, _) = bridge_ctx(&session.user_hash).await?;
-    let (login_id, step) = bridges
-        .current(&session.user_hash, &id)
+    if bridges.provisioner(&id).is_none() {
+        return Err(AppError::NotFound("No such bridge".to_string()));
+    }
+    let status = bridges
+        .status(&session.user_hash, &id)
         .ok_or_else(|| AppError::NotFound("No login in progress".to_string()))?;
-    Ok(Json(json!({ "login_id": login_id, "step": step })).into_response())
+    Ok(Json(status.to_json()).into_response())
 }
 
 /// `POST /api/chat/bridges/{id}/login/{login_id}/input`: the answer to a
@@ -371,4 +444,19 @@ pub async fn bridge_logout(
     let prov = bridges.provisioner(&id).ok_or_else(|| AppError::NotFound("No such bridge".to_string()))?;
     prov.logout(&mxid, &user_login_id).await.map_err(|e| login_error(LoginError::Bridge(e)))?;
     Ok(Json(json!({ "status": "ok" })).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unknown_rooms_are_not_found() {
+        // Never contacted: no room is known.
+        let client = Client::builder().homeserver_url("http://127.0.0.1:9").build().await.unwrap();
+        assert!(matches!(joined_room(&client, "!nope:chat.example.com"), Err(AppError::NotFound(_))));
+        assert!(matches!(joined_room(&client, "not a room"), Err(AppError::BadRequest(_))));
+        let resp = joined_room(&client, "!nope:chat.example.com").err().unwrap().into_response();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
 }

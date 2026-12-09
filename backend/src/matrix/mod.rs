@@ -24,6 +24,7 @@
 
 pub mod bridges;
 pub mod internal;
+pub mod rooms;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -33,17 +34,15 @@ use std::time::{Duration, Instant};
 use hkdf::Hkdf;
 use matrix_sdk::config::RequestConfig;
 use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings};
-use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
 use matrix_sdk::ruma::api::client::account::register;
-use matrix_sdk::ruma::api::client::state::get_state_events;
 use matrix_sdk::ruma::api::client::uiaa::{AuthData, RegistrationToken};
 use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk::ruma::events::room::member::{MembershipState, StrippedRoomMemberEvent};
 use matrix_sdk::ruma::events::room::message::{OriginalSyncRoomMessageEvent, RoomMessageEventContent};
-use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent, StateEventType};
+use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent};
 use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedRoomId, RoomId};
 use matrix_sdk::sync::Notification;
-use matrix_sdk::{Client, Room, SessionChange};
+use matrix_sdk::{Client, Room, RoomState, SessionChange};
 use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::SqliteStoreConfig;
 use matrix_sdk_ui::sync_service::SyncService;
@@ -54,6 +53,7 @@ use tokio::sync::{Mutex, Notify};
 
 use self::bridges::BridgeLogins;
 use self::internal::InternalConfig;
+use self::rooms::{RoomMeta, Throttle};
 use crate::realtime::events::{EventBus, MailEvent};
 use crate::secret_box::SecretBox;
 
@@ -62,8 +62,6 @@ const SESSION_FILE: &str = "session.bin";
 /// Internal mode: the account Rave registered, outside `matrix/` (which a
 /// disconnect removes).
 const ACCOUNT_FILE: &str = "matrix-account.bin";
-/// State event types that say which network a bridged room is on.
-const BRIDGE_STATE_TYPES: [&str; 2] = ["m.bridge", "uk.half-shot.bridge"];
 /// How often invites are looked over for bridge portals to join, besides
 /// when one arrives.
 const INVITE_SWEEP: Duration = Duration::from_secs(10);
@@ -77,6 +75,11 @@ const DEFAULT_MAX_CLIENTS: usize = 20;
 /// Connections per SDK store: the default is four per physical core, far
 /// more than one user's sync needs.
 const STORE_POOL: usize = 4;
+/// At most one `ChatRoomUpdate` per room this often.
+const ROOM_UPDATE_GAP: Duration = Duration::from_secs(1);
+/// How often the user's own bridge ghosts are looked up again, besides after
+/// a bridge login.
+const OWN_GHOSTS_REFRESH: Duration = Duration::from_secs(600);
 
 static GLOBAL: OnceLock<Arc<MatrixManager>> = OnceLock::new();
 
@@ -100,6 +103,15 @@ pub async fn init(data_dir: &str, event_bus: Arc<EventBus>) -> Result<(), String
         let bus = event_bus.clone();
         tokio::spawn(async move {
             while let Some(u) = updates.recv().await {
+                // A new network login: its ghost is the user from now on.
+                if u.step["type"] == "complete"
+                    && let Some(c) = match global() {
+                        Some(m) => m.get(&u.user).await,
+                        None => None,
+                    }
+                {
+                    c.refresh_own.notify_one();
+                }
                 bus.publish(&u.user, MailEvent::ChatBridgeLogin { bridge: u.bridge, login_id: u.login_id, step: u.step }).await;
             }
         });
@@ -159,12 +171,10 @@ pub struct UserClient {
     tasks: Vec<tokio::task::JoinHandle<()>>,
     started: Instant,
     pub stats: Arc<std::sync::Mutex<SyncStats>>,
-    /// The network of each room as its bridge state says (`None`: not
-    /// bridged), looked up once per run.
-    networks: std::sync::Mutex<HashMap<OwnedRoomId, Option<String>>>,
-    /// Internal mode: fetch room state from the homeserver when the synced
-    /// state has no bridge event (sliding sync does not ask for it).
-    fetch_bridge_state: bool,
+    /// Bridge state, own senders and summaries of the rooms.
+    pub meta: Arc<RoomMeta>,
+    /// Look the user's own bridge ghosts up again now.
+    refresh_own: Arc<Notify>,
 }
 
 /// What the spike measures about a client's first sync.
@@ -417,12 +427,16 @@ impl MatrixManager {
             }));
         }
 
+        let bots = self.bridges().map(|b| b.configs().map(|c| c.bot_mxid.clone()).collect()).unwrap_or_default();
+        let meta = Arc::new(RoomMeta::new(client.clone(), self.internal.is_some(), bots));
+        let refresh_own = Arc::new(Notify::new());
+
         // Every new message to the user's WebSocket.
         let connected_at = MilliSecondsSinceUnixEpoch::now();
         {
-            let (bus, user, stats) = (self.event_bus.clone(), user.to_string(), stats.clone());
+            let (bus, user, stats, meta) = (self.event_bus.clone(), user.to_string(), stats.clone(), meta.clone());
             client.add_event_handler(move |ev: OriginalSyncRoomMessageEvent, room: Room| {
-                let (bus, user, stats) = (bus.clone(), user.clone(), stats.clone());
+                let (bus, user, stats, meta) = (bus.clone(), user.clone(), stats.clone(), meta.clone());
                 async move {
                     stats.lock().unwrap().messages_seen += 1;
                     if ev.origin_server_ts < connected_at {
@@ -430,13 +444,21 @@ impl MatrixManager {
                     }
                     let latency = now_ms().saturating_sub(u64::from(ev.origin_server_ts.0));
                     tracing::info!(user = %short(&user), latency_ms = latency, event = %ev.event_id, "Matrix: chat_ws_event");
+                    let content = serde_json::to_value(&ev.content).unwrap_or_default();
+                    let (_, msgtype, formatted) = rooms::content_fields(&content);
+                    let sender = ev.sender.to_string();
                     bus.publish(
                         &user,
                         MailEvent::ChatMessage {
                             room: room.room_id().to_string(),
                             room_name: room.cached_display_name().map(|n| n.to_string()),
-                            sender: ev.sender.to_string(),
-                            body: ev.content.body().to_string(),
+                            sender_name: meta.sender_name(&room, &sender).await,
+                            own: meta.is_own(&sender),
+                            network: meta.network(&room).await,
+                            body: rooms::cap(ev.content.body(), rooms::MAX_BODY),
+                            formatted,
+                            msgtype: msgtype.unwrap_or_default(),
+                            sender,
                             event_id: ev.event_id.to_string(),
                             ts: u64::from(ev.origin_server_ts.0),
                         },
@@ -484,6 +506,74 @@ impl MatrixManager {
                         }
                         matrix_sdk_ui::sync_service::State::Running => delay = Duration::from_secs(5),
                         _ => {}
+                    }
+                }
+            }));
+        }
+
+        // A room's summary changed (last message, unread, name): to the
+        // user's WebSocket, at most once a second per room and only when
+        // what the chat list shows is different.
+        {
+            let mut notable = client.room_info_notable_update_receiver();
+            let (client, meta, bus, user) = (client.clone(), meta.clone(), self.event_bus.clone(), user.to_string());
+            tasks.push(tokio::spawn(async move {
+                let mut throttle = Throttle::new(ROOM_UPDATE_GAP);
+                let mut sent: HashMap<OwnedRoomId, serde_json::Value> = HashMap::new();
+                let mut tick = tokio::time::interval(Duration::from_millis(250));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    tokio::select! {
+                        u = notable.recv() => match u {
+                            Ok(u) => throttle.mark(u.room_id),
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                                for r in client.joined_rooms() {
+                                    throttle.mark(r.room_id().to_owned());
+                                }
+                            }
+                            Err(_) => return,
+                        },
+                        _ = tick.tick() => {
+                            for id in throttle.due(Instant::now()) {
+                                let Some(room) = client.get_room(&id) else { continue };
+                                if room.state() != RoomState::Joined {
+                                    continue;
+                                }
+                                let summary = meta.summary(&room).await;
+                                if sent.get(&id) == Some(&summary) {
+                                    continue;
+                                }
+                                sent.insert(id, summary.clone());
+                                bus.publish(&user, MailEvent::ChatRoomUpdate { room: summary }).await;
+                            }
+                        }
+                    }
+                }
+            }));
+        }
+
+        // Internal mode: the bridge ghosts of the user's own network
+        // accounts (their messages from the phone are the user's own).
+        if let (Some(bridges), Some(cfg)) = (self.bridges().cloned(), self.internal.as_ref())
+            && bridges.configs().next().is_some()
+        {
+            let (client, meta, wake, server) = (client.clone(), meta.clone(), refresh_own.clone(), cfg.server_name.clone());
+            tasks.push(tokio::spawn(async move {
+                loop {
+                    if let Some(mxid) = client.user_id().map(|u| u.to_string()) {
+                        let mut ghosts = HashSet::new();
+                        for b in bridges.configs() {
+                            let Some(p) = bridges.provisioner(&b.id) else { continue };
+                            match p.whoami(&mxid).await {
+                                Ok(w) => ghosts.extend(bridges::own_ghosts(b, &w, &server)),
+                                Err(e) => tracing::debug!(bridge = %b.id, error = %e, "Matrix: whoami for own ghosts"),
+                            }
+                        }
+                        meta.set_own_ghosts(ghosts);
+                    }
+                    tokio::select! {
+                        _ = wake.notified() => {}
+                        _ = tokio::time::sleep(OWN_GHOSTS_REFRESH) => {}
                     }
                 }
             }));
@@ -563,8 +653,8 @@ impl MatrixManager {
                 tasks,
                 started,
                 stats,
-                networks: std::sync::Mutex::new(HashMap::new()),
-                fetch_bridge_state: self.internal.is_some(),
+                meta,
+                refresh_own,
             }),
         );
         tracing::info!(user = %short(user), running = clients.len(), "Matrix: client started");
@@ -697,16 +787,6 @@ async fn join_bridge_invites(client: &Client, bridges: &BridgeLogins, user: &str
     }
 }
 
-/// The network in a bridge state event's content (`protocol.id`).
-fn bridge_network(event_json: &str) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(event_json).ok()?;
-    let t = v["type"].as_str()?;
-    if !BRIDGE_STATE_TYPES.contains(&t) {
-        return None;
-    }
-    v["content"]["protocol"]["id"].as_str().filter(|s| !s.is_empty()).map(str::to_string)
-}
-
 #[derive(serde::Serialize, serde::Deserialize)]
 struct StoredSession {
     session: MatrixSession,
@@ -723,39 +803,6 @@ impl UserClient {
         let t = Arc::new(room.timeline().await.map_err(|e| e.to_string())?);
         self.timelines.lock().await.insert(room_id.to_owned(), t.clone());
         Ok(t)
-    }
-
-    /// The network a room is bridged to (`m.bridge` `protocol.id`, e.g.
-    /// `whatsapp`), or `None`. From the synced state, else (internal mode)
-    /// from the homeserver; remembered for the run.
-    pub async fn network(&self, room: &Room) -> Option<String> {
-        if let Some(n) = self.networks.lock().unwrap().get(room.room_id()) {
-            return n.clone();
-        }
-        let mut found = None;
-        for t in BRIDGE_STATE_TYPES {
-            for raw in room.get_state_events(StateEventType::from(t)).await.unwrap_or_default() {
-                let json = match &raw {
-                    RawAnySyncOrStrippedState::Sync(r) => r.json().get(),
-                    RawAnySyncOrStrippedState::Stripped(r) => r.json().get(),
-                };
-                found = found.or_else(|| bridge_network(json));
-            }
-        }
-        let mut known = found.is_some() || !self.fetch_bridge_state;
-        if found.is_none() && self.fetch_bridge_state {
-            match self.client.send(get_state_events::v3::Request::new(room.room_id().to_owned())).await {
-                Ok(resp) => {
-                    found = resp.room_state.iter().find_map(|r| bridge_network(r.json().get()));
-                    known = true;
-                }
-                Err(e) => tracing::debug!(error = %e, "Matrix: room state for the network"),
-            }
-        }
-        if known {
-            self.networks.lock().unwrap().insert(room.room_id().to_owned(), found.clone());
-        }
-        found
     }
 
     pub async fn send_text(&self, room_id: &RoomId, body: &str) -> Result<(), String> {
@@ -812,17 +859,6 @@ async fn notify(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn network_from_bridge_state() {
-        let ev = r#"{"type":"m.bridge","state_key":"net.example://whatsapp/1","content":{"protocol":{"id":"whatsapp","displayname":"WhatsApp"}}}"#;
-        assert_eq!(bridge_network(ev).as_deref(), Some("whatsapp"));
-        let old = r#"{"type":"uk.half-shot.bridge","content":{"protocol":{"id":"signal"}}}"#;
-        assert_eq!(bridge_network(old).as_deref(), Some("signal"));
-        assert_eq!(bridge_network(r#"{"type":"m.room.name","content":{"protocol":{"id":"x"}}}"#), None);
-        assert_eq!(bridge_network(r#"{"type":"m.bridge","content":{}}"#), None);
-        assert_eq!(bridge_network("nope"), None);
-    }
 
     #[test]
     fn passwords_are_random_and_long() {

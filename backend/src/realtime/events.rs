@@ -56,10 +56,27 @@ pub enum MailEvent {
         room: String,
         room_name: Option<String>,
         sender: String,
+        /// The sender's display name in the room, else `sender`.
+        sender_name: String,
+        /// Sent by the user (here, or from their phone through a bridge).
+        own: bool,
+        /// The bridged network (`whatsapp`, ...), `None` for Matrix.
+        network: Option<String>,
+        /// Plain text, always set.
         body: String,
+        /// HTML (`org.matrix.custom.html`) as sent, unsanitized.
+        formatted: Option<String>,
+        msgtype: String,
         event_id: String,
         /// The homeserver's timestamp, ms.
         ts: u64,
+    },
+    /// What the chat list shows of a room changed (last message, unread,
+    /// name): the room as `GET /api/chat/rooms` lists it. At most one per
+    /// room and second (feature `matrix`).
+    #[cfg(feature = "matrix")]
+    ChatRoomUpdate {
+        room: serde_json::Value,
     },
     /// A bridge login moved on (feature `matrix`, internal mode): a new QR or
     /// pairing code to show, a step that wants input, `complete`, or

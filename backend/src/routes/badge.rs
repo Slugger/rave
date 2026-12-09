@@ -175,7 +175,7 @@ struct BadgeStream {
 }
 
 enum Wake {
-    Mail(Result<MailEvent, RecvError>),
+    Mail(Result<(), RecvError>),
     Revoked(Result<String, RecvError>),
     Tick,
 }
@@ -195,7 +195,7 @@ impl BadgeStream {
         loop {
             let events = self.events.as_mut()?;
             let wake = tokio::select! {
-                e = events.recv() => Wake::Mail(e),
+                e = events.recv() => Wake::Mail(e.map(drop)),
                 r = self.revocations.recv() => Wake::Revoked(r),
                 _ = self.tick.tick() => Wake::Tick,
             };

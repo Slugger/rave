@@ -27,6 +27,8 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The step types a browser may submit.
 const INPUT_STEPS: [&str; 2] = ["user_input", "cookies"];
+/// How long the outcome of an ended login is kept for `GET …/login`.
+pub const FINISHED_RETENTION: Duration = Duration::from_secs(600);
 
 /// One bridge as `bridges.json` lists it.
 #[derive(Clone, Deserialize)]
@@ -64,6 +66,21 @@ impl BridgeConfig {
         let ghost = local(&self.ghost_prefix);
         localpart == local(&self.bot_mxid) || (!ghost.is_empty() && localpart.starts_with(&ghost))
     }
+}
+
+/// The bridge ghosts of the user's own network logins (from whoami): the
+/// bridges name a login and its ghost after the same network user ID.
+pub fn own_ghosts(cfg: &BridgeConfig, whoami: &Value, server_name: &str) -> Vec<String> {
+    whoami["logins"]
+        .as_array()
+        .map(|logins| {
+            logins
+                .iter()
+                .filter_map(|l| l["id"].as_str().filter(|id| !id.is_empty()))
+                .map(|id| format!("{}{}:{server_name}", cfg.ghost_prefix, id.to_lowercase()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Parse and check `bridges.json`.
@@ -267,10 +284,63 @@ impl Active {
 
 type Key = (String, String);
 
+/// How a login ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Complete,
+    Error,
+    Cancelled,
+}
+
+impl Outcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Outcome::Complete => "complete",
+            Outcome::Error => "error",
+            Outcome::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// An ended login, kept for [`FINISHED_RETENTION`].
+struct Finished {
+    login_id: String,
+    outcome: Outcome,
+    /// The last step, or the error as a step (`{type: "error", ...}`).
+    step: Value,
+    /// When it ended, ms since the epoch.
+    at_ms: u64,
+    at: std::time::Instant,
+}
+
+/// A login's state for `GET …/login`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LoginStatus {
+    Running { login_id: String, step: Value },
+    Finished { login_id: String, outcome: Outcome, step: Value, at_ms: u64 },
+}
+
+impl LoginStatus {
+    pub fn to_json(&self) -> Value {
+        match self {
+            LoginStatus::Running { login_id, step } => json!({ "login_id": login_id, "step": step }),
+            LoginStatus::Finished { login_id, outcome, step, at_ms } => json!({
+                "login_id": login_id,
+                "finished": { "result": outcome.as_str(), "step": step, "at": at_ms },
+            }),
+        }
+    }
+}
+
+fn epoch_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
 /// The configured bridges and the logins running on them.
 pub struct BridgeLogins {
     bridges: Vec<Bridge>,
     active: Mutex<HashMap<Key, Active>>,
+    finished: Mutex<HashMap<Key, Finished>>,
     generation: AtomicU64,
     updates: mpsc::UnboundedSender<LoginUpdate>,
 }
@@ -309,7 +379,7 @@ impl BridgeLogins {
             .collect::<Result<Vec<_>, String>>()?;
         let (tx, rx) = mpsc::unbounded_channel();
         Ok((
-            Arc::new(Self { bridges, active: Mutex::new(HashMap::new()), generation: AtomicU64::new(0), updates: tx }),
+            Arc::new(Self { bridges, active: Mutex::new(HashMap::new()), finished: Mutex::new(HashMap::new()), generation: AtomicU64::new(0), updates: tx }),
             rx,
         ))
     }
@@ -337,6 +407,33 @@ impl BridgeLogins {
         active.get(&(user.to_string(), bridge.to_string())).map(|a| (a.login_id.clone(), a.step.clone()))
     }
 
+    /// The login in progress, else how the last one ended if that was less
+    /// than [`FINISHED_RETENTION`] before `now`.
+    pub fn status_at(&self, user: &str, bridge: &str, now: std::time::Instant) -> Option<LoginStatus> {
+        if let Some((login_id, step)) = self.current(user, bridge) {
+            return Some(LoginStatus::Running { login_id, step });
+        }
+        let key = (user.to_string(), bridge.to_string());
+        let mut finished = self.finished.lock().unwrap();
+        finished.retain(|_, f| now.saturating_duration_since(f.at) < FINISHED_RETENTION);
+        finished.get(&key).map(|f| LoginStatus::Finished {
+            login_id: f.login_id.clone(),
+            outcome: f.outcome,
+            step: f.step.clone(),
+            at_ms: f.at_ms,
+        })
+    }
+
+    pub fn status(&self, user: &str, bridge: &str) -> Option<LoginStatus> {
+        self.status_at(user, bridge, std::time::Instant::now())
+    }
+
+    /// Note how a login ended.
+    fn finish(&self, user: &str, bridge: &str, login_id: &str, outcome: Outcome, step: Value) {
+        let f = Finished { login_id: login_id.to_string(), outcome, step, at_ms: epoch_ms(), at: std::time::Instant::now() };
+        self.finished.lock().unwrap().insert((user.to_string(), bridge.to_string()), f);
+    }
+
     /// Start a login with `flow`, cancelling one already in progress. Returns
     /// the first step (with `login_id`); a `display_and_wait` step is then
     /// held open in the background.
@@ -358,7 +455,10 @@ impl BridgeLogins {
         let mut a = Active { login_id: login_id.clone(), mxid: mxid.to_string(), step: step.clone(), generation, poller: None };
         self.after_step(&mut a, user, bridge);
         if step_type(&step) != "complete" {
-            active.insert(key, a);
+            active.insert(key.clone(), a);
+            self.finished.lock().unwrap().remove(&key);
+        } else {
+            self.finish(user, bridge, &login_id, Outcome::Complete, step.clone());
         }
         Ok(step)
     }
@@ -387,6 +487,7 @@ impl BridgeLogins {
                 self.after_step(a, user, bridge);
                 if step_type(&step) == "complete" {
                     active.remove(&key);
+                    self.finish(user, bridge, login_id, Outcome::Complete, step.clone());
                 }
                 Ok(step)
             }
@@ -426,6 +527,7 @@ impl BridgeLogins {
             tracing::debug!(bridge, error = %e, "Bridge login cancel");
         }
         a.stop_poller();
+        self.finish(user, bridge, &a.login_id, Outcome::Cancelled, a.step.clone());
         tracing::info!(bridge, "Bridge login cancelled");
     }
 
@@ -458,6 +560,8 @@ impl BridgeLogins {
                 Err(e) => {
                     tracing::info!(bridge, error = %e, "Bridge login ended");
                     active.remove(&key);
+                    drop(active);
+                    self.finish(&user, &bridge, &login_id, Outcome::Error, e.as_step());
                     self.publish(&user, &bridge, &login_id, e.as_step());
                     return;
                 }
@@ -469,11 +573,15 @@ impl BridgeLogins {
             if kind != "display_and_wait" {
                 a.poller = None;
             }
-            if kind == "complete" {
+            let complete = kind == "complete";
+            if complete {
                 tracing::info!(bridge, "Bridge login complete");
                 active.remove(&key);
             }
             drop(active);
+            if complete {
+                self.finish(&user, &bridge, &login_id, Outcome::Complete, step.clone());
+            }
             self.publish(&user, &bridge, &login_id, step.clone());
             if kind != "display_and_wait" {
                 return;
@@ -563,6 +671,8 @@ mod tests {
         /// then hang.
         refreshes: usize,
         refresh_after: Duration,
+        /// After the refreshes, end the login with an error instead of hanging.
+        fail: bool,
     }
 
     #[derive(Deserialize)]
@@ -621,6 +731,10 @@ mod tests {
                         "display_and_wait" => {
                             let mut guard = DropGuard(m.clone(), false);
                             let n = m.waits.load(Ordering::SeqCst);
+                            if n >= m.refreshes && m.fail {
+                                guard.1 = true;
+                                return Err((StatusCode::BAD_REQUEST, Json(json!({"errcode": "FI.MAU.LOGIN_TIMEOUT", "error": "timed out"}))));
+                            }
                             if n >= m.refreshes {
                                 // Hang until the client gives up.
                                 std::future::pending::<()>().await;
@@ -725,6 +839,57 @@ mod tests {
         assert_eq!(m.dropped.load(Ordering::SeqCst), 1);
         assert!(logins.current("u1", "whatsapp").is_none());
         assert!(rx.try_recv().is_err(), "nothing published after a cancel");
+        // The outcome is kept for a while, then forgotten.
+        let s = logins.status("u1", "whatsapp").unwrap();
+        assert!(matches!(&s, LoginStatus::Finished { login_id, outcome: Outcome::Cancelled, step, .. }
+            if login_id == "L1" && step["display_and_wait"]["data"] == "qr-3"));
+        assert_eq!(s.to_json()["finished"]["result"], "cancelled");
+        let later = std::time::Instant::now() + FINISHED_RETENTION + Duration::from_secs(1);
+        assert!(logins.status_at("u1", "whatsapp", later).is_none());
+        assert!(logins.status("u1", "whatsapp").is_none());
+        assert!(logins.status("u2", "whatsapp").is_none());
+    }
+
+    #[tokio::test]
+    async fn login_outcomes_are_kept() {
+        // Running, then an error from the bridge ends it.
+        let m = Arc::new(Mock { refreshes: 1, refresh_after: Duration::from_millis(50), fail: true, ..Default::default() });
+        let (logins, mut rx) = setup(m.clone()).await;
+        assert!(logins.status("u1", "whatsapp").is_none(), "none before any login");
+        logins.start("u1", ALICE, "whatsapp", "qr").await.unwrap();
+        let running = logins.status("u1", "whatsapp").unwrap().to_json();
+        assert_eq!((running["login_id"].as_str(), running["step"]["type"].as_str()), (Some("L1"), Some("display_and_wait")));
+        assert!(running.get("finished").is_none());
+        assert_eq!(next(&mut rx).await.step["display_and_wait"]["data"], "qr-1");
+        let err = next(&mut rx).await;
+        assert_eq!(err.step["type"], "error");
+        let j = logins.status("u1", "whatsapp").unwrap().to_json();
+        assert_eq!(j["login_id"], "L1");
+        assert_eq!(j["finished"]["result"], "error");
+        assert_eq!(j["finished"]["step"]["errcode"], "FI.MAU.LOGIN_TIMEOUT");
+        assert!(j["finished"]["at"].as_u64().unwrap() > 0);
+        assert!(j.get("step").is_none());
+        // A new login replaces the old outcome.
+        logins.start("u1", ALICE, "whatsapp", "phone").await.unwrap();
+        assert!(matches!(logins.status("u1", "whatsapp"), Some(LoginStatus::Running { .. })));
+
+        // Complete.
+        let m = Arc::new(Mock { refreshes: 1, refresh_after: Duration::from_millis(50), ..Default::default() });
+        let (logins, mut rx) = setup(m).await;
+        logins.start("u1", ALICE, "whatsapp", "phone").await.unwrap();
+        logins.input("u1", "whatsapp", "L2", &json!({"phone_number": "+46700000000"})).await.unwrap();
+        assert_eq!(next(&mut rx).await.step["type"], "complete");
+        let j = logins.status("u1", "whatsapp").unwrap().to_json();
+        assert_eq!((j["login_id"].as_str(), j["finished"]["result"].as_str()), (Some("L2"), Some("complete")));
+        assert_eq!(j["finished"]["step"]["complete"]["user_login_id"], "46700000000");
+    }
+
+    #[test]
+    fn own_ghosts_from_whoami() {
+        let cfg = parse_bridges(&bridges_json("http://w:1")).unwrap().remove(0);
+        let w = json!({"logins": [{"id": "46700000000"}, {"id": ""}, {"name": "x"}]});
+        assert_eq!(own_ghosts(&cfg, &w, "chat.example.com"), vec!["@whatsapp_46700000000:chat.example.com"]);
+        assert!(own_ghosts(&cfg, &json!({}), "chat.example.com").is_empty());
     }
 
     #[tokio::test]
