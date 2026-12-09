@@ -312,39 +312,41 @@ impl MatrixManager {
             .map_err(|e| format!("sync service: {e}"))?;
         sync.start().await;
 
-        // Spike measurements: first sync.
+        // Spike measurements: first sync (polled; the state may change before
+        // a subscriber sees it).
         {
             let (state, rls, stats, user) = (sync.state(), sync.room_list_service(), stats.clone(), user.to_string());
             tasks.push(tokio::spawn(async move {
-                let mut state = state;
-                let mut ran = false;
-                let mut list = rls.all_rooms().await.ok();
-                let mut loading = list.as_ref().map(|l| l.loading_state());
+                let list = rls.all_rooms().await.ok();
+                let loading = list.as_ref().map(|l| l.loading_state());
+                let mut last_state = None;
+                let mut tick = tokio::time::interval(Duration::from_millis(200));
                 loop {
-                    tokio::select! {
-                        s = state.next() => {
-                            let Some(s) = s else { break };
-                            tracing::info!(user = %short(&user), state = ?s, "Matrix: sync state");
-                            if !ran && matches!(s, matrix_sdk_ui::sync_service::State::Running) {
-                                ran = true;
-                                stats.lock().unwrap().first_running_ms = Some(started.elapsed().as_millis() as u64);
-                            }
-                        }
-                        l = async { match loading.as_mut() { Some(l) => l.next().await, None => std::future::pending().await } } => {
-                            let Some(l) = l else { loading = None; continue };
-                            if let matrix_sdk_ui::room_list_service::RoomListLoadingState::Loaded { maximum_number_of_rooms } = l {
-                                let rooms = rls.client().joined_rooms().len();
-                                let mut st = stats.lock().unwrap();
-                                st.rooms = rooms;
-                                if st.all_rooms_ms.is_none() && maximum_number_of_rooms.is_some_and(|m| rooms as u32 >= m) {
-                                    st.all_rooms_ms = Some(started.elapsed().as_millis() as u64);
-                                    tracing::info!(user = %short(&user), rooms, ms = st.all_rooms_ms, "Matrix: all rooms loaded");
-                                }
-                            }
-                        }
+                    tick.tick().await;
+                    let s = state.get();
+                    if last_state.as_ref() != Some(&format!("{s:?}")) {
+                        tracing::info!(user = %short(&user), state = ?s, "Matrix: sync state");
+                        last_state = Some(format!("{s:?}"));
+                    }
+                    let max = match loading.as_ref().map(|l| l.get()) {
+                        Some(matrix_sdk_ui::room_list_service::RoomListLoadingState::Loaded { maximum_number_of_rooms }) => maximum_number_of_rooms,
+                        _ => None,
+                    };
+                    let rooms = rls.client().joined_rooms().len();
+                    let mut st = stats.lock().unwrap();
+                    st.rooms = rooms;
+                    if st.first_running_ms.is_none() && matches!(s, matrix_sdk_ui::sync_service::State::Running) {
+                        st.first_running_ms = Some(started.elapsed().as_millis() as u64);
+                    }
+                    if st.all_rooms_ms.is_none() && max.is_some_and(|m| rooms as u32 >= m) {
+                        st.all_rooms_ms = Some(started.elapsed().as_millis() as u64);
+                        tracing::info!(user = %short(&user), rooms, ms = st.all_rooms_ms, "Matrix: all rooms loaded");
+                    }
+                    if st.all_rooms_ms.is_some() && st.first_running_ms.is_some() {
+                        break;
                     }
                 }
-                drop(list.take());
+                drop(list);
             }));
         }
 

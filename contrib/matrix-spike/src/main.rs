@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use matrix_sdk::attachment::AttachmentConfig;
 use matrix_sdk::config::SyncSettings;
+use matrix_sdk::ruma::api::client::uiaa;
 use matrix_sdk::ruma::api::client::room::create_room::v3::{Request as CreateRoom, RoomPreset};
 use matrix_sdk::ruma::events::room::encryption::RoomEncryptionEventContent;
 use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
@@ -78,6 +79,16 @@ async fn seed(hs: &str, out: PathBuf) -> Result<()> {
     let t0 = Instant::now();
     let alice = login(hs, "alice", Some(out.join("store-alice")), "Element (simulated)").await?;
     alice.sync_once(SyncSettings::default()).await?;
+    // As Element does: cross-signing first (Synapse may ask for the password).
+    if let Err(e) = alice.encryption().bootstrap_cross_signing(None).await {
+        let Some(r) = e.as_uiaa_response() else { return Err(e.into()) };
+        let mut pw = uiaa::Password::new(
+            uiaa::UserIdentifier::Matrix(uiaa::MatrixUserIdentifier::new("alice".to_owned())),
+            "testpass-alice".to_owned(),
+        );
+        pw.session = r.session.clone();
+        alice.encryption().bootstrap_cross_signing(Some(uiaa::AuthData::Password(pw))).await?;
+    }
     let key = alice.encryption().recovery().enable().wait_for_backups_to_upload().await?;
     std::fs::write(out.join("alice.recovery"), &key)?;
     #[cfg(unix)]
