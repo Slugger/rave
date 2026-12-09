@@ -20,6 +20,16 @@ version may change configuration or behaviour. Details of each change are in
   `connect-src` allows `blob:` for them); HTML and XML files only as downloads, as they would run
   in Rave's origin, and an SVG from a `data:` URL.
 
+- **Chat (experimental, `matrix` builds): connect your own Matrix account** on another homeserver
+  next to the internal one, in Settings → Chat → Your Matrix account: with the server's own
+  sign-in page (OAuth, back to `/api/chat/connect/oauth/callback`), a code shown in Rave and
+  entered on another device, or a password. Its rooms join the chat list with the homeserver
+  beside them; invitations can be accepted or declined; end-to-end encryption is opened with the
+  recovery key or by comparing emoji with another of your devices. Disconnecting signs the
+  device out and deletes its keys here. `MATRIX_EXTERNAL=off` turns it off;
+  `MATRIX_PUBLIC_URL` and `MATRIX_ALLOWED_PRIVATE_HOSTS` in
+  [configuration](docs/configuration.md).
+
 ### Changed
 
 - The SQLite built into the server is 3.54.1 (was 3.49.1; rusqlite 0.41, refinery 0.10). Existing
