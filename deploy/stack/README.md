@@ -828,7 +828,11 @@ then `docker compose up -d`. Four services start:
   Rave and the bridges reach it at `http://matrix:8008` on the `chat` network, which has no way
   out. The bridges are registered at its start (`admin_execute`), and on the very first start an
   admin account `@_rave_admin:chat.internal` is created, so no Rave user becomes the server's
-  admin (its password is in `chat-config`, `secrets/admin_password`).
+  admin (its password is in `chat-config`, `secrets/admin_password`). One more appservice,
+  `doublepuppet` (no URL, a non-exclusive namespace over all `chat.internal` users), gives the
+  bridges a token to send as the user themselves (double puppeting): what someone writes on their
+  phone shows as their own message, not as a message from their phone number. Only the bridges
+  get its token.
 - `mautrix-whatsapp`, `mautrix-signal`: the bridges, on `chat` and on `chat-out` (their way out to
   WhatsApp and Signal). Every `chat.internal` user may use them; Rave signs people in through
   their provisioning API (QR code, or a pairing code for WhatsApp). Portals are not encrypted:

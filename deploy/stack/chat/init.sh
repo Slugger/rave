@@ -44,7 +44,36 @@ esc_domain=$(printf '%s' "$SERVER_NAME" | sed 's/\./\\./g')
 registration_token=$(secret registration_token)
 admin_password=$(secret admin_password)
 
-admin_cmds=""
+# Double puppeting: one more appservice, without a URL (the homeserver sends
+# it nothing), whose token may act as any user of this server. The bridges
+# use it to send what someone writes on their phone as that person's own
+# Matrix account instead of as their ghost (mautrix "automatic double
+# puppeting", double_puppet.secrets). Not exclusive: users still register
+# normally. Only the bridges get the token (bridge.env).
+dp_as_token=$(secret doublepuppet_as_token)
+dp_hs_token=$(secret doublepuppet_hs_token)
+dp_sender=$(secret doublepuppet_sender | tr 'A-Z' 'a-z')
+mkdir -p "$CFG/doublepuppet"
+put "$CFG/doublepuppet/registration.yaml" <<EOF
+id: doublepuppet
+url: null
+as_token: $dp_as_token
+hs_token: $dp_hs_token
+sender_localpart: $dp_sender
+rate_limited: false
+namespaces:
+  users:
+  - regex: '^@.*:${esc_domain}\$'
+    exclusive: false
+  aliases: []
+  rooms: []
+EOF
+
+admin_cmds="'''appservices register
+\`\`\`
+$(cat "$CFG/doublepuppet/registration.yaml")
+\`\`\`''',
+"
 bridges_json=""
 for b in $BRIDGES; do
   id=${b%%:*}
@@ -85,6 +114,7 @@ PORT='$port'
 AS_TOKEN='$as_token'
 HS_TOKEN='$hs_token'
 SHARED_SECRET='$shared'
+DOUBLE_PUPPET_TOKEN='$dp_as_token'
 EOF
 
   # Registering an appservice again with the same id replaces it, so this

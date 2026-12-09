@@ -6,13 +6,15 @@
 set -eu
 : "${BRIDGE:?}"
 . "/chat-config/$BRIDGE/bridge.env"
-export BRIDGE SERVER_NAME PORT AS_TOKEN HS_TOKEN SHARED_SECRET
+export BRIDGE SERVER_NAME PORT AS_TOKEN HS_TOKEN SHARED_SECRET DOUBLE_PUPPET_TOKEN
 
 cp "/chat-config/$BRIDGE/registration.yaml" /data/registration.yaml
 [ -f /data/config.yaml ] || "/usr/bin/mautrix-$BRIDGE" -e -c /data/config.yaml
 
 # Applied on every start. The bot gets no avatar: its default one is on
-# another server, which this homeserver cannot reach.
+# another server, which this homeserver cannot reach. Double puppeting uses
+# the token of chat/init.sh's "doublepuppet" appservice: what a user sends
+# from their phone appears as sent by their own Matrix account.
 yq -I4 e -i '
   .homeserver.address = "http://matrix:8008" |
   .homeserver.domain = strenv(SERVER_NAME) |
@@ -36,6 +38,7 @@ yq -I4 e -i '
   .encryption.require = false |
   .double_puppet.servers = {} |
   .double_puppet.secrets = {} |
+  .double_puppet.secrets[strenv(SERVER_NAME)] = "as_token:" + strenv(DOUBLE_PUPPET_TOKEN) |
   .logging.min_level = "info" |
   .logging.writers = [{"type": "stdout", "format": "pretty"}] |
   .backfill.enabled = true |
