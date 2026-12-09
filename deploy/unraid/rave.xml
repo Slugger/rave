@@ -1,0 +1,47 @@
+<?xml version="1.0"?>
+<!--
+  Rave for Unraid: the all-in-one image (Rave + Dovecot), docs/unraid.md.
+  Every field is an environment variable, a port or the one data path; an
+  empty field means "the default" (the image treats VAR="" as unset).
+-->
+<Container version="2">
+  <Name>Rave</Name>
+  <Repository>ghcr.io/henrikekblad/rave-aio:latest</Repository>
+  <Registry>https://github.com/henrikekblad/rave/pkgs/container/rave-aio</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/henrikekblad/rave/issues</Support>
+  <Project>https://rave.sensnology.se</Project>
+  <ReadMe>https://rave.sensnology.se/docs/unraid</ReadMe>
+  <Overview>Rave is a fast self-hosted webmail that collects the mail of your Gmail, Outlook.com, work and other accounts into a mailbox of your own. It runs your filters on everything, sends each reply through the account it belongs to, and searches all of it. Threads, tags, snooze, scheduled send, a calendar with CalDAV and Google sync, keyboard shortcuts and an installable app for phones and desktops. Several people can each have their own mailbox.[br][br]This container has Rave and its mailbox store (Dovecot) in one. All data is in the one Data folder. There is no mail server facing the internet: Rave fetches from your existing accounts and sends through their SMTP servers.[br][br][b]First start:[/b] open the WebUI. It asks for a setup code, which Rave prints in the container's log (the Docker tab, the Rave icon, Logs) between the lines "Rave first-run setup". Create the first administrator there; no default password.[br][br][b]Attachment search[/b] (text inside PDF and Office files) needs Apache Tika: install the apache/tika container too and set Tika URL. Without it everything else works, and when you add it later the mail you already have is read by itself.</Overview>
+  <Category>Productivity: Network:Web Tools:</Category>
+  <WebUI>http://[IP]:[PORT:3001]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/henrikekblad/rave/main/deploy/unraid/rave.xml</TemplateURL>
+  <Icon>https://rave.sensnology.se/apple-touch-icon.png</Icon>
+  <ExtraParams>--restart=unless-stopped --stop-timeout=20</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>Optional: the apache/tika container for searching inside attachments (see Tika URL).</Requires>
+  <Config Name="Web UI port" Target="3001" Default="3011" Mode="tcp" Description="The web app, over plain http on your LAN. For use outside your home put an HTTPS reverse proxy in front (Nginx Proxy Manager, SWAG, Caddy) and set Trusted proxies." Type="Port" Display="always" Required="true" Mask="false">3011</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/rave" Mode="rw" Description="Everything Rave keeps: rave/ (settings, search index, the keys that decrypt connected accounts), mail/ (the mailboxes, Maildir), auth/ (the user list), ssl/ (the IMAPS certificate). Back it up as privately as the mail. A pool path such as /mnt/cache/appdata/rave is faster for the databases and the mail index." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/rave</Config>
+  <Config Name="Tika URL" Target="TIKA_URL" Default="" Mode="" Description="Optional. The Apache Tika server that reads PDF and Office attachments for search, e.g. http://192.168.1.10:9998 (the apache/tika container's port). Empty: attachment names are searchable, their contents not. Mail you already have is read once you set it." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Administrators" Target="RAVE_ADMINS" Default="" Mode="" Description="Optional. Administrator logins, comma-separated. Empty: the login made on the first-run page is the administrator." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Trusted proxies" Target="TRUSTED_PROXIES" Default="" Mode="" Description="Empty unless an HTTPS reverse proxy is in front; then only that proxy's address (e.g. 192.168.1.5, or 172.17.0.1 for a proxy container on this server's bridge network). Every address listed can claim to be any client." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Built-in mail server" Target="RAVE_BUILTIN_IMAP" Default="auto|on|off" Mode="" Description="auto: the built-in Dovecot holds the mailboxes unless IMAP server is set. off: Rave alone, in front of your own IMAP server (IMAP server required). on: always the built-in one." Type="Variable" Display="always" Required="false" Mask="false">auto</Config>
+  <Config Name="IMAP server" Target="IMAP_HOST" Default="" Mode="" Description="Only for your own mail server: its host name, e.g. mail.example.com. Setting it turns the built-in mail server off (with auto). Then also set IMAP port, SMTP server and SMTP port as your server needs (see docs/configuration.md)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="IMAP port" Target="IMAP_PORT" Default="" Mode="" Description="With IMAP server: its port. Empty: 993 (TLS)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="SMTP server" Target="SMTP_HOST" Default="" Mode="" Description="With IMAP server: the SMTP server to send through, e.g. mail.example.com. Not used with the built-in mail server (mail leaves through each connected account)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="SMTP port" Target="SMTP_PORT" Default="" Mode="" Description="With SMTP server: its port. Empty: 587." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Admins need two-step verification" Target="RAVE_ADMIN_REQUIRE_2FA" Default="true|false" Mode="" Description="true: an administrator sets up an authenticator app (Settings, My account, Security) before Administration opens. false only if Rave is reachable on your LAN alone." Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
+  <Config Name="Mail files owner UID" Target="MAIL_UID" Default="99" Mode="" Description="Owner of the files in mail/ (99 = nobody, Unraid's usual). Change only before the first start." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="Mail files owner GID" Target="MAIL_GID" Default="100" Mode="" Description="Group of the files in mail/ (100 = users)." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="Passkey domain" Target="WEBAUTHN_RP_ID" Default="" Mode="" Description="Optional, for passkeys behind HTTPS: the host name, e.g. mail.example.com. Set Passkey origin too." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Passkey origin" Target="WEBAUTHN_RP_ORIGIN" Default="" Mode="" Description="Optional, with Passkey domain: https://mail.example.com. Makes every cookie Secure: sign in through that address from then on." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Secure cookies" Target="COOKIE_SECURE" Default="auto|true|false" Mode="" Description="auto: Secure over https, plain over http on the LAN. true: always (no sign-in over plain http)." Type="Variable" Display="advanced" Required="false" Mask="false">auto</Config>
+  <Config Name="Log level" Target="RUST_LOG" Default="info,tantivy=warn,async_imap=warn" Mode="" Description="Rave's log filter." Type="Variable" Display="advanced" Required="false" Mask="false">info,tantivy=warn,async_imap=warn</Config>
+</Container>
