@@ -32,6 +32,18 @@ const MAX_BACKOFF: Duration = Duration::from_secs(600);
 const AUTH_RETRY: Duration = Duration::from_secs(30 * 60);
 /// Daily, the first a day after the setting was saved (time to preview).
 const CLEANUP_EVERY: i64 = 24 * 3600;
+/// After a run that stopped at `cleanup::MAX_PER_RUN`: the rest an hour later,
+/// so a large archive is worked off in hours, not weeks.
+const CLEANUP_CAPPED_AGAIN: i64 = 3600;
+
+/// Whether the cleanup at the source is due: a day after the last run (or
+/// after the setting was saved), an hour when the last run was capped.
+fn cleanup_due(now: i64, last_at: Option<i64>, last_moved: Option<u32>, updated_at: i64) -> bool {
+    let since = last_at.unwrap_or(0).max(updated_at);
+    let capped = last_at.is_some_and(|at| at >= updated_at)
+        && last_moved.is_some_and(|m| m as usize >= super::cleanup::MAX_PER_RUN);
+    now - since >= if capped { CLEANUP_CAPPED_AGAIN } else { CLEANUP_EVERY }
+}
 
 struct AccountTasks {
     /// The account's `updated_at` the tasks were started with.
@@ -180,7 +192,7 @@ impl FetchService {
                 self.spawn_backfill(user_hash, account.id);
             }
             if let Some(days) = account.cleanup_days
-                && super::now() - account.last_cleanup_at.unwrap_or(0).max(account.updated_at) >= CLEANUP_EVERY
+                && cleanup_due(super::now(), account.last_cleanup_at, account.last_cleanup_moved, account.updated_at)
             {
                 self.spawn_cleanup(user_hash, account.id, days);
             }
@@ -385,3 +397,43 @@ impl FetchService {
         }
     }
 }
+
+#[cfg(test)]
+mod cleanup_due_tests {
+    use super::{cleanup_due, CLEANUP_CAPPED_AGAIN, CLEANUP_EVERY};
+    use crate::fetch::cleanup::MAX_PER_RUN;
+
+    const SAVED: i64 = 1_000_000;
+
+    #[test]
+    fn the_first_run_waits_a_day_after_saving() {
+        assert!(!cleanup_due(SAVED + CLEANUP_EVERY - 1, None, None, SAVED));
+        assert!(cleanup_due(SAVED + CLEANUP_EVERY, None, None, SAVED));
+    }
+
+    #[test]
+    fn a_capped_run_continues_an_hour_later() {
+        let last = SAVED + CLEANUP_EVERY;
+        let max = Some(MAX_PER_RUN as u32);
+        assert!(!cleanup_due(last + CLEANUP_CAPPED_AGAIN - 1, Some(last), max, SAVED));
+        assert!(cleanup_due(last + CLEANUP_CAPPED_AGAIN, Some(last), max, SAVED));
+    }
+
+    #[test]
+    fn a_run_below_the_cap_waits_a_day() {
+        let last = SAVED + CLEANUP_EVERY;
+        assert!(!cleanup_due(last + CLEANUP_CAPPED_AGAIN, Some(last), Some(271), SAVED));
+        assert!(cleanup_due(last + CLEANUP_EVERY, Some(last), Some(271), SAVED));
+    }
+
+    #[test]
+    fn saving_the_setting_again_restarts_the_day() {
+        // Capped run, then the setting is changed: preview time again.
+        let last = SAVED + CLEANUP_EVERY;
+        let resaved = last + 10;
+        let max = Some(MAX_PER_RUN as u32);
+        assert!(!cleanup_due(resaved + CLEANUP_CAPPED_AGAIN, Some(last), max, resaved));
+        assert!(cleanup_due(resaved + CLEANUP_EVERY, Some(last), max, resaved));
+    }
+}
+
