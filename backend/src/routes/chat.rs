@@ -15,7 +15,8 @@
 //!   not reactions, state or redactions), or null. `is_group`: the
 //!   bridge's room type, else not when direct, else more than two joined
 //!   members besides bridge bots.
-//! - `GET /rooms/{id}/timeline?back=N` (paginate back N events first) →
+//! - `GET /rooms/{id}/timeline?back=N` (older events loaded until there
+//!   are at least N messages or the room's start; a total, not a step) →
 //!   `{messages: [{event_id, sender, sender_name, own, ts, body, formatted,
 //!   msgtype, filename, kind}], utd, prev_available}`, oldest first. `kind`:
 //!   `message` (`body` the text), `media` (`msgtype` m.image/m.file/m.video/
@@ -186,13 +187,29 @@ pub async fn rooms(Extension(session): Extension<SessionState>) -> Result<Respon
 
 #[derive(Deserialize)]
 pub struct TimelineQuery {
-    /// Paginate back this many events first (0: what is loaded).
+    /// Load older events until at least this many messages are there, or
+    /// the room's start (0: what is loaded).
     #[serde(default)]
     pub back: u16,
 }
 
+/// Most messages `back` asks for.
+const MAX_BACK: usize = 2000;
+/// Events per back-pagination request.
+const PAGE_EVENTS: u16 = 50;
+/// Back-pagination requests per timeline call at most (a room of
+/// reactions and state events does not keep it busy).
+const MAX_PAGES: usize = 20;
+
+/// Whether a timeline item is listed (the timeline route skips the rest).
+fn listed(content: &TimelineItemContent) -> bool {
+    matches!(content, TimelineItemContent::MsgLike(_) | TimelineItemContent::CallInvite | TimelineItemContent::RtcNotification { .. })
+}
+
 /// `GET /api/chat/rooms/{id}/timeline?back=N`: the loaded timeline, messages
-/// only, oldest first, with why a message cannot be read.
+/// only, oldest first, with why a message cannot be read. `back` is a total,
+/// not a step: asking for the same number again (a refetch after a new
+/// message) loads nothing more.
 pub async fn timeline(
     Extension(session): Extension<SessionState>,
     Path(id): Path<String>,
@@ -201,18 +218,24 @@ pub async fn timeline(
     let c = client(&session.user_hash).await?;
     let room = joined_room(&c.client, &id)?;
     let t = c.timeline(room.room_id()).await.map_err(AppError::InternalError)?;
-    let mut hit_start = None;
-    if q.back > 0 {
-        let start = t.paginate_backwards(q.back.min(500)).await.map_err(|e| AppError::InternalError(e.to_string()))?;
-        hit_start = Some(start);
-    }
-    let hit_start = match hit_start {
-        Some(h) => h,
-        None => match t.live_back_pagination_status().await {
-            Some((PaginationStatus::Idle { hit_timeline_start }, _)) => hit_timeline_start,
-            _ => false,
-        },
+    let want = usize::from(q.back).min(MAX_BACK);
+    let mut hit_start = match t.live_back_pagination_status().await {
+        Some((PaginationStatus::Idle { hit_timeline_start }, _)) => hit_timeline_start,
+        _ => false,
     };
+    // A pagination can come back with nothing new (the SDK first shows what
+    // it held back, or the server sent only state): go on until there are
+    // enough messages, the start or the page limit.
+    for _ in 0..MAX_PAGES {
+        if hit_start {
+            break;
+        }
+        let have = t.items().await.iter().filter(|i| i.as_event().is_some_and(|e| listed(e.content()))).count();
+        if have >= want {
+            break;
+        }
+        hit_start = t.paginate_backwards(PAGE_EVENTS).await.map_err(|e| AppError::InternalError(e.to_string()))?;
+    }
     let (mut messages, mut utd) = (Vec::new(), 0);
     let other = |kind: &'static str| Shown { kind, ..Default::default() };
     let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
