@@ -6,6 +6,11 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Changed
+
+- The SQLite built into the server is 3.54.1 (was 3.49.1; rusqlite 0.41, refinery 0.10). Existing
+  databases open as they are: no migrations, and the migration history is read unchanged.
+
 ## [0.10.5] – 2026-12-09
 
 ### Upgrading

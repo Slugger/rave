@@ -23,8 +23,10 @@ governor = "0.10"
 rand = "0.9"
 base64 = "0.22"
 sha2 = "0.11"
-rusqlite = { version = "0.34", features = ["bundled", "functions"] }
-refinery = { version = "0.9", features = ["rusqlite"] }
+# fallible_uint: u64/usize to and from SQL, as before rusqlite 0.38 (an error
+# outside i64's range). matrix-sdk-sqlite turns it on as well.
+rusqlite = { version = "0.41", features = ["bundled", "functions", "fallible_uint"] }
+refinery = { version = "0.10", features = ["rusqlite"] }
 async-trait = "0.1.89"
 mail-parser = "0.11.2"
 futures = "0.3.32"
@@ -49,7 +51,9 @@ url = "2"
 ipnet = "2"
 ts-rs = { version = "12.0.1", optional = true }
 r2d2 = "0.8.10"
-r2d2_sqlite = { version = "0.27", features = ["bundled"] }
+# Without is-valid (a default since 0.34): checking a connection out of the
+# pool runs no "SELECT 1", as before.
+r2d2_sqlite = { version = "0.36", default-features = false, features = ["bundled"] }
 p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
 hkdf = "0.12"
 sha2_10 = { package = "sha2", version = "0.10" }
