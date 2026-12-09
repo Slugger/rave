@@ -599,140 +599,7 @@ impl RealImapClient {
                 fetches.push(result.map_err(map_imap_error)?);
             }
 
-            let mut headers = Vec::with_capacity(fetches.len());
-            for fetch in &fetches {
-                let uid = match fetch.uid {
-                    Some(u) => u,
-                    None => continue,
-                };
-
-                // Parse threading headers from the small HEADER.FIELDS response.
-                let raw_header_bytes = fetch.header();
-                let parsed_threading = raw_header_bytes.and_then(|raw| {
-                    mail_parser::MessageParser::default().parse(raw)
-                });
-
-                let (subject, from, to, cc, date) = if let Some(env) = fetch.envelope() {
-                    let subject = env
-                        .subject
-                        .as_ref()
-                        .and_then(|b| std::str::from_utf8(b).ok())
-                        .map(decode_rfc2047);
-
-                    let from: Vec<EmailAddress> = env
-                        .from
-                        .as_ref()
-                        .map(|addrs| addrs.iter().map(imap_address_to_email).collect())
-                        .unwrap_or_default();
-
-                    let to: Vec<EmailAddress> = env
-                        .to
-                        .as_ref()
-                        .map(|addrs| addrs.iter().map(imap_address_to_email).collect())
-                        .unwrap_or_default();
-
-                    let cc: Vec<EmailAddress> = env
-                        .cc
-                        .as_ref()
-                        .map(|addrs| addrs.iter().map(imap_address_to_email).collect())
-                        .unwrap_or_default();
-
-                    let date = env
-                        .date
-                        .as_ref()
-                        .and_then(|b| std::str::from_utf8(b).ok())
-                        .map(|s| s.to_string());
-
-                    (subject, from, to, cc, date)
-                } else {
-                    // No envelope — we can't fill subject/from/to/date from the
-                    // small threading-only header fetch, so leave them empty.
-                    // They'll be populated when the user opens the message body.
-                    tracing::warn!(
-                        uid = uid,
-                        folder = %folder,
-                        "ENVELOPE missing for message, headers will be empty until body is fetched"
-                    );
-                    (None, vec![], vec![], vec![], None)
-                };
-
-                let date_epoch = {
-                    let from_header = date.as_deref()
-                        .map(crate::db::messages::parse_date_epoch)
-                        .unwrap_or(0);
-                    if from_header > 0 {
-                        from_header
-                    } else {
-                        fetch.internal_date().map(|d| d.timestamp()).unwrap_or(0)
-                    }
-                };
-
-                // Extract threading headers from the small HEADER.FIELDS response.
-                let message_id = parsed_threading.as_ref().and_then(|p| {
-                    p.message_id().map(|s| format!("<{s}>"))
-                });
-                let in_reply_to = parsed_threading.as_ref().and_then(|p| {
-                    let val = p.in_reply_to();
-                    val.as_text().map(|s| format!("<{s}>"))
-                });
-                let references = parsed_threading.as_ref().and_then(|p| {
-                    let val = p.references();
-                    val.as_text_list()
-                        .map(|list| list.iter().map(|s| format!("<{s}>")).collect::<Vec<_>>().join(" "))
-                        .or_else(|| val.as_text().map(|s| format!("<{s}>")))
-                });
-
-                // Detect Outlook/Exchange reaction emails from headers.
-                let reaction = raw_header_bytes.and_then(|raw| {
-                    let header_str = std::str::from_utf8(raw).ok()?;
-                    let lower = header_str.to_lowercase();
-                    let is_reaction = lower.contains("content-class: activitynotification")
-                        || lower.contains("urn:content-class:reaction");
-                    if !is_reaction {
-                        return None;
-                    }
-                    let subj = subject.as_deref().unwrap_or("").to_lowercase();
-                    let emoji = match subj.trim() {
-                        s if s.contains("like") => "\u{1f44d}",
-                        s if s.contains("heart") || s.contains("love") => "\u{2764}\u{fe0f}",
-                        s if s.contains("laugh") => "\u{1f604}",
-                        s if s.contains("surprised") || s.contains("wow") => "\u{1f62e}",
-                        s if s.contains("sad") => "\u{1f622}",
-                        s if s.contains("angry") => "\u{1f620}",
-                        _ => "\u{1f44d}",
-                    };
-                    Some(emoji.to_string())
-                });
-
-                let flags: Vec<String> = fetch.flags().map(|f| flag_to_string(&f)).collect();
-
-                let has_attach = fetch
-                    .bodystructure()
-                    .map(|bs| has_attachments(bs))
-                    .unwrap_or(false);
-
-                let size = fetch.size.unwrap_or(0);
-
-                headers.push(ImapMessageHeader {
-                    uid,
-                    subject,
-                    from,
-                    to,
-                    date,
-                    date_epoch,
-                    flags,
-                    has_attachments: has_attach,
-                    size,
-                    message_id,
-                    in_reply_to,
-                    references,
-                    cc,
-                    reaction,
-                    fetched_from: raw_header_bytes.map(crate::fetch::deliver::fetched_from_in),
-                    delivered_to: raw_header_bytes.map(crate::fetch::source::envelope_recipients_in).unwrap_or_default(),
-                });
-            }
-            headers
+            headers_from_fetches(&fetches, folder)
         };
 
         self.cache.release(creds, session);
@@ -740,6 +607,148 @@ impl RealImapClient {
     }
 }
 
+
+/// Message headers from a header FETCH (`HEADER_FETCH_ITEMS` or
+/// `HEADER_FETCH_ITEMS_BASIC`); responses without a UID are skipped.
+fn headers_from_fetches(fetches: &[async_imap::types::Fetch], folder: &str) -> Vec<ImapMessageHeader> {
+    let mut headers = Vec::with_capacity(fetches.len());
+    for fetch in fetches {
+        let uid = match fetch.uid {
+            Some(u) => u,
+            None => continue,
+        };
+
+        // Parse threading headers from the small HEADER.FIELDS response.
+        let raw_header_bytes = fetch.header();
+        let parsed_threading = raw_header_bytes.and_then(|raw| {
+            mail_parser::MessageParser::default().parse(raw)
+        });
+
+        let (subject, from, to, cc, date) = if let Some(env) = fetch.envelope() {
+            let subject = env
+                .subject
+                .as_ref()
+                .and_then(|b| std::str::from_utf8(b).ok())
+                .map(decode_rfc2047);
+
+            let from: Vec<EmailAddress> = env
+                .from
+                .as_ref()
+                .map(|addrs| addrs.iter().map(imap_address_to_email).collect())
+                .unwrap_or_default();
+
+            let to: Vec<EmailAddress> = env
+                .to
+                .as_ref()
+                .map(|addrs| addrs.iter().map(imap_address_to_email).collect())
+                .unwrap_or_default();
+
+            let cc: Vec<EmailAddress> = env
+                .cc
+                .as_ref()
+                .map(|addrs| addrs.iter().map(imap_address_to_email).collect())
+                .unwrap_or_default();
+
+            let date = env
+                .date
+                .as_ref()
+                .and_then(|b| std::str::from_utf8(b).ok())
+                .map(|s| s.to_string());
+
+            (subject, from, to, cc, date)
+        } else {
+            // No envelope — we can't fill subject/from/to/date from the
+            // small threading-only header fetch, so leave them empty.
+            // They'll be populated when the user opens the message body.
+            tracing::warn!(
+                uid = uid,
+                folder = %folder,
+                "ENVELOPE missing for message, headers will be empty until body is fetched"
+            );
+            (None, vec![], vec![], vec![], None)
+        };
+
+        // Listed at the arrival time when the Date header lies too far
+        // after it (see `effective_date_epoch`); the shown date follows.
+        let header_epoch = date.as_deref().map(crate::db::messages::parse_date_epoch).unwrap_or(0);
+        let arrival = fetch.internal_date();
+        let date_epoch = crate::db::messages::effective_date_epoch(
+            header_epoch,
+            arrival.map(|d| d.timestamp()),
+            chrono::Utc::now().timestamp(),
+        );
+        let date = match arrival {
+            Some(at) if header_epoch > 0 && date_epoch != header_epoch => Some(at.to_rfc2822()),
+            _ => date,
+        };
+
+        // Extract threading headers from the small HEADER.FIELDS response.
+        let message_id = parsed_threading.as_ref().and_then(|p| {
+            p.message_id().map(|s| format!("<{s}>"))
+        });
+        let in_reply_to = parsed_threading.as_ref().and_then(|p| {
+            let val = p.in_reply_to();
+            val.as_text().map(|s| format!("<{s}>"))
+        });
+        let references = parsed_threading.as_ref().and_then(|p| {
+            let val = p.references();
+            val.as_text_list()
+                .map(|list| list.iter().map(|s| format!("<{s}>")).collect::<Vec<_>>().join(" "))
+                .or_else(|| val.as_text().map(|s| format!("<{s}>")))
+        });
+
+        // Detect Outlook/Exchange reaction emails from headers.
+        let reaction = raw_header_bytes.and_then(|raw| {
+            let header_str = std::str::from_utf8(raw).ok()?;
+            let lower = header_str.to_lowercase();
+            let is_reaction = lower.contains("content-class: activitynotification")
+                || lower.contains("urn:content-class:reaction");
+            if !is_reaction {
+                return None;
+            }
+            let subj = subject.as_deref().unwrap_or("").to_lowercase();
+            let emoji = match subj.trim() {
+                s if s.contains("like") => "\u{1f44d}",
+                s if s.contains("heart") || s.contains("love") => "\u{2764}\u{fe0f}",
+                s if s.contains("laugh") => "\u{1f604}",
+                s if s.contains("surprised") || s.contains("wow") => "\u{1f62e}",
+                s if s.contains("sad") => "\u{1f622}",
+                s if s.contains("angry") => "\u{1f620}",
+                _ => "\u{1f44d}",
+            };
+            Some(emoji.to_string())
+        });
+
+        let flags: Vec<String> = fetch.flags().map(|f| flag_to_string(&f)).collect();
+
+        let has_attach = fetch
+            .bodystructure()
+            .map(|bs| has_attachments(bs))
+            .unwrap_or(false);
+
+        let size = fetch.size.unwrap_or(0);
+
+        headers.push(ImapMessageHeader {
+            uid,
+            subject,
+            from,
+            to,
+            date,
+            date_epoch,
+            flags,
+            has_attachments: has_attach,
+            size,
+            message_id,
+            in_reply_to,
+            references,
+            cc,
+            reaction,
+            fetched_from: raw_header_bytes.map(crate::fetch::deliver::fetched_from_in),
+            delivered_to: raw_header_bytes.map(crate::fetch::source::envelope_recipients_in).unwrap_or_default(),
+        });
+    }
+    headers
+}
 
 // ---- Trait implementation -------------------------------------------------
 
@@ -2208,6 +2217,36 @@ mod uid_transfer_tests {
         assert_eq!(r.unwrap(), None, "no UIDPLUS");
         let (r, _) = append_against("{tag} NO [OVERQUOTA] Quota exceeded\r\n").await;
         assert!(matches!(r, Err(async_imap::error::Error::No(t)) if t.contains("Quota")));
+    }
+
+    /// A header FETCH as the server sends it: a Date more than a day after
+    /// INTERNALDATE is listed (and shown) at the arrival time; clock skew and
+    /// old mail copied in later keep their Date.
+    #[tokio::test]
+    async fn header_dates_follow_the_arrival_time() {
+        use futures::StreamExt;
+        let (mut s, _) = session(
+            "* 1 FETCH (UID 1 INTERNALDATE \"09-Dec-2026 10:00:00 +0000\" FLAGS () RFC822.SIZE 100 ENVELOPE (\"Fri, 25 Dec 2026 10:00:00 +0000\" \"Win\" NIL NIL NIL NIL NIL NIL NIL NIL))\r\n\
+             * 2 FETCH (UID 2 INTERNALDATE \"09-Dec-2026 10:00:00 +0000\" FLAGS () RFC822.SIZE 100 ENVELOPE (\"Wed, 9 Dec 2026 12:00:00 +0000\" \"Skew\" NIL NIL NIL NIL NIL NIL NIL NIL))\r\n\
+             * 3 FETCH (UID 3 INTERNALDATE \"09-Dec-2026 10:00:00 +0000\" FLAGS () RFC822.SIZE 100 ENVELOPE (\"Wed, 1 May 2019 08:00:00 +0000\" \"Old\" NIL NIL NIL NIL NIL NIL NIL NIL))\r\n\
+             * 4 FETCH (UID 4 INTERNALDATE \"09-Dec-2026 10:00:00 +0000\" FLAGS () RFC822.SIZE 100 ENVELOPE (NIL \"No date\" NIL NIL NIL NIL NIL NIL NIL NIL))\r\n\
+             {tag} OK done\r\n",
+        )
+        .await;
+        let fetches: Vec<_> = s.uid_fetch("1:4", super::HEADER_FETCH_ITEMS_BASIC).await.unwrap().map(Result::unwrap).collect().await;
+        let headers = super::headers_from_fetches(&fetches, "INBOX");
+        let epoch = |d: &str| crate::db::messages::parse_date_epoch(d);
+        let arrival = epoch("2026-12-09T10:00:00Z");
+        let got: Vec<(u32, i64, Option<&str>)> = headers.iter().map(|h| (h.uid, h.date_epoch, h.date.as_deref())).collect();
+        assert_eq!(
+            got,
+            vec![
+                (1, arrival, Some("Wed, 9 Dec 2026 10:00:00 +0000")),
+                (2, epoch("2026-12-09T12:00:00Z"), Some("Wed, 9 Dec 2026 12:00:00 +0000")),
+                (3, epoch("2019-05-01T08:00:00Z"), Some("Wed, 1 May 2019 08:00:00 +0000")),
+                (4, arrival, None),
+            ]
+        );
     }
 
     #[tokio::test]

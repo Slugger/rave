@@ -142,6 +142,11 @@ pub(crate) async fn run_sync(ctx: SyncCtx<'_>) -> Result<(), String> {
         }
     }
 
+    // ── Dates cached before arrival times counted (V109) ─────────────
+    if recheck_dates(ctx).await {
+        any_changes = true;
+    }
+
     // ── Tags: keywords from before, keywords from other clients ──────
     if push_pending_tag_keywords(ctx).await {
         any_changes = true;
@@ -1231,6 +1236,57 @@ async fn backfill_missing(ctx: SyncCtx<'_>, folder_name: &str) -> Result<bool, S
     Ok(stored > 0)
 }
 
+/// Rows the V109 migration noted (dated in the future when it ran): fetch
+/// their headers again, which applies `effective_date_epoch` with the
+/// arrival time, and correct their date in place. Returns whether any
+/// changed. Rows stay for the next cycle when the server cannot be reached.
+async fn recheck_dates(ctx: SyncCtx<'_>) -> bool {
+    let SyncCtx { user_hash, creds, imap_client, event_bus, search_engine, db_pool_manager } = ctx;
+    let Ok(pending) = db::pool::with_user_db(db_pool_manager, user_hash, |conn| db::messages::date_rechecks(conn, BACKFILL_MAX_PER_CYCLE as u32)).await else {
+        return false;
+    };
+    let mut any = false;
+    let mut consecutive_failures = 0u32;
+    for (folder_name, uids) in pending {
+        let mut changed_here = false;
+        for chunk in uids.chunks(BACKFILL_CHUNK) {
+            let (headers, gave_up) = fetch_headers_resilient(imap_client, creds, &folder_name, chunk, &mut consecutive_failures).await;
+            if gave_up {
+                return any;
+            }
+            let changed = db::pool::with_user_db(db_pool_manager, user_hash, {
+                let folder_name = folder_name.clone();
+                let chunk = chunk.to_vec();
+                let dates: Vec<(u32, String, i64)> =
+                    headers.iter().map(|h| (h.uid, h.date.clone().unwrap_or_default(), h.date_epoch)).collect();
+                move |conn| {
+                    let dates: Vec<(u32, &str, i64)> = dates.iter().map(|(u, d, e)| (*u, d.as_str(), *e)).collect();
+                    db::messages::correct_dates(conn, &folder_name, &chunk, &dates)
+                }
+            })
+            .await;
+            let changed = match changed {
+                Ok(changed) => changed,
+                Err(e) => {
+                    tracing::warn!(folder = %folder_name, error = %e, "Correcting cached dates failed, retrying next cycle");
+                    return any;
+                }
+            };
+            if !changed.is_empty() {
+                tracing::info!(folder = %folder_name, corrected = changed.len(), "Corrected the dates of mail dated in the future");
+                let corrected: Vec<ImapMessageHeader> = headers.into_iter().filter(|h| changed.contains(&h.uid)).collect();
+                index_headers(search_engine, user_hash, &folder_name, &corrected).await;
+                changed_here = true;
+            }
+        }
+        if changed_here {
+            any = true;
+            event_bus.publish(user_hash, MailEvent::FolderUpdated { folder: Some(folder_name.clone()) }).await;
+        }
+    }
+    any
+}
+
 /// Lightweight snapshot of a cached folder for the sync loop.
 struct FolderSnapshot {
     name: String,
@@ -1890,6 +1946,62 @@ mod tests {
             sources().await,
             vec![row("Company", 10, "Company"), row("Company", 11, "Company"), row("Company", 12, "Company"), row("INBOX", 1, "Company"), row("INBOX", 2, "")]
         );
+    }
+
+    /// A row cached before arrival times counted, dated 16 days ahead, is
+    /// noted by V109 and corrected by the next sync in place (the folder
+    /// itself unchanged on the server): it then sorts at its arrival time,
+    /// below newer mail, and keeps the rest of its row.
+    #[tokio::test]
+    async fn future_dated_rows_are_corrected_after_the_migration() {
+        let data_dir = TempDir::new().unwrap();
+        let user_hash = crate::auth::user_data::hash_email("alice@example.com");
+        crate::auth::user_data::provision_user_data(data_dir.path().to_str().unwrap(), &user_hash).unwrap();
+        let db_pool_manager = test_db_pool_manager(data_dir.path());
+        let now = chrono::Utc::now().timestamp();
+        let arrived = now - 3 * 3600;
+        let claimed = chrono::DateTime::from_timestamp(now + 16 * 86_400, 0).unwrap().to_rfc2822();
+        let arrived_text = chrono::DateTime::from_timestamp(arrived, 0).unwrap().to_rfc2822();
+        db::pool::with_user_db(&db_pool_manager, &user_hash, {
+            let claimed = claimed.clone();
+            move |conn| {
+                db::folders::upsert_folder(conn, UpsertFolderParams { name: "INBOX", delimiter: None, parent: None, flags_csv: "", is_subscribed: true, total_count: 3, unread_count: 0, uid_validity: 1, highest_modseq: 5 })?;
+                for (uid, subject, date, epoch) in [(1, "Yesterday", "", now - 86_400), (2, "Spam", claimed.as_str(), now + 16 * 86_400), (3, "Newest", "", now - 3600)] {
+                    db::messages::upsert_message(conn, "INBOX", uid, UpsertMessageParams { message_id: None, in_reply_to: None, references_header: None, subject, from_address: "carol@example.com", from_name: "Carol", to_json: "[]", cc_json: "[]", date, date_epoch: epoch, flags_csv: "\\Seen", size: 512, has_attachments: false, snippet: "kept", reaction: None })?;
+                }
+                conn.execute_batch(include_str!("../../migrations/V109__date_recheck.sql")).map_err(|e| e.to_string())
+            }
+        })
+        .await
+        .unwrap();
+
+        // What the server gives now: the arrival time for the claimed Date.
+        let spam = ImapMessageHeader { date: Some(arrived_text.clone()), date_epoch: arrived, ..new_header(2, "Spam", "Carol") };
+        let mock = MockImapClient::new().with_headers(vec![spam]).with_folder_status_extended(FolderStatusExtended {
+            uid_validity: 1,
+            exists: 3,
+            uid_next: 4,
+            unseen: 0,
+            highest_modseq: 5,
+        });
+        let creds = test_creds();
+        let event_bus = Arc::new(EventBus::new());
+        let search_engine = Arc::new(crate::search::engine::SearchEngine::new(data_dir.path().to_path_buf()));
+        let ctx = SyncCtx { user_hash: &user_hash, creds: &creds, imap_client: &mock, event_bus: &event_bus, search_engine: &search_engine, db_pool_manager: &db_pool_manager };
+        run_sync(ctx).await.unwrap();
+
+        let (order, spam, pending) = db::pool::with_user_db(&db_pool_manager, &user_hash, |conn| {
+            let order: Vec<u32> = db::messages::get_messages(conn, "INBOX", 0, 10)?.into_iter().map(|m| m.uid).collect();
+            let spam = db::messages::get_single_message(conn, "INBOX", 2)?.unwrap();
+            let pending: i64 = conn.query_row("SELECT COUNT(*) FROM date_recheck", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+            Ok((order, spam, pending))
+        })
+        .await
+        .unwrap();
+        assert_eq!(order, vec![3, 2, 1], "listed at its arrival time");
+        assert_eq!((spam.date_epoch, spam.date.as_str()), (arrived, arrived_text.as_str()));
+        assert_eq!((spam.snippet.as_str(), spam.flags.as_str()), ("kept", "\\Seen"), "the rest of the row stays");
+        assert_eq!(pending, 0, "done");
     }
 
     #[test]

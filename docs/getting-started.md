@@ -36,7 +36,7 @@ shell: [CasaOS and ZimaOS](casaos.md).
 
 **On Unraid, TrueNAS SCALE or Synology DSM:** Rave and Dovecot in one container with one data
 folder, every setting in the platform's form or compose file, Tika as a second container if you
-want attachment search: [Unraid](unraid.md), [TrueNAS SCALE](truenas.md),
+want attachment search: [Unraid](unraid.md), [TrueNAS SCALE](truenas.md) (in the apps catalog),
 [Synology DSM](synology.md) ([the image](../deploy/aio/README.md)).
 
 **From outside your home:** the home-server apps answer over plain http on the LAN; for your phone

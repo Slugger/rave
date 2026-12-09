@@ -189,6 +189,35 @@ pub fn max_uid(conn: &Connection, folder: &str) -> Result<u32, String> {
     .map_err(|e| format!("Failed to get max uid: {e}"))
 }
 
+/// How far a Date header may lie after the arrival time (or, without one,
+/// after now) and still be believed: 24 hours.
+pub(crate) const DATE_TOLERANCE_SECS: i64 = 24 * 60 * 60;
+
+/// The time a message is listed, sorted and shown at (`date_epoch`), from
+/// its Date header (`header`, Unix seconds, 0 when missing or unparseable)
+/// and its arrival time on the server (`arrival`, IMAP INTERNALDATE).
+///
+/// The Date header is what the sender claims, so spam can date itself weeks
+/// ahead and stay at the top of the list. The rule, for every path that
+/// stores `date_epoch`:
+/// - A header more than [`DATE_TOLERANCE_SECS`] after the arrival gives way
+///   to the arrival time.
+/// - Otherwise the header is kept: small clock skew, and older mail whose
+///   arrival is later than its header (imported, copied or moved mail, where
+///   INTERNALDATE is when the copy was made).
+/// - No header: the arrival time.
+/// - No arrival time known: the header, unless it is more than the tolerance
+///   after `now` (then `now`, the time it is first seen); 0 when there is
+///   neither.
+pub(crate) fn effective_date_epoch(header: i64, arrival: Option<i64>, now: i64) -> i64 {
+    match arrival.filter(|a| *a > 0) {
+        Some(arrival) if header <= 0 || header > arrival + DATE_TOLERANCE_SECS => arrival,
+        Some(_) => header,
+        None if header > now + DATE_TOLERANCE_SECS => now,
+        None => header.max(0),
+    }
+}
+
 /// Parse a date string to a Unix epoch timestamp (seconds).
 /// Tries ISO 8601 first, then RFC2822. Returns 0 on parse failure.
 pub(crate) fn parse_date_epoch(date: &str) -> i64 {
@@ -832,6 +861,60 @@ pub fn record_uncached_body(
     )
     .map(|_| ())
     .map_err(|e| format!("Failed to record the message preview: {e}"))
+}
+
+/// Cached messages whose date is to be read again from the server (V109),
+/// per folder, at most `limit`. Rows whose message is gone are dropped first.
+pub fn date_rechecks(conn: &Connection, limit: u32) -> Result<Vec<(String, Vec<u32>)>, String> {
+    let err = |e: rusqlite::Error| format!("Failed to read date rechecks: {e}");
+    conn.execute(
+        "DELETE FROM date_recheck WHERE NOT EXISTS
+             (SELECT 1 FROM messages m WHERE m.folder = date_recheck.folder AND m.uid = date_recheck.uid)",
+        [],
+    )
+    .map_err(err)?;
+    let mut stmt = conn
+        .prepare_cached("SELECT folder, uid FROM date_recheck ORDER BY folder, uid LIMIT ?1")
+        .map_err(err)?;
+    let rows = stmt.query_map([limit], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))).map_err(err)?;
+    let mut out: Vec<(String, Vec<u32>)> = Vec::new();
+    for row in rows {
+        let (folder, uid) = row.map_err(err)?;
+        match out.last_mut() {
+            Some((f, uids)) if *f == folder => uids.push(uid),
+            _ => out.push((folder, vec![uid])),
+        }
+    }
+    Ok(out)
+}
+
+/// Correct the date of cached messages read again from the server: `date`
+/// and `date_epoch` only (body, flags and the rest stay), and the deep
+/// indexer indexes a corrected one again. Returns the UIDs that changed;
+/// their rechecks (`uids`, all of them) are done.
+pub fn correct_dates(conn: &Connection, folder: &str, uids: &[u32], dates: &[(u32, &str, i64)]) -> Result<Vec<u32>, String> {
+    let err = |e: rusqlite::Error| format!("Failed to correct dates: {e}");
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate).map_err(err)?;
+    let mut changed = Vec::new();
+    {
+        let mut update = tx
+            .prepare_cached(
+                "UPDATE messages SET date = ?3, date_epoch = ?4, indexed = 0
+                 WHERE folder = ?1 AND uid = ?2 AND (date_epoch <> ?4 OR date <> ?3)",
+            )
+            .map_err(err)?;
+        for &(uid, date, epoch) in dates {
+            if update.execute(params![folder, uid, date, epoch]).map_err(err)? > 0 {
+                changed.push(uid);
+            }
+        }
+        let mut done = tx.prepare_cached("DELETE FROM date_recheck WHERE folder = ?1 AND uid = ?2").map_err(err)?;
+        for uid in uids {
+            done.execute(params![folder, uid]).map_err(err)?;
+        }
+    }
+    tx.commit().map_err(err)?;
+    Ok(changed)
 }
 
 /// The search index has these messages (body and attachments): the deep
@@ -2041,6 +2124,30 @@ mod tests {
 
         let after_one_failure = get_unindexed_messages(&conn, 10, 1).unwrap();
         assert_eq!(after_one_failure, vec![("Archive".to_string(), 1)]);
+    }
+
+    #[test]
+    fn effective_date_prefers_arrival_over_a_far_future_header() {
+        const H: i64 = 3600;
+        let arrival = parse_date_epoch("2026-12-09T10:00:00Z");
+        let now = arrival + 10 * 60;
+        // Dated 16 days after it arrived: listed at the arrival.
+        assert_eq!(effective_date_epoch(parse_date_epoch("2026-12-25T10:00:00Z"), Some(arrival), now), arrival);
+        // Just over / at the tolerance.
+        assert_eq!(effective_date_epoch(arrival + 24 * H + 1, Some(arrival), now), arrival);
+        assert_eq!(effective_date_epoch(arrival + 24 * H, Some(arrival), now), arrival + 24 * H);
+        // Clock skew of 2 hours: the header.
+        assert_eq!(effective_date_epoch(arrival + 2 * H, Some(arrival), now), arrival + 2 * H);
+        // Older than the arrival (imported or moved mail): the header.
+        let old = parse_date_epoch("2019-05-01T08:00:00Z");
+        assert_eq!(effective_date_epoch(old, Some(arrival), now), old);
+        // No header: the arrival.
+        assert_eq!(effective_date_epoch(0, Some(arrival), now), arrival);
+        // No arrival: a far-future header is clamped to now, a believable one kept.
+        assert_eq!(effective_date_epoch(arrival + 30 * 24 * H, None, now), now);
+        assert_eq!(effective_date_epoch(now + 2 * H, None, now), now + 2 * H);
+        assert_eq!(effective_date_epoch(old, None, now), old);
+        assert_eq!(effective_date_epoch(0, None, now), 0);
     }
 
     #[test]
