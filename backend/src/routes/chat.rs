@@ -355,7 +355,9 @@ pub async fn bridges(Extension(session): Extension<SessionState>) -> Result<Resp
                         "network": w["network"]["network_id"].as_str().unwrap_or(&b.id),
                         "network_info": w["network"],
                         "login_flows": flows,
-                        "logins": w["logins"],
+                        // Flattened: `state` is the bridge's state_event string
+                        // (CONNECTED, BAD_CREDENTIALS, ...), not its state object.
+                        "logins": login_list(&w["logins"]),
                         "active_login": active,
                     })
                 }
@@ -463,3 +465,45 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 }
+
+/// whoami's logins as the web app reads them: `{id, name, state, phone}`.
+fn login_list(v: &serde_json::Value) -> serde_json::Value {
+    let list = v.as_array().map(|a| a.as_slice()).unwrap_or_default();
+    serde_json::Value::Array(
+        list.iter()
+            .map(|l| {
+                let state = l["state_event"].as_str().or_else(|| l["state"]["state_event"].as_str()).or_else(|| l["state"].as_str());
+                json!({
+                    "id": l["id"],
+                    "name": l["name"].as_str().or_else(|| l["profile"]["name"].as_str()),
+                    "state": state.unwrap_or("UNKNOWN"),
+                    "phone": l["profile"]["phone"],
+                })
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod login_list_tests {
+    use super::login_list;
+    use serde_json::json;
+
+    #[test]
+    fn flattens_the_bridge_state_object() {
+        let w = json!([{
+            "state_event": "CONNECTED", "state_ts": 1,
+            "state": {"state_event": "CONNECTED", "timestamp": 1, "ttl": 3600, "source": "bridge"},
+            "id": "123", "name": "+1 555 0100", "profile": {"phone": "+15550100", "name": "Alice", "avatar": ""}
+        }]);
+        assert_eq!(login_list(&w), json!([{"id": "123", "name": "+1 555 0100", "state": "CONNECTED", "phone": "+15550100"}]));
+    }
+
+    #[test]
+    fn copes_with_missing_fields() {
+        assert_eq!(login_list(&json!(null)), json!([]));
+        assert_eq!(login_list(&json!([{"id": "1", "state": {"state_event": "LOGGED_OUT"}}]))[0]["state"], "LOGGED_OUT");
+        assert_eq!(login_list(&json!([{"id": "1"}]))[0]["state"], "UNKNOWN");
+    }
+}
+

@@ -19,8 +19,10 @@ import { SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./S
 
 function useLoginStateLabel() {
   const t = useTranslations("settings.chat");
-  return (state: string) => {
-    switch (state.toUpperCase()) {
+  return (state: unknown) => {
+    // A string from the server; tolerate the bridge's raw {state_event} object.
+    const raw = typeof state === "string" ? state : ((state as { state_event?: unknown } | null)?.state_event ?? "");
+    switch (String(raw).toUpperCase()) {
       case "CONNECTED":
         return t("stateConnected");
       case "CONNECTING":
