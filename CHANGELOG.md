@@ -6,6 +6,20 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+## [0.10.2] – 2026-12-09
+
+### Upgrading
+
+- Nothing to do for most installs: no migrations, and `COOKIE_SECURE` defaults to `auto`, which
+  keeps cookies `Secure` over https (the stack and the LXC with https always were).
+- If you ran Rave with `ENVIRONMENT=development` only to sign in over plain http, switch to
+  `ENVIRONMENT=production`: `auto` now leaves `Secure` off on http by itself.
+- A server that already has users never shows the first-run page; on the first start it writes
+  `DATA_DIR/first-admin.json` with no login, and `RAVE_ADMINS` decides who is an administrator
+  as before.
+- Stack: `.env.example` has `RAVE_COOKIE_SECURE` (default `auto`); nothing to change in your
+  `.env`.
+
 ### Added
 
 - **CasaOS and ZimaOS app** ([deploy/casaos](deploy/casaos/docker-compose.yml),
@@ -36,6 +50,13 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Changed
 
+- **Link previews**: a link to Rave shared in chat or social apps shows a title, description and
+  picture (Open Graph).
+- **Nav rail**: no logo at the top (the window and tab show it, and it did what Mail does); the
+  line now sets mail (Mail, Compose) apart from Contacts, Calendar and Tasks.
+- **Sender images in dark mode** sit on the page's own background instead of grey, and a dark
+  logo on a see-through background gets a light plate so it stays visible.
+- Account cards no longer say "coming later" about things that are there.
 - **`ENVIRONMENT` no longer decides whether cookies are `Secure`** (`COOKIE_SECURE` does; see
   Added). `ENVIRONMENT=production` now only keeps cross-origin requests out, and is what every
   real install should use, also over plain http on a LAN. Installs that reach Rave only over
@@ -44,6 +65,10 @@ version may change configuration or behaviour. Details of each change are in
   receipts, shipping updates, invitations, security mail, product news, a dark and an adaptive
   marketing mail, code-review notifications, travel bookings) and HTML meeting invitations, with
   inline images only, so the demo shows the HTML reader, its themes and the light/dark toggle.
+
+If Rave is useful to you, the best help is telling someone who might need it, or opening an issue
+when something doesn't work for you. Bug reports from setups other than mine are what make it
+better.
 
 ## [0.10.1] – 2026-12-08
 

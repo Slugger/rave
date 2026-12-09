@@ -25,7 +25,7 @@ name: rave
 
 services:
   rave:
-    image: ghcr.io/henrikekblad/rave:0.10.0
+    image: ghcr.io/henrikekblad/rave:0.10.2
     container_name: rave
     restart: unless-stopped
     depends_on:
