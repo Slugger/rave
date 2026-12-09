@@ -41,6 +41,9 @@ version may change configuration or behaviour. Details of each change are in
 
 ### Fixed
 
+- **Writing mail over plain http** (a LAN address, as the home-server apps use): draft autosave,
+  attachments, send-later and shared files needed `crypto.randomUUID()`, which browsers only
+  offer over https; Rave now makes the ids itself when it is missing.
 - **The week view's all-day row lines up with the days again**: a long all-day title made its
   day's column wider, so on a phone (three days) an event could sit under the day before.
 

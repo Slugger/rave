@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { usePgpKeys, useStorePgpKey, useDeletePgpKey } from "@/hooks/usePgp";
 import { generateKey } from "@/lib/pgp/client";
+import { randomUUID } from "@/lib/uuid";
 
 type AddMode = "idle" | "generate" | "import";
 
@@ -70,7 +71,7 @@ export function PgpSettings() {
         });
 
       await storeKey.mutateAsync({
-        id: crypto.randomUUID(),
+        id: randomUUID(),
         fingerprint,
         public_key: publicKeyArmored,
         private_key_enc: privateKeyArmored,
@@ -108,7 +109,7 @@ export function PgpSettings() {
       const publicKeyArmored = decrypted.toPublic().armor();
 
       await storeKey.mutateAsync({
-        id: crypto.randomUUID(),
+        id: randomUUID(),
         fingerprint,
         public_key: publicKeyArmored,
         private_key_enc: importArmored.trim(),

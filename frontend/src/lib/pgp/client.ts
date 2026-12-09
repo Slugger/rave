@@ -1,6 +1,7 @@
 "use client";
 
 import type { DecryptResult, SignResult } from '@/types/pgp';
+import { randomUUID } from "@/lib/uuid";
 
 type PendingRequest = {
   resolve: (value: unknown) => void;
@@ -43,7 +44,7 @@ function getWorker(): Worker {
 }
 
 function call<T>(request: Record<string, unknown>): Promise<T> {
-  const id = crypto.randomUUID();
+  const id = randomUUID();
   return new Promise<T>((resolve, reject) => {
     pending.set(id, {
       resolve: resolve as (value: unknown) => void,

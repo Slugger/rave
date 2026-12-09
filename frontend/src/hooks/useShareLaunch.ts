@@ -18,13 +18,14 @@ import {
   type SharedContent,
 } from "@/lib/shareTarget";
 import { useComposeStore } from "@/stores/useComposeStore";
+import { randomUUID } from "@/lib/uuid";
 
 type UploadResponse = { attachments: { id: string; filename: string; content_type: string; size: number }[] };
 
 /** Put a share's files on the open message as draft attachments (like dropping them on it). */
 export async function attachSharedFiles(files: File[]): Promise<void> {
   const store = useComposeStore.getState();
-  const draftId = store.draftId ?? crypto.randomUUID();
+  const draftId = store.draftId ?? randomUUID();
   if (!store.draftId) store.setDraftId(draftId);
   const form = new FormData();
   for (const file of files) form.append("file", file);

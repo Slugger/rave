@@ -1,4 +1,5 @@
 import { formatFileSize as fmtSize } from "@/lib/i18n/format";
+import { randomUUID } from "@/lib/uuid";
 
 /** Count the total number of recipients across To, Cc, Bcc fields. */
 export function countRecipients(...fields: string[]): number {
@@ -26,5 +27,5 @@ export function stripHtml(html: string): string {
 
 /** Generate a UUID v4 (crypto-based). */
 export function generateId(): string {
-  return crypto.randomUUID();
+  return randomUUID();
 }
