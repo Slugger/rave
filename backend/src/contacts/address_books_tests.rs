@@ -101,7 +101,7 @@ async fn handle(State(st): State<Shared>, method: Method, uri: Uri, headers: Hea
             ms(resp("/principals/alex/", &format!("<c:calendar-home-set><d:href>/calendars/alex/</d:href></c:calendar-home-set>{books}")))
         }
         ("PROPFIND", "/calendars/alex/") => ms(resp("/calendars/alex/", "<d:resourcetype><d:collection/></d:resourcetype>")
-            + &resp(
+            + &*resp(
                 "/calendars/alex/work/",
                 r#"<d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Work</d:displayname><c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set><cs:getctag>c1</cs:getctag>"#,
             )),
@@ -109,7 +109,7 @@ async fn handle(State(st): State<Shared>, method: Method, uri: Uri, headers: Hea
         ("PROPFIND", "/addressbooks/alex/") => {
             let write = if st.writable { "<d:privilege><d:write/></d:privilege>" } else { "" };
             ms(resp("/addressbooks/alex/", "<d:resourcetype><d:collection/></d:resourcetype>")
-                + &resp(
+                + &*resp(
                     BOOK,
                     &format!(
                         "<d:resourcetype><d:collection/><r:addressbook/></d:resourcetype><d:displayname>Contacts</d:displayname><cs:getctag>b{}</cs:getctag>\

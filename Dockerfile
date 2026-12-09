@@ -35,6 +35,9 @@ FROM rust:1-bookworm AS backend-build
 
 WORKDIR /app/backend
 
+# Optional Cargo features, e.g. --build-arg CARGO_FEATURES=matrix.
+ARG CARGO_FEATURES=""
+
 # Copy manifests first for dependency caching
 COPY backend/Cargo.toml backend/Cargo.lock ./
 # Patched crates ([patch.crates-io] in Cargo.toml), needed to resolve dependencies.
@@ -47,7 +50,7 @@ COPY backend/migrations_server/ migrations_server/
 # Create a dummy main.rs so cargo can resolve and compile all dependencies.
 # This layer is cached as long as Cargo.toml / Cargo.lock don't change.
 RUN mkdir src && echo "fn main() {}" > src/main.rs \
-    && cargo build --release \
+    && cargo build --release --features "$CARGO_FEATURES" \
     && rm -rf src
 
 # Copy real source and migrations, then rebuild. Cargo detects the source
@@ -55,7 +58,7 @@ RUN mkdir src && echo "fn main() {}" > src/main.rs \
 COPY backend/src/ src/
 COPY backend/migrations/ migrations/
 COPY backend/migrations_server/ migrations_server/
-RUN touch src/main.rs && cargo build --release
+RUN touch src/main.rs && cargo build --release --features "$CARGO_FEATURES"
 
 # ---------------------------------------------------------------------------
 # Release artifacts — only the built binary and the static frontend, for the

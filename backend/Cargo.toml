@@ -62,6 +62,11 @@ psl = "2"
 argon2 = "0.5"
 roxmltree = "0.20"
 md-5 = "0.10"
+# Matrix chat (feature `matrix`, docs/design/matrix-chat.md): the SDK runs one
+# client per user who connects an account. Not `bundled-sqlite`: rusqlite above
+# already bundles SQLite and both link the same libsqlite3-sys.
+matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "sqlite", "rustls-aws-lc-rs", "markdown"], optional = true }
+matrix-sdk-ui = { version = "0.20", default-features = false, optional = true }
 
 [features]
 default = ["stickers"]
@@ -70,6 +75,8 @@ stickers = []
 # crate. Off by default: zero footprint in the release binary. Enabled only
 # when regenerating frontend/src/types/generated/ (`cargo test --features ts-export`).
 ts-export = ["dep:ts-rs"]
+# Matrix chat in Rave (spike, branch `matrix`): off by default.
+matrix = ["dep:matrix-sdk", "dep:matrix-sdk-ui"]
 
 [dev-dependencies]
 http-body-util = "0.1"

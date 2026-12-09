@@ -473,14 +473,14 @@ END:VCALENDAR"#;
         assert_eq!(reminder(alarm("DISPLAY", ":-PT15M")), Some(15));
         assert_eq!(reminder(alarm("AUDIO", ":-P1DT2H")), Some(26 * 60));
         assert_eq!(reminder(alarm("DISPLAY", ":PT0S")), Some(0));
-        assert_eq!(reminder(alarm("EMAIL", ":-PT15M") + &alarm("DISPLAY", ":-PT5M")), Some(5));
+        assert_eq!(reminder(alarm("EMAIL", ":-PT15M") + &*alarm("DISPLAY", ":-PT5M")), Some(5));
         assert_eq!(reminder(alarm("PROCEDURE", ":-PT15M")), None);
         assert_eq!(reminder(alarm("DISPLAY", ";VALUE=DATE-TIME:20260306T080000Z")), None);
         assert_eq!(reminder(alarm("DISPLAY", ";RELATED=END:-PT5M")), None);
         assert_eq!(reminder(alarm("DISPLAY", ":PT5M")), None, "after the start");
         assert_eq!(reminder(alarm("DISPLAY", ":-P5W")), None, "more than four weeks ahead");
         // Only the first five alarms are looked at.
-        assert_eq!(reminder(alarm("EMAIL", ":-PT1M").repeat(5) + &alarm("DISPLAY", ":-PT5M")), None);
+        assert_eq!(reminder(alarm("EMAIL", ":-PT1M").repeat(5) + &*alarm("DISPLAY", ":-PT5M")), None);
     }
 
     #[test]
