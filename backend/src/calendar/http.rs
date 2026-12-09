@@ -85,7 +85,7 @@ impl PrivateHosts {
     }
 
     /// Whether `host` is listed by name (with any port).
-    fn name_listed(&self, host: &str) -> bool {
+    pub(crate) fn name_listed(&self, host: &str) -> bool {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
         self.names.iter().any(|(n, _)| *n == host)
     }
