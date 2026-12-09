@@ -4170,6 +4170,7 @@ dependencies = [
  "matrix-sdk",
  "matrix-sdk-ui",
  "md-5",
+ "mime",
  "native-tls",
  "p256",
  "psl",

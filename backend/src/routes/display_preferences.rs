@@ -40,11 +40,20 @@ pub async fn update_display_preferences(
     Extension(db_pool_manager): Extension<Arc<db::pool::DbPoolManager>>,
     Json(data): Json<UpdateDisplayPreferences>,
 ) -> Result<Response, AppError> {
+    #[cfg(feature = "matrix")]
+    let media_retention = data.chat_media_retention.is_some();
     let prefs = db::pool::with_user_db(&db_pool_manager, &session.user_hash, move |conn| {
         db::display_preferences::update_preferences(conn, &data)
     })
     .await
     .map_err(map_update_error)?;
+
+    // Chat's media cache follows "Keep media" at once.
+    #[cfg(feature = "matrix")]
+    if media_retention {
+        let user = session.user_hash.clone();
+        tokio::spawn(async move { crate::matrix::media::retention_changed(&user).await });
+    }
 
     Ok(Json(prefs).into_response())
 }

@@ -258,6 +258,11 @@ impl RoomMeta {
         found
     }
 
+    /// The bridge's `com.beeper.room_features` content for a room, or `None`.
+    pub async fn features(&self, room: &Room) -> Option<Value> {
+        self.bridge(room).await.features
+    }
+
     /// The network a room is bridged to (`whatsapp`, ...), or `None`.
     pub async fn network(&self, room: &Room) -> Option<String> {
         self.bridge(room).await.info.map(|i| i.network)

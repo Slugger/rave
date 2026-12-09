@@ -24,6 +24,7 @@
 
 pub mod bridges;
 pub mod internal;
+pub mod media;
 pub mod rooms;
 
 use std::collections::{HashMap, HashSet};
@@ -426,6 +427,9 @@ impl MatrixManager {
                 }
             }));
         }
+
+        // The media cache: the user's retention, cleaned daily.
+        tasks.push(media::spawn_maintenance(client.clone(), user.to_string()));
 
         let bots = self.bridges().map(|b| b.configs().map(|c| c.bot_mxid.clone()).collect()).unwrap_or_default();
         let meta = Arc::new(RoomMeta::new(client.clone(), self.internal.is_some(), bots));

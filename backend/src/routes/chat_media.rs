@@ -1,0 +1,292 @@
+//! Files in chat (feature `matrix`): serving a media message's file or
+//! thumbnail through the user's Matrix client (authenticated media,
+//! encrypted attachments decrypted here, the SDK's media cache), and sending
+//! files. See [`crate::matrix::media`] and the contract in
+//! [`crate::routes::chat`].
+
+use std::time::Duration;
+
+use axum::extract::{Multipart, Path, Query};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use matrix_sdk::attachment::{AttachmentConfig, AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo, Thumbnail};
+use matrix_sdk::media::MediaError;
+use matrix_sdk::ruma::events::room::message::TextMessageEventContent;
+use matrix_sdk::ruma::{OwnedEventId, UInt};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::chat::{client, joined_room};
+use crate::auth::session::SessionState;
+use crate::error::AppError;
+use crate::matrix::media::{self, FetchError, FileRefusal};
+use crate::matrix::rooms::{cap, MAX_BODY, MEDIA_TYPES};
+
+/// The room's network or the homeserver does not take a file this large.
+const CHAT_FILE_TOO_LARGE: &str = "CHAT_FILE_TOO_LARGE";
+/// The room's network does not take this kind of file.
+const CHAT_FILE_NOT_ALLOWED: &str = "CHAT_FILE_NOT_ALLOWED";
+/// Longest file name kept, in bytes.
+const MAX_FILENAME: usize = 255;
+
+#[derive(Deserialize)]
+pub struct MediaQuery {
+    #[serde(default)]
+    thumbnail: Option<String>,
+    #[serde(default)]
+    download: Option<String>,
+}
+
+fn flag(v: &Option<String>) -> bool {
+    matches!(v.as_deref(), Some("1" | "true"))
+}
+
+/// A file name fit for a header and a disk: no control characters, no
+/// directories, not empty.
+fn clean_filename(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let s: String = base.chars().filter(|c| !c.is_control()).collect();
+    let s = cap(s.trim(), MAX_FILENAME);
+    if s.is_empty() || s == "." || s == ".." { "file".to_string() } else { s }
+}
+
+/// `GET /api/chat/rooms/{id}/media/{event_id}` (`?thumbnail=1`,
+/// `?download=1`): the file of a media message or sticker in a joined room,
+/// decrypted, with the headers of a mail attachment (sandboxed, `nosniff`,
+/// inline only for passive types) and single byte ranges for players.
+pub async fn media(
+    Extension(session): Extension<SessionState>,
+    Path((id, event_id)): Path<(String, String)>,
+    Query(q): Query<MediaQuery>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let c = client(&session.user_hash).await?;
+    let room = joined_room(&c.client, &id)?;
+    let eid = OwnedEventId::try_from(event_id.as_str()).map_err(|_| AppError::BadRequest("bad event id".to_string()))?;
+    let not_found = || AppError::NotFound("No such file".to_string());
+    let ev = room.load_or_fetch_event(&eid, None).await.map_err(|_| not_found())?;
+    let v: Value = ev.raw().deserialize_as().unwrap_or_default();
+    let content = &v["content"];
+    let msgtype = match v["type"].as_str() {
+        Some("m.room.message") => content["msgtype"].as_str().filter(|t| MEDIA_TYPES.contains(t)),
+        Some("m.sticker") => Some("m.sticker"),
+        _ => None,
+    }
+    .ok_or_else(not_found)?;
+    let (data, mime) = media::fetch(&c.client, msgtype, content, flag(&q.thumbnail)).await.map_err(|e| match e {
+        FetchError::NotFound => not_found(),
+        FetchError::TooLarge => AppError::Status {
+            status: StatusCode::PAYLOAD_TOO_LARGE,
+            code: CHAT_FILE_TOO_LARGE,
+            message: "This file is larger than this server serves".to_string(),
+        },
+        FetchError::Failed(e) => {
+            tracing::warn!(error = %e, "Matrix: media download failed");
+            AppError::Status { status: StatusCode::BAD_GATEWAY, code: "CHAT_MEDIA_FAILED", message: "The file could not be fetched".to_string() }
+        }
+    })?;
+    let name = content["filename"].as_str().filter(|f| !f.is_empty()).or_else(|| content["body"].as_str()).unwrap_or("file");
+    Ok(file_response(data, &mime, &clean_filename(name), flag(&q.download), headers.get(header::RANGE)))
+}
+
+/// The bytes as a hardened file response (see `routes::untrusted`), a
+/// single byte range of them when asked.
+fn file_response(data: Vec<u8>, mime: &str, filename: &str, download: bool, range: Option<&HeaderValue>) -> Response {
+    let served = media::served_type(mime);
+    let len = data.len() as u64;
+    let (status, body, content_range) = match media::byte_range(range.and_then(|r| r.to_str().ok()), len) {
+        Ok(None) => (StatusCode::OK, data, None),
+        Ok(Some((a, b))) => (StatusCode::PARTIAL_CONTENT, data[a as usize..=b as usize].to_vec(), Some(format!("bytes {a}-{b}/{len}"))),
+        Err(()) => {
+            let mut res = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+            if let Ok(v) = HeaderValue::from_str(&format!("bytes */{len}")) {
+                res.headers_mut().insert(header::CONTENT_RANGE, v);
+            }
+            super::untrusted::harden(res.headers_mut());
+            return res;
+        }
+    };
+    let mut res = super::untrusted::file_response(body, &served, filename);
+    *res.status_mut() = status;
+    let h = res.headers_mut();
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    // A Matrix file never changes; the response is the user's own.
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=604800"));
+    if let Some(v) = content_range.and_then(|r| HeaderValue::from_str(&r).ok()) {
+        h.insert(header::CONTENT_RANGE, v);
+    }
+    if download && let Ok(v) = HeaderValue::from_str(&super::messages::inline_image::disposition("attachment", filename)) {
+        h.insert(header::CONTENT_DISPOSITION, v);
+    }
+    res
+}
+
+fn refusal(r: FileRefusal) -> AppError {
+    match r {
+        FileRefusal::TooLarge { max } => AppError::Status {
+            status: StatusCode::PAYLOAD_TOO_LARGE,
+            code: CHAT_FILE_TOO_LARGE,
+            message: format!("This chat takes files up to {max} bytes"),
+        },
+        FileRefusal::NotAllowed => AppError::Status {
+            status: StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            code: CHAT_FILE_NOT_ALLOWED,
+            message: "This chat does not take this kind of file".to_string(),
+        },
+    }
+}
+
+/// What the web app sent with a file.
+#[derive(Default)]
+struct Upload {
+    file: Option<(String, String, Vec<u8>)>,
+    thumbnail: Option<Vec<u8>>,
+    caption: Option<String>,
+    width: Option<u64>,
+    height: Option<u64>,
+    duration_ms: Option<u64>,
+    thumbnail_width: Option<u64>,
+    thumbnail_height: Option<u64>,
+}
+
+async fn read_upload(mut multipart: Multipart) -> Result<Upload, AppError> {
+    let bad = |e: axum::extract::multipart::MultipartError| AppError::BadRequest(format!("Invalid multipart data: {e}"));
+    let mut u = Upload::default();
+    while let Some(field) = multipart.next_field().await.map_err(bad)? {
+        let name = field.name().unwrap_or("").to_string();
+        match name.as_str() {
+            "file" => {
+                let filename = clean_filename(field.file_name().unwrap_or("file"));
+                let ct = field.content_type().unwrap_or("application/octet-stream").to_string();
+                let data = field.bytes().await.map_err(bad)?;
+                if data.len() > media::MAX_UPLOAD {
+                    return Err(refusal(FileRefusal::TooLarge { max: media::MAX_UPLOAD as u64 }));
+                }
+                u.file = Some((filename, ct, data.to_vec()));
+            }
+            "thumbnail" => {
+                let data = field.bytes().await.map_err(bad)?;
+                if data.len() > media::MAX_THUMBNAIL {
+                    return Err(AppError::BadRequest("thumbnail too large".to_string()));
+                }
+                u.thumbnail = Some(data.to_vec());
+            }
+            "caption" => u.caption = Some(cap(&field.text().await.map_err(bad)?, MAX_BODY)),
+            "width" | "height" | "duration" | "thumbnail_width" | "thumbnail_height" => {
+                let v = field.text().await.map_err(bad)?.trim().parse::<u64>().ok();
+                match name.as_str() {
+                    "width" => u.width = v,
+                    "height" => u.height = v,
+                    "duration" => u.duration_ms = v,
+                    "thumbnail_width" => u.thumbnail_width = v,
+                    _ => u.thumbnail_height = v,
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(u)
+}
+
+/// `POST /api/chat/rooms/{id}/attachments` (multipart): upload a file and
+/// send it as an image, video, audio or file message (encrypted in an
+/// encrypted room), with the image size, a thumbnail and a caption the web
+/// app made. Checked against the network's `com.beeper.room_features` and
+/// the homeserver's upload limit first.
+pub async fn send_attachment(
+    Extension(session): Extension<SessionState>,
+    Path(id): Path<String>,
+    multipart: Multipart,
+) -> Result<Response, AppError> {
+    let c = client(&session.user_hash).await?;
+    let room = joined_room(&c.client, &id)?;
+    let u = read_upload(multipart).await?;
+    let (filename, ct, data) = u.file.ok_or_else(|| AppError::BadRequest("No file".to_string()))?;
+    let mime: mime::Mime = ct.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
+    let msgtype = media::msgtype_for(mime.essence_str());
+    let size = data.len() as u64;
+    let features = c.meta.features(&room).await;
+    media::check_file(features.as_ref(), msgtype, mime.essence_str(), size).map_err(refusal)?;
+    if let Ok(max) = c.client.load_or_fetch_max_upload_size().await
+        && size > u64::from(max)
+    {
+        return Err(refusal(FileRefusal::TooLarge { max: max.into() }));
+    }
+
+    let n = |v: Option<u64>| v.and_then(UInt::new);
+    let duration = u.duration_ms.map(Duration::from_millis);
+    let info = match msgtype {
+        "m.image" => AttachmentInfo::Image(BaseImageInfo { width: n(u.width), height: n(u.height), size: UInt::new(size), ..Default::default() }),
+        "m.video" => AttachmentInfo::Video(BaseVideoInfo { width: n(u.width), height: n(u.height), size: UInt::new(size), duration, ..Default::default() }),
+        "m.audio" => AttachmentInfo::Audio(BaseAudioInfo { duration, size: UInt::new(size), ..Default::default() }),
+        _ => AttachmentInfo::File(BaseFileInfo { size: UInt::new(size) }),
+    };
+    // A thumbnail only for pictures and videos, and only a raster image.
+    let thumbnail = u.thumbnail.filter(|_| matches!(msgtype, "m.image" | "m.video")).and_then(|t| {
+        let ty: mime::Mime = media::sniff_image(&t)?.parse().ok()?;
+        Some(Thumbnail {
+            size: UInt::new(t.len() as u64)?,
+            width: n(u.thumbnail_width)?,
+            height: n(u.thumbnail_height)?,
+            content_type: ty,
+            data: t,
+        })
+    });
+    let mut config = AttachmentConfig::new().info(info).thumbnail(thumbnail);
+    if let Some(caption) = u.caption.filter(|c| !c.trim().is_empty()) {
+        config = config.caption(Some(TextMessageEventContent::markdown(caption)));
+    }
+    room.send_attachment(filename, &mime, data, config).store_in_cache().await.map_err(|e| match e {
+        matrix_sdk::Error::Media(MediaError::MediaTooLargeToUpload { max, .. }) => refusal(FileRefusal::TooLarge { max: max.into() }),
+        e => {
+            tracing::warn!(error = %e, "Matrix: sending a file failed");
+            AppError::Status { status: StatusCode::BAD_GATEWAY, code: "CHAT_SEND_FAILED", message: "The file could not be sent".to_string() }
+        }
+    })?;
+    Ok(Json(json!({ "status": "sent" })).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names_are_cleaned() {
+        assert_eq!(clean_filename("../../etc/passwd"), "passwd");
+        assert_eq!(clean_filename("C:\\x\\a b.png"), "a b.png");
+        assert_eq!(clean_filename("a\r\nb.txt"), "ab.txt");
+        assert_eq!(clean_filename(""), "file");
+        assert_eq!(clean_filename(".."), "file");
+        assert!(clean_filename(&"å".repeat(400)).len() <= MAX_FILENAME);
+    }
+
+    #[test]
+    fn served_files_are_hardened_and_ranged() {
+        let res = file_response(b"<svg onload=alert(1)/>".to_vec(), "image/svg+xml", "x.svg", false, None);
+        let h = res.headers();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(h[header::CONTENT_TYPE], "application/octet-stream");
+        assert!(h[header::CONTENT_DISPOSITION].to_str().unwrap().starts_with("attachment;"));
+        assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert!(h[header::CONTENT_SECURITY_POLICY].to_str().unwrap().contains("sandbox"));
+
+        let res = file_response(b"<html>".to_vec(), "text/html", "x.html", false, None);
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "application/octet-stream");
+
+        let res = file_response(vec![1, 2, 3], "image/png", "a.png", false, None);
+        assert!(res.headers()[header::CONTENT_DISPOSITION].to_str().unwrap().starts_with("inline;"));
+        let res = file_response(vec![1, 2, 3], "image/png", "a.png", true, None);
+        assert!(res.headers()[header::CONTENT_DISPOSITION].to_str().unwrap().starts_with("attachment;"));
+
+        let range = HeaderValue::from_static("bytes=1-");
+        let res = file_response(vec![1, 2, 3], "video/mp4", "v.mp4", false, Some(&range));
+        assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(res.headers()[header::CONTENT_RANGE], "bytes 1-2/3");
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "video/mp4");
+        let bad = HeaderValue::from_static("bytes=9-");
+        let res = file_response(vec![1, 2, 3], "video/mp4", "v.mp4", false, Some(&bad));
+        assert_eq!(res.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(res.headers()[header::CONTENT_RANGE], "bytes */3");
+    }
+}

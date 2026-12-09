@@ -23,7 +23,17 @@
 //!   (`body` the question or null), `call`, `redacted`, `other` (not shown
 //!   yet) or `utd:…` (could not be decrypted; the only kind that means so).
 //!   `formatted` HTML (`org.matrix.custom.html`, unsanitized: the browser
-//!   sanitizes) or null; `body` and `formatted` capped at 64 KiB.
+//!   sanitizes) or null; `body` and `formatted` capped at 64 KiB. `media`
+//!   for media and stickers (else null): `{msgtype (m.image/m.video/m.audio/
+//!   m.file/m.sticker), mimetype, size, width, height, duration (ms), mxc,
+//!   encrypted, thumbnail: {mimetype, width, height} | null}`; the bytes come
+//!   from `GET /rooms/{id}/media/{event_id}` (`?thumbnail=1`, `?download=1`),
+//!   never the file's key.
+//! - `POST /rooms/{id}/attachments` (multipart: `file`, optional `caption`,
+//!   `width`, `height`, `duration` (ms), `thumbnail` + `thumbnail_width` +
+//!   `thumbnail_height`) → `{status: "sent"}` once uploaded and sent; 413
+//!   `CHAT_FILE_TOO_LARGE` / 415 `CHAT_FILE_NOT_ALLOWED` when the room's
+//!   network (`features.file`) or the homeserver does not take it.
 //!   `sender_name` falls back to the Matrix ID. `own`: sent by the user, here
 //!   or from their phone through a bridge (double puppeting, else the ghost
 //!   of their own network account).
@@ -57,7 +67,8 @@ use serde_json::json;
 use crate::auth::session::SessionState;
 use crate::error::AppError;
 use crate::matrix::bridges::{BridgeLogins, LoginError};
-use crate::matrix::rooms::{cap, message_shown, Shown, MAX_BODY};
+use crate::matrix::media::media_info;
+use crate::matrix::rooms::{cap, message_shown, Shown, MAX_BODY, MEDIA_TYPES};
 use crate::matrix::{self, MatrixManager, UserClient};
 
 /// A bridge refused a login step or could not be reached.
@@ -67,7 +78,7 @@ fn manager() -> Result<&'static std::sync::Arc<MatrixManager>, AppError> {
     matrix::global().ok_or_else(|| AppError::ServiceUnavailable("Chat is not set up".to_string()))
 }
 
-async fn client(user: &str) -> Result<std::sync::Arc<UserClient>, AppError> {
+pub(crate) async fn client(user: &str) -> Result<std::sync::Arc<UserClient>, AppError> {
     manager()?.get(user).await.ok_or_else(|| AppError::NotFound("Matrix is not connected".to_string()))
 }
 
@@ -76,7 +87,7 @@ fn room_id(id: &str) -> Result<&RoomId, AppError> {
 }
 
 /// A room the user has joined; 404 for one unknown, invited or left.
-fn joined_room(client: &Client, id: &str) -> Result<Room, AppError> {
+pub(crate) fn joined_room(client: &Client, id: &str) -> Result<Room, AppError> {
     client
         .get_room(room_id(id)?)
         .filter(|r| r.state() == matrix_sdk::RoomState::Joined)
@@ -220,11 +231,21 @@ pub async fn timeline(
         let Some(ev) = item.as_event() else { continue };
         // The UTD reason goes into `kind` (`utd:…`).
         let mut utd_kind = None;
+        // A file's details (crate::matrix::media::media_info), else null.
+        let mut media = serde_json::Value::Null;
         let shown = match ev.content() {
             TimelineItemContent::MsgLike(m) => match &m.kind {
-                MsgLikeKind::Message(msg) => message_shown(&serde_json::to_value(msg.msgtype()).unwrap_or_default())
-                    .unwrap_or_else(|| other("other")),
-                MsgLikeKind::Sticker(st) => Shown { kind: "sticker", body: Some(cap(&st.content().body, MAX_BODY)), ..Default::default() },
+                MsgLikeKind::Message(msg) => {
+                    let content = serde_json::to_value(msg.msgtype()).unwrap_or_default();
+                    if let Some(t) = content["msgtype"].as_str().filter(|t| MEDIA_TYPES.contains(t)) {
+                        media = media_info(t, &content).unwrap_or_default();
+                    }
+                    message_shown(&content).unwrap_or_else(|| other("other"))
+                }
+                MsgLikeKind::Sticker(st) => {
+                    media = serde_json::to_value(st.content()).ok().and_then(|c| media_info("m.sticker", &c)).unwrap_or_default();
+                    Shown { kind: "sticker", body: Some(cap(&st.content().body, MAX_BODY)), ..Default::default() }
+                }
                 MsgLikeKind::Poll(p) => Shown { kind: "poll", body: p.fallback_text().map(|t| cap(&t, MAX_BODY)), ..Default::default() },
                 MsgLikeKind::Redacted => other("redacted"),
                 MsgLikeKind::UnableToDecrypt(e) => {
@@ -256,6 +277,7 @@ pub async fn timeline(
             "msgtype": shown.msgtype,
             "filename": shown.filename,
             "kind": kind,
+            "media": media,
         }));
     }
     Ok(Json(json!({ "messages": messages, "utd": utd, "prev_available": !hit_start })).into_response())

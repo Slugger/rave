@@ -44,6 +44,12 @@ const META_READING_PANE_BUTTONS: &str = "display.reading_pane_buttons";
 pub const CHAT_LAYOUT_CHOICES: &[&str] = &["auto", "bubbles", "compact"];
 pub const DEFAULT_CHAT_LAYOUT: &str = "auto";
 const META_CHAT_LAYOUT: &str = "display.chat_layout";
+/// How long chat media stay in the server's cache after they were last
+/// opened (Settings → Chat): 30, 90 or 365 days, or "forever" (only the
+/// cache's size cap applies). In `user_meta`.
+pub const CHAT_MEDIA_RETENTION_CHOICES: &[&str] = &["30", "90", "365", "forever"];
+pub const DEFAULT_CHAT_MEDIA_RETENTION: &str = "90";
+const META_CHAT_MEDIA_RETENTION: &str = "display.chat_media_retention";
 const META_INBOX_BY_ACCOUNT: &str = "display.inbox_by_account";
 
 /// Checks a sender image source list ("" = none) and returns it in canonical order.
@@ -88,8 +94,16 @@ fn with_meta(conn: &Connection, mut prefs: DisplayPreferences) -> Result<Display
     prefs.chat_layout = meta_get(conn, META_CHAT_LAYOUT)?
         .filter(|v| CHAT_LAYOUT_CHOICES.contains(&v.as_str()))
         .unwrap_or_else(|| DEFAULT_CHAT_LAYOUT.to_string());
+    prefs.chat_media_retention = chat_media_retention(conn)?;
     prefs.inbox_by_account = meta_get(conn, META_INBOX_BY_ACCOUNT)?.is_none_or(|v| v != "0");
     Ok(prefs)
+}
+
+/// How long chat media are kept in the cache (see CHAT_MEDIA_RETENTION_CHOICES).
+pub fn chat_media_retention(conn: &Connection) -> Result<String, String> {
+    Ok(meta_get(conn, META_CHAT_MEDIA_RETENTION)?
+        .filter(|v| CHAT_MEDIA_RETENTION_CHOICES.contains(&v.as_str()))
+        .unwrap_or_else(|| DEFAULT_CHAT_MEDIA_RETENTION.to_string()))
 }
 
 /// The sender image sources chosen (see SENDER_IMAGE_SOURCES).
@@ -171,6 +185,8 @@ pub struct DisplayPreferences {
     pub reading_pane_buttons: String,
     /// Chat message layout (see CHAT_LAYOUT_CHOICES).
     pub chat_layout: String,
+    /// How long chat media stay cached (see CHAT_MEDIA_RETENTION_CHOICES).
+    pub chat_media_retention: String,
     /// The inbox's mail per connected account, as entries under it in the
     /// folder tree (default on).
     pub inbox_by_account: bool,
@@ -231,6 +247,8 @@ pub struct UpdateDisplayPreferences {
     pub reading_pane_buttons: Option<String>,
     #[serde(default)]
     pub chat_layout: Option<String>,
+    #[serde(default)]
+    pub chat_media_retention: Option<String>,
     #[serde(default)]
     pub inbox_by_account: Option<bool>,
 }
@@ -321,6 +339,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 after_delete: String::new(),
                 reading_pane_buttons: String::new(),
                 chat_layout: String::new(),
+                chat_media_retention: String::new(),
                 inbox_by_account: true,
             })
         },
@@ -363,6 +382,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             after_delete: String::new(),
             reading_pane_buttons: String::new(),
             chat_layout: String::new(),
+            chat_media_retention: String::new(),
             inbox_by_account: true,
         }),
         Err(e) => Err(format!("Failed to get display preferences: {e}")),
@@ -582,6 +602,12 @@ pub fn update_preferences(
             return Err(format!("Invalid chat_layout: {v}"));
         }
         meta_set(conn, META_CHAT_LAYOUT, v)?;
+    }
+    if let Some(v) = data.chat_media_retention.as_deref() {
+        if !CHAT_MEDIA_RETENTION_CHOICES.contains(&v) {
+            return Err(format!("Invalid chat_media_retention: {v}"));
+        }
+        meta_set(conn, META_CHAT_MEDIA_RETENTION, v)?;
     }
     if let Some(v) = &sender_images {
         meta_set(conn, META_SENDER_IMAGES, v)?;
@@ -1425,6 +1451,19 @@ mod tests {
         assert_eq!(get_preferences(&conn).unwrap().chat_layout, "compact", "a rejected value changes nothing");
         assert_eq!(set("bubbles").unwrap().chat_layout, "bubbles");
         assert_eq!(set("auto").unwrap().chat_layout, "auto");
+    }
+
+    #[test]
+    fn chat_media_retention_defaults_to_90_days_and_is_kept_in_user_meta() {
+        let conn = crate::db::pool::open_test_db();
+        assert_eq!(get_preferences(&conn).unwrap().chat_media_retention, "90");
+        let set = |v: &str| update_preferences(&conn, &UpdateDisplayPreferences { chat_media_retention: Some(v.into()), ..Default::default() });
+        assert_eq!(set("forever").unwrap().chat_media_retention, "forever");
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { theme: Some("dark".into()), ..Default::default() }).unwrap();
+        assert_eq!(prefs.chat_media_retention, "forever", "other updates leave it alone");
+        assert!(set("7").is_err());
+        assert_eq!(chat_media_retention(&conn).unwrap(), "forever", "a rejected value changes nothing");
+        assert_eq!(set("30").unwrap().chat_media_retention, "30");
     }
 
     #[test]

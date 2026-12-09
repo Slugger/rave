@@ -1,0 +1,466 @@
+//! Media in chat: what a media message carries for the web app, where its
+//! bytes come from (plain `mxc://` or an encrypted file, and its thumbnail),
+//! what a bridged network takes (`com.beeper.room_features`), and the media
+//! cache.
+//!
+//! The cache is the SDK's media store in `DATA_DIR/<user>/matrix/` (SQLite,
+//! values encrypted with the user's store key, so decrypted attachments are
+//! not lying around in the clear). Its size is capped (`MATRIX_MEDIA_CACHE_MB`,
+//! default 512 MB per user) and files not opened for as long as the user's
+//! Settings → Chat → "Keep media" says (`display.chat_media_retention`) are
+//! dropped: at client start and then daily ([`spawn_maintenance`]), and right
+//! after the setting changes ([`retention_changed`]).
+
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use matrix_sdk::Client;
+use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaRetentionPolicy, MediaThumbnailSettings};
+use matrix_sdk::ruma::UInt;
+use matrix_sdk::ruma::events::room::MediaSource;
+use serde_json::{Value, json};
+
+use crate::db;
+use crate::db::display_preferences::DEFAULT_CHAT_MEDIA_RETENTION;
+
+/// Media cache per user unless `MATRIX_MEDIA_CACHE_MB` says otherwise.
+const DEFAULT_CACHE_MB: u64 = 512;
+/// Larger files are not cached (fetched again each time).
+const MAX_CACHED_FILE: u64 = 50 * 1024 * 1024;
+/// How often the cache is cleaned while the client runs.
+const CLEAN_EVERY: Duration = Duration::from_secs(24 * 3600);
+/// Thumbnails asked of the homeserver (it scales to fit).
+const THUMB_W: u32 = 800;
+const THUMB_H: u32 = 600;
+/// The largest file served (by its declared size); `MATRIX_MEDIA_MAX_MB`.
+const DEFAULT_MAX_SERVE_MB: u64 = 200;
+/// The largest file the web app may send in one request (a proxy in front
+/// usually takes 50 MB a request).
+pub const MAX_UPLOAD: usize = 50 * 1024 * 1024;
+/// The largest thumbnail the web app may send with a file.
+pub const MAX_THUMBNAIL: usize = 1024 * 1024;
+
+static DB_POOL: OnceLock<Arc<db::pool::DbPoolManager>> = OnceLock::new();
+
+/// The user databases, where the retention setting is kept.
+pub fn set_db_pool(pool: Arc<db::pool::DbPoolManager>) {
+    let _ = DB_POOL.set(pool);
+}
+
+fn cache_bytes() -> u64 {
+    std::env::var("MATRIX_MEDIA_CACHE_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_CACHE_MB) * 1024 * 1024
+}
+
+/// The largest file served, in bytes.
+pub fn max_serve_bytes() -> u64 {
+    std::env::var("MATRIX_MEDIA_MAX_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_MAX_SERVE_MB) * 1024 * 1024
+}
+
+/// The cache policy for a retention choice (`30`, `90`, `365` days or
+/// `forever`; anything else is the default).
+pub fn policy(retention: &str, max_cache: u64) -> MediaRetentionPolicy {
+    let days = match retention {
+        "forever" => None,
+        r => Some(r.parse::<u64>().ok().filter(|d| [30, 90, 365].contains(d)).unwrap_or_else(|| {
+            DEFAULT_CHAT_MEDIA_RETENTION.parse().unwrap_or(90)
+        })),
+    };
+    MediaRetentionPolicy::new()
+        .with_max_cache_size(Some(max_cache))
+        .with_max_file_size(Some(MAX_CACHED_FILE.min(max_cache)))
+        .with_last_access_expiry(days.map(|d| Duration::from_secs(d * 24 * 3600)))
+        .with_cleanup_frequency(Some(CLEAN_EVERY))
+}
+
+async fn retention_of(user: &str) -> String {
+    let Some(pool) = DB_POOL.get() else { return DEFAULT_CHAT_MEDIA_RETENTION.to_string() };
+    db::pool::with_user_db(pool, user, db::display_preferences::chat_media_retention)
+        .await
+        .unwrap_or_else(|_| DEFAULT_CHAT_MEDIA_RETENTION.to_string())
+}
+
+/// Set the user's policy on the client and clean the cache by it.
+async fn apply(client: &Client, user: &str) {
+    let retention = retention_of(user).await;
+    let media = client.media();
+    if let Err(e) = media.set_media_retention_policy(policy(&retention, cache_bytes())).await {
+        tracing::warn!(error = %e, "Matrix: media cache policy");
+        return;
+    }
+    if let Err(e) = media.clean().await {
+        tracing::warn!(error = %e, "Matrix: media cache cleanup");
+    }
+}
+
+/// The cache upkeep of one running client: the policy now, a cleanup daily.
+pub fn spawn_maintenance(client: Client, user: String) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            apply(&client, &user).await;
+            tokio::time::sleep(CLEAN_EVERY).await;
+        }
+    })
+}
+
+/// The user changed "Keep media": apply it now if their chat runs.
+pub async fn retention_changed(user: &str) {
+    let Some(c) = super::global() else { return };
+    if let Some(c) = c.get(user).await {
+        apply(&c.client, user).await;
+    }
+}
+
+/// The message types that carry a file, by a file's type (as the SDK picks
+/// them when it sends).
+pub fn msgtype_for(mime: &str) -> &'static str {
+    let t = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    match t.split('/').next() {
+        Some("image") => "m.image",
+        Some("video") => "m.video",
+        Some("audio") => "m.audio",
+        _ => "m.file",
+    }
+}
+
+fn uint(v: &Value) -> Option<u64> {
+    v.as_u64()
+}
+
+/// The `media` of a timeline message (`m.image`/`m.video`/`m.audio`/
+/// `m.file` content, or a sticker's with `msgtype` `m.sticker`): `{msgtype,
+/// mimetype, size, width, height, duration (ms), mxc, encrypted,
+/// thumbnail: {mimetype, width, height} | null}`. Never the file's key; the
+/// bytes come from `GET /api/chat/rooms/{room}/media/{event}`.
+pub fn media_info(msgtype: &str, content: &Value) -> Option<Value> {
+    let encrypted = content["file"].is_object();
+    let mxc = if encrypted { content["file"]["url"].as_str() } else { content["url"].as_str() };
+    let mxc = mxc.filter(|u| u.starts_with("mxc://"))?;
+    let info = &content["info"];
+    let has_thumb = info["thumbnail_file"]["url"].is_string() || info["thumbnail_url"].is_string();
+    let ti = &info["thumbnail_info"];
+    // The homeserver makes thumbnails of plain images itself.
+    let thumbnail = if has_thumb {
+        json!({ "mimetype": ti["mimetype"].as_str(), "width": uint(&ti["w"]), "height": uint(&ti["h"]) })
+    } else if !encrypted && matches!(msgtype, "m.image" | "m.sticker") {
+        json!({ "mimetype": null, "width": null, "height": null })
+    } else {
+        Value::Null
+    };
+    Some(json!({
+        "msgtype": msgtype,
+        "mimetype": info["mimetype"].as_str().map(|m| crate::matrix::rooms::cap(m, 255)),
+        "size": uint(&info["size"]),
+        "width": uint(&info["w"]),
+        "height": uint(&info["h"]),
+        "duration": uint(&info["duration"]),
+        "mxc": crate::matrix::rooms::cap(mxc, 512),
+        "encrypted": encrypted,
+        "thumbnail": thumbnail,
+    }))
+}
+
+/// The file of a media content (`url` or `file`).
+pub fn source(content: &Value) -> Option<MediaSource> {
+    let v = if content["file"].is_object() { json!({ "file": content["file"] }) } else { json!({ "url": content["url"] }) };
+    serde_json::from_value(v).ok()
+}
+
+/// The thumbnail the sender attached (`info.thumbnail_url` or
+/// `info.thumbnail_file`).
+pub fn thumbnail_source(content: &Value) -> Option<MediaSource> {
+    let info = &content["info"];
+    let v = if info["thumbnail_file"].is_object() {
+        json!({ "file": info["thumbnail_file"] })
+    } else if info["thumbnail_url"].is_string() {
+        json!({ "url": info["thumbnail_url"] })
+    } else {
+        return None;
+    };
+    serde_json::from_value(v).ok()
+}
+
+/// What could not be fetched.
+#[derive(Debug)]
+pub enum FetchError {
+    /// No such file (or no thumbnail to give).
+    NotFound,
+    /// Larger than this server serves.
+    TooLarge,
+    Failed(String),
+}
+
+/// The bytes of a media message, decrypted, and their type: the file, or with
+/// `thumbnail` the sender's thumbnail, else the homeserver's (plain media
+/// only), else for an image the image itself. Through the media cache.
+pub async fn fetch(client: &Client, msgtype: &str, content: &Value, thumbnail: bool) -> Result<(Vec<u8>, String), FetchError> {
+    let declared = content["info"]["mimetype"].as_str().unwrap_or("application/octet-stream").to_string();
+    let media = client.media();
+    if thumbnail {
+        if let Some(src) = thumbnail_source(content) {
+            let req = MediaRequestParameters { source: src, format: MediaFormat::File };
+            match media.get_media_content(&req, true).await {
+                Ok(data) => {
+                    let t = content["info"]["thumbnail_info"]["mimetype"].as_str().map(str::to_string);
+                    let t = t.or_else(|| sniff_image(&data).map(str::to_string)).unwrap_or_else(|| "application/octet-stream".into());
+                    return Ok((data, t));
+                }
+                Err(e) => tracing::debug!(error = %e, "Matrix: thumbnail"),
+            }
+        }
+        let src = source(content).ok_or(FetchError::NotFound)?;
+        if matches!(src, MediaSource::Plain(_)) && matches!(msgtype, "m.image" | "m.sticker" | "m.video") {
+            let settings = MediaThumbnailSettings::new(UInt::from(THUMB_W), UInt::from(THUMB_H));
+            let req = MediaRequestParameters { source: src, format: MediaFormat::Thumbnail(settings) };
+            match media.get_media_content(&req, true).await {
+                Ok(data) => {
+                    if let Some(t) = sniff_image(&data) {
+                        return Ok((data, t.to_string()));
+                    }
+                }
+                Err(e) => tracing::debug!(error = %e, "Matrix: server thumbnail"),
+            }
+        }
+        if !matches!(msgtype, "m.image" | "m.sticker") {
+            return Err(FetchError::NotFound);
+        }
+    }
+    if content["info"]["size"].as_u64().is_some_and(|s| s > max_serve_bytes()) {
+        return Err(FetchError::TooLarge);
+    }
+    let src = source(content).ok_or(FetchError::NotFound)?;
+    let req = MediaRequestParameters { source: src, format: MediaFormat::File };
+    let data = media.get_media_content(&req, true).await.map_err(|e| FetchError::Failed(e.to_string()))?;
+    Ok((data, declared))
+}
+
+/// A raster image's type from its first bytes.
+pub fn sniff_image(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// The type a file is served as: what a browser shows passively keeps the
+/// sender's type (images but SVG and other XML, audio, video, PDF, plain
+/// text); anything else, HTML and SVG included, is
+/// `application/octet-stream`. Same rule as the web app's `localBlobType`.
+pub fn served_type(mime: &str) -> String {
+    let t = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let token = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b));
+    let Some((major, minor)) = t.split_once('/') else { return "application/octet-stream".into() };
+    if !token(major) || !token(minor) {
+        return "application/octet-stream".into();
+    }
+    let passive = match major {
+        "image" => minor != "svg+xml" && !minor.ends_with("+xml") && !minor.contains("xml"),
+        "audio" | "video" => true,
+        _ => t == "application/pdf" || t == "text/plain",
+    };
+    if passive { t } else { "application/octet-stream".into() }
+}
+
+/// Why a network does not take a file.
+#[derive(Debug, PartialEq)]
+pub enum FileRefusal {
+    /// This kind or type of file.
+    NotAllowed,
+    /// Larger than `max` bytes.
+    TooLarge { max: u64 },
+}
+
+/// The support level a `mime_types` map gives a type: the exact type, else
+/// `type/*`, else `*/*`.
+fn mime_level(types: &serde_json::Map<String, Value>, mime: &str) -> Option<i64> {
+    let t = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let major = t.split('/').next().unwrap_or("");
+    [t.clone(), format!("{major}/*"), "*/*".to_string()].iter().find_map(|k| types.get(k).and_then(Value::as_i64))
+}
+
+/// Whether a room takes a file of this message type, type and size, by the
+/// bridge's `com.beeper.room_features` (`file.<msgtype>`: `mime_types`
+/// with support levels, -2 rejected … 2 full; `max_size` in bytes). No
+/// features or no `file` map: anything goes (the homeserver's limit still
+/// applies).
+pub fn check_file(features: Option<&Value>, msgtype: &str, mime: &str, size: u64) -> Result<(), FileRefusal> {
+    let Some(files) = features.and_then(|f| f["file"].as_object()) else { return Ok(()) };
+    let Some(f) = files.get(msgtype).filter(|f| f.is_object()) else { return Err(FileRefusal::NotAllowed) };
+    if let Some(types) = f["mime_types"].as_object().filter(|t| !t.is_empty())
+        && mime_level(types, mime).is_none_or(|l| l <= 0)
+    {
+        return Err(FileRefusal::NotAllowed);
+    }
+    match f["max_size"].as_u64() {
+        Some(max) if max > 0 && size > max => Err(FileRefusal::TooLarge { max }),
+        _ => Ok(()),
+    }
+}
+
+/// One byte range of a `Range` header (`bytes=a-b`, `bytes=a-`, `bytes=-n`)
+/// within `len` bytes: `Ok(None)` for no or an unusable header (send it
+/// all), `Err(())` when it cannot be satisfied (416).
+#[allow(clippy::result_unit_err)]
+pub fn byte_range(header: Option<&str>, len: u64) -> Result<Option<(u64, u64)>, ()> {
+    let Some(spec) = header.and_then(|h| h.trim().strip_prefix("bytes=")) else { return Ok(None) };
+    if spec.contains(',') {
+        return Ok(None);
+    }
+    let Some((a, b)) = spec.split_once('-') else { return Ok(None) };
+    let (a, b) = (a.trim(), b.trim());
+    let range = if a.is_empty() {
+        let Ok(n) = b.parse::<u64>() else { return Ok(None) };
+        if n == 0 || len == 0 {
+            return Err(());
+        }
+        (len.saturating_sub(n), len - 1)
+    } else {
+        let Ok(start) = a.parse::<u64>() else { return Ok(None) };
+        let end = if b.is_empty() {
+            len.saturating_sub(1)
+        } else {
+            match b.parse::<u64>() {
+                Ok(e) => e.min(len.saturating_sub(1)),
+                Err(_) => return Ok(None),
+            }
+        };
+        if start >= len || end < start {
+            return Err(());
+        }
+        (start, end)
+    };
+    Ok(Some(range))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn media_info_never_carries_the_key() {
+        let enc = json!({
+            "msgtype": "m.image", "body": "a.jpg",
+            "file": {"url": "mxc://example.com/abc", "key": {"k": "secret", "alg": "A256CTR"}, "iv": "x", "hashes": {"sha256": "y"}, "v": "v2"},
+            "info": {"mimetype": "image/jpeg", "size": 1234, "w": 640, "h": 480,
+                     "thumbnail_file": {"url": "mxc://example.com/t", "key": {"k": "secret2"}}, "thumbnail_info": {"mimetype": "image/jpeg", "w": 320, "h": 240}}
+        });
+        let m = media_info("m.image", &enc).unwrap();
+        assert_eq!(m["encrypted"], true);
+        assert_eq!(m["mxc"], "mxc://example.com/abc");
+        assert_eq!((m["width"].as_u64(), m["height"].as_u64(), m["size"].as_u64()), (Some(640), Some(480), Some(1234)));
+        assert_eq!(m["thumbnail"]["width"], 320);
+        assert!(!m.to_string().contains("secret"));
+
+        let plain = json!({"msgtype": "m.image", "url": "mxc://example.com/p", "info": {"mimetype": "image/png"}});
+        let m = media_info("m.image", &plain).unwrap();
+        assert_eq!(m["encrypted"], false);
+        // A plain image: the homeserver makes a thumbnail.
+        assert!(m["thumbnail"].is_object());
+        let file = json!({"msgtype": "m.file", "url": "mxc://example.com/f", "info": {"mimetype": "application/pdf", "size": 9}});
+        assert!(media_info("m.file", &file).unwrap()["thumbnail"].is_null());
+        // Encrypted without a thumbnail of its own: none.
+        let enc_nothumb = json!({"file": {"url": "mxc://example.com/abc"}, "info": {}});
+        assert!(media_info("m.image", &enc_nothumb).unwrap()["thumbnail"].is_null());
+        assert_eq!(media_info("m.file", &json!({"url": "https://example.com/x"})), None);
+        assert_eq!(media_info("m.file", &json!({})), None);
+    }
+
+    #[test]
+    fn sources() {
+        let plain = json!({"url": "mxc://example.com/p", "info": {"thumbnail_url": "mxc://example.com/t"}});
+        assert!(matches!(source(&plain), Some(MediaSource::Plain(u)) if u.as_str() == "mxc://example.com/p"));
+        assert!(matches!(thumbnail_source(&plain), Some(MediaSource::Plain(u)) if u.as_str() == "mxc://example.com/t"));
+        let enc = json!({"file": {"url": "mxc://example.com/e", "key": {"kty": "oct", "key_ops": ["encrypt", "decrypt"], "alg": "A256CTR", "k": "qcHVMSgYg-71CauWBezXI5qkaRb0LuIy-Wx5kIaHMIA", "ext": true}, "iv": "X85+XgHN+HEAAAAAAAAAAA", "hashes": {"sha256": "5qG4fFnbbVdlAB1Q72JDKwCagV6Dbkx9uds4rSak37c"}, "v": "v2"}});
+        assert!(matches!(source(&enc), Some(MediaSource::Encrypted(_))));
+        assert!(thumbnail_source(&enc).is_none());
+        assert!(source(&json!({})).is_none());
+    }
+
+    #[test]
+    fn only_passive_types_keep_theirs() {
+        for t in ["image/png", "IMAGE/JPEG", "image/webp", "video/mp4", "audio/ogg; codecs=opus", "application/pdf", "text/plain"] {
+            assert_ne!(served_type(t), "application/octet-stream", "{t}");
+        }
+        assert_eq!(served_type("audio/ogg; codecs=opus"), "audio/ogg");
+        for t in ["image/svg+xml", "text/html", "application/xhtml+xml", "text/xml", "image/x-foo+xml", "application/javascript", "", "image/", "image/png\r\nx: y", "nonsense"] {
+            assert_eq!(served_type(t), "application/octet-stream", "{t}");
+        }
+    }
+
+    #[test]
+    fn msgtypes_by_type() {
+        assert_eq!(msgtype_for("image/jpeg"), "m.image");
+        assert_eq!(msgtype_for("Video/MP4"), "m.video");
+        assert_eq!(msgtype_for("audio/ogg"), "m.audio");
+        assert_eq!(msgtype_for("application/pdf"), "m.file");
+        assert_eq!(msgtype_for(""), "m.file");
+    }
+
+    #[test]
+    fn room_features_limit_files() {
+        let f = json!({"file": {
+            "m.image": {"mime_types": {"image/jpeg": 2, "image/png": 2, "image/gif": 1, "image/webp": -1}, "max_size": 1000},
+            "m.file": {"mime_types": {"*/*": 2}, "max_size": 5000},
+            "m.audio": {"mime_types": {"audio/*": 2}},
+        }});
+        assert_eq!(check_file(Some(&f), "m.image", "image/jpeg", 500), Ok(()));
+        assert_eq!(check_file(Some(&f), "m.image", "image/jpeg", 1001), Err(FileRefusal::TooLarge { max: 1000 }));
+        assert_eq!(check_file(Some(&f), "m.image", "image/webp", 10), Err(FileRefusal::NotAllowed));
+        assert_eq!(check_file(Some(&f), "m.image", "image/bmp", 10), Err(FileRefusal::NotAllowed));
+        assert_eq!(check_file(Some(&f), "m.file", "application/zip", 10), Ok(()));
+        assert_eq!(check_file(Some(&f), "m.audio", "audio/ogg; codecs=opus", 10), Ok(()));
+        assert_eq!(check_file(Some(&f), "m.video", "video/mp4", 10), Err(FileRefusal::NotAllowed));
+        // No features, or no file map: anything.
+        assert_eq!(check_file(None, "m.video", "video/mp4", u64::MAX), Ok(()));
+        assert_eq!(check_file(Some(&json!({"reply": 2})), "m.video", "video/mp4", 1), Ok(()));
+        // No mime list: only the size counts.
+        let only_size = json!({"file": {"m.file": {"max_size": 10}}});
+        assert_eq!(check_file(Some(&only_size), "m.file", "x/y", 10), Ok(()));
+        assert!(check_file(Some(&only_size), "m.file", "x/y", 11).is_err());
+    }
+
+    #[test]
+    fn retention_policies() {
+        let p = policy("30", 1000);
+        assert_eq!(p.last_access_expiry, Some(Duration::from_secs(30 * 86400)));
+        assert_eq!(p.max_cache_size, Some(1000));
+        assert_eq!(p.max_file_size, Some(1000));
+        assert_eq!(policy("forever", 1 << 40).last_access_expiry, None);
+        assert_eq!(policy("forever", 1 << 40).max_file_size, Some(MAX_CACHED_FILE));
+        assert_eq!(policy("365", 1).last_access_expiry, Some(Duration::from_secs(365 * 86400)));
+        // Anything else: the default.
+        assert_eq!(policy("7", 1).last_access_expiry, Some(Duration::from_secs(90 * 86400)));
+        assert_eq!(policy("", 1).last_access_expiry, Some(Duration::from_secs(90 * 86400)));
+    }
+
+    #[test]
+    fn ranges() {
+        assert_eq!(byte_range(None, 100), Ok(None));
+        assert_eq!(byte_range(Some("bytes=0-"), 100), Ok(Some((0, 99))));
+        assert_eq!(byte_range(Some("bytes=10-19"), 100), Ok(Some((10, 19))));
+        assert_eq!(byte_range(Some("bytes=90-200"), 100), Ok(Some((90, 99))));
+        assert_eq!(byte_range(Some("bytes=-10"), 100), Ok(Some((90, 99))));
+        assert_eq!(byte_range(Some("bytes=-1000"), 100), Ok(Some((0, 99))));
+        assert_eq!(byte_range(Some("bytes=100-"), 100), Err(()));
+        assert_eq!(byte_range(Some("bytes=5-1"), 100), Err(()));
+        assert_eq!(byte_range(Some("bytes=0-1,5-6"), 100), Ok(None));
+        assert_eq!(byte_range(Some("items=0-1"), 100), Ok(None));
+        assert_eq!(byte_range(Some("bytes=x-1"), 100), Ok(None));
+        assert_eq!(byte_range(Some("bytes=0-"), 0), Err(()));
+    }
+
+    #[test]
+    fn sniffs_raster_images() {
+        assert_eq!(sniff_image(b"\x89PNG\r\n\x1a\nrest"), Some("image/png"));
+        assert_eq!(sniff_image(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
+        assert_eq!(sniff_image(b"GIF89a.."), Some("image/gif"));
+        assert_eq!(sniff_image(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(sniff_image(b"<svg"), None);
+    }
+}

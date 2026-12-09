@@ -67,6 +67,8 @@ md-5 = "0.10"
 # already bundles SQLite and both link the same libsqlite3-sys.
 matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "sqlite", "rustls-aws-lc-rs", "markdown"], optional = true }
 matrix-sdk-ui = { version = "0.20", default-features = false, optional = true }
+# The file types the SDK takes for chat attachments (already in the tree via axum).
+mime = { version = "0.3", optional = true }
 
 [features]
 default = ["stickers"]
@@ -76,7 +78,7 @@ stickers = []
 # when regenerating frontend/src/types/generated/ (`cargo test --features ts-export`).
 ts-export = ["dep:ts-rs"]
 # Matrix chat in Rave (spike, branch `matrix`): off by default.
-matrix = ["dep:matrix-sdk", "dep:matrix-sdk-ui"]
+matrix = ["dep:matrix-sdk", "dep:matrix-sdk-ui", "dep:mime"]
 
 [dev-dependencies]
 http-body-util = "0.1"

@@ -4,6 +4,8 @@ pub mod attachments;
 pub mod badge;
 #[cfg(feature = "matrix")]
 pub mod chat;
+#[cfg(feature = "matrix")]
+pub mod chat_media;
 pub mod auth;
 pub mod avatars;
 pub mod mfa;
@@ -1116,6 +1118,12 @@ pub fn create_router(svc: AppServices) -> Router {
             .route("/chat/rooms/{id}/timeline", get(chat::timeline))
             .route("/chat/rooms/{id}/messages", post(chat::send))
             .route("/chat/rooms/{id}/read", post(chat::read))
+            .route("/chat/rooms/{id}/media/{event_id}", get(chat_media::media))
+            .route(
+                "/chat/rooms/{id}/attachments",
+                post(chat_media::send_attachment)
+                    .layer(axum::extract::DefaultBodyLimit::max(crate::matrix::media::MAX_UPLOAD + crate::matrix::media::MAX_THUMBNAIL + 256 * 1024)),
+            )
             .route("/chat/debug", get(chat::debug))
             .layer(middleware::from_fn(auth_guard))
             .layer(middleware::from_fn(csrf_protection)),
