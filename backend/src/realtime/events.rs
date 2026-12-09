@@ -62,11 +62,16 @@ pub enum MailEvent {
         own: bool,
         /// The bridged network (`whatsapp`, ...), `None` for Matrix.
         network: Option<String>,
-        /// Plain text, always set.
+        /// Plain text, always set (a file's name or caption for media).
         body: String,
         /// HTML (`org.matrix.custom.html`) as sent, unsanitized.
         formatted: Option<String>,
         msgtype: String,
+        /// `message`, `media` (see `filename`) or `edit` (a correction of an
+        /// earlier message, which keeps its place in the list).
+        kind: String,
+        /// A media message's file name.
+        filename: Option<String>,
         event_id: String,
         /// The homeserver's timestamp, ms.
         ts: u64,

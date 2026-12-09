@@ -1380,6 +1380,11 @@
         "label": "Chatnetværk",
         "description": "Forbind WhatsApp, Signal og andre konti",
         "keywords": "whatsapp, signal, telegram, sms, bro, konto, qr, parring"
+      },
+      "chatLayout": {
+        "label": "Beskedlayout",
+        "description": "Bobler eller kompakte beskeder, pr. netværk eller altid",
+        "keywords": "chat, layout, bobler, kompakt, beskeder, slack, whatsapp"
       }
     },
     "mailbox": {
@@ -1931,7 +1936,12 @@
       "failed": "Login mislykkedes: {error}",
       "failedUnknown": "Login mislykkedes",
       "cancelled": "Login blev annulleret",
-      "tryAgain": "Prøv igen"
+      "tryAgain": "Prøv igen",
+      "layout": "Beskedlayout",
+      "layoutDescription": "Bobler viser dine egne beskeder til højre, som på en telefon; kompakt viser alle beskeder til venstre under afsenderens navn, som i Slack. Automatisk bruger bobler til WhatsApp, Signal, SMS og Telegram og kompakt til Slack og Matrix.",
+      "layoutAuto": "Automatisk (pr. netværk)",
+      "layoutBubbles": "Bobler",
+      "layoutCompact": "Kompakt"
     }
   },
   "mailList": {
@@ -3415,6 +3425,17 @@
     "send": "Send",
     "sendFailed": "Kunne ikke sende: {error}",
     "sending": "Sender…",
-    "notSent": "Ikke sendt"
+    "notSent": "Ikke sendt",
+    "photo": "Foto",
+    "video": "Video",
+    "audio": "Lyd",
+    "file": "Fil",
+    "fileNamed": "Fil: {name}",
+    "sticker": "Klistermærke",
+    "poll": "Afstemning",
+    "pollNamed": "Afstemning: {question}",
+    "call": "Opkald",
+    "deleted": "Beskeden blev slettet",
+    "withCaption": "{label}: {text}"
   }
 }

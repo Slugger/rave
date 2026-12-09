@@ -1,17 +1,20 @@
 "use client";
 
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { ChevronLeft, Loader2, SendHorizontal } from "lucide-react";
+import { ChevronLeft, File, Film, Image as ImageIcon, Loader2, Music, SendHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { TIMELINE_PAGE, useChatTimeline, useMarkChatRead, useSendChatMessage } from "@/hooks/useChat";
-import { roomTitle } from "@/lib/chat";
+import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
+import { avatarColor, avatarInitial } from "@/lib/avatar";
+import { chatLayoutFor, roomTitle, type ChatLayout } from "@/lib/chat";
 import { formatDayLabel, formatTime } from "@/lib/i18n/format";
 import { useTranslations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { ChatMessage, ChatRoom } from "@/types/chat";
 import { MessageBody } from "./MessageBody";
 import { NetworkBadge, RoomAvatar } from "./RoomList";
+import { useShownLabel } from "./useShownLabel";
 
 /** Closer to the top than this (px) loads older messages. */
 const LOAD_OLDER_AT = 48;
@@ -25,10 +28,41 @@ interface Pending {
 }
 
 const dayKey = (ts: number) => new Date(ts).toDateString();
+/** In the compact layout a pause this long (ms) starts a new run with a header. */
+const RUN_GAP = 10 * 60 * 1000;
 
+const MEDIA_ICONS: Record<string, typeof File> = { "m.image": ImageIcon, "m.video": Film, "m.audio": Music };
+
+/** A message's content: its text, a placeholder for media (type and file name, then the caption), or a label. */
+function MessageContent({ m }: { m: ChatMessage }) {
+  const labelOf = useShownLabel();
+  const label = labelOf(m);
+  if (label === null) return <MessageBody body={m.body ?? ""} formatted={m.formatted} />;
+  if (m.kind === "media") {
+    const Icon = MEDIA_ICONS[m.msgtype ?? ""] ?? File;
+    const named = m.msgtype !== "m.file" && m.filename;
+    return (
+      <div data-testid="chat-media" data-msgtype={m.msgtype ?? ""}>
+        <div className="flex min-w-0 items-center gap-2 rounded-md bg-black/5 px-2 py-1.5 dark:bg-white/10">
+          <Icon className="size-4 shrink-0 opacity-70" aria-hidden />
+          <span className="min-w-0 truncate">
+            <span className="font-medium">{label}</span>
+            {named && <span className="opacity-70"> · {m.filename}</span>}
+          </span>
+        </div>
+        {m.body && (
+          <div className="mt-1">
+            <MessageBody body={m.body} formatted={m.formatted} />
+          </div>
+        )}
+      </div>
+    );
+  }
+  return <span className="italic opacity-80">{label}</span>;
+}
+
+/** Bubbles: own messages on the right with an accent tint, the others on the left (sender name in groups). */
 function Bubble({ m, group, showSender }: { m: ChatMessage; group: boolean; showSender: boolean }) {
-  const t = useTranslations("chat");
-  const readable = m.body !== null && m.kind === "message";
   return (
     <div className={cn("flex flex-col", m.own ? "items-end" : "items-start")} data-testid="chat-message" data-own={m.own}>
       {group && !m.own && showSender && (
@@ -36,17 +70,42 @@ function Bubble({ m, group, showSender }: { m: ChatMessage; group: boolean; show
       )}
       <div
         className={cn(
-          "max-w-[85%] rounded-2xl px-3 py-1.5 text-sm md:max-w-[70%]",
-          m.own ? "rounded-br-sm bg-primary text-primary-foreground" : "rounded-bl-sm bg-muted text-foreground",
+          "max-w-[85%] rounded-2xl px-3 py-1.5 text-sm text-foreground md:max-w-[70%]",
+          m.own ? "rounded-br-sm bg-primary/15" : "rounded-bl-sm bg-muted",
         )}
       >
-        {readable ? (
-          <MessageBody body={m.body ?? ""} formatted={m.formatted} />
-        ) : (
-          <span className="italic opacity-80">{m.body === null ? t("unreadable") : t("unsupported")}</span>
+        <MessageContent m={m} />
+        <div className="mt-0.5 text-right text-[10px] text-muted-foreground">{formatTime(new Date(m.ts))}</div>
+      </div>
+    </div>
+  );
+}
+
+/** Compact: every message on the left; the first of a run gets the sender's circle, name and time. */
+function CompactRow({ m, header }: { m: ChatMessage; header: boolean }) {
+  const name = m.sender_name || m.sender;
+  return (
+    <div className={cn("flex gap-2.5", header && "mt-2")} data-testid="chat-message" data-own={m.own}>
+      {header ? (
+        <span
+          aria-hidden
+          className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
+          style={{ background: avatarColor(m.sender) }}
+        >
+          {avatarInitial(name, m.sender)}
+        </span>
+      ) : (
+        <span className="w-8 shrink-0" aria-hidden />
+      )}
+      <div className="min-w-0 flex-1 text-sm">
+        {header && (
+          <div className="flex items-baseline gap-2" data-testid="chat-run-header">
+            <span className="truncate font-semibold">{name}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">{formatTime(new Date(m.ts))}</span>
+          </div>
         )}
-        <div className={cn("mt-0.5 text-right text-[10px]", m.own ? "text-primary-foreground/70" : "text-muted-foreground")}>
-          {formatTime(new Date(m.ts))}
+        <div title={header ? undefined : formatTime(new Date(m.ts))}>
+          <MessageContent m={m} />
         </div>
       </div>
     </div>
@@ -54,13 +113,15 @@ function Bubble({ m, group, showSender }: { m: ChatMessage; group: boolean; show
 }
 
 /**
- * One chat: the timeline (own messages on the right, the others on the left
- * with the sender's name in groups; older ones load when scrolled to the
- * top) and the composer (Enter sends, Shift+Enter is a new line). What is
- * shown is marked read.
+ * One chat: the timeline (bubbles, or compact runs per sender: Settings →
+ * Chat → Message layout, by default per network; older messages load when
+ * scrolled to the top) and the composer (Enter sends, Shift+Enter is a new
+ * line). What is shown is marked read.
  */
 export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void }) {
   const t = useTranslations("chat");
+  const { data: prefs } = useDisplayPreferences();
+  const layout: ChatLayout = chatLayoutFor(prefs?.chat_layout, room.network);
   const [back, setBack] = useState(TIMELINE_PAGE);
   const timeline = useChatTimeline(room.id, back);
   const messages = timeline.data?.messages ?? [];
@@ -153,7 +214,13 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
         <NetworkBadge network={room.network} />
       </div>
 
-      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-3 py-3" data-testid="chat-timeline">
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        className="min-h-0 flex-1 overflow-y-auto px-3 py-3"
+        data-testid="chat-timeline"
+        data-layout={layout}
+      >
         {timeline.isLoading ? (
           <div className="flex justify-center p-6">
             <Loader2 className="size-5 animate-spin text-muted-foreground" />
@@ -175,28 +242,43 @@ export function RoomView({ room, onBack }: { room: ChatRoom; onBack?: () => void
             {messages.map((m, i) => {
               const prev = messages[i - 1];
               const newDay = !prev || dayKey(prev.ts) !== dayKey(m.ts);
+              const newRun = newDay || prev.sender !== m.sender || m.ts - prev.ts > RUN_GAP;
               return (
                 <Fragment key={m.event_id}>
                   {newDay && (
                     <div className="py-1 text-center text-xs font-medium text-muted-foreground">{formatDayLabel(new Date(m.ts))}</div>
                   )}
-                  <Bubble m={m} group={room.is_group} showSender={newDay || !prev || prev.sender !== m.sender} />
+                  {layout === "bubbles" ? (
+                    <Bubble m={m} group={room.is_group} showSender={newDay || prev.sender !== m.sender} />
+                  ) : (
+                    <CompactRow m={m} header={newRun} />
+                  )}
                 </Fragment>
               );
             })}
-            {shownPending.map((p) => (
-              <div key={`p${p.key}`} className="flex flex-col items-end" data-testid="chat-pending">
-                <div
-                  className={cn(
-                    "max-w-[85%] rounded-2xl rounded-br-sm px-3 py-1.5 text-sm md:max-w-[70%]",
-                    p.failed ? "bg-destructive/15 text-destructive" : "bg-primary/60 text-primary-foreground",
-                  )}
-                >
-                  <div className="whitespace-pre-wrap break-words">{p.body}</div>
-                  <div className="mt-0.5 text-right text-[10px] opacity-80">{p.failed ? t("notSent") : t("sending")}</div>
+            {shownPending.map((p) =>
+              layout === "bubbles" ? (
+                <div key={`p${p.key}`} className="flex flex-col items-end" data-testid="chat-pending">
+                  <div
+                    className={cn(
+                      "max-w-[85%] rounded-2xl rounded-br-sm px-3 py-1.5 text-sm md:max-w-[70%]",
+                      p.failed ? "bg-destructive/15 text-destructive" : "bg-primary/10 text-foreground/80",
+                    )}
+                  >
+                    <div className="whitespace-pre-wrap break-words">{p.body}</div>
+                    <div className="mt-0.5 text-right text-[10px] opacity-80">{p.failed ? t("notSent") : t("sending")}</div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ) : (
+                <div key={`p${p.key}`} className="flex gap-2.5 text-sm" data-testid="chat-pending">
+                  <span className="w-8 shrink-0" aria-hidden />
+                  <div className={cn("min-w-0 flex-1", p.failed ? "text-destructive" : "text-foreground/70")}>
+                    <div className="whitespace-pre-wrap break-words">{p.body}</div>
+                    <div className="text-[10px] opacity-80">{p.failed ? t("notSent") : t("sending")}</div>
+                  </div>
+                </div>
+              ),
+            )}
           </div>
         )}
       </div>

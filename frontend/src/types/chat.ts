@@ -9,10 +9,24 @@ export interface ChatState {
   bridges_available: boolean;
 }
 
-export interface ChatLast {
+/**
+ * What a message shows as (the server decides): "message" (`body` the
+ * text), "media" (`msgtype` m.image/m.file/m.video/m.audio, `filename`, `body`
+ * the caption or null), "sticker", "poll" (`body` the question), "call",
+ * "redacted", "utd" / "utd:<reason>" (could not be decrypted: the only kind
+ * that means so), "other". Older servers leave it out.
+ */
+export interface ChatShown {
+  kind?: string | null;
+  body: string | null;
+  msgtype?: string | null;
+  filename?: string | null;
+}
+
+/** A room's newest message with something to show. */
+export interface ChatLast extends ChatShown {
   sender: string;
   sender_name: string | null;
-  body: string | null;
   /** Matrix HTML (formatted_body) or null; shown sanitized (lib/sanitize). */
   formatted?: string | null;
   own: boolean;
@@ -38,17 +52,14 @@ export interface ChatRoomsResponse {
   invites: unknown[];
 }
 
-export interface ChatMessage {
+export interface ChatMessage extends ChatShown {
   event_id: string;
   sender: string;
   sender_name: string | null;
   own: boolean;
   ts: number;
-  /** null: could not be read (not decrypted). */
-  body: string | null;
   /** Matrix HTML (formatted_body) or null; shown sanitized, else `body`. */
   formatted?: string | null;
-  /** "message", "utd:<reason>" or "other". */
   kind: string;
   msgtype: string | null;
 }
@@ -134,6 +145,10 @@ export type ChatWsEvent =
         network?: string | null;
         body: string;
         formatted?: string | null;
+        msgtype?: string | null;
+        /** "message", "media", "edit" (changes an earlier message) or "other". */
+        kind?: string;
+        filename?: string | null;
         event_id: string;
         ts: number;
       };

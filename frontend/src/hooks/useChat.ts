@@ -211,13 +211,27 @@ export function applyChatEvent(qc: QueryClient, e: ChatWsEvent): void {
     case "ChatMessage": {
       const d = e.data;
       qc.invalidateQueries({ queryKey: chatTimelineKey(d.room) });
+      // An edit changes an earlier message: the list's last message stays
+      // (ChatRoomUpdate brings it if it was the last one).
+      if (d.kind === "edit") break;
       const rooms = qc.getQueryData<ChatRoomsResponse>(CHAT_ROOMS_KEY);
       const known = rooms?.rooms.find((r) => r.id === d.room);
       if (known) {
+        const media = d.kind === "media";
         upsertRoom(qc, {
           ...known,
           ts: Math.max(known.ts, d.ts),
-          last: { sender: d.sender, sender_name: d.sender_name ?? null, body: d.body, formatted: d.formatted ?? null, own: !!d.own },
+          last: {
+            sender: d.sender,
+            sender_name: d.sender_name ?? null,
+            kind: d.kind ?? "message",
+            msgtype: d.msgtype ?? null,
+            filename: d.filename ?? null,
+            // A media message's body is its caption, or its file name when it has none.
+            body: media && d.filename && d.body === d.filename ? null : d.body,
+            formatted: media ? null : (d.formatted ?? null),
+            own: !!d.own,
+          },
         });
       } else {
         qc.invalidateQueries({ queryKey: CHAT_ROOMS_KEY });

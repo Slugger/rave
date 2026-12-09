@@ -38,6 +38,12 @@ const META_AFTER_DELETE: &str = "display.after_delete";
 pub const READING_PANE_BUTTONS_CHOICES: &[&str] = &["auto", "text", "icons"];
 pub const DEFAULT_READING_PANE_BUTTONS: &str = "auto";
 const META_READING_PANE_BUTTONS: &str = "display.reading_pane_buttons";
+/// How chat messages are laid out (Settings → Chat): per network ("auto":
+/// bubbles for phone networks, compact for Slack and Matrix), or always
+/// "bubbles" or "compact". In `user_meta`.
+pub const CHAT_LAYOUT_CHOICES: &[&str] = &["auto", "bubbles", "compact"];
+pub const DEFAULT_CHAT_LAYOUT: &str = "auto";
+const META_CHAT_LAYOUT: &str = "display.chat_layout";
 const META_INBOX_BY_ACCOUNT: &str = "display.inbox_by_account";
 
 /// Checks a sender image source list ("" = none) and returns it in canonical order.
@@ -79,6 +85,9 @@ fn with_meta(conn: &Connection, mut prefs: DisplayPreferences) -> Result<Display
     prefs.reading_pane_buttons = meta_get(conn, META_READING_PANE_BUTTONS)?
         .filter(|v| READING_PANE_BUTTONS_CHOICES.contains(&v.as_str()))
         .unwrap_or_else(|| DEFAULT_READING_PANE_BUTTONS.to_string());
+    prefs.chat_layout = meta_get(conn, META_CHAT_LAYOUT)?
+        .filter(|v| CHAT_LAYOUT_CHOICES.contains(&v.as_str()))
+        .unwrap_or_else(|| DEFAULT_CHAT_LAYOUT.to_string());
     prefs.inbox_by_account = meta_get(conn, META_INBOX_BY_ACCOUNT)?.is_none_or(|v| v != "0");
     Ok(prefs)
 }
@@ -160,6 +169,8 @@ pub struct DisplayPreferences {
     pub after_delete: String,
     /// Text or icons on the reading pane's buttons (see READING_PANE_BUTTONS_CHOICES).
     pub reading_pane_buttons: String,
+    /// Chat message layout (see CHAT_LAYOUT_CHOICES).
+    pub chat_layout: String,
     /// The inbox's mail per connected account, as entries under it in the
     /// folder tree (default on).
     pub inbox_by_account: bool,
@@ -218,6 +229,8 @@ pub struct UpdateDisplayPreferences {
     pub after_delete: Option<String>,
     #[serde(default)]
     pub reading_pane_buttons: Option<String>,
+    #[serde(default)]
+    pub chat_layout: Option<String>,
     #[serde(default)]
     pub inbox_by_account: Option<bool>,
 }
@@ -307,6 +320,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
                 list_avatars_wide: false,
                 after_delete: String::new(),
                 reading_pane_buttons: String::new(),
+                chat_layout: String::new(),
                 inbox_by_account: true,
             })
         },
@@ -348,6 +362,7 @@ pub fn get_preferences(conn: &Connection) -> Result<DisplayPreferences, String> 
             list_avatars_wide: false,
             after_delete: String::new(),
             reading_pane_buttons: String::new(),
+            chat_layout: String::new(),
             inbox_by_account: true,
         }),
         Err(e) => Err(format!("Failed to get display preferences: {e}")),
@@ -561,6 +576,12 @@ pub fn update_preferences(
             return Err(format!("Invalid reading_pane_buttons: {v}"));
         }
         meta_set(conn, META_READING_PANE_BUTTONS, v)?;
+    }
+    if let Some(v) = data.chat_layout.as_deref() {
+        if !CHAT_LAYOUT_CHOICES.contains(&v) {
+            return Err(format!("Invalid chat_layout: {v}"));
+        }
+        meta_set(conn, META_CHAT_LAYOUT, v)?;
     }
     if let Some(v) = &sender_images {
         meta_set(conn, META_SENDER_IMAGES, v)?;
@@ -1390,6 +1411,20 @@ mod tests {
         assert!(set("previous").is_err());
         assert_eq!(get_preferences(&conn).unwrap().after_delete, "list", "a rejected value changes nothing");
         assert_eq!(set("next").unwrap().after_delete, "next");
+    }
+
+    #[test]
+    fn chat_layout_defaults_to_auto_and_is_kept_in_user_meta() {
+        let conn = crate::db::pool::open_test_db();
+        assert_eq!(get_preferences(&conn).unwrap().chat_layout, "auto", "per network");
+        let set = |v: &str| update_preferences(&conn, &UpdateDisplayPreferences { chat_layout: Some(v.into()), ..Default::default() });
+        assert_eq!(set("compact").unwrap().chat_layout, "compact");
+        let prefs = update_preferences(&conn, &UpdateDisplayPreferences { theme: Some("dark".into()), ..Default::default() }).unwrap();
+        assert_eq!(prefs.chat_layout, "compact", "other updates leave it alone");
+        assert!(set("cards").is_err());
+        assert_eq!(get_preferences(&conn).unwrap().chat_layout, "compact", "a rejected value changes nothing");
+        assert_eq!(set("bubbles").unwrap().chat_layout, "bubbles");
+        assert_eq!(set("auto").unwrap().chat_layout, "auto");
     }
 
     #[test]

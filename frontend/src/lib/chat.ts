@@ -1,5 +1,5 @@
-/** Chat helpers: room order, the list's filters, network names. */
-import type { ChatRoom } from "@/types/chat";
+/** Chat helpers: room order, the list's filters, network names, layout. */
+import type { ChatRoom, ChatShown } from "@/types/chat";
 
 /** The network key of a room: its bridge's network, or "matrix" for a plain Matrix room. */
 export function roomNetwork(room: Pick<ChatRoom, "network">): string {
@@ -65,4 +65,58 @@ export function filterRooms(rooms: ChatRoom[], filter: ChatFilter | null, query:
     if (filter?.startsWith("net:") && roomNetwork(r) !== filter.slice(4)) return false;
     return !q || fold(roomTitle(r)).includes(q);
   });
+}
+
+/** How a chat's messages are laid out. */
+export type ChatLayout = "bubbles" | "compact";
+/** Settings → Chat → Message layout ("auto": per network). */
+export type ChatLayoutPref = "auto" | ChatLayout;
+
+/** Phone-style networks: bubbles by default; the others (Slack, Matrix, ...) compact. */
+const BUBBLE_NETWORKS = new Set(["whatsapp", "signal", "gmessages", "sms", "telegram", "meta", "facebook", "instagram"]);
+
+export function chatLayoutFor(pref: string | null | undefined, network: string | null): ChatLayout {
+  if (pref === "bubbles" || pref === "compact") return pref;
+  return BUBBLE_NETWORKS.has(roomNetwork({ network })) ? "bubbles" : "compact";
+}
+
+/** What a message shows instead of (or before) its text, as a translation key in "chat". */
+export type ShownLabel =
+  | { key: "unreadable" | "unsupported" | "photo" | "video" | "audio" | "file" | "sticker" | "poll" | "call" | "deleted" }
+  | { key: "fileNamed"; name: string }
+  | { key: "pollNamed"; question: string };
+
+/**
+ * The label for a message that is not plain text (null: show `body`). Only
+ * "utd" kinds are unreadable; without `kind` (an older server) a missing body is.
+ */
+export function shownLabel(m: ChatShown): ShownLabel | null {
+  const kind = m.kind ?? (m.body === null ? "utd" : "message");
+  if (kind === "utd" || kind.startsWith("utd:")) return { key: "unreadable" };
+  switch (kind) {
+    case "message":
+    case "edit":
+      return null;
+    case "media":
+      switch (m.msgtype) {
+        case "m.image":
+          return { key: "photo" };
+        case "m.video":
+          return { key: "video" };
+        case "m.audio":
+          return { key: "audio" };
+        default:
+          return m.filename ? { key: "fileNamed", name: m.filename } : { key: "file" };
+      }
+    case "sticker":
+      return { key: "sticker" };
+    case "poll":
+      return m.body ? { key: "pollNamed", question: m.body } : { key: "poll" };
+    case "call":
+      return { key: "call" };
+    case "redacted":
+      return { key: "deleted" };
+    default:
+      return { key: "unsupported" };
+  }
 }

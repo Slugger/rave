@@ -1380,6 +1380,11 @@
         "label": "Réseaux de chat",
         "description": "Connecter WhatsApp, Signal et d'autres comptes",
         "keywords": "whatsapp, signal, telegram, sms, passerelle, compte, qr, association"
+      },
+      "chatLayout": {
+        "label": "Disposition des messages",
+        "description": "Bulles ou messages compacts, selon le réseau ou toujours",
+        "keywords": "chat, discussion, disposition, bulles, compact, messages, slack, whatsapp"
       }
     },
     "mailbox": {
@@ -1931,7 +1936,12 @@
       "failed": "Échec de la connexion : {error}",
       "failedUnknown": "Échec de la connexion",
       "cancelled": "La connexion a été annulée",
-      "tryAgain": "Réessayer"
+      "tryAgain": "Réessayer",
+      "layout": "Disposition des messages",
+      "layoutDescription": "Les bulles placent vos propres messages à droite, comme sur un téléphone ; la disposition compacte place tous les messages à gauche sous le nom de l'expéditeur, comme dans Slack. Automatique utilise les bulles pour WhatsApp, Signal, les SMS et Telegram, et la disposition compacte pour Slack et Matrix.",
+      "layoutAuto": "Automatique (selon le réseau)",
+      "layoutBubbles": "Bulles",
+      "layoutCompact": "Compacte"
     }
   },
   "mailList": {
@@ -3415,6 +3425,17 @@
     "send": "Envoyer",
     "sendFailed": "Envoi impossible : {error}",
     "sending": "Envoi…",
-    "notSent": "Non envoyé"
+    "notSent": "Non envoyé",
+    "photo": "Photo",
+    "video": "Vidéo",
+    "audio": "Audio",
+    "file": "Fichier",
+    "fileNamed": "Fichier : {name}",
+    "sticker": "Autocollant",
+    "poll": "Sondage",
+    "pollNamed": "Sondage : {question}",
+    "call": "Appel",
+    "deleted": "Message supprimé",
+    "withCaption": "{label} : {text}"
   }
 }

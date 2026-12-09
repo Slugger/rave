@@ -59,6 +59,8 @@ function setup() {
     },
     "DELETE /chat/bridges/whatsapp/login/login-1": () => json(200, { status: "ok" }),
     "DELETE /chat/bridges/whatsapp/logins/4670000000": () => json(200, { status: "ok" }),
+    "GET /settings/display": () => json(200, { chat_layout: "auto" }),
+    "PUT /settings/display": (body) => json(200, { chat_layout: (body as { chat_layout: string }).chat_layout }),
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -157,5 +159,14 @@ describe("ChatSettings networks", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(callsTo(fetchMock, "DELETE", "/chat/bridges/whatsapp/login/login-1")).toHaveLength(1));
+  });
+
+  it("saves the message layout", async () => {
+    const { fetchMock } = setup();
+    const group = await screen.findByRole("group", { name: "Message layout" });
+    expect(within(group).getByRole("button", { name: "Automatic (per network)" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(within(group).getByRole("button", { name: "Compact" }));
+    await waitFor(() => expect(callsTo(fetchMock, "PUT", "/settings/display")).toHaveLength(1));
+    expect(JSON.parse(String(callsTo(fetchMock, "PUT", "/settings/display")[0][1]?.body))).toEqual({ chat_layout: "compact" });
   });
 });

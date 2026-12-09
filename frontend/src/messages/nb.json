@@ -1380,6 +1380,11 @@
         "label": "Chattenettverk",
         "description": "Koble til WhatsApp, Signal og andre kontoer",
         "keywords": "whatsapp, signal, telegram, sms, bro, konto, qr, sammenkobling"
+      },
+      "chatLayout": {
+        "label": "Meldingsoppsett",
+        "description": "Bobler eller kompakte meldinger, per nettverk eller alltid",
+        "keywords": "chat, oppsett, bobler, kompakt, meldinger, slack, whatsapp"
       }
     },
     "mailbox": {
@@ -1931,7 +1936,12 @@
       "failed": "Innloggingen mislyktes: {error}",
       "failedUnknown": "Innloggingen mislyktes",
       "cancelled": "Innloggingen ble avbrutt",
-      "tryAgain": "Prøv igjen"
+      "tryAgain": "Prøv igjen",
+      "layout": "Meldingsoppsett",
+      "layoutDescription": "Bobler viser dine egne meldinger til høyre, som på en telefon; kompakt viser alle meldinger til venstre under avsenderens navn, som i Slack. Automatisk bruker bobler for WhatsApp, Signal, SMS og Telegram og kompakt for Slack og Matrix.",
+      "layoutAuto": "Automatisk (per nettverk)",
+      "layoutBubbles": "Bobler",
+      "layoutCompact": "Kompakt"
     }
   },
   "mailList": {
@@ -3415,6 +3425,17 @@
     "send": "Send",
     "sendFailed": "Kunne ikke sende: {error}",
     "sending": "Sender…",
-    "notSent": "Ikke sendt"
+    "notSent": "Ikke sendt",
+    "photo": "Bilde",
+    "video": "Video",
+    "audio": "Lyd",
+    "file": "Fil",
+    "fileNamed": "Fil: {name}",
+    "sticker": "Klistremerke",
+    "poll": "Avstemning",
+    "pollNamed": "Avstemning: {question}",
+    "call": "Anrop",
+    "deleted": "Meldingen ble slettet",
+    "withCaption": "{label}: {text}"
   }
 }

@@ -1380,6 +1380,11 @@
         "label": "Redes de chat",
         "description": "Conectar WhatsApp, Signal y otras cuentas",
         "keywords": "whatsapp, signal, telegram, sms, puente, cuenta, qr, vinculación"
+      },
+      "chatLayout": {
+        "label": "Diseño de los mensajes",
+        "description": "Burbujas o mensajes compactos, según la red o siempre",
+        "keywords": "chat, diseño, burbujas, compacto, mensajes, slack, whatsapp"
       }
     },
     "mailbox": {
@@ -1931,7 +1936,12 @@
       "failed": "Error al iniciar sesión: {error}",
       "failedUnknown": "Error al iniciar sesión",
       "cancelled": "Se canceló el inicio de sesión",
-      "tryAgain": "Reintentar"
+      "tryAgain": "Reintentar",
+      "layout": "Diseño de los mensajes",
+      "layoutDescription": "Las burbujas muestran tus propios mensajes a la derecha, como en el móvil; el diseño compacto muestra todos los mensajes a la izquierda bajo el nombre del remitente, como en Slack. Automático usa burbujas para WhatsApp, Signal, SMS y Telegram y compacto para Slack y Matrix.",
+      "layoutAuto": "Automático (según la red)",
+      "layoutBubbles": "Burbujas",
+      "layoutCompact": "Compacto"
     }
   },
   "mailList": {
@@ -3415,6 +3425,17 @@
     "send": "Enviar",
     "sendFailed": "No se pudo enviar: {error}",
     "sending": "Enviando…",
-    "notSent": "No enviado"
+    "notSent": "No enviado",
+    "photo": "Foto",
+    "video": "Vídeo",
+    "audio": "Audio",
+    "file": "Archivo",
+    "fileNamed": "Archivo: {name}",
+    "sticker": "Sticker",
+    "poll": "Encuesta",
+    "pollNamed": "Encuesta: {question}",
+    "call": "Llamada",
+    "deleted": "Mensaje eliminado",
+    "withCaption": "{label}: {text}"
   }
 }

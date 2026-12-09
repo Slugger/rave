@@ -36,9 +36,10 @@ const msg = (n: number, over: Partial<ChatMessage>): ChatMessage => ({
 
 const enc = encodeURIComponent(ROOM.id);
 
-function setup(messages: ChatMessage[], older: ChatMessage[] = []) {
+function setup(messages: ChatMessage[], older: ChatMessage[] = [], room: ChatRoom = ROOM, chatLayout?: string) {
   const timeline = [...messages];
   const fetchMock = stubChatServer({
+    ...(chatLayout ? { "GET /settings/display": () => json(200, { chat_layout: chatLayout }) } : {}),
     [`GET /chat/rooms/${enc}/timeline?back=50`]: () => json(200, { messages: timeline, utd: 0, prev_available: older.length > 0 }),
     [`GET /chat/rooms/${enc}/timeline?back=100`]: () => json(200, { messages: [...older, ...timeline], utd: 0, prev_available: false }),
     [`POST /chat/rooms/${enc}/messages`]: (body) => {
@@ -50,7 +51,7 @@ function setup(messages: ChatMessage[], older: ChatMessage[] = []) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <RoomView room={ROOM} />
+      <RoomView room={room} />
     </QueryClientProvider>,
   );
   return { fetchMock, client, timeline };
@@ -125,5 +126,46 @@ describe("RoomView", () => {
     );
     // back=100 is now the query shown: the event refetches it.
     await screen.findByText("live one");
+  });
+
+  it("shows media as a placeholder with its file name and caption, and other kinds by name", async () => {
+    setup([
+      msg(1, { kind: "media", msgtype: "m.image", filename: "IMG_1.jpg", body: null }),
+      msg(2, { kind: "media", msgtype: "m.file", filename: "report.pdf", body: "the numbers" }),
+      msg(3, { kind: "redacted", body: null, msgtype: null }),
+      msg(4, { kind: "other", body: null, msgtype: null }),
+    ]);
+    const media = await screen.findAllByTestId("chat-media");
+    expect(media.map((m) => m.dataset.msgtype)).toEqual(["m.image", "m.file"]);
+    expect(media[0].textContent).toBe("Photo · IMG_1.jpg");
+    expect(media[1].textContent).toBe("File: report.pdfthe numbers");
+    expect(screen.getByText("Message deleted")).toBeTruthy();
+    expect(screen.getByText("This kind of message is not shown in Rave yet")).toBeTruthy();
+    expect(screen.queryByText("This message could not be decrypted")).toBeNull();
+  });
+
+  it("lays a Matrix room out compactly: all on the left, a header per run of one sender", async () => {
+    setup(
+      [
+        msg(1, {}),
+        msg(2, {}),
+        msg(3, { own: true, sender: "@alice:chat.example.com", sender_name: "Alice", body: "on my way" }),
+        msg(30, {}),
+      ],
+      [],
+      { ...ROOM, network: null },
+    );
+    await screen.findByText("message 1");
+    expect(screen.getByTestId("chat-timeline").dataset.layout).toBe("compact");
+    const rows = screen.getAllByTestId("chat-message");
+    expect(rows.every((r) => !r.className.includes("items-end"))).toBe(true);
+    // Bob, Alice (own messages stay on the left with her name), then Bob after a pause.
+    expect(screen.getAllByTestId("chat-run-header").map((h) => h.querySelector("span")?.textContent)).toEqual(["Bob", "Alice", "Bob"]);
+  });
+
+  it("follows the layout chosen in Settings over the network's default", async () => {
+    setup([msg(1, {})], [], ROOM, "compact");
+    await screen.findByText("message 1");
+    await waitFor(() => expect(screen.getByTestId("chat-timeline").dataset.layout).toBe("compact"));
   });
 });

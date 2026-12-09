@@ -9,6 +9,7 @@ import { useTranslations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { UnreadBadge } from "@/components/mail/UnreadBadge";
 import type { ChatRoom } from "@/types/chat";
+import { useShownLabel } from "./useShownLabel";
 
 export function NetworkBadge({ network, className }: { network: string | null; className?: string }) {
   return (
@@ -52,17 +53,24 @@ function FilterButton({ active, onClick, children }: { active: boolean; onClick:
 
 function RoomRow({ room, active, onOpen }: { room: ChatRoom; active: boolean; onOpen: () => void }) {
   const t = useTranslations("chat");
+  const labelOf = useShownLabel();
   const last = room.last;
   const unread = Math.max(room.unread, room.notifications);
-  const preview = last
-    ? last.body === null
-      ? t("unreadable")
-      : last.own
-        ? t("ownPreview", { text: last.body })
-        : room.is_group
-          ? t("senderPreview", { name: last.sender_name || last.sender, text: last.body })
-          : last.body
-    : "";
+  const label = last ? labelOf(last) : null;
+  const text = !last
+    ? ""
+    : label === null
+      ? (last.body ?? "")
+      : last.kind === "media" && last.body
+        ? t("withCaption", { label, text: last.body })
+        : label;
+  const preview = !last
+    ? ""
+    : last.own
+      ? t("ownPreview", { text })
+      : room.is_group
+        ? t("senderPreview", { name: last.sender_name || last.sender, text })
+        : text;
   return (
     <li>
       <button

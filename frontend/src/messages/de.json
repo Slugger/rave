@@ -1380,6 +1380,11 @@
         "label": "Chat-Netzwerke",
         "description": "WhatsApp, Signal und andere Konten verbinden",
         "keywords": "whatsapp, signal, telegram, sms, bridge, konto, qr, kopplung"
+      },
+      "chatLayout": {
+        "label": "Nachrichtenlayout",
+        "description": "Blasen oder kompakte Nachrichten, je Netzwerk oder immer",
+        "keywords": "chat, layout, blasen, kompakt, nachrichten, slack, whatsapp"
       }
     },
     "mailbox": {
@@ -1931,7 +1936,12 @@
       "failed": "Anmeldung fehlgeschlagen: {error}",
       "failedUnknown": "Anmeldung fehlgeschlagen",
       "cancelled": "Die Anmeldung wurde abgebrochen",
-      "tryAgain": "Erneut versuchen"
+      "tryAgain": "Erneut versuchen",
+      "layout": "Nachrichtenlayout",
+      "layoutDescription": "Blasen zeigen deine eigenen Nachrichten rechts, wie auf dem Handy; kompakt zeigt alle Nachrichten links unter dem Namen des Absenders, wie in Slack. Automatisch nutzt Blasen für WhatsApp, Signal, SMS und Telegram und kompakt für Slack und Matrix.",
+      "layoutAuto": "Automatisch (je Netzwerk)",
+      "layoutBubbles": "Blasen",
+      "layoutCompact": "Kompakt"
     }
   },
   "mailList": {
@@ -3415,6 +3425,17 @@
     "send": "Senden",
     "sendFailed": "Senden fehlgeschlagen: {error}",
     "sending": "Wird gesendet…",
-    "notSent": "Nicht gesendet"
+    "notSent": "Nicht gesendet",
+    "photo": "Foto",
+    "video": "Video",
+    "audio": "Audio",
+    "file": "Datei",
+    "fileNamed": "Datei: {name}",
+    "sticker": "Sticker",
+    "poll": "Umfrage",
+    "pollNamed": "Umfrage: {question}",
+    "call": "Anruf",
+    "deleted": "Nachricht gelöscht",
+    "withCaption": "{label}: {text}"
   }
 }

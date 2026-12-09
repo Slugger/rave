@@ -79,4 +79,27 @@ describe("RoomList", () => {
     fireEvent.change(screen.getByLabelText("Filter by name"), { target: { value: "nobody" } });
     expect(screen.getByText("No chats match")).toBeTruthy();
   });
+
+  it("shows media, stickers and the like by name, and unreadable only for undecryptable messages", () => {
+    const r = (id: string, last: ChatRoom["last"]) => room({ id, name: id, network: "whatsapp", last });
+    const base = { sender: "bob", sender_name: "Bob", own: false };
+    render(
+      <RoomList
+        rooms={[
+          r("photo", { ...base, kind: "media", msgtype: "m.image", filename: "IMG_1.jpg", body: null }),
+          r("captioned", { ...base, kind: "media", msgtype: "m.image", filename: "IMG_2.jpg", body: "the view", own: true }),
+          r("file", { ...base, kind: "media", msgtype: "m.file", filename: "report.pdf", body: null }),
+          r("sticker", { ...base, kind: "sticker", body: "thumbs up" }),
+          r("utd", { ...base, kind: "utd", body: null }),
+          r("call", { ...base, kind: "call", body: null }),
+        ]}
+        loading={false}
+        error={false}
+        activeId={null}
+        onOpen={vi.fn()}
+      />,
+    );
+    const previews = screen.getAllByTestId("chat-room-row").map((row) => row.querySelectorAll("span.truncate")[1]?.textContent);
+    expect(previews).toEqual(["Photo", "You: Photo: the view", "File: report.pdf", "Sticker", "This message could not be decrypted", "Call"]);
+  });
 });

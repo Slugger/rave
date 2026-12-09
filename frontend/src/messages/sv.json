@@ -1380,6 +1380,11 @@
         "label": "Chattnätverk",
         "description": "Anslut WhatsApp, Signal och andra konton",
         "keywords": "whatsapp, signal, telegram, sms, brygga, konto, qr, parkoppling"
+      },
+      "chatLayout": {
+        "label": "Meddelandelayout",
+        "description": "Bubblor eller kompakta meddelanden, per nätverk eller alltid",
+        "keywords": "chatt, layout, bubblor, kompakt, meddelanden, slack, whatsapp"
       }
     },
     "mailbox": {
@@ -1931,7 +1936,12 @@
       "failed": "Inloggningen misslyckades: {error}",
       "failedUnknown": "Inloggningen misslyckades",
       "cancelled": "Inloggningen avbröts",
-      "tryAgain": "Försök igen"
+      "tryAgain": "Försök igen",
+      "layout": "Meddelandelayout",
+      "layoutDescription": "Bubblor visar dina egna meddelanden till höger, som i telefonen; kompakt visar alla meddelanden till vänster under avsändarens namn, som i Slack. Automatiskt använder bubblor för WhatsApp, Signal, SMS och Telegram och kompakt för Slack och Matrix.",
+      "layoutAuto": "Automatiskt (per nätverk)",
+      "layoutBubbles": "Bubblor",
+      "layoutCompact": "Kompakt"
     }
   },
   "mailList": {
@@ -3415,6 +3425,17 @@
     "send": "Skicka",
     "sendFailed": "Kunde inte skicka: {error}",
     "sending": "Skickar…",
-    "notSent": "Inte skickat"
+    "notSent": "Inte skickat",
+    "photo": "Foto",
+    "video": "Video",
+    "audio": "Ljud",
+    "file": "Fil",
+    "fileNamed": "Fil: {name}",
+    "sticker": "Klistermärke",
+    "poll": "Omröstning",
+    "pollNamed": "Omröstning: {question}",
+    "call": "Samtal",
+    "deleted": "Meddelandet togs bort",
+    "withCaption": "{label}: {text}"
   }
 }

@@ -1380,6 +1380,11 @@
         "label": "Chatnetwerken",
         "description": "WhatsApp, Signal en andere accounts koppelen",
         "keywords": "whatsapp, signal, telegram, sms, bridge, account, qr, koppelen"
+      },
+      "chatLayout": {
+        "label": "Berichtindeling",
+        "description": "Bubbels of compacte berichten, per netwerk of altijd",
+        "keywords": "chat, indeling, bubbels, compact, berichten, slack, whatsapp"
       }
     },
     "mailbox": {
@@ -1931,7 +1936,12 @@
       "failed": "Aanmelden mislukt: {error}",
       "failedUnknown": "Aanmelden mislukt",
       "cancelled": "Het aanmelden is geannuleerd",
-      "tryAgain": "Opnieuw proberen"
+      "tryAgain": "Opnieuw proberen",
+      "layout": "Berichtindeling",
+      "layoutDescription": "Bubbels tonen je eigen berichten rechts, zoals op een telefoon; compact toont alle berichten links onder de naam van de afzender, zoals in Slack. Automatisch gebruikt bubbels voor WhatsApp, Signal, sms en Telegram en compact voor Slack en Matrix.",
+      "layoutAuto": "Automatisch (per netwerk)",
+      "layoutBubbles": "Bubbels",
+      "layoutCompact": "Compact"
     }
   },
   "mailList": {
@@ -3415,6 +3425,17 @@
     "send": "Versturen",
     "sendFailed": "Versturen mislukt: {error}",
     "sending": "Versturen…",
-    "notSent": "Niet verstuurd"
+    "notSent": "Niet verstuurd",
+    "photo": "Foto",
+    "video": "Video",
+    "audio": "Audio",
+    "file": "Bestand",
+    "fileNamed": "Bestand: {name}",
+    "sticker": "Sticker",
+    "poll": "Peiling",
+    "pollNamed": "Peiling: {question}",
+    "call": "Oproep",
+    "deleted": "Bericht verwijderd",
+    "withCaption": "{label}: {text}"
   }
 }

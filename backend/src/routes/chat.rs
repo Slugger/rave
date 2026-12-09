@@ -9,17 +9,24 @@
 //!   `{id, name, encrypted, direct, is_group, network (null for plain
 //!   Matrix), unread, notifications, ts, last, avatar (null for now),
 //!   features (the bridge's `com.beeper.room_features` content or null)}`;
-//!   `last` = `{sender, sender_name, own, body, formatted, msgtype, type}` or
-//!   null. `is_group`: the bridge's room type, else not when direct, else
-//!   more than two joined members besides bridge bots.
+//!   `last` = `{sender, sender_name, own, kind, body, formatted, msgtype,
+//!   filename, type}` for the newest event with something to show (kinds as
+//!   in the timeline: `message`, `media`, `sticker`, `poll`, `call`, `utd`;
+//!   not reactions, state or redactions), or null. `is_group`: the
+//!   bridge's room type, else not when direct, else more than two joined
+//!   members besides bridge bots.
 //! - `GET /rooms/{id}/timeline?back=N` (paginate back N events first) →
 //!   `{messages: [{event_id, sender, sender_name, own, ts, body, formatted,
-//!   msgtype, kind}], utd, prev_available}`, oldest first. `kind`:
-//!   `message`, `other` or `utd:…`; `body` plain text (null unless a
-//!   message), `formatted` HTML (`org.matrix.custom.html`, unsanitized: the
-//!   browser sanitizes) or null, both capped at 64 KiB. `sender_name` falls
-//!   back to the Matrix ID. `own`: sent by the user, here or from their phone
-//!   through a bridge.
+//!   msgtype, filename, kind}], utd, prev_available}`, oldest first. `kind`:
+//!   `message` (`body` the text), `media` (`msgtype` m.image/m.file/m.video/
+//!   m.audio, `filename`, `body` the caption or null), `sticker`, `poll`
+//!   (`body` the question or null), `call`, `redacted`, `other` (not shown
+//!   yet) or `utd:…` (could not be decrypted; the only kind that means so).
+//!   `formatted` HTML (`org.matrix.custom.html`, unsanitized: the browser
+//!   sanitizes) or null; `body` and `formatted` capped at 64 KiB.
+//!   `sender_name` falls back to the Matrix ID. `own`: sent by the user, here
+//!   or from their phone through a bridge (double puppeting, else the ghost
+//!   of their own network account).
 //! - `POST /rooms/{id}/messages` `{body}` (Markdown) → `{status: "queued"}`.
 //! - `POST /rooms/{id}/read` `{event_id}` → `{status: "ok"}`: read receipt
 //!   and read marker up to that event.
@@ -29,7 +36,8 @@
 //!   "error" | "cancelled", step (the last step, or `{type: "error",
 //!   errcode, error}`), at (ms)}}`; 404 when there was none.
 //! - WebSocket: `ChatMessage {room, room_name, sender, sender_name, own,
-//!   network, body, formatted, msgtype, event_id, ts}` for new messages;
+//!   network, body, formatted, msgtype, kind, filename, event_id, ts}` for
+//!   new messages (`kind`: `message`, `media`, `edit` or `other`);
 //!   `ChatRoomUpdate {room: Room}` when what the list shows of a room changed
 //!   (at most one per room and second); `ChatBridgeLogin {bridge, login_id,
 //!   step}`.
@@ -42,14 +50,14 @@ use matrix_sdk::event_cache::PaginationStatus;
 use matrix_sdk::ruma::{OwnedEventId, RoomId};
 use matrix_sdk::room::Receipts;
 use matrix_sdk::{Client, Room};
-use matrix_sdk_ui::timeline::{TimelineDetails, TimelineItemContent};
+use matrix_sdk_ui::timeline::{MsgLikeKind, TimelineDetails, TimelineItemContent};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::auth::session::SessionState;
 use crate::error::AppError;
 use crate::matrix::bridges::{BridgeLogins, LoginError};
-use crate::matrix::rooms::{cap, content_fields, MAX_BODY};
+use crate::matrix::rooms::{cap, message_shown, Shown, MAX_BODY};
 use crate::matrix::{self, MatrixManager, UserClient};
 
 /// A bridge refused a login step or could not be reached.
@@ -206,24 +214,30 @@ pub async fn timeline(
         },
     };
     let (mut messages, mut utd) = (Vec::new(), 0);
+    let other = |kind: &'static str| Shown { kind, ..Default::default() };
     let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for item in t.items().await {
         let Some(ev) = item.as_event() else { continue };
-        let content = ev.content();
-        let (body, formatted, msgtype, kind) = match content {
-            c if c.as_message().is_some() => {
-                let msg = c.as_message().unwrap();
-                let v = serde_json::to_value(msg.msgtype()).unwrap_or_default();
-                let (_, msgtype, formatted) = content_fields(&v);
-                (Some(cap(msg.body(), MAX_BODY)), formatted, msgtype, "message".to_string())
-            }
-            c if c.is_unable_to_decrypt() => {
-                utd += 1;
-                (None, None, None, format!("utd:{:?}", c.as_unable_to_decrypt()))
-            }
-            TimelineItemContent::MsgLike(_) => (None, None, None, "other".to_string()),
+        // The UTD reason goes into `kind` (`utd:…`).
+        let mut utd_kind = None;
+        let shown = match ev.content() {
+            TimelineItemContent::MsgLike(m) => match &m.kind {
+                MsgLikeKind::Message(msg) => message_shown(&serde_json::to_value(msg.msgtype()).unwrap_or_default())
+                    .unwrap_or_else(|| other("other")),
+                MsgLikeKind::Sticker(st) => Shown { kind: "sticker", body: Some(cap(&st.content().body, MAX_BODY)), ..Default::default() },
+                MsgLikeKind::Poll(p) => Shown { kind: "poll", body: p.fallback_text().map(|t| cap(&t, MAX_BODY)), ..Default::default() },
+                MsgLikeKind::Redacted => other("redacted"),
+                MsgLikeKind::UnableToDecrypt(e) => {
+                    utd += 1;
+                    utd_kind = Some(format!("utd:{e:?}"));
+                    other("utd")
+                }
+                _ => other("other"),
+            },
+            TimelineItemContent::CallInvite | TimelineItemContent::RtcNotification { .. } => other("call"),
             _ => continue,
         };
+        let kind = utd_kind.unwrap_or_else(|| shown.kind.to_string());
         let sender = ev.sender().as_str();
         let sender_name = match (names.get(sender), ev.sender_profile()) {
             (Some(n), _) => n.clone(),
@@ -237,9 +251,10 @@ pub async fn timeline(
             "sender_name": sender_name,
             "own": ev.is_own() || c.meta.is_own(sender),
             "ts": u64::from(ev.timestamp().0),
-            "body": body,
-            "formatted": formatted,
-            "msgtype": msgtype,
+            "body": shown.body,
+            "formatted": shown.formatted,
+            "msgtype": shown.msgtype,
+            "filename": shown.filename,
             "kind": kind,
         }));
     }

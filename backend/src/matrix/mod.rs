@@ -446,6 +446,12 @@ impl MatrixManager {
                     tracing::info!(user = %short(&user), latency_ms = latency, event = %ev.event_id, "Matrix: chat_ws_event");
                     let content = serde_json::to_value(&ev.content).unwrap_or_default();
                     let (_, msgtype, formatted) = rooms::content_fields(&content);
+                    let shown = rooms::message_shown(&content);
+                    let kind = match &shown {
+                        _ if content["m.relates_to"]["rel_type"] == "m.replace" => "edit",
+                        Some(s) => s.kind,
+                        None => "other",
+                    };
                     let sender = ev.sender.to_string();
                     bus.publish(
                         &user,
@@ -458,6 +464,8 @@ impl MatrixManager {
                             body: rooms::cap(ev.content.body(), rooms::MAX_BODY),
                             formatted,
                             msgtype: msgtype.unwrap_or_default(),
+                            kind: kind.to_string(),
+                            filename: shown.and_then(|s| s.filename),
                             sender,
                             event_id: ev.event_id.to_string(),
                             ts: u64::from(ev.origin_server_ts.0),

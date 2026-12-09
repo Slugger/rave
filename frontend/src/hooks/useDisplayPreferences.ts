@@ -7,6 +7,7 @@ import type { AnimationMode } from "@/lib/motion/config";
 import type { AfterDelete, ReadingPanePosition } from "@/stores/useUiStore";
 import type { ReaderSwipeAction, SwipeAction } from "@/lib/swipe";
 import type { ShortcutPresetId } from "@/lib/shortcuts/presets";
+import type { ChatLayoutPref } from "@/lib/chat";
 
 /** Settings → Appearance → Reading pane buttons. */
 export type ReadingPaneButtons = "auto" | "text" | "icons";
@@ -60,6 +61,8 @@ export interface DisplayPreferences {
   after_delete?: AfterDelete;
   /** Text on the reading pane's buttons: the three reply buttons (auto, default), all, or none. */
   reading_pane_buttons?: ReadingPaneButtons;
+  /** Chat message layout: per network (auto, default), bubbles or compact. */
+  chat_layout?: ChatLayoutPref;
 }
 
 interface UpdateDisplayPreferences {
@@ -98,6 +101,7 @@ interface UpdateDisplayPreferences {
   list_avatars_wide?: boolean;
   after_delete?: AfterDelete;
   reading_pane_buttons?: ReadingPaneButtons;
+  chat_layout?: ChatLayoutPref;
 }
 
 /** Tabs shown next to Mail on phones until the user chooses (Settings › Mobile). */

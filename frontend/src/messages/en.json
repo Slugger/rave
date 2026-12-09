@@ -1380,6 +1380,11 @@
         "label": "Chat networks",
         "description": "Connect WhatsApp, Signal and other accounts",
         "keywords": "whatsapp, signal, telegram, sms, bridge, account, qr, pairing"
+      },
+      "chatLayout": {
+        "label": "Message layout",
+        "description": "Bubbles or compact messages, per network or always",
+        "keywords": "chat, layout, bubbles, compact, messages, slack, whatsapp"
       }
     },
     "mailbox": {
@@ -1931,7 +1936,12 @@
       "failed": "Sign-in failed: {error}",
       "failedUnknown": "Sign-in failed",
       "cancelled": "The sign-in was cancelled",
-      "tryAgain": "Try again"
+      "tryAgain": "Try again",
+      "layout": "Message layout",
+      "layoutDescription": "Bubbles put your own messages on the right, as on a phone; compact lists every message on the left under the sender's name, as in Slack. Automatic uses bubbles for WhatsApp, Signal, SMS and Telegram and compact for Slack and Matrix.",
+      "layoutAuto": "Automatic (per network)",
+      "layoutBubbles": "Bubbles",
+      "layoutCompact": "Compact"
     }
   },
   "mailList": {
@@ -3415,6 +3425,17 @@
     "send": "Send",
     "sendFailed": "Could not send: {error}",
     "sending": "Sending…",
-    "notSent": "Not sent"
+    "notSent": "Not sent",
+    "photo": "Photo",
+    "video": "Video",
+    "audio": "Audio",
+    "file": "File",
+    "fileNamed": "File: {name}",
+    "sticker": "Sticker",
+    "poll": "Poll",
+    "pollNamed": "Poll: {question}",
+    "call": "Call",
+    "deleted": "Message deleted",
+    "withCaption": "{label}: {text}"
   }
 }

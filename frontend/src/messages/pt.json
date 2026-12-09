@@ -1380,6 +1380,11 @@
         "label": "Redes de chat",
         "description": "Ligar WhatsApp, Signal e outras contas",
         "keywords": "whatsapp, signal, telegram, sms, ponte, conta, qr, emparelhamento"
+      },
+      "chatLayout": {
+        "label": "Layout das mensagens",
+        "description": "Balões ou mensagens compactas, por rede ou sempre",
+        "keywords": "chat, conversa, layout, balões, compacto, mensagens, slack, whatsapp"
       }
     },
     "mailbox": {
@@ -1931,7 +1936,12 @@
       "failed": "O início de sessão falhou: {error}",
       "failedUnknown": "O início de sessão falhou",
       "cancelled": "O início de sessão foi cancelado",
-      "tryAgain": "Tentar novamente"
+      "tryAgain": "Tentar novamente",
+      "layout": "Layout das mensagens",
+      "layoutDescription": "Os balões mostram suas próprias mensagens à direita, como no celular; o layout compacto mostra todas as mensagens à esquerda sob o nome do remetente, como no Slack. Automático usa balões para WhatsApp, Signal, SMS e Telegram e compacto para Slack e Matrix.",
+      "layoutAuto": "Automático (por rede)",
+      "layoutBubbles": "Balões",
+      "layoutCompact": "Compacto"
     }
   },
   "mailList": {
@@ -3415,6 +3425,17 @@
     "send": "Enviar",
     "sendFailed": "Não foi possível enviar: {error}",
     "sending": "A enviar…",
-    "notSent": "Não enviada"
+    "notSent": "Não enviada",
+    "photo": "Foto",
+    "video": "Vídeo",
+    "audio": "Áudio",
+    "file": "Arquivo",
+    "fileNamed": "Arquivo: {name}",
+    "sticker": "Figurinha",
+    "poll": "Enquete",
+    "pollNamed": "Enquete: {question}",
+    "call": "Chamada",
+    "deleted": "Mensagem apagada",
+    "withCaption": "{label}: {text}"
   }
 }

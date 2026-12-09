@@ -99,6 +99,88 @@ pub fn content_fields(content: &Value) -> (Option<String>, Option<String>, Optio
     (body, msgtype, formatted)
 }
 
+/// Message types that carry a file.
+pub const MEDIA_TYPES: [&str; 4] = ["m.image", "m.file", "m.video", "m.audio"];
+/// Longest file name passed to the browser, in bytes.
+const MAX_FILENAME: usize = 1024;
+
+/// What an event shows as in the chat list and the timeline. `kind`:
+/// `message` (text, notice, emote, location: `body`), `media` (`msgtype`
+/// m.image/m.file/m.video/m.audio, `filename`, `body` the caption or null),
+/// `sticker`, `poll`, `call` or `utd` (an `m.room.encrypted` event that
+/// could not be decrypted).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Shown {
+    pub kind: &'static str,
+    pub body: Option<String>,
+    pub formatted: Option<String>,
+    pub msgtype: Option<String>,
+    pub filename: Option<String>,
+}
+
+impl Shown {
+    fn kind(kind: &'static str, body: Option<String>) -> Self {
+        Self { kind, body, ..Default::default() }
+    }
+
+    /// `{kind, body, formatted, msgtype, filename}`.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "kind": self.kind,
+            "body": self.body,
+            "formatted": self.formatted,
+            "msgtype": self.msgtype,
+            "filename": self.filename,
+        })
+    }
+}
+
+/// An `m.room.message` content as shown; `None` without a `msgtype` (a
+/// redacted message) and for verification requests.
+pub fn message_shown(content: &Value) -> Option<Shown> {
+    let msgtype = content["msgtype"].as_str().filter(|t| !t.is_empty())?;
+    if msgtype == "m.key.verification.request" {
+        return None;
+    }
+    let (body, _, formatted) = content_fields(content);
+    if MEDIA_TYPES.contains(&msgtype) {
+        // With a separate `filename`, a different `body` is a caption;
+        // without one, `body` is the file name.
+        let filename = content["filename"].as_str().filter(|f| !f.is_empty()).map(|f| cap(f, MAX_FILENAME));
+        let (filename, caption, formatted) = match filename {
+            Some(f) if body.as_deref().is_some_and(|b| !b.is_empty() && b != f) => (Some(f), body, formatted),
+            Some(f) => (Some(f), None, None),
+            None => (body.filter(|b| !b.is_empty()).map(|b| cap(&b, MAX_FILENAME)), None, None),
+        };
+        return Some(Shown { kind: "media", body: caption, formatted, msgtype: Some(msgtype.to_string()), filename });
+    }
+    Some(Shown { kind: "message", body: Some(body.unwrap_or_default()), formatted, msgtype: Some(msgtype.to_string()), filename: None })
+}
+
+/// A timeline event (`{type, content, ...}`) as shown, or `None` for one
+/// with nothing to show: reactions, member and other state, redactions,
+/// redacted messages, edits (the edited message keeps its place), and an
+/// `m.room.encrypted` event unless `utd` says it could not be decrypted.
+pub fn event_shown(event: &Value, utd: bool) -> Option<Shown> {
+    let content = &event["content"];
+    let text = |v: &Value| v.as_str().filter(|b| !b.is_empty()).map(|b| cap(b, MAX_BODY));
+    match event["type"].as_str()? {
+        "m.room.message" if content["m.relates_to"]["rel_type"] == "m.replace" => None,
+        "m.room.message" => message_shown(content),
+        "m.sticker" => Some(Shown::kind("sticker", text(&content["body"]))),
+        "m.poll.start" | "org.matrix.msc3381.poll.start" => {
+            let q = &content["org.matrix.msc3381.poll.start"]["question"];
+            let question = text(&q["org.matrix.msc1767.text"]).or_else(|| text(&q["body"])).or_else(|| text(&content["org.matrix.msc1767.text"]));
+            Some(Shown::kind("poll", question))
+        }
+        "m.call.invite" | "m.rtc.notification" | "org.matrix.msc4075.rtc.notification" | "m.call.notify" | "org.matrix.msc4075.call.notify" => {
+            Some(Shown::kind("call", None))
+        }
+        "m.room.encrypted" if utd => Some(Shown::kind("utd", None)),
+        _ => None,
+    }
+}
+
 /// Per-client room facts shared by the routes and the sync handlers.
 pub struct RoomMeta {
     client: Client,
@@ -181,30 +263,48 @@ impl RoomMeta {
         self.bridge(room).await.info.map(|i| i.network)
     }
 
-    /// The last message as the chat list shows it.
+    /// The last event the chat list can show (see [`event_shown`]): the
+    /// SDK's latest event when it is one, else the newest such event in the
+    /// room's loaded events (the SDK's choice can be the user's own join).
     async fn last(&self, room: &Room) -> Option<Value> {
-        let (sender, content, kind) = match room.latest_event() {
+        let latest = match room.latest_event() {
             LatestEventValue::Remote(ev) => {
                 let v: Value = ev.raw().deserialize_as().unwrap_or_default();
-                (v["sender"].as_str()?.to_string(), v["content"].clone(), v["type"].clone())
+                let shown = event_shown(&v, ev.kind.is_utd());
+                v["sender"].as_str().map(|s| (s.to_string(), v["type"].clone())).zip(shown)
             }
             LatestEventValue::LocalIsSending(l) | LatestEventValue::LocalCannotBeSent(l) | LatestEventValue::LocalHasBeenSent { value: l, .. } => {
                 let (raw, t) = l.content.raw();
                 let content: Value = raw.deserialize_as().unwrap_or_default();
-                (self.client.user_id()?.to_string(), content, json!(t))
+                let shown = event_shown(&json!({ "type": t, "content": content }), false);
+                self.client.user_id().map(|u| (u.to_string(), json!(t))).zip(shown)
             }
-            _ => return None,
+            _ => None,
         };
-        let (body, msgtype, formatted) = content_fields(&content);
-        Some(json!({
-            "sender": sender,
-            "sender_name": self.sender_name(room, &sender).await,
-            "own": self.is_own(&sender),
-            "body": body,
-            "formatted": formatted,
-            "msgtype": msgtype,
-            "type": kind,
-        }))
+        let ((sender, etype), shown) = match latest {
+            Some(l) => l,
+            None => self.last_loaded(room).await?,
+        };
+        let mut v = shown.to_json();
+        v["sender_name"] = json!(self.sender_name(room, &sender).await);
+        v["own"] = json!(self.is_own(&sender));
+        v["type"] = etype;
+        v["sender"] = json!(sender);
+        Some(v)
+    }
+
+    /// The newest showable event among the room's events in memory.
+    async fn last_loaded(&self, room: &Room) -> Option<((String, Value), Shown)> {
+        let (cache, _handles) = self.client.event_cache()?.room(room.room_id()).await.ok()?;
+        cache
+            .rfind_map_event_in_memory_by(|ev| {
+                let v: Value = ev.raw().deserialize_as().ok()?;
+                let shown = event_shown(&v, ev.kind.is_utd())?;
+                Some(((v["sender"].as_str()?.to_string(), v["type"].clone()), shown))
+            })
+            .await
+            .ok()
+            .flatten()
     }
 
     /// The room as `/api/chat/rooms` and `ChatRoomUpdate` give it.
@@ -335,6 +435,42 @@ mod tests {
         let b = b.unwrap();
         assert!(b.len() <= MAX_BODY && b.len() > MAX_BODY - 2);
         assert!(b.chars().all(|c| c == 'å'));
+    }
+
+    #[test]
+    fn what_events_show_as() {
+        let ev = |t: &str, c: Value| json!({"type": t, "sender": "@bob:chat.example.com", "content": c});
+        let text = event_shown(&ev("m.room.message", json!({"msgtype": "m.text", "body": "hi"})), false).unwrap();
+        assert_eq!((text.kind, text.body.as_deref()), ("message", Some("hi")));
+        // Media: the file name, and a caption only when it differs from it.
+        let photo = event_shown(&ev("m.room.message", json!({"msgtype": "m.image", "body": "IMG_1.jpg", "url": "mxc://x/y"})), false).unwrap();
+        assert_eq!(photo, Shown { kind: "media", body: None, formatted: None, msgtype: Some("m.image".into()), filename: Some("IMG_1.jpg".into()) });
+        let captioned = event_shown(&ev("m.room.message", json!({"msgtype": "m.file", "body": "the report", "filename": "report.pdf"})), false).unwrap();
+        assert_eq!((captioned.body.as_deref(), captioned.filename.as_deref()), (Some("the report"), Some("report.pdf")));
+        let same = message_shown(&json!({"msgtype": "m.video", "body": "v.mp4", "filename": "v.mp4"})).unwrap();
+        assert_eq!((same.body, same.filename.as_deref()), (None, Some("v.mp4")));
+        let sticker = event_shown(&ev("m.sticker", json!({"body": "thumbs up", "url": "mxc://x/z"})), false).unwrap();
+        assert_eq!((sticker.kind, sticker.body.as_deref()), ("sticker", Some("thumbs up")));
+        assert_eq!(event_shown(&ev("m.call.invite", json!({})), false).unwrap().kind, "call");
+        let poll = json!({"org.matrix.msc3381.poll.start": {"question": {"org.matrix.msc1767.text": "Lunch?"}}});
+        assert_eq!(event_shown(&ev("org.matrix.msc3381.poll.start", poll), false).unwrap().body.as_deref(), Some("Lunch?"));
+        // Only an encrypted event that failed counts as unreadable.
+        assert_eq!(event_shown(&ev("m.room.encrypted", json!({"algorithm": "m.megolm.v1.aes-sha2"})), true).unwrap().kind, "utd");
+        assert_eq!(event_shown(&ev("m.room.encrypted", json!({})), false), None);
+        // Nothing to show: reactions, state, redactions, redacted messages, edits.
+        let edit = json!({"msgtype": "m.text", "body": "* hi", "m.new_content": {"msgtype": "m.text", "body": "hi"}, "m.relates_to": {"rel_type": "m.replace", "event_id": "$e"}});
+        for (t, c) in [
+            ("m.reaction", json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": "$e", "key": "+1"}})),
+            ("m.room.member", json!({"membership": "join"})),
+            ("m.room.redaction", json!({"redacts": "$e"})),
+            ("m.room.message", json!({})),
+            ("m.room.message", edit),
+            ("m.room.message", json!({"msgtype": "m.key.verification.request", "body": "x"})),
+            ("m.receipt", json!({})),
+        ] {
+            assert_eq!(event_shown(&ev(t, c), false), None, "{t}");
+        }
+        assert_eq!(event_shown(&json!({"content": {"body": "x"}}), false), None);
     }
 
     #[test]

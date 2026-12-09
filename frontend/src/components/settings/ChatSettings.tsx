@@ -11,11 +11,13 @@ import {
   useDisconnectChat,
   useRemoveBridgeAccount,
 } from "@/hooks/useChat";
-import { networkName } from "@/lib/chat";
+import { useDisplayPreferences } from "@/hooks/useDisplayPreferences";
+import { networkName, type ChatLayoutPref } from "@/lib/chat";
 import { useTranslations } from "@/lib/i18n";
 import type { BridgeLogin, ChatBridge } from "@/types/chat";
 import { BridgeLoginDialog, WhatsAppWarning } from "./BridgeLoginDialog";
-import { SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
+import { SegmentedControl, SettingsLoading, SettingsPage, SettingsRow, SettingsSection } from "./SettingsUi";
+import { useSavePrefs } from "./useSavePrefs";
 
 function useLoginStateLabel() {
   const t = useTranslations("settings.chat");
@@ -115,10 +117,33 @@ function Networks() {
   );
 }
 
+/** How messages are laid out: per network (bubbles for phone networks, compact for Slack and Matrix), or always one way. */
+function LayoutSetting() {
+  const t = useTranslations("settings.chat");
+  const { data: prefs } = useDisplayPreferences();
+  const save = useSavePrefs();
+  return (
+    <SettingsSection>
+      <SettingsRow id="setting-chat-layout" label={t("layout")} description={t("layoutDescription")}>
+        <SegmentedControl<ChatLayoutPref>
+          ariaLabel={t("layout")}
+          value={prefs?.chat_layout ?? "auto"}
+          options={[
+            { value: "auto", label: t("layoutAuto") },
+            { value: "bubbles", label: t("layoutBubbles") },
+            { value: "compact", label: t("layoutCompact") },
+          ]}
+          onChange={(chat_layout) => save({ chat_layout })}
+        />
+      </SettingsRow>
+    </SettingsSection>
+  );
+}
+
 /**
  * Settings → Chat: turn chat on (Rave keeps the chats on this server) or off,
- * and connect accounts on other networks (WhatsApp, Signal, ...) through the
- * server's bridges.
+ * how messages are laid out, and connect accounts on other networks
+ * (WhatsApp, Signal, ...) through the server's bridges.
  */
 export function ChatSettings() {
   const t = useTranslations("settings.chat");
@@ -159,6 +184,7 @@ export function ChatSettings() {
           )}
         </SettingsRow>
       </SettingsSection>
+      {state.connected && <LayoutSetting />}
       {state.connected && state.bridges_available && <Networks />}
     </SettingsPage>
   );
