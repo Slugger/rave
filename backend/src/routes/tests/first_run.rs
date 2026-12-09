@@ -203,7 +203,10 @@ async fn clearing_cookies_follow_cookie_secure() {
 // ---------------------------------------------------------------------------
 
 /// A user directory helper keeping its users in `users` next to it (one
-/// login per line); `add` takes a moment, as the real one does.
+/// login per line). `add` writes the user and then waits, as the real one
+/// does (for Dovecot to see the file): `add-sleep` next to it says how long
+/// (0.3 s), `add-exit` with which code it then exits, and `add-fail` makes
+/// it fail before writing. Every `list` adds a line to `list-calls`.
 fn directory_helper(dir: &std::path::Path, users: &[&str]) -> String {
     let file = dir.join("users");
     std::fs::write(&file, users.iter().map(|u| format!("{u}\n")).collect::<String>()).unwrap();
@@ -216,6 +219,7 @@ in=$(cat)
 f='{f}'
 case "$in" in
   *'"op":"list"'*)
+    echo x >> '{d}/list-calls'
     printf '{{"users":['
     sep=''
     while read -r u; do printf '%s{{"username":"%s"}}' "$sep" "$u"; sep=','; done < "$f"
@@ -224,13 +228,16 @@ case "$in" in
   *'"op":"add"'*)
     u=$(printf '%s' "$in" | sed -n 's/.*"username":"\([^"]*\)".*/\1/p')
     if grep -qx "$u" "$f"; then exit 4; fi
-    sleep 0.3
+    if [ -e '{d}/add-fail' ]; then exit 3; fi
     echo "$u" >> "$f"
+    sleep "$(cat '{d}/add-sleep' 2>/dev/null || echo 0.3)"
+    exit "$(cat '{d}/add-exit' 2>/dev/null || echo 0)"
     ;;
 esac
 exit 0
 "#,
-            f = file.display()
+            f = file.display(),
+            d = dir.display()
         ),
     )
     .unwrap();
@@ -376,6 +383,10 @@ async fn with_rave_admins_only_a_named_login() {
     assert_eq!(s, StatusCode::CREATED);
     assert_eq!(listed(dir.path()), vec!["boss@example.com"]);
     assert!(env.services.config.is_admin("boss@example.com"));
+    // An administrator through RAVE_ADMINS: the marker names nobody, so
+    // emptying RAVE_ADMINS later makes no one an administrator by it.
+    assert!(marker(&env)["login"].is_null(), "{}", marker(&env));
+    assert_eq!(env.services.config.first_admin.get(), None);
 }
 
 /// LOGIN_REQUIRE_ADDRESS: the login must be an address.
@@ -426,4 +437,118 @@ async fn needs_the_csrf_header() {
     let response = env.app.clone().oneshot(req).await.unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert!(listed(dir.path()).is_empty());
+}
+
+fn marker(env: &Env) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(std::path::Path::new(&env.data).join(crate::routes::setup::MARKER)).unwrap()).unwrap()
+}
+
+/// The status check while the page is making the administrator: the helper
+/// has written the user and still waits (as the real one does for Dovecot).
+/// Before: a check in that gap saw a user, wrote a marker without an
+/// administrator, and the page's own marker was dropped; after a restart
+/// nobody was administrator. Now the check waits for the lock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_status_check_during_the_addition_does_not_close_without_the_administrator() {
+    let (env, dir) = setup_env(&[], |_| {}).await;
+    std::fs::write(dir.path().join("add-sleep"), "1").unwrap();
+    let code = env.services.admin.first_run.code().to_string();
+    let post = create(&env, "192.168.1.90", &code, "anna@example.com", NEW_PASSWORD);
+    let flood = async {
+        for _ in 0..15 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let _ = request(&env.app, "192.168.1.91", "GET", "/api/setup", &[], None, None).await;
+        }
+    };
+    let ((s, body), ()) = tokio::join!(post, flood);
+    assert_eq!(s, StatusCode::CREATED, "{body}");
+    assert_eq!(marker(&env)["login"], "anna@example.com");
+    let config = (*env.services.config).clone();
+    config.first_admin.set(None);
+    crate::routes::setup::load(&config);
+    assert!(config.is_admin("anna@example.com"), "still the administrator after a restart");
+}
+
+/// The helper wrote the user and then failed (killed at its timeout, say):
+/// the list has the login, so it was made, and the marker names them.
+#[tokio::test]
+async fn a_helper_failing_after_writing_the_user_still_makes_the_administrator() {
+    let (env, dir) = setup_env(&[], |_| {}).await;
+    std::fs::write(dir.path().join("add-exit"), "3").unwrap();
+    let code = env.services.admin.first_run.code().to_string();
+    let (s, body) = create(&env, "192.168.1.92", &code, "anna@example.com", NEW_PASSWORD).await;
+    assert_eq!(s, StatusCode::CREATED, "{body}");
+    assert_eq!(marker(&env)["login"], "anna@example.com");
+    assert!(env.services.config.is_admin("anna@example.com"));
+}
+
+/// The helper failed before writing anything: an error, and the page stays.
+#[tokio::test]
+async fn a_helper_failing_before_writing_leaves_the_page_open() {
+    let (env, dir) = setup_env(&[], |_| {}).await;
+    std::fs::write(dir.path().join("add-fail"), "").unwrap();
+    let code = env.services.admin.first_run.code().to_string();
+    let (s, body) = create(&env, "192.168.1.93", &code, "anna@example.com", NEW_PASSWORD).await;
+    assert_eq!((s, body["error"]["code"].as_str()), (StatusCode::INTERNAL_SERVER_ERROR, Some("USER_DIRECTORY_FAILED")));
+    assert!(listed(dir.path()).is_empty());
+    assert_eq!(status(&env).await["needed"], true);
+    std::fs::remove_file(dir.path().join("add-fail")).unwrap();
+    let (s, _) = create(&env, "192.168.1.93", &code, "anna@example.com", NEW_PASSWORD).await;
+    assert_eq!(s, StatusCode::CREATED);
+}
+
+/// The marker cannot be written: the user is made, the answer says so and
+/// how to keep them administrator (RAVE_ADMINS); until a restart they are.
+#[tokio::test]
+async fn a_marker_that_cannot_be_written_is_reported() {
+    let (env, dir) = setup_env(&[], |_| {}).await;
+    // The temporary file's name taken by a directory: the write fails.
+    std::fs::create_dir(std::path::Path::new(&env.data).join(format!("{}.tmp", crate::routes::setup::MARKER))).unwrap();
+    let code = env.services.admin.first_run.code().to_string();
+    let (s, body) = create(&env, "192.168.1.94", &code, "anna@example.com", NEW_PASSWORD).await;
+    assert_eq!((s, body["error"]["code"].as_str()), (StatusCode::INTERNAL_SERVER_ERROR, Some("SETUP_RECORD_FAILED")));
+    assert_eq!(body["error"]["detail"], "anna@example.com");
+    assert!(body["error"]["message"].as_str().unwrap().contains("RAVE_ADMINS=anna@example.com"), "{body}");
+    assert_eq!(listed(dir.path()), vec!["anna@example.com"]);
+    assert!(env.services.config.is_admin("anna@example.com"));
+    assert_eq!(status(&env).await["needed"], false);
+    let (s, _) = create(&env, "192.168.1.95", &code, "eve@example.com", NEW_PASSWORD).await;
+    assert_eq!(s, StatusCode::GONE);
+}
+
+/// The status check runs the helper at most once per few seconds.
+#[tokio::test]
+async fn the_status_check_keeps_the_answer_a_few_seconds() {
+    let (env, dir) = setup_env(&[], |_| {}).await;
+    for _ in 0..10 {
+        assert_eq!(status(&env).await["needed"], true);
+    }
+    let calls = std::fs::read_to_string(dir.path().join("list-calls")).unwrap().lines().count();
+    assert_eq!(calls, 1);
+    // Making the administrator does not trust the kept answer: it lists again.
+    let code = env.services.admin.first_run.code().to_string();
+    let (s, _) = create(&env, "192.168.1.96", &code, "anna@example.com", NEW_PASSWORD).await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert!(std::fs::read_to_string(dir.path().join("list-calls")).unwrap().lines().count() > calls);
+}
+
+/// The first administrator deleted under Administration → Users: the marker
+/// no longer names them, so a later user of that login is not made
+/// administrator by RAVE_ADMINS being emptied.
+#[tokio::test]
+async fn a_deleted_first_administrator_is_forgotten() {
+    let (env, _dir) = setup_env(&[], |_| {}).await;
+    let code = env.services.admin.first_run.code().to_string();
+    let (s, _) = create(&env, "192.168.1.97", &code, "anna@example.com", NEW_PASSWORD).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let config = &env.services.config;
+    crate::routes::setup::forget_admin(config, "bob@example.com");
+    assert!(config.is_admin("anna@example.com"), "someone else's deletion changes nothing");
+    crate::routes::setup::forget_admin(config, "Anna@example.com");
+    assert!(!config.is_admin("anna@example.com"));
+    assert!(marker(&env)["login"].is_null());
+    let reloaded = (**config).clone();
+    crate::routes::setup::load(&reloaded);
+    assert!(!reloaded.is_admin("anna@example.com"));
+    assert_eq!(status(&env).await["needed"], false, "still closed");
 }

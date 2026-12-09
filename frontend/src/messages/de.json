@@ -2810,7 +2810,8 @@
       "codeInvalid": "Das ist nicht der Einrichtungscode. Kopieren Sie ihn aus dem Protokoll von Rave; er ändert sich bei jedem Neustart.",
       "loginNotAdmin": "RAVE_ADMINS ist auf diesem Server gesetzt: Verwenden Sie einen der dort genannten Anmeldenamen.",
       "loginNotAddress": "Der Anmeldename muss eine vollständige E-Mail-Adresse sein.",
-      "invalidLogin": "Ungültiger Anmeldename: Kleinbuchstaben, Ziffern und . _ % + - verwenden (eine E-Mail-Adresse oder ein kurzer Name)."
+      "invalidLogin": "Ungültiger Anmeldename: Kleinbuchstaben, Ziffern und . _ % + - verwenden (eine E-Mail-Adresse oder ein kurzer Name).",
+      "recordFailed": "{login} wurde angelegt, aber Rave konnte nicht speichern, dass es der Administrator ist. Setzen Sie RAVE_ADMINS={login} in den Einstellungen von Rave, damit es nach einem Neustart Administrator bleibt, und melden Sie sich dann an."
     }
   },
   "calendar": {

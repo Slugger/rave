@@ -2810,7 +2810,8 @@
       "codeInvalid": "Dat is niet de installatiecode. Kopieer hem uit het log van Rave; hij verandert als Rave opnieuw start.",
       "loginNotAdmin": "RAVE_ADMINS is op deze server ingesteld: gebruik een van de gebruikersnamen die daarin staan.",
       "loginNotAddress": "De gebruikersnaam moet een volledig e-mailadres zijn.",
-      "invalidLogin": "Ongeldige gebruikersnaam: gebruik kleine letters, cijfers en . _ % + - (een e-mailadres of een korte naam)."
+      "invalidLogin": "Ongeldige gebruikersnaam: gebruik kleine letters, cijfers en . _ % + - (een e-mailadres of een korte naam).",
+      "recordFailed": "{login} is aangemaakt, maar Rave kon niet vastleggen dat dit de beheerder is. Stel RAVE_ADMINS={login} in bij de instellingen van Rave zodat het na een herstart beheerder blijft, en meld je daarna aan."
     }
   },
   "calendar": {

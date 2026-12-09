@@ -2810,7 +2810,8 @@
       "codeInvalid": "Det er ikke opsætningskoden. Kopiér den fra Raves log; den skifter, når Rave genstarter.",
       "loginNotAdmin": "RAVE_ADMINS er sat på denne server: brug et af de logins, der står der.",
       "loginNotAddress": "Login skal være en fuld e-mailadresse.",
-      "invalidLogin": "Ugyldigt login: brug små bogstaver, tal og . _ % + - (en e-mailadresse eller et kort navn)."
+      "invalidLogin": "Ugyldigt login: brug små bogstaver, tal og . _ % + - (en e-mailadresse eller et kort navn).",
+      "recordFailed": "{login} blev oprettet, men Rave kunne ikke gemme, at det er administratoren. Sæt RAVE_ADMINS={login} i Raves indstillinger, så det forbliver administrator efter en genstart, og log derefter ind."
     }
   },
   "calendar": {

@@ -75,6 +75,10 @@ export function FirstAdminSetup({ status, onCreated, onClosed }: Props) {
           case "INVALID_NEW_PASSWORD":
             setError(t("tooShort", { min }));
             return;
+          case "SETUP_RECORD_FAILED":
+            // Made, but not recorded as administrator: say how to keep them one.
+            setError(t("recordFailed", { login: err.detail ?? login.trim() }));
+            return;
         }
       }
       setError(errorMessage(err));

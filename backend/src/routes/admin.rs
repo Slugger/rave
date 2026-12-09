@@ -1016,6 +1016,9 @@ pub async fn delete_user(
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "An internal error occurred");
     }
     services.db_pool_manager.flags().set_disabled(&login, true);
+    // The first-run page's administrator, deleted: never one again by that
+    // login (someone else may get it later).
+    crate::routes::setup::forget_admin(&services.config, &login);
     let ctx = UserServices::from_app(&services);
     for hash in user_hashes(&services, &login).await {
         if let Err(e) = delete_user_data(&ctx, &hash).await {

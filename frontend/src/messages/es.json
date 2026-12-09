@@ -2810,7 +2810,8 @@
       "codeInvalid": "Ese no es el código de configuración. Cópialo del registro de Rave; cambia cada vez que Rave se reinicia.",
       "loginNotAdmin": "RAVE_ADMINS está definido en este servidor: usa uno de los usuarios que indica.",
       "loginNotAddress": "El usuario debe ser una dirección de correo completa.",
-      "invalidLogin": "Usuario no válido: usa minúsculas, números y . _ % + - (una dirección de correo o un nombre corto)."
+      "invalidLogin": "Usuario no válido: usa minúsculas, números y . _ % + - (una dirección de correo o un nombre corto).",
+      "recordFailed": "Se creó {login}, pero Rave no pudo guardar que es el administrador. Define RAVE_ADMINS={login} en la configuración de Rave para que lo siga siendo tras un reinicio y luego inicia sesión."
     }
   },
   "calendar": {

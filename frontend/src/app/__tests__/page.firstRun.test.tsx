@@ -107,6 +107,11 @@ describe("the first-run page", () => {
     apiPost.mockRejectedValueOnce(setupError("INVALID_NEW_PASSWORD", 400));
     fireEvent.click(submit());
     expect(await screen.findByText("The password must be at least 10 characters long")).toBeTruthy();
+    apiPost.mockRejectedValueOnce(
+      new ApiRequestError({ code: "SETUP_RECORD_FAILED", message: "x", status: 500, detail: "anna" }, 500),
+    );
+    fireEvent.click(submit());
+    expect(await screen.findByText(/Set RAVE_ADMINS=anna in Rave's settings/)).toBeTruthy();
   });
 
   it("asks for an address with LOGIN_REQUIRE_ADDRESS", async () => {

@@ -2810,7 +2810,8 @@
       "codeInvalid": "Ce n'est pas le code d'installation. Copiez-le depuis le journal de Rave ; il change à chaque redémarrage de Rave.",
       "loginNotAdmin": "RAVE_ADMINS est défini sur ce serveur : utilisez l'un des identifiants qu'il indique.",
       "loginNotAddress": "L'identifiant doit être une adresse e-mail complète.",
-      "invalidLogin": "Identifiant non valide : utilisez des minuscules, des chiffres et . _ % + - (une adresse e-mail ou un nom court)."
+      "invalidLogin": "Identifiant non valide : utilisez des minuscules, des chiffres et . _ % + - (une adresse e-mail ou un nom court).",
+      "recordFailed": "{login} a été créé, mais Rave n'a pas pu enregistrer qu'il est l'administrateur. Définissez RAVE_ADMINS={login} dans les paramètres de Rave pour qu'il le reste après un redémarrage, puis connectez-vous."
     }
   },
   "calendar": {

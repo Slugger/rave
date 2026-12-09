@@ -183,16 +183,28 @@ as [CasaOS and ZimaOS](casaos.md); `rave-stack adduser` and
   need to read its log. It is 20 random characters (about 99 bits),
   changes on every start, is compared in constant time, and the page is
   rate-limited per address like the sign-in.
-- **Only while the user list is empty**, read again under a lock just
-  before the user is added: two requests at once make one administrator,
-  the other is told to sign in.
-- **Once only.** Afterwards `DATA_DIR/first-admin.json` closes the page for
-  good, even if every user is removed later; a server found with users
-  writes it too. It names the administrator the page made.
-- **Who is administrator.** The login made on the page is an administrator
-  as long as `RAVE_ADMINS` is empty. Once `RAVE_ADMINS` is set it alone
-  decides (include that login to keep them). With `RAVE_ADMINS` set before
-  the first start, the page only makes one of the logins it names.
+- **Only while the user list is empty.** Every read of the list (the page's
+  status check too) and the addition happen one at a time, so two requests
+  at once make one administrator and the other is told to sign in. The
+  status check (`GET /api/setup`, asked by the sign-in page) keeps the
+  list's answer for 5 seconds, so it cannot be used to run the helper over
+  and over. A helper that fails after it wrote the user (killed at
+  `PASSWORD_CHANGE_TIMEOUT_SECS`, say) is asked for the list again: if the
+  login is there, the administrator was made.
+- **Once only.** Afterwards `DATA_DIR/first-admin.json` (written to a
+  temporary file and renamed into place) closes the page for good, even if
+  every user is removed later; a server found with users writes it too. If
+  it cannot be written, the user is still made and the page answers
+  `SETUP_RECORD_FAILED`: set `RAVE_ADMINS` to that login, or they are no
+  administrator after a restart.
+- **Who is administrator.** With `RAVE_ADMINS` empty, the file names the
+  login made on the page, which is an administrator as long as
+  `RAVE_ADMINS` stays empty. Once `RAVE_ADMINS` is set it alone decides
+  (include that login to keep them). Deleting that user under
+  Administration → Users takes the name out of the file, so a later user of
+  the same login never becomes administrator by it. With `RAVE_ADMINS` set
+  before the first start, the page only makes one of the logins it names,
+  and the file names nobody.
 - Never in `DEMO_MODE`, and not without `USER_DIRECTORY_COMMAND`.
 
 ## Cookies over http and https

@@ -2810,7 +2810,8 @@
       "codeInvalid": "Tämä ei ole asennuskoodi. Kopioi se Raven lokista; se vaihtuu, kun Rave käynnistyy uudelleen.",
       "loginNotAdmin": "Tällä palvelimella on asetettu RAVE_ADMINS: käytä jotakin siinä mainituista tunnuksista.",
       "loginNotAddress": "Käyttäjätunnuksen on oltava täydellinen sähköpostiosoite.",
-      "invalidLogin": "Virheellinen tunnus: käytä pieniä kirjaimia, numeroita ja merkkejä . _ % + - (sähköpostiosoite tai lyhyt nimi)."
+      "invalidLogin": "Virheellinen tunnus: käytä pieniä kirjaimia, numeroita ja merkkejä . _ % + - (sähköpostiosoite tai lyhyt nimi).",
+      "recordFailed": "{login} luotiin, mutta Rave ei voinut tallentaa sitä ylläpitäjäksi. Aseta RAVE_ADMINS={login} Raven asetuksiin, jotta se pysyy ylläpitäjänä uudelleenkäynnistyksen jälkeen, ja kirjaudu sitten sisään."
     }
   },
   "calendar": {

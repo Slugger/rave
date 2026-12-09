@@ -2810,7 +2810,8 @@
       "codeInvalid": "That is not the setup code. Copy it from Rave's log; it changes when Rave restarts.",
       "loginNotAdmin": "RAVE_ADMINS is set on this server: use one of the logins it names.",
       "loginNotAddress": "The login must be a full email address.",
-      "invalidLogin": "Not a valid login: use lower-case letters, digits and . _ % + - (an email address, or a short name)."
+      "invalidLogin": "Not a valid login: use lower-case letters, digits and . _ % + - (an email address, or a short name).",
+      "recordFailed": "{login} was created, but Rave could not record it as the administrator. Set RAVE_ADMINS={login} in Rave's settings so it stays one after a restart, then sign in."
     }
   },
   "calendar": {

@@ -171,6 +171,9 @@ pub mod codes {
     pub const SETUP_CODE_INVALID: &str = "SETUP_CODE_INVALID";
     /// RAVE_ADMINS is set and does not name the login.
     pub const SETUP_LOGIN_NOT_ADMIN: &str = "SETUP_LOGIN_NOT_ADMIN";
+    /// The first user was made, but the record that makes them administrator
+    /// (DATA_DIR/first-admin.json) could not be written (`detail`: the login).
+    pub const SETUP_RECORD_FAILED: &str = "SETUP_RECORD_FAILED";
     /// The new password breaks the password rules (PASSWORD_MIN_LENGTH, ...).
     pub const INVALID_NEW_PASSWORD: &str = "INVALID_NEW_PASSWORD";
 
