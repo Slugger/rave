@@ -6,6 +6,17 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **umbrelOS app** ([deploy/umbrel](deploy/umbrel/rave/docker-compose.yml),
+  [docs](docs/umbrel.md)): Rave, Dovecot and Tika as one app for umbrelOS 2.0, on port 3311
+  behind the Umbrel login, laid out for the Umbrel App Store repository;
+  `deploy/umbrel/community-store.sh` turns it into a community app store. The first
+  administrator is made on the first-run page with the setup code from the app's log (Settings →
+  Advanced → View logs). Dovecot and Tika are only on the app's own network. umbrelOS does not
+  pass on the client's address, so `TRUSTED_PROXIES` stays empty and the sign-in limits count
+  all clients together. Tested on umbrelOS 2.0.1 (amd64).
+
 ## [0.10.2] – 2026-12-09
 
 ### Upgrading
