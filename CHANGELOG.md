@@ -6,6 +6,13 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Fixed
+
+- **Opening a message of the conversation in another folder** (a reply in Sent, from the thread
+  view) shows its row in the list again: the list loads the pages up to it when it is older than
+  the first page, and in conversation view it scrolls to and highlights the conversation's row
+  (an older message of a conversation has no row of its own).
+
 ## [0.10.3] – 2026-12-09
 
 ### Upgrading

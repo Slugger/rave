@@ -43,6 +43,9 @@ import { useTranslations } from "@/lib/i18n";
 /** Faster than this (about 50 rows a second) the list looks up no sender images. */
 const FAST_SCROLL_PX_PER_MS = 3;
 
+/** At most this many pages are loaded to find the open message's row (50 rows each). */
+const SEEK_PAGES = 20;
+
 /** Pre-computed fade-slide variants keyed by animation mode — avoids per-render allocation. */
 const ROW_MOTION_VARIANTS_BY_MODE: Record<AnimationMode, MotionVariants> = Object.fromEntries(
   ANIMATION_MODES.map((mode) => [mode, createFadeSlideVariants(mode, "y")]),
@@ -373,14 +376,37 @@ export function MessageList() {
   // it is closed) visible with a 3-row buffer so the user can preview upcoming
   // messages. Runs when either changes (keyboard nav, Escape), and when the list
   // mounts again after a search was cleared, not on every render. A row not
-  // loaded yet (a search result further down the folder) is scrolled to when
-  // its page arrives.
+  // loaded yet (a search result further down the folder, a reply in Sent opened
+  // from the thread view) is scrolled to when its page arrives; the pages up to
+  // it are loaded below.
   const scrollTargetUid = selectedMessageUid ?? listCursorUid;
   const scrollKey = `${activeFolder}|${selectedMessageUid ?? ""}|${listCursorUid ?? ""}`;
+  // The open message's details (the reading pane's query, so from its cache):
+  // in conversation view the list has a row per conversation, the newest
+  // message of it in this folder, so an older message of the conversation
+  // (opened from the thread view) is shown by that row.
+  const conversationView = useUiStore((s) => s.conversationView);
+  const openDetailQuery = useMessage(isTagView ? "" : activeFolder, selectedMessageUid ?? 0);
+  const openDetail =
+    openDetailQuery.data && openDetailQuery.data.uid === selectedMessageUid && openDetailQuery.data.folder_name === activeFolder
+      ? openDetailQuery.data
+      : null;
+  const targetIdx = useMemo(() => {
+    if (scrollTargetUid == null) return -1;
+    const exact = messages.findIndex((m) => m.uid === scrollTargetUid && m.folder_name === activeFolder);
+    if (exact >= 0 || !conversationView || !openDetail) return exact;
+    const inThread = new Set(
+      (openDetail.thread ?? []).filter((m) => m.folder_name === activeFolder).map((m) => m.uid),
+    );
+    return messages.findIndex((m) => m.folder_name === activeFolder && inThread.has(m.uid));
+  }, [messages, scrollTargetUid, activeFolder, conversationView, openDetail]);
+  // The row shown as open: the open message's, or its conversation's.
+  const openRowUid = selectedMessageUid !== null && targetIdx >= 0 ? messages[targetIdx].uid : selectedMessageUid;
+
   useEffect(() => {
     if (scrollTargetUid == null || scrollKey === scrolledToRef.current) return;
 
-    const idx = messages.findIndex((m) => m.uid === scrollTargetUid && m.folder_name === activeFolder);
+    const idx = targetIdx;
     if (idx < 0) return;
 
     const scrollEl = parentRef.current;
@@ -398,7 +424,41 @@ export function MessageList() {
     } else if (itemBottom > viewBottom - buffer) {
       scrollEl.scrollTop = itemBottom - scrollEl.clientHeight + buffer;
     }
-  }, [scrollTargetUid, scrollKey, messages, rowHeight, activeFolder]);
+  }, [scrollTargetUid, scrollKey, targetIdx, rowHeight]);
+
+  // The open message is not among the loaded rows (it is older than the first
+  // page: a reply in Sent opened from the thread view, a search result): load
+  // the next pages until its row is there. Not past the message's date (the
+  // list is newest first, so it is not in this list), and not more than
+  // SEEK_PAGES pages for one message.
+  const seekRef = useRef<{ key: string; pages: number } | null>(null);
+  const lastLoadedDate = messages[messages.length - 1]?.date;
+  useEffect(() => {
+    if (scrollTargetUid == null || isTagView || showingPrevious || targetIdx >= 0) return;
+    if (!hasNextPage || isFetchingNextPage || scrollKey === scrolledToRef.current) return;
+    // Its conversation decides which row shows it.
+    if (selectedMessageUid !== null && openDetailQuery.isLoading) return;
+    const targetDate = Date.parse(openDetail?.date ?? "");
+    const lastDate = Date.parse(lastLoadedDate ?? "");
+    if (!Number.isNaN(targetDate) && !Number.isNaN(lastDate) && lastDate < targetDate) return;
+    if (seekRef.current?.key !== scrollKey) seekRef.current = { key: scrollKey, pages: 0 };
+    if (seekRef.current.pages >= SEEK_PAGES) return;
+    seekRef.current.pages += 1;
+    void fetchNextPage();
+  }, [
+    scrollTargetUid,
+    scrollKey,
+    targetIdx,
+    isTagView,
+    showingPrevious,
+    hasNextPage,
+    isFetchingNextPage,
+    selectedMessageUid,
+    openDetailQuery.isLoading,
+    openDetail,
+    lastLoadedDate,
+    fetchNextPage,
+  ]);
 
   // Fetch next page when scrolling near the bottom.
   const virtualItems = virtualizer.getVirtualItems();
@@ -758,7 +818,7 @@ export function MessageList() {
                   >
                     <MessageListItem
                       message={message}
-                      isSelected={isActiveFolder && selectedMessageUid === message.uid}
+                      isSelected={isActiveFolder && openRowUid !== null && openRowUid === message.uid}
                       density={density}
                       onClick={rowClick(message)}
                       mobile={isMobile}
