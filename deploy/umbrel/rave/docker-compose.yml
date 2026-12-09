@@ -28,7 +28,7 @@ services:
       PROXY_AUTH_WHITELIST: "/manifest.webmanifest,/icon*,/apple-touch-icon.png,/notification-icon.svg"
 
   web:
-    image: ghcr.io/henrikekblad/rave:0.10.4@sha256:4d0e314ef86ba5638367c7a7c6cd17f07c1692246f21dda6847e1a99e3dd9088
+    image: ghcr.io/henrikekblad/rave:0.10.5@sha256:0a0982ba434ae786cb85c1a1045837ed3a40513567beae928d3637468d5f47bc
     restart: on-failure
     depends_on:
       dovecot:
