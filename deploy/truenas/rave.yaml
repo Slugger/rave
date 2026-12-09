@@ -1,0 +1,81 @@
+# Rave for TrueNAS SCALE (24.10 and later): Apps -> Discover Apps -> the
+# three dots -> Install via YAML. Name the app "rave" and paste this file.
+# See docs/truenas.md.
+#
+#   rave   the all-in-one image: Rave and its mailbox store (Dovecot)
+#   tika   optional: reads PDF and Office attachments for search
+#
+# Before installing, change the one path below (/mnt/tank/apps/rave) to a
+# dataset of yours. Every setting is an environment variable here; an empty
+# value means the default. To change one later: Apps -> rave -> Edit, change
+# the YAML, Save (the container is recreated, the data stays).
+
+services:
+  rave:
+    image: ghcr.io/henrikekblad/rave-aio:latest
+    restart: unless-stopped
+    # rave-aio stops Rave, then Dovecot.
+    stop_grace_period: 20s
+    depends_on:
+      tika:
+        condition: service_started
+    ports:
+      # The web app, over plain http on the LAN: http://<TrueNAS address>:3011
+      - "3011:3001"
+      # IMAPS for other mail apps (Thunderbird, a phone), off by default:
+      # remove the # to publish it. Plain IMAP (143) is never published.
+      #- "993:993"
+    volumes:
+      # Everything Rave keeps, in one folder: rave/ (settings, search index,
+      # the keys of connected accounts), mail/ (Maildir), auth/ (the user
+      # list), ssl/ (the IMAPS certificate).
+      - type: bind
+        source: /mnt/tank/apps/rave
+        target: /data
+        bind:
+          create_host_path: true
+    environment:
+      TZ: Etc/UTC
+      # Searching inside attachments. Remove the tika service below and
+      # empty this to run without it (attachment names stay searchable);
+      # adding it later reads the mail you already have.
+      TIKA_URL: http://tika:9998
+      # Empty: the login made on the first-run page is the administrator.
+      RAVE_ADMINS: ""
+      # Empty unless an HTTPS reverse proxy is in front; then only its
+      # address (every address listed may claim to be any client).
+      TRUSTED_PROXIES: ""
+      # auto: the built-in mail server, unless IMAP_HOST names your own
+      # (then also IMAP_PORT, SMTP_HOST, SMTP_PORT as it needs).
+      RAVE_BUILTIN_IMAP: auto
+      IMAP_HOST: ""
+      # Administrators set up an authenticator app before Administration
+      # opens; false only when Rave is reachable on your LAN alone.
+      RAVE_ADMIN_REQUIRE_2FA: "true"
+      # Owner of the mail files: TrueNAS's "apps" user.
+      MAIL_UID: "568"
+      MAIL_GID: "568"
+      # Passkeys behind HTTPS (optional): your host name and its https URL.
+      WEBAUTHN_RP_ID: ""
+      WEBAUTHN_RP_ORIGIN: ""
+    networks:
+      - rave-internal
+      - rave-edge
+
+  tika:
+    image: apache/tika:3.4.0.0
+    restart: unless-stopped
+    environment:
+      JAVA_TOOL_OPTIONS: -Xmx256m
+    # Up to about 1.5 GB while it reads an attachment, a few hundred MB idle.
+    mem_limit: 1536m
+    # No ports and no internet: it parses untrusted files.
+    networks:
+      - rave-internal
+
+networks:
+  # Rave and Tika; no way out.
+  rave-internal:
+    internal: true
+  # Rave's way out (fetching your accounts, sending) and the web port.
+  rave-edge: {}
