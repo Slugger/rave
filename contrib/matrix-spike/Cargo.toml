@@ -1,0 +1,15 @@
+# Test data and load for the Matrix spike (docs/design/matrix-chat.md, phase
+# B): seeds a test homeserver with users, rooms, encrypted history and
+# attachments, and plays "the other side" while Rave is measured. Test use
+# only, against a throwaway homeserver; never shipped.
+[package]
+name = "matrix-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "sqlite", "bundled-sqlite", "rustls-aws-lc-rs"] }
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+rand = "0.9"
