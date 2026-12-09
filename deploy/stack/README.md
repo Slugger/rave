@@ -846,6 +846,14 @@ then `docker compose up -d`. Four services start:
   set themselves (WhatsApp push name, Signal profile name), never a phone's contact names, which
   every user of the server would see.
 
+Pictures and files in chat go through Rave: it fetches them from the homeserver with the user's
+own login, decrypts those of encrypted rooms and keeps what was opened in a per-user cache in
+`DATA_DIR/<user>/matrix/` (encrypted like the rest of the chat store). The cache is capped at
+`MATRIX_MEDIA_CACHE_MB` (default 512) per user, and files not opened for as long as the user's
+Settings → Chat → Keep media says (90 days by default) are removed daily. Rave serves files up to
+`MATRIX_MEDIA_MAX_MB` (default 200) and takes uploads of up to 50 MB each; the homeserver's own
+limit and, in bridged chats, what the network takes apply too.
+
 Reserved Matrix user names: `_rave_admin`, `whatsappbot`, `whatsapp_*`, `signalbot`,
 `signal_*`. Idle memory: about 110 MB for the homeserver and 20–25 MB per bridge.
 
