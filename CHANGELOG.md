@@ -6,6 +6,27 @@ version may change configuration or behaviour. Details of each change are in
 
 ## [Unreleased]
 
+### Added
+
+- **All-in-one image** `ghcr.io/henrikekblad/rave-aio` ([deploy/aio](deploy/aio/README.md)): Rave
+  and Dovecot 2.4 in one container, for platforms where an app is one image with a form of
+  settings. One data folder on `/data` (`rave/`, `mail/`, `auth/`, `ssl/`), settings only as
+  environment variables (an empty one counts as unset), the first administrator from the
+  first-run page, `ENVIRONMENT=production` with `COOKIE_SECURE=auto` so plain http on the LAN
+  works. The built-in Dovecot uses the stack's own configuration and start script, and
+  `RAVE_BUILTIN_IMAP` (`auto`, `on`, `off`) switches it off for your own IMAP server (`auto`: off
+  when `IMAP_HOST` is set). Tika is not inside: run `apache/tika` beside it and set `TIKA_URL`;
+  mail you already have is read when you add it. IMAPS on 993 when published, with a certificate
+  made per install. `rave-aio adduser|passwd|users` in the container's console. Tagged with Rave's
+  version (and `latest`), with the Dovecot of that release's stack; built on each release and
+  rebuilt weekly for Debian's and Dovecot's security fixes (`.github/workflows/aio.yml`).
+- **Unraid** ([docs](docs/unraid.md)): a Community Applications template,
+  [deploy/unraid/rave.xml](deploy/unraid/rave.xml), with the port, the data path, `TIKA_URL`, the
+  built-in mail server, `RAVE_ADMINS`, `TRUSTED_PROXIES` and more as fields.
+- **TrueNAS SCALE** ([docs](docs/truenas.md)): [deploy/truenas/rave.yaml](deploy/truenas/rave.yaml)
+  for *Install via YAML* (24.10 and later), with Tika as a second service. Tested on TrueNAS
+  25.10.8.
+
 ## [0.10.2] – 2026-12-09
 
 ### Upgrading
