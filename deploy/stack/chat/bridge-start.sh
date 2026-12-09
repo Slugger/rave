@@ -37,12 +37,28 @@ yq -I4 e -i '
   .double_puppet.servers = {} |
   .double_puppet.secrets = {} |
   .logging.min_level = "info" |
-  .logging.writers = [{"type": "stdout", "format": "pretty"}]
+  .logging.writers = [{"type": "stdout", "format": "pretty"}] |
+  .backfill.enabled = true |
+  .backfill.max_initial_messages = 50 |
+  .backfill.max_catchup_messages = 500 |
+  .backfill.threads.max_initial_messages = 50 |
+  .backfill.queue.enabled = false
 ' /data/config.yaml
 
-# The name the phone shows under linked devices.
+# The name the phone shows under linked devices. WhatsApp also sends its
+# recent history after a login (about three months; no full sync): the
+# newest 100 conversations become rooms at once, the others when a message
+# arrives, each with its last 50 messages (backfill above). Signal gives a
+# linked device no history, so there only missed messages are caught up.
+# Ghost names without the " (WA)" suffix (Rave shows the network itself);
+# not the phone's contact names, which other users of the server would see.
 case $BRIDGE in
-  whatsapp) yq -I4 e -i '.network.os_name = "Rave"' /data/config.yaml ;;
+  whatsapp) yq -I4 e -i '
+    .network.os_name = "Rave" |
+    .network.displayname_template = "{{or .BusinessName .PushName .Phone .RedactedPhone \"Unknown user\"}}" |
+    .network.history_sync.max_initial_conversations = 100 |
+    .network.history_sync.request_full_sync = false
+  ' /data/config.yaml ;;
   signal) yq -I4 e -i '.network.device_name = "Rave"' /data/config.yaml ;;
 esac
 

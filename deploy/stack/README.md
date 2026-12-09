@@ -835,6 +835,12 @@ then `docker compose up -d`. Four services start:
   the server is internal and the bridge decrypts the other network's messages anyway. Each
   bridge's settings are in its `/data/config.yaml` (`whatsapp-data`, `signal-data` volumes);
   `chat/bridge-start.sh` sets the wiring on every start, the rest may be changed.
+  History: after a WhatsApp login the phone sends its recent history (about three months); the
+  newest 100 chats appear at once with their last 50 messages each, older ones when a message
+  arrives. Signal gives a linked device no history, so a Signal chat starts at the login. After
+  a bridge restart up to 500 missed messages per chat are caught up. Ghost names are what people
+  set themselves (WhatsApp push name, Signal profile name), never a phone's contact names, which
+  every user of the server would see.
 
 Reserved Matrix user names: `_rave_admin`, `whatsappbot`, `whatsapp_*`, `signalbot`,
 `signal_*`. Idle memory: about 110 MB for the homeserver and 20–25 MB per bridge.
