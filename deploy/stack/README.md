@@ -843,8 +843,13 @@ then `docker compose up -d`. Four services start:
   newest 100 chats appear at once with their last 50 messages each, older ones when a message
   arrives. Signal gives a linked device no history, so a Signal chat starts at the login. After
   a bridge restart up to 500 missed messages per chat are caught up. Ghost names are what people
-  set themselves (WhatsApp push name, Signal profile name), never a phone's contact names, which
-  every user of the server would see.
+  set themselves (WhatsApp push name, Signal profile name), else their phone number; Rave then
+  shows the name of the user's own contact with that number (Rave's contacts, seen by that user
+  alone). `CHAT_CONTACT_NAMES=true` in `.env` makes the bridges use the names saved in the
+  phone's contacts first: only for a server where each contact belongs to one user, since every
+  user of the server sees the same ghost names. Names change as the bridge syncs contacts again
+  (WhatsApp: after a restart and app-state sync; `!wa sync contacts` in the bridge's management
+  room does it at once).
 
 Reserved Matrix user names: `_rave_admin`, `whatsappbot`, `whatsapp_*`, `signalbot`,
 `signal_*`. Idle memory: about 110 MB for the homeserver and 20–25 MB per bridge.

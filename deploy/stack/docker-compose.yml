@@ -276,6 +276,7 @@ services:
     entrypoint: ["sh", "/stack/bridge-start.sh"]
     environment:
       BRIDGE: whatsapp
+      CONTACT_NAMES: ${CHAT_CONTACT_NAMES:-false}
     volumes:
       - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
       - chat-config:/chat-config:ro
@@ -297,6 +298,7 @@ services:
     entrypoint: ["sh", "/stack/bridge-start.sh"]
     environment:
       BRIDGE: signal
+      CONTACT_NAMES: ${CHAT_CONTACT_NAMES:-false}
     volumes:
       - ./chat/bridge-start.sh:/stack/bridge-start.sh:ro
       - chat-config:/chat-config:ro

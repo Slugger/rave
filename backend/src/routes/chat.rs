@@ -264,7 +264,7 @@ pub async fn timeline(
         let sender = ev.sender().as_str();
         let sender_name = match (names.get(sender), ev.sender_profile()) {
             (Some(n), _) => n.clone(),
-            (None, TimelineDetails::Ready(p)) if p.display_name.is_some() => p.display_name.clone().unwrap_or_default(),
+            (None, TimelineDetails::Ready(p)) if p.display_name.is_some() => c.meta.contact_name(p.display_name.clone().unwrap_or_default()).await,
             (None, _) => c.meta.sender_name(&room, sender).await,
         };
         names.insert(sender.to_string(), sender_name.clone());

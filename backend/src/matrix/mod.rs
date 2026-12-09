@@ -24,6 +24,7 @@
 
 pub mod bridges;
 pub mod internal;
+pub mod names;
 pub mod rooms;
 
 use std::collections::{HashMap, HashSet};
@@ -91,7 +92,7 @@ pub fn global() -> Option<&'static Arc<MatrixManager>> {
 }
 
 /// Set up the manager and start the clients of users who connected before.
-pub async fn init(data_dir: &str, event_bus: Arc<EventBus>) -> Result<(), String> {
+pub async fn init(data_dir: &str, event_bus: Arc<EventBus>, db: Arc<crate::db::pool::DbPoolManager>) -> Result<(), String> {
     let file_key = crate::link_proxy::load_or_create_key_file(data_dir, KEY_FILE)?;
     let max_clients = std::env::var("MATRIX_MAX_CLIENTS")
         .ok()
@@ -127,6 +128,7 @@ pub async fn init(data_dir: &str, event_bus: Arc<EventBus>) -> Result<(), String
         clients: Mutex::new(HashMap::new()),
         event_bus,
         internal,
+        db,
     });
     GLOBAL.set(manager.clone()).map_err(|_| "Matrix already set up".to_string())?;
     // Users with a stored session opted in: start them in the background.
@@ -164,6 +166,8 @@ pub struct MatrixManager {
     clients: Mutex<HashMap<String, Arc<UserClient>>>,
     event_bus: Arc<EventBus>,
     internal: Option<InternalConfig>,
+    /// The users' databases (contact names for numbers).
+    db: Arc<crate::db::pool::DbPoolManager>,
 }
 
 /// One user's running Matrix device.
@@ -431,7 +435,8 @@ impl MatrixManager {
         }
 
         let bots = self.bridges().map(|b| b.configs().map(|c| c.bot_mxid.clone()).collect()).unwrap_or_default();
-        let meta = Arc::new(RoomMeta::new(client.clone(), self.internal.is_some(), bots));
+        let names = Arc::new(names::ContactNames::new(user, self.db.clone()));
+        let meta = Arc::new(RoomMeta::new(client.clone(), self.internal.is_some(), bots, Some(names)));
         let refresh_own = Arc::new(Notify::new());
 
         // Every new message to the user's WebSocket.
@@ -460,7 +465,7 @@ impl MatrixManager {
                         &user,
                         MailEvent::ChatMessage {
                             room: room.room_id().to_string(),
-                            room_name: room.cached_display_name().map(|n| n.to_string()),
+                            room_name: meta.room_name(&room).await,
                             sender_name: meta.sender_name(&room, &sender).await,
                             own: meta.is_own(&sender),
                             network: meta.network(&room).await,

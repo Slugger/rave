@@ -193,11 +193,34 @@ pub struct RoomMeta {
     /// The bridge ghosts of the user's own network accounts: messages they
     /// send from the phone come from these.
     own_ghosts: Mutex<HashSet<String>>,
+    /// The user's contacts, for names that are phone numbers.
+    names: Option<std::sync::Arc<super::names::ContactNames>>,
 }
 
 impl RoomMeta {
-    pub fn new(client: Client, fetch_bridge_state: bool, bots: Vec<String>) -> Self {
-        Self { client, fetch_bridge_state, bots, bridged: Mutex::new(HashMap::new()), own_ghosts: Mutex::new(HashSet::new()) }
+    pub fn new(client: Client, fetch_bridge_state: bool, bots: Vec<String>, names: Option<std::sync::Arc<super::names::ContactNames>>) -> Self {
+        Self { client, fetch_bridge_state, bots, bridged: Mutex::new(HashMap::new()), own_ghosts: Mutex::new(HashSet::new()), names }
+    }
+
+    /// A person's or room's name, or the user's contact name for it when it
+    /// is a phone number (see [`super::names`]). WhatsApp's " (WA)" suffix
+    /// goes: ghosts named before the stack dropped it keep it until the
+    /// bridge syncs them again.
+    pub async fn contact_name(&self, name: String) -> String {
+        let name = match name.strip_suffix(" (WA)") {
+            Some(n) if !n.trim().is_empty() => n.to_string(),
+            _ => name,
+        };
+        match &self.names {
+            Some(n) => n.resolve(name).await,
+            None => name,
+        }
+    }
+
+    /// The room's name as the chat list shows it.
+    pub async fn room_name(&self, room: &Room) -> Option<String> {
+        let name = room.cached_display_name()?.to_string();
+        Some(self.contact_name(name).await)
     }
 
     pub fn set_own_ghosts(&self, ghosts: HashSet<String>) {
@@ -218,7 +241,8 @@ impl RoomMeta {
             Ok(Some(m)) => Some(m),
             _ => room.get_member(id).await.ok().flatten(),
         };
-        member.and_then(|m| m.display_name().map(str::to_string)).unwrap_or_else(|| sender.to_string())
+        let name = member.and_then(|m| m.display_name().map(str::to_string)).unwrap_or_else(|| sender.to_string());
+        self.contact_name(name).await
     }
 
     /// The room's bridge state, from the synced state, else (internal mode)
@@ -336,7 +360,7 @@ impl RoomMeta {
         let room_type = bridge.info.as_ref().and_then(|i| i.room_type.as_deref());
         json!({
             "id": room.room_id().as_str(),
-            "name": room.cached_display_name().map(|n| n.to_string()),
+            "name": self.room_name(room).await,
             "encrypted": room.latest_encryption_state().await.map(|s| s.is_encrypted()).unwrap_or(false),
             "direct": direct,
             "is_group": is_group(room_type, direct, room.joined_members_count(), bots_joined),

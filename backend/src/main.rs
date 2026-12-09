@@ -356,7 +356,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Matrix chat (feature `matrix`): clients of users who connected an account.
     #[cfg(feature = "matrix")]
-    if let Err(e) = matrix::init(&config.data_dir, event_bus.clone()).await {
+    if let Err(e) = matrix::init(&config.data_dir, event_bus.clone(), Arc::clone(&db_pool_manager)).await {
         tracing::warn!(error = %e, "Matrix chat disabled");
     }
 
