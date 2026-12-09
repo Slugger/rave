@@ -31,7 +31,7 @@ const hit = (uid: number, folder: string) => ({
   from_name: `Sender ${uid}`,
   from_address: `s${uid}@example.com`,
   to_addresses: "",
-  subject: `Signering ${uid}`,
+  subject: `Invoice ${uid}`,
   snippet: "",
   date: new Date(uid * DAY * 1000).toISOString(),
   date_epoch: uid * DAY,
@@ -149,7 +149,7 @@ beforeEach(() => {
     listFilters: [],
     selectedMessageUid: null,
     listCursorUid: null,
-    searchQuery: "Signering",
+    searchQuery: "Invoice",
     searchActive: true,
     selectedMessageUids: [],
     bulkSelectMode: false,
@@ -262,9 +262,9 @@ describe("search results and the thread view", () => {
     openFromThreadView("Sent", 8);
     const ui = useUiStore.getState();
     expect(ui.searchActive).toBe(true);
-    expect(ui.searchQuery).toBe("Signering");
+    expect(ui.searchQuery).toBe("Invoice");
     expect(ui.activeFolder).toBe("Sent");
-    expect(window.location.hash).toContain("q=Signering");
+    expect(window.location.hash).toContain("q=Invoice");
     expect(window.location.hash).toContain("/Sent/8");
     // Every hit is still listed.
     expect(lines().filter((l) => l.startsWith("hit"))).toHaveLength(data.results.length);

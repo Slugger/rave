@@ -267,7 +267,7 @@ describe("useKeyboardShortcuts", () => {
     // hit itself: 6 in Sent and 5), opened 6 from the thread view.
     it("j / k in search results step through the conversation listed under a hit", () => {
       mockUiState.searchActive = true;
-      mockUiState.searchQuery = "Signering";
+      mockUiState.searchQuery = "Invoice";
       mockSearchData.data = { pages: [{ results: [
         { uid: 9, folder_name: "INBOX", flags: "" },
         { uid: 7, folder_name: "INBOX", flags: "" },
