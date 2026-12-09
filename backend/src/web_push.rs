@@ -500,6 +500,11 @@ impl WebPush {
     /// Decide whether an event is mail to tell the user about, and if so push
     /// it to all their subscriptions in the background.
     pub fn on_event(self: &Arc<Self>, user_hash: &str, event: &MailEvent) {
+        // A bridge login step changes no count.
+        #[cfg(feature = "matrix")]
+        if matches!(event, MailEvent::ChatBridgeLogin { .. }) {
+            return;
+        }
         // Anything that may change the unread count: the app's badge follows.
         if !matches!(event, MailEvent::OutboxStateChanged { .. }) {
             self.schedule_badge(user_hash);

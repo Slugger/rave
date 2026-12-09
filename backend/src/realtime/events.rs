@@ -61,6 +61,16 @@ pub enum MailEvent {
         /// The homeserver's timestamp, ms.
         ts: u64,
     },
+    /// A bridge login moved on (feature `matrix`, internal mode): a new QR or
+    /// pairing code to show, a step that wants input, `complete`, or
+    /// `error` (`{type: "error", errcode, error}`). `step` is the bridge's
+    /// provisioning step as it came.
+    #[cfg(feature = "matrix")]
+    ChatBridgeLogin {
+        bridge: String,
+        login_id: String,
+        step: serde_json::Value,
+    },
 }
 
 /// Fan-out event bus: per-user broadcast channels.

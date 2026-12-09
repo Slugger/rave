@@ -14,8 +14,18 @@
 //!   [`MailEvent::ChatMessage`], and those the user's own push rules say to
 //!   notify about go to Web Push (`kind: "chat"`).
 //! - At most `MATRIX_MAX_CLIENTS` clients run at once (default 20).
+//! - `MATRIX_MODE=internal` ([`internal`]): Rave runs against its own
+//!   non-federated homeserver, registers each user's account there itself
+//!   (the password sealed in `matrix-account.bin` next to `matrix/`, so turning
+//!   chat off and on again keeps the account and its bridged chats), joins
+//!   the portal rooms its bridges invite the user to, and drives bridge logins
+//!   ([`bridges`]). No recovery or cross-signing in this mode: the portals are
+//!   unencrypted.
 
-use std::collections::HashMap;
+pub mod bridges;
+pub mod internal;
+
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -23,8 +33,14 @@ use std::time::{Duration, Instant};
 use hkdf::Hkdf;
 use matrix_sdk::config::RequestConfig;
 use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings};
+use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
+use matrix_sdk::ruma::api::client::account::register;
+use matrix_sdk::ruma::api::client::state::get_state_events;
+use matrix_sdk::ruma::api::client::uiaa::{AuthData, RegistrationToken};
+use matrix_sdk::ruma::api::error::ErrorKind;
+use matrix_sdk::ruma::events::room::member::{MembershipState, StrippedRoomMemberEvent};
 use matrix_sdk::ruma::events::room::message::{OriginalSyncRoomMessageEvent, RoomMessageEventContent};
-use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent};
+use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent, StateEventType};
 use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedRoomId, RoomId};
 use matrix_sdk::sync::Notification;
 use matrix_sdk::{Client, Room, SessionChange};
@@ -34,13 +50,29 @@ use matrix_sdk_ui::sync_service::SyncService;
 use matrix_sdk_ui::timeline::{RoomExt, Timeline};
 use serde::Serialize;
 use sha2_10::Sha256;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
+use self::bridges::BridgeLogins;
+use self::internal::InternalConfig;
 use crate::realtime::events::{EventBus, MailEvent};
 use crate::secret_box::SecretBox;
 
 const KEY_FILE: &str = "matrix_store.key";
 const SESSION_FILE: &str = "session.bin";
+/// Internal mode: the account Rave registered, outside `matrix/` (which a
+/// disconnect removes).
+const ACCOUNT_FILE: &str = "matrix-account.bin";
+/// State event types that say which network a bridged room is on.
+const BRIDGE_STATE_TYPES: [&str; 2] = ["m.bridge", "uk.half-shot.bridge"];
+/// How often invites are looked over for bridge portals to join, besides
+/// when one arrives.
+const INVITE_SWEEP: Duration = Duration::from_secs(10);
+/// Joining a portal is tried this often before it is left as an invite.
+const MAX_JOIN_ATTEMPTS: u8 = 3;
+/// Starting a stored client at boot is retried this often.
+const START_RETRIES: u32 = 12;
+/// Longest wait between retries (start at boot, sync after an error).
+const MAX_BACKOFF: Duration = Duration::from_secs(300);
 const DEFAULT_MAX_CLIENTS: usize = 20;
 /// Connections per SDK store: the default is four per physical core, far
 /// more than one user's sync needs.
@@ -59,6 +91,19 @@ pub async fn init(data_dir: &str, event_bus: Arc<EventBus>) -> Result<(), String
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(DEFAULT_MAX_CLIENTS);
+    let (internal, updates) = match InternalConfig::from_env()? {
+        Some((cfg, updates)) => (Some(cfg), Some(updates)),
+        None => (None, None),
+    };
+    // Bridge login steps to the user's WebSocket.
+    if let Some(mut updates) = updates {
+        let bus = event_bus.clone();
+        tokio::spawn(async move {
+            while let Some(u) = updates.recv().await {
+                bus.publish(&u.user, MailEvent::ChatBridgeLogin { bridge: u.bridge, login_id: u.login_id, step: u.step }).await;
+            }
+        });
+    }
     let manager = Arc::new(MatrixManager {
         data_dir: PathBuf::from(data_dir),
         session_box: SecretBox::derive(&file_key, "matrix-session", false),
@@ -66,6 +111,7 @@ pub async fn init(data_dir: &str, event_bus: Arc<EventBus>) -> Result<(), String
         max_clients,
         clients: Mutex::new(HashMap::new()),
         event_bus,
+        internal,
     });
     GLOBAL.set(manager.clone()).map_err(|_| "Matrix already set up".to_string())?;
     // Users with a stored session opted in: start them in the background.
@@ -74,7 +120,21 @@ pub async fn init(data_dir: &str, event_bus: Arc<EventBus>) -> Result<(), String
         tracing::info!(users = users.len(), max_clients, "Matrix: starting connected users");
         for user in users {
             if let Err(e) = manager.start(&user).await {
-                tracing::warn!(user = %short(&user), error = %e, "Matrix: could not start client");
+                tracing::warn!(user = %short(&user), error = %e, "Matrix: could not start client; retrying");
+                // The homeserver may still be starting (internal mode): retry
+                // with backoff rather than give up.
+                let manager = manager.clone();
+                tokio::spawn(async move {
+                    let mut delay = Duration::from_secs(5);
+                    for _ in 0..START_RETRIES {
+                        tokio::time::sleep(delay).await;
+                        match manager.start(&user).await {
+                            Ok(()) => return,
+                            Err(e) => tracing::warn!(user = %short(&user), error = %e, "Matrix: could not start client"),
+                        }
+                        delay = (delay * 2).min(MAX_BACKOFF);
+                    }
+                });
             }
         }
     });
@@ -88,16 +148,23 @@ pub struct MatrixManager {
     max_clients: usize,
     clients: Mutex<HashMap<String, Arc<UserClient>>>,
     event_bus: Arc<EventBus>,
+    internal: Option<InternalConfig>,
 }
 
 /// One user's running Matrix device.
 pub struct UserClient {
     pub client: Client,
-    sync: SyncService,
+    sync: Arc<SyncService>,
     timelines: Mutex<HashMap<OwnedRoomId, Arc<Timeline>>>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     started: Instant,
     pub stats: Arc<std::sync::Mutex<SyncStats>>,
+    /// The network of each room as its bridge state says (`None`: not
+    /// bridged), looked up once per run.
+    networks: std::sync::Mutex<HashMap<OwnedRoomId, Option<String>>>,
+    /// Internal mode: fetch room state from the homeserver when the synced
+    /// state has no bridge event (sliding sync does not ask for it).
+    fetch_bridge_state: bool,
 }
 
 /// What the spike measures about a client's first sync.
@@ -145,11 +212,38 @@ impl MatrixManager {
     fn save_session(&self, user: &str, session: &MatrixSession, homeserver: &str) -> Result<(), String> {
         let plain = serde_json::to_vec(&StoredSession { session: session.clone(), homeserver: homeserver.to_string() })
             .map_err(|e| e.to_string())?;
-        let sealed = self.session_box.seal(&Self::aad(user), &plain);
-        let path = self.matrix_dir(user).join(SESSION_FILE);
+        self.write_sealed(&self.matrix_dir(user).join(SESSION_FILE), &Self::aad(user), &plain)
+    }
+
+    fn write_sealed(&self, path: &Path, aad: &str, plain: &[u8]) -> Result<(), String> {
+        let sealed = self.session_box.seal(aad, plain);
         let tmp = path.with_extension("tmp");
         std::fs::write(&tmp, sealed).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    }
+
+    fn account_aad(user: &str) -> String {
+        format!("matrix-account|{user}")
+    }
+
+    fn account_path(&self, user: &str) -> PathBuf {
+        self.data_dir.join(user).join(ACCOUNT_FILE)
+    }
+
+    fn load_account(&self, user: &str) -> Option<InternalAccount> {
+        let sealed = std::fs::read(self.account_path(user)).ok()?;
+        let (plain, _) = self.session_box.open(&Self::account_aad(user), &sealed)?;
+        serde_json::from_slice(&plain).ok()
+    }
+
+    /// Internal mode, if this server runs it.
+    pub fn internal(&self) -> Option<&InternalConfig> {
+        self.internal.as_ref()
+    }
+
+    /// The bridges of internal mode, if any.
+    pub fn bridges(&self) -> Option<&Arc<BridgeLogins>> {
+        self.internal.as_ref().map(|i| &i.bridges)
     }
 
     fn load_session(&self, user: &str) -> Result<Option<StoredSession>, String> {
@@ -182,7 +276,8 @@ impl MatrixManager {
                 auto_enable_cross_signing: false,
                 // Recovery imports the backup key: then fetch all room keys once.
                 backup_download_strategy: BackupDownloadStrategy::OneShot,
-                auto_enable_backups: true,
+                // Internal mode has no recovery, so no key backup either.
+                auto_enable_backups: self.internal.is_none(),
             })
             .build()
             .await
@@ -199,6 +294,9 @@ impl MatrixManager {
 
     /// Password login (legacy auth); the password is used once, not kept.
     pub async fn connect_password(&self, user: &str, homeserver: &str, login: &str, password: &str) -> Result<String, String> {
+        if self.internal.is_some() {
+            return Err("This server runs its own chat server: turn chat on instead of signing in".into());
+        }
         if self.get(user).await.is_some() {
             return Err("Matrix is already connected".into());
         }
@@ -224,6 +322,59 @@ impl MatrixManager {
         drop(client);
         self.start(user).await?;
         Ok(device)
+    }
+
+    /// Internal mode: turn chat on. Signs in to the account Rave registered
+    /// for this user before, or registers one (`@<localpart>:<server>`, local
+    /// part from the Rave login, random password kept sealed). Returns the
+    /// Matrix user id.
+    pub async fn connect_internal(&self, user: &str, login: &str) -> Result<String, String> {
+        let cfg = self.internal.as_ref().ok_or("This server has no chat server of its own")?;
+        if self.get(user).await.is_some() {
+            return Err("Chat is already on".into());
+        }
+        if self.running().await >= self.max_clients {
+            return Err("This server has as many Matrix connections as it allows".into());
+        }
+        let dir = self.matrix_dir(user);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        }
+        let mut client = self.builder(user, &cfg.homeserver).await?;
+        let mut signed_in = false;
+        if let Some(account) = self.load_account(user) {
+            match client
+                .matrix_auth()
+                .login_username(&account.user_id, &account.password)
+                .initial_device_display_name("Rave")
+                .send()
+                .await
+            {
+                Ok(_) => signed_in = true,
+                // The homeserver lost the account (reset): register again.
+                Err(e) if e.client_api_error_kind() == Some(&ErrorKind::Forbidden) => {
+                    tracing::warn!(user = %short(user), "Matrix: the stored internal account was refused; registering a new one");
+                    drop(client);
+                    std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+                    client = self.builder(user, &cfg.homeserver).await?;
+                }
+                Err(e) => return Err(format!("login: {e}")),
+            }
+        }
+        if !signed_in {
+            let password = random_password();
+            let localpart = register_internal(&client, cfg, &cfg.localparts(login, user), &password).await?;
+            let user_id = format!("@{localpart}:{}", cfg.server_name);
+            let plain = serde_json::to_vec(&InternalAccount { user_id: user_id.clone(), password }).map_err(|e| e.to_string())?;
+            self.write_sealed(&self.account_path(user), &Self::account_aad(user), &plain)?;
+            tracing::info!(user = %short(user), "Matrix: registered an internal account");
+        }
+        let session = client.matrix_auth().session().ok_or("no session after sign-in")?;
+        self.save_session(user, &session, &cfg.homeserver)?;
+        let user_id = session.meta.user_id.to_string();
+        drop(client);
+        self.start(user).await?;
+        Ok(user_id)
     }
 
     /// Start a user's client from the stored session.
@@ -306,11 +457,64 @@ impl MatrixManager {
                 .await;
         }
 
-        let sync = SyncService::builder(client.clone())
-            .build()
-            .await
-            .map_err(|e| format!("sync service: {e}"))?;
+        // Offline mode: when the homeserver cannot be reached (not up yet,
+        // restarting) the service checks /versions and syncs again by itself.
+        let sync = Arc::new(
+            SyncService::builder(client.clone())
+                .with_offline_mode()
+                .build()
+                .await
+                .map_err(|e| format!("sync service: {e}"))?,
+        );
         sync.start().await;
+
+        // Other sync errors stop the service: start it again with backoff.
+        {
+            let (sync, user) = (sync.clone(), user.to_string());
+            tasks.push(tokio::spawn(async move {
+                let mut delay = Duration::from_secs(5);
+                loop {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    match sync.state().get() {
+                        matrix_sdk_ui::sync_service::State::Error(e) => {
+                            tracing::warn!(user = %short(&user), error = %e, retry_s = delay.as_secs(), "Matrix: sync failed");
+                            tokio::time::sleep(delay).await;
+                            sync.start().await;
+                            delay = (delay * 2).min(MAX_BACKOFF);
+                        }
+                        matrix_sdk_ui::sync_service::State::Running => delay = Duration::from_secs(5),
+                        _ => {}
+                    }
+                }
+            }));
+        }
+
+        // Internal mode: join the portal rooms the bridges invite the user to.
+        if let Some(bridges) = self.bridges().filter(|b| b.configs().next().is_some()) {
+            let wake = Arc::new(Notify::new());
+            {
+                let wake = wake.clone();
+                client.add_event_handler(move |ev: StrippedRoomMemberEvent, client: Client| {
+                    let wake = wake.clone();
+                    async move {
+                        if ev.content.membership == MembershipState::Invite && client.user_id() == Some(&*ev.state_key) {
+                            wake.notify_one();
+                        }
+                    }
+                });
+            }
+            let (client, bridges, user) = (client.clone(), bridges.clone(), user.to_string());
+            tasks.push(tokio::spawn(async move {
+                let mut attempts: HashMap<OwnedRoomId, u8> = HashMap::new();
+                loop {
+                    join_bridge_invites(&client, &bridges, &user, &mut attempts).await;
+                    tokio::select! {
+                        _ = wake.notified() => {}
+                        _ = tokio::time::sleep(INVITE_SWEEP) => {}
+                    }
+                }
+            }));
+        }
 
         // Spike measurements: first sync (polled; the state may change before
         // a subscriber sees it).
@@ -352,7 +556,16 @@ impl MatrixManager {
 
         clients.insert(
             user.to_string(),
-            Arc::new(UserClient { client, sync, timelines: Mutex::new(HashMap::new()), tasks, started, stats }),
+            Arc::new(UserClient {
+                client,
+                sync,
+                timelines: Mutex::new(HashMap::new()),
+                tasks,
+                started,
+                stats,
+                networks: std::sync::Mutex::new(HashMap::new()),
+                fetch_bridge_state: self.internal.is_some(),
+            }),
         );
         tracing::info!(user = %short(user), running = clients.len(), "Matrix: client started");
         Ok(())
@@ -369,7 +582,12 @@ impl MatrixManager {
     }
 
     /// Disconnect: log the device out at the homeserver and forget it here.
+    /// In internal mode the account itself stays (and so do its bridge
+    /// logins and chats); logins in progress are cancelled.
     pub async fn disconnect(&self, user: &str) -> Result<(), String> {
+        if let Some(bridges) = self.bridges() {
+            bridges.cancel_all(user).await;
+        }
         let client = self.get(user).await.map(|c| c.client.clone());
         self.stop(user).await;
         if let Some(client) = client
@@ -403,6 +621,92 @@ impl MatrixManager {
     }
 }
 
+/// Internal mode: the account Rave registered for a user.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct InternalAccount {
+    user_id: String,
+    password: String,
+}
+
+fn random_password() -> String {
+    use base64::Engine;
+    let bytes: [u8; 32] = rand::random();
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Register the first free local part with the registration token (UIA
+/// `m.login.registration_token`). On success the client holds the session.
+async fn register_internal(client: &Client, cfg: &InternalConfig, localparts: &[String], password: &str) -> Result<String, String> {
+    for localpart in localparts {
+        let mut uia_session: Option<String> = None;
+        // First without auth (the server answers with a UIA session), then
+        // with the token.
+        for attempt in 0..2 {
+            let mut req = register::v3::Request::new();
+            req.username = Some(localpart.clone());
+            req.password = Some(password.to_string());
+            req.initial_device_display_name = Some("Rave".to_string());
+            if attempt > 0 {
+                let mut token = RegistrationToken::new(cfg.registration_token().to_string());
+                token.session = uia_session.clone();
+                req.auth = Some(AuthData::RegistrationToken(token));
+            }
+            match client.matrix_auth().register(req).await {
+                Ok(_) => return Ok(localpart.clone()),
+                Err(e) => {
+                    if let Some(uiaa) = e.as_uiaa_response() {
+                        if attempt == 0 {
+                            uia_session = uiaa.session.clone();
+                            continue;
+                        }
+                        return Err("the chat server refused the registration token".into());
+                    }
+                    match e.client_api_error_kind() {
+                        Some(ErrorKind::UserInUse | ErrorKind::Exclusive | ErrorKind::InvalidUsername) => break,
+                        _ => return Err(format!("register: {e}")),
+                    }
+                }
+            }
+        }
+    }
+    Err("no free chat user name".into())
+}
+
+/// Join the rooms a configured bridge (bot or ghost) invited the user to;
+/// other invites stay invites. A room that will not join is tried a few
+/// times, then left.
+async fn join_bridge_invites(client: &Client, bridges: &BridgeLogins, user: &str, attempts: &mut HashMap<OwnedRoomId, u8>) {
+    let invited = client.invited_rooms();
+    let current: HashSet<OwnedRoomId> = invited.iter().map(|r| r.room_id().to_owned()).collect();
+    attempts.retain(|id, _| current.contains(id));
+    for room in invited {
+        let tries = attempts.entry(room.room_id().to_owned()).or_insert(0);
+        if *tries >= MAX_JOIN_ATTEMPTS {
+            continue;
+        }
+        let Ok(invite) = room.invite_details().await else { continue };
+        let Some(bridge) = bridges.bridge_of(invite.inviter_id.as_str()) else {
+            *tries = MAX_JOIN_ATTEMPTS;
+            continue;
+        };
+        *tries += 1;
+        match room.join().await {
+            Ok(()) => tracing::info!(user = %short(user), bridge = %bridge.id, "Matrix: joined a bridge portal"),
+            Err(e) => tracing::warn!(user = %short(user), bridge = %bridge.id, error = %e, "Matrix: could not join a bridge portal"),
+        }
+    }
+}
+
+/// The network in a bridge state event's content (`protocol.id`).
+fn bridge_network(event_json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(event_json).ok()?;
+    let t = v["type"].as_str()?;
+    if !BRIDGE_STATE_TYPES.contains(&t) {
+        return None;
+    }
+    v["content"]["protocol"]["id"].as_str().filter(|s| !s.is_empty()).map(str::to_string)
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct StoredSession {
     session: MatrixSession,
@@ -419,6 +723,39 @@ impl UserClient {
         let t = Arc::new(room.timeline().await.map_err(|e| e.to_string())?);
         self.timelines.lock().await.insert(room_id.to_owned(), t.clone());
         Ok(t)
+    }
+
+    /// The network a room is bridged to (`m.bridge` `protocol.id`, e.g.
+    /// `whatsapp`), or `None`. From the synced state, else (internal mode)
+    /// from the homeserver; remembered for the run.
+    pub async fn network(&self, room: &Room) -> Option<String> {
+        if let Some(n) = self.networks.lock().unwrap().get(room.room_id()) {
+            return n.clone();
+        }
+        let mut found = None;
+        for t in BRIDGE_STATE_TYPES {
+            for raw in room.get_state_events(StateEventType::from(t)).await.unwrap_or_default() {
+                let json = match &raw {
+                    RawAnySyncOrStrippedState::Sync(r) => r.json().get(),
+                    RawAnySyncOrStrippedState::Stripped(r) => r.json().get(),
+                };
+                found = found.or_else(|| bridge_network(json));
+            }
+        }
+        let mut known = found.is_some() || !self.fetch_bridge_state;
+        if found.is_none() && self.fetch_bridge_state {
+            match self.client.send(get_state_events::v3::Request::new(room.room_id().to_owned())).await {
+                Ok(resp) => {
+                    found = resp.room_state.iter().find_map(|r| bridge_network(r.json().get()));
+                    known = true;
+                }
+                Err(e) => tracing::debug!(error = %e, "Matrix: room state for the network"),
+            }
+        }
+        if known {
+            self.networks.lock().unwrap().insert(room.room_id().to_owned(), found.clone());
+        }
+        found
     }
 
     pub async fn send_text(&self, room_id: &RoomId, body: &str) -> Result<(), String> {
@@ -469,5 +806,28 @@ async fn notify(
         if let Err(e) = push.push_chat(user, &room_id, &room_name, &sender, body.as_deref()).await {
             tracing::warn!(error = %e, "Chat push failed");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_from_bridge_state() {
+        let ev = r#"{"type":"m.bridge","state_key":"net.example://whatsapp/1","content":{"protocol":{"id":"whatsapp","displayname":"WhatsApp"}}}"#;
+        assert_eq!(bridge_network(ev).as_deref(), Some("whatsapp"));
+        let old = r#"{"type":"uk.half-shot.bridge","content":{"protocol":{"id":"signal"}}}"#;
+        assert_eq!(bridge_network(old).as_deref(), Some("signal"));
+        assert_eq!(bridge_network(r#"{"type":"m.room.name","content":{"protocol":{"id":"x"}}}"#), None);
+        assert_eq!(bridge_network(r#"{"type":"m.bridge","content":{}}"#), None);
+        assert_eq!(bridge_network("nope"), None);
+    }
+
+    #[test]
+    fn passwords_are_random_and_long() {
+        let (a, b) = (random_password(), random_password());
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 43);
     }
 }

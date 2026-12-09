@@ -1089,6 +1089,13 @@ pub fn create_router(svc: AppServices) -> Router {
     let api_router = api_router.merge(
         Router::new()
             .route("/chat/connect/password", post(chat::connect_password))
+            .route("/chat/connect/internal", post(chat::connect_internal))
+            .route("/chat/state", get(chat::state))
+            .route("/chat/bridges", get(chat::bridges))
+            .route("/chat/bridges/{id}/login", post(chat::bridge_login_start).get(chat::bridge_login_current))
+            .route("/chat/bridges/{id}/login/{login_id}", delete(chat::bridge_login_cancel))
+            .route("/chat/bridges/{id}/login/{login_id}/input", post(chat::bridge_login_input))
+            .route("/chat/bridges/{id}/logins/{user_login_id}", delete(chat::bridge_logout))
             .route("/chat/connect", delete(chat::disconnect))
             .route("/chat/crypto/recover", post(chat::recover))
             .route("/chat/crypto/state", get(chat::crypto_state))
