@@ -150,6 +150,7 @@ place of its services (`doveadm` works in the console as it does in the stack's 
 
 ## Notes for the template
 
-The template is [deploy/unraid/rave.xml](../deploy/unraid/rave.xml). It runs the container with
+The template is [deploy/unraid/rave.xml](../deploy/unraid/rave.xml), published for Community
+Applications in [henrikekblad/rave-unraid-template](https://github.com/henrikekblad/rave-unraid-template). It runs the container with
 `--restart=unless-stopped` (Unraid starts containers with no restart policy of its own, and the
 container exits when Rave or Dovecot does) and `--stop-timeout=20`.
