@@ -94,7 +94,7 @@ function message(folder: string, uid: number) {
     snippet: "Snippet",
     reaction: null,
     tags: [],
-    thread_count: 1,
+    thread_count: threadCounts[`${folder}:${uid}`] ?? 1,
     unread_count: 0,
     fetched_from: null,
   };
@@ -103,6 +103,8 @@ const range = (from: number, to: number) => Array.from({ length: from - to + 1 }
 
 /** Each folder's rows, newest first, and how many pages of them are loaded. */
 let folders: Record<string, { uids: number[]; loaded: number }> = {};
+/** Rows that stand for more than one message of their conversation ("folder:uid" → count). */
+let threadCounts: Record<string, number> = {};
 let fetchNextPage = vi.fn();
 let detail: { uid: number; folder_name: string; date: string; thread: { uid: number; folder_name: string; date: string }[] } | null = null;
 
@@ -180,6 +182,7 @@ describe("a thread message opened in another folder", () => {
       Sent: { uids: range(500, 301), loaded: 1 }, // four pages
     };
     detail = null;
+    threadCounts = {};
     fetchNextPage = vi.fn(() => {
       const f = folders[useUiStore.getState().activeFolder];
       f.loaded = Math.min(f.loaded + 1, Math.ceil(f.uids.length / PAGE));
@@ -234,6 +237,7 @@ describe("a thread message opened in another folder", () => {
   it("scrolls to the conversation's row when the message is an older one of it", () => {
     // The conversation's row in Sent is its newest message there, uid 460.
     folders.Sent.uids = folders.Sent.uids.filter((u) => u !== 330 && u !== 320);
+    threadCounts = { "Sent:460": 3 };
     const { rerender } = render(<MessageList />);
     jump("Sent", 330, [460, 330, 320]);
     rerender(<MessageList />);
@@ -244,6 +248,7 @@ describe("a thread message opened in another folder", () => {
 
   it("loads the pages up to the conversation's row", () => {
     folders.Sent.uids = folders.Sent.uids.filter((u) => u !== 330 && u !== 320);
+    threadCounts = { "Sent:380": 3 };
     const { rerender } = render(<MessageList />);
     jump("Sent", 330, [380, 330, 320]); // its row, 380, is on the third page
     for (let i = 0; i < 5 && folders.Sent.loaded < 3; i++) rerender(<MessageList />);
@@ -284,5 +289,43 @@ describe("a thread message opened in another folder", () => {
     expect(list().scrollTop).toBeGreaterThan(0);
     act(() => useUiStore.getState().setActiveFolder("Sent"));
     expect(list().scrollTop).toBe(0);
+  });
+
+  // In the same folder: the thread view's message has a row of its own further
+  // down (the list keeps it apart from the open conversation's row), so that
+  // row is loaded and highlighted, not the open row kept.
+  it("prefers a row of its own further down to the open conversation's row", () => {
+    useUiStore.setState({ activeFolder: "Sent", selectedMessageUid: 460 });
+    const { rerender } = render(<MessageList />);
+    detail = {
+      uid: 380,
+      folder_name: "Sent",
+      date: message("Sent", 380).date,
+      thread: [460, 380].map((u) => ({ uid: u, folder_name: "Sent", date: message("Sent", u).date })),
+    };
+    act(() => useUiStore.getState().selectMessage(380));
+    for (let i = 0; i < 5 && folders.Sent.loaded < 3; i++) rerender(<MessageList />);
+    rerender(<MessageList />);
+    expect(folders.Sent.loaded).toBe(3);
+    expect(inView("Sent", 380)).toBe(true);
+    rerender(<MessageList />);
+    expect(selectedRow()).toBe("380");
+  });
+
+  it("uses the conversation's row at once when it holds the message", () => {
+    folders.Sent.uids = folders.Sent.uids.filter((u) => u !== 380);
+    threadCounts = { "Sent:490": 2 };
+    useUiStore.setState({ activeFolder: "Sent", selectedMessageUid: 490 });
+    const { rerender } = render(<MessageList />);
+    detail = {
+      uid: 380,
+      folder_name: "Sent",
+      date: message("Sent", 380).date,
+      thread: [490, 380].map((u) => ({ uid: u, folder_name: "Sent", date: message("Sent", u).date })),
+    };
+    act(() => useUiStore.getState().selectMessage(380));
+    rerender(<MessageList />);
+    expect(fetchNextPage).not.toHaveBeenCalled();
+    expect(selectedRow()).toBe("490");
   });
 });

@@ -391,15 +391,31 @@ export function MessageList() {
     openDetailQuery.data && openDetailQuery.data.uid === selectedMessageUid && openDetailQuery.data.folder_name === activeFolder
       ? openDetailQuery.data
       : null;
+  const exactIdx = useMemo(
+    () => (scrollTargetUid == null ? -1 : messages.findIndex((m) => m.uid === scrollTargetUid && m.folder_name === activeFolder)),
+    [messages, scrollTargetUid, activeFolder],
+  );
+  // The open message's own row can still turn up in a later page: the list is
+  // newest first, so not once the loaded rows are older than the message.
+  const lastLoadedDate = messages[messages.length - 1]?.date;
+  const targetDate = Date.parse(openDetail?.date ?? "");
+  const lastDate = Date.parse(lastLoadedDate ?? "");
+  const pastTarget = !Number.isNaN(targetDate) && !Number.isNaN(lastDate) && lastDate < targetDate;
+  const ownRowMayFollow = showingPrevious || (hasNextPage && !pastTarget);
   const targetIdx = useMemo(() => {
-    if (scrollTargetUid == null) return -1;
-    const exact = messages.findIndex((m) => m.uid === scrollTargetUid && m.folder_name === activeFolder);
-    if (exact >= 0 || !conversationView || !openDetail) return exact;
+    // The conversation's row stands for the message only when it has no row
+    // of its own: one further down (a separate conversation in the list) is
+    // looked for first, else the row already open would keep the highlight.
+    if (exactIdx >= 0 || !conversationView || !openDetail) return exactIdx;
     const inThread = new Set(
       (openDetail.thread ?? []).filter((m) => m.folder_name === activeFolder).map((m) => m.uid),
     );
-    return messages.findIndex((m) => m.folder_name === activeFolder && inThread.has(m.uid));
-  }, [messages, scrollTargetUid, activeFolder, conversationView, openDetail]);
+    const idx = messages.findIndex((m) => m.folder_name === activeFolder && inThread.has(m.uid));
+    if (idx < 0) return -1;
+    // A row that holds all of the conversation's messages here holds this one;
+    // otherwise only once its own row can no longer follow.
+    return messages[idx].thread_count >= inThread.size || !ownRowMayFollow ? idx : -1;
+  }, [exactIdx, messages, activeFolder, conversationView, openDetail, ownRowMayFollow]);
   // The row shown as open: the open message's, or its conversation's.
   const openRowUid = selectedMessageUid !== null && targetIdx >= 0 ? messages[targetIdx].uid : selectedMessageUid;
 
@@ -432,15 +448,11 @@ export function MessageList() {
   // list is newest first, so it is not in this list), and not more than
   // SEEK_PAGES pages for one message.
   const seekRef = useRef<{ key: string; pages: number } | null>(null);
-  const lastLoadedDate = messages[messages.length - 1]?.date;
   useEffect(() => {
-    if (scrollTargetUid == null || isTagView || showingPrevious || targetIdx >= 0) return;
+    if (scrollTargetUid == null || isTagView || showingPrevious || targetIdx >= 0 || pastTarget) return;
     if (!hasNextPage || isFetchingNextPage || scrollKey === scrolledToRef.current) return;
-    // Its conversation decides which row shows it.
+    // Its date tells where to stop.
     if (selectedMessageUid !== null && openDetailQuery.isLoading) return;
-    const targetDate = Date.parse(openDetail?.date ?? "");
-    const lastDate = Date.parse(lastLoadedDate ?? "");
-    if (!Number.isNaN(targetDate) && !Number.isNaN(lastDate) && lastDate < targetDate) return;
     if (seekRef.current?.key !== scrollKey) seekRef.current = { key: scrollKey, pages: 0 };
     if (seekRef.current.pages >= SEEK_PAGES) return;
     seekRef.current.pages += 1;
@@ -449,14 +461,14 @@ export function MessageList() {
     scrollTargetUid,
     scrollKey,
     targetIdx,
+    pastTarget,
+    lastLoadedDate, // a page arrived: look on
     isTagView,
     showingPrevious,
     hasNextPage,
     isFetchingNextPage,
     selectedMessageUid,
     openDetailQuery.isLoading,
-    openDetail,
-    lastLoadedDate,
     fetchNextPage,
   ]);
 
