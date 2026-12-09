@@ -48,6 +48,8 @@ export type PgpSendRequest = {
   signature: string | null;
   ciphertext: string | null;
   micalg: string;
+  /** Sign: the signed first MIME part, sent byte for byte (RFC 3156). */
+  signed_part: string | null;
 };
 
 /** WKD key discovery response from the backend proxy. */
@@ -61,6 +63,8 @@ export type WkdLookupResponse = {
 export type DecryptResult = {
   text: string;
   html: string | null;
+  /** Files in the message (attachments, a forwarded message), decrypted. */
+  attachments: import("@/lib/pgp/mime").DecryptedAttachment[];
   verified: 'valid' | 'invalid' | 'unsigned' | 'no_key';
 };
 
