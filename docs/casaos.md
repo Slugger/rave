@@ -78,15 +78,25 @@ the internet:
    (all available as CasaOS apps; [examples](reverse-proxy.md)). Nothing to change in Rave for
    the cookies: the proxy's `X-Forwarded-Proto: https` (or the page's own https address) makes
    them `Secure`.
-2. For passkeys, set `WEBAUTHN_RP_ID=mail.example.com` and
+2. Set `TRUSTED_PROXIES` in the rave service to the proxy's own address (for example
+   `192.168.1.5`, or `172.17.0.1` for a proxy app on the same machine that reaches Rave through
+   the published port), so Rave sees each client's address for its sign-in limits. It is empty
+   by default: port 3011 is open to the whole LAN, and every address listed there could claim to
+   be any client. The cookies need nothing: the page's own https address makes them `Secure`
+   even before the proxy is listed.
+3. For passkeys, set `WEBAUTHN_RP_ID=mail.example.com` and
    `WEBAUTHN_RP_ORIGIN=https://mail.example.com` in the rave service. With an https
    `WEBAUTHN_RP_ORIGIN` every cookie is `Secure`, so sign in through the proxy's address from
    then on, not over http on port 3011.
 
 Up to 0.10 the app ran with `ENVIRONMENT=development` for plain http and created the first
 administrator from `RAVE_ADMINS` and `RAVE_ADMIN_PASSWORD`. An install made then keeps its users
-and settings; you can set `ENVIRONMENT=production` and remove `RAVE_ADMIN_PASSWORD`. Keep
-`RAVE_ADMINS`: there it is what makes your administrator one.
+and settings; you can set `ENVIRONMENT=production` and remove `RAVE_ADMIN_PASSWORD`. **Keep
+`RAVE_ADMINS` set to your administrator's login** (the old file had `RAVE_ADMINS: admin`): there
+it is what makes them an administrator, and the first-run page never runs on an install that
+has users. If you switch such an install to the new compose file, copy that value into its
+`RAVE_ADMINS` before you save, or nobody can open Settings → Administration. The old file also
+trusted every private address in `TRUSTED_PROXIES`; empty it (or narrow it to your proxy).
 
 ## Updating
 

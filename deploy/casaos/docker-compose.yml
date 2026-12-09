@@ -81,7 +81,10 @@ services:
       # --- Sessions -----------------------------------------------------------
       SESSION_PERSIST: "true"
       SESSION_TIMEOUT_HOURS: "720"
-      TRUSTED_PROXIES: 172.16.0.0/12,192.168.0.0/16,10.0.0.0/8
+      # Empty: the port is open to the LAN, and a listed address could
+      # claim any client address (and dodge the sign-in limits). Behind a
+      # reverse proxy, set the proxy's own address.
+      TRUSTED_PROXIES: ""
       DATA_DIR: /data
       RUST_LOG: info,tantivy=warn,async_imap=warn
     volumes:
@@ -121,6 +124,9 @@ services:
         - container: RAVE_ADMINS
           description:
             en_US: Optional. Administrator logins, comma-separated. Empty, the login made on the first-run page is the administrator.
+        - container: TRUSTED_PROXIES
+          description:
+            en_US: Empty unless an HTTPS reverse proxy is in front; then only that proxy's address (e.g. 192.168.1.5).
         - container: COOKIE_SECURE
           description:
             en_US: auto marks the sign-in cookies Secure over https and not over plain http on the LAN; true always.

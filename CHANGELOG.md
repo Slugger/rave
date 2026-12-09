@@ -11,7 +11,8 @@ version may change configuration or behaviour. Details of each change are in
 - **CasaOS and ZimaOS app** ([deploy/casaos](deploy/casaos/docker-compose.yml),
   [docs](docs/casaos.md)): Rave, Dovecot and Tika as one app for the CasaOS/ZimaOS dashboard,
   on port 3011 over plain http on the LAN; the first administrator is made on the first-run page
-  (no shell needed, no default password). Tested on CasaOS 0.4.15 and ZimaOS 1.8.1.
+  (no shell needed, no default password). `TRUSTED_PROXIES` is empty there, as the port is open
+  to the LAN (set it to a reverse proxy's address). Tested on CasaOS 0.4.15 and ZimaOS 1.8.1.
 - **First-run setup** ([docs](docs/configuration.md#first-run-setup)): on a server with a user
   directory and no users yet, the web app shows *Create the first administrator* instead of the
   sign-in. It needs the setup code Rave prints in its log at start (new on every start), works
