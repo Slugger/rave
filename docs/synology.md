@@ -24,14 +24,14 @@ You need:
    `data`. Container Manager does not make a missing folder for a volume; the project would fail
    to start.
 3. **The file.** Download
-   [compose.yaml](https://raw.githubusercontent.com/henrikekblad/rave/main/deploy/synology/compose.yaml).
-   If the `docker` shared folder is not on volume 1, change `/volume1` in its one path (File
-   Station → the folder → *Properties* shows the location). Look at `MAIL_UID` while you are there
-   ([below](#settings)).
+   [compose.yaml](https://raw.githubusercontent.com/henrikekblad/rave/main/deploy/synology/compose.yaml)
+   and put it in `docker/rave` (File Station → *Upload*). If the `docker` shared folder is not on
+   volume 1, change `/volume1` in its one path (File Station → the folder → *Properties* shows the
+   location). Look at `MAIL_UID` while you are there ([below](#settings)).
 4. **The project.** Container Manager → *Project* → *Create*:
    - *Project name*: `rave`
-   - *Path*: *Set path* → `docker/rave`
-   - *Source*: *Create docker-compose.yml*, and paste the file (or *Upload docker-compose.yml*)
+   - *Path*: *Set Path* → `docker/rave`. The wizard finds `compose.yaml` there and shows it, ready
+     to edit (without the file there, pick *Upload docker-compose.yml* under *Source* instead).
    - *Next*. Leave *Set up web portal via Web Station* off: Rave has its own port, and HTTPS comes
      from DSM's reverse proxy ([below](#https-with-dsms-reverse-proxy)).
    - *Next* → *Done*, with *Start the project once it is created* ticked.
@@ -47,10 +47,11 @@ administrator in the browser.
 ```bash
 cd /volume1/docker/rave
 sudo wget -O compose.yaml https://raw.githubusercontent.com/henrikekblad/rave/main/deploy/synology/compose.yaml
-sudo docker compose up -d
+sudo /var/packages/ContainerManager/target/usr/bin/docker compose up -d
 ```
 
-The container is then listed under *Container* in Container Manager, but the project is not under
+Container Manager's `docker` is not on the PATH over SSH, hence the full path. The container is
+then listed under *Container* in Container Manager, but the project is not under
 *Project*; manage it with `docker compose` from that folder. Use one way or the other for a
 project, not both.
 
@@ -60,7 +61,7 @@ project, not both.
    administrator**.
 2. The **setup code** is in Rave's log: Container Manager → *Container* → *rave* → *Details* →
    *Log*, between the lines `Rave first-run setup` (*Project* → *rave* shows the same container).
-   Over SSH: `sudo docker logs rave 2>&1 | grep -A4 'first-run setup'`.
+   Over SSH: `sudo /var/packages/ContainerManager/target/usr/bin/docker logs rave 2>&1 | grep -A4 'first-run setup'`.
    Copy it into the page, choose a login (`admin`, or an address such as `you@example.com`) and a
    password, and press *Create administrator*. Then sign in. The code changes on every start and
    works only while Rave has no users; the page is gone for good once the administrator exists.
@@ -77,7 +78,7 @@ If DSM's firewall is on (Control Panel → Security → Firewall), allow port 30
 All settings are environment variables in the file. To change one: *Project* → *rave* →
 *Action* → *Stop*, edit the YAML (the project's *YAML Configurations*, or `compose.yaml` in
 `docker/rave` with a text editor), *Save*, and *Action* → *Build*. The container is recreated with
-the new settings; the data folder stays. Over SSH: edit the file, then `sudo docker compose up -d`.
+the new settings; the data folder stays. Over SSH: edit the file, then `sudo /var/packages/ContainerManager/target/usr/bin/docker compose up -d`.
 An empty value (`""`) means the default. The file has:
 
 | Variable | |
@@ -97,7 +98,7 @@ Any other of Rave's [settings](configuration.md) can be added the same way, for 
 ones are listed in [deploy/aio/README.md](../deploy/aio/README.md#settings).
 
 **Memory.** `mem_limit: 768m` caps the container (Rave and Dovecot together). One or two people
-with ordinary mailboxes get by with `600m`; the peak is the first import of a large mailbox. If
+with ordinary mailboxes get by with `600m` (a fresh install with one user peaks at about 200 MB); the peak is the first import of a large mailbox. If
 the container goes over, the kernel stops it and it starts again: raise the limit, or set
 `FETCH_MAX_PARALLEL_DOWNLOADS: "2"`.
 
@@ -110,7 +111,7 @@ first, then:
 
 - **In Container Manager:** *Image* → `ghcr.io/henrikekblad/rave-aio` → *Update*. It pulls the
   new image and recreates the container; database migrations run at start.
-- **Over SSH:** `cd /volume1/docker/rave && sudo docker compose pull && sudo docker compose up -d`.
+- **Over SSH:** `cd /volume1/docker/rave && sudo /var/packages/ContainerManager/target/usr/bin/docker compose pull && sudo /var/packages/ContainerManager/target/usr/bin/docker compose up -d`.
 
 To stay on one release, put a version in the image tag (`rave-aio:0.10`) and build the project
 again. Afterwards *Image* → *Action* → *Remove unused images* frees the old one's space.
@@ -229,7 +230,7 @@ To restore, stop the project, put the folder back, and start it.
 ## A shell when you need one
 
 *Container* → *rave* → *Details* → *Terminal* → *Create* → *bash*, or over SSH
-`sudo docker exec -it rave bash`:
+`sudo /var/packages/ContainerManager/target/usr/bin/docker exec -it rave bash`:
 
 ```bash
 rave-aio users                       # the logins
@@ -249,7 +250,7 @@ place of its services.
 4. If you made them: the reverse proxy rule (Login Portal → *Advanced* → *Reverse Proxy*), its
    certificate (Security → *Certificate*), and the firewall rule.
 
-Over SSH: `cd /volume1/docker/rave && sudo docker compose down --rmi all`, then delete the folder.
+Over SSH: `cd /volume1/docker/rave && sudo /var/packages/ContainerManager/target/usr/bin/docker compose down --rmi all`, then delete the folder.
 
 ## Troubleshooting
 
